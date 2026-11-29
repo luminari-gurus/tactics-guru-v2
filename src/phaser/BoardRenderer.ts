@@ -21,7 +21,9 @@ const ACTIVE_COLOR = 0xffd36a;
 const SELECTED_COLOR = 0xffffff;
 const BOB_HEIGHT = 2;
 const BOB_CYCLE_MS = 1200;
-const OCCLUDING_TERRAIN_ALPHA = 0.3;
+// A tile draws an opaque column top and a separate textured surface over it.
+// Split the fade across both layers so their combined opacity stays at 30%.
+const OCCLUDING_TERRAIN_LAYER_ALPHA = 1 - Math.sqrt(1 - 0.3);
 const cellKey = (cell: CellPosition): string => `${cell.x},${cell.y}`;
 const DEFAULT_COLUMN_COLORS = { left: 0x354538, right: 0x4c6050, top: 0x5b7157 } as const;
 const DESERT_LANDMARK_BOUNDS = { left: -27, top: -31, right: 27, bottom: 15 } as const;
@@ -409,7 +411,7 @@ export class BoardRenderer {
         && center.x >= column.x && center.x <= column.x + column.displayWidth
         && center.y >= column.y && center.y <= column.y + column.displayHeight
         && faces.some(face => faceContainsPoint(face, center)));
-      const alpha = occludes ? OCCLUDING_TERRAIN_ALPHA : 1;
+      const alpha = occludes ? OCCLUDING_TERRAIN_LAYER_ALPHA : 1;
       column.setAlpha(alpha);
       surface.setAlpha(alpha);
     }
