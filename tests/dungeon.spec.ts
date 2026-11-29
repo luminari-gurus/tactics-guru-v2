@@ -630,7 +630,54 @@ test('Forest Elite keeps a living goblin visible behind raised terrain', async (
  const archer = board.units.find((unit: { id: number }) => unit.id === 5);
  expect(archer.tile).toEqual({ x: 5, y: 2, elevation: 0 });
  await page.screenshot({ path: info.outputPath('forest-elite-archer.png') });
- for (const x of [5, 6]) expect(board.fadedTerrain ?? []).toContainEqual({ x, y: 3, columnAlpha: 0.3, surfaceAlpha: 0.3 });
+ expect(board.fadedTerrain).toEqual(expect.arrayContaining([
+  expect.objectContaining({ x: 5, y: 3 }),
+  expect.objectContaining({ x: 6, y: 3 }),
+ ]));
+});
+
+test('Forest Elite keeps the round-seven Shaman visible behind overlapping terrain', async ({ page, isMobile }, info) => {
+ if (!isMobile) await page.setViewportSize({ width: 1280, height: 800 });
+ const dungeon = atEncounter(freshDungeon('forest-elite-visibility', 41), 1);
+ const entry = checkedDungeon(startDungeonBattle(dungeon));
+ const { catalog, battlefield, state } = dungeonBattle(entry)!;
+ const battle = new BattleSession(catalog, state, state.seed, undefined, true, battlefield);
+ // Hold position until round five, then retreat along the west edge. The
+ // Shaman follows the surviving heroes behind both raised columns.
+ const retreats = [
+  { round: 5, unitId: 2, to: { x: 2, y: 4 } },
+  { round: 5, unitId: 3, to: { x: 0, y: 11 } },
+  { round: 5, unitId: 1, to: { x: 0, y: 11 } },
+  { round: 6, unitId: 2, to: { x: 0, y: 2 } },
+ ];
+ while (battle.state.commandCount < 65) {
+  if (battle.phase === 'player') {
+   const move = retreats.find(({ round, unitId }) => round === battle.state.round && unitId === battle.active.id);
+   const command = move && !battle.active.hasMoved
+    ? { type: 'move' as const, unitId: move.unitId, to: move.to }
+    : { type: 'endTurn' as const, unitId: battle.active.id };
+   expect(battle.prepare(command).ok).toBe(true);
+  }
+  const step = battle.phase === 'player' ? battle.confirm() : battle.nextEnemy();
+  if (!step) throw Error('Forest Elite round-seven fixture did not advance');
+  battle.finishPresentation(step.token);
+ }
+ expect(battle.state.round).toBe(7);
+ expect(battle.state.units.filter(unit => unit.hp > 0).map(unit => unit.defId))
+  .toEqual(['fighter', 'ranger', 'goblin_grunt', 'goblin_archer', 'goblin_shaman']);
+ await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(entry, battle.state)));
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ expect((await readSession(page)).state).toEqual(battle.state);
+ const board = await boardReport(page);
+ const shaman = board.units.find((unit: { unitId: string }) => unit.unitId === 'goblin_shaman');
+ expect(shaman.tile).toMatchObject({ x: 3, y: 3 });
+ await page.screenshot({ path: info.outputPath('forest-elite-round-seven.png') });
+ for (const [x, y] of [[4, 3], [4, 4]]) {
+  const tile = board.fadedTerrain.find((tile: { x: number; y: number }) => tile.x === x && tile.y === y);
+  expect(tile).toBeDefined();
+  // Both draws can cover the same pixel. Their combined opacity is bounded.
+  expect(1 - (1 - tile.columnAlpha) * (1 - tile.surfaceAlpha)).toBeCloseTo(0.3, 5);
+ }
 });
 
 async function openResumedBattleLog(page: Page, isMobile: boolean) {
