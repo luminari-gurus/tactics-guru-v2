@@ -97,7 +97,7 @@ jobs:
           mkdir "$cache_root/npm" "$cache_root/browsers"
           printf 'npm_config_cache=%s/npm\nPLAYWRIGHT_BROWSERS_PATH=%s/browsers\n' \
             "$cache_root" "$cache_root" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
           cache: ${{ inputs.cold_setup != true && 'npm' || '' }}
