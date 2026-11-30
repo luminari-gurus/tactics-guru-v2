@@ -456,13 +456,13 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(guest.locator('#dungeon-map')).toBeVisible({ timeout: 20_000 });
     assert.deepEqual(external, []);
 
-    const legacy = await readFile(new URL('../fixtures/saves/issue-165/dungeon.json', import.meta.url), 'utf8');
+    const legacy = await readFile(new URL('../fixtures/saves/issue-476/legacy-dungeon.json', import.meta.url), 'utf8');
     await guest.evaluate(legacy => {
       localStorage.clear();
       localStorage.setItem('tactics-guru:phaser:dungeon:primary:v1', legacy);
     }, legacy);
     await guest.goto(home + '?game=dungeon');
-    await expect(guest.locator('#dungeon-map')).toBeVisible({ timeout: 20_000 });
+    await expect(guest.locator('#game')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
     await expect(guest.locator('#game')).toHaveAttribute('data-dungeon-snapshot', new RegExp(JSON.parse(legacy).payload.id));
     assert.deepEqual(external, []);
   });
