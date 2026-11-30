@@ -18,4 +18,4 @@ Players need to follow which turns and actions produced combat results and share
 
 ## Impact
 
-The shared battle presentation, Battle log dialog, combat guide and focused Dungeon coverage change. The [working plan](../../../docs/ongoing-projects/plan.md) records the implementation and verification evidence.
+The shared battle presentation, Battle log dialog, combat guide and focused Dungeon coverage change. The [working plan](../../../docs/ongoing-projects/issue-179-combat-log-export-plan.md) records the implementation and verification evidence.
