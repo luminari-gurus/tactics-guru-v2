@@ -3,7 +3,21 @@ import { build } from 'vite';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { battleAssets } from '../../src/content/assets';
+import { regionalTerrainAssets } from '../../src/content/regionalTerrain';
 import { desertAssets } from '../../src/content/desertAssets';
+import { forestBossAssets } from '../../src/content/forestBosses';
+import { forestFamilyAssets } from '../../src/content/forestFamily';
+import { goblinFamilyAssets } from '../../src/content/goblinFamily';
+import { hobgoblinAssets } from '../../src/content/hobgoblin';
+import { cavernsFamilyAssets } from '../../src/content/cavernsFamily';
+import { quarryFamilyAssets } from '../../src/content/quarryFamily';
+import { graveyardFamilyAssets } from '../../src/content/graveyardFamily';
+import { emberWastesFamilyAssets } from '../../src/content/emberWastesFamily';
+import { winterTundraFamilyAssets } from '../../src/content/winterTundraFamily';
+import { sunscorchedDesertFamilyAssets } from '../../src/content/sunscorchedDesertFamily';
+import { stormCoastFamilyAssets } from '../../src/content/stormCoastFamily';
+import { shatteredCitadelFamilyAssets } from '../../src/content/shatteredCitadelFamily';
+import { wetlandsFamilyAssets } from '../../src/content/wetlandsFamily';
 import { runInNewContext } from 'node:vm';
 import { APPLICATION_LOAD_FILES_MANIFEST, APPLICATION_LOAD_FILES_META } from '../../src/diagnostics/applicationLoadFailure';
 
@@ -14,29 +28,28 @@ for (const base of ['/', '/tactics/']) {
     const headers = result.output.find(file => file.fileName === '_headers');
     if (headers?.type !== 'asset') throw new Error('Missing cache headers');
     const rules = String(headers.source).trim().split('\n\n');
-    const paths = rules.map(rule => {
-      const [path, header, ...extra] = rule.split('\n');
-      expect(header).toBe('  Cache-Control: public, max-age=31536000, immutable');
-      expect(extra).toEqual([]);
-      expect(path.startsWith(base)).toBe(true);
-      return path.slice(base.length);
-    });
+    expect(rules).toHaveLength(1); // Cloudflare Pages rule limit is 100; hashed files share one prefix.
+    const [path, header, ...extra] = rules[0].split('\n');
+    expect(header).toBe('  Cache-Control: public, max-age=31536000, immutable');
+    expect(extra).toEqual([]);
+    expect(path).toBe(`${base}assets/*`);
     const code = result.output.filter(file => /\.(js|css)$/.test(file.fileName));
     expect(code.length).toBeGreaterThan(0);
-    const images = Object.values({...battleAssets,...desertAssets}).map(asset => {
+    expect(code.every(file => file.fileName.startsWith('assets/'))).toBe(true);
+    const images = Object.values({...battleAssets,...desertAssets,...regionalTerrainAssets,...hobgoblinAssets,...goblinFamilyAssets,...forestFamilyAssets,...forestBossAssets,...wetlandsFamilyAssets,...cavernsFamilyAssets,...quarryFamilyAssets,...graveyardFamilyAssets,...emberWastesFamilyAssets,...winterTundraFamilyAssets,...sunscorchedDesertFamilyAssets,...stormCoastFamilyAssets,...shatteredCitadelFamilyAssets}).map(asset => {
       const bytes = readFileSync(`public${asset.runtimePath}`);
       const hash = createHash('sha256').update(bytes).digest('hex').slice(0,16);
       const path = `assets/${hash}${asset.runtimePath}`;
       const emitted = result.output.find(file => file.fileName === path);
       expect(emitted?.type, asset.id).toBe('asset');
       if (emitted?.type !== 'asset') throw new Error(`Missing versioned image: ${asset.id}`);
-      expect(Buffer.from(emitted.source)).toEqual(bytes);
-      expect(paths).not.toContain(asset.runtimePath.slice(1));
+      const builtBytes = Buffer.from(emitted.source);
+      // Use the native byte comparison on success and retain the assertion diff on failure.
+      if (!builtBytes.equals(bytes)) expect(builtBytes, asset.id).toEqual(bytes);
+      expect(asset.runtimePath.startsWith('/assets/')).toBe(false);
       return path;
     });
-    expect(paths.sort()).toEqual([...code.map(file => file.fileName), ...images].sort());
-    expect(paths.length).toBeLessThanOrEqual(100); // Cloudflare Pages rule limit.
-    expect(paths).not.toContain('index.html');
+    expect(images.every(file => file.startsWith('assets/'))).toBe(true);
     expect(result.output.some(file => file.fileName === 'index.html')).toBe(true);
     const html = result.output.find(file => file.fileName === 'index.html');
     if (html?.type !== 'asset') throw new Error('Missing HTML');
@@ -54,14 +67,19 @@ for (const base of ['/', '/tactics/']) {
       return links;
     };
     expect(preloads(base)).toEqual([]);
+    expect(preloads(`${base}dungeon`)).toEqual([]);
     for (const search of ['?game=dungeon', '?game=map', '?game=unknown', '?game=battle&game=run']) expect(preloads(base, search)).toEqual([]);
     for (const mode of ['battle', 'run']) {
       const direct = preloads(`${base}${mode}`);
       expect(direct.length).toBeGreaterThan(0);
       expect(direct.every(link => link.href.startsWith(base))).toBe(true);
-      expect(preloads(base, `?game=${mode}&entry=continue`)).toEqual(direct);
-      expect(preloads(base, `?game=${mode}&scene=unknown&scene=proof`)).toEqual(direct);
-      expect(preloads(base.replace(/\/$/, ''), `?game=${mode}`)).toEqual(direct);
+      for (const asset of Object.values({...regionalTerrainAssets, ...hobgoblinAssets, ...goblinFamilyAssets, ...forestFamilyAssets, ...forestBossAssets, ...wetlandsFamilyAssets, ...cavernsFamilyAssets, ...quarryFamilyAssets, ...graveyardFamilyAssets, ...emberWastesFamilyAssets, ...winterTundraFamilyAssets, ...sunscorchedDesertFamilyAssets, ...stormCoastFamilyAssets, ...shatteredCitadelFamilyAssets})) {
+        expect(direct.some(link => link.href.endsWith(asset.runtimePath))).toBe(false);
+      }
+      expect(preloads(base, `?game=${mode}`)).toEqual([]);
+      expect(preloads(base, `?game=${mode}&entry=continue`)).toEqual([]);
+      expect(preloads(base, `?game=${mode}&entry=new&scene=unknown&scene=proof`)).toEqual(direct);
+      expect(preloads(base.replace(/\/$/, ''), `?game=${mode}&entry=new`)).toEqual(direct);
     }
     const battleEntry = code.find(file => file.type === 'chunk' &&
       file.facadeModuleId?.replaceAll('\\', '/').endsWith('/src/app/startBattleApp.ts'));

@@ -37,11 +37,14 @@ it('maps frozen accepted signature events to affected units without changing sta
     expect({before,result}).toEqual(copy);expect(rollDie(result.state.rng,20)).toEqual(next);
   }
   const {catalog,state}=setup(3,2);
-  let seed=0;while(rollDie(seedRng(seed),20).value!==20)seed++;
-  const critical=dispatch(freeze({...state,rng:seedRng(seed)}),shot,catalog);assert(critical.ok);freeze(critical);
-  const view=abilityPresentation(critical.events);
-  expect(view.signature).toMatchObject({kind:'high_shot',actorId:2,targetId:4,missed:false});
-  expect(view.feedback).toEqual([{unitId:4,kind:'result',text:'Critical · −12'},{unitId:4,kind:'defeat',text:'Defeated'}]);
+  for (const natural of [1, 20]) {
+    const result = dispatch(freeze(naturalState(state, natural)), shot, catalog);
+    assert(result.ok);
+    const view = abilityPresentation(freeze(result.events));
+    expect(view.signature).toEqual({kind:'high_shot',actorId:2,targetId:4,missed:natural===1,guarded:false});
+    expect(view.feedback).toEqual(natural===1 ? [{unitId:4,kind:'result',text:'Miss'}] :
+      [{unitId:4,kind:'result',text:'Critical · −12'},{unitId:4,kind:'defeat',text:'Defeated'}]);
+  }
   for(let seed=0;seed<12;seed++){
     const {catalog,state}=missileSetup();
     const result=dispatch(freeze({...state,rng:seedRng(seed)}),missile,catalog);assert(result.ok);freeze(result);
@@ -112,6 +115,57 @@ function shamanSetup(secondShaman = false) {
   const state = activate({ ...created.state, units: created.state.units.map((u,i) => ({ ...u, cell: cells[i] })) }, 6);
   assert(readBattleState(state, catalog).ok); return { catalog, state };
 }
+it('spends only successful Heal Goblin casts and keeps two Shamans independent', () => {
+  const { catalog, state } = shamanSetup(true);
+  const initial = freeze({
+    ...state, units: state.units.map(unit => unit.defId === 'goblin_shaman'
+      ? { ...unit, healGoblinRemaining: 2 } : unit.id === 4 ? { ...unit, hp: 1 } : unit),
+  });
+  const otherShaman = { ...healGoblin, target: { unitId: 5 } };
+  expect(dispatch(initial, otherShaman, catalog)).toEqual({ ok: false, reason: 'fullHealth' });
+  expect(initial.units.find(unit => unit.id === 6)?.healGoblinRemaining).toBe(2);
+
+  const first = dispatch(initial, healGoblin, catalog);
+  assert(first.ok);
+  expect(first.events).toContainEqual({ type: 'healed', unitId: 4, healing: 4, hp: 5 });
+  expect(first.state.units.find(unit => unit.id === 6)).toMatchObject({ hasActed: true, healGoblinRemaining: 1 });
+  expect(first.state.rng).toEqual(initial.rng);
+  expect(first.state.units.find(unit => unit.id === 5)?.healGoblinRemaining).toBe(2);
+
+  const wounded = { ...first.state, units: first.state.units.map(unit => unit.id === 5 ? { ...unit, hp: unit.hp - 1 } : unit) };
+  const second = dispatch(activate(wounded, 6), otherShaman, catalog);
+  assert(second.ok);
+  expect(second.events).toContainEqual({ type: 'healed', unitId: 5, healing: 1, hp: catalog.enemies.goblin_shaman.stats.maxHp });
+  expect(second.state.units.find(unit => unit.id === 6)).toMatchObject({ hasActed: true, healGoblinRemaining: 0 });
+  expect(second.state.rng).toEqual(initial.rng);
+  const exhausted = freeze(activate(second.state, 6));
+  const before = structuredClone(exhausted);
+  expect(previewSupportAbility(exhausted, healGoblin, catalog)).toEqual({ ok: false, reason: 'useExhausted' });
+  expect(dispatch(exhausted, healGoblin, catalog)).toEqual({ ok: false, reason: 'useExhausted' });
+  expect(exhausted).toEqual(before);
+
+  const independent = dispatch(activate(exhausted, 5), { ...healGoblin, unitId: 5 }, catalog);
+  assert(independent.ok);
+  expect(independent.state.units.filter(unit => unit.defId === 'goblin_shaman').map(unit => unit.healGoblinRemaining))
+    .toEqual([1, 0]);
+});
+
+it('validates bounded counters only on Shamans and requires a complete capped roster', () => {
+  const { catalog, state } = shamanSetup(true);
+  const capped = { ...state, units: state.units.map(unit => unit.defId === 'goblin_shaman'
+    ? { ...unit, healGoblinRemaining: 2 } : unit) };
+  expect(readBattleState(capped, catalog).ok).toBe(true);
+  const patch = (id: number, value: unknown, commandCount = 1) => ({
+    ...capped, commandCount, units: capped.units.map(unit => unit.id === id ? { ...unit, healGoblinRemaining: value } : unit),
+  });
+  for (const invalid of [undefined, null, -1, 3, 1.5, '1']) expect(readBattleState(patch(5, invalid), catalog).ok).toBe(false);
+  expect(readBattleState(patch(4, 2), catalog).ok).toBe(false);
+  expect(readBattleState(patch(6, 1, 0), catalog).ok).toBe(false);
+  const mixed = { ...capped, units: capped.units.map(unit => unit.id === 5 ? state.units.find(old => old.id === 5)! : unit) };
+  expect(readBattleState(mixed, catalog).ok).toBe(false);
+  expect(readBattleState(patch(6, 0), catalog).ok).toBe(true);
+});
+
 it('Hex previews every face exactly, saves on equality, spends one action/d20 and otherwise changes only accuracy', () => {
   for (let natural = 1; natural <= 20; natural++) {
     const { catalog, state } = shamanSetup(), before = freeze(naturalState(state, natural));
@@ -777,6 +831,19 @@ function missileSetup(level = 1) {
   return { catalog: updated, state: { ...state, versions: { ...state.versions, content: contentVersion(updated) },
     activeIndex: state.initiative.indexOf(3), units: state.units.map(u => u.id === 3 ? { ...u, cell: { x: 1, y: 0 } } : u) } };
 }
+it('presents lethal Magic Missile damage and defeat on the same target', () => {
+  const { catalog, state } = missileSetup();
+  const before = { ...state, units: state.units.map(unit => unit.id === 4 ? { ...unit, hp: 1 } : unit) };
+  const result = dispatch(freeze(before), missile, catalog);
+  assert(result.ok);
+  const damage = result.events.find(event => event.type === 'damaged');
+  assert(damage);
+  expect(abilityPresentation(freeze(result.events)).feedback).toEqual([
+    { unitId: 4, kind: 'result', text: `−${damage.damage}` },
+    { unitId: 4, kind: 'defeat', text: 'Defeated' },
+  ]);
+});
+
 it('Magic Missile dispatch automatically hits with seeded 1d4+1 damage, pure preview and one action', () => {
   const faces = new Set<number>();
   for (let seed = 0; seed < 40; seed++) {

@@ -5,18 +5,29 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import { battleAssets } from './src/content/assets.ts';
+import { regionalTerrainAssets } from './src/content/regionalTerrain';
 import { desertAssets } from './src/content/desertAssets.ts';
+import { forestBossAssets } from './src/content/forestBosses.ts';
+import { forestFamilyAssets } from './src/content/forestFamily.ts';
+import { goblinFamilyAssets } from './src/content/goblinFamily.ts';
+import { hobgoblinAssets } from './src/content/hobgoblin.ts';
+import { cavernsFamilyAssets } from './src/content/cavernsFamily.ts';
+import { quarryFamilyAssets } from './src/content/quarryFamily.ts';
+import { graveyardFamilyAssets } from './src/content/graveyardFamily.ts';
+import { emberWastesFamilyAssets } from './src/content/emberWastesFamily.ts';
+import { winterTundraFamilyAssets } from './src/content/winterTundraFamily.ts';
+import { sunscorchedDesertFamilyAssets } from './src/content/sunscorchedDesertFamily.ts';
+import { stormCoastFamilyAssets } from './src/content/stormCoastFamily.ts';
+import { shatteredCitadelFamilyAssets } from './src/content/shatteredCitadelFamily.ts';
+import { wetlandsFamilyAssets } from './src/content/wetlandsFamily.ts';
 import { resolveAppEntry } from './src/app/routes.ts';
 import { APPLICATION_LOAD_FILES_MANIFEST, APPLICATION_LOAD_FILES_META } from './src/diagnostics/applicationLoadFailure.ts';
 
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim().length > 0;
 
-// The game owns deterministic grid rules and uses no Matter physics. This stock
-// Phaser entry retains both renderers, audio and all scene/game APIs. Let Vite
-// bundle it once instead of embedding the package's nested webpack runtime.
-const phaserArcade = resolve(dirname(createRequire(import.meta.url).resolve('phaser/package.json')), 'src/phaser-arcade-physics.js');
-// Match phaser/config/webpack.dist.config.js's Arcade feature flags exactly.
+// Resolve Phaser's source once for both the production and dev dependency optimizers.
+const phaserSource = resolve(dirname(createRequire(import.meta.url).resolve('phaser/package.json')), 'src');
 const phaserDefines = {
   'typeof CANVAS_RENDERER': 'true',
   'typeof WEBGL_RENDERER': 'true',
@@ -38,7 +49,7 @@ function gamePreloads(): Plugin {
   return {
     name: 'game-startup-preloads',
     config(_config, {command}) {
-      if (command === 'build') for (const asset of Object.values({...battleAssets,...desertAssets})) {
+      if (command === 'build') for (const asset of Object.values({...battleAssets,...desertAssets,...regionalTerrainAssets,...hobgoblinAssets,...goblinFamilyAssets,...forestFamilyAssets,...forestBossAssets,...wetlandsFamilyAssets,...cavernsFamilyAssets,...quarryFamilyAssets,...graveyardFamilyAssets,...emberWastesFamilyAssets,...winterTundraFamilyAssets,...sunscorchedDesertFamilyAssets,...stormCoastFamilyAssets,...shatteredCitadelFamilyAssets})) {
         const source = readFileSync(resolve('public', asset.runtimePath.slice(1)));
         const hash = createHash('sha256').update(source).digest('hex').slice(0,16);
         const fileName = `assets/${hash}${asset.runtimePath}`;
@@ -53,11 +64,11 @@ function gamePreloads(): Plugin {
       const root = new URL(base, 'https://build.invalid').pathname;
       const code = Object.values(bundle).map(file => file.fileName)
         .filter(file => /^assets\/.+-[\w-]{8}\.(?:js|css)$/.test(file));
-      const paths = code.concat(images.map(image => image.fileName));
       this.emitFile({ type: 'asset', fileName: APPLICATION_LOAD_FILES_MANIFEST, source: JSON.stringify(code.sort()) });
-      this.emitFile({ type: 'asset', fileName: '_headers', source: paths
-        .map(file => `${root}${file}\n  Cache-Control: public, max-age=31536000, immutable\n`)
-        .join('\n') });
+      // Cloudflare Pages caps `_headers` at 100 rules. Hashed JS/CSS and unit art
+      // already exceed that as per-file entries, so they share one `/assets/*` prefix.
+      this.emitFile({ type: 'asset', fileName: '_headers', source:
+        `${root}assets/*\n  Cache-Control: public, max-age=31536000, immutable\n` });
     },
     transformIndexHtml: { order: 'post', handler(_html, {bundle}) {
       if (!bundle) return;
@@ -87,7 +98,7 @@ function gamePreloads(): Plugin {
         battle: { ...battle, js: battle.js.filter(file => file !== battleEntry) },
         run: dependencies([entry('src/app/startRunApp.ts')]),
         images: Object.values(battleAssets).map(asset => imageUrls[asset.runtimePath].slice(1)),
-        runImages: Object.values(imageUrls).map(path => path.slice(1)),
+        runImages: Object.values({...battleAssets,...desertAssets}).map(asset => imageUrls[asset.runtimePath].slice(1)),
       };
       // JSON is embedded as script text, never as executable content from a path.
       const data = JSON.stringify(plan).replaceAll('<', '\\u003c');
@@ -109,7 +120,10 @@ export default defineConfig({
         !(dungeonEngineChunk.test(filename) && dungeonEngineChunk.test(file))),
     },
   },
-  resolve: { alias: [{ find: /^phaser$/, replacement: phaserArcade }] },
+  resolve: { alias: [
+    { find: /^phaser$/, replacement: resolve('src/phaser/engine.js') },
+    { find: 'phaser-source', replacement: phaserSource },
+  ] },
   // Vite's dev dependency optimizer does not inherit the top-level define map.
   optimizeDeps: { rolldownOptions: { transform: { define: phaserDefines } } },
   define: { __BUILD_INFO__: JSON.stringify({ commit, dirty }), ...phaserDefines },

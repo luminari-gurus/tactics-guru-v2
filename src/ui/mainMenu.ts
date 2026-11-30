@@ -2,7 +2,7 @@ import { inspectMenuSave } from '../app/menuSaves';
 import { RunHistory } from '../app/RunHistory';
 import { readRunRecord, type RunRecord } from '../domain/runRecords';
 import { menuGameHref, routeHref } from '../app/routes';
-import { bothDungeonSlotsMissing, createDungeonStorage } from '../persistence/dungeonStorage';
+import { createDungeonStorage, resumableDungeonSlot } from '../persistence/dungeonStorage';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
 import { mountCombatControlsPreference } from './combatControls';
 import { mountCutscenePreference } from './cutscenePreference';
@@ -101,7 +101,7 @@ export function startMainMenu() {
     },
     new: () => {
       const review = createDungeonStorage().inspect();
-      if (bothDungeonSlotsMissing(review)) {
+      if (resumableDungeonSlot(review) === null) {
         try { sessionStorage.removeItem('tactics-guru:menu-new-dungeon-review'); } catch { /* The destination rechecks storage. */ }
         location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'new'));
         return;
@@ -141,7 +141,7 @@ export function startMainMenu() {
   recovery.onclick = () => { recovery.focus(); showRecovery(); };
   const secondary = element('nav'); secondary.className = 'menu-secondary'; secondary.setAttribute('aria-label', 'Other modes');
   for (const [route, label] of [['battle', 'Standalone battle'], ['run', 'Three-encounter run'], ['map', 'Map inspection']] as const) {
-    const link = element('a', label); link.href = route === 'map' ? routeHref(route, import.meta.env.BASE_URL) : menuGameHref(route, import.meta.env.BASE_URL); secondary.append(link);
+    const link = element('a', label); link.href = route === 'map' ? routeHref(route, import.meta.env.BASE_URL) : menuGameHref(route, import.meta.env.BASE_URL, 'new'); secondary.append(link);
   }
   content.append(title, nav, status, recovery, secondary, element('p', 'Choose your next adventure.'));
   main.append(art, content); document.body.append(main, dialog); refresh();

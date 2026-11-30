@@ -1,5 +1,5 @@
 import { testingProgress } from '../ui/testingProgress';
-import { consumeEntryIntent, resolveAppEntry, routeHref } from './routes';
+import { resolveAppEntry, routeHref } from './routes';
 import { menuReturnLink } from '../ui/menuReturn';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
 import { reportFailure } from '../telemetry/telemetry';
@@ -19,7 +19,6 @@ import { watchClassGuidancePreferences } from '../ui/classGuidancePreferences';
 
 const menuRun = new URLSearchParams(location.search).get('game') === 'run' &&
   resolveAppEntry(location.pathname, '', import.meta.env.BASE_URL).route === 'menu';
-consumeEntryIntent();
 const controller = new RunItemSession(freshRunSnapshot(crypto.randomUUID(), 13, context), context, null);
 const guidance = { dismissed: new Set<string>() };
 // The controller outlives its battle HUDs, including the reward/preparation screens.
@@ -47,7 +46,10 @@ const sound={enabled:false};
 const dialogs=new BattleDialogs(()=>host?.modalTransition(),()=>requestNew());
 window.fitDiagnostics=diagnosticsSnapshot;
 function button(label:string,run:()=>void,id?:string) {
- const node=document.createElement('button');node.type='button';node.textContent=label;if(id)node.id=id;node.addEventListener('click',run);return node;
+ const node=document.createElement('button');node.type='button';node.textContent=label;if(id)node.id=id;
+ // The next screen can put a different action under the second click of a double-click.
+ node.addEventListener('click', event => { if (event.detail <= 1) run(); });
+ return node;
 }
 function evidence() { container.dataset.runSnapshot=JSON.stringify(controller.snapshot); container.dataset.runBattleRecord=JSON.stringify(controller.completedBattle); }
 function fail(message:string,handled=true) {container.dataset.ready='false';if(handled)reportFailure('scene_load', { route: 'run' });showGameError(`Error: ${message}. Reload to retry.`);restart.disabled=false;}

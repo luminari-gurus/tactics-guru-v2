@@ -1,24 +1,29 @@
+import { regionalTerrainTints } from '../terrain/materials';
 import Phaser from 'phaser';
 import type { CellPosition, ContentCatalog, MapId } from '../content/types';
 import type { BattleEvent, BattleState } from '../domain/types';
-import { guardedEffect, movementBlockSource } from '../domain/effects';
+import { guardedEffect } from '../domain/effects';
 import { buildBoardPresentation, OCCUPANT_LAYER } from '../geometry/boardPresentation';
-import { CANOPY_ART, UNIT_ART, canopyBounds, canopyOccludes, unitBounds } from '../geometry/canopy';
+import { CANOPY_ART, canopyBounds, canopyOccludes, unitArtSize, unitBounds, unitOverlayOffsets } from '../geometry/canopy';
 import { boardBounds, fitBoard, orderTiles, projectTile, tileFaces, BASE_THICKNESS, ELEVATION_STEP, MAX_BOARD_SCALE, TILE_HEIGHT, TILE_WIDTH, type BoardRegion, type Bounds, type Point, type Tile } from '../geometry/iso';
-import { constrainView, DRAG_THRESHOLD, MAX_ZOOM, pickTileCandidates, screenToBoard, type View } from '../geometry/picking';
+import { constrainView, DRAG_THRESHOLD, faceContainsPoint, MAX_ZOOM, pickTileCandidates, screenToBoard, type View } from '../geometry/picking';
 import { HEALTH_BAR, HEALTH_COLORS, healthArc, healthBarScale, healthColor, healthFraction } from './healthBar';
-import { abilityPresentation, type SignatureKind } from './abilityPresentation';
+import { abilityPresentation, showsSnareBadge, type SignatureKind } from './abilityPresentation';
 import { combatPresentationTiming, type CombatPresentationTiming } from './combatPace';
 import { criticalImpacts, drawCriticalImpact, type CriticalImpact } from './criticalImpact';
 import type { TargetOverlay, HoverPreview } from '../ui/targetPreview';
 import { readCombatPacePreference } from '../ui/combatPacePreference';
 import { drawDesertLandmark } from './desertLandmark';
+import { tintedTerrainSurface } from './terrainSurface';
 
 const REACHABLE_COLOR = 0x46d7c7;
 const ACTIVE_COLOR = 0xffd36a;
 const SELECTED_COLOR = 0xffffff;
 const BOB_HEIGHT = 2;
 const BOB_CYCLE_MS = 1200;
+// A tile draws an opaque column top and a separate textured surface over it.
+// Split the fade across both layers so their combined opacity stays at 30%.
+const OCCLUDING_TERRAIN_LAYER_ALPHA = 1 - Math.sqrt(1 - 0.3);
 const cellKey = (cell: CellPosition): string => `${cell.x},${cell.y}`;
 const DEFAULT_COLUMN_COLORS = { left: 0x354538, right: 0x4c6050, top: 0x5b7157 } as const;
 const DESERT_LANDMARK_BOUNDS = { left: -27, top: -31, right: 27, bottom: 15 } as const;
@@ -48,6 +53,12 @@ export class BoardRenderer {
   private readonly canopies: { tile: Tile; graphics: Phaser.GameObjects.Graphics }[] = [];
   private readonly landmarks: { tile: Tile & { depth: number }; image: Phaser.GameObjects.Image }[] = [];
   private readonly surfaces: { tile: Tile; image: Phaser.GameObjects.Image }[] = [];
+  private readonly raisedTerrain: {
+    tile: Tile & { depth: number };
+    faces: readonly (readonly Point[])[];
+    column: Phaser.GameObjects.Image;
+    surface: Phaser.GameObjects.Container;
+  }[] = [];
   private view: View = { x: 0, y: 0, scale: 1 };
   // Layout constraints may temporarily clamp the camera; retain the last navigation intent.
   private navigationView: View = { x: 0, y: 0, scale: 1 };
@@ -66,7 +77,7 @@ export class BoardRenderer {
   private presentation: CombatPresentationTiming | null = null;
   private effect: { kind: SignatureKind; actorId: number; targetId: number; progress: number;
     from: Point; to: Point; feedback: {unitId: number; text: string; x: number; y: number; visible: boolean}[] } | null = null;
-  private effectLabels: {text: Phaser.GameObjects.Text; anchor: Point; kind: 'result'|'defeat'|'guard'}[] = [];
+  private effectLabels: {text: Phaser.GameObjects.Text; anchor: Point; kind: 'result'|'defeat'|'guard'; artHeight: number}[] = [];
   private criticalGraphics: Phaser.GameObjects.Graphics | null = null;
   private criticalEffects: (CriticalImpact & {center: Point; progress: number; visible: boolean; reducedMotion: boolean})[] = [];
 
@@ -168,7 +179,10 @@ export class BoardRenderer {
       const column = scene.add.image(point.x + columnBounds.left, point.y + columnBounds.top, columnKey)
         .setOrigin(0).setDisplaySize(TILE_WIDTH, columnBounds.bottom - columnBounds.top).setDepth(tile.depth);
       const surface = scene.add.container(point.x, point.y).setScale(1, TILE_HEIGHT / TILE_WIDTH).setDepth(tile.depth + 1);
-      const image = scene.add.image(0, 0, tile.surfaceAssetId).setOrigin(0.5)
+      const tint = regionalTerrainTints[tile.terrain];
+      const surfaceKey = tint === undefined || style?.surfaceTint !== undefined ? tile.surfaceAssetId
+        : tintedTerrainSurface(scene.textures, tile.surfaceAssetId, tint);
+      const image = scene.add.image(0, 0, surfaceKey).setOrigin(0.5)
         .setDisplaySize(TILE_WIDTH / Math.SQRT2, TILE_WIDTH / Math.SQRT2).setRotation(Math.PI / 4);
       if (style?.surfaceTint !== undefined) image.setTint(style.surfaceTint);
       surface.add(image);
@@ -177,6 +191,7 @@ export class BoardRenderer {
         .setOrigin(0).setDisplaySize(88,48).setDepth(tile.depth + 2);
       this.highlights.set(cellKey(tile), highlight);
       this.root.add([column, surface, highlight]);
+      if (tile.elevation > 0) this.raisedTerrain.push({ tile, faces: Object.values(tileFaces(tile)), column, surface });
       if (tile.desertLandmark) {
         const { left, top, right, bottom } = DESERT_LANDMARK_BOUNDS;
         const variant = tile.desertLandmark;
@@ -201,9 +216,10 @@ export class BoardRenderer {
     }
     for (const occupant of this.board.occupants) {
       const asset = catalog.assets[occupant.assetId];
+      const art = unitArtSize(asset);
       const image = scene.add.image(0, 0, occupant.assetId)
         .setOrigin(occupant.anchor.x / asset.runtimeWidth, occupant.anchor.y / asset.runtimeHeight)
-        .setDisplaySize(UNIT_ART.width, UNIT_ART.height);
+        .setDisplaySize(art.width, art.height);
       const ring = scene.add.graphics();
       this.images.set(occupant.id, image);
       this.rings.set(occupant.id, ring);
@@ -236,7 +252,8 @@ export class BoardRenderer {
     }), ...this.canopies.map(({ tile }) => canopyBounds(tile)),
       ...this.solidTiles.flatMap(tile => this.board.occupants.map(occupant => {
         const asset = catalog.assets[occupant.assetId];
-        return unitBounds(tile, { x: occupant.anchor.x / asset.runtimeWidth, y: occupant.anchor.y / asset.runtimeHeight });
+        return unitBounds(tile, { x: occupant.anchor.x / asset.runtimeWidth, y: occupant.anchor.y / asset.runtimeHeight },
+          unitArtSize(asset));
       }))];
     this.reducedMotion.addEventListener('change', this.motionChanged);
     scene.events.on(Phaser.Scenes.Events.UPDATE, this.updateBob);
@@ -349,8 +366,7 @@ export class BoardRenderer {
       this.drawHealth(unit.id, healthFraction(unit.hp, definition.stats.maxHp), unit.hp > 0);
       this.placeHealth(unit.id, position, unitDepth);
       this.guardBadges.get(unit.id)!.setVisible(guardedEffect(unit) !== null);
-      this.snareBadges.get(unit.id)!.setVisible(unit.movementBlock?.abilityId === 'ability:frost_snare'
-        && !!movementBlockSource(unit, snapshot.units));
+      this.snareBadges.get(unit.id)!.setVisible(showsSnareBadge(unit, snapshot.units));
       this.placeBadges(unit.id, position, unitDepth);
       const ring = this.rings.get(unit.id)!.clear().setDepth(depth + 2.25).setVisible(unit.hp > 0);
       ring.lineStyle(unit.id === activeId ? 3 : 2, unit.id === activeId ? ACTIVE_COLOR : unit.side === 'player' ? 0x6ddbf5 : 0xf17a73)
@@ -361,19 +377,49 @@ export class BoardRenderer {
         if (unit.hp <= 0) return false;
         const tile = this.byCell.get(cellKey(unit.cell))!;
         const image = this.images.get(unit.id)!;
-        const art = unitBounds(tile, { x: image.originX, y: image.originY });
+        const art = unitBounds(tile, { x: image.originX, y: image.originY },
+          { width: image.displayWidth, height: image.displayHeight });
         return canopyOccludes(canopy.tile, tile, { ...art, top: art.top - BOB_HEIGHT }, this.catalog.maps[this.mapId].height);
       });
       canopy.graphics.setAlpha(overlaps ? CANOPY_ART.fadedAlpha : 1);
     }
+    this.updateTerrainOcclusion(snapshot);
     this.syncBob();
     this.root.sort('depth');
     this.publish();
   }
 
+  private updateTerrainOcclusion(snapshot: BattleState): void {
+    if (!this.raisedTerrain.length) return;
+    const living = snapshot.units.filter(unit => unit.hp > 0).map(unit => {
+      const tile = this.byCell.get(cellKey(unit.cell))!;
+      const moving = this.moving?.unitId === unit.id ? this.moving : null;
+      const anchor = moving?.point ?? projectTile(tile);
+      const image = this.images.get(unit.id)!;
+      return {
+        depth: moving?.depth ?? tile.depth,
+        center: {
+          x: anchor.x + (0.5 - image.originX) * image.displayWidth,
+          y: anchor.y + (0.5 - image.originY) * image.displayHeight,
+        },
+      };
+    });
+    // Keep the painter order and tile hit testing intact. An elevated foreground
+    // face can cover a unit's body even though its cell and target are still live.
+    for (const { tile, faces, column, surface } of this.raisedTerrain) {
+      const occludes = living.some(({ depth, center }) => tile.depth > depth
+        && center.x >= column.x && center.x <= column.x + column.displayWidth
+        && center.y >= column.y && center.y <= column.y + column.displayHeight
+        && faces.some(face => faceContainsPoint(face, center)));
+      const alpha = occludes ? OCCLUDING_TERRAIN_LAYER_ALPHA : 1;
+      column.setAlpha(alpha);
+      surface.setAlpha(alpha);
+    }
+  }
+
   /** Tween view objects only; snapshots and command results remain unchanged. */
   animate(before: BattleState, after: BattleState, events: readonly BattleEvent[]): { done: Promise<void>; cancel: () => void } {
-    const move = events.find((e): e is Extract<BattleEvent,{type:'moved'}> => e.type==='moved');
+    const move = events.find((e): e is Extract<BattleEvent,{type:'moved' | 'pushed'}> => e.type==='moved' || e.type==='pushed');
     const {signature, feedback} = abilityPresentation(events);
     const criticals = criticalImpacts(events);
     const criticalTargets = new Set(criticals.map(impact => impact.targetId));
@@ -390,26 +436,31 @@ export class BoardRenderer {
     const anchor=(id:number)=>projectTile(this.byCell.get(cellKey(before.units.find(u=>u.id===id)!.cell))!);
     for(const item of feedback) {
       const p=anchor(item.unitId);
-      const y=p.y+(item.kind==='guard'?16:item.kind==='defeat'?-88:-64);
+      const artHeight=this.images.get(item.unitId)!.displayHeight;
+      const offsets=unitOverlayOffsets(artHeight);
+      const y=p.y+(item.kind==='guard'?16:item.kind==='defeat'?offsets.defeat:offsets.damage);
       const text=this.scene.add.text(p.x,y,item.text,{fontFamily:'sans-serif',fontSize:'18px',fontStyle:'bold',
         color:item.kind==='guard'?'#a9f3e6':'#ffffff',backgroundColor:'#172033',padding:{x:4,y:2}})
         .setResolution(2).setOrigin(0.5).setDepth(10001).setVisible(!signature || timing.reducedMotion);
       this.root.add(text);labels.push(text);
-      this.effectLabels.push({text,anchor:p,kind:item.kind});
+      this.effectLabels.push({text,anchor:p,kind:item.kind,artHeight});
     }
     const graphics=signature && !timing.reducedMotion ? this.scene.add.graphics().setDepth(10000) : null;
     if(graphics && signature){
       this.root.add(graphics);
       const a=anchor(signature.actorId),b=anchor(signature.targetId);
+      const fromChest=unitOverlayOffsets(this.images.get(signature.actorId)!.displayHeight).chest;
+      const toChest=unitOverlayOffsets(this.images.get(signature.targetId)!.displayHeight).chest;
       this.effect={kind:signature.kind,actorId:signature.actorId,targetId:signature.targetId,progress:0,
-        from:{x:a.x,y:a.y-28},to:{x:b.x,y:b.y-28},
+        from:{x:a.x,y:a.y+fromChest},to:{x:b.x,y:b.y+toChest},
         feedback:feedback.map((item,i)=>({unitId:item.unitId,text:item.text,x:labels[i].x,y:labels[i].y,visible:false}))};
     }
     // Each accepted critical owns one burst for this presentation. Draw frames on
     // the existing tween; redraws, camera changes and resume never create impacts.
     this.criticalEffects = criticals.map(impact => {
       const point = anchor(impact.targetId);
-      return {...impact, center:{x:point.x,y:point.y-28}, progress:0,
+      const chest=unitOverlayOffsets(this.images.get(impact.targetId)!.displayHeight).chest;
+      return {...impact, center:{x:point.x,y:point.y+chest}, progress:0,
         visible:!signature || timing.reducedMotion, reducedMotion:timing.reducedMotion};
     });
     if(this.criticalEffects.length){
@@ -520,10 +571,12 @@ export class BoardRenderer {
           if(unit.hp<=0)return false;
           const tile=unit.id===move.unitId?movingTile:this.byCell.get(cellKey(unit.cell))!;
           const image=this.images.get(unit.id)!;
-          return canopyOccludes(canopy.tile,tile,unitBounds(tile,{x:image.originX,y:image.originY}),this.catalog.maps[this.mapId].height);
+          return canopyOccludes(canopy.tile,tile,unitBounds(tile,{x:image.originX,y:image.originY},
+            {width:image.displayWidth,height:image.displayHeight}),this.catalog.maps[this.mapId].height);
         });
         canopy.graphics.setAlpha(overlaps?CANOPY_ART.fadedAlpha:1);
       }
+      this.updateTerrainOcclusion(before);
       this.root.sort('depth');
       const game=document.querySelector<HTMLElement>('#game')!;
       const report=JSON.parse(game.dataset.battleReport!);
@@ -535,6 +588,7 @@ export class BoardRenderer {
       unit.health.screen={x:screen.x,y:screen.y};
       unit.guard=this.badgeReport(this.guardBadges.get(move.unitId)!);
       unit.snare=this.badgeReport(this.snareBadges.get(move.unitId)!);
+      report.fadedTerrain = this.fadedTerrainReport();
       game.dataset.battleReport=JSON.stringify(report);
     },onComplete:finish});
     return {done,cancel:finish};
@@ -584,7 +638,7 @@ export class BoardRenderer {
   private placeBadges(id:number, point:Point, depth:number):void {
     // Both status symbols stay at least 12 CSS pixels wide at fitted mobile scale.
     const scale=Math.max(1,12/(14*this.view.scale));
-    const x=point.x-UNIT_ART.width/2-9*scale;
+    const x=point.x-this.images.get(id)!.displayWidth/2-9*scale;
     // Stay attached in board space; the canvas clip hides offscreen annotations.
     for(const badge of [this.guardBadges.get(id)!,this.snareBadges.get(id)!])badge.setPosition(
       x,
@@ -621,11 +675,12 @@ export class BoardRenderer {
     // Keep labels legible when the whole board is fitted into short mobile viewports.
     // Coordinates remain board-local, including the extra separation for defeat.
     const scale=Math.max(1,14/(18*this.view.scale));
-    this.effectLabels.forEach(({text,anchor,kind})=>{
+    this.effectLabels.forEach(({text,anchor,kind,artHeight})=>{
       text.setScale(scale);
       const height=text.height*scale;
+      const result=unitOverlayOffsets(artHeight).result;
       const y=kind==='guard'?anchor.y+height/2+6/this.view.scale
-        :anchor.y-54-height/2-(kind==='defeat'?height+3/this.view.scale:0);
+        :anchor.y+result-height/2-(kind==='defeat'?height+3/this.view.scale:0);
       text.setPosition(anchor.x,y);
     });
     // Keep each unit's result/defeat stack readable inside the clipped region.
@@ -755,12 +810,18 @@ export class BoardRenderer {
     for(const {unit,tile} of units){
       if(tile.depth+OCCUPANT_LAYER<depth)continue;
       const image=this.images.get(unit.id)!;
-      const bounds=unitBounds(tile,{x:image.originX,y:image.originY});
+      const bounds=unitBounds(tile,{x:image.originX,y:image.originY},
+        {width:image.displayWidth,height:image.displayHeight});
       if(!this.hitsImage(local,bounds,image))continue;
       artTile=tile;
       break;
     }
     return artTile ? [artTile,...candidates.filter(candidate=>cellKey(candidate)!==cellKey(artTile))] : candidates;
+  }
+
+  private fadedTerrainReport() {
+    return this.raisedTerrain.filter(({ column }) => column.alpha < 1)
+      .map(({ tile, column, surface }) => ({ x: tile.x, y: tile.y, columnAlpha: column.alpha, surfaceAlpha: surface.alpha }));
   }
 
   private publish(): void {
@@ -795,7 +856,8 @@ export class BoardRenderer {
             position:{x:bar.x,y:bar.y},screen:{x:screen.x,y:screen.y},depth:bar.depth,scale:bar.scaleX,
             interactive:!!bar.input};
         })(),
-        assetId: image.texture.key, origin: { x: image.originX, y: image.originY }, depth: image.depth,
+        assetId: image.texture.key, origin: { x: image.originX, y: image.originY },
+        display: { width: image.displayWidth, height: image.displayHeight }, depth: image.depth,
         position: { x: image.x, y: image.y }, bobOffset, baseAnchorError: Math.hypot(base.x - actual.x, base.y - actual.y), anchorError: Math.hypot(expected.x - actual.x, expected.y - actual.y) };
     });
     const { x, y, scale } = this.view;
@@ -815,6 +877,7 @@ export class BoardRenderer {
       depthOrder: this.root.list.map(object => Number('depth' in object ? object.depth : 0)),
       surfaceCornerError: Math.max(...surfaceErrors),
       canopies: this.canopies.map(({ tile, graphics }) => ({ tile, depth: graphics.depth, alpha: graphics.alpha })),
+      fadedTerrain: this.fadedTerrainReport(),
       bounds: { left: x + this.bounds.left * scale, right: x + this.bounds.right * scale,
         top: y + this.bounds.top * scale, bottom: y + this.bounds.bottom * scale },
     });

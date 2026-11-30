@@ -5,23 +5,44 @@ import { applyBiome } from '../../src/map/biomes';
 import { DEFAULT_BEHAVIORS, stepMovement } from '../../src/map/movement';
 import { HERO_PROGRESSION } from '../../src/content/progression';
 import { assert, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { dungeonCapacityFixture, dungeonVictoryBoundary } from '../helpers/dungeonFixtures';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dungeonCapacityFixture, dungeonVictoryBoundary, walkWitness } from '../helpers/dungeonFixtures';
 import { dungeonStairStatus, clearedDungeonSlots, freshDungeon, newDungeonSeed, stepDungeon, dungeonBattle, dungeonOffer, floorDescriptor, floorMap, FloorCache, dungeonSeed, readDungeon, travelDungeon, startDungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, type DungeonState, type DungeonResult } from '../../src/domain/dungeon';
-import { encodeDungeon, decodeDungeon, encodeDungeonRollback, utf8Bytes } from '../../src/domain/dungeonSaveEnvelope';
+import { encodeDungeon, decodeDungeon, encodeDungeonRollback, WALL_SIGHT_STATS_SAVE_FORMAT, utf8Bytes } from '../../src/domain/dungeonSaveEnvelope';
 import { dungeonContent, dungeonIdentity, previousDungeonIdentity } from '../../src/content/dungeon';
-import { bothDungeonSlotsMissing, createDungeonStorage, serializeBrowserDungeonWrite, DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
+import { bothDungeonSlotsMissing, createDungeonStorage, resumableDungeonSlot, serializeBrowserDungeonWrite, DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_KEYS, DUNGEON_RECENT_BACKUP_KEY } from '../../src/persistence/dungeonStorage';
 import { DungeonSession } from '../../src/app/DungeonSession';
-import { LEGACY_ENCOUNTER_POLICY, selectDungeonEncounter } from '../../src/domain/dungeonEncounters';
-import { priorDungeonEnvelope } from '../helpers/dungeonFixtures';
+import { LEGACY_ENCOUNTER_POLICY, encounterBattleCatalog, selectDungeonEncounter } from '../../src/domain/dungeonEncounters';
+import { coldDungeonHistory, priorDungeonEnvelope } from '../helpers/dungeonFixtures';
 import { dispatch } from '../../src/domain/turns';
 import { canonical, hashJson } from '../../src/domain/contentIdentity';
-import { dungeonEncounterCatalog, dungeonBattleCatalog } from '../../src/content/dungeonEncounters';
+import { dungeonEncounterCatalog } from '../../src/content/dungeonEncounters';
 import { resolveBattlefield } from '../../src/domain/battlefield';
 import { RunHistory } from '../../src/app/RunHistory';
 import { createRunRecordsStorage, RUN_RECORD_KEYS, selectedRunRecords } from '../../src/persistence/runRecordsStorage';
 import * as battlefields from '../../src/domain/battlefield';
 import { freshRunStats } from '../../src/domain/runStats';
+
+it.each([
+  { behavior: 'chase', slot: 1, expected: { x: 4, y: 7 } },
+  { behavior: 'block', slot: 2, expected: { x: 5, y: 8 } },
+])('saves the $behavior enemy at the correct cell after a dungeon step', ({ slot, expected }) => {
+  const base = freshDungeon('pursuit', 0);
+  const floor = base.floors[0];
+  const exploration = movableExploration(floor.exploration, floor.descriptor.seed, 0, 'ready');
+  // The player walks south from (6,7) to (6,8), two columns east of the pursuing enemy.
+  const pois = exploration.pois.map((poi, index) => ({
+    ...poi, ...(index === slot ? { x: 4, y: 8 } : index === 0 ? { x: 14, y: 12 } : { x: 13, y: 13 }),
+  }));
+  const width = floorMap(floor.descriptor).width;
+  const state = atCell({ ...base, floors: [{ ...floor, exploration: { ...exploration, pois } }] }, 7 * width + 6);
+  const result = stepDungeon(state, { id: state.id, revision: state.revision, depth: 1, destination: 8 * width + 6 });
+  assert(result.ok);
+  expect(result.state.floors[0].exploration.pois[slot]).toMatchObject(expected);
+  const save = encodeDungeon(result.state);
+  assert(save.ok);
+  expect(decodeDungeon(save.text)).toEqual({ ok: true, state: result.state });
+});
 
 it('projects stair eligibility for both exploration versions without changing state or travel rejections', () => {
   const base = freshDungeon('stair-status', 1), descriptor = floorDescriptor(base.seed, 2);
@@ -71,6 +92,32 @@ it('checkpoints eligible exploration time without counting paused or closed sess
   now = 100000; owner = new DungeonSession(initial, storage, null, () => now);
   assert(owner.continue(owner.inspect())); owner.setPlaytimeActive(true); now += 250;
   (await owner.flushPlaytime()); expect(owner.snapshot.stats?.activeMs).toBe(750);
+});
+
+it('starts legacy reward playtime at the first exploration checkpoint after decline', async () => {
+  let now = 0;
+  const initial = dungeonCapacityFixture(), data = memory(), storage = createDungeonStorage(() => data);
+  assert(storage.save(initial).ok);
+  const session = new DungeonSession(initial, storage, null, () => now);
+  assert(session.continue(session.inspect()));
+  assert(await session.dispatch({ ...dungeonBoundary(initial), type: 'declineReward', offerId: initial.offer!.id }));
+  const declined = session.snapshot;
+  expect(declined).toMatchObject({ phase: 'ready', offer: null, ownership: initial.ownership });
+  expect(declined.revision).toBe(initial.revision + 1);
+  expect(declined.stats).toBeUndefined();
+  session.setPlaytimeActive(true);
+  now = 250;
+  await session.flushPlaytime();
+  const saved = storage.inspect().primary; assert(saved.status === 'valid');
+  expect(saved.state).toEqual({ ...declined, stats: { ...freshRunStats('since-upgrade'), activeMs: 250 } });
+  session.dispose();
+  const resumed = new DungeonSession(initial, storage, null, () => now);
+  assert(resumed.continue(resumed.inspect()));
+  expect(resumed.snapshot).toEqual(saved.state);
+  const entered = walkWitness(resumed.snapshot);
+  expect(entered.phase).toBe('battle');
+  expect(entered.activeBattle?.outcome).toBe('ongoing');
+  resumed.dispose();
 });
 
 it('clears an unsaved status when a later clock checkpoint recovers storage', async () => {
@@ -135,11 +182,28 @@ it('counts published exploration exactly once across reload and preserves counte
 });
 const good = (r: DungeonResult) => { expect(r.ok).toBe(true); if (!r.ok) throw Error(r.reason); return r.state; };
 const fresh = () => freshDungeon('test-dungeon', 13);
+// These histories share a seed. Cache only the durable descriptor and give each fixture its own copy.
+const historyDescriptors = new Map<string, ReturnType<typeof floorDescriptor>>();
+function historicalFloor(seed: number, depth: number, stair: 'upstairs' | 'downstairs', completed: number) {
+  const cache = new FloorCache(1);
+  const key = `${seed}:${depth}`;
+  let saved = historyDescriptors.get(key);
+  if (!saved) {
+    saved = floorDescriptor(seed, depth, cache);
+    historyDescriptors.set(key, saved);
+  }
+  const descriptor = structuredClone(saved);
+  const position = descriptor[stair];
+  return { descriptor, position, completed, exploration: freshExploration(descriptor.seed, position, floorMap(descriptor, cache)) };
+}
 it.each(['issue-165/dungeon.json','issue-166/dungeon.json','issue-166/dungeon-main8.json'])('retains exact %s previous-format dungeon bytes for recovery/export without migration',fixture=>{
-  const raw=readFileSync(`tests/fixtures/saves/${fixture}`,'utf8'),data=new Map([[DUNGEON_KEYS.primary,raw],[DUNGEON_KEYS.backup,raw]]);
+  const raw=readFileSync(`tests/fixtures/saves/${fixture}`,'utf8'),primary = ' ' + raw, backup = raw + '\n', data=new Map([[DUNGEON_KEYS.primary,primary],[DUNGEON_KEYS.backup,backup]]);
   const storage={getItem:(key:string)=>data.get(key as typeof DUNGEON_KEYS.primary)??null,setItem:(key:string,value:string)=>{throw Error(`Unexpected write ${key} ${value.length}`);},removeItem:()=>{throw Error('Unexpected removal');}};
-  const store=createDungeonStorage(()=>storage),review=store.inspect();expect(review.primary).toEqual({status:'invalid',text:raw,reason:'incompatible'});
-  expect(store.save(fresh())).toEqual({ok:false,reason:'recoveryRequired'});expect(new DungeonSession(fresh(),store).exports(review).map(v=>v.text)).toContain(raw);expect(data.get(DUNGEON_KEYS.primary)).toBe(raw);
+  const store=createDungeonStorage(()=>storage),review=store.inspect();expect(review.primary).toEqual({status:'invalid',text:primary,reason:'incompatible'});
+  expect(review.backup).toEqual({status:'invalid',text:backup,reason:'incompatible'});
+  expect(store.save(fresh())).toEqual({ok:false,reason:'recoveryRequired'});expect(new DungeonSession(fresh(),store).exports(review)).toEqual([
+    { label: 'primary save', text: primary }, { label: 'backup save', text: backup },
+  ]);
 });
 it.each(['active', 'reward'])('loads the exact pre-consumable dungeon %s save and preserves its pending offer or battle', phase => {
   const text = readFileSync(`tests/fixtures/saves/issue-172/dungeon-${phase}.json`, 'utf8');
@@ -219,7 +283,7 @@ it.each([false, true])('keeps a pre-fog backup after repeated writes (migrated: 
   expect(changed.state.floors[0].exploration.sightVersion).toBeUndefined();
 });
 
-it('keeps the previous exact checkpoint when a backup rotation is interrupted', () => {
+it('keeps the previous exact checkpoint when a backup rotation is interrupted', async () => {
   const initial = fresh(), data = memory(), storage = createDungeonStorage(() => data);
   expect(storage.save(initial).ok).toBe(true);
   const floor = initial.floors[0], map = floorMap(floor.descriptor);
@@ -236,7 +300,11 @@ it('keeps the previous exact checkpoint when a backup rotation is interrupted', 
   const backup = currentStorage.inspect().backup; assert(backup.status === 'valid');
   expect(backup.state).toEqual(initial);
   const session = new DungeonSession(next, currentStorage), reviewed = session.inspect();
+  const continued = new DungeonSession(next, currentStorage);
+  assert(continued.continue(continued.inspect(), 'backup'));
   write(DUNGEON_BACKUP_CHECKPOINT_KEY, 'corrupt');
+  expect(await continued.save()).toBe(false);
+  expect(continued.status).toContain('changed');
   expect(session.continue(reviewed, 'backup')).toBe(false);
   const fallback = currentStorage.inspect().backup; assert(fallback.status === 'valid');
   expect(fallback.state.floors[0].exploration.sightVersion).toBeUndefined();
@@ -284,6 +352,55 @@ function win(s: DungeonState) {
   return good(acceptDungeonBattle(s, { ...b, outcome: 'playerWin', units: b.units.map(u => u.side === 'enemy' ? { ...u, hp: 0 } : u) }));
 }
 
+it('commits level-up healing and victory statistics once when presentation completion is repeated', async () => {
+  const fixture = dungeonVictoryBoundary(1, 1); assert(fixture);
+  const data = memory(), storage = createDungeonStorage(() => data);
+  assert(storage.save(fixture.snapshot).ok);
+  const dungeon = new DungeonSession(fixture.snapshot, storage);
+  assert(dungeon.continue(dungeon.inspect()));
+  const battle = await dungeon.startEncounter(); assert(battle);
+  battle.prepare(fixture.command);
+  const step = battle.confirm(); assert(step);
+  const committed = dungeon.snapshot;
+  const expected = good(acceptDungeonBattle(fixture.snapshot, battle.state));
+  expect(committed).toEqual({ ...expected, stats: expect.objectContaining({
+    coverage: 'since-upgrade', enemiesKilled: 1, movesTaken: 0,
+    boundary: { battle: 1, command: battle.state.commandCount },
+  }) });
+  const leveled = committed.party.filter((hero, i) => hero.level > fixture.snapshot.party[i].level);
+  expect(leveled.length).toBeGreaterThan(0);
+  for (const hero of leveled) expect(hero.hp).toBe(hero.maxHp);
+  expect(committed.phase).toBe('reward');
+  battle.finishPresentation(step.token);
+  expect(battle.phase).toBe('ended');
+  battle.finishPresentation(step.token);
+  expect(dungeon.snapshot).toEqual(committed);
+});
+
+it('discards a pending victory presentation when replacing a saved dungeon', async () => {
+  const fixture = dungeonVictoryBoundary(1, 0); assert(fixture);
+  const data = memory();
+  const storage = createDungeonStorage(() => data);
+  assert(storage.save(fixture.snapshot).ok);
+  const dungeon = new DungeonSession(fixture.snapshot, storage);
+  assert(dungeon.continue(dungeon.inspect()));
+  const battle = await dungeon.startEncounter(); assert(battle);
+  battle.prepare(fixture.command);
+  const step = battle.confirm(); assert(step);
+  expect(battle.phase).toBe('presenting');
+  expect(dungeon.completedBattle).toBeTruthy();
+
+  assert(await dungeon.replace(dungeon.inspect(), 'replacement-dungeon', fixture.snapshot.seed + 1));
+  const replacement = dungeon.snapshot;
+  const saved = data.getItem(DUNGEON_KEYS.primary);
+  expect(replacement.ownership).toEqual({ consumables: [], equipment: [], assignments: [] });
+  battle.finishPresentation(step.token);
+  expect(battle.phase).toBe('disposed');
+  expect(dungeon.completedBattle).toBeNull();
+  expect(dungeon.snapshot).toEqual(replacement);
+  expect(data.getItem(DUNGEON_KEYS.primary)).toBe(saved);
+});
+
 it.each([false, true])('versions final reward saves and keeps a rollback checkpoint (tracked: %s)', tracked => {
   const fixture = dungeonVictoryBoundary(5, 2); assert(fixture);
   const entry = tracked ? { ...fixture.snapshot, stats: freshRunStats() } : fixture.snapshot;
@@ -295,6 +412,11 @@ it.each([false, true])('versions final reward saves and keeps a rollback checkpo
   const claimed = good(dungeonItem(pending, {
     ...dungeonBoundary(pending), type: 'claimReward', offerId: offer.id, itemId: charm.itemId,
   }));
+  expect(claimed.phase).toBe('ready');
+  expect(claimed.offer).toBeNull();
+  expect(claimed.ownership.equipment.map(item => item.itemId)).toEqual([
+    ...pending.ownership.equipment.map(item => item.itemId), charm.itemId,
+  ]);
   const declined = good(dungeonItem(pending, {
     ...dungeonBoundary(pending), type: 'declineReward', offerId: offer.id,
   }));
@@ -329,6 +451,67 @@ it.each([false, true])('versions final reward saves and keeps a rollback checkpo
   const reopened = createDungeonStorage(() => data).inspect();
   expect(reopened.primary).toMatchObject({ status: 'valid', state: descended });
   expect(reopened.backup).toEqual(checkpoint);
+});
+
+it.each([false, true])('keeps rolling recovery and a pre-Hobgoblin rollback checkpoint (tracked: %s)', tracked => {
+  const seed = Array.from({ length: 64 }, (_, index) => index)
+    .find(index => selectDungeonEncounter(index, 2, 1).mapId === 'hobgoblin_formation');
+  assert(seed !== undefined);
+  const before = good(readDungeon(atDownstairs(clearFloor(freshDungeon('hobgoblin-rollback', seed, undefined, tracked)))));
+  const data = memory(), store = createDungeonStorage(() => data);
+  expect(store.save(before)).toEqual({ ok: true });
+
+  const entered = good(travelDungeon(before, 'descend', before.revision));
+  expect(store.save(entered)).toEqual({ ok: true });
+  const checkpoint = store.inspect().backup;
+  assert(checkpoint.status === 'valid');
+  expect(checkpoint.state).toEqual(before);
+
+  const finishedSecond = good(readDungeon(clearFloor(entered)));
+  expect(store.save(finishedSecond)).toEqual({ ok: true });
+  const third = good(travelDungeon(finishedSecond, 'descend', finishedSecond.revision));
+  const reopened = createDungeonStorage(() => data);
+  expect(reopened.save(third)).toEqual({ ok: true });
+  expect(reopened.inspect()).toMatchObject({
+    primary: { status: 'valid', state: third },
+    backup: { status: 'valid', state: finishedSecond },
+  });
+  expect(data.getItem(DUNGEON_KEYS.backup)).toBe(checkpoint.text);
+
+  // The previous build can save from the rollback checkpoint while leaving the newer key alone.
+  const rolledBack = memory();
+  for (const [key, text] of data.values) rolledBack.setItem(key, text);
+  const previousBuildSave = encodeDungeon({ ...before, revision: before.revision + 1 });
+  assert(previousBuildSave.ok);
+  rolledBack.setItem(DUNGEON_KEYS.primary, previousBuildSave.text);
+  const upgradedAgain = createDungeonStorage(() => rolledBack);
+  expect(upgradedAgain.inspect().backup).toEqual(checkpoint);
+  expect(upgradedAgain.remove('primary', previousBuildSave.text)).toEqual({ ok: true });
+  expect(upgradedAgain.inspect().backup).toEqual(checkpoint);
+  expect(rolledBack.getItem(DUNGEON_RECENT_BACKUP_KEY)).toBeNull();
+
+  data.setItem(DUNGEON_KEYS.primary, 'corrupt');
+  const recovery = createDungeonStorage(() => data);
+  const recent = data.getItem(DUNGEON_RECENT_BACKUP_KEY);
+  assert(recent);
+  data.setItem(DUNGEON_RECENT_BACKUP_KEY, recent + '!');
+  expect(recovery.inspect().backup).toEqual(checkpoint);
+  data.setItem(DUNGEON_RECENT_BACKUP_KEY, recent);
+  const session = new DungeonSession(before, recovery);
+  const review = session.inspect();
+  expect(resumableDungeonSlot(review)).toBe('backup');
+  expect(session.continue(review)).toBe(true);
+  expect(session.snapshot).toEqual(finishedSecond);
+  expect(recovery.remove('primary', 'corrupt')).toEqual({ ok: true });
+  expect(recovery.save(finishedSecond, null)).toEqual({ ok: true });
+  const resumed = recovery.inspect().backup;
+  assert(resumed.status === 'valid');
+  expect(resumed.state).toEqual(finishedSecond);
+  expect(data.getItem(DUNGEON_KEYS.backup)).toBe(checkpoint.text);
+  expect(recovery.remove('backup', resumed.text, null)).toEqual({ ok: true });
+  expect(data.getItem(DUNGEON_KEYS.backup)).toBeNull();
+  expect(data.getItem(DUNGEON_RECENT_BACKUP_KEY)).toBeNull();
+  session.dispose();
 });
 
 export function clearFloor(s: DungeonState) {
@@ -379,6 +562,30 @@ describe('dungeon run history boundaries', () => {
     expect(f.rows()).toHaveLength(1);
     expect([f.m.getItem(DUNGEON_KEYS.primary), f.m.getItem(DUNGEON_KEYS.backup)]).toEqual(bytes);
   });
+  it.each(['primary', 'backup'] as const)('refuses stale Retry and records defeat from the %s slot', async slot => {
+    const f = fixture(), entry = good(startDungeonBattle(atEncounter(fresh()))), battle = entry.activeBattle!;
+    const defeated = good(acceptDungeonBattle(entry, { ...battle, outcome: 'playerLoss',
+      units: battle.units.map(unit => unit.side === 'player' ? { ...unit, hp: 0 } : unit) }));
+    assert(f.storage.save(entry).ok);
+    const owner = new DungeonSession(entry, f.storage, f.history);
+    assert(owner.continue(owner.inspect()));
+    assert(f.storage.save(defeated).ok);
+    if (slot === 'backup') {
+      // A previous client may already have rotated the defeat out of primary.
+      f.m.setItem(DUNGEON_KEYS.backup, f.m.getItem(DUNGEON_KEYS.primary)!);
+      const saved = encodeDungeon(entry); assert(saved.ok);
+      f.m.setItem(DUNGEON_KEYS.primary, saved.text);
+    }
+    const review = owner.inspect();
+    expect(await owner.retry(review)).toBe(false);
+    expect(owner.status).toContain('defeat');
+    expect(await owner.save()).toBe(false);
+    expect(f.storage.inspect()).toEqual(review);
+    expect(resumableDungeonSlot(review)).toBeNull();
+    await f.history.reconcileDungeonDefeat(review);
+    await f.history.reconcileDungeonDefeat(review);
+    expect(f.rows()).toMatchObject([{ id: entry.id, outcome: 'defeat' }]);
+  });
   it.each(['unsaved', 'changed', 'lock-denied'] as const)('records a legally accepted defeat independently of active saves %s', async mode => {
     const f = fixture(), initial = fresh(), injured = atEncounter({ ...initial,
       party: initial.party.map(hero => ({ ...hero, hp: hero.heroId === 'fighter' ? 1 : 0 })),
@@ -403,6 +610,34 @@ describe('dungeon run history boundaries', () => {
     expect([f.m.getItem(DUNGEON_KEYS.primary), f.m.getItem(DUNGEON_KEYS.backup)]).toEqual(bytes);
     session.dispose();
   });
+  it('continues a counter-only save read-only and ranks only known statistics on replacement', async () => {
+    const f = fixture();
+    const raw = readFileSync('tests/fixtures/saves/issue-270/counter-dungeon-v1.json', 'utf8');
+    const old = JSON.parse(raw).payload;
+    f.m.setItem(DUNGEON_KEYS.primary, raw);
+    f.m.setItem(DUNGEON_KEYS.backup, raw);
+    const session = new DungeonSession(fresh(), f.storage, f.history);
+    assert(session.continue(session.inspect()));
+    await f.history.whenIdle();
+    const stats = { version: 2, coverage: 'whole-run', timeCoverage: 'since-upgrade',
+      enemiesKilled: old.stats.enemiesKilled, movesTaken: old.stats.movesTaken };
+    expect(session.snapshot.stats).toMatchObject(stats);
+    expect([f.m.getItem(DUNGEON_KEYS.primary), f.m.getItem(DUNGEON_KEYS.backup)]).toEqual([raw, raw]);
+
+    assert(await session.replace(session.inspect(), 'timed-new-dungeon', 14));
+    await f.history.whenIdle();
+    const history = selectedRunRecords(f.records.inspect());
+    assert(history);
+    expect(history.records).toMatchObject([{ id: old.id, stats }]);
+    expect(history.bests.dungeon.enemiesKilled?.id).toBe(old.id);
+    expect(history.bests.dungeon.movesTaken?.id).toBe(old.id);
+    expect(history.bests.dungeon.activeMs).toBeUndefined();
+    const next = JSON.parse(f.m.getItem(DUNGEON_KEYS.primary)!);
+    expect(next).toMatchObject({ format: WALL_SIGHT_STATS_SAVE_FORMAT, payload: {
+      id: 'timed-new-dungeon', stats: { version: 2, coverage: 'whole-run', timeCoverage: 'whole-run' },
+    } });
+    session.dispose();
+  });
   it('does not end a cleared floor or continued descent, and records the reviewed old journey rather than a placeholder', async () => {
     const f = fixture(), cleared = atStairApproach(clearFloor(fresh())); assert(f.storage.save(cleared).ok);
     const session = new DungeonSession(freshDungeon('placeholder', 14), f.storage, f.history);
@@ -418,11 +653,11 @@ describe('dungeon run history boundaries', () => {
     const session = new DungeonSession(initial, f.storage, f.history); assert(session.continue(session.inspect())); await f.history.whenIdle();
     const review = session.inspect(), before = [f.m.getItem(DUNGEON_KEYS.primary), f.m.getItem(DUNGEON_KEYS.backup)];
     if (failure === 'stale') f.m.setItem(DUNGEON_KEYS.primary, 'changed while reviewing');
-    else { const remove = f.m.removeItem; f.m.removeItem = key => { if (key === DUNGEON_KEYS.primary) throw Error('denied'); remove(key); }; }
+    else { const write = f.m.setItem; f.m.setItem = (key, text) => { if (key === DUNGEON_KEYS.primary) throw Error('denied'); write(key, text); }; }
     expect(await session.replace(review, 'dungeon-next', 14)).toBe(false); await f.history.whenIdle();
     expect(session.snapshot).toEqual(initial); expect(f.rows()).toEqual([]);
     expect(selectedRunRecords(f.records.inspect())?.receipts.dungeon?.kind).not.toBe('pending');
-    if (failure === 'stale') expect(f.m.getItem(DUNGEON_KEYS.backup)).toBe(before[1]);
+    expect(f.m.getItem(DUNGEON_KEYS.backup)).toBe(before[1]);
   });
   it('does not record the first New Game or acquire history for a testing dungeon', async () => {
     const f = fixture(), session = new DungeonSession(fresh(), f.storage, f.history);
@@ -439,22 +674,24 @@ describe('dungeon run history boundaries', () => {
     expect(f.rows()).toMatchObject([{ id: initial.id, outcome: 'abandoned', battlesWon: 0 }]);
   });
   it.each(['accepted', 'stale', 'partial'] as const)('records the distinct saved and admitted unsaved dungeon only when replacement is %s', async result => {
-    const f = fixture(), saved = fresh(), live = freshDungeon('unsaved-live-dungeon', 23);
+    const f = fixture(), saved = { ...fresh(), stats: { ...freshRunStats(), movesTaken: 6, activeMs: 5000 } };
+    const live = freshDungeon('unsaved-live-dungeon', 23, undefined, true);
     assert(f.storage.save(saved).ok);
     const session = new DungeonSession(live, f.storage, f.history);
     session.playUnsaved(); const before = session.snapshot, review = session.inspect();
     if (result === 'stale') f.m.setItem(DUNGEON_KEYS.primary, 'changed while reviewing');
-    if (result === 'partial') { const remove = f.m.removeItem; f.m.removeItem = key => {
-      if (key === DUNGEON_KEYS.primary) throw Error('partial removal'); remove(key);
+    if (result === 'partial') { const write = f.m.setItem; f.m.setItem = (key, text) => {
+      if (key === DUNGEON_KEYS.primary) throw Error('partial write'); write(key, text);
     }; }
     expect(await session.replace(review, 'after-distinct-dungeons', 24)).toBe(result === 'accepted');
     await f.history.whenIdle();
     if (result === 'accepted') {
       const rows = f.rows(); expect(rows).toHaveLength(2);
       expect(rows).toEqual(expect.arrayContaining([
-        expect.objectContaining({ id: saved.id, outcome: 'abandoned' }),
-        expect.objectContaining({ id: live.id, outcome: 'abandoned' }),
+        expect.objectContaining({ id: saved.id, outcome: 'abandoned', stats: expect.objectContaining({ movesTaken: 6, activeMs: 5000 }) }),
+        expect.objectContaining({ id: live.id, outcome: 'abandoned', stats: expect.objectContaining({ movesTaken: 0 }) }),
       ]));
+      expect(selectedRunRecords(f.records.inspect())?.bests.dungeon.movesTaken?.id).toBe(saved.id);
       assert(session.continue(session.inspect())); await f.history.whenIdle(); expect(f.rows()).toEqual(rows);
     } else { expect(f.rows()).toEqual([]); expect(session.snapshot).toEqual(before); }
   });
@@ -485,6 +722,14 @@ describe('dungeon floors', () => {
     expect(newDungeonSeed(() => 0xffffffff, 0xffffffff)).toBe(0);
     expect(newDungeonSeed(() => -1)).toBe(0xffffffff);
   });
+  it.each([
+    { draw: 7, previous: 7, scenario: 'replacement with repeated entropy' },
+    { draw: 8, previous: undefined, scenario: 'independent fresh visit' },
+  ])('generates a different first-floor layout for a $scenario', ({ draw, previous }) => {
+    const first = freshDungeon('first', 7);
+    const next = freshDungeon('next', newDungeonSeed(() => draw, previous));
+    expect(floorMap(next.floors[0].descriptor).cells).not.toEqual(floorMap(first.floors[0].descriptor).cells);
+  });
   it('builds a legal first floor for thousands of seeds', () => {
     const failed: { seed: number; message: string }[] = [];
     const seeds = new Set<number>([0, 13, 14, 0xffffffff]);
@@ -498,7 +743,7 @@ describe('dungeon floors', () => {
           const selection = selectDungeonEncounter(seed, depth, slot);
           const pairing = canonical(selection.encounter);
           if (resolvedPairings.has(pairing)) continue;
-          const resolved = resolveBattlefield(selection.encounter, dungeonSeed(seed, depth, 'battle', slot), dungeonBattleCatalog);
+          const resolved = resolveBattlefield(selection.encounter, dungeonSeed(seed, depth, 'battle', slot), encounterBattleCatalog(selection));
           if (!resolved.ok) throw Error('Invalid dungeon encounter pairing');
           resolvedPairings.add(pairing);
         }
@@ -612,13 +857,30 @@ describe('dungeon floors', () => {
     const revived=good(dungeonItem(ready,command));
     expect(revived.ownership.consumables).toEqual([]);
     expect(dungeonItem(revived,command)).toEqual({ok:false,reason:'staleBoundary'});
-    const next=good(startDungeonBattle(atEncounter(revived)));
+    const saved = encodeDungeon(revived);
+    assert(saved.ok);
+    const next = walkWitness(good(decodeDungeon(saved.text)));
     expect(next.activeBattle!.units.find(u=>u.defId==='mage')?.hp).toBe(3);
     const defeated={...claimed,phase:'defeat' as const,party:claimed.party.map(hero=>({...hero,hp:0}))};
     expect(dungeonItem(defeated,{...command,...dungeonBoundary(defeated)})).toEqual({ok:false,reason:'wrongContext'});
   });
 });
 describe('dungeon persistence', () => {
+  it('automatically continues the backup when the primary is corrupt', () => {
+    const data = memory(), storage = createDungeonStorage(() => data);
+    const backup = freshDungeon('backup-to-continue', 13);
+    const encoded = encodeDungeon(backup);
+    assert(encoded.ok);
+    data.setItem(DUNGEON_KEYS.primary, 'broken');
+    data.setItem(DUNGEON_KEYS.backup, encoded.text);
+    const session = new DungeonSession(fresh(), storage);
+    assert(session.continue(session.inspect()));
+    expect(session.snapshot).toEqual(backup);
+    expect(session.status).toBe('Continued backup; some progress may be lost.');
+    expect(data.getItem(DUNGEON_KEYS.primary)).toBe('broken');
+    expect(data.getItem(DUNGEON_KEYS.backup)).toBe(encoded.text);
+    session.dispose();
+  });
   it('treats only both missing dungeon slots as empty', async () => {
     const missing={status:'missing' as const,text:null};
     const unavailable={status:'unavailable' as const,text:null};
@@ -656,14 +918,29 @@ describe('dungeon persistence', () => {
     expect((await enterStairs(session))).toBe(false);expect(session.snapshot).toEqual(before);expect(store.inspect().primary.status).toBe('valid');
     m.setItem=write;expect((await session.retry(session.inspect()))).toBe(true);expect((await enterStairs(session))).toBe(true);expect(session.snapshot.depth).toBe(2);
   });
-  it('requires explicit recovery after uncertain primary writes', async () => {
-    const m=memory(),store=createDungeonStorage(()=>m),s=atStairApproach(clearFloor(fresh()));store.save(s);const session=new DungeonSession(s,store);
-    const read=m.getItem;let failRead=false;
-    m.setItem=(k,v)=>{m.values.set(k,v);if(k===DUNGEON_KEYS.primary)failRead=true;};
-    m.getItem=k=>{if(failRead&&k===DUNGEON_KEYS.primary)throw Error('readback');return read(k);};
-    expect((await enterStairs(session))).toBe(false);expect(session.snapshot.depth).toBe(1);
-    failRead=false;expect((await enterStairs(session))).toBe(false);
-    expect(session.continue(session.inspect())).toBe(true);expect(session.snapshot.depth).toBe(2);
+  it.each(['write throws after commit', 'readback fails'])('requires explicit travel recovery when the primary %s', async failure => {
+    const m=memory(),store=createDungeonStorage(()=>m),s=atStairApproach(clearFloor(fresh()));
+    expect(store.save(s).ok).toBe(true);
+    const session=new DungeonSession(s,store),before=session.snapshot;
+    const read=m.getItem,write=m.setItem;
+    let failRead=false;
+    m.setItem=(key,value)=>{
+      write(key,value);
+      if(key!==DUNGEON_KEYS.primary)return;
+      if(failure==='write throws after commit')throw Error('uncertain travel write');
+      failRead=true;
+    };
+    m.getItem=key=>{if(failRead&&key===DUNGEON_KEYS.primary)throw Error('readback');return read(key);};
+    expect(await enterStairs(session)).toBe(false);
+    expect(session.snapshot).toEqual(before);
+    m.setItem=write;m.getItem=read;
+    expect(await enterStairs(session)).toBe(false);
+    expect(session.snapshot).toEqual(before);
+    const review=session.inspect();
+    assert(review.primary.status==='valid');
+    expect(review.primary.state.depth).toBe(2);
+    expect(session.continue(review)).toBe(true);
+    expect(session.snapshot).toEqual(review.primary.state);
   });
   it('allows explicit unsaved battles but blocks travel and disposes stale sessions', async () => {
     const session=new DungeonSession(atStairApproach(clearFloor(fresh())),createDungeonStorage(()=>null));session.playUnsaved();
@@ -674,7 +951,7 @@ describe('dungeon persistence', () => {
 });
 
 describe('dungeon recovery limits', () => {
-  it('keeps a removed backup exportable through repeated partial resets and a successful retry', async () => {
+  it('preserves both durable slots through refused replacements and retains their exports after a successful retry', async () => {
     const data = memory(), storage = createDungeonStorage(() => data);
     const initial = freshDungeon('recovery-copies', 13, undefined, true);
     const session = new DungeonSession(initial, storage);
@@ -683,23 +960,23 @@ describe('dungeon recovery limits', () => {
     const before = session.inspect();
     assert(before.primary.status === 'valid' && before.backup.status === 'valid');
 
-    const remove = data.removeItem;
-    data.removeItem = key => {
+    const write = data.setItem;
+    data.setItem = (key, text) => {
       if (key === DUNGEON_KEYS.primary) throw Error('denied');
-      remove(key);
+      write(key, text);
     };
 
     expect(await session.replace(before, 'replacement-dungeon', 14)).toBe(false);
     expect(await session.replace(session.inspect(), 'replacement-dungeon', 14)).toBe(false);
     const after = session.inspect();
-    expect(after.backup.status).toBe('missing');
+    expect(after).toEqual(before);
     expect(session.exports(after)).toEqual([
       { label: 'current progress', text: before.primary.text },
       { label: 'primary save', text: before.primary.text },
-      { label: 'retained backup save (copy 1)', text: before.backup.text },
+      { label: 'backup save', text: before.backup.text },
     ]);
 
-    data.removeItem = remove;
+    data.setItem = write;
     expect(await session.replace(session.inspect(), 'replacement-dungeon', 14)).toBe(true);
     const replaced = session.inspect();
     assert(replaced.primary.status === 'valid' && replaced.backup.status === 'valid');
@@ -723,7 +1000,8 @@ describe('dungeon recovery limits', () => {
     expect(decodeDungeon(JSON.stringify({...value,digest:'sha256:'+'0'.repeat(64)}))).toEqual({ok:false,reason:'digest'});
   });
   it('preserves every visited floor until the byte budget explicitly refuses the candidate', async () => {
-    const base=fresh(),floors=Array.from({length:400},(_,i)=>{const descriptor=floorDescriptor(base.seed,i+1);return {descriptor,position:descriptor.downstairs,exploration:freshExploration(descriptor.seed,descriptor.downstairs,floorMap(descriptor)),completed:3};});
+    const base = fresh();
+    const floors = Array.from({ length: 400 }, (_, i) => historicalFloor(base.seed, i + 1, 'downstairs', 3));
     const s={...base,depth:400,floors,revision:4000};expect(readDungeon(s).ok).toBe(true);
     expect(encodeDungeon(s)).toEqual({ok:false,reason:'tooLarge'});expect(s.floors).toHaveLength(400);
     expect(s.phase).toBe('ready');expect(s.floors[0].descriptor).toEqual(base.floors[0].descriptor);
@@ -738,27 +1016,26 @@ describe('pre-progression save preservation', () => {
     const raw=format===3?canonical({...oldBody,digest:hashJson(oldBody)}):priorDungeonEnvelope(base,format);
     expect(decodeDungeon(raw)).toEqual({ok:false,reason:'incompatible'});
     const m=memory();m.setItem(DUNGEON_KEYS.primary,raw);
-    expect(createDungeonStorage(()=>m).inspect().primary.status).toBe('invalid');
+    const review=createDungeonStorage(()=>m).inspect();
+    expect(review.primary.status).toBe('invalid');
+    expect(resumableDungeonSlot(review)).toBeNull();
     expect(m.getItem(DUNGEON_KEYS.primary)).toBe(raw);
   });
 });
 describe('durable encounter policies', () => {
   it('cold-decodes a bounded progression-format history by resolving only the current floor', async () => {
-    const base=freshDungeon('cold-current',13),floors=Array.from({length:250},(_,i)=>{
-      const descriptor=floorDescriptor(base.seed,i+1);
-      return {descriptor,completed:i===249?0:3,position:descriptor.upstairs,exploration:freshExploration(descriptor.seed,descriptor.upstairs,floorMap(descriptor))};
-    });
-    const state={...base,depth:250,floors},encoded=encodeDungeon(state);if(!encoded.ok)throw Error(encoded.reason);
-    expect(utf8Bytes(encoded.text)).toBeLessThan(1024*1024);
+    const { state, text } = coldDungeonHistory();
+    expect(utf8Bytes(text)).toBeLessThan(1024*1024);
     vi.resetModules();
     const coldFields=await import('../../src/domain/battlefield'),coldEnvelope=await import('../../src/domain/dungeonSaveEnvelope');
     const resolver=vi.spyOn(coldFields,'resolveBattlefield');
     try {
-      const begin=performance.now(),decoded=coldEnvelope.decodeDungeon(encoded.text);
-      console.info(JSON.stringify({format:JSON.parse(encoded.text).format,floors:250,bytes:utf8Bytes(encoded.text),decodeMs:performance.now()-begin,resolutions:resolver.mock.calls.length}));
+      const begin=performance.now(),decoded=coldEnvelope.decodeDungeon(text);
+      console.info(JSON.stringify({format:JSON.parse(text).format,floors:250,bytes:utf8Bytes(text),decodeMs:performance.now()-begin,resolutions:resolver.mock.calls.length}));
       expect(decoded).toEqual({ok:true,state});expect(resolver).toHaveBeenCalledTimes(3);
-      expect(encodeDungeon(decoded.ok?decoded.state:null)).toEqual(encoded);
+      expect(encodeDungeon(decoded.ok?decoded.state:null)).toEqual({ ok: true, text });
     } finally {resolver.mockRestore();}
+    if (process.env.COLD_DUNGEON_HISTORY_FILE) writeFileSync(process.env.COLD_DUNGEON_HISTORY_FILE, text);
   },60000);
   it('rejects historical source mismatches immediately and geometry tampering before travel is published', async () => {
     const base=freshDungeon('lazy-history',43),first=base.floors[0],descriptor=floorDescriptor(base.seed,2);
@@ -779,10 +1056,8 @@ describe('durable encounter policies', () => {
   });
 
   it('reuses admitted facts across a long retained floor history', () => {
-    const base=fresh(),floors=Array.from({length:44},(_,i)=>{
-      const descriptor=floorDescriptor(base.seed,i+1);
-      return {descriptor,completed:3,position:descriptor.downstairs,exploration:freshExploration(descriptor.seed,descriptor.downstairs,floorMap(descriptor))};
-    });
+    const base = fresh();
+    const floors = Array.from({ length: 44 }, (_, i) => historicalFloor(base.seed, i + 1, 'downstairs', 3));
     const state={...base,depth:44,floors};
     good(readDungeon(state));
     const resolver=vi.spyOn(battlefields,'resolveBattlefield');
@@ -797,7 +1072,7 @@ describe('durable encounter policies', () => {
     const map = dungeonEncounterCatalog.pools.find(p => p.id === 'forest')!.maps.find(m => m.id !== original.mapId)!;
     const composition = dungeonEncounterCatalog.compositions.find(c => c.id === map.compositionIds[0])!;
     const selection = { ...original, mapId: map.id, compositionId: composition.id, encounter: { id:`encounter:${map.id}` as const,source:map.source,roster:composition.roster } };
-    const resolved = resolveBattlefield(selection.encounter,dungeonSeed(base.seed,1,'battle',0),dungeonBattleCatalog);if(!resolved.ok)throw Error('Pairing invalid');
+    const resolved = resolveBattlefield(selection.encounter,dungeonSeed(base.seed,1,'battle',0),encounterBattleCatalog(selection));if(!resolved.ok)throw Error('Pairing invalid');
     const saved = { ...base, floors:[{...base.floors[0],descriptor:{...descriptor,encounters:[{selection,battlefield:resolved.descriptor},...descriptor.encounters.slice(1)]}}] };
     const read = good(readDungeon(saved)); expect(read.floors[0].descriptor.encounters[0].selection).toEqual(selection);
     expect(dungeonBattle(read)!.state.mapId).toBe(resolved.map.id);
@@ -896,6 +1171,8 @@ describe('confirmed dungeon charm disposal', () => {
     const encoded=encodeDungeon(discarded);if(!encoded.ok)throw Error(encoded.reason);expect(decodeDungeon(encoded.text)).toEqual({ok:true,state:discarded});
     const claimed=good(dungeonItem(discarded,{...dungeonBoundary(discarded),type:'claimReward',offerId:discarded.offer!.id,itemId:discarded.offer!.options[0].itemId}));
     expect(claimed.ownership.equipment).toHaveLength(6);expect(claimed.phase).toBe('ready');expect(claimed.offer).toBeNull();expect(claimed.ownership.equipment.some(e=>e.instanceId===instanceId)).toBe(false);
+    const stored=encodeDungeon(claimed);assert(stored.ok);
+    expect(decodeDungeon(stored.text)).toEqual({ok:true,state:claimed});
   });
   it('rejects unowned/malformed/battle/defeat commands without mutation', async () => {
     const original=dungeonCapacityFixture(),instanceId=original.ownership.equipment[0].instanceId,command={...dungeonBoundary(original),type:'discardEquipment' as const,instanceId};
@@ -1092,18 +1369,20 @@ describe('authoritative unsaved departure state', () => {
     (await session.step({id:saved.id,depth:saved.depth,revision:saved.revision,destination:-1}));
     expect(session.hasUnsavedProgress).toBe(false);
   });
-  it('retains unsaved state after failed replacement saving and unrelated feedback',async()=>{
+  it('retains the saved journey after failed replacement and unrelated feedback',async()=>{
     const m=memory(),store=createDungeonStorage(()=>m),session=new DungeonSession(fresh(),store);
     expect((await session.save())).toBe(true);
     expect(session.hasUnsavedProgress).toBe(false);
     const setItem=m.setItem;
     m.setItem=()=>{throw new DOMException('full','QuotaExceededError');};
     const review=session.inspect();
-    expect(await session.replace(review,'replacement-unsaved',session.snapshot.seed+1)).toBe(true);
+    expect(await session.replace(review,'replacement-unsaved',session.snapshot.seed+1)).toBe(false);
+    expect(session.snapshot.id).not.toBe('replacement-unsaved');
+    expect(store.inspect()).toEqual(review);
     const before=session.snapshot;
     (await session.step({id:before.id,depth:before.depth,revision:before.revision,destination:-1}));
     expect(session.status).toContain('Movement refused');
-    expect(session.hasUnsavedProgress).toBe(true);
+    expect(session.hasUnsavedProgress).toBe(false);
     m.setItem=setItem;
     expect((await session.retry(session.inspect()))).toBe(true);
     expect(session.hasUnsavedProgress).toBe(false);
@@ -1214,6 +1493,14 @@ describe('versioned floor dimensions', () => {
     const floors=Array.from({length:5},(_,i)=>{const descriptor=floorDescriptor(base.seed,i+1),map=floorMap(descriptor);return {descriptor,position:descriptor.upstairs,completed:3,exploration:freshExploration(descriptor.seed,descriptor.upstairs,map)};});
     const state=good(readDungeon({...base,depth:5,floors}));
     const encoded=encodeDungeon(state);assert(encoded.ok);
+    const reread = good(readDungeon(state));
+    expect(reread.floors[0]).toBe(state.floors[0]);
+    expect(Object.isFrozen(reread.floors[0].exploration.revealed)).toBe(true);
+    expect(Object.isFrozen(floors[0].exploration.revealed)).toBe(false);
+    expect(encodeDungeon(structuredClone(state))).toEqual(encoded);
+    expect(readDungeon({ ...state, floors: [state.floors[1], state.floors[0], ...state.floors.slice(2)] }).ok).toBe(false);
+    const brokenHistory = [{ ...state.floors[0], position: -1 }, ...state.floors.slice(1)];
+    expect(readDungeon({ ...state, floors: brokenHistory }).ok).toBe(false);
     for(const patch of [{mapHash:'sha256:'+'0'.repeat(64)},{upstairs:state.floors[4].descriptor.upstairs+1},{downstairs:state.floors[4].descriptor.downstairs-1}]){
       const altered={...state,floors:state.floors.map((floor,i)=>i===4?{...floor,descriptor:{...floor.descriptor,...patch}}:floor)};
       expect(readDungeon(altered).ok).toBe(false);
@@ -1226,15 +1513,52 @@ describe('versioned floor dimensions', () => {
     expect(cache.resolve(original.seed,original.generator,original.size)).not.toBe(map);
   });
   it('grows new floors deterministically while preserving legacy floor geometry', () => {
-    for (const [depth,size] of [[1,20],[2,24],[3,28],[4,32],[5,36],[20,36]] as const) {
+    for (const [depth,size] of [[1,20],[2,24],[3,28],[4,32],[5,36],[6,36],[7,36],[20,36]] as const) {
       const descriptor = floorDescriptor(19,depth), map = floorMap(descriptor);
-      expect(map.width).toBe(size); expect(map.height).toBe(size);
+      expect(map.width).toBe(size); expect(map.height).toBe(size + Math.max(0, depth - 5));
       expect(floorMap(descriptor)).toEqual(map);
       expect(map.cells[descriptor.upstairs]).toBe(1); expect(map.cells[descriptor.downstairs]).toBe(1);
       const exploration=freshExploration(descriptor.seed,descriptor.upstairs,map);
       expect(new Set(exploration.pois.map(p=>poiCell(p,size))).size).toBe(3);
       for (const poi of exploration.pois) expect(map.cells[poiCell(poi,size)]).toBe(1);
     }
+  });
+  it.each([5, 8])('retains a step on floor %i through save and reload', depth => {
+    const base = freshDungeon('large-floor-browser', 19);
+    const floors = Array.from({ length: depth }, (_, i) => {
+      const descriptor = floorDescriptor(base.seed, i + 1);
+      const position = descriptor.upstairs;
+      const exploration = freshExploration(descriptor.seed, position, floorMap(descriptor));
+      return { descriptor, position, exploration, completed: i + 1 === depth ? 0 : 3 };
+    });
+    const state = good(readDungeon({ ...base, depth, floors }));
+    const floor = floors[depth - 1];
+    const map = floorMap(floor.descriptor);
+    const destination = neighbors(floor.position, map.width, map.height).find(cell =>
+      map.cells[cell] && !floor.exploration.pois.some(p => poiCell(p, map.width) === cell));
+    assert(destination !== undefined);
+    const moved = good(stepDungeon(state, { id: state.id, depth, revision: state.revision, destination }));
+    expect(moved.floors[depth - 1].position).toBe(destination);
+    const encoded = encodeDungeon(moved);
+    assert(encoded.ok);
+    expect(good(decodeDungeon(encoded.text))).toEqual(moved);
+  });
+  it('resumes a saved square sixth floor and grows the next floor on descent', () => {
+    const base = freshDungeon('deep-square-history', 19);
+    const floors = Array.from({ length: 6 }, (_, i) => {
+      const { height, ...descriptor } = floorDescriptor(base.seed, i + 1);
+      const map = floorMap(descriptor);
+      const saved = { ...descriptor, mapHash: hashJson(map), upstairs: map.cells.indexOf(1), downstairs: map.cells.lastIndexOf(1) };
+      return { descriptor: saved, completed: 3, position: saved.downstairs,
+        exploration: freshExploration(saved.seed, saved.downstairs, map) };
+    });
+    const state = good(readDungeon({ ...base, depth: 6, floors }));
+    const next = good(travelDungeon(state, 'descend', state.revision));
+    expect(floorMap(next.floors[5].descriptor).height).toBe(36);
+    expect(floorMap(next.floors[6].descriptor).height).toBe(38);
+    const encoded = encodeDungeon(next);
+    assert(encoded.ok);
+    expect(good(decodeDungeon(encoded.text))).toEqual(next);
   });
   it('rejects altered dimensions and retains larger floors through storage and travel', () => {
     const original=clearFloor(fresh()), next=good(travelDungeon(atDownstairs(original),'descend',original.revision));
@@ -1252,7 +1576,11 @@ describe('versioned floor dimensions', () => {
 
  it('serializes an interleaved dungeon writer before checking either durable slot', async () => {
   let queue = Promise.resolve();
-  vi.stubGlobal('navigator', {locks: {request: (key: string, task: () => void) => {
+  vi.stubGlobal('navigator', {locks: {request: (key: string, task: () => void, admit?: (lock: object) => Promise<void>) => {
+    if (admit) {
+      expect(key).toBe(DUNGEON_KEYS.primary + ':writer');
+      return admit({});
+    }
     expect(key).toBe(DUNGEON_KEYS.primary);
     const pending = queue.then(task); queue = pending.catch(() => {}); return pending;
   }}});
@@ -1294,16 +1622,202 @@ describe('versioned floor dimensions', () => {
   expect(owner.exports(owner.inspect()).length).toBeGreaterThan(0);
  });
 
+it.each(['blur', 'tick', 'storage refusal', 'lock refusal', 'dispose'] as const)(
+  'settles a dungeon autosave with its playtime sample after %s',
+  async scenario => {
+    const m = memory(), storage = createDungeonStorage(() => m);
+    const initial = freshDungeon('queued-clock', 13, undefined, true);
+    assert(storage.save(initial).ok);
+    const writes: { grant: () => void; refuse: () => void }[] = [];
+    let now = 0;
+    const owner = new DungeonSession(initial, storage, null, () => now, (grant, refuse) => writes.push({ grant, refuse }));
+    assert(owner.continue(owner.inspect()));
+    owner.setPlaytimeActive(true);
+
+    const feedback = 'Fighter reached level 2.';
+    const saving = owner.save(false, feedback);
+    expect(owner.status).toBe(`Saving dungeon… ${feedback}`);
+    now = scenario === 'tick' ? 5000 : 1234;
+    owner.setPlaytimeActive(scenario === 'tick');
+    if (scenario === 'tick') {
+      now += 1000;
+      owner.setPlaytimeActive(false);
+    }
+    if (scenario === 'dispose') owner.dispose();
+    const storedBefore = m.getItem(DUNGEON_KEYS.primary);
+    if (scenario === 'storage refusal') m.setItem = () => { throw Error('denied'); };
+    const queued = writes.splice(0);
+    for (const write of queued) {
+      if (scenario === 'lock refusal') write.refuse();
+      else write.grant();
+    }
+
+    if (scenario === 'storage refusal' || scenario === 'lock refusal') {
+      expect(owner.status).toContain('Progress unsaved:');
+      expect(owner.status).toContain(feedback);
+      expect(await saving).toBe(false);
+      expect(m.getItem(DUNGEON_KEYS.primary)).toBe(storedBefore);
+      expect(owner.hasUnsavedProgress).toBe(true);
+    } else {
+      if (scenario !== 'dispose') expect(owner.status).toBe(`Dungeon saved on this device. ${feedback}`);
+      expect(await saving).toBe(true);
+      const durable = storage.inspect().primary;
+      assert(durable.status === 'valid');
+      expect(durable.state).toEqual({ ...initial, stats: { ...initial.stats!, activeMs: now } });
+      expect(owner.hasUnsavedProgress).toBe(false);
+    }
+    expect(queued).toHaveLength(1);
+  },
+);
+
+it('finishes accepted dungeon progress after disposal without a playtime sample', async () => {
+ const m=memory(),storage=createDungeonStorage(()=>m),pending:(()=>void)[]=[];
+ const initial=freshDungeon('paused-dispose',13,undefined,true);assert(storage.save(initial).ok);
+ const owner=new DungeonSession(initial,storage,null,()=>0,task=>pending.push(task));
+ assert(owner.continue(owner.inspect()));
+ let writes=0;const set=m.setItem.bind(m);m.setItem=(key,value)=>{writes++;set(key,value);};
+ const saving=owner.save(false,'Fighter reached level 2.');owner.dispose();
+ while(pending.length)pending.shift()!();
+ expect(await saving).toBe(true);expect(writes).toBeGreaterThan(0);expect(owner.hasUnsavedProgress).toBe(false);
+});
+
+describe('dungeon autosaves pending during battle commands', () => {
+ const battleOwner = async (revision: number) => {
+  const m = memory(), storage = createDungeonStorage(() => m), pending: (() => void)[] = [];
+  const initial = atEncounter({ ...freshDungeon('pending-battle', 13, undefined, true), revision });
+  assert(storage.save(initial).ok);
+  let now = 0;
+  const owner = new DungeonSession(initial, storage, null, () => now, task => pending.push(task));
+  assert(owner.continue(owner.inspect()));
+  const starting = owner.startEncounter(); pending.shift()!();
+  const battle = await starting; assert(battle);
+  owner.setPlaytimeActive(true);
+  // One accepted command: the enemy acts on its turn, otherwise the active hero ends its turn.
+  const act = () => {
+   const step = battle.phase === 'enemy' ? battle.nextEnemy()
+    : (battle.prepare({ type: 'endTurn', unitId: battle.active.id }), battle.confirm());
+   assert(step); battle.finishPresentation(step.token);
+  };
+  return { storage, pending, owner, battle, act, advance: (ms: number) => { now += ms; } };
+ };
+
+ it('carries a superseded autosave feedback into the next accepted save', async () => {
+  const { pending, owner, act } = await battleOwner(0);
+  const feedback = 'Fighter reached level 2.';
+  const first = owner.save(false, feedback);
+  act();
+  expect(owner.status).toBe(`Saving dungeon… ${feedback}`);
+  while (pending.length) pending.shift()!();
+  expect(await first).toBe(false);
+  expect(owner.status).toBe(`Dungeon saved on this device. ${feedback}`);
+  expect(owner.explorationStatus).toBe(owner.status);
+  expect(owner.lootStatus).toBe('');
+  expect(owner.hasUnsavedProgress).toBe(false);
+ });
+
+ it('keeps a pending autosave when a later battle boundary is rejected after a playtime sample', async () => {
+  // The first command reaches the final revision; the next one is rejected after sampling playtime.
+  const { storage, pending, owner, battle, act, advance } = await battleOwner(Number.MAX_SAFE_INTEGER - 2);
+  act();
+  const accepted = owner.snapshot;
+  expect(accepted.revision).toBe(Number.MAX_SAFE_INTEGER);
+  advance(750);
+  act();
+  expect(owner.status).toContain('Dungeon boundary rejected');
+  while (pending.length) pending.shift()!();
+  const durable = storage.inspect().primary; assert(durable.status === 'valid');
+  expect(durable.state).toEqual({ ...accepted, stats: { ...accepted.stats!, activeMs: 750 } });
+  expect(owner.status).toContain('Dungeon boundary rejected');
+  expect(battle.phase).toBe('disposed');
+  expect(battle.nextEnemy()).toBeNull();
+  expect(battle.prepare({ type: 'endTurn', unitId: battle.active.id }).ok).toBe(false);
+  expect(owner.hasUnsavedProgress).toBe(false);
+ });
+});
+
+it('keeps the continued backup and its sidecars intact when the primary write fails', async () => {
+ const data = memory(), store = createDungeonStorage(() => data), initial = fresh();
+ assert(store.save(initial).ok);
+ assert(store.save({ ...initial, revision: 1 }).ok);
+ const before = new Map(data.values), owner = new DungeonSession(initial, store);
+ assert(owner.continue(owner.inspect(), 'backup'));
+ const write = data.setItem;
+ data.setItem = (key, text) => {
+   if (key === DUNGEON_KEYS.primary) throw new DOMException('full', 'QuotaExceededError');
+   write(key, text);
+ };
+ expect(await owner.save()).toBe(false);
+ expect(owner.status).toContain('quota');
+ expect(data.values).toEqual(before);
+ data.setItem = write;
+ assert(await owner.retry(owner.inspect()));
+ expect(store.inspect()).toMatchObject({
+   primary: { state: { revision: initial.revision } },
+   backup: { state: { revision: 1 } },
+ });
+});
+
+it('refuses the first write from a backup that another tab removed', async () => {
+ const data = memory(), store = createDungeonStorage(() => data), initial = fresh();
+ assert(store.save(initial).ok);
+ assert(store.remove('primary', store.inspect().primary.text).ok);
+ const owner = new DungeonSession(initial, store);
+ assert(owner.continue(owner.inspect(), 'backup'));
+ const other = createDungeonStorage(() => data);
+ assert(other.remove('backup', other.inspect().backup.text).ok);
+ expect(await owner.save()).toBe(false);
+ expect(owner.status).toContain('changed');
+ expect(bothDungeonSlotsMissing(store.inspect())).toBe(true);
+});
+
+it('flushes explicitly unsaved playtime in memory while the write lock is held', async () => {
+ const pending: (() => void)[] = []; let now = 0;
+ const data = memory(), owner = new DungeonSession(fresh(), createDungeonStorage(() => data), null, () => now, task => pending.push(task));
+ owner.playUnsaved(); owner.setPlaytimeActive(true); now = 4000;
+ const flush = owner.flushPlaytime();
+ expect(pending).toHaveLength(0);
+ await flush;
+ expect(owner.snapshot.stats?.activeMs).toBe(4000);
+ expect(owner.status).toContain('Playing unsaved');
+ const retry = owner.retry(owner.inspect());
+ expect(pending).toHaveLength(1); pending.shift()!();
+ expect(await retry).toBe(true);
+});
+
+it('never applies sampled time to a different save written before resume', async () => {
+ const data = memory(), storage = createDungeonStorage(() => data), initial = freshDungeon('stale-clock', 13, undefined, true);
+ assert(storage.save(initial).ok);
+ let now = 0; const grants: (() => void)[] = [];
+ const owner = new DungeonSession(initial, storage, null, () => now, task => grants.push(task));
+ assert(owner.continue(owner.inspect())); owner.setPlaytimeActive(true); now = 4000; owner.dispose();
+ expect(grants).toHaveLength(1);
+ const next = { ...initial, revision: initial.revision + 1 }, other = createDungeonStorage(() => data);
+ assert(other.save(next).ok);
+ grants.shift()!();
+ const resumed = new DungeonSession(initial, createDungeonStorage(() => data));
+ assert(resumed.continue(resumed.inspect()));
+ expect(resumed.snapshot).toEqual(next);
+ expect(other.inspect().primary).toMatchObject({ state: next });
+});
+
 it('finishes the admitted dungeon clock checkpoint under its lock after disposal', async () => {
  const m=memory(),storage=createDungeonStorage(()=>m),pending:(()=>void)[]=[];let now=0;
  const initial=freshDungeon('closing-clock',13,undefined,true);assert(storage.save(initial).ok);
  const owner=new DungeonSession(initial,storage,null,()=>now,task=>pending.push(task));
- assert(owner.continue(owner.inspect()));owner.setPlaytimeActive(true);now=1234;
+ assert(owner.continue(owner.inspect()));owner.setPlaytimeActive(true);now=4000;
  const flushed=owner.flushPlaytime();owner.dispose();
  expect(storage.inspect().primary.status).toBe('valid');
  while(pending.length)pending.shift()!();await flushed;
  const durable=storage.inspect().primary;assert(durable.status==='valid');
- expect(durable.state.stats?.activeMs).toBe(1234);
+ expect(durable.state.stats?.activeMs).toBe(4000);
+ const expected = { ...initial, stats: { ...initial.stats!, activeMs: 4000 } };
+ for (let i = 0; i < 2; i++) {
+  const resumed = new DungeonSession(initial, createDungeonStorage(() => m));
+  assert(resumed.continue(resumed.inspect()));
+  expect(resumed.snapshot).toEqual(expected);
+  resumed.dispose();
+ }
+ expect(storage.inspect().primary).toEqual(durable);
 });
 
 it('upgrades the rebased counter format 16 while preserving exact fog memory', () => {
@@ -1330,14 +1844,37 @@ it('flushes dungeon writes queued by an earlier checkpoint observer before revie
  pending.shift()!();await flush;expect(done).toBe(true);expect(owner.hasUnsavedProgress).toBe(false);
 });
 
-it.each(['primary','backup'] as const)('does not publish an old queued autosave after continuing %s', async slot => {
- const m=memory(),storage=createDungeonStorage(()=>m),pending:(()=>void)[]=[];
+it.each([['primary','granted'],['primary','refused'],['backup','granted'],['backup','refused']] as const)('does not publish an old queued autosave after continuing %s when the lock is %s', async (slot,lock) => {
+ const m=memory(),storage=createDungeonStorage(()=>m),pending:(()=>void)[]=[];let now=0;
  const initial=freshDungeon('queued-continue',13,undefined,true);assert(storage.save(initial).ok);
  const primary={...initial,stats:{...initial.stats!,movesTaken:2}};assert(storage.save(primary).ok);
- const owner=new DungeonSession(primary,storage,null,undefined,task=>pending.push(task));assert(owner.continue(owner.inspect()));
- const save=owner.save(),review=owner.inspect();assert(owner.continue(review,slot));
- const bytes=[m.getItem(DUNGEON_KEYS.primary),m.getItem(DUNGEON_KEYS.backup)],continued=owner.snapshot;
- while(pending.length)pending.shift()!();await save;
+ const owner=new DungeonSession(primary,storage,null,()=>now,(grant,refuse)=>pending.push(lock==='granted'?grant:refuse));
+ assert(owner.continue(owner.inspect()));owner.setPlaytimeActive(true);
+ const save=owner.save(false,'Older action.');now=200;owner.setPlaytimeActive(false);
+ const review=owner.inspect();assert(owner.continue(review,slot));
+ const bytes=[m.getItem(DUNGEON_KEYS.primary),m.getItem(DUNGEON_KEYS.backup)],continued=owner.snapshot,status=owner.status;
+ while(pending.length)pending.shift()!();expect(await save).toBe(false);
  expect([m.getItem(DUNGEON_KEYS.primary),m.getItem(DUNGEON_KEYS.backup)]).toEqual(bytes);
- expect(owner.snapshot).toEqual(continued);expect(owner.hasUnsavedProgress).toBe(false);
+ expect(owner.snapshot).toEqual(continued);expect(owner.hasUnsavedProgress).toBe(false);expect(owner.status).toBe(status);
+});
+
+it('keeps the landing clear for the first step after restoring a fresh descent', () => {
+  // Seed 6074 used to place the Desert Guardian immediately east of the landing.
+  const base = freshDungeon('safe-arrival', 6074);
+  const cleared = atDownstairs({ ...base, floors: [{ ...base.floors[0], completed: 3 }] });
+  const arrived = good(travelDungeon(cleared, 'descend', cleared.revision));
+  const floor = arrived.floors[1];
+  const map = floorMap(floor.descriptor);
+  const landing = [floor.position, ...neighbors(floor.position, map.width, map.height)];
+  expect(floor.position).toBe(floor.descriptor.upstairs);
+  for (const poi of floor.exploration.pois) expect(landing).not.toContain(poiCell(poi, map.width));
+  const encoded = encodeDungeon(arrived);
+  assert(encoded.ok);
+  const restored = decodeDungeon(encoded.text);
+  assert(restored.ok);
+  const state = restored.state;
+  const east = floor.position + 1;
+  const moved = good(stepDungeon(state, { id: state.id, depth: state.depth, revision: state.revision, destination: east }));
+  expect(moved).toMatchObject({ depth: 2, phase: 'ready', activeBattle: null, party: base.party });
+  expect(moved.floors[1].position).toBe(east);
 });

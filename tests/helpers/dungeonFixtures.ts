@@ -1,10 +1,13 @@
+import { encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
+import { freshRunStats } from '../../src/domain/runStats';
 import { freshExploration, movableExploration, neighbors, poiCell, reveal, visit } from '../../src/domain/exploration';
-import { freshDungeon, floorDescriptor, floorMap, dungeonOffer, dungeonLootReward, readDungeon, startDungeonBattle, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, travelDungeon, stepDungeon, clearedDungeonSlots, type DungeonState, type DungeonResult, type DungeonItemCommand } from '../../src/domain/dungeon';
+import { freshDungeon, floorDescriptor, FloorCache, floorMap, dungeonOffer, dungeonLootReward, readDungeon, startDungeonBattle, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, travelDungeon, stepDungeon, clearedDungeonSlots, type DungeonState, type DungeonResult, type DungeonItemCommand } from '../../src/domain/dungeon';
 import { generateMap } from '../../src/map/generate';
 import { BattleSession } from '../../src/app/BattleSession';
 import { playerDecision, fighterDecision, rangerDecision, mageDecision } from './playerPolicy';
 import type { Command, ReplayCommand } from '../../src/domain/types';
 import { dispatch } from '../../src/domain/turns';
+import { rollDie } from '../../src/domain/rng';
 import { previewAbility } from '../../src/domain/combat';
 import { progressHero } from '../../src/domain/progression';
 import type { ContentCatalog } from '../../src/content/types';
@@ -16,6 +19,23 @@ import { DUNGEON_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY, type DungeonEncounte
 import { legacyDungeonIdentity, priorDungeonIdentity } from '../../src/content/dungeon';
 import { canonical, hashJson } from '../../src/domain/contentIdentity';
 import { dungeonContent } from '../../src/content/dungeon';
+export function coldDungeonHistory() {
+  const base = freshDungeon('cold-browser', 13);
+  const depth = 250;
+  const cache = new FloorCache(1);
+  const floors = Array.from({ length: depth }, (_, index) => {
+    const descriptor = floorDescriptor(base.seed, index + 1, cache);
+    return {
+      descriptor, completed: index + 1 === depth ? 0 : 3, position: descriptor.upstairs,
+      exploration: freshExploration(descriptor.seed, descriptor.upstairs, floorMap(descriptor, cache)),
+    };
+  });
+  const state = { ...base, depth, floors };
+  const encoded = encodeDungeon(state);
+  if (!encoded.ok) throw Error(encoded.reason);
+  return { state, text: encoded.text };
+}
+
 /** Rebuild the terrain memory that the through-wall discovery rule would have saved. */
 export function withLegacySight(state: DungeonState): DungeonState {
   const floors = state.floors.map(floor => {
@@ -106,6 +126,63 @@ export function dungeonGroundPileFixture(seed = 13, depth = 1): DungeonState {
   return checkedDungeon(readDungeon({ ...context, floors: [...floors.slice(0, -1), pile] }));
 }
 
+/** Explicit capacity/overlap staging; the complete saved journey proves earned loot separately. */
+export function sharedGroundPile(ownedCount: number, occupied = false) {
+ for(let seed=1;seed<=64;seed++) {
+  const base=freshDungeon(`ground-pile-${ownedCount}-${occupied}`,seed),depth=3;
+  const floors=Array.from({length:depth},(_,i)=>{
+   const descriptor=floorDescriptor(seed,i+1),map=floorMap(descriptor);
+   return {descriptor,position:descriptor.upstairs,completed:i===depth-1?2:3,
+    exploration:movableExploration(freshExploration(descriptor.seed,descriptor.upstairs,map),descriptor.seed,i===depth-1?2:3,'ready')};
+  });
+  const floor=floors[depth-1],map=floorMap(floor.descriptor),stairs=[floor.descriptor.upstairs,floor.descriptor.downstairs];
+  const cell=map.cells.findIndex((open,index)=>open===1&&!stairs.includes(index)&&
+   !floor.exploration.pois.some(p=>poiCell(p,map.width)===index)&&
+   neighbors(index,map.width,map.height).some(n=>map.cells[n]&&!stairs.includes(n)&&!floor.exploration.pois.some(p=>poiCell(p,map.width)===n)));
+  if(cell<0)continue;
+  const origin=neighbors(cell,map.width,map.height).find(n=>map.cells[n]&&!stairs.includes(n)&&!floor.exploration.pois.some(p=>poiCell(p,map.width)===n))!;
+  const loot=[0,1].map(slot=>dungeonLootReward({...base,depth},slot,slot,cell));
+  if(loot.some(item=>dungeonContent.items[item.itemId].kind!=='equipment'))continue;
+  const equipment=Array.from({length:ownedCount},(_,i)=>({instanceId:`${base.id}:floor:${Math.floor(i/3)+1}:reward:${i%3}:option:0`,itemId:'item:warding_charm' as const}));
+  const party=base.party.map(hero=>{const progressed=progressHero(hero.heroId,180,hero.hp,dungeonContent.catalog);return {...progressed,hp:progressed.maxHp};});
+  const state=checkedDungeon(readDungeon(atCell({...base,depth,party,
+   ownership:{consumables:[],equipment,assignments:[]},
+   floors:floors.map((f,index)=>index!==depth-1?f:{...f,loot,exploration:{...f.exploration,
+    pois:f.exploration.pois.map(p=>p.encounterSlot<2||occupied?{...p,x:cell%map.width,y:Math.floor(cell/map.width)}:p)}})},origin)));
+  return {state,cell,origin};
+ }
+ throw Error('No deterministic two-charm ground pile');
+}
+
+export function guardianFirstRewardFixture(): DungeonState {
+ const depth=5;
+ // Structural reward boundary isolates marker rendering, not preceding combat.
+ const fresh=freshDungeon('guardian-first',1,undefined,true);
+ const floors=Array.from({length:depth},(_,i)=>{
+  const descriptor=floorDescriptor(fresh.seed,i+1),map=floorMap(descriptor);
+  return {descriptor,position:descriptor.upstairs,completed:i===depth-1?0:3,
+   exploration:freshExploration(descriptor.seed,descriptor.upstairs,map)};
+ });
+ const base=atEncounter({...fresh,depth,floors},2),floor=base.floors[depth-1],map=floorMap(floor.descriptor);
+ const staged:DungeonState={...base,phase:'reward',floors:base.floors.map((f,i)=>i!==depth-1?f:{...floor,completed:1,
+  exploration:{...movableExploration(floor.exploration,floor.descriptor.seed,0,'ready'),cleared:[2],active:2,revealed:Array.from({length:map.cells.length},(_,i)=>i)}})};
+ return checkedDungeon(readDungeon({...staged,offer:dungeonOffer(staged)}));
+}
+
+export function savedBiomeEncounter(biome: 'forest' | 'desert', kind: 'normal' | 'elite' | 'vault' | 'boss') {
+  const seeds = { forest: { normal: 0, elite: 9, vault: 0, boss: 0 }, desert: { normal: 1, elite: 2, vault: 1, boss: 1 } };
+  const seed = seeds[biome][kind];
+  const slot = kind === 'normal' ? 0 : kind === 'boss' ? 2 : 1;
+  const base = freshDungeon('biome-view', seed), descriptor = floorDescriptor(seed, 2);
+  if (descriptor.biome !== `${biome}-v1` || descriptor.encounters[slot].selection.kind !== kind) {
+    throw Error(`Seed ${seed} no longer selects the ${biome} ${kind} encounter`);
+  }
+  const floor = { descriptor, position: descriptor.upstairs, completed: slot,
+    exploration: freshExploration(descriptor.seed, descriptor.upstairs, floorMap(descriptor)) };
+  const state = checkedDungeon(readDungeon({ ...base, depth: 2, floors: [{ ...base.floors[0], completed: 3 }, floor] }));
+  return { slot, state };
+}
+
 /** Structural capacity fixture; not evidence of a preceding legal full playthrough. */
 export function dungeonCapacityFixture(policy: DungeonEncounterPolicy = DUNGEON_ENCOUNTER_POLICY): DungeonState {
   for(let seed=1;seed<=100;seed++){
@@ -125,6 +202,14 @@ export function atCell(s: DungeonState, position: number): DungeonState {
   floors[s.depth-1] = { ...f, position, exploration: visit(f.exploration,position,floorMap(f.descriptor)) };
   return { ...s, floors };
 }
+// On seed 1 these legal steps move an encounter into or out of current sight.
+export function dungeonSightTransition(entering: boolean) {
+  const [position, destination, slot] = entering ? [47, 48, 1] : [307, 306, 0];
+  const before = atCell({ ...freshDungeon('sight-movement', 1), stats: freshRunStats('since-upgrade') }, position);
+  const after = checkedDungeon(stepDungeon(before, { id: before.id, depth: before.depth, revision: before.revision, destination }));
+  return { before, after, slot };
+}
+
 export function atEncounter(s: DungeonState, slot = s.floors[s.depth-1].completed): DungeonState {
   return slot >= 3 ? s : atCell(s, poiCell(s.floors[s.depth-1].exploration.pois[slot], s.floors[s.depth-1].descriptor.size ?? 20));
 }
@@ -191,15 +276,17 @@ export function shamanJourney(seed = 31) {
     if(!p)throw Error('Shaman witness stalled');battle.finishPresentation(p.token);
   }
   if(battle.state.outcome==='ongoing')throw Error('Shaman witness did not finish');
-  return {seed,entry,state:battle.state,commands:battle.replay?.commands??battle.continuation!.commands,events:battle.events};
+  const replay = battle.replay;
+  if (!replay) throw Error('Fresh Shaman journey did not record a full replay');
+  return {seed,entry,state:battle.state,commands:replay.commands,events:battle.events,replay};
 }
 
 /** Full Fighter acceptance witness; source-backed encounters may require a new deterministic seed. */
 export const FIGHTER_JOURNEY_SEED = 64;
-export function fighterJourney(seed:number) {
-  let state=freshDungeon('fighter-production-journey',seed),healed=false,taunted=false;
+export function fighterJourney(seed:number, policy: DungeonEncounterPolicy = DUNGEON_ENCOUNTER_POLICY, floorCount = 2) {
+  let state=freshDungeon('fighter-production-journey',seed,policy),healed=false,taunted=false;
   const records:{entry:DungeonState;state:import('../../src/domain/types').BattleState;commands:readonly Command[];events:readonly import('../../src/domain/types').BattleEvent[]}[]=[];
-  for(let depth=1;depth<=2;depth++) {
+  for(let depth=1;depth<=floorCount;depth++) {
     for(let slot=0;slot<3;slot++) {
       state=walkWitness(state);
       const entry=state,built=dungeonBattle(state)!,battle=new BattleSession(built.catalog,state.activeBattle!,state.activeBattle!.seed,undefined,true,built.battlefield);
@@ -217,13 +304,13 @@ export function fighterJourney(seed:number) {
       state=collectEncounterLoot(state,entry);
       for(let i=0;i<20;i++){const command=journeyPreparation(state);if(!command)break;state=checkedDungeon(dungeonItem(state,command));}
     }
-    if(depth<2)state=checkedDungeon(travelDungeon(atDownstairs(state),'descend',state.revision));
+    if(depth<floorCount)state=checkedDungeon(travelDungeon(atDownstairs(state),'descend',state.revision));
   }
-  return {seed,records,state,healed,taunted,depth:2,slot:2};
+  return {seed,records,state,healed,taunted,depth:floorCount,slot:2};
 }
 
 /** Follow the nearest live marker with actual player steps and enemy movement. */
-function walkWitness(initial:DungeonState):DungeonState {
+export function walkWitness(initial:DungeonState):DungeonState {
   let state=initial;
   const seen = new Set<string>(); let detour: number[] = [];
   for(let attempt=0;attempt<400;attempt++) {
@@ -242,7 +329,7 @@ function walkWitness(initial:DungeonState):DungeonState {
     if(f.completed===3)blocked.add(f.descriptor.downstairs);
     const map=floorMap(f.descriptor),previous=new Map<number,number>([[f.position,-1]]),queue=[f.position];
     let destination:number|undefined;
-    for(let i=0;i<queue.length&&destination===undefined;i++)for(const n of neighbors(queue[i],width))if(map.cells[n]&&!previous.has(n)){
+    for(let i=0;i<queue.length&&destination===undefined;i++)for(const n of neighbors(queue[i],width,map.height))if(map.cells[n]&&!previous.has(n)){
       if(blocked.has(n)){if(live.some(p=>poiCell(p,width)===n)){previous.set(n,queue[i]);destination=n;break;}continue;}
       previous.set(n,queue[i]);queue.push(n);
     }
@@ -402,14 +489,14 @@ export function selectMageJourney(range:readonly [number,number]=MAGE_JOURNEY_SE
 }
 
 /** Explicit level-three/position staging; this is not evidence of earned progression or exploration. */
-export function stagedMageAbility(abilityId:'ability:frost_snare'|'ability:magic_missile') {
+export function stagedMageAbility(abilityId:'ability:frost_snare'|'ability:magic_missile', targetSide:'enemy'|'player'='enemy') {
   const fresh=freshDungeon('mage-focused-ability',190),party=fresh.party.map(h=>{
     const hero=progressHero(h.heroId,180,h.hp,dungeonContent.catalog);return {...hero,hp:hero.maxHp};
   });
   const entry=checkedDungeon(startDungeonBattle(atEncounter({...fresh,party}))),built=dungeonBattle(entry)!;
   const catalog:ContentCatalog=built.catalog;
   const initial=entry.activeBattle!,mage=initial.units.find(u=>u.defId==='mage')!,map=catalog.maps[initial.mapId];
-  for(const target of initial.units.filter(u=>u.side==='enemy'))for(const cell of map.cells) {
+  for(const target of initial.units.filter(u=>u.side===targetSide&&u.id!==mage.id))for(const cell of map.cells) {
     if(!built.catalog.terrains[cell.terrainId].walkable||initial.units.some(u=>u.id!==mage.id&&u.cell.x===cell.x&&u.cell.y===cell.y))continue;
     const battle={...initial,activeIndex:initial.initiative.indexOf(mage.id),units:initial.units.map(u=>u.id===mage.id?{...u,cell:{x:cell.x,y:cell.y}}:u)};
     const command={type:'useAbility' as const,unitId:mage.id,abilityId,target:{unitId:target.id}};
@@ -471,4 +558,24 @@ export function dungeonContactApproach(slot: number, seed = 13) {
     if (from !== undefined) return { state: atCell(base, from), approach, target };
   }
   throw Error('No two-step contact approach');
+}
+
+/** Saved production roster at a staged player turn beside the two Warriors. */
+export function hobgoblinDungeonBoundary() {
+  for (let seed = 0; seed < 128; seed++) {
+    const descriptor = floorDescriptor(seed, 2);
+    const selection = descriptor.encounters[1].selection;
+    if (selection.encounter.id !== 'encounter:hobgoblin_formation') continue;
+    const base = freshDungeon('hobgoblin-browser-boundary', seed);
+    const floor = { descriptor, position: descriptor.upstairs, completed: 1,
+      exploration: freshExploration(descriptor.seed, descriptor.upstairs, floorMap(descriptor)) };
+    const staged = atEncounter({ ...base, depth: 2, floors: [{ ...base.floors[0], completed: 3 }, floor] });
+    const entry = checkedDungeon(startDungeonBattle(staged));
+    const battle = entry.activeBattle!;
+    if (rollDie(battle.rng, 20).value < 10) continue;
+    const initial = { ...battle, initiative: [1, 4, 2, 3, 5], activeIndex: 0,
+      units: battle.units.map(unit => unit.id === 1 ? { ...unit, cell: { x: 3, y: 4 } } : unit) };
+    return { entry: checkedDungeon(readDungeon({ ...entry, activeBattle: initial })), initial };
+  }
+  throw Error('No deterministic Hobgoblin boundary');
 }

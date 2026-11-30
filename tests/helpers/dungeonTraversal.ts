@@ -1,18 +1,59 @@
 import { expect, type Page } from '@playwright/test';
 import type { DungeonState } from '../../src/domain/dungeon';
+import { encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { generateMap } from '../../src/map/generate';
 import { neighbors, poiCell } from '../../src/domain/exploration';
 import { clearedDungeonSlots, floorMap } from '../../src/domain/dungeon';
 import { dungeonContactDetour } from './dungeonFixtures';
+import { DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
+// Most accepted steps publish on the next frame. Back off if storage or combat takes longer.
+const dungeonStepPoll = { intervals: [16, 32, 64, 100, 250, 500, 1000] };
+
+export async function openDungeonWithStorage(page: Page, entries: Record<string, string>, url = './?game=dungeon') {
+ await page.addInitScript(({ values, marker }) => {
+  // Reload and recovery must read the checkpoint written by the application.
+  if (window !== window.top || sessionStorage.getItem(marker)) return;
+  for (const [key, value] of Object.entries(values)) localStorage.setItem(key, value);
+  sessionStorage.setItem(marker, '1');
+ }, { values: entries, marker: `test:dungeon-fixture:${crypto.randomUUID()}` });
+ await page.goto(url);
+}
+export async function openSavedDungeon(page: Page, state: DungeonState, url?: string) {
+ const saved = encodeDungeon(state);
+ if (!saved.ok) throw Error(saved.reason);
+ await openDungeonWithStorage(page, { [DUNGEON_KEYS.primary]: saved.text }, url);
+ await expectDungeonResumed(page);
+}
 export async function dungeonSnapshot(page: Page): Promise<DungeonState> { return JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!); }
-/** Wait for the dungeon DOM entry (`#dungeon-screen[data-boot=ready]`), then heading and an enabled Continue. */
-export async function continueSavedDungeon(page: Page) {
-  const boot = { timeout: 60_000 };
-  await expect(page.locator('#dungeon-screen')).toHaveAttribute('data-boot', 'ready', boot);
-  await expect(page.getByRole('heading', { name: 'Dungeon floors', exact: true })).toBeVisible();
-  const resume = page.getByRole('button', { name: 'Continue saved dungeon', exact: true });
-  await expect(resume).toBeEnabled();
-  await resume.click();
+/** Steps and confirms apply asynchronously; return the first snapshot with a new dungeon or a newer
+ * (or exactly `expected`) revision. */
+export async function acceptedDungeonSnapshot(page: Page, before: Pick<DungeonState, 'id' | 'revision'> | null, expected?: number): Promise<DungeonState> {
+  let accepted: DungeonState | null = null;
+  await expect.poll(async () => {
+    const s = await dungeonSnapshot(page);
+    const ok = !!s && (!before || s.id !== before.id || (expected === undefined ? s.revision > before.revision : s.revision === expected));
+    if (ok) accepted = s;
+    return ok;
+  }, dungeonStepPoll).toBe(true);
+  return accepted!;
+}
+/** Drain storage writes queued behind the dungeon save lock before asserting that nothing changed. */
+export async function settledDungeonSnapshot(page: Page): Promise<DungeonState> {
+  await page.evaluate(key => navigator.locks.request(key, () => {}), DUNGEON_KEYS.primary);
+  return dungeonSnapshot(page);
+}
+/** Lifecycle checkpoints (reload, blur, the playtime tick) can advance `stats.activeMs` without changing
+ * dungeon progress; every other field, including the rest of the stats receipt, must match. */
+export function expectSameProgress(actual: DungeonState, expected: DungeonState) {
+  expect({
+    ...actual,
+    stats: actual.stats ? { ...actual.stats, activeMs: expected.stats?.activeMs } : undefined,
+  }).toEqual(expected);
+  expect(actual.stats?.activeMs ?? 0).toBeGreaterThanOrEqual(expected.stats?.activeMs ?? 0);
+}
+export async function expectDungeonResumed(page: Page) {
+  await expect(page.locator('#dungeon-screen')).toHaveAttribute('data-boot', 'ready', { timeout: 60_000 });
+  await expect(page.locator('#game')).toHaveAttribute('data-dungeon-snapshot', /"id":/);
 }
 export async function openDungeonInventory(page: Page) {
   const summary = page.locator('#dungeon-inventory-summary');
@@ -26,8 +67,9 @@ export async function walkDungeon(page: Page, target?: number, mode: 'keyboard'|
   const targetPoi=target===undefined ? undefined : floor.exploration.pois.find(p=>poiCell(p,floor.descriptor.size ?? 20)===target&&!clearedDungeonSlots(floor).includes(p.encounterSlot));
   const path:number[]=[];
   const seen=new Set<string>();let detour:number[]=[];
+  let current = initial;
   for(let attempt=0;attempt<400;attempt++) {
-    const s=await dungeonSnapshot(page), f=s.floors[s.depth-1];
+    const s=current, f=s.floors[s.depth-1];
     if(s.depth!==initial.depth||s.phase!=='ready')return path;
     const width=f.descriptor.size ?? 20;
     const live=f.exploration.pois.filter(p=>!clearedDungeonSlots(f).includes(p.encounterSlot));
@@ -42,7 +84,7 @@ export async function walkDungeon(page: Page, target?: number, mode: 'keyboard'|
     // Entering an available stair changes floors, so only route through the requested stair.
     for(const stair of [...(s.depth>1?[f.descriptor.upstairs]:[]),...(f.completed===3?[f.descriptor.downstairs]:[])])if(stair!==destination)blocked.add(stair);
     const map=floorMap(f.descriptor), previous=new Map<number,number>(), queue=[f.position];previous.set(f.position,-1);
-    for(let i=0;i<queue.length&&(destination===undefined||!previous.has(destination));i++)for(const n of neighbors(queue[i],width))if(map.cells[n]&&!previous.has(n)){
+    for(let i=0;i<queue.length&&(destination===undefined||!previous.has(destination));i++)for(const n of neighbors(queue[i],width,map.height))if(map.cells[n]&&!previous.has(n)){
       if(blocked.has(n)){if(target===undefined&&live.some(p=>poiCell(p,width)===n)){previous.set(n,queue[i]);destination=n;break;}continue;}
       previous.set(n,queue[i]);queue.push(n);
     }
@@ -50,7 +92,7 @@ export async function walkDungeon(page: Page, target?: number, mode: 'keyboard'|
     // advance the simulation, then plan again against the new positions.
     let n: number;
     if(destination===undefined||!previous.has(destination)) {
-      const choices=neighbors(f.position,width).filter(cell=>map.cells[cell]&&!blocked.has(cell));
+      const choices=neighbors(f.position,width,map.height).filter(cell=>map.cells[cell]&&!blocked.has(cell));
       if(!choices.length)throw Error('No safe step toward fixture destination');
       n=choices[attempt%choices.length];
     } else { n=destination;while(previous.get(n)!==f.position)n=previous.get(n)!; }
@@ -63,15 +105,14 @@ export async function walkDungeon(page: Page, target?: number, mode: 'keyboard'|
     // Encounter contact interrupts the attempted step. Wait for the accepted
     // boundary without treating the destination as a completed exploration move.
     await expect.poll(async () => {
-      const after=await dungeonSnapshot(page);
-      return after.floors[s.depth-1].position===n || (after.phase==='battle' &&
-        after.encounterEntry?.origin===f.position && after.encounterEntry.contact===n);
-    }).toBe(true);
+      current=await dungeonSnapshot(page);
+      return current.floors[s.depth-1].position===n || (current.phase==='battle' &&
+        current.encounterEntry?.origin===f.position && current.encounterEntry.contact===n);
+    }, dungeonStepPoll).toBe(true);
     path.push(n);
-    const after=await dungeonSnapshot(page);
-    if(after.phase==='battle') {
-      expect(after.floors[s.depth-1].position).toBe(f.position);
-      expect(after.encounterEntry).toMatchObject({origin:f.position,contact:n});
+    if(current.phase==='battle') {
+      expect(current.floors[s.depth-1].position).toBe(f.position);
+      expect(current.encounterEntry).toMatchObject({origin:f.position,contact:n});
       return path;
     }
   }
@@ -96,7 +137,7 @@ export async function reenterDungeonStair(page: Page, direction: 'ascend'|'desce
   const width=map.width;
   const stair=direction==='ascend'?f.descriptor.upstairs:f.descriptor.downstairs;
   expect(f.position).toBe(stair);
-  const adjacent=neighbors(stair,width).find(n=>map.cells[n]&&!f.exploration.pois.some(p=>poiCell(p,width)===n));
+  const adjacent=neighbors(stair,width,map.height).find(n=>map.cells[n]&&!f.exploration.pois.some(p=>poiCell(p,width)===n));
   if(adjacent===undefined)throw Error('No safe staircase exit');
   await walkDungeon(page,adjacent,mode);expect((await dungeonSnapshot(page)).depth).toBe(s.depth);
   await walkDungeon(page,stair,mode);

@@ -1,8 +1,11 @@
 import { DUNGEON_SAVE_MAX_BYTES, decodeDungeon, encodeDungeonRollback, encodeDungeonWithState, hasGroundLoot, hasWallSight, requiresFinalRewardSupport, restoreDungeonRollback } from '../domain/dungeonSaveEnvelope';
 import type { DungeonState } from '../domain/dungeon';
+import { hobgoblinEncounterIdentity } from '../content/dungeonEncounters';
+import { hashJson } from '../domain/contentIdentity';
 import type { RunStorageProvider } from './runStorage';
 export const DUNGEON_KEYS = { primary: 'tactics-guru:phaser:dungeon:primary:v1', backup: 'tactics-guru:phaser:dungeon:backup:v1' } as const;
 export const DUNGEON_BACKUP_CHECKPOINT_KEY = 'tactics-guru:phaser:dungeon:backup-sight:v1';
+export const DUNGEON_RECENT_BACKUP_KEY = 'tactics-guru:phaser:dungeon:backup-recent:v1';
 export type DungeonSlot = keyof typeof DUNGEON_KEYS;
 type Slot = { status: 'missing'; text: null } | { status: 'valid'; text: string; state: DungeonState; checkpoint?: string }
   | { status: 'invalid'; text: string; reason: string } | { status: 'unavailable'; text: null };
@@ -30,13 +33,26 @@ export type DungeonWrite = { ok: true } | { ok: false; reason: string };
 export function bothDungeonSlotsMissing(review: DungeonInspection): boolean {
   return review.primary.status === 'missing' && review.backup.status === 'missing';
 }
+function hasHobgoblinFloor(state: DungeonState): boolean {
+  return state.floors.some(floor => floor.descriptor.encounters.some(({ selection }) =>
+    'catalogIdentity' in selection && selection.catalogIdentity === hobgoblinEncounterIdentity));
+}
+function primaryHidesRecentBackup(primary: Slot, rollback: DungeonState): boolean {
+  return primary.status === 'valid' && (primary.state.id !== rollback.id || !hasHobgoblinFloor(primary.state));
+}
 export function createDungeonStorage(provider: RunStorageProvider = () => window.localStorage) {
   let uncertain = false;
   let lastWritten: string | undefined;
+  let pendingClock: { key: string; text: string } | null = null;
   // Exact immutable bytes admit the same deterministic state. Keep private copies
   // and clone on return so callers can never mutate a future inspection result.
   const decoded = new Map<string, DungeonState>();
   let restoredBackup: { text: string; record: string; restored: { checkpoint: string; state: DungeonState } | null } | undefined;
+  let rollbackBinding: { text: string; prefix: string } | undefined;
+  function recentBackupPrefix(text: string) {
+    if (rollbackBinding?.text !== text) rollbackBinding = { text, prefix: hashJson(text) + '\n' };
+    return rollbackBinding.prefix;
+  }
   function read(text: string) {
     let state = decoded.get(text);
     if (!state) {
@@ -44,15 +60,15 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       if (!result.ok) return result;
       state = result.state;
       decoded.set(text, state);
-      if (decoded.size > 2) decoded.delete(decoded.keys().next().value!);
+      if (decoded.size > 3) decoded.delete(decoded.keys().next().value!);
     }
-    return {ok: true as const, state: structuredClone(state)};
+    return {ok: true as const, state};
   }
   const error = (e: unknown) => {
     try { return (e as { name?: string })?.name === 'QuotaExceededError' ? 'quota' : (e as { name?: string })?.name === 'SecurityError' ? 'security' : 'unavailable'; }
     catch { return 'unavailable'; }
   };
-  function inspect(): DungeonInspection {
+  function inspectSlots(): DungeonInspection {
     const slot = (key: DungeonSlot): Slot => {
       try {
         const storage = provider(); if (!storage) return { status: 'unavailable', text: null };
@@ -76,7 +92,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
               restoredBackup = { text, record, restored };
             }
             const restored = restoredBackup.restored;
-            if (restored) return { status: 'valid', text, checkpoint: restored.checkpoint, state: structuredClone(restored.state) };
+            if (restored) return { status: 'valid', text, checkpoint: restored.checkpoint, state: restored.state };
           }
         }
         return { status: 'valid', text, state: result.state };
@@ -84,15 +100,37 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     };
     return { primary: slot('primary'), backup: slot('backup') };
   }
-  function save(state: DungeonState, expectedPrimary?: string | null): DungeonWrite {
+  function inspect(): DungeonInspection { return structuredClone(withRecentBackup(inspectSlots())); }
+  function withRecentBackup(review: DungeonInspection): DungeonInspection {
+    const { primary, backup } = review;
+    if (backup.status !== 'valid' || hasHobgoblinFloor(backup.state) ||
+        primaryHidesRecentBackup(primary, backup.state)) return review;
+    try {
+      const record = provider()?.getItem(DUNGEON_RECENT_BACKUP_KEY);
+      if (!record) return review;
+      const prefix = recentBackupPrefix(backup.text);
+      if (record.length > DUNGEON_SAVE_MAX_BYTES + prefix.length || !record.startsWith(prefix)) return review;
+      const text = record.slice(prefix.length);
+      const recent = read(text);
+      if (recent.ok && recent.state.id === backup.state.id && recent.state.seed === backup.state.seed && hasHobgoblinFloor(recent.state))
+        return { primary, backup: { status: 'valid', text, state: recent.state } };
+    } catch { /* The rollback backup remains independently readable. */ }
+    return review;
+  }
+  function save(state: DungeonState, expectedPrimary?: string | null, expectedBackup?: Slot): DungeonWrite {
     if (uncertain) return { ok: false, reason: 'uncertainWrite' };
     const encoded = encodeDungeonWithState(state); if (!encoded.ok) return encoded;
     try {
       const storage = provider(); if (!storage) return { ok: false, reason: 'unavailable' };
-      const old = inspect();
+      const old = inspectSlots();
       if (Object.values(old).some(s => s.status === 'unavailable')) return { ok: false, reason: 'unavailable' };
       if (Object.values(old).some(s => s.status === 'invalid')) return { ok: false, reason: 'recoveryRequired' };
       if (expectedPrimary !== undefined && old.primary.text !== expectedPrimary) return { ok: false, reason: 'changed' };
+      const reviewed = withRecentBackup(old);
+      if (expectedBackup && !sameSlot(reviewed.backup, expectedBackup)) return { ok: false, reason: 'changed' };
+      if (state.phase !== 'defeat' && [reviewed.primary, reviewed.backup].some(slot =>
+        slot.status === 'valid' && slot.state.id === state.id && slot.state.phase === 'defeat'))
+        return { ok: false, reason: 'this dungeon has ended in defeat' };
       let backup = old.primary.status === 'valid' ? old.primary.text : old.backup.status === 'missing' ? encoded.text : null;
       let backupState: DungeonState | undefined = old.primary.status === 'valid' ? old.primary.state
         : old.backup.status === 'valid' ? old.backup.state : encoded.state;
@@ -133,6 +171,20 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
         backup = null;
         backupState = undefined;
       }
+      // The old key stays readable on rollback. Current clients recover the previous primary.
+      const oldRecent = storage.getItem(DUNGEON_RECENT_BACKUP_KEY);
+      let recentRecord: string | null = null;
+      if (old.backup.status === 'valid' && old.backup.state.id === state.id && !hasHobgoblinFloor(old.backup.state) &&
+          hasHobgoblinFloor(encoded.state)) {
+        const priorHobgoblin = old.primary.status === 'valid' && old.primary.state.id === state.id && hasHobgoblinFloor(old.primary.state)
+          ? old.primary.text : null;
+        if (priorHobgoblin !== null) recentRecord = recentBackupPrefix(old.backup.text) + priorHobgoblin;
+        else if (old.primary.status === 'missing') recentRecord = oldRecent;
+        if (priorHobgoblin !== null || backupState && hasHobgoblinFloor(backupState)) {
+          backup = null;
+          backupState = undefined;
+        }
+      }
       let checkpoint: string | null = null;
       // Inspection caches the exact record that restored the reviewed backup.
       const retainedRecord = old.backup.status === 'valid' && old.backup.checkpoint ? restoredBackup?.record : undefined;
@@ -150,6 +202,13 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
         return storage.getItem(DUNGEON_KEYS.backup) === (backup ?? old.backup.text) &&
           (expectedRecord == null || storage.getItem(DUNGEON_BACKUP_CHECKPOINT_KEY) === expectedRecord);
       };
+      // A player who continued the backup depends on those exact bytes and sidecars.
+      // Verify their new primary before rotating the preceding primary into backup.
+      if (expectedBackup) {
+        uncertain = true;
+        storage.setItem(DUNGEON_KEYS.primary, encoded.text);
+        if (storage.getItem(DUNGEON_KEYS.primary) !== encoded.text) return { ok: false, reason: 'uncertainWrite' };
+      }
       if (backup !== null) {
         if (checkpoint !== null) {
           // Keep the old checkpoint readable until the new rollback bytes land.
@@ -165,16 +224,25 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
         if (!backupMatches()) { uncertain = true; return { ok: false, reason: 'uncertainWrite' }; }
         if (checkpoint === null && storage.getItem(DUNGEON_BACKUP_CHECKPOINT_KEY) !== null) storage.removeItem(DUNGEON_BACKUP_CHECKPOINT_KEY);
       }
+      if (recentRecord !== oldRecent) {
+        if (recentRecord === null) storage.removeItem(DUNGEON_RECENT_BACKUP_KEY);
+        else storage.setItem(DUNGEON_RECENT_BACKUP_KEY, recentRecord);
+        if (storage.getItem(DUNGEON_RECENT_BACKUP_KEY) !== recentRecord || !backupMatches()) {
+          uncertain = true;
+          return { ok: false, reason: 'uncertainWrite' };
+        }
+      }
       // Any exception after the write attempt can have an uncertain outcome.
       uncertain = true;
-      storage.setItem(DUNGEON_KEYS.primary, encoded.text);
+      if (!expectedBackup) storage.setItem(DUNGEON_KEYS.primary, encoded.text);
       // A concurrent removal can invalidate the backup while the primary is being written.
-      if (storage.getItem(DUNGEON_KEYS.primary) !== encoded.text || !backupMatches()) return { ok: false, reason: 'uncertainWrite' };
+      if (storage.getItem(DUNGEON_KEYS.primary) !== encoded.text || !backupMatches() ||
+          storage.getItem(DUNGEON_RECENT_BACKUP_KEY) !== recentRecord) return { ok: false, reason: 'uncertainWrite' };
       uncertain = false; lastWritten = encoded.text;
       try {
         decoded.clear();
         const previous = old.primary.status === 'valid' ? old.primary : old.backup.status === 'valid' ? old.backup : null;
-        if (previous && backup === previous.text && previous.checkpoint === undefined) decoded.set(previous.text, structuredClone(previous.state));
+        if (previous && backup === previous.text && previous.checkpoint === undefined) decoded.set(previous.text, previous.state);
         if (backup !== null && checkpoint !== null && checkpointRecord !== null && backupState) {
           restoredBackup = { text: backup, record: checkpointRecord, restored: { checkpoint, state: structuredClone(backupState) } };
         }
@@ -187,34 +255,125 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     if (slot !== 'primary' && slot !== 'backup') return { ok: false, reason: 'invalidSlot' };
     try {
       const storage = provider(); if (!storage) return { ok: false, reason: 'unavailable' };
-      if (storage.getItem(DUNGEON_KEYS[slot]) !== expected) return { ok: false, reason: 'changed' };
-      if (slot === 'backup' && expectedCheckpoint !== undefined) {
+      if (slot === 'backup') {
         const reviewed = inspect().backup;
-        if ((reviewed.status === 'valid' ? reviewed.checkpoint ?? null : null) !== expectedCheckpoint) return { ok: false, reason: 'changed' };
+        if (reviewed.status === 'unavailable') return { ok: false, reason: 'unavailable' };
+        if (reviewed.text !== expected || expectedCheckpoint !== undefined &&
+            (reviewed.status === 'valid' ? reviewed.checkpoint ?? null : null) !== expectedCheckpoint) return { ok: false, reason: 'changed' };
+      } else {
+        if (storage.getItem(DUNGEON_KEYS.primary) !== expected) return { ok: false, reason: 'changed' };
+        if (expected !== null && storage.getItem(DUNGEON_RECENT_BACKUP_KEY) !== null) {
+          const { primary, backup } = inspectSlots();
+          if (primary.status === 'unavailable' || backup.status === 'unavailable') return { ok: false, reason: 'unavailable' };
+          if (primary.text !== expected) return { ok: false, reason: 'changed' };
+          if (backup.status === 'valid' && primaryHidesRecentBackup(primary, backup.state)) {
+            // Removing the primary must not reveal a backup from the abandoned branch.
+            storage.removeItem(DUNGEON_RECENT_BACKUP_KEY);
+            if (storage.getItem(DUNGEON_RECENT_BACKUP_KEY) !== null) return { ok: false, reason: 'uncertainWrite' };
+          }
+        }
       }
       storage.removeItem(DUNGEON_KEYS[slot]);
       if (storage.getItem(DUNGEON_KEYS[slot]) !== null) return { ok: false, reason: 'uncertainWrite' };
-      if (slot === 'backup') storage.removeItem(DUNGEON_BACKUP_CHECKPOINT_KEY);
+      if (slot === 'backup') {
+        storage.removeItem(DUNGEON_BACKUP_CHECKPOINT_KEY);
+        storage.removeItem(DUNGEON_RECENT_BACKUP_KEY);
+      }
       return { ok: true };
     } catch (e) { return { ok: false, reason: error(e) }; }
+  }
+  /** Replace under the dungeon lock. Keep the last readable slot until its successor is verified. */
+  function replace(review: DungeonInspection, state: DungeonState): DungeonWrite {
+    if (!acknowledge(review)) return { ok: false, reason: 'changed' };
+    const encoded = encodeDungeonWithState(state);
+    if (!encoded.ok) return encoded;
+    try {
+      const storage = provider();
+      if (!storage) return { ok: false, reason: 'unavailable' };
+      const first = review.primary.status === 'valid' ? DUNGEON_KEYS.backup : DUNGEON_KEYS.primary;
+      const second = first === DUNGEON_KEYS.primary ? DUNGEON_KEYS.backup : DUNGEON_KEYS.primary;
+      const original = storage.getItem(first), other = storage.getItem(second);
+      uncertain = true;
+      storage.setItem(first, encoded.text);
+      if (storage.getItem(first) !== encoded.text || storage.getItem(second) !== other) return { ok: false, reason: 'uncertainWrite' };
+      try {
+        storage.setItem(second, encoded.text);
+      } catch (cause) {
+        // A confirmed failure can restore the staged slot without touching its sidecars.
+        if (storage.getItem(second) === other && storage.getItem(first) === encoded.text) {
+          if (original === null) storage.removeItem(first);
+          else storage.setItem(first, original);
+        }
+        throw cause;
+      }
+      if (storage.getItem(second) !== encoded.text || storage.getItem(first) !== encoded.text)
+        return { ok: false, reason: 'uncertainWrite' };
+      uncertain = false; lastWritten = encoded.text;
+      // Both historical sidecars are bound to the superseded backup's exact bytes.
+      try {
+        storage.removeItem(DUNGEON_BACKUP_CHECKPOINT_KEY);
+        storage.removeItem(DUNGEON_RECENT_BACKUP_KEY);
+      } catch { /* Unbound sidecars cannot change the verified new dungeon. */ }
+      return { ok: true };
+    } catch (e) { return { ok: false, reason: error(e) }; }
+  }
+
+  // pagehide cannot await a Web Lock. Only the sampled counter crosses unload;
+  // normal locked writes still own both game slots and validate their exact source.
+  function clockCheckpoint(id: string, primary: string | null, backup?: Slot, activeMs?: number): number {
+    try {
+      const storage = provider();
+      if (!storage) return 0;
+      const key = DUNGEON_KEYS[backup ? 'backup' : 'primary'] + ':pending-playtime';
+      const text = storage.getItem(key);
+      if (text === null && activeMs === undefined) return 0;
+      if (storage.getItem(DUNGEON_KEYS.primary) !== primary || backup && !sameSlot(inspect().backup, backup)) return 0;
+      const source = hashJson([id, primary, backup?.text ?? null, backup?.status === 'valid' ? backup.checkpoint ?? null : null]);
+      const [binding, value] = (text ?? '').split('\n');
+      const previous = binding === source && Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
+      if (activeMs === undefined) {
+        if (previous && text) pendingClock = { key, text };
+        return previous;
+      }
+      const receipt = source + '\n' + Math.max(activeMs, previous);
+      if (text !== receipt) storage.setItem(key, receipt);
+      pendingClock = { key, text: receipt };
+      return Math.max(activeMs, previous);
+    } catch { return 0; } // Storage denial leaves the ordinary checkpoint pending.
+  }
+  function clearClockCheckpoint() {
+    if (!pendingClock) return;
+    try {
+      const storage = provider();
+      if (storage?.getItem(pendingClock.key) === pendingClock.text) storage.removeItem(pendingClock.key);
+    } catch { /* The committed primary no longer matches the receipt. */ }
+    pendingClock = null;
+  }
+  function sameSlot(current: Slot, reviewed: Slot) {
+    return current.status !== 'unavailable' && current.status === reviewed.status && current.text === reviewed.text &&
+      (current.status !== 'valid' || reviewed.status === 'valid' && current.checkpoint === reviewed.checkpoint);
   }
   /** Explicit recovery choice acknowledges inspected durable bytes, never silently adopts a candidate. */
   function acknowledge(review: DungeonInspection) {
     const now = inspect();
-    const checkpoint = (slot: Slot) => slot.status === 'valid' ? slot.checkpoint : undefined;
-    const equal = (['primary','backup'] as const).every(k => now[k].status !== 'unavailable' && now[k].text === review[k].text) &&
-      checkpoint(now.backup) === checkpoint(review.backup);
+    const equal = sameSlot(now.primary, review.primary) && sameSlot(now.backup, review.backup);
     if (equal) uncertain = false;
     return equal;
   }
-  return { inspect, save, remove, acknowledge, lastSavedText: () => lastWritten };
+  return { inspect, save, replace, remove, acknowledge, clockCheckpoint, clearClockCheckpoint, lastSavedText: () => lastWritten };
 }
 
-/** All browser dungeon mutations, including multi-slot recovery, share this lock. */
-export function serializeBrowserDungeonWrite(task: () => void, unavailable: () => void) {
-  try {
+// Keep requests from one document in order. A second document must not join the
+// same batch of waiting writers: its localStorage replica can still show the old
+// primary immediately after the first document releases the Web Lock.
+let localWrites = Promise.resolve();
+export function serializeBrowserDungeonWrite(task: () => void, unavailable: (contended?: boolean) => void) {
+  localWrites = localWrites.then(async () => {
     const locks = navigator.locks;
     if (!locks) { unavailable(); return; }
-    void locks.request(DUNGEON_KEYS.primary, task).catch(unavailable);
-  } catch { unavailable(); }
+    await locks.request(DUNGEON_KEYS.primary + ':writer', { ifAvailable: true }, async admission => {
+      if (!admission) { unavailable(true); return; }
+      await locks.request(DUNGEON_KEYS.primary, task);
+    });
+  }).catch(() => unavailable());
 }

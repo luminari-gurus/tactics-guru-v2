@@ -21,16 +21,18 @@ describe('base-aware menu routing', () => {
     });
     it(`admits only one supported menu game at the base root ${base}`, () => {
       for (const game of ['battle', 'run', 'dungeon'] as const) {
-        expect(menuGameHref(game, base, 'new')).toBe(`${base}?game=${game}${game === 'dungeon' ? '&entry=new' : ''}`);
+        expect(menuGameHref(game, base, 'new')).toBe(`${base}?game=${game}&entry=new`);
         for (const path of [base, base.replace(/\/$/, '')]) {
-          expect(resolveAppEntry(path, `?game=${game}&entry=continue`, base)).toEqual({ route: game, persistent: game === 'dungeon' });
+          expect(resolveAppEntry(path, `?game=${game}&entry=new`, base)).toEqual({ route: game, persistent: game === 'dungeon' });
         }
       }
-      for (const search of ['?game=map', '?game=unknown', '?game=', '?game=battle&game=run', '?game=run&game=run', '?scene=unknown', '?entry=new']) {
+      expect(resolveAppEntry(base, '?game=dungeon&entry=continue', base)).toEqual({ route: 'dungeon', persistent: true });
+      for (const search of ['?game=battle', '?game=battle&entry=continue', '?game=run',
+        '?game=run&entry=recovery', '?game=map', '?game=unknown', '?game=', '?game=battle&game=run', '?game=run&game=run', '?scene=unknown', '?entry=new']) {
         expect(resolveAppEntry(base, search, base)).toEqual({ route: 'menu', persistent: false, ...(search.includes('game=') ? { redirectToMenu: true } : {}) });
       }
-      expect(resolveAppEntry(base, '?game=run&scene=unknown', base)).toEqual({ route: 'run', persistent: false });
-      expect(resolveAppEntry(base, '?game=run&scene=unknown&scene=proof', base)).toEqual({ route: 'run', persistent: false });
+      expect(resolveAppEntry(base, '?game=run&entry=new&scene=unknown', base)).toEqual({ route: 'run', persistent: false });
+      expect(resolveAppEntry(base, '?game=run&entry=new&scene=unknown&scene=proof', base)).toEqual({ route: 'run', persistent: false });
       expect(resolveAppEntry(base, '?scene=unknown&scene=proof', base)).toEqual({ route: 'menu', persistent: false });
       expect(resolveAppEntry(base, '?game=run&scene=proof&scene=unknown', base)).toEqual({ route: 'battle', persistent: false });
     });
@@ -38,6 +40,8 @@ describe('base-aware menu routing', () => {
       const location = { href: `https://test.invalid${base}?game=dungeon&entry=${intent}#floor` };
       const history = { state: { preserved: true }, replaceState: vi.fn((_state: unknown, _unused: string, url: URL) => { location.href = String(url); }) };
       vi.stubGlobal('location', location); vi.stubGlobal('history', history);
+      const requested = new URL(location.href);
+      expect(resolveAppEntry(requested.pathname, requested.search, base)).toEqual({ route: 'dungeon', persistent: true });
       expect(consumeEntryIntent()).toBe(intent === 'unrecognized' ? null : intent);
       expect(location.href).toBe(`https://test.invalid${base}?game=dungeon#floor`);
       expect(history.replaceState.mock.calls[0][0]).toEqual({ preserved: true });
@@ -53,4 +57,15 @@ it('marks unknown paths for a base-aware menu redirect', () => {
   for (const base of ['/', '/prototype/']) {
     expect(resolveAppEntry(`${base}nonexistent`, '', base)).toEqual({ route: 'menu', persistent: false, redirectToMenu: true });
   }
+});
+
+it('replaces an invalid game query with the menu URL before mounting', async () => {
+  vi.resetModules();
+  const history = { state: { preserved: true }, replaceState: vi.fn() };
+  vi.stubGlobal('history', history);
+  vi.stubGlobal('location', { pathname: '/', search: '?game=zzz' });
+
+  const { appEntry } = await import('../../src/app/entry');
+  expect(appEntry.route).toBe('menu');
+  expect(history.replaceState.mock.calls).toEqual([[history.state, '', '/']]);
 });

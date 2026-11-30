@@ -1,3 +1,4 @@
+import { DUNGEON_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY } from '../domain/dungeonEncounters';
 import type { DungeonFloor, DungeonState } from '../domain/dungeon';
 import { currentFloor, clearedDungeonSlots, dungeonStairStatus } from '../domain/dungeon';
 import { dungeonContent } from '../content/dungeon';
@@ -11,8 +12,19 @@ export function dungeonBiomeLabel(s: DungeonState): string {
   return BIOMES.find(b => b.version === currentFloor(s).descriptor.biome)!.label;
 }
 export function dungeonEncounterLabel(s: DungeonState, slot: number): string {
-  const kind = currentFloor(s).descriptor.encounters[slot].selection.kind;
-  return kind === 'boss' ? 'Guardian · Goblins' : `${kind[0].toUpperCase()}${kind.slice(1)} encounter ${slot + 1}`;
+  const selection = currentFloor(s).descriptor.encounters[slot].selection;
+  const { kind } = selection;
+  if (kind !== 'boss') return `${kind[0].toUpperCase()}${kind.slice(1)} encounter ${slot + 1}`;
+  const leader = selection.encounter.roster.find(spawn => spawn.side === 'enemies');
+  if (selection.policy === LEGACY_ENCOUNTER_POLICY || selection.policy === DUNGEON_ENCOUNTER_POLICY || !leader || leader.unitId.startsWith('goblin_')) return 'Guardian · Goblins';
+  return `Guardian · ${leader.unitId.replace(/_boss$/, '').replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase())}`;
+}
+
+export function dungeonCellMarker(stair: '' | '↑' | '↓', encounter: 'live' | 'cleared' | undefined, hasLoot: boolean): string {
+  if (encounter === 'live') return 'M';
+  if (stair) return stair;
+  if (hasLoot) return '◆';
+  return encounter === 'cleared' ? '✓' : '';
 }
 
 const WASD_PREFERENCE_KEY = 'tactics-guru:dungeon-wasd';
@@ -55,6 +67,7 @@ export class DungeonMap {
   private readonly markerDescription = document.createElement('p');
   private readonly lootGuide = document.createElement('p');
   private readonly lootHere = document.createElement('p');
+  private readonly lootStatus = document.createElement('p');
   private readonly feedback = document.createElement('p');
   private readonly controls: { button: HTMLButtonElement; dx: number; dy: number }[] = [];
   private readonly cells: HTMLSpanElement[] = [];
@@ -65,7 +78,8 @@ export class DungeonMap {
   private readonly resize = new ResizeObserver(() => this.scheduleLayout(false, true));
   private layoutFrame = 0;
   private layoutDirty = true;
-  private revealPlayer = false;
+  private revealPlayerX = false;
+  private revealPlayerY = false;
   private layoutSize = { width: 0, height: 0 };
   private layoutParent: HTMLElement | null = null;
   private layoutScreen: HTMLElement | null = null;
@@ -112,16 +126,26 @@ export class DungeonMap {
     this.lootGuide.hidden = true;
     this.lootHere.className = 'dungeon-loot-here';
     this.lootHere.hidden = true;
+    this.lootStatus.className = 'dungeon-loot-status';
+    this.lootStatus.setAttribute('role', 'status');
+    this.lootStatus.setAttribute('aria-atomic', 'true');
     this.grid.addEventListener('click',e=>{
       if(!this.live||!this.state||!this.map||this.locked()||document.hidden||!(e.target instanceof Element))return;
-      const cell=e.target.closest<HTMLElement>('[data-cell]');if(!cell)return;
+      const cell=e.target.closest<HTMLElement>('[data-cell]');
+      if(!cell) {
+        if (this.grid.classList.contains('sparse-floor')) this.feedback.textContent='Choose an adjacent cell or use the direction controls.';
+        return;
+      }
       const destination=Number(cell.dataset.cell),floor=currentFloor(this.state);
       if(neighbors(floor.position,this.map.width,this.map.height).includes(destination))this.move(destination);
       else this.feedback.textContent='Choose an adjacent cell or use the direction controls.';
     },{signal});
     this.feedback.id='dungeon-map-feedback';this.feedback.setAttribute('role','status');
     const directions=this.directions;directions.className='dungeon-directions';directions.setAttribute('role','group');directions.setAttribute('aria-label','Move player');
-    directions.append(this.viewport);
+    const lootOverlay = el('div');
+    lootOverlay.className = 'dungeon-loot-messages';
+    lootOverlay.append(this.lootStatus, this.lootHere, this.lootGuide);
+    directions.append(this.viewport, lootOverlay);
     for(const [name,dx,dy,arrow] of [['North',0,-1,'↑'],['East',1,0,'→'],['South',0,1,'↓'],['West',-1,0,'←']] as const){
       const button=el('button');button.id=`dungeon-step-${name.toLowerCase()}`;button.type='button';button.setAttribute('aria-label',name);
       const icon=el('span',arrow);icon.className='dungeon-direction-arrow';icon.setAttribute('aria-hidden','true');
@@ -130,14 +154,23 @@ export class DungeonMap {
       button.addEventListener('click',()=>this.step(dx+dy*(this.map?.width??20)),{signal});
       this.controls.push({button,dx,dy});directions.append(button);
     }
-    this.root.append(this.heading,directions,this.markerDescription,this.lootGuide,this.lootHere);
+    this.root.append(this.heading,directions,this.markerDescription);
     this.controlsRoot.className = 'dungeon-map-controls';
     this.controlsRoot.append(this.feedback,label,keyboardPreference);
     this.resize.observe(this.viewport);
     this.resize.observe(this.grid);
     this.resize.observe(this.heading);
     this.viewport.addEventListener('scroll', () => {
-      this.viewportScroll = { left: this.viewport.scrollLeft, top: this.viewport.scrollTop };
+      const left = this.viewport.scrollLeft, top = this.viewport.scrollTop;
+      const width = this.viewport.clientWidth, height = this.viewport.clientHeight;
+      const clampedLeft = Math.min(this.viewportScroll.left, this.viewport.scrollWidth - width);
+      const clampedTop = Math.min(this.viewportScroll.top, this.viewport.scrollHeight - height);
+      // A manual pan supersedes a queued follow. A resize that clamps the old offset still follows.
+      if (left !== clampedLeft || top !== clampedTop) {
+        this.revealPlayerX = this.revealPlayerY = false;
+        this.layoutSize = { width, height };
+      }
+      this.viewportScroll = { left, top };
     }, {signal, passive: true});
     window.addEventListener('resize', () => this.scheduleLayout(false, true), {signal});
     window.visualViewport?.addEventListener('resize', () => this.scheduleLayout(false, true), {signal});
@@ -158,15 +191,24 @@ export class DungeonMap {
     },{signal});
   }
   dispose() { this.live = false; this.abort.abort(); this.resize.disconnect(); cancelAnimationFrame(this.layoutFrame); }
-  render(state: DungeonState, map: GeneratedMap) {
+  render(state: DungeonState, map: GeneratedMap, lootStatus: string) {
     const moved = !this.state || this.map !== map || currentFloor(this.state).position !== currentFloor(state).position;
     const refit = !this.state || this.map !== map || this.state.phase !== state.phase || this.layoutParent !== this.root.parentElement;
     this.layoutParent = this.root.parentElement;
+    if (this.lootStatus.textContent !== lootStatus) this.lootStatus.textContent = lootStatus;
     this.state = state; this.map = map; this.draw(); this.scheduleLayout(moved, refit);
+  }
+  /** Establish the map height after the surrounding HUD mounts, before controls can take focus. */
+  fitPendingViewport() {
+    if (this.layoutDirty && this.root.isConnected) {
+      this.layoutDirty = false;
+      this.fitViewport();
+    }
   }
   /** Fit controls to the visible screen; scroll only the map window when following movement. */
   private scheduleLayout(reveal: boolean, refit = false) {
-    this.revealPlayer ||= reveal;
+    this.revealPlayerX ||= reveal;
+    this.revealPlayerY ||= reveal;
     this.layoutDirty ||= refit;
     if (!this.live || this.layoutFrame) return;
     this.layoutFrame = requestAnimationFrame(() => {
@@ -182,18 +224,19 @@ export class DungeonMap {
         this.layoutDirty = false;
         this.fitViewport();
       }
-      if (!this.revealPlayer || !this.state || !this.map || !this.layoutGeometry) return;
-      this.revealPlayer = false;
+      const followX = this.revealPlayerX, followY = this.revealPlayerY;
+      if ((!followX && !followY) || !this.state || !this.map || !this.layoutGeometry) return;
+      this.revealPlayerX = this.revealPlayerY = false;
       const position = currentFloor(this.state).position, geometry = this.layoutGeometry;
       const left = geometry.left + position % this.map.width * geometry.columnStride;
       const top = geometry.top + Math.floor(position / this.map.width) * geometry.rowStride;
       const margin = Math.max(geometry.cellWidth, geometry.cellHeight);
       let { left: scrollLeft, top: scrollTop } = this.viewportScroll;
       // Ordinary visible steps use cached geometry instead of flushing the freshly updated HUD layout.
-      if (left - margin < scrollLeft) scrollLeft = left - margin;
-      else if (left + geometry.cellWidth + margin > scrollLeft + geometry.width) scrollLeft = left + geometry.cellWidth + margin - geometry.width;
-      if (top - margin < scrollTop) scrollTop = top - margin;
-      else if (top + geometry.cellHeight + margin > scrollTop + geometry.height) scrollTop = top + geometry.cellHeight + margin - geometry.height;
+      if (followX && left - margin < scrollLeft) scrollLeft = left - margin;
+      else if (followX && left + geometry.cellWidth + margin > scrollLeft + geometry.width) scrollLeft = left + geometry.cellWidth + margin - geometry.width;
+      if (followY && top - margin < scrollTop) scrollTop = top - margin;
+      else if (followY && top + geometry.cellHeight + margin > scrollTop + geometry.height) scrollTop = top + geometry.cellHeight + margin - geometry.height;
       scrollLeft = Math.max(0, Math.min(geometry.maxLeft, scrollLeft));
       scrollTop = Math.max(0, Math.min(geometry.maxTop, scrollTop));
       if (scrollLeft !== this.viewportScroll.left || scrollTop !== this.viewportScroll.top) {
@@ -232,7 +275,9 @@ export class DungeonMap {
     const size = { width: this.viewport.clientWidth, height: this.viewport.clientHeight };
     // Resize notifications can arrive after a player has started inspecting the map.
     // Follow once for an actual size change, not again for a delayed duplicate event.
-    this.revealPlayer ||= size.width !== this.layoutSize.width || size.height !== this.layoutSize.height;
+    // A delayed height adjustment must not undo a horizontal pan, or vice versa.
+    this.revealPlayerX ||= size.width !== this.layoutSize.width;
+    this.revealPlayerY ||= size.height !== this.layoutSize.height;
     this.layoutSize = size;
     const grid = this.grid.getBoundingClientRect(), view = this.viewport.getBoundingClientRect();
     const style = getComputedStyle(this.grid);
@@ -307,24 +352,38 @@ export class DungeonMap {
     if (showDownstairs) markerDescriptions.push(`Downstairs at ${location(f.descriptor.downstairs)}.`);
     const description = markerDescriptions.join(' ') || 'No visible encounters, loot or discovered stairs.';
     if (this.markerDescription.textContent !== description) this.markerDescription.textContent = description;
-    this.lootGuide.hidden = shownLoot.size === 0;
     const beneathParty = piles.get(f.position);
-    this.lootHere.hidden = !beneathParty;
+    this.lootGuide.toggleAttribute('hidden', shownLoot.size === 0 || !!beneathParty || !!this.lootStatus.textContent);
+    this.lootHere.toggleAttribute('hidden', !beneathParty);
     const contentsHere = beneathParty ? `Loot here: ${dungeonLootContents(beneathParty)}. Items stay on the ground until they fit in your inventory.` : '';
     if (this.lootHere.textContent !== contentsHere) this.lootHere.textContent = contentsHere;
     const pois=new Map([...shownPois].sort((a,b)=>Number(cleared.includes(b.encounterSlot))-Number(cleared.includes(a.encounterSlot))).map(p=>[poiCell(p,map.width),p]));
     const total=map.width*map.height;
-    let rebuild=this.cells.length!==total||grid.children.length!==total;
-    if (rebuild) {
-      const fragment=document.createDocumentFragment();this.cells.length=0;this.terrainCells.clear();this.fallbackCells.clear();
-      for(let i=0;i<total;i++) {const cell=document.createElement('span');cell.dataset.cell=String(i);cell.setAttribute('aria-hidden','true');this.cells.push(cell);fragment.append(cell);}
+    // On long floors undiscovered terrain is a repeated fog tile, without a DOM node per tile.
+    const sparse = total > 4096;
+    const prior = this.visual;
+    const remount = grid.classList.contains('sparse-floor') !== sparse ||
+      (sparse ? prior?.map !== map : this.cells.length !== total || grid.children.length !== total);
+    if (remount) {
+      grid.classList.toggle('sparse-floor', sparse);
+      const fragment = document.createDocumentFragment();
+      this.cells.length = 0;
+      this.terrainCells.clear();
+      this.fallbackCells.clear();
+      if (!sparse) for (let i = 0; i < total; i++) {
+        const cell = this.createCell(i);
+        this.cells[i] = cell;
+        fragment.append(cell);
+      }
       grid.replaceChildren(fragment);
     }
-    const prior=this.visual;
-    rebuild ||= !prior || prior.map!==map || prior.biome!==biome.id;
+    const rebuild = remount || !prior || prior.map !== map || prior.biome !== biome.id;
     const markers=[f.position,f.descriptor.upstairs,f.descriptor.downstairs,...pois.keys(),...shownLoot.keys()];
     const dirty=new Set<number>(),artDirty=new Set<HTMLElement>();
-    if(rebuild) {for(let i=0;i<total;i++)dirty.add(i);}
+    if(rebuild) {
+      if (sparse) for (const i of revealed) dirty.add(i);
+      else for(let i=0;i<total;i++)dirty.add(i);
+    }
     else if(prior) {
       for(const index of markers)dirty.add(index);
       for(const index of prior.markers)dirty.add(index);
@@ -334,8 +393,24 @@ export class DungeonMap {
       for(const index of prior.sight)if(!sight.has(index))dirty.add(index);
     }
     for(const i of dirty) {
-      const cell=this.cells[i];
       const known = revealed.has(i), open = map.cells[i] === 1;
+      let cell = this.cells[i];
+      if (sparse && !known) {
+        if (cell) {
+          this.terrainCells.delete(cell);
+          this.fallbackCells.delete(cell);
+          cell.remove();
+          delete this.cells[i];
+        }
+        continue;
+      }
+      if (!cell) {
+        cell = this.createCell(i);
+        cell.style.gridColumnStart = String(1 + i % map.width);
+        cell.style.gridRowStart = String(1 + Math.floor(i / map.width));
+        this.cells[i] = cell;
+        grid.append(cell);
+      }
       const terrainClass = open ? 'explore-open' : 'explore-wall';
       const className = known ? terrainClass + (sight.has(i) ? '' : ' explore-remembered') : 'explore-hidden';
       if(cell.className!==className)cell.className=className;
@@ -345,10 +420,12 @@ export class DungeonMap {
         const terrain=`${biome.id}-${open?'open':'blocked'}`;
         if(cell.dataset.terrain!==terrain){cell.dataset.terrain=terrain;artDirty.add(cell);}
         this.terrainCells.add(cell);
-        if(showUpstairs&&i===f.descriptor.upstairs)text='↑';
-        if(showDownstairs&&i===f.descriptor.downstairs)text='↓';
-        const p=pois.get(i);if(p){if(!cleared.includes(p.encounterSlot))text='M';else if(!(showUpstairs&&i===f.descriptor.upstairs)&&!(showDownstairs&&i===f.descriptor.downstairs))text='✓';poi=p.id;}
-        if (loot && (!text || text === '✓')) text = '◆';
+        const stair = showDownstairs && i === f.descriptor.downstairs ? '↓'
+          : showUpstairs && i === f.descriptor.upstairs ? '↑' : '';
+        const marker = pois.get(i);
+        poi = marker?.id;
+        const encounter = marker && (cleared.includes(marker.encounterSlot) ? 'cleared' : 'live');
+        text = dungeonCellMarker(stair, encounter, Boolean(loot));
       } else if(cell.dataset.terrain!==undefined) {
         delete cell.dataset.terrain;cell.style.backgroundImage='';this.terrainCells.delete(cell);this.fallbackCells.delete(cell);
       }
@@ -376,6 +453,12 @@ export class DungeonMap {
     // Movement only treats newly changed terrain. Style changes and image completion repaint remembered and visible terrain.
     this.paintArt(artDirty);
     if(focused&&document.activeElement!==focused&&focused.isConnected)focused.focus({preventScroll:true});
+  }
+  private createCell(index: number): HTMLSpanElement {
+    const cell = document.createElement('span');
+    cell.dataset.cell = String(index);
+    cell.setAttribute('aria-hidden', 'true');
+    return cell;
   }
   /** Image completion changes pixels only; never detach active input or scroll targets. */
   private paintArt(cells: Iterable<HTMLElement> = this.terrainCells) {

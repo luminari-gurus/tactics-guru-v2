@@ -1,6 +1,6 @@
-import { generateMap, validMapCells, type GeneratedMap } from '../map/generate';
+import { generateMap, encounterCandidates, type GeneratedMap } from '../map/generate';
 import type { OverworldMarker } from '../map/state';
-import { hashJson, canonical } from './contentIdentity';
+import { hashJson } from './contentIdentity';
 import { nextUint32, seedRng, isRngState, type RngState } from './rng';
 import { hasShape, isDenseArray } from './validation';
 
@@ -46,10 +46,8 @@ export function visit(exploration: Exploration, position: number, map: Generated
     visited: union(exploration.visited, [position]) };
 }
 export function encounterPois(seed: number, map: GeneratedMap = generateMap(seed, 'rooms'), reserved: readonly number[] = []): EncounterPoi[] {
-  if (!validMapCells(map.cells, map.width, map.height, map.type === 'arena')) throw Error('Invalid exploration geometry');
-  const first = map.cells.indexOf(1), last = map.cells.lastIndexOf(1);
-  const candidates: number[] = [];
-  map.cells.forEach((cell,i) => { if (cell && i !== first && i !== last && !reserved.includes(i)) candidates.push(i); });
+  const open = encounterCandidates(map);
+  const candidates = reserved.length ? open.filter(cell => !reserved.includes(cell)) : open;
   if (candidates.length < 3) throw Error('Insufficient encounter cells');
   let rng = seedRng(Number.parseInt(hashJson({ seed, policy: EXPLORATION_VERSION }).slice(-8),16));
   return [0,1,2].map(encounterSlot => {
@@ -79,6 +77,15 @@ export function movableExploration(exploration: Exploration, seed: number, compl
     active: phase === 'battle' ? completed : phase === 'reward' ? completed-1 : null,
     movement: { rng: seedRng((seed ^ 0x4d4f5645) >>> 0), step: 0 } };
 }
+// Fixed encounters on a generated floor depend only on the frozen geometry and seed.
+const fixedEncounters = new WeakMap<GeneratedMap, { seed: number; pois: EncounterPoi[] }>();
+function fixedFloorEncounters(seed: number, map: GeneratedMap) {
+  const cached = fixedEncounters.get(map);
+  if (cached?.seed === seed) return cached.pois;
+  const pois = encounterPois(seed, map);
+  if (Object.isFrozen(map) && Object.isFrozen(map.cells)) fixedEncounters.set(map, { seed, pois });
+  return pois;
+}
 export function readExploration(value: unknown, seed: number, position: number, map = generateMap(seed)): Exploration | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Record<string,unknown>;
@@ -98,9 +105,13 @@ export function readExploration(value: unknown, seed: number, position: number, 
   const memory = { ...(wallAware ? { sightVersion: WALL_SIGHT_VERSION } as const : {}),
     revealed: [...value.revealed], visited: [...value.visited] };
   if (!movable) {
-    const pois = encounterPois(seed,map);
-    if (canonical(value.pois) !== canonical(pois)) return null;
-    return { version: EXPLORATION_VERSION, pois, ...memory };
+    const pois = fixedFloorEncounters(seed, map);
+    if (!value.pois.every((actual, i) => {
+      const expected = pois[i];
+      return actual.id === expected.id && actual.kind === expected.kind && actual.encounterSlot === expected.encounterSlot &&
+        actual.x === expected.x && actual.y === expected.y;
+    })) return null;
+    return { version: EXPLORATION_VERSION, pois: pois.map(poi => ({ ...poi })), ...memory };
   }
   if (!isDenseArray(value.cleared,3) || !value.cleared.every((n,i)=>typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < 3 && (i===0 || n > (value.cleared as number[])[i-1])) ||
       !(value.active === null || typeof value.active === 'number' && Number.isInteger(value.active) && value.active >= 0 && value.active < 3) ||
@@ -110,5 +121,6 @@ export function readExploration(value: unknown, seed: number, position: number, 
   const live = pois.filter(p=>!(value.cleared as number[]).includes(p.encounterSlot)).map(p => poiCell(p, map.width));
   if (new Set(live).size !== live.length) return null;
   return {version:'exploration-v2',pois:pois.map(p=>({...p})),...memory,
-    cleared:[...value.cleared] as number[],active:value.active as number | null,movement:{rng:value.movement.rng,step:value.movement.step as number}};
+    cleared:[...value.cleared] as number[],active:value.active as number | null,
+    movement:{rng:{cursor:value.movement.rng.cursor,words:[...value.movement.rng.words]},step:value.movement.step as number}};
 }

@@ -1,28 +1,38 @@
-import { assert, expect, it } from 'vitest';
-import { dungeonBattleCatalog, dungeonEncounterCatalog, dungeonEncounterCatalogIdentity, readDungeonEncounterCatalog, ENCOUNTER_KINDS } from '../../src/content/dungeonEncounters';
+import { assert, expect, it, vi } from 'vitest';
+import { dungeonBattleCatalog, dungeonEncounterCatalog, dungeonEncounterCatalogIdentity, hobgoblinDungeonBattleCatalog, hobgoblinDungeonEncounterCatalog, readDungeonEncounterCatalog, ENCOUNTER_KINDS } from '../../src/content/dungeonEncounters';
 import { desertRunCatalog } from '../../src/content/desertCatalog';
-import { CONTENT_BOUNDS, HERO_IDS } from '../../src/content/constants';
-import { dungeonBiome, encounterSelectionSeed, projectDungeonEnemies, scaleEnemyStat, selectDungeonEncounter } from '../../src/domain/dungeonEncounters';
+import { CONTENT_BOUNDS, ENEMY_IDS, HERO_IDS } from '../../src/content/constants';
+import { ENDLESS_SCALING_POLICY, ENEMY_SCALING_POLICY, PARTY_SCALING_POLICY, EXPANDED_ENCOUNTER_POLICY, FULL_BIOME_ENCOUNTER_POLICY, dungeonBiome, encounterBattleCatalog, readDungeonEncounterSelection, encounterSelectionSeed, projectDungeonEnemies, scaleEnemyStat, selectDungeonEncounter } from '../../src/domain/dungeonEncounters';
 import { resolveBattlefield, layoutSeed } from '../../src/domain/battlefield';
 import { createBattle } from '../../src/domain/turns';
-import { dungeonSeed } from '../../src/domain/dungeon';
+import * as encounterRules from '../../src/domain/dungeonEncounters';
+import { atEncounter } from '../helpers/dungeonFixtures';
+import { dungeonSeed, freshDungeon, floorDescriptor, floorMap, startDungeonBattle, dungeonBattle } from '../../src/domain/dungeon';
 import { freshExploration } from '../../src/domain/exploration';
 import { seedRng } from '../../src/domain/rng';
 import { battleCatalog } from '../../src/content/catalog';
 import { authoredEncounters, runCatalog } from '../../src/content/encounters';
+import { expandedDungeonBattleCatalog, expandedDungeonEncounterCatalog, fullBiomeDungeonBattleCatalog, fullBiomeDungeonEncounterCatalog } from '../../src/content/expandedDungeonEncounters';
+import { validateContent } from '../../src/content/validate';
+import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
+import { BIOMES, EXPANDED_BIOMES } from '../../src/map/biomes';
+import { WINTER_TUNDRA_FAMILY_IDS } from '../../src/content/winterTundraFamily';
+import { SUNSCORCHED_DESERT_FAMILY_IDS } from '../../src/content/sunscorchedDesertFamily';
+import { STORM_COAST_FAMILY_IDS } from '../../src/content/stormCoastFamily';
+import { SHATTERED_CITADEL_FAMILY_IDS } from '../../src/content/shatteredCitadelFamily';
 
 it('admits every pool pairing, including generated guardian fallback and all survivor subsets', () => {
-  const checked = readDungeonEncounterCatalog(dungeonEncounterCatalog); assert(checked.ok, JSON.stringify(checked));
+  const checked = readDungeonEncounterCatalog(hobgoblinDungeonEncounterCatalog, hobgoblinDungeonBattleCatalog); assert(checked.ok, JSON.stringify(checked));
   for (const pool of checked.catalog.pools) for (const map of pool.maps) for (const id of map.compositionIds) {
     const roster = checked.catalog.compositions.find(c => c.id === id)!.roster;
     const encounter = { id: `encounter:${map.id}` as const, source: map.source, roster };
     for (const fallback of [false, true]) {
-      const resolved = resolveBattlefield(encounter, 13, dungeonBattleCatalog, fallback ? { rejectCandidate: () => true } : {});
+      const resolved = resolveBattlefield(encounter, 13, hobgoblinDungeonBattleCatalog, fallback ? { rejectCandidate: () => true } : {});
       assert(resolved.ok, JSON.stringify(resolved));
       if (map.source.kind === 'generated') expect(resolved.diagnostics.fallback).toBe(fallback);
       for (let mask = 1; mask < 8; mask++) {
         const subset = { ...resolved.map, spawns: resolved.map.spawns.filter(s => s.side === 'enemies' || (mask & (1 << HERO_IDS.indexOf(s.unitId)))) };
-        expect(createBattle(subset.id, 13, { ...dungeonBattleCatalog, maps: { [subset.id]: subset } }).ok).toBe(true);
+        expect(createBattle(subset.id, 13, { ...hobgoblinDungeonBattleCatalog, maps: { [subset.id]: subset } }).ok).toBe(true);
       }
     }
   }
@@ -158,4 +168,149 @@ it('rejects invalid seeds, slots, kinds and stat domains', () => {
   expect(() => projectDungeonEnemies(1, 'unknown' as any)).toThrow(RangeError);
   expect(() => scaleEnemyStat(-1, 1, 'normal', 'power')).toThrow(RangeError);
   expect(() => scaleEnemyStat(101, 1, 'normal', 'maxHp')).toThrow(RangeError);
+});
+
+
+it.each([
+  { policy: EXPANDED_ENCOUNTER_POLICY, biomes: EXPANDED_BIOMES,
+    encounters: expandedDungeonEncounterCatalog, battleContent: expandedDungeonBattleCatalog },
+  { policy: FULL_BIOME_ENCOUNTER_POLICY, biomes: BIOMES,
+    encounters: fullBiomeDungeonEncounterCatalog, battleContent: fullBiomeDungeonBattleCatalog },
+] as const)('admits $policy and reaches every enabled enemy, composition and encounter kind', ({ policy, biomes, encounters, battleContent }) => {
+  const content = validateContent(battleContent);
+  assert(content.ok, content.ok ? undefined : JSON.stringify(content));
+  const checked = readDungeonEncounterCatalog(encounters, battleContent);
+  assert(checked.ok, JSON.stringify(checked));
+  const seen = new Map<string, ReturnType<typeof selectDungeonEncounter>>();
+  const kinds = new Set<string>();
+  const startingBiomes = new Set<string>();
+  for (let seed = 0; seed < 128; seed++) {
+    startingBiomes.add(dungeonBiome(seed, 1, policy));
+    const cycle = Array.from({ length: biomes.length }, (_, i) => dungeonBiome(seed, i + 1, policy));
+    expect(new Set(cycle).size).toBe(biomes.length);
+    expect(dungeonBiome(seed, cycle.length + 1, policy)).toBe(cycle[0]);
+    for (let depth = 1; depth <= cycle.length * 2; depth++) for (let slot = 0; slot < 3; slot++) {
+      const selection = selectDungeonEncounter(seed, depth, slot, policy);
+      seen.set(selection.compositionId, selection);
+      kinds.add(`${selection.biome}:${selection.kind}`);
+    }
+  }
+  expect([...startingBiomes].sort()).toEqual(biomes.map(biome => biome.id).sort());
+  expect([...kinds].sort()).toEqual(biomes.flatMap(biome => ENCOUNTER_KINDS.map(kind => `${biome.id}:${kind}`)).sort());
+  expect([...seen.keys()].sort()).toEqual(checked.catalog.compositions.map(composition => composition.id).sort());
+  const catalogOnlyEnemies = new Set<string>([...WINTER_TUNDRA_FAMILY_IDS, ...SUNSCORCHED_DESERT_FAMILY_IDS, ...STORM_COAST_FAMILY_IDS, ...SHATTERED_CITADEL_FAMILY_IDS]);
+  const enabledEnemies = ENEMY_IDS.filter(id => policy === FULL_BIOME_ENCOUNTER_POLICY || !catalogOnlyEnemies.has(id));
+  expect([...new Set([...seen.values()].flatMap(selection => selection.encounter.roster
+    .filter(spawn => spawn.side === 'enemies').map(spawn => spawn.unitId)))].sort()).toEqual(enabledEnemies.sort());
+
+  for (const selection of seen.values()) {
+    const catalog = encounterBattleCatalog(selection);
+    expect(Object.keys(catalog.enemies).length).toBeLessThanOrEqual(6);
+    const valid = validateContent(catalog);
+    assert(valid.ok, valid.ok ? undefined : JSON.stringify(valid));
+    const resolved = resolveBattlefield(selection.encounter, 13, catalog);
+    assert(resolved.ok, JSON.stringify(resolved));
+    for (let mask = 1; mask < 8; mask++) {
+      const subset = { ...resolved.map, spawns: resolved.map.spawns.filter(spawn => spawn.side === 'enemies' ||
+        (mask & (1 << HERO_IDS.indexOf(spawn.unitId)))) };
+      expect(createBattle(subset.id, 13, { ...catalog, maps: { [subset.id]: subset } }).ok).toBe(true);
+    }
+  }
+}, 30000);
+
+it.each([
+  { policy: EXPANDED_ENCOUNTER_POLICY, biomes: EXPANDED_BIOMES },
+  { policy: FULL_BIOME_ENCOUNTER_POLICY, biomes: BIOMES },
+] as const)('round-trips $policy in every biome and rejects other selection identities', ({ policy, biomes }) => {
+  for (const biome of biomes) {
+    const seed = Array.from({ length: 128 }, (_, index) => index).find(index => dungeonBiome(index, 1, policy) === biome.id)!;
+    const state = freshDungeon(`expanded-${biome.id}`, seed, policy, true);
+    expect(state.floors[0].descriptor.biome).toBe(biome.version);
+    const encoded = encodeDungeon(state);
+    assert(encoded.ok, JSON.stringify(encoded));
+    expect(decodeDungeon(encoded.text)).toEqual({ ok: true, state });
+  }
+  const selection = selectDungeonEncounter(0, 1, 0, policy);
+  expect(readDungeonEncounterSelection({ ...selection, catalogIdentity: dungeonEncounterCatalogIdentity() },
+    1, 0, selection.biome, policy)).toBeNull();
+});
+
+it('requires endless scaling in v3 saves', () => {
+  const state = freshDungeon('v3-scaling-policy', 17, FULL_BIOME_ENCOUNTER_POLICY, true);
+  const floor = state.floors[0];
+  for (const [slot, plan] of floor.descriptor.encounters.entries()) {
+    const { selection } = plan;
+    assert(selection.policy === FULL_BIOME_ENCOUNTER_POLICY);
+    expect(selection.scalingPolicy).toBe(ENDLESS_SCALING_POLICY);
+    for (const scalingPolicy of [ENEMY_SCALING_POLICY, PARTY_SCALING_POLICY]) {
+      const edited = { ...selection, scalingPolicy };
+      expect(readDungeonEncounterSelection(edited, 1, slot, selection.biome, selection.policy)).toBeNull();
+    }
+  }
+});
+
+it('paces fresh expanded enemies against guaranteed floor XP and preserves saved projections', () => {
+  const fresh = selectDungeonEncounter(42, 5, 0, EXPANDED_ENCOUNTER_POLICY);
+  expect(fresh.scalingPolicy).toBe(ENDLESS_SCALING_POLICY);
+  for (const scalingPolicy of [ENDLESS_SCALING_POLICY, PARTY_SCALING_POLICY, 'enemy-depth-v1'] as const) {
+    const saved = { ...fresh, scalingPolicy };
+    expect(readDungeonEncounterSelection(saved, 5, 0, fresh.biome, fresh.policy)).toEqual(saved);
+  }
+  const stats = (depth: number) => projectDungeonEnemies(depth, 'normal', undefined, PARTY_SCALING_POLICY).enemies.goblin_grunt.stats;
+  const hp = [1, 2, 3, 4, 5].map(depth => stats(depth).maxHp);
+  expect(hp.every((value, i) => i === 0 || value > hp[i - 1])).toBe(true);
+  expect(stats(20).maxHp).toBeGreaterThan(stats(5).maxHp);
+  expect(stats(8192).maxHp - stats(5).maxHp).toBeLessThanOrEqual(Math.round(stats(1).maxHp * 0.2));
+  expect(stats(8192).power).toBe(stats(5).power);
+  expect(stats(5).armorClass).toBe(stats(1).armorClass);
+  expect(stats(5).accuracy).toBe(stats(1).accuracy);
+  const solo = projectDungeonEnemies(5, 'normal', undefined, PARTY_SCALING_POLICY, 1).enemies.goblin_grunt.stats;
+  expect(solo.maxHp).toBe(Math.round(stats(5).maxHp * 0.5));
+  expect(solo.power).toBe(Math.round(stats(5).power * 0.5));
+  const wounded = projectDungeonEnemies(5, 'normal', undefined, PARTY_SCALING_POLICY, 2.25).enemies.goblin_grunt.stats;
+  expect(wounded.maxHp).toBeLessThan(stats(5).maxHp);
+  expect(wounded.maxHp).toBeGreaterThan(solo.maxHp);
+});
+
+it('keeps adding endurance across deep floors without increasing late-game damage', () => {
+  const projected = (depth: number) => projectDungeonEnemies(depth, 'normal', undefined, ENDLESS_SCALING_POLICY).enemies.goblin_grunt.stats;
+  const depths = [5, 25, 250, 2500, 8192, Number.MAX_SAFE_INTEGER];
+  for (const [i, depth] of depths.entries()) {
+    expect(projected(depth).power).toBe(projected(5).power);
+    if (i) expect(projected(depth).maxHp).toBeGreaterThan(projected(depths[i - 1]).maxHp);
+  }
+});
+
+it('starts and restores a battle whose scaled enemies exceed the authored HP limit', () => {
+  const catalogFor = encounterRules.encounterBattleCatalog;
+  const fixture = vi.spyOn(encounterRules, 'encounterBattleCatalog').mockImplementation(selection => {
+    const catalog = catalogFor(selection);
+    const enemies = { ...catalog.enemies };
+    for (const [id, enemy] of Object.entries(enemies)) {
+      enemies[id] = { ...enemy, stats: { ...enemy.stats, maxHp: 70 } };
+    }
+    return { ...catalog, enemies };
+  });
+  try {
+    const policy = EXPANDED_ENCOUNTER_POLICY;
+    const base = freshDungeon('high-hp', 19, policy);
+    const floors = Array.from({ length: 9 }, (_, i) => {
+      const descriptor = floorDescriptor(base.seed, i + 1, undefined, policy);
+      const position = descriptor.upstairs;
+      return { descriptor, position, completed: i < 8 ? 3 : 0,
+        exploration: freshExploration(descriptor.seed, position, floorMap(descriptor)) };
+    });
+    const entry = startDungeonBattle(atEncounter({ ...base, floors, depth: 9 }));
+    assert(entry.ok, JSON.stringify(entry));
+    const enemy = entry.state.activeBattle!.units.find(unit => unit.side === 'enemy')!;
+    expect(enemy.hp).toBe(105);
+    const encoded = encodeDungeon(entry.state);
+    assert(encoded.ok);
+    const restored = decodeDungeon(encoded.text);
+    assert(restored.ok);
+    expect(restored.state.activeBattle).toEqual(entry.state.activeBattle);
+    expect(dungeonBattle(restored.state)?.state.units.find(unit => unit.id === enemy.id)?.hp).toBe(105);
+  } finally {
+    fixture.mockRestore();
+  }
 });

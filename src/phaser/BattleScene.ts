@@ -12,6 +12,7 @@ import { measurements, setBattleAudioDiagnostics } from '../diagnostics/browser'
 import type { Point, BoardRegion } from '../geometry/iso';
 import { BattleHud, unitFeedback } from '../ui/hud';
 import { BattleDialogs } from '../ui/dialogs';
+import { createBattleLogContent, downloadBattleLog } from '../ui/battleLog';
 import { battleCutscenes, playCutscene } from '../ui/cutscene';
 import { menuReturnLink } from '../ui/menuReturn';
 import { track } from '../telemetry/telemetry';
@@ -33,7 +34,7 @@ export interface RunBattleHost {
   guidance?: ClassGuidanceRun;
   sound: { enabled: boolean }; modalTransition: () => void;
   showOutcomeCutscenes?: boolean;
-  ended: () => void; restart: () => void;
+  ended: (exportBattleLog: () => void) => void; restart: () => void;
 }
 export const FIRST_BATTLE_MAP_ID = 'map:forest_ruins';
 /** Alternate standalone (non-persistent) testing battle on another map, e.g. /qbert. */
@@ -98,6 +99,7 @@ export class BattleScene extends Phaser.Scene {
     const enteredOngoing = session.state.outcome === 'ongoing';
     const outcomePresentation = new AbortController();
     let live=true,ready=false,outcomeShown=false,initialFit=true,skin:CombatSkin=resolveCombatControlsSkin();
+    let keepRadialDuringDialog=false;
     let movingPresentation=false,planInFlight=false,planInterrupted=false;
     let presentationStart:Presentation['before']|null=null;
     let threatState: typeof session.state | null=null, threatIds: readonly number[]=[], threats: readonly Threat[] | null=null;
@@ -146,7 +148,7 @@ export class BattleScene extends Phaser.Scene {
       if(caption.textContent!==captionText)caption.textContent=captionText;
       game.dataset.phase=session.phase;
       game.dataset.session=JSON.stringify({state:session.state,replay:session.replay,continuation:session.continuation,events:session.events,pending:session.pending,phase:session.phase});
-      if(session.phase!=='player' || dialogs.open)radial.hide();
+      if(session.phase!=='player' || (dialogs.open && !keepRadialDuringDialog))radial.hide();
       if(radial.mode!=='hold')restoreCaptionHeight();
       const outcome = session.state.outcome;
       if (ready && !dialogs.open && session.phase === 'ended' && !outcomeShown && outcome !== 'ongoing') {
@@ -155,7 +157,8 @@ export class BattleScene extends Phaser.Scene {
         const showResult = () => {
           if (!live) return;
           if (this.host) {
-            queueMicrotask(() => { if (live) this.host?.ended(); });
+            const exportBattleLog = downloadBattleLog.bind(null,hud.logSnapshot(),__BUILD_INFO__,session.state.versions);
+            queueMicrotask(() => { if (live) this.host?.ended(exportBattleLog); });
             return;
           }
           dialogs.showChoices(clip.title, 'Battle complete. Restart for a fresh battle.', [
@@ -264,9 +267,9 @@ export class BattleScene extends Phaser.Scene {
       if(!step){refresh();return;}
       presentationStart=step.before;
       if(followPlan){planInFlight=true;planInterrupted=false;}
-      clear(followPlan);selection.selectedCell=null;removeInput.reset();hud.append(step.events);audio.present(step.token,step.events);
+      clear(followPlan);selection.selectedCell=null;removeInput.reset();hud.append(step.before, step.events);audio.present(step.token,step.events);
       refresh();animation=board.animate(step.before,step.after,step.events);
-      const moving=step.events.some(event=>event.type==='moved');movingPresentation=moving;
+      const moving=step.events.some(event=>event.type==='moved' || event.type==='pushed');movingPresentation=moving;
       if(moving)measurements.workload('move',performance.now());
       // Suspension may finish presentation early, but never resolve the command again.
       await animation.done;if(!live)return;animation=null;
@@ -283,7 +286,7 @@ export class BattleScene extends Phaser.Scene {
       pump();
     };
     const pump=()=>{if(live && ready && !document.hidden && !dialogs.open && session.phase==='enemy')void present(session.nextEnemy());};
-    setModalTransition(()=>{removeInput.reset();if(radial.open){clearRadial();radial.hide();}queueMicrotask(()=>{if(live){refresh();pump();}});});
+    setModalTransition(()=>{removeInput.reset();if(radial.open && !keepRadialDuringDialog){clearRadial();radial.hide();}queueMicrotask(()=>{if(live){refresh();pump();}});});
     const confirm=()=>{
       if(session.phase!=='player' || (!session.pending && !session.pendingPlan) || dialogs.open)return;
       const focused=document.activeElement===hud.root.querySelector('#battle-review');
@@ -295,24 +298,38 @@ export class BattleScene extends Phaser.Scene {
         if(focused)document.querySelector<HTMLElement>('#fit-restart')?.focus();
       };
       const command=plan?.ability??intent;
-      if(skin==='radial' && command && friendlyFire(session,command)){
+      if(command && friendlyFire(session,command)){
+        const railTarget=skin==='rail'?hud.target:null;
+        const cancelFriendlyAction=()=>{
+          if(!railTarget){cancel();return;}
+          selection.selectCell(null);
+          refresh();
+        };
         dialogs.showChoices('Friendly fire?',selection.message,[
-          {id:'battle-friendly-cancel',label:'Cancel',run:()=>cancel()},
+          {id:'battle-friendly-cancel',label:'Cancel',run:cancelFriendlyAction},
           {id:'battle-friendly-confirm',label:'Confirm friendly action',run:accept},
-        ],()=>cancel());
+        ],cancelFriendlyAction,railTarget?{returnFocus:()=>railTarget}:{});
       }else accept();
     };
     const cancel=()=>{if(dialogs.open || session.phase!=='player')return;clear();refresh();hud.focusAction();};
     const applySkin=()=>{skin=resolveCombatControlsSkin();hud.applySkin(skin);if(skin!=='radial')radial.hide();refresh();};
-    const inspect=(id?:number)=>{
+    // Keep an aimed desktop Radial action available after a read-only HUD dialog.
+    const releaseRadial=()=>{keepRadialDuringDialog=false;};
+    const readOnlyTool=(invoker:HTMLElement)=>{
+      keepRadialDuringDialog=hud.desktopLayout && radial.mode==='tap';
+      invoker.focus({preventScroll:true});
+      return {returnFocus:()=>invoker.closest('#battle-overflow:not([open])')
+        ? hud.root.querySelector<HTMLElement>('#battle-overflow > summary') : invoker};
+    };
+    const inspect=(id?:number, invoker?:HTMLElement)=>{
       const inspectedId=id ?? presentationStart?.initiative[presentationStart.activeIndex] ?? session.active.id;
       const unit=session.state.units.find(u=>u.id===inspectedId);if(!unit)return;
       const {def,name,armorClass,accuracy,status,support}=unitFeedback(session,unit);
       dialogs.showChoices(`Inspection only — ${name} #${unit.id}`,
         `HP ${unit.hp}/${def.stats.maxHp} · ${status}${session.progression.find(h => h.heroId === unit.defId) ? ` · ${progressionLabel(session.progression.find(h => h.heroId === unit.defId)!)}` : ''}\nAC ${armorClass} · Accuracy ${accuracy>=0?'+':''}${accuracy} · Power ${def.stats.power}\nMovement allowance ${def.stats.move} · Jump ${def.stats.jump} · Dexterity ${def.stats.dexterity} · Will ${def.stats.will}${support?`\n${support}`:''}\nInspection never changes the turn.`,[
           ...session.state.units.map(u=>({id:`inspect-unit-${u.id}`,label:`Inspect ${unitFeedback(session,u).name} #${u.id}`,run:()=>inspect(u.id),keepOpen:true})),
-          {id:'inspection-close',label:'Close inspection',run:()=>{}},
-        ],()=>{});
+          {id:'inspection-close',label:'Close inspection',run:releaseRadial},
+        ],releaseRadial,invoker ? readOnlyTool(invoker) : undefined);
     };
     const hud=new BattleHud(session,{
       action:a=>{board.resetPicking();hovered=null;selection.setAction(a);refresh();},
@@ -334,14 +351,33 @@ export class BattleScene extends Phaser.Scene {
           ],()=>{});
       },
       danger:()=>{if(session.phase==='player' && !dialogs.open){selection.toggleDanger();refresh();}},
-      target:cell=>{board.resetPicking();hovered=null;select(cell);},confirm,cancel,inspect,inspectTarget:inspect,
-      log:lines=>{
-        dialogs.showChoices('Battle log',lines.length?'':'No events yet.',[{id:'log-close',label:'Close log',run:()=>{}}],()=>{});
-        const list=document.createElement('ol');list.id='battle-log';list.setAttribute('aria-label','Battle log');
-        list.append(...lines.map(text=>{const item=document.createElement('li');item.textContent=text;return item;}));
-        dialogs.element.querySelector('#battle-dialog-message')!.append(list);
+      target:cell=>{board.resetPicking();hovered=null;select(cell);},confirm,cancel,inspect:invoker=>inspect(undefined,invoker),inspectTarget:inspect,
+      log:(snapshot,invoker)=>{
+        const versions = session.state.versions;
+        dialogs.showChoices('Battle log',createBattleLogContent(snapshot.entries),[
+          {id:'log-export',label:'Export combat log',keepOpen:true,run:()=>downloadBattleLog(snapshot,__BUILD_INFO__,versions)},
+          {id:'log-close',label:'Hide',run:releaseRadial},
+        ],releaseRadial,readOnlyTool(invoker));
       },
-      wait:()=>{if(session.phase==='player' && !dialogs.open){session.prepare({type:'endTurn',unitId:session.active.id});void present(session.confirm());}},
+      wait:()=>{
+        if(!live || !ready || document.hidden || dialogs.open || session.phase!=='player')return;
+        const reviewed=session.state;
+        const {id,hasMoved,hasActed}=session.active;
+        const accept=()=>{
+          releaseRadial();
+          if(live && !document.hidden && session.state===reviewed && session.prepare({type:'endTurn',unitId:id}).ok)
+            void present(session.confirm());
+        };
+        const movement = hasMoved ? null : previewMovement(reviewed, id, catalog);
+        const canMove = movement?.ok && movement.cells.some(cell => cell.cost > 0);
+        if(!canMove && hasActed){accept();return;}
+        const remaining = !canMove ? 'has not acted' : hasActed ? 'still has movement' : 'still has movement and has not acted';
+        keepRadialDuringDialog=radial.mode==='tap';
+        dialogs.showChoices('End Turn?', `This unit ${remaining}. End turn anyway?`, [
+          {id:'battle-end-turn-cancel',label:'Cancel',run:releaseRadial},
+          {id:'battle-end-turn-confirm',label:'End Turn',run:accept},
+        ],releaseRadial);
+      },
       sound:()=>{this.soundEnabled=!this.soundEnabled;if(this.host)this.host.sound.enabled=this.soundEnabled;audio.setEnabled(this.soundEnabled);},
       retrySound:()=>audio.unlock(),
     },this.host?.guidance);
@@ -351,7 +387,6 @@ export class BattleScene extends Phaser.Scene {
     const stopSkinWatch=watchCombatControls(applySkin);
     const key=(event:KeyboardEvent)=>{
       if(!live || !ready || dialogs.open || session.phase!=='player')return;
-      if(event.key==='Escape'){cancel();event.preventDefault();return;}
       if(radial.open)return;
       if(['Enter',' '].includes(event.key)){event.preventDefault();board.resetPicking();hovered=null;select(cursor);return;}
       const delta:Record<string,[number,number]>={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
@@ -362,8 +397,9 @@ export class BattleScene extends Phaser.Scene {
     };
     canvas.addEventListener('keydown',key);
     const shortcut=(event:KeyboardEvent)=>{
-      if(!live || !ready || document.hidden || dialogs.open || document.querySelector('dialog[open]') || session.phase!=='player' || event.defaultPrevented)return;
-      if(event.key==='Escape'){cancel();event.preventDefault();return;}
+      if(!live || !ready || document.hidden || dialogs.open || document.querySelector('dialog[open]') || event.defaultPrevented)return;
+      if(hud.handleSecondaryKey(event) || session.phase!=='player')return;
+      if(event.key==='Escape'){if(!event.repeat)cancel();event.preventDefault();return;}
       if(event.repeat || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey)return;
       if(event.composedPath().some(target=>target instanceof HTMLElement &&
         (target.isContentEditable || target.matches('input, textarea, select, [role="textbox"]'))))return;

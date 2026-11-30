@@ -1,7 +1,7 @@
 import { HERO_PROGRESSION } from '../content/progression';
 import { dungeonIdentity, previousDungeonIdentity } from '../content/dungeon';
 import { previousItemCatalog } from '../content/items';
-import { canonical, hashJson } from './contentIdentity';
+import { canonical, hashCanonical, hashJson } from './contentIdentity';
 import { readDungeon, type DungeonResult, type DungeonState } from './dungeon';
 import { reveal, WALL_SIGHT_VERSION } from './exploration';
 import { hasShape, isDenseArray } from './validation';
@@ -11,7 +11,7 @@ const DRAUGHT_DUNGEON_SAVE_FORMAT = 11;
 const COUNTER_DUNGEON_SAVE_FORMAT = 12;
 const STATS_DUNGEON_SAVE_FORMAT = 13;
 const WALL_SIGHT_COUNTER_SAVE_FORMAT = 16;
-const WALL_SIGHT_STATS_SAVE_FORMAT = 17;
+export const WALL_SIGHT_STATS_SAVE_FORMAT = 17;
 const WALL_SIGHT_DUNGEON_SAVE_FORMAT = 14;
 const WALL_SIGHT_DRAUGHT_SAVE_FORMAT = 15;
 const ENCOUNTER_ENTRY_SAVE_FORMAT = 18;
@@ -31,6 +31,7 @@ export function requiresFinalRewardSupport(state: DungeonState): boolean {
 }
 /** No DOM dependency in the authoritative save reader. Lone surrogates count as replacement characters. */
 export function utf8Bytes(text: string) {
+  if (!/[^\x00-\x7f]/.test(text)) return text.length;
   let n = 0;
   for (const char of text) { const c = char.codePointAt(0)!; n += c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4; }
   return n;
@@ -44,7 +45,9 @@ export function encodeDungeonWithState(input: unknown): { ok: true; text: string
     : draughts ? DRAUGHT_DUNGEON_SAVE_FORMAT : DUNGEON_SAVE_FORMAT;
   const identity = hasGroundLoot(checked.state) ? GROUND_LOOT_IDENTITY : checked.state.encounterEntry ? ENCOUNTER_ENTRY_IDENTITY : requiresFinalRewardSupport(checked.state) ? FINAL_REWARD_IDENTITY : CURRENT_IDENTITY;
   const body = { kind: 'tactics-guru:dungeon', format, identity, payload: checked.state };
-  const text = canonical({ ...body, digest: hashJson(body) });
+  // "digest" sorts before all body keys. Reuse the exact bytes that were hashed.
+  const serialized = canonical(body);
+  const text = '{"digest":' + JSON.stringify(hashCanonical(serialized)) + ',' + serialized.slice(1);
   return utf8Bytes(text) > DUNGEON_SAVE_MAX_BYTES ? { ok: false, reason: 'tooLarge' } : { ok: true, text, state: checked.state };
 }
 export function encodeDungeon(input: unknown): { ok: true; text: string } | { ok: false; reason: string } {
@@ -54,7 +57,7 @@ export function encodeDungeon(input: unknown): { ok: true; text: string } | { ok
 /** Store just the changes needed to undo the legacy projection in a current client. */
 export function encodeDungeonRollback(state: DungeonState): { ok: true; text: string; checkpoint: string } | { ok: false; reason: string } {
   const addedCells = state.floors.map(floor => floor.exploration.sightVersion === undefined ? null :
-    reveal(floor.position, floor.descriptor.size ?? 20).filter(cell => !floor.exploration.revealed.includes(cell)));
+    reveal(floor.position, floor.descriptor.size ?? 20, floor.descriptor.height).filter(cell => !floor.exploration.revealed.includes(cell)));
   const floors = state.floors.map((floor, index) => {
     const added = addedCells[index];
     if (added === null) return floor;
@@ -79,7 +82,7 @@ export function restoreDungeonRollback(text: string, legacy: DungeonState, check
     const floors = legacy.floors.map((floor, index) => {
       const added = addedCells[index];
       if (added === null) return floor;
-      const visible = reveal(floor.position, floor.descriptor.size ?? 20);
+      const visible = reveal(floor.position, floor.descriptor.size ?? 20, floor.descriptor.height);
       if (!isDenseArray(added, visible.length) || !added.every(cell =>
         typeof cell === 'number' && visible.includes(cell) && floor.exploration.revealed.includes(cell))) throw Error('Invalid rollback cells');
       return { ...floor, exploration: { ...floor.exploration, sightVersion: WALL_SIGHT_VERSION,

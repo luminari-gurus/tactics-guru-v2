@@ -1,23 +1,124 @@
+import { readFileSync } from 'node:fs';
+import { hasHealGoblinCap, readReplay } from '../../src/domain/battle';
+import { hashJson } from '../../src/domain/contentIdentity';
+import type { Replay } from '../../src/domain/types';
+import { DungeonSession } from '../../src/app/DungeonSession';
+import { showsSnareBadge } from '../../src/phaser/abilityPresentation';
 import { HERO_PROGRESSION } from '../../src/content/progression';
 import { progressHero } from '../../src/domain/progression';
-import { atEncounter, withLegacySight } from '../helpers/dungeonFixtures';
-import { freshDungeon, floorDescriptor, floorMap, startDungeonBattle, readDungeon } from '../../src/domain/dungeon';
+import { atDownstairs, atStairApproach, atEncounter, checkedDungeon, guardianFirstRewardFixture, savedBiomeEncounter, snaredDefeatBoundary, stagedMageAbility, withLegacySight } from '../helpers/dungeonFixtures';
+import { freshDungeon, floorDescriptor, floorMap, startDungeonBattle, readDungeon, travelDungeon, stepDungeon } from '../../src/domain/dungeon';
 import { guardedBoundary } from '../helpers/guardedBoundary';
 import { combatStats } from '../../src/domain/effects';
 import { assert,expect,it } from 'vitest';
 import { previewSupportAbility } from '../../src/domain/combat';
-import { dungeonJourney, dungeonVictoryBoundary, rangerJourney, selectMageJourney, MAGE_JOURNEY_SEEDS, FIGHTER_JOURNEY_SEED, healedFighterBoundary, shamanJourney, fighterJourney } from '../helpers/dungeonFixtures';
-import { dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, type DungeonState } from '../../src/domain/dungeon';
+import { dungeonJourney, dungeonVictoryBoundary, walkWitness, rangerJourney, selectMageJourney, MAGE_JOURNEY_SEEDS, FIGHTER_JOURNEY_SEED, healedFighterBoundary, shamanJourney, fighterJourney } from '../helpers/dungeonFixtures';
+import { dungeonStairStatus, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, type DungeonState } from '../../src/domain/dungeon';
 import { BattleSession } from '../../src/app/BattleSession';
 import { playerDecision } from '../helpers/playerPolicy';
 import { encodeDungeon,decodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { dungeonContent } from '../../src/content/dungeon';
 import { resolveBattlefield } from '../../src/domain/battlefield';
 import { dispatch, replayCommandSequence } from '../../src/domain/turns';
-import { LEGACY_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
+import { EXPANDED_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { priorDungeonEnvelope } from '../helpers/dungeonFixtures';
 import { freshExploration } from '../../src/domain/exploration';
 import { createDungeonStorage, DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
+
+it.each(['ability:frost_snare', 'ability:magic_missile'] as const)('replays and restores a staged Mage cast of %s', abilityId => {
+  const { state, command } = stagedMageAbility(abilityId);
+  const built = dungeonBattle(state)!;
+  const battle = new BattleSession(built.catalog, state.activeBattle!, built.state.seed, undefined, false, built.battlefield);
+  assert(battle.prepare(command).ok);
+  const step = battle.confirm(); assert(step);
+  const history = battle.continuation!;
+  expect(replayCommandSequence(history.snapshot, history.commands, built.catalog))
+    .toEqual({ ok: true, state: step.after, events: step.events });
+  if (abilityId === 'ability:magic_missile') expect(step.events.filter(event => event.type === 'missileRolled')).toHaveLength(2);
+  const accepted = acceptDungeonBattle(state, step.after); assert(accepted.ok);
+  const saved = encodeDungeon(accepted.state); assert(saved.ok);
+  const restored = decodeDungeon(saved.text); assert(restored.ok && restored.state.activeBattle);
+  expect(restored.state).toEqual(accepted.state);
+  const resumed = new BattleSession(built.catalog, restored.state.activeBattle, built.state.seed);
+  expect(resumed.state).toEqual(step.after);
+  expect(resumed.events).toEqual([]);
+});
+
+it.each(['ability:pinning_shot', 'ability:frost_snare'] as const)('projects Snared badges after restoring %s', abilityId => {
+  const { state, command } = stagedMageAbility('ability:frost_snare');
+  const initial = state.activeBattle!;
+  const mage = initial.units.find(unit => unit.defId === 'mage')!;
+  const ranger = initial.units.find(unit => unit.defId === 'ranger')!;
+  const actor = abilityId === 'ability:pinning_shot' ? ranger : mage;
+  // Both abilities need a legal target. Put the Ranger on the Mage's casting tile for Pin.
+  const units = actor === mage ? initial.units : initial.units.map(unit => {
+    if (unit === mage) return { ...unit, cell: ranger.cell };
+    if (unit === ranger) return { ...unit, cell: mage.cell };
+    return unit;
+  });
+  const before = { ...initial, units, activeIndex: initial.initiative.indexOf(actor.id) };
+  const cast = dispatch(before, { ...command, unitId: actor.id, abilityId }, dungeonBattle(state)!.catalog);
+  assert(cast.ok);
+  const saved = encodeDungeon({ ...state, activeBattle: cast.state });
+  assert(saved.ok);
+  const restored = decodeDungeon(saved.text);
+  assert(restored.ok && restored.state.activeBattle);
+  const restoredUnits = restored.state.activeBattle.units;
+  expect(restoredUnits.find(unit => unit.id === command.target.unitId)?.movementBlock).toEqual({ sourceId: actor.id, abilityId });
+  expect(restoredUnits.filter(unit => showsSnareBadge(unit, restoredUnits)).map(unit => unit.id))
+    .toEqual(abilityId === 'ability:frost_snare' ? [command.target.unitId] : []);
+});
+
+it('keeps the restored Snared badge through unrelated turns until the target ends its turn', () => {
+  const { state, command } = stagedMageAbility('ability:frost_snare');
+  const built = dungeonBattle(state)!;
+  const cast = dispatch(state.activeBattle!, command, built.catalog);
+  assert(cast.ok);
+  const saved = encodeDungeon({ ...state, activeBattle: cast.state });
+  assert(saved.ok);
+  const restored = decodeDungeon(saved.text);
+  assert(restored.ok && restored.state.activeBattle);
+  const battle = new BattleSession(built.catalog, restored.state.activeBattle, built.state.seed, undefined, false, built.battlefield);
+  const targetId = command.target.unitId;
+  const visible = () => battle.state.units.filter(unit => showsSnareBadge(unit, battle.state.units)).map(unit => unit.id);
+  const events = [];
+  for (const unitId of [3, 2, 1]) {
+    expect(visible()).toEqual([targetId]);
+    expect(battle.active.id).toBe(unitId);
+    assert(battle.prepare({ type: 'endTurn', unitId }).ok);
+    const wait = battle.confirm();
+    assert(wait);
+    battle.finishPresentation(wait.token);
+    while (battle.phase === 'enemy') {
+      const step = battle.nextEnemy();
+      assert(step);
+      events.push(...step.events);
+      battle.finishPresentation(step.token);
+    }
+  }
+  const archer = events.findIndex(event => event.type === 'attackRolled' && event.unitId === 5);
+  expect(archer).toBeGreaterThanOrEqual(0);
+  expect(events.slice(archer + 1)).toContainEqual({ type: 'turnEnded', unitId: targetId });
+  expect(events).toContainEqual({ type: 'movementBlockExpired', unitId: targetId, sourceId: command.unitId, abilityId: command.abilityId });
+  expect(visible()).toEqual([]);
+});
+
+it.each(['source', 'target'] as const)('removes the Snared badge on legal %s defeat', kind => {
+  const fixture = snaredDefeatBoundary(kind);
+  const before = fixture.state.activeBattle!.units;
+  expect(showsSnareBadge(before.find(unit => unit.id === fixture.targetId)!, before)).toBe(true);
+  const replay = replayCommandSequence(fixture.initial, fixture.commands, dungeonBattle(fixture.state)!.catalog);
+  assert(replay.ok);
+  expect(replay.state).toEqual(fixture.expected);
+  expect(replay.events).toContainEqual({
+    type: 'movementBlockExpired', unitId: fixture.targetId, sourceId: 3, abilityId: 'ability:frost_snare',
+  });
+  const after = replay.state.units;
+  expect(after.find(unit => unit.id === fixture.defeatedId)?.hp).toBe(0);
+  const target = after.find(unit => unit.id === fixture.targetId)!;
+  expect(target.movementBlock).toBeUndefined();
+  expect(showsSnareBadge(target, after)).toBe(false);
+});
 
 it.each([[10, 11], [10, 15]])('saves a draught in checkpoint/battle formats %i/%i and settles stock on either outcome', (checkpointFormat, battleFormat) => {
   const base = freshDungeon('draught-test', 13);
@@ -93,23 +194,184 @@ it.each([[10, 11], [10, 15]])('saves a draught in checkpoint/battle formats %i/%
   }
 });
 
-it('completes production Shaman Hex and healing through the real session with exact command/event/RNG replay',()=>{
-  const witness=shamanJourney(189),catalog=dungeonBattle(witness.entry)!.catalog;
-  expect(witness.state.outcome).toBe('playerWin');
-  expect(witness.events.filter(e=>e.type==='healed')).toHaveLength(2);
-  expect(witness.events.some(e=>e.type==='saveRolled'&&!e.saved)).toBe(true);
-  expect(witness.events.some(e=>e.type==='weakenedExpired')).toBe(true);
-  let state=witness.entry.activeBattle!;const events:import('../../src/domain/types').BattleEvent[]=[];
-  for(const command of witness.commands) {
-    const preview=command.type==='useAbility'&&catalog.abilities[command.abilityId].kind==='healGoblin'?previewSupportAbility(state,command,catalog):null;
-    const result=dispatch(state,command,catalog);assert(result.ok);
-    if(preview?.ok&&preview.kind==='healGoblin') {
-      expect(preview.healing).toBeGreaterThan(0);expect(result.state.rng).toEqual(state.rng);
-      expect(result.state.units.find(u=>u.id===preview.targetId)?.hp).toBe(preview.hp);
+it('settles the last earned draught after playing the next encounter to completion', () => {
+  const witness = dungeonVictoryBoundary(13);
+  assert(witness);
+  const won = dispatch(witness.snapshot.activeBattle, witness.command, dungeonBattle(witness.snapshot)!.catalog);
+  assert(won.ok);
+  const reward = acceptDungeonBattle(witness.snapshot, won.state);
+  assert(reward.ok && reward.state.offer);
+  const claimed = dungeonItem(reward.state, {
+    ...dungeonBoundary(reward.state), type: 'claimReward', offerId: reward.state.offer.id, itemId: 'item:healing_draught',
+  });
+  assert(claimed.ok);
+  let dungeon = walkWitness(claimed.state);
+  const source = dungeonBattle(dungeon)!;
+  const battle = new BattleSession(source.catalog, dungeon.activeBattle!, source.state.seed, undefined, true, source.battlefield);
+  let used = false;
+  for (let i = 0; i < 500 && battle.state.outcome === 'ongoing'; i++) {
+    const drink = { type: 'drinkDraught', unitId: battle.active.id } as const;
+    if (battle.phase === 'enemy') {
+      const step = battle.nextEnemy();
+      assert(step);
+      battle.finishPresentation(step.token);
+    } else {
+      const command = !used && battle.preview(drink).ok ? drink : playerDecision(battle.state, source.catalog);
+      const before = battle.state, actor = battle.active;
+      assert(battle.prepare(command).ok);
+      const step = battle.confirm();
+      assert(step);
+      battle.finishPresentation(step.token);
+      if (command === drink) {
+        used = true;
+        expect(battle.state.rng).toEqual(before.rng);
+        expect(battle.state.units.find(unit => unit.id === actor.id)!.hp).toBeGreaterThan(actor.hp);
+      }
     }
-    state=result.state;events.push(...result.events);
+    const accepted = acceptDungeonBattle(dungeon, battle.state);
+    assert(accepted.ok);
+    dungeon = accepted.state;
   }
-  expect({state,events}).toEqual({state:witness.state,events:witness.events});
+  expect(used).toBe(true);
+  expect(dungeon.activeBattle).toBeNull();
+  expect(dungeon.ownership.consumables).toEqual([]);
+  expect(acceptDungeonBattle(dungeon, battle.state)).toEqual({ ok: false, reason: 'staleBoundary' });
+  const encoded = encodeDungeon(dungeon);
+  assert(encoded.ok);
+  expect(decodeDungeon(encoded.text)).toEqual({ ok: true, state: dungeon });
+});
+
+function legacyShamanBattle() {
+  const fixture = 'tests/fixtures/saves/issue-476';
+  const text = readFileSync(`${fixture}/legacy-dungeon.json`, 'utf8');
+  const decoded = decodeDungeon(text);
+  assert(decoded.ok && decoded.state.activeBattle);
+  const built = dungeonBattle(decoded.state);
+  assert(built);
+  const record = JSON.parse(readFileSync(`${fixture}/legacy-replay.json`, 'utf8')) as {
+    seed: number; shamanId: number; casts: number; prefixCommands: number; outcome: string; resultHash: string;
+    replay: Replay & { battlefield: unknown };
+  };
+  const { battlefield, ...replay } = record.replay;
+  expect(battlefield).toEqual(built.battlefield);
+  const read = readReplay(replay, built.catalog);
+  assert(read.ok);
+  return { snapshot: decoded.state, active: decoded.state.activeBattle, text, built, record, replay: read.replay };
+}
+
+it('preserves the baseline Elite save, zero-command entry and third heal through Continue and replay', async () => {
+  const { snapshot, active, text, built, record, replay } = legacyShamanBattle();
+  expect(record).toMatchObject({ seed: 308, shamanId: 6, casts: 3, prefixCommands: 46, outcome: 'playerWin' });
+  expect(built.selection.kind).toBe('elite');
+  expect(hasHealGoblinCap(active.units)).toBe(false);
+  expect(built.state).toEqual(replay.initial);
+  expect(encodeDungeon(snapshot)).toEqual({ ok: true, text: text.trimEnd() });
+
+  const zero = await new DungeonSession({ ...snapshot, activeBattle: replay.initial }, null).startEncounter();
+  assert(zero);
+  expect(zero.state).toEqual(replay.initial);
+  expect(zero.replay?.initial).toEqual(replay.initial);
+
+  const prefix = replayCommandSequence(built.state, replay.commands.slice(0, record.prefixCommands), built.catalog);
+  assert(prefix.ok);
+  expect(prefix.state).toEqual(active);
+  expect(prefix.events.filter(event => event.type === 'healed')).toHaveLength(2);
+  const continued = replayCommandSequence(active, replay.commands.slice(record.prefixCommands), built.catalog);
+  assert(continued.ok);
+  expect(continued.events.filter(event => event.type === 'healed')).toHaveLength(1);
+  const full = replayCommandSequence(built.state, replay.commands, built.catalog);
+  assert(full.ok);
+  expect(full.state).toEqual(continued.state);
+  expect(full.events).toEqual([...prefix.events, ...continued.events]);
+  expect(full.state.outcome).toBe(record.outcome);
+  expect(hashJson({ state: full.state, events: full.events })).toBe(record.resultHash);
+
+  const completed = acceptDungeonBattle(snapshot, continued.state);
+  assert(completed.ok);
+  const next = startDungeonBattle(atEncounter(completed.state, 0));
+  assert(next.ok && next.state.activeBattle);
+  expect(next.state.activeBattle.units.filter(unit => unit.defId === 'goblin_shaman').map(unit => unit.healGoblinRemaining))
+    .toEqual([2]);
+});
+
+it('chooses Hex instead of a third heal in the seeded Elite encounter with an injured Grunt', () => {
+  const { built, record, replay } = legacyShamanBattle();
+  const beforeThird = replayCommandSequence(built.state, replay.commands.slice(0, 62), built.catalog);
+  assert(beforeThird.ok);
+  const { state } = beforeThird;
+  const grunt = state.units.find(unit => unit.defId === 'goblin_grunt')!;
+  const archer = state.units.find(unit => unit.defId === 'goblin_archer')!;
+  expect(state.initiative[state.activeIndex]).toBe(record.shamanId);
+  expect(grunt.hp).toBe(1);
+  // The legacy third heal targets the Archer. Place the injured Grunt on that clear healing line.
+  const capped = { ...state, units: state.units.map(unit => {
+    if (unit.id === record.shamanId) return { ...unit, healGoblinRemaining: 0 };
+    if (unit.id === grunt.id) return { ...unit, cell: archer.cell };
+    if (unit.id === archer.id) return { ...unit, cell: grunt.cell };
+    return unit;
+  }) };
+  const moved = dispatch(capped, { type: 'move', unitId: record.shamanId, to: { x: 8, y: 5 } }, built.catalog);
+  assert(moved.ok);
+  const hex = { type: 'useAbility', unitId: record.shamanId, abilityId: 'ability:weakening_hex', target: { unitId: 1 } } as const;
+  const heal = { ...hex, abilityId: 'ability:heal_goblin', target: { unitId: grunt.id } };
+  expect(previewSupportAbility(moved.state, hex, built.catalog).ok).toBe(true);
+  const available = { ...moved.state, units: moved.state.units.map(unit => unit.id === record.shamanId
+    ? { ...unit, healGoblinRemaining: 1 } : unit) };
+  expect(previewSupportAbility(available, heal, built.catalog)).toMatchObject({ ok: true, healing: 4 });
+  expect(dispatch(moved.state, heal, built.catalog)).toEqual({ ok: false, reason: 'useExhausted' });
+  const turn = runEnemyTurn(moved.state, record.shamanId, built.catalog);
+  assert(turn.ok);
+  expect(turn.commands).toEqual([hex, { type: 'endTurn', unitId: record.shamanId }]);
+  expect(turn.events.some(event => event.type === 'healed')).toBe(false);
+  expect(turn.state.units.find(unit => unit.id === grunt.id)?.hp).toBe(1);
+});
+
+it('rebuilds a capped Shaman battle and replays it exactly across a one-cast save', async () => {
+  const witness = shamanJourney(189);
+  const { entry, replay } = witness;
+  const entrySave = encodeDungeon(entry);
+  assert(entrySave.ok);
+  expect(decodeDungeon(entrySave.text)).toEqual({ ok: true, state: entry });
+  expect(witness.state.outcome).toBe('playerWin');
+  expect(witness.events.filter(event => event.type === 'healed')).toHaveLength(2);
+  expect(witness.events.some(event => event.type === 'saveRolled' && !event.saved)).toBe(true);
+  expect(witness.events.some(event => event.type === 'weakenedExpired')).toBe(true);
+  const built = dungeonBattle(entry);
+  assert(built);
+  const { battlefield, ...record } = replay;
+  const read = readReplay(record, built.catalog);
+  assert(read.ok);
+  expect(battlefield).toEqual(built.battlefield);
+  expect(built.state).toEqual(read.replay.initial);
+  expect(built.state.units.find(unit => unit.id === 6)?.healGoblinRemaining).toBe(2);
+  const { commands } = read.replay;
+  const firstCast = commands.findIndex(command => command.type === 'useAbility' && command.abilityId === 'ability:heal_goblin');
+  assert(firstCast >= 0);
+  const prefix = replayCommandSequence(built.state, commands.slice(0, firstCast + 1), built.catalog);
+  assert(prefix.ok);
+  const accepted = acceptDungeonBattle(entry, prefix.state);
+  assert(accepted.ok);
+  const encoded = encodeDungeon(accepted.state);
+  assert(encoded.ok);
+  const decoded = decodeDungeon(encoded.text);
+  assert(decoded.ok && decoded.state.activeBattle);
+  const saved = decoded.state.activeBattle;
+  expect(saved.units.find(unit => unit.id === 6)?.healGoblinRemaining).toBe(1);
+  expect(acceptDungeonBattle(decoded.state, built.state)).toEqual({ ok: false, reason: 'invalidBattle' });
+  const uncapped = { ...saved, units: saved.units.map(({ healGoblinRemaining: _, ...unit }) => unit) };
+  expect(acceptDungeonBattle(decoded.state, uncapped)).toEqual({ ok: false, reason: 'invalidBattle' });
+  const continued = await new DungeonSession(decoded.state, null).startEncounter();
+  assert(continued);
+  expect(continued.state).toEqual(saved);
+  expect(continued.replay).toBeNull();
+  const suffix = replayCommandSequence(continued.state, commands.slice(firstCast + 1), built.catalog);
+  assert(suffix.ok);
+  expect({ state: suffix.state, events: [...prefix.events, ...suffix.events] })
+    .toEqual({ state: witness.state, events: witness.events });
+  const settled = acceptDungeonBattle(decoded.state, suffix.state);
+  assert(settled.ok);
+  expect(settled.state.activeBattle).toBeNull();
+  expect(settled.state.party.every(hero => !Object.hasOwn(hero, 'weakenedBy'))).toBe(true);
 });
 
 it('retains a legal six-battle Fighter level-three witness with healing, Taunt and exact terminal replay',()=>{
@@ -223,8 +485,35 @@ it('finds a legal earned Ranger level-three witness using both controls and reta
     for(const command of record.commands){const result=dispatch(state,command,catalog);if(!result.ok)throw Error(result.reason);state=result.state;}
     expect(state).toEqual(record.state);
   }
-  const fighter=healedFighterBoundary();expect(fighter.state.units.find(u=>u.defId==='fighter')!.secondWindUsed).toBe(true);
 },120000);
+
+it('carries the healed Fighter through automatic stairs and restores the next battle with fresh resources', () => {
+  const record = healedFighterBoundary();
+  expect(record.state.units.find(unit => unit.defId === 'fighter')!.secondWindUsed).toBe(true);
+  const won = checkedDungeon(acceptDungeonBattle(record.entry, record.state));
+  const ready = checkedDungeon(dungeonItem(won, {
+    ...dungeonBoundary(won), type: 'declineReward', offerId: won.offer!.id,
+  }));
+  const approach = atStairApproach(ready);
+  const arrived = checkedDungeon(stepDungeon(approach, {
+    id: approach.id, depth: approach.depth, revision: approach.revision, destination: approach.floors[0].descriptor.downstairs,
+  }));
+  expect(arrived).toMatchObject({ depth: 2, revision: approach.revision + 1 });
+  expect(arrived.party).toEqual(approach.party);
+  expect(arrived.ownership).toEqual(approach.ownership);
+  expect(arrived.party.every(hero => !Object.hasOwn(hero, 'secondWindUsed') && !Object.hasOwn(hero, 'tauntedBy'))).toBe(true);
+  const saved = encodeDungeon(arrived);
+  assert(saved.ok);
+  const resumed = decodeDungeon(saved.text);
+  assert(resumed.ok);
+  expect(resumed.state).toEqual(arrived);
+  const next = walkWitness(resumed.state);
+  const fighter = arrived.party.find(hero => hero.heroId === 'fighter')!;
+  expect(fighter.hp).toBeGreaterThan(0);
+  expect(fighter.learned).toContain('ability:second_wind');
+  expect(next.activeBattle!.units.find(unit => unit.defId === 'fighter')!.hp).toBe(fighter.hp);
+  expect(next.activeBattle!.units.every(unit => !unit.secondWindUsed && unit.tauntedBy === undefined)).toBe(true);
+});
 
 it('retains live Mark and Pin across dungeon continuation and keeps them out of the next encounter',()=>{
   const fresh=freshDungeon('ranger-save',190),entry={...fresh,party:fresh.party.map(h=>progressHero(h.heroId,180,2,dungeonContent.catalog))};
@@ -267,10 +556,7 @@ it('restores bounded healing and Taunt without refreshing them and resets battle
   const old=JSON.stringify({...JSON.parse(encoded.text),format:4});expect(decodeDungeon(old)).toEqual({ok:false,reason:'incompatible'});
 });
 it('legally reaches guardian victory with next-command/RNG equivalence after save/resume',()=>{
-  let fixture:ReturnType<typeof dungeonVictoryBoundary>=null,seed=0;
-  for(seed=1;seed<=50&&!fixture;seed++)fixture=dungeonVictoryBoundary(seed,2);
-  expect(fixture).not.toBeNull();if(!fixture)return;
-  expect(seed-1).toBeGreaterThan(0);
+  const fixture = dungeonVictoryBoundary(5, 2); assert(fixture);
   const encoded=encodeDungeon(fixture.snapshot);expect(encoded.ok).toBe(true);if(!encoded.ok)return;
   const decoded=decodeDungeon(encoded.text);expect(decoded.ok).toBe(true);if(!decoded.ok)return;
   const catalog=dungeonBattle(fixture.snapshot)!.catalog;
@@ -279,10 +565,29 @@ it('legally reaches guardian victory with next-command/RNG equivalence after sav
   if(a.ok){expect(a.state.outcome).toBe('playerWin');const result=acceptDungeonBattle(decoded.state,a.state);expect(result.ok).toBe(true);if(result.ok){expect(result.state.phase).toBe('reward');expect(result.state.floors[0].completed).toBe(3);}}
 },120000);
 
+it('restores the first reward and keeps descent locked after it is claimed', () => {
+  const fixture = dungeonVictoryBoundary(1, 0); assert(fixture);
+  const entry = fixture.snapshot;
+  const victory = dispatch(entry.activeBattle!, fixture.command, dungeonBattle(entry)!.catalog);
+  assert(victory.ok && victory.state.outcome === 'playerWin');
+  const pending = acceptDungeonBattle(entry, victory.state); assert(pending.ok);
+  const encoded = encodeDungeon(pending.state); assert(encoded.ok);
+  const restored = decodeDungeon(encoded.text); assert(restored.ok);
+  expect(restored.state).toEqual(pending.state);
+  expect(dungeonStairStatus(restored.state, 'descend')).toBe('reward');
+  const offer = restored.state.offer; assert(offer);
+  const claimed = dungeonItem(restored.state, {
+    ...dungeonBoundary(restored.state), type: 'claimReward', offerId: offer.id, itemId: offer.options[0].itemId,
+  });
+  assert(claimed.ok);
+  expect(claimed.state).toMatchObject({ phase: 'ready', offer: null });
+  expect(claimed.state.ownership).not.toEqual(restored.state.ownership);
+  expect(claimed.state.floors[0].completed).toBe(1);
+  expect(dungeonStairStatus(claimed.state, 'descend')).toBe('encounters');
+});
+
 it('retains the accepted-command history through every legal encounter',()=>{
-  let fixture:ReturnType<typeof dungeonVictoryBoundary>=null;
-  for(let seed=1;seed<=50&&!fixture;seed++)fixture=dungeonVictoryBoundary(seed,2);
-  expect(fixture).not.toBeNull();if(!fixture)return;
+  const fixture = dungeonVictoryBoundary(5, 2); assert(fixture);
   for(const value of fixture.histories){
     const {replay:record,entry}=value as {replay:import('../../src/domain/types').Replay;entry:import('../../src/domain/dungeon').DungeonState};
     const catalog=dungeonBattle(entry)!.catalog;
@@ -292,13 +597,13 @@ it('retains the accepted-command history through every legal encounter',()=>{
   }
 },120000);
 
-it('continues a legally reached Guarded dungeon boundary through exact save/resume and expiry', () => {
-  let reached = false;
-  for (let seed = 1; seed <= 10 && !reached; seed++) {
+it.each([{ seed: 1, outcome: 'hit' }, { seed: 5, outcome: 'miss' }])(
+  'continues a legal Guarded $outcome through exact dungeon save/resume and expiry', ({ seed, outcome }) => {
     const started = startDungeonBattle(atEncounter(freshDungeon('guarded-save', seed))); if (!started.ok) throw Error(started.reason);
     const built = dungeonBattle(started.state)!;
-    let fixture; try { fixture = guardedBoundary(built.catalog, started.state.activeBattle!); } catch { continue; }
+    const fixture = guardedBoundary(built.catalog, started.state.activeBattle!);
     const cast = dispatch(fixture.before, fixture.command, built.catalog); if (!cast.ok) throw Error(cast.reason);
+    expect(cast.events.find(event => event.type === 'attackRolled')).toMatchObject({ result: outcome });
     const snapshot = { ...started.state, activeBattle: cast.state };
     const encoded = encodeDungeon(snapshot); if (!encoded.ok) throw Error(encoded.reason);
     const decoded = decodeDungeon(encoded.text); if (!decoded.ok) throw Error(decoded.reason);
@@ -316,11 +621,28 @@ it('continues a legally reached Guarded dungeon boundary through exact save/resu
       const bad = { ...snapshot, activeBattle: { ...cast.state, units: cast.state.units.map((u, i) => i ? u : { ...u, [field]: [] }) } };
       expect(readDungeon(bad).ok).toBe(false);
     }
-    reached = true;
-  }
-  expect(reached).toBe(true);
-});
+  });
 
+
+for (const biome of ['forest', 'desert'] as const) {
+  it.each(['normal', 'elite', 'vault', 'boss'] as const)(`restores the selected ${biome} %s encounter and enemy stats`, kind => {
+    const { slot, state } = savedBiomeEncounter(biome, kind);
+    const started = startDungeonBattle(atEncounter(state, slot)); assert(started.ok);
+    const built = dungeonBattle(started.state)!;
+    const encoded = encodeDungeon(started.state); assert(encoded.ok);
+    const restored = decodeDungeon(encoded.text); assert(restored.ok && restored.state.activeBattle);
+    expect(restored.state).toEqual(started.state);
+    const rebuilt = dungeonBattle(restored.state)!;
+    expect(restored.state.floors[1].descriptor.encounters[slot].selection).toMatchObject({ kind });
+    const enemies = restored.state.activeBattle.units.filter(unit => unit.side === 'enemy');
+    expect(enemies.length).toBeGreaterThan(0);
+    for (const enemy of enemies) {
+      const id = enemy.defId as keyof typeof built.catalog.enemies;
+      expect(enemy.hp).toBe(built.catalog.enemies[id].stats.maxHp);
+      expect(combatStats(enemy, rebuilt.catalog).armorClass).toBe(built.catalog.enemies[id].stats.armorClass);
+    }
+  });
+}
 
 it('uses the same scaled catalog for inspection, attack preview, AI, actual damage and replay', () => {
   const base = freshDungeon('scaled-consumers', 1);
@@ -369,6 +691,51 @@ it('legally clears both biome guardians and every encounter kind with carried re
   expect(witness.state.party.filter(h=>h.hp>0).every(h=>h.xp>0 && h.level>=2)).toBe(true);
 },120000);
 
+it('clears a Wetlands floor through live traversal and resumes its saved encounters after descending', () => {
+  const witness = fighterJourney(5, EXPANDED_ENCOUNTER_POLICY, 1);
+  expect(witness.records.map(record => record.state.outcome)).toEqual(['playerWin', 'playerWin', 'playerWin']);
+  expect(witness.state.floors[0].completed).toBe(3);
+
+  for (const { entry } of witness.records) {
+    const { selection } = dungeonBattle(entry)!;
+    expect(selection).toMatchObject({ biome: 'wetlands', policy: EXPANDED_ENCOUNTER_POLICY });
+    const enemies = selection.encounter.roster.filter(spawn => spawn.side === 'enemies');
+    expect(entry.activeBattle!.units.filter(unit => unit.side === 'enemy').map(unit => unit.defId))
+      .toEqual(enemies.map(spawn => spawn.unitId));
+  }
+
+  const entry = witness.records[0].entry;
+  const encodedBattle = encodeDungeon(entry);
+  assert(encodedBattle.ok);
+  expect(decodeDungeon(encodedBattle.text)).toEqual({ ok: true, state: entry });
+
+  const downstairs = travelDungeon(atDownstairs(witness.state), 'descend', witness.state.revision);
+  assert(downstairs.ok);
+  expect(downstairs.state.floors.map(floor => floor.descriptor.biome)).toEqual(['wetlands-v1', 'underdeep-caverns-v1']);
+  expect(downstairs.state.floors[0].descriptor).toEqual(witness.state.floors[0].descriptor);
+  const encoded = encodeDungeon(downstairs.state);
+  assert(encoded.ok);
+  expect(decodeDungeon(encoded.text)).toEqual(downstairs);
+}, 30000);
+
+function restoreDungeonSave(state: DungeonState) {
+  const saved = encodeDungeon(state); assert(saved.ok);
+  const restored = decodeDungeon(saved.text); assert(restored.ok);
+  expect(restored.state).toEqual(state);
+  return restored.state;
+}
+
+it('restores the floor-five guardian reward before and after claiming it', () => {
+  const pending = restoreDungeonSave(guardianFirstRewardFixture());
+  const offer = pending.offer!;
+  const claimed = checkedDungeon(dungeonItem(pending, { ...dungeonBoundary(pending), type: 'claimReward',
+    offerId: offer.id, itemId: offer.options[0].itemId }));
+  const restored = restoreDungeonSave(claimed);
+  expect(restored).toMatchObject({ depth: 5, phase: 'ready', offer: null, revision: pending.revision + 1 });
+  expect(restored.ownership).not.toEqual(pending.ownership);
+  expect(restored.floors[4].exploration.cleared).toEqual([2]);
+});
+
 it('wins a legal guardian-first battle and continues with an uncleared ordinary encounter', () => {
   let victory: DungeonState | undefined;
   for(let seed=1;seed<=30&&!victory;seed++) {
@@ -390,8 +757,13 @@ it('wins a legal guardian-first battle and continues with an uncleared ordinary 
   expect(victory).toBeDefined();if(!victory)throw Error('No legal guardian-first victory found');
   expect(victory.floors[0].exploration.cleared).toEqual([2]);
   expect(victory.offer).not.toBeNull();
-  const claimed=dungeonItem(victory,{...dungeonBoundary(victory),type:'claimReward',offerId:victory.offer!.id,itemId:victory.offer!.options[0].itemId});
+  const pending = restoreDungeonSave(victory);
+  const claimed=dungeonItem(pending,{...dungeonBoundary(pending),type:'claimReward',offerId:pending.offer!.id,itemId:pending.offer!.options[0].itemId});
   if(!claimed.ok)throw Error(claimed.reason);
-  const next=startDungeonBattle(atEncounter(claimed.state,0));if(!next.ok)throw Error(next.reason);
+  const resumed = restoreDungeonSave(claimed.state);
+  expect(resumed).toMatchObject({ depth: 1, phase: 'ready', offer: null, revision: pending.revision + 1 });
+  expect(resumed.ownership).not.toEqual(pending.ownership);
+  expect(resumed.floors[0].exploration).toEqual({ ...pending.floors[0].exploration, active: null });
+  const next=startDungeonBattle(atEncounter(resumed,0));if(!next.ok)throw Error(next.reason);
   expect(next.state.floors[0].exploration.active).toBe(0);
 });

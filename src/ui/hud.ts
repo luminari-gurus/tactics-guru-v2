@@ -1,20 +1,21 @@
 import type { Threat } from '../domain/threat';
-import { combatStats, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
+import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
 import { saveFaceCounts } from '../domain/combat';
 import type { AbilityId, CellPosition } from '../content/types';
 import type { BattleEvent, BattleState, UnitState, Command } from '../domain/types';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
 import { previewMovement } from '../domain/grid';
-import { D20_SIDES, NATURAL_AUTO_MISS, NATURAL_CRITICAL } from '../domain/constants';
+import { D20_SIDES, HEAL_GOBLIN_CAST_LIMIT, NATURAL_AUTO_MISS, NATURAL_CRITICAL } from '../domain/constants';
 import type { BattleSession, ActionPreview } from '../app/BattleSession';
 import type { BattleAudioSnapshot } from '../phaser/BattleAudio';
 import { publicAssetUrl } from './publicAssetUrl';
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants';
 
-import { BATTLE_KEYS, ownedAbilities, actionCommand, actionTargets, type Action } from './battleActions';
+import { BATTLE_KEYS, ownedAbilities, actionCommand, actionTargets, friendlyFire, type Action } from './battleActions';
 import { mountCombatControlsPreference, type CombatSkin } from './combatControls';
 import { draughtsSpent } from '../domain/draughts';
 import { BattleTurnQueue } from './battleTurnQueue';
+import { BattleLog, type BattleLogSnapshot } from './battleLog';
 import { BattleClassGuidance } from './battleClassGuidance';
 import type { ClassGuidanceRun } from './classGuidance';
 import { mountClassGuidancePreferences } from './classGuidancePreferences';
@@ -30,7 +31,10 @@ export function previewText(preview: ActionPreview): string {
   if ('path' in preview) return `Move ${preview.path.length-1} steps · cost ${preview.cost} · uses movement`;
   if ('bonus' in preview) {
     const hits = Array.from({length:D20_SIDES},(_,i)=>i+1).filter(n=>n===NATURAL_CRITICAL || n!==NATURAL_AUTO_MISS && n+preview.bonus>=preview.armorClass).length;
-    return `Hit ${hits*100/D20_SIDES}% · attack ${preview.bonus>=0?'+':''}${preview.bonus} vs AC ${preview.armorClass}${preview.markBonus?` · Mark +${preview.markBonus} (consumed on roll)`:''} · damage ${preview.damage} (${preview.criticalDamage} critical) · uses action`;
+    const formation = preview.formationBonus ? ' · Formation +1' : '';
+    const push = preview.push?.ok ? ` · pushes surviving target to (${preview.push.to.x}, ${preview.push.to.y}) on hit` :
+      preview.push ? ` · push blocked (${preview.push.reason})` : '';
+    return `Hit ${hits*100/D20_SIDES}% · attack ${preview.bonus>=0?'+':''}${preview.bonus} vs AC ${preview.armorClass}${preview.markBonus?` · Mark +${preview.markBonus} (consumed on roll)`:''} · damage ${preview.damage} (${preview.criticalDamage} critical)${formation}${push} · uses action`;
   }
   if ('missileCount' in preview) return `Automatic hit · ${preview.missileCount} ${preview.missileCount===1?'missile':'missiles'} · ${preview.minDamage}–${preview.maxDamage} force damage each · uses action`;
   if ('healing' in preview) return `Heal ${preview.healing} HP · ${preview.hp} HP after healing · uses action${preview.kind === 'secondWind' ? ' and 1 battle use' : ''} · no roll`;
@@ -47,8 +51,9 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'turnEnded': return `${name(event.unitId)} waits`;
     case 'moveUndone': { const cell=event.path.at(-1)!; return `${name(event.unitId)} undoes movement to (${cell.x}, ${cell.y})`; }
     case 'moved': { const cell=event.path.at(-1)!; return `${name(event.unitId)} moves to (${cell.x}, ${cell.y})`; }
+    case 'pushed': return `${name(event.unitId)} is pushed to (${event.path[1].x}, ${event.path[1].y})`;
     case 'abilityUsed': return `${name(event.unitId)} uses ${displayName(event.abilityId)}`;
-    case 'attackRolled': return `${name(event.unitId)}: ${event.result} (${event.natural} + ${event.bonus} vs AC ${event.armorClass})`;
+    case 'attackRolled': return `${name(event.unitId)}: ${event.result} (${event.natural} + ${event.bonus} vs AC ${event.armorClass}) against ${name(event.targetId)}`;
     case 'saveRolled': return `${name(event.unitId)} Will save ${event.saved ? 'succeeds' : 'fails'} (${event.natural} + ${event.modifier} = ${event.total} vs DC ${event.dc} · ${saveFaceCounts(event.modifier,event.dc).savedFaces*5}% save chance)`;
     case 'weakened': return `${name(event.unitId)} Weakened by ${name(event.sourceId)} (−2 accuracy until its next turn ends or source/target defeat)`;
     case 'weakenedExpired': return `${name(event.unitId)} Weakened expires`;
@@ -64,29 +69,33 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'markExpired': return `${name(event.unitId)} Mark expires`;
     case 'movementBlocked': return `${name(event.unitId)} ${event.abilityId === 'ability:frost_snare' ? 'Snared' : 'Pinned'} by ${name(event.sourceId)} until its next turn ends or source/target defeat · no damage or roll`;
     case 'movementBlockExpired': return `${name(event.unitId)} ${event.abilityId === 'ability:frost_snare' ? 'Snare' : 'Pin'} expires`;
-    case 'missileRolled': return `Missile ${event.missile}: ${event.damage} force damage`;
+    case 'missileRolled': return `Missile ${event.missile}: ${event.damage} force damage to ${name(event.targetId)}`;
     case 'battleEnded': return event.outcome==='playerWin'?'Victory':'Defeat';
     default: return '';
   }
 }
-const LOG_LIMIT=40;
 export function unitFeedback(session:BattleSession, unit:UnitState) {
   const def=unit.side==='player'?session.catalog.heroes[unit.defId]:session.catalog.enemies[unit.defId];
   const guard=guardedEffect(unit)?GUARDED_STRIKE_TRADEOFF:null;
   const source=tauntSource(unit,session.state.units);
   const marker=markSource(unit,session.state.units), pinner=movementBlockSource(unit,session.state.units);
   const weakener=weakenedSource(unit,session.state.units);
-  const statuses=[...(guard?[`Guarded (+${guard.armorClassBonus} AC, −${guard.attackPenalty} attack rolls; expires immediately before this unit’s next turn)`]:[]),
+  const formation=formationAccuracy(unit,session.state.units);
+  const statuses=[...(formation?['Formation Fighting (+1 accuracy)']:[]),...(guard?[`Guarded (+${guard.armorClassBonus} AC, −${guard.attackPenalty} attack rolls; expires immediately before this unit’s next turn)`]:[]),
     ...(source?[`Taunted by ${displayName(source.defId)} #${source.id} (only offensive target; expires after this unit’s next turn ends)`]:[]),
     ...(marker?[`Marked by Ranger #${marker.id} (+2 on next player attack roll; consumed even on miss; expires on source/target defeat)`]:[]),
     ...(pinner?[`${unit.movementBlock!.abilityId === 'ability:frost_snare' ? 'Snared by Mage' : 'Pinned by Ranger'} #${pinner.id} (movement blocked; no damage or roll; expires after this unit’s next turn ends or source/target defeat)`]:[]),
     ...(weakener?[`Weakened by Goblin Shaman #${weakener.id} (−2 accuracy; expires after this unit’s next turn ends or source/target defeat)`]:[]),
     ...(unit.defId==='fighter' && Object.values(session.catalog.abilities).some(a=>a.kind==='secondWind' && a.owners.includes(unit.defId))?[`Second Wind ${unit.secondWindUsed?'0':'1'}/1 use this battle`]:[])];
+  const healCasts = unit.healGoblinRemaining === undefined ? '' :
+    ` Heal Goblin: ${unit.healGoblinRemaining}/${HEAL_GOBLIN_CAST_LIMIT} casts remaining.`;
   const support = unit.defId === 'goblin_shaman' ? `Basic Attack range 1. Weakening Hex range 2–4, clear LOS: d20 + target Will vs DC ${10+def.stats.power}; −2 accuracy on failure until target turn end or source/target defeat. Will save chances: ${session.state.units.filter(u=>u.side!==unit.side&&u.hp>0).map(u=>{
     const target=u.side==='player'?session.catalog.heroes[u.defId]:session.catalog.enemies[u.defId];
     return `${displayName(u.defId)} #${u.id} ${weakenedImmune(u,session.catalog)?'immune to Weakened':`${saveFaceCounts(target.stats.will,10+def.stats.power).savedFaces*5}%`}`;
-  }).join(', ')}. Heal Goblin range 1–4, clear LOS: injured living allied grunt, archer or Shaman, heal up to 4 HP, no revival/self heal, no roll. Each ability uses one action.` : '';
-  return {def,name:displayName(unit.defId),...combatStats(unit,session.catalog),support,
+  }).join(', ')}. Heal Goblin range 1–4, clear LOS: injured living allied grunt, archer or Shaman, heal up to 4 HP, no revival/self heal, no roll. Each ability uses one action.${healCasts}` :
+    unit.defId === 'hobgoblin_warrior' ? 'Shield Bash pushes a surviving target one tile directly away on a hit if the destination is clear. Formation Fighting grants +1 accuracy beside a living Hobgoblin.' : '';
+  const stats=combatStats(unit,session.catalog);
+  return {def,name:displayName(unit.defId),...stats,accuracy:stats.accuracy+formation,support,
     status:unit.hp===0?'Defeated':statuses.join(' · ')||'No status effects'};
 }
 export function unitLabel(session:BattleSession, unit:UnitState) {
@@ -94,6 +103,9 @@ export function unitLabel(session:BattleSession, unit:UnitState) {
   return `${name} #${unit.id} · HP ${unit.hp}/${def.stats.maxHp}${status==='No status effects'?'':` · ${status}`}`;
 }
 export class BattleHud {
+  // Keep the breakpoint aligned with the desktop rules in style.css.
+  private readonly desktop = matchMedia('(min-width:760px) and (min-height:501px) and (orientation:landscape) and (pointer:fine)');
+  get desktopLayout(): boolean { return this.desktop.matches; }
   readonly root=document.querySelector<HTMLElement>('#battle-controls')!;
   readonly target: HTMLSelectElement;
   readonly ability: HTMLSelectElement;
@@ -103,20 +115,23 @@ export class BattleHud {
   private openingEnemyTurn: boolean;
   private skin: CombatSkin = 'rail';
   private readonly actorRoot=document.querySelector<HTMLElement>('#battle-actor')!;
+  private readonly stats: HTMLElement;
+  private readonly planCancel: HTMLButtonElement;
   private readonly turnQueue: BattleTurnQueue;
   private readonly classGuidance: BattleClassGuidance;
   private readonly disposeGuidancePreferences: () => void;
   private readonly disposePacePreference: () => void;
   private readonly abort=new AbortController();
-  private readonly log:string[]=[];
-  constructor(private readonly session:BattleSession, private readonly callbacks:{action:(a:Action)=>void;target:(c:CellPosition|null)=>void;confirm:()=>void;cancel:()=>void;wait:()=>void;sound:()=>void;retrySound:()=>void;inspect:()=>void;inspectTarget:(id:number)=>void;danger:()=>void;plan:()=>void;undo:()=>void;draught:()=>void;log:(lines:readonly string[])=>void}, guidance?:ClassGuidanceRun) {
+  private readonly log: BattleLog;
+  constructor(private readonly session:BattleSession, private readonly callbacks:{action:(a:Action)=>void;target:(c:CellPosition|null)=>void;confirm:()=>void;cancel:()=>void;wait:()=>void;sound:()=>void;retrySound:()=>void;inspect:(invoker:HTMLElement)=>void;inspectTarget:(id:number)=>void;danger:()=>void;plan:()=>void;undo:()=>void;draught:()=>void;log:(snapshot:BattleLogSnapshot,invoker:HTMLElement)=>void}, guidance?:ClassGuidanceRun) {
     this.turnQueue = new BattleTurnQueue(this.actorRoot, session.catalog);
     this.openingEnemyTurn = !session.resumed && session.phase === 'enemy';
     // Snapshot construction has no command events. Establish the current turn
     // before appending any AI actions, including when continuing a saved battle.
-    this.append([{ type: 'turnStarted', unitId: session.active.id, round: session.state.round }]);
+    this.log = new BattleLog(session.state, session.resumed, displayName, eventText);
     this.actorRoot.hidden=false;
     this.actorRoot.innerHTML=`<p id="battle-active" aria-live="polite"></p><div class="battle-identity"><div id="battle-portraits"></div><div><h2 id="battle-actor-name" aria-live="polite"></h2><p id="battle-hp"></p><div class="battle-health" aria-hidden="true"><span></span></div><p id="battle-stats"></p><p id="battle-status"></p></div></div><p id="battle-budgets"></p>`;
+    this.stats = this.actorRoot.querySelector('#battle-stats')!;
     for(const unit of session.state.units.filter((u,i,all)=>all.findIndex(v=>v.defId===u.defId)===i)) {
       const info=unitFeedback(session,unit),img=document.createElement('img');
       img.src=publicAssetUrl(session.catalog.assets[info.def.portraitAssetId].runtimePath);img.alt=info.name+' portrait';
@@ -126,16 +141,16 @@ export class BattleHud {
     this.root.innerHTML=`<p class="battle-section-label">Choose your action</p><div class="battle-actions" aria-label="Acting unit actions">
       <button id="battle-move" data-action="move" aria-label="Move" aria-describedby="battle-availability"><strong>Move</strong><span>Uses movement</span></button>
       <button data-action="basic" aria-label="Basic attack" aria-describedby="battle-availability"><strong>Basic attack</strong><span>Uses action</span></button>
-      <button id="battle-next" aria-label="Wait / End turn" aria-describedby="battle-availability"><strong>Wait / End turn</strong><span>Ends turn immediately</span></button><button id="battle-plan-cancel" hidden>Cancel plan</button></div>
-      <label for="battle-ability">Ability</label><select id="battle-ability" aria-describedby="battle-ability-info battle-availability"></select><p id="battle-ability-info"></p><p id="battle-availability"></p><section class="battle-decision" aria-label="Target and action preview"><label for="battle-target">Target / destination</label><select id="battle-target"><option value="">Choose target</option></select><p id="battle-selection">Select a tile</p><p id="battle-target-info"></p><button id="battle-inspect-target" hidden>Inspect target</button><p id="battle-preview" aria-live="polite">Choose an action and target</p><div class="battle-commit"><button id="battle-review" disabled>Confirm action</button><button id="battle-cancel" disabled>Cancel action</button></div></section>
-      <nav class="battle-tools" aria-label="Secondary battle tools"><button id="battle-plan">Plan move + ability</button><button id="battle-undo">Undo move</button><button id="battle-party">Inspect party</button><button id="battle-danger" aria-pressed="false" aria-describedby="battle-danger-info">Show enemy danger</button><button id="battle-log-open">Battle log</button><button id="battle-sound" aria-pressed="false" aria-describedby="battle-sound-status">Enable sound</button><button id="battle-sound-retry" hidden>Retry sound</button><details id="battle-overflow"><summary>More</summary></details></nav><p id="battle-danger-info">Danger shows living heroes reachable by an enemy attack or Weakening Hex on its next turn, assuming current positions and statuses; it does not predict enemy choice.</p><p id="battle-danger-results" aria-live="polite" aria-atomic="true"></p><p id="battle-sound-status" aria-live="polite">Sound off</p>`;
+      <button id="battle-next" aria-label="Wait / End turn" aria-describedby="battle-availability"><strong>Wait / End turn</strong><span>Pass to the next unit</span></button></div>
+      <label for="battle-ability">Ability</label><select id="battle-ability" aria-describedby="battle-ability-info battle-availability"></select><p id="battle-ability-info"></p><p id="battle-availability"></p><section class="battle-decision" aria-label="Target and action preview"><label for="battle-target">Target / destination</label><select id="battle-target"><option value="">Choose target</option></select><div class="battle-review-content"><p id="battle-selection">Select a tile</p><p id="battle-target-info"></p><button id="battle-inspect-target" hidden>Inspect target</button><p id="battle-preview" aria-live="polite"><span id="battle-preview-warning"></span><span id="battle-preview-text">Choose an action and target</span></p><div class="battle-commit"><p id="battle-friendly-warning" aria-live="polite"></p><button id="battle-review" aria-describedby="battle-friendly-warning" disabled>Confirm action</button><button id="battle-cancel" disabled>Cancel action</button></div></div></section>
+      <nav class="battle-tools" aria-label="Secondary battle tools"><button id="battle-plan">Plan move + ability</button><button id="battle-undo">Undo move</button><button id="battle-party">Inspect party</button><button id="battle-danger" aria-pressed="false" aria-describedby="battle-danger-info">Show enemy danger</button><button id="battle-log-open">Battle log</button><button id="battle-sound" aria-pressed="false" aria-describedby="battle-sound-status">Enable sound</button><button id="battle-sound-retry" hidden>Retry sound</button><details id="battle-overflow"><summary>More</summary><div class="battle-secondary-controls"></div></details></nav><p id="battle-danger-info">Danger shows living heroes reachable by an enemy attack or Weakening Hex on its next turn, assuming current positions and statuses; it does not predict enemy choice.</p><p id="battle-danger-results" aria-live="polite" aria-atomic="true"></p><p id="battle-sound-status" aria-live="polite">Sound off</p>`;
     const signal=this.abort.signal;
     const help=document.createElement('details');help.id='battle-shortcuts';
-    help.innerHTML=`<summary>Keyboard shortcuts</summary><p>${BATTLE_KEYS.move.toUpperCase()}: Move · ${BATTLE_KEYS.basic.toUpperCase()}: Basic attack · ${BATTLE_KEYS.ability.toUpperCase()}: selected ability (rail) or offered Special (radial) · 1–9: learned abilities · ${BATTLE_KEYS.wait.toUpperCase()}: Wait / End turn immediately · ${BATTLE_KEYS.confirm.toUpperCase()}: confirm · ${BATTLE_KEYS.cancel}: cancel.</p><p>Rail: choose an action, then a target. Radial: choose a target with the board cursor first, then aim an action; confirm with C or activate its focused button. Arrow keys navigate the board; Enter/Space select a cell or activate a focused control. Tab moves focus. Shortcuts pause while editing, in dialogs, or while holding modifiers. Held keys never repeat actions.</p><ol aria-label="Learned ability shortcuts"></ol>`;
+    help.innerHTML=`<summary>Keyboard shortcuts</summary><p>${BATTLE_KEYS.move.toUpperCase()}: Move · ${BATTLE_KEYS.basic.toUpperCase()}: Basic attack · ${BATTLE_KEYS.ability.toUpperCase()}: selected ability (rail) or offered Special (radial) · 1–9: learned abilities · ${BATTLE_KEYS.wait.toUpperCase()}: Wait / End turn · ${BATTLE_KEYS.confirm.toUpperCase()}: confirm · ${BATTLE_KEYS.cancel}: cancel.</p><p>Rail: choose an action, then a target. Radial: choose a target with the board cursor first, then aim an action; confirm with C or activate its focused button. Arrow keys navigate the board; Enter/Space select a cell or activate a focused control. Tab moves focus. Shortcuts pause while editing, in dialogs, or while holding modifiers. Held keys never repeat actions.</p><ol aria-label="Learned ability shortcuts"></ol>`;
     this.root.querySelector('.battle-tools')!.append(help);
     for(const [selector,key,label] of [
       ['#battle-move',BATTLE_KEYS.move,'Move'],['[data-action="basic"]',BATTLE_KEYS.basic,'Basic attack'],
-      ['#battle-next',BATTLE_KEYS.wait,'End turn immediately'],['#battle-review',BATTLE_KEYS.confirm,'Confirm action'],
+      ['#battle-next',BATTLE_KEYS.wait,'End turn'],['#battle-review',BATTLE_KEYS.confirm,'Confirm action'],
       ['#battle-cancel',BATTLE_KEYS.cancel,'Cancel action'],
     ])shortcutHint(this.root.querySelector<HTMLElement>(selector)!,key,label);
     const draught = document.createElement('button');
@@ -147,9 +162,11 @@ export class BattleHud {
     this.root.querySelector('#battle-plan')!.addEventListener('click',callbacks.plan,{signal});
     this.root.querySelector('#battle-undo')!.addEventListener('click',callbacks.undo,{signal});
     this.root.querySelector('#battle-danger')!.addEventListener('click',callbacks.danger,{signal});
-    this.root.querySelector('#battle-party')!.addEventListener('click',()=>callbacks.inspect(),{signal});
+    const party = this.root.querySelector<HTMLButtonElement>('#battle-party')!;
+    party.addEventListener('click',()=>callbacks.inspect(party),{signal});
     this.root.querySelector('#battle-inspect-target')!.addEventListener('click',event=>{const id=(event.currentTarget as HTMLElement).dataset.unitId;if(id)callbacks.inspectTarget(Number(id));},{signal});
-    this.root.querySelector('#battle-log-open')!.addEventListener('click',()=>callbacks.log(this.log),{signal});
+    const log = this.root.querySelector<HTMLButtonElement>('#battle-log-open')!;
+    log.addEventListener('click',()=>callbacks.log(this.logSnapshot(),log),{signal});
     this.ability=this.root.querySelector('#battle-ability')!;
     this.ability.addEventListener('change',()=>{if(this.ability.value)callbacks.action(this.ability.value as Action);},{signal});
     this.root.querySelector('.battle-actions')!.addEventListener('click',event=>{
@@ -160,12 +177,41 @@ export class BattleHud {
     this.target.addEventListener('change',()=>{if(this.target.value){const [x,y]=this.target.value.split(',').map(Number);callbacks.target({x,y});}else callbacks.target(null);},{signal});
     this.root.querySelector('#battle-review')!.addEventListener('click',callbacks.confirm,{signal});
     this.root.querySelector('#battle-cancel')!.addEventListener('click',callbacks.cancel,{signal});
-    this.root.querySelector('#battle-plan-cancel')!.addEventListener('click',callbacks.cancel,{signal});
+    this.planCancel = document.createElement('button');
+    this.planCancel.id = 'battle-plan-cancel';
+    this.planCancel.type = 'button';
+    this.planCancel.textContent = 'Cancel plan';
+    this.planCancel.hidden = true;
+    this.planCancel.addEventListener('click', callbacks.cancel, { signal });
+    document.querySelector('#battle-dock')!.prepend(this.planCancel);
     this.root.querySelector('#battle-next')!.addEventListener('click',callbacks.wait,{signal});
     mountCombatControlsPreference(this.root.querySelector('#battle-overflow')!);
     this.disposePacePreference = mountCombatPacePreference(this.root.querySelector('#battle-overflow')!);
     this.disposeGuidancePreferences = mountClassGuidancePreferences(this.root.querySelector('#battle-overflow')!);
     this.classGuidance = new BattleClassGuidance(this.root, session, () => this.focusAction(), guidance);
+    // Keep the action preview and confirmation together before supplemental details on desktop.
+    const actions = this.root.querySelector('.battle-section-label')!;
+    const dangerResults = this.root.querySelector('#battle-danger-results')!;
+    const abilityInfo = this.root.querySelector('#battle-ability-info')!;
+    const availability = this.root.querySelector('#battle-availability')!;
+    const decision = this.root.querySelector('.battle-decision')!;
+    const preview = this.root.querySelector('#battle-preview')!;
+    const inspectTarget = this.root.querySelector<HTMLButtonElement>('#battle-inspect-target')!;
+    const layout = () => {
+      const focused = document.activeElement === inspectTarget;
+      if (this.desktop.matches) {
+        decision.append(inspectTarget);
+        decision.after(abilityInfo);
+      } else {
+        preview.before(inspectTarget);
+        availability.before(abilityInfo);
+      }
+      if (focused) inspectTarget.focus({preventScroll:true});
+      this.classGuidance.place(this.root, this.desktop.matches ? dangerResults : actions);
+      this.placeSecondaryControls();
+    };
+    this.desktop.addEventListener('change', layout, {signal});
+    if (this.desktop.matches) layout();
   }
   shortcut(key:string):boolean {
     if(/^[1-9]$/.test(key)) {
@@ -215,17 +261,70 @@ export class BattleHud {
       if (label) label.textContent = radial ? 'End turn' : 'Wait / End turn';
       next.setAttribute('aria-label', radial ? 'End turn' : 'Wait / End turn');
     }
-    const overflow = this.root.querySelector('#battle-overflow');
-    const tools = this.root.querySelector('.battle-tools');
-    if (overflow && tools) {
-      for (const sel of ['#battle-draught', '#battle-party', '#battle-log-open', '#battle-sound', '#battle-sound-retry']) {
-        const node = this.root.querySelector(sel);
-        if (!(node instanceof HTMLElement)) continue;
-        if (skin === 'radial') overflow.append(node);
-        else if (node.parentElement === overflow) tools.insertBefore(node, overflow);
+    this.placeSecondaryControls();
+  }
+
+  private placeSecondaryControls(): void {
+    const desktop = this.desktop.matches;
+    const overflow = this.root.querySelector<HTMLDetailsElement>('#battle-overflow')!;
+    const summary = overflow.querySelector('summary')!;
+    const group = overflow.querySelector('.battle-secondary-controls')!;
+    const tools = this.root.querySelector('.battle-tools')!;
+    const status = this.actorRoot.querySelector('#battle-status')!;
+    const help = this.root.querySelector('#battle-shortcuts')!;
+    const focused = document.activeElement;
+    const title = desktop ? 'Battle tools' : 'More';
+    if (summary.textContent !== title) summary.textContent = title;
+
+    const move = (node: Element, parent: Element, before: Element | null = null) => {
+      if (node.parentElement === parent) return;
+      parent.insertBefore(node, before);
+      if (focused instanceof HTMLElement && node.contains(focused)) {
+        const focusTarget = parent === group && !overflow.open ? summary : focused;
+        focusTarget.focus({preventScroll: true});
       }
+    };
+    for (const selector of ['#battle-draught', '#battle-party', '#battle-log-open', '#battle-sound', '#battle-sound-retry']) {
+      const node = this.root.querySelector(selector)!;
+      if (desktop || this.skin === 'radial') move(node, group);
+      else move(node, tools, overflow);
+    }
+    if (desktop) {
+      if (tools.firstElementChild !== overflow) tools.prepend(overflow);
+      move(this.stats, group, group.firstElementChild);
+      move(help, group);
+      move(this.root.querySelector('#battle-danger-info')!, group);
+      move(this.root.querySelector('#battle-sound-status')!, group);
+    } else {
+      move(this.stats, status.parentElement!, status);
+      move(help, tools);
+      if (overflow.nextElementSibling !== help) tools.insertBefore(overflow, help);
+      const results = this.root.querySelector('#battle-danger-results')!;
+      move(this.root.querySelector('#battle-danger-info')!, this.root, results);
+      move(this.root.querySelector('#battle-sound-status')!, this.root);
+    }
+    if (focused instanceof HTMLElement && overflow.contains(focused) && document.activeElement !== focused) {
+      focused.focus({preventScroll: true});
     }
   }
+
+  /** Escape dismisses open desktop tools before battle shortcuts can run. */
+  handleSecondaryKey(event: KeyboardEvent): boolean {
+    if (!this.desktop.matches) return false;
+    const overflow = this.root.querySelector<HTMLDetailsElement>('#battle-overflow[open]');
+    if (!overflow) return false;
+    const target = event.target instanceof Element ? event.target : null;
+    const inside = !!target && overflow.contains(target);
+    if (event.key !== 'Escape') return inside;
+    if (!event.repeat) {
+      const details = (inside ? target.closest<HTMLDetailsElement>('details[open]') : null) ?? overflow;
+      details.open = false;
+      details.querySelector<HTMLElement>(':scope > summary')!.focus();
+    }
+    event.preventDefault();
+    return true;
+  }
+
   focusAction(){
     if (this.skin === 'radial') {
       this.root.querySelector<HTMLButtonElement>('#battle-next:not(:disabled)')?.focus();
@@ -250,12 +349,12 @@ export class BattleHud {
     this.classGuidance.render(this.skin);
     const s=this.session, enabled=s.phase==='player', actor=s.active;
     const presenting=s.phase==='presenting';
+    this.root.dataset.playerTurn=String(enabled);
+    this.root.dataset.actionKind=action?.startsWith('ability:') ? 'ability' : action ?? 'idle';
     // The accepted state may already contain the next actor or a defeat. Keep
     // the queue aligned with the board and actor card until presentation finishes.
     this.turnQueue.render(presentationStart ?? s.state);
-    const showPlanCancel=this.skin==='radial' && planWaiting && enabled;
-    this.root.dataset.planWaiting=String(showPlanCancel);
-    this.root.querySelector<HTMLButtonElement>('#battle-plan-cancel')!.hidden=!showPlanCancel;
+    this.planCancel.hidden = this.skin !== 'radial' || !planWaiting || !enabled;
     const movement=enabled?previewMovement(s.state,actor.id,s.catalog):null;
     const dangerButton=this.root.querySelector<HTMLButtonElement>('#battle-danger')!;
     dangerButton.disabled=!enabled; dangerButton.setAttribute('aria-pressed',String(danger));
@@ -293,7 +392,7 @@ export class BattleHud {
     this.actorRoot.querySelector('#battle-hp')!.textContent=`HP ${displayActor.hp}/${displayInfo.def.stats.maxHp}`;
     this.actorRoot.querySelectorAll<HTMLImageElement>('.battle-portrait').forEach(img=>{img.hidden=img.dataset.unitType!==displayActor.defId;});
     (this.actorRoot.querySelector('.battle-health span') as HTMLElement).style.width=`${100*displayActor.hp/displayInfo.def.stats.maxHp}%`;
-    this.actorRoot.querySelector('#battle-stats')!.textContent=`AC ${displayInfo.armorClass} · Accuracy ${displayInfo.accuracy>=0?'+':''}${displayInfo.accuracy}`;
+    this.stats.textContent=`AC ${displayInfo.armorClass} · Accuracy ${displayInfo.accuracy>=0?'+':''}${displayInfo.accuracy}`;
     this.actorRoot.querySelector('#battle-status')!.textContent=displayInfo.status;
     this.actorRoot.querySelector('#battle-budgets')!.textContent=presenting
       ? 'Move locked / Action locked'
@@ -346,19 +445,27 @@ export class BattleHud {
       b.setAttribute('aria-pressed',String(b.dataset.action===action));
       b.querySelector('span')!.textContent=reason || (b.dataset.action==='move'?'Uses movement':'Uses action');
     });
-    this.root.querySelector('#battle-availability')!.textContent=locked || `${actor.hasMoved?'Movement spent. ':''}${actor.hasActed?'Action spent. ':''}Choose an action, then a target. Wait ends the turn immediately.`;
+    this.root.querySelector('#battle-availability')!.textContent=locked || `${actor.hasMoved?'Movement spent. ':''}${actor.hasActed?'Action spent. ':''}Choose an action, then a target. Wait asks for confirmation if you can still move or have an unspent action.`;
     (this.root.querySelector('#battle-next') as HTMLButtonElement).disabled=!enabled;
     (this.root.querySelector('#battle-review') as HTMLButtonElement).disabled=!enabled || (!s.pending && !s.pendingPlan);
     (this.root.querySelector('#battle-cancel') as HTMLButtonElement).disabled=!enabled || !action;
-    this.root.querySelector('#battle-selection')!.textContent=selected?`Selected (${selected.x}, ${selected.y})`:'Select a tile';
+    const selectionLabel=this.root.querySelector<HTMLElement>('#battle-selection')!;
+    selectionLabel.dataset.selected=String(!!selected);
+    selectionLabel.textContent=selected?`Selected (${selected.x}, ${selected.y})`:'Select a tile';
     const occupants=selected?s.state.units.filter(u=>u.cell.x===selected.x&&u.cell.y===selected.y):[];
     const target=occupants.find(u=>u.hp>0)??occupants[0];
-    this.root.querySelector('#battle-target-info')!.textContent=target?`Target: ${unitLabel(s,target)}`:'';
+    this.root.querySelector('#battle-target-info')!.textContent=target?`${action ? 'Target' : 'Inspecting'}: ${unitLabel(s,target)}`:'';
     const inspect=this.root.querySelector<HTMLButtonElement>('#battle-inspect-target')!;inspect.hidden=this.skin==='radial'||!target;inspect.dataset.unitId=target?String(target.id):'';
     const selectedTile = selected && s.catalog.maps[s.state.mapId].cells.find(cell => cell.x === selected.x && cell.y === selected.y);
     const terrainNote = selectedTile?.terrainId === 'rock' && (!action || action === 'move')
       ? 'Rocky ground blocks movement and line of sight' : message;
-    this.root.querySelector('#battle-preview')!.textContent=s.error?`${s.phase==='error'?'Battle stopped':'Unavailable'}: ${s.error}`:terrainNote;
+    const previewTextContent = s.error ? `${s.phase==='error'?'Battle stopped':'Unavailable'}: ${s.error}` : terrainNote;
+    const prepared = s.pendingPlan?.ability ?? s.pending;
+    const warning = enabled && prepared ? friendlyFire(s, prepared) : '';
+    const inlineWarning = previewTextContent.startsWith(warning) ? warning : '';
+    this.root.querySelector('#battle-preview-warning')!.textContent = inlineWarning;
+    this.root.querySelector('#battle-preview-text')!.textContent = previewTextContent.slice(inlineWarning.length);
+    this.root.querySelector('#battle-friendly-warning')!.textContent = warning.trimEnd();
     const options: {cell:CellPosition;label:string}[]=[];
     if(enabled && action==='move') {if(movement?.ok) for(const c of movement.cells.filter(c=>c.cost>0)) options.push({cell:c.cell,label:`(${c.cell.x}, ${c.cell.y}) · cost ${c.cost}`});}
     else if(enabled && action) for(const u of actionTargets(s,action)) {
@@ -366,7 +473,8 @@ export class BattleHud {
       const preview=command && (planMove && command.type==='useAbility'
         ? previewTacticalPlan(s.state,planMove,command,s.catalog) : s.preview(command));
       const reason=preview && !preview.ok ? ` · ${previewText(preview)}` : '';
-      options.push({cell:u.cell,label:`${unitLabel(s,u)}${reason}`});
+      const ally=u.side===actor.side && u.id!==actor.id ? ' · Ally' : '';
+      options.push({cell:u.cell,label:`${unitLabel(s,u)}${ally}${reason}`});
     }
     const selectedValue=selected?`${selected.x},${selected.y}`:'';
     const targetOptions=options.map(o=>new Option(o.label,`${o.cell.x},${o.cell.y}`));
@@ -382,9 +490,12 @@ export class BattleHud {
     this.target.replaceChildren(new Option('Choose target',''),...targetOptions);
     this.target.value=selected?`${selected.x},${selected.y}`:'';this.target.disabled=!enabled || !action;
   }
-  append(events:readonly BattleEvent[]) {
-    for(const e of events) {const text=eventText(e,id=>displayName(this.session.state.units.find(u=>u.id===id)!.defId)+` #${id}`);if(text)this.log.push(text);}
-    this.log.splice(0,Math.max(0,this.log.length-LOG_LIMIT));
+  logSnapshot(): BattleLogSnapshot {
+    return this.log.snapshot();
   }
-  dispose(){this.abort.abort();this.classGuidance.dispose();this.disposePacePreference();this.disposeGuidancePreferences();this.turnQueue.dispose();this.root.replaceChildren();this.actorRoot.replaceChildren();this.actorRoot.hidden=true;}
+
+  append(before: BattleState, events: readonly BattleEvent[]) {
+    this.log.append(before, events);
+  }
+  dispose(){this.abort.abort();this.classGuidance.dispose();this.disposePacePreference();this.disposeGuidancePreferences();this.turnQueue.dispose();this.planCancel.remove();this.root.replaceChildren();this.actorRoot.replaceChildren();this.actorRoot.hidden=true;}
 }

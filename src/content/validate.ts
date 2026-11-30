@@ -1,6 +1,6 @@
-import { ATTACK_BOUNDS, CONTENT_BOUNDS, ENEMY_IDS, GUARDED_STRIKE_TRADEOFF, FIRST_MAP_TERRAIN_IDS, HERO_IDS, TERRAIN_TEXTURE_SPEC } from './constants';
+import { ATTACK_BOUNDS, BASIC_ATTACK_OPTIONAL_ENEMY_IDS, CONTENT_BOUNDS, CORE_ENEMY_IDS, ENEMY_IDS, GUARDED_STRIKE_TRADEOFF, FIRST_MAP_TERRAIN_IDS, HERO_IDS, OPTIONAL_ENEMY_IDS, OPTIONAL_TERRAIN_IDS, ORIGINAL_TERRAIN_TEXTURE_SPEC, SHORTBOW_OPTIONAL_ENEMY_IDS, TERRAIN_TEXTURE_SPEC } from './constants';
 import type { ContentCatalog } from './types';
-import { attackAbilities } from './abilities';
+import { attackAbilities, shieldBash } from './abilities';
 import { hasShape, isDenseArray, isPlainRecord, type JsonRecord } from '../domain/validation';
 
 export type ContentErrorCode = 'shape' | 'id' | 'duplicateId' | 'number' | 'reference' | 'cells' | 'duplicateCell' | 'coordinate' | 'walkability' | 'occupiedSpawn';
@@ -36,13 +36,13 @@ export function validateContent(input: unknown): ContentValidation {
     const v = input[group];
     if (!isPlainRecord(v) || !hasShape(v, Object.keys(v))) { fail('shape', group, 'Expected a catalog of plain enumerable data entries.'); continue; }
     catalogs[group] = v;
-    const fixed = group === 'heroes' ? HERO_IDS : group === 'enemies' ? ENEMY_IDS : group === 'terrains' ? FIRST_MAP_TERRAIN_IDS :
+    const fixed = group === 'heroes' ? HERO_IDS : group === 'enemies' ? CORE_ENEMY_IDS : group === 'terrains' ? FIRST_MAP_TERRAIN_IDS :
       group === 'abilities' ? Object.keys(attackAbilities) : undefined;
     if (fixed) for (const id of fixed) if (!Object.hasOwn(v, id)) fail('id', `${group}.${id}`, 'Required definition is missing.');
     const seen = new Set<string>();
     for (const [key, record] of Object.entries(v)) {
       const path = `${group}.${key}`;
-      if (fixed ? !fixed.some(id => id === key) && !(group === 'terrains' && ['sand','rock','void'].includes(key)) && !(group === 'abilities' && prefixedId(key, 'ability')) : !prefixedId(key, group === 'maps' ? 'map' : 'asset')) fail('id', path, 'Unknown or malformed catalog ID.');
+      if (fixed ? !fixed.some(id => id === key) && !(group === 'terrains' && (OPTIONAL_TERRAIN_IDS as readonly string[]).includes(key)) && !(group === 'enemies' && (OPTIONAL_ENEMY_IDS as readonly string[]).includes(key)) && !(group === 'abilities' && prefixedId(key, 'ability')) : !prefixedId(key, group === 'maps' ? 'map' : 'asset')) fail('id', path, 'Unknown or malformed catalog ID.');
       if (!isPlainRecord(record) || !hasShape(record, Object.keys(record))) { fail('shape', path, 'Expected a plain definition without accessors or hidden fields.'); continue; }
       if (record.id !== key) fail('id', `${path}.id`, 'Record ID must equal its catalog key.');
       if (typeof record.id === 'string') {
@@ -76,7 +76,12 @@ export function validateContent(input: unknown): ContentValidation {
     }
     if (ability.kind === 'guardedAttack') keys.push('attackPenalty','armorClassBonus');
     if (!shape(ability, keys, path)) continue;
-    const expected = Object.hasOwn(attackAbilities, id) ? attackAbilities[id as keyof typeof attackAbilities] : undefined;
+    const expected = id === shieldBash.id ? shieldBash :
+      Object.hasOwn(attackAbilities, id) ? attackAbilities[id as keyof typeof attackAbilities] : undefined;
+    if (id === shieldBash.id) {
+      ref('hobgoblin_warrior', 'enemies', `${path}.owners`, 'enemy');
+      if (ability.rangeMin !== 1 || ability.rangeMax !== 1) fail('number', path, 'Shield Bash requires cardinal contact.');
+    }
     if (expected ? ability.kind !== expected.kind : (typeof ability.kind !== 'string' || !['attack','guardedAttack','magicMissile','secondWind','taunt','markTarget','pinningShot','frostSnare','weakeningHex','healGoblin'].includes(ability.kind))) fail('shape', `${path}.kind`, 'Expected the approved ability kind.');
     if (shamanEffect) {
       const approved = ability.kind === 'weakeningHex' ? attackAbilities['ability:weakening_hex'] : attackAbilities['ability:heal_goblin'];
@@ -113,7 +118,11 @@ export function validateContent(input: unknown): ContentValidation {
       if (ability.kind === 'frostSnare' && ability.owners.some(owner=>owner!=='mage'))
         fail('reference', `${path}.owners`, 'Frost Snare requires the Mage source lifecycle.');
       if (expected) {
-        if (ability.owners.length !== expected.owners.length || ability.owners.some((owner, i) => owner !== expected.owners[i]))
+        const extras = id === 'ability:basic_attack' ? BASIC_ATTACK_OPTIONAL_ENEMY_IDS
+          : id === 'ability:shortbow_shot' ? SHORTBOW_OPTIONAL_ENEMY_IDS : [];
+        const extra = extras.filter(owner => Object.hasOwn(catalogs.enemies, owner));
+        const owners = extra.length ? [...expected.owners, ...extra] : expected.owners;
+        if (ability.owners.length !== owners.length || ability.owners.some((owner, i) => owner !== owners[i]))
           fail('reference', `${path}.owners`, 'Expected the approved ability owners in their defined order.');
       } else if (!ability.owners.length || ability.owners.length > HERO_IDS.length + ENEMY_IDS.length
         || new Set(ability.owners).size !== ability.owners.length
@@ -125,6 +134,7 @@ export function validateContent(input: unknown): ContentValidation {
   for (const group of ['heroes', 'enemies'] as const) for (const [id, unit] of entries(group)) {
     const path = `${group}.${id}`;
     if (!shape(unit, ['id','kind','stats','spriteAssetId','portraitAssetId', ...(Object.hasOwn(unit, 'immunities') ? ['immunities'] : [])], path)) continue;
+    if (id === 'hobgoblin_warrior') ref(shieldBash.id, 'abilities', path, 'shieldBash');
     if (Object.hasOwn(unit, 'immunities') && (!isDenseArray(unit.immunities, 2) || unit.immunities.length === 0 ||
       new Set(unit.immunities).size !== unit.immunities.length || unit.immunities.some(id => id !== 'weakened' && id !== 'debuff')))
       fail('shape', `${path}.immunities`, 'Expected distinct bounded weakened/debuff immunity IDs.');
@@ -152,8 +162,10 @@ export function validateContent(input: unknown): ContentValidation {
     for (const key of ['sourceWidth','sourceHeight','runtimeWidth','runtimeHeight']) number(asset[key], 'imageDimension', `${path}.${key}`);
     if (asset.format !== 'png') fail('shape', `${path}.format`, 'Expected png.');
     if (asset.kind === 'terrain-surface') {
-      if (shape(asset.textureSpec, Object.keys(TERRAIN_TEXTURE_SPEC), `${path}.textureSpec`)) for (const [key, value] of Object.entries(TERRAIN_TEXTURE_SPEC)) if (asset.textureSpec[key] !== value) fail('shape', `${path}.textureSpec.${key}`, `Expected ${String(value)}.`);
-      for (const key of ['sourceWidth','sourceHeight','runtimeWidth','runtimeHeight'] as const) if (asset[key] !== TERRAIN_TEXTURE_SPEC[key]) fail('shape', `${path}.${key}`, `Expected surface dimension ${TERRAIN_TEXTURE_SPEC[key]}.`);
+      const spec = asset.sourceWidth === ORIGINAL_TERRAIN_TEXTURE_SPEC.sourceWidth
+        ? ORIGINAL_TERRAIN_TEXTURE_SPEC : TERRAIN_TEXTURE_SPEC;
+      if (shape(asset.textureSpec, Object.keys(spec), `${path}.textureSpec`)) for (const [key, value] of Object.entries(spec)) if (asset.textureSpec[key] !== value) fail('shape', `${path}.textureSpec.${key}`, `Expected ${String(value)}.`);
+      for (const key of ['sourceWidth','sourceHeight','runtimeWidth','runtimeHeight'] as const) if (asset[key] !== spec[key]) fail('shape', `${path}.${key}`, `Expected surface dimension ${spec[key]}.`);
     } else if (asset.kind === 'unit-sprite' || asset.kind === 'prop') {
       if (shape(asset.anchor, ['x','y'], `${path}.anchor`)) for (const [axis, dimension] of [['x','sourceWidth'],['y','sourceHeight']] as const) {
         const n = asset.anchor[axis];

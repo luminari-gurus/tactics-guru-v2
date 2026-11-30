@@ -6,30 +6,32 @@ import { encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
 import { AUTO_COLLECT_LOOT_KEY } from '../src/ui/autoCollectLootPreference';
 import { dispatch } from '../src/domain/turns';
-import { walkDungeon, continueSavedDungeon, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
-import { readSession, playCommand } from './helpers/battlePolicy';
+import { walkDungeon, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
+import { battleTool, readSession, playCommand } from './helpers/battlePolicy';
 import { fighterDecision, rangerDecision, mageDecision } from './helpers/playerPolicy';
 import { journeyPreparation, rangerJourney, selectMageJourney, fighterJourney, FIGHTER_JOURNEY_SEED } from './helpers/dungeonFixtures';
 
 async function dungeonEvidence(page:Page, attribute:string) {
- return page.locator('#game').evaluate((game,key)=>JSON.parse(game.getAttribute(key)??sessionStorage.getItem(key)!),attribute);
+ return JSON.parse((await page.locator('#game').getAttribute(attribute))!);
 }
 async function snapshot(page:Page):Promise<DungeonState>{return dungeonEvidence(page,'data-dungeon-snapshot');}
 async function seed(page:Page,s:DungeonState){
- // Retain the terminal battle trace for replay checks across the menu navigation.
- await page.addInitScript(()=>window.addEventListener('pagehide',()=>{
-  const game=document.querySelector('#game'),snapshot=game?.getAttribute('data-dungeon-snapshot');
-  if(!snapshot||JSON.parse(snapshot).phase!=='defeat')return;
-  sessionStorage.setItem('data-dungeon-snapshot',snapshot);
-  const record=game?.getAttribute('data-dungeon-battle-record');
-  if(record)sessionStorage.setItem('data-dungeon-battle-record',record);
- },{once:true}));
- const encoded=encodeDungeon(s);if(!encoded.ok)throw Error(encoded.reason);await page.goto('./?game=dungeon');await page.evaluate(({key,text,preferenceKey})=>{localStorage.setItem(preferenceKey,'off');localStorage.setItem(key,text);}, {key:DUNGEON_KEYS.primary,text:encoded.text,preferenceKey:AUTO_COLLECT_LOOT_KEY});await page.reload();await continueSavedDungeon(page);}
+ const encoded=encodeDungeon(s);if(!encoded.ok)throw Error(encoded.reason);await page.goto('./');await page.evaluate(({key,text,preferenceKey})=>{localStorage.setItem(preferenceKey,'off');localStorage.setItem(key,text);}, {key:DUNGEON_KEYS.primary,text:encoded.text,preferenceKey:AUTO_COLLECT_LOOT_KEY});await page.goto('./?game=dungeon');await expectDungeonResumed(page);}
+
+async function continueDefeat(page:Page, touch:boolean) {
+ const screen=page.locator('#dungeon-screen');
+ await expect(screen.getByRole('heading',{name:'Dungeon defeat',exact:true})).toBeVisible();
+ const final=await snapshot(page);
+ const continueButton=screen.getByRole('button',{name:'Continue',exact:true});
+ if(touch)await continueButton.tap();else await continueButton.press('Enter');
+ await expect(page.getByRole('dialog',{name:'Dungeon defeat',exact:true})).toBeVisible();
+ return final;
+}
 
 /** Read fresh progress from the same public DOM records without transferring full histories for polling. */
 async function mageProgress(page:Page) {
  return page.locator('#game').evaluate(game=>{
-  const dungeonPhase=JSON.parse(game.getAttribute('data-dungeon-snapshot')??sessionStorage.getItem('data-dungeon-snapshot')!).phase;
+  const dungeonPhase=JSON.parse(game.getAttribute('data-dungeon-snapshot')!).phase;
   if(dungeonPhase!=='battle')return {dungeonPhase,sessionPhase:null,commandCount:null};
   const session=JSON.parse(game.getAttribute('data-session')!);
   return {dungeonPhase,sessionPhase:session.phase,commandCount:session.state.commandCount};
@@ -63,9 +65,9 @@ test('Mage legal progression journey earns level three uses Frost Snare and mult
     expect(current.party.find(h=>h.heroId==='mage')!.level).toBeGreaterThanOrEqual(3);
     expect(after.state.rng).toEqual(before.state.rng);expect(after.state.units.map(u=>u.hp)).toEqual(before.state.units.map(u=>u.hp));
     expect(after.state.units.find(u=>u.id===targetId)?.movementBlock).toEqual({sourceId:command.unitId,abilityId:command.abilityId});
-    await page.locator('#battle-party').click();await page.locator(`#inspect-unit-${targetId}`).click();await expect(page.getByRole('dialog')).toContainText('Snared by Mage');
+    await (await battleTool(page, '#battle-party')).click();await page.locator(`#inspect-unit-${targetId}`).click();await expect(page.getByRole('dialog')).toContainText('Snared by Mage');
     await page.screenshot({path:test.info().outputPath('production-mage-snare-inspection.png')});await page.locator('#inspection-close').click();
-    const saved=await snapshot(page);await page.reload();await continueSavedDungeon(page);
+    const saved=await snapshot(page);await page.reload();await expectDungeonResumed(page);
     await expect(page.locator('#game')).toHaveAttribute('data-phase','player');expect((await snapshot(page)).activeBattle).toEqual(saved.activeBattle);expect((await readSession(page)).events).toEqual([]);
    }
   }
@@ -88,8 +90,7 @@ test('Mage legal progression journey earns level three uses Frost Snare and mult
    else throw Error('Unexpected preparation command');await page.locator('#dungeon-item-confirm').click();
   }
  }
- await expect(page.getByRole('dialog',{name:'Dungeon defeat',exact:true})).toBeVisible();
- const final=await snapshot(page);writeFileSync(test.info().outputPath('mage-production-journey.json'),JSON.stringify({seed:witness.seed,range:selection.range,attempts:selection.attempts,selectionMs,records,final,used,blocked,expired}));
+ const final=await continueDefeat(page,isMobile);writeFileSync(test.info().outputPath('mage-production-journey.json'),JSON.stringify({seed:witness.seed,range:selection.range,attempts:selection.attempts,selectionMs,records,final,used,blocked,expired}));
  expect(final.phase).toBe('defeat');expect(final.party).toEqual(witness.state.party);expect(used).toEqual({snare:true,missiles:true});expect(blocked&&expired).toBe(true);expect(errors).toEqual([]);
  await page.screenshot({path:test.info().outputPath('mage-terminal-journey.png'),fullPage:true});
 });
@@ -122,10 +123,10 @@ test('Ranger legal progression journey earns level three uses Mark and Pin and r
     const affected=after.state.units.find(u=>u.id===targetId)!;
     if(kind==='mark')expect(affected.markedBy).toBe(command.unitId);
     else expect(affected.movementBlock).toEqual({sourceId:command.unitId,abilityId:'ability:pinning_shot'});
-    await page.locator('#battle-party').click();await page.locator(`#inspect-unit-${targetId}`).click();
+    await (await battleTool(page, '#battle-party')).click();await page.locator(`#inspect-unit-${targetId}`).click();
     await expect(page.getByRole('dialog')).toContainText(kind==='mark'?'Marked by Ranger':'Pinned by Ranger');
     await page.screenshot({path:test.info().outputPath(`production-ranger-${kind}-inspection.png`)});await page.locator('#inspection-close').click();
-    const saved=await snapshot(page);await page.reload();await continueSavedDungeon(page);
+    const saved=await snapshot(page);await page.reload();await expectDungeonResumed(page);
     await expect(page.locator('#game')).toHaveAttribute('data-phase','player');expect((await snapshot(page)).activeBattle).toEqual(saved.activeBattle);expect((await readSession(page)).events).toEqual([]);
    }
   }
@@ -143,8 +144,7 @@ test('Ranger legal progression journey earns level three uses Mark and Pin and r
    else throw Error('Unexpected preparation command');await page.locator('#dungeon-item-confirm').click();
   }
  }
- await expect(page.getByRole('dialog',{name:'Dungeon defeat',exact:true})).toBeVisible();
- const final=await snapshot(page);writeFileSync(test.info().outputPath('ranger-production-journey.json'),JSON.stringify({seed:12,records,final,used,consumed}));
+ const final=await continueDefeat(page,isMobile);writeFileSync(test.info().outputPath('ranger-production-journey.json'),JSON.stringify({seed:12,records,final,used,consumed}));
  expect(final.phase).toBe('defeat');expect(final.party).toEqual(witness.state.party);expect(used).toEqual({mark:true,pin:true});expect(consumed).toBe(true);expect(errors).toEqual([]);
  await page.screenshot({path:test.info().outputPath('ranger-terminal-journey.png'),fullPage:true});
 });
@@ -175,11 +175,11 @@ test('Fighter legal progression journey earns level three uses both abilities an
      expect(s.party.find(h=>h.heroId==='fighter')!.level).toBeGreaterThanOrEqual(command.abilityId==='ability:taunt'?3:2);
      if(command.abilityId==='ability:second_wind'){healed=true;expect(fighter.secondWindUsed).toBe(true);expect(fighter.hp).toBeGreaterThan(before.state.units.find(u=>u.id===fighter.id)!.hp);}
      else {taunted=true;expect(after.state.units.some(u=>u.tauntedBy===fighter.id)).toBe(true);}
-     await page.locator('#battle-log-open').click();await expect(page.getByRole('dialog')).toContainText(command.abilityId==='ability:second_wind'?'heals':'taunted by');
+     await (await battleTool(page, '#battle-log-open')).click();await expect(page.getByRole('dialog')).toContainText(command.abilityId==='ability:second_wind'?'heals':'taunted by');
      await page.screenshot({path:test.info().outputPath(command.abilityId==='ability:second_wind'?'production-heal-log.png':'production-taunt-log.png')});await page.locator('#log-close').click();
-     const saved=await snapshot(page);await page.reload();await continueSavedDungeon(page);
+     const saved=await snapshot(page);await page.reload();await expectDungeonResumed(page);
      await expect(page.locator('#game')).toHaveAttribute('data-phase','player');expect((await snapshot(page)).activeBattle).toEqual(saved.activeBattle);expect((await readSession(page)).events).toEqual([]);
-     await page.locator('#battle-party').click();await expect(page.getByRole('dialog')).toContainText('Second Wind');await page.screenshot({path:test.info().outputPath(command.abilityId==='ability:second_wind'?'production-heal-resumed.png':'production-taunt-resumed.png')});await page.locator('#inspection-close').click();
+     await (await battleTool(page, '#battle-party')).click();await expect(page.getByRole('dialog')).toContainText('Second Wind');await page.screenshot({path:test.info().outputPath(command.abilityId==='ability:second_wind'?'production-heal-resumed.png':'production-taunt-resumed.png')});await page.locator('#inspection-close').click();
     }
    }
    const completed=await snapshot(page);
@@ -204,8 +204,7 @@ test('Fighter legal progression journey earns level three uses both abilities an
   }
   if(depth<witness.state.depth){const s=await snapshot(page);await walkDungeon(page,s.floors[depth-1].descriptor.downstairs,isMobile?'touch':'keyboard');expect((await snapshot(page)).depth).toBe(depth+1);}
  }
- await expect(page.getByRole('dialog',{name:'Dungeon defeat',exact:true})).toBeVisible();
- const final=await snapshot(page);expect(final.floors.map(f=>f.completed)).toEqual([3,2]);expect(final.phase).toBe('defeat');expect(final.party.find(h=>h.heroId==='fighter')!.level).toBeGreaterThanOrEqual(3);expect(healed).toBe(true);expect(taunted).toBe(true);expect(errors).toEqual([]);
+ const final=await continueDefeat(page,isMobile);expect(final.floors.map(f=>f.completed)).toEqual([3,2]);expect(final.phase).toBe('defeat');expect(final.party.find(h=>h.heroId==='fighter')!.level).toBeGreaterThanOrEqual(3);expect(healed).toBe(true);expect(taunted).toBe(true);expect(errors).toEqual([]);
  expect(final.party).toEqual(witness.state.party);
  writeFileSync(test.info().outputPath('fighter-production-journey.json'),JSON.stringify({seed:witness.seed,records,final,healed,taunted}));await page.screenshot({path:test.info().outputPath('fighter-terminal-journey.png'),fullPage:true});
 });

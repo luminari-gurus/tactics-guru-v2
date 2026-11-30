@@ -17,6 +17,8 @@ export type UnitState = {
   /** Guarded Strike is active until this unit's next turn; absence means inactive. */
   readonly guarded?: true;
   readonly secondWindUsed?: true;
+  /** Present on Shamans in capped dungeon battles, including when exhausted. */
+  readonly healGoblinRemaining?: number;
   /** One living opposing Fighter; expires after this unit's next accepted endTurn. */
   readonly tauntedBy?: number;
   /** One living opposing Ranger; consumed by the next player attack roll. */
@@ -56,6 +58,7 @@ export type BattleEvent =
   | { readonly type: 'turnStarted'; readonly unitId: number; readonly round: number }
   | { readonly type: 'turnEnded'; readonly unitId: number }
   | { readonly type: 'moved'; readonly unitId: number; readonly path: readonly CellPosition[] }
+  | { readonly type: 'pushed'; readonly unitId: number; readonly path: readonly [CellPosition, CellPosition] }
   | { readonly type: 'moveUndone'; readonly unitId: number; readonly path: readonly CellPosition[] }
   | { readonly type: 'abilityUsed'; readonly unitId: number; readonly abilityId: AbilityId; readonly target: Extract<Command, {type:'useAbility'}>['target'] }
   | { readonly type: 'attackRolled'; readonly unitId: number; readonly targetId: number; readonly natural: number; readonly bonus: number; readonly total: number; readonly armorClass: number; readonly result: 'miss' | 'hit' | 'critical' }
