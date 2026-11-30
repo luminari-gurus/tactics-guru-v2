@@ -60,3 +60,14 @@
 @media (max-height:550px) { .menu-content > nav[aria-label='Main menu'] { margin-top:1.5rem; } .menu-title { max-width:22rem; margin-top:0; } }
 
 .menu-cutscene-setting { display:flex; align-items:center; gap:8px; min-height:44px; }
+
+.device-records { border-top:1px solid var(--records-edge); margin-top:1.25rem; padding-top:.25rem; }
+.player-account h3,.device-records > h3 { font:1.2rem Georgia,serif; }
+.player-account form { display:flex; align-items:end; flex-wrap:wrap; gap:.65rem; margin:.75rem 0; }
+.player-account label { flex:1 1 12rem; min-width:0; }
+.menu-dialog .player-account input {
+  box-sizing:border-box; display:block; width:100%; height:48px; margin-top:.25rem; padding:.5rem;
+  border:1px solid var(--records-edge); border-radius:4px; background:#101b16; color:inherit; font:inherit;
+}
+.player-account button:disabled { opacity:.55; cursor:default; }
+.player-account [role=status]:empty { display:none; }
