@@ -1,3 +1,10 @@
+import { AccountError, createPlayerAccount } from '../accounts/playerAccount';
+import { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
+import { RNG_VERSION, RULES_VERSION } from '../domain/constants';
+import { dungeonIdentity } from '../content/dungeon';
+import { HERO_PROGRESSION } from '../content/progression';
+import { hashJson } from '../domain/contentIdentity';
+import { rankedDungeonV1 } from '../domain/rankedDungeonVersions';
 import { CURRENT_DUNGEON_ENCOUNTER_POLICY } from '../domain/dungeonEncounters';
 import { testingProgress } from '../ui/testingProgress';
 import { consumeEntryIntent, routeHref } from './routes';
@@ -27,7 +34,12 @@ import type { ClassGuidanceRun } from '../ui/classGuidance';
 function newSeed(previous?: number) {
  return newDungeonSeed(()=>crypto.getRandomValues(new Uint32Array(1))[0],previous);
 }
-const storage=appEntry.persistent?createDungeonStorage():null,session=new DungeonSession(freshDungeon(crypto.randomUUID(),newSeed(),appEntry.persistent ? CURRENT_DUNGEON_ENCOUNTER_POLICY : undefined,appEntry.persistent),storage,storage?new RunHistory('dungeon'):null,undefined,serializeBrowserDungeonWrite),cache=new FloorCache();
+const storage = appEntry.persistent ? createDungeonStorage() : null;
+const account = storage ? createPlayerAccount() : undefined;
+const ranked = account ? new RankedDungeonCapture(account) : undefined;
+const session = new DungeonSession(freshDungeon(crypto.randomUUID(), newSeed(), storage ? CURRENT_DUNGEON_ENCOUNTER_POLICY : undefined, !!storage),
+ storage, storage ? new RunHistory('dungeon') : null, undefined, serializeBrowserDungeonWrite, ranked);
+const cache = new FloorCache();
 let guidanceScope: { id: string; run: ClassGuidanceRun; persistent: boolean } | null = null;
 const stopGuidanceWatch = watchClassGuidancePreferences(reset => { if (reset) guidanceScope?.run.dismissed.clear(); });
 function guidanceForRun(id: string): ClassGuidanceRun {
@@ -109,6 +121,12 @@ function clearBattleLogExport(){
  lastBattleExport.onclick=null;
  lastBattleExport.hidden=true;
 }
+const retryRetirements = () => { void ranked?.flushRetirements(); };
+if (ranked) {
+ retryRetirements();
+ window.addEventListener('online', retryRetirements, { signal: automaticStepEvents.signal });
+ window.addEventListener('focus', retryRetirements, { signal: automaticStepEvents.signal });
+}
 const sandboxNotice = storage ? null : testingProgress('dungeon');
 if (sandboxNotice) explorationTools.append(sandboxNotice);
 explorationTools.append(returnLink());
@@ -169,24 +187,105 @@ async function requestNew(){
  }
  if(!await pauseForReview())return;
  const review=session.inspect();
- const cancel=()=>{if(startup)goToMenu();else {render();screen.querySelector<HTMLElement>('h1')?.focus();}};
- dialogs.showChoices('Start new dungeon?','End this unfinished journey and replace only this device’s dungeon save with a full party and empty inventory? Export saved progress first if needed.',[
-  {id:'dungeon-confirm-new',label:'Start new dungeon',run:()=>replace(review),keepOpen:true},
-  {id:'dungeon-cancel-new',label:'Cancel',run:cancel},
- ],cancel);
+ const choices: DialogChoice[] = [{id:'dungeon-confirm-new',label:'Start new dungeon',run:()=>replace(review),keepOpen:true}];
+ if (account) choices.push({ id: 'dungeon-review-ranked', label: 'Start ranked dungeon', run: () => reviewRanked(review), keepOpen: true });
+ choices.push({id:'dungeon-cancel-new',label:'Cancel',run:cancelNew});
+ dialogs.showChoices('Start new dungeon?','End this unfinished journey and replace this device’s dungeon save with a full party and empty inventory? Replacing an unfinished ranked attempt on your account closes it without a score. Export saved progress first if needed.',choices,cancelNew);
 }
-async function replace(review:ReturnType<DungeonSession['inspect']>){
+function cancelNew() {
+ if (startup) goToMenu();
+ else { render(); screen.querySelector<HTMLElement>('h1')?.focus(); }
+}
+function reviewRanked(review: ReturnType<DungeonSession['inspect']>) {
+ dialogs.showChoices('Start ranked dungeon?',
+  'Start a new dungeon with the leaderboard’s seed and rules. This replaces this device’s dungeon save. Replacing or abandoning an unfinished ranked attempt on your account closes it without a score.', [
+   { id: 'dungeon-confirm-ranked', label: 'Begin ranked dungeon', run: () => replace(review, true), keepOpen: true },
+   { id: 'dungeon-cancel-ranked', label: 'Cancel', run: cancelNew },
+  ], cancelNew);
+}
+function rankedStartFailure(review: ReturnType<DungeonSession['inspect']>, error: unknown) {
+ const messages: Record<string, string> = {
+  aliasRequired: 'Choose a public alias in the Hall of Records before starting ranked play.',
+  sessionEnded: 'Sign in through the Hall of Records before starting ranked play.',
+  noOpenRuleset: 'The leaderboard is closed to new ranked attempts.',
+  storageUnavailable: 'This browser could not save the ranked dungeon.',
+  rankedAttemptClosed: 'The previous request belongs to a closed attempt. Retry to request a new one.',
+ };
+ const code = error instanceof AccountError ? error.code : '';
+ const reviewed = (current: typeof review) => current.primary.text === review.primary.text
+  && current.backup.text === review.backup.text && current.primary.status === review.primary.status
+  && current.backup.status === review.backup.status;
+ dialogs.showChoices('Ranked dungeon unavailable',
+  messages[code] ?? 'The leaderboard could not start your ranked dungeon. You can retry or start a local dungeon.', [
+   { id: 'dungeon-retry-ranked', label: 'Retry ranked start', run: () => {
+    const current = session.inspect();
+    if (reviewed(current)) void replace(current, true);
+    else reviewRanked(current);
+   }, keepOpen: true },
+   { id: 'dungeon-start-local', label: 'Start local dungeon', run: () => {
+    const current = session.inspect();
+    if (startup && newDungeonEntryAction(current, null) === 'unsaved') { dialogs.close(); playUnsavedDungeon(); }
+    else if (!reviewed(current)) {
+     dialogs.close();
+     void requestNew();
+    } else void replace(current);
+   }, keepOpen: true },
+   { id: 'dungeon-cancel-ranked-failure', label: 'Cancel', run: cancelNew },
+  ], cancelNew);
+}
+async function replace(review: ReturnType<DungeonSession['inspect']>, requestRanked = false) {
  cancelAutomaticStep();
- if(!live||replacing)return;
- replacing=true;render();
- dialogs.showChoices('Preparing new dungeon','Starting your next journey.',[]);
+ if (!live || replacing) return;
+ replacing = true; render();
+ dialogs.showChoices('Preparing new dungeon', requestRanked ? 'Requesting a ranked attempt.' : 'Starting your next journey.', []);
  try {
-  const accepted=await session.replace(review,crypto.randomUUID(),newSeed(session.snapshot.seed));
-  replacing=false;
-  if(!live)return;
-  if(accepted){clearPendingDefeat();startup=false;stop();dialogs.close();render();screen.querySelector<HTMLElement>('h1')?.focus();if(session.hasUnsavedProgress)recovery();}
-  else {render();recovery();}
- }finally{replacing=false;}
+  let registration: { storageKey: string; startKey: string } | undefined;
+  let admission;
+  if (requestRanked) {
+   if (!account?.canConnect) throw new AccountError('sessionEnded');
+   const profile = await account.profile();
+   if (!profile.alias) throw new AccountError('aliasRequired');
+   const storageKey = `${account.rankedNamespace}:ranked-start:${profile.id}`;
+   try {
+    const startKey = sessionStorage.getItem(storageKey) ?? crypto.randomUUID();
+    sessionStorage.setItem(storageKey, startKey);
+    registration = { storageKey, startKey };
+   } catch { throw new AccountError('storageUnavailable'); }
+   try {
+    admission = await account.startRankedDungeon(profile.id, registration.startKey);
+   } catch (error) {
+    if (error instanceof AccountError && error.code === 'rankedAttemptClosed') sessionStorage.removeItem(storageKey);
+    throw error;
+   }
+   if (admission.ruleset.rulesVersion !== RULES_VERSION || admission.ruleset.rngVersion !== RNG_VERSION ||
+     admission.ruleset.contentVersion !== hashJson({ dungeonIdentity, progression: HERO_PROGRESSION }))
+    throw new AccountError('rankedAdmissionUnavailable');
+  }
+  if (!live) return;
+  const selected = review.primary.status === 'valid' ? review.primary.state : undefined;
+  const installed = admission && selected?.id === admission.runId;
+  const accepted = installed ? session.continue(review, 'primary')
+   : await session.replace(review, admission?.runId ?? crypto.randomUUID(), admission?.seed ?? newSeed(session.snapshot.seed), admission);
+  replacing = false;
+  if (!live) return;
+  if (!accepted) {
+   if (requestRanked) rankedStartFailure(review, new AccountError('storageUnavailable'));
+   else { render(); recovery(); }
+   return;
+  }
+  if (registration) {
+   try { sessionStorage.removeItem(registration.storageKey); } catch { /* Next retry recognizes the installed run ID. */ }
+  }
+  clearPendingDefeat();
+  startup = false; stop(); dialogs.close(); render();
+  if (session.phase === 'battle') void start();
+  else screen.querySelector<HTMLElement>('h1')?.focus();
+  if (session.hasUnsavedProgress) recovery();
+ } catch (error) {
+  replacing = false;
+  if (live && requestRanked) rankedStartFailure(review, error);
+  else if (live) recovery();
+ } finally { replacing = false; }
 }
 async function recovery(){
  cancelAutomaticStep();
@@ -205,6 +304,15 @@ async function recovery(){
  if(startup)choices.push({id:'dungeon-play-unsaved',label:'Play unsaved dungeon',run:playUnsavedDungeon});
  else choices.push({id:'dungeon-retry-save',label:'Retry saving current progress',run:async()=>{await session.retry(review);close();}});
  choices.push({id:'dungeon-close-recovery',label:'Close',run:close});
+ if (!startup && session.phase !== 'defeat' && session.ownsRanked(session.snapshot))
+  choices.unshift({ id: 'dungeon-abandon-ranked', label: 'Abandon ranked attempt', keepOpen: true, run: () => {
+   dialogs.showChoices('Abandon ranked attempt?', 'This attempt closes without a leaderboard score. You can keep playing the dungeon locally.', [
+    { id: 'dungeon-confirm-abandon-ranked', label: 'Abandon and play locally', run: async () => {
+     if (await session.abandonRanked()) close(); else void recovery();
+    } },
+    { id: 'dungeon-cancel-abandon-ranked', label: 'Keep ranked attempt', run: recovery },
+   ], recovery);
+  } });
  const removalHint=removingDungeonSaveWouldReopenRun(review,'primary')||removingDungeonSaveWouldReopenRun(review,'backup')
   ? ' Remove the earlier checkpoint before removing the defeated save.' : '';
  dialogs.showChoices('Dungeon save recovery',`primary: ${review.primary.status}. backup: ${review.backup.status}. ${session.status}${removalHint}`,choices,close,{
@@ -369,7 +477,8 @@ if(!storage){
  const entryIntent=consumeEntryIntent();
  const review=session.inspect();
  void session.history?.reconcileDungeonDefeat(review);
- if(entryIntent==='new'){
+ if (entryIntent === 'ranked' && account) reviewRanked(review);
+ else if(entryIntent==='new'){
   let approved: MenuDungeonReview | null=null;
   try {
    const text=sessionStorage.getItem('tactics-guru:menu-new-dungeon-review');

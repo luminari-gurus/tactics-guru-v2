@@ -1,3 +1,5 @@
+import { isRankedDungeonAdmission, rankedIdPattern } from '../domain/rankedDungeonAdmission';
+import { isPlainRecord } from '../domain/validation';
 import { accountReturnUrl, type AccountCallback } from './links';
 
 export interface PlayerProfile {
@@ -59,15 +61,20 @@ const tokenPattern = /^[\w-]+\.[\w-]+\.[\w-]+$/;
 
 export class PlayerAccount {
   private session: BrowserSession | undefined;
+  private owner?: string;
   private callbackProfile?: Promise<PlayerProfile>;
   private readonly sessionKey: string;
   private readonly linkKey: string;
+  private readonly ownerKey: string;
 
   constructor(private readonly config: AccountConfig) {
     const namespace = `tactics-guru:account:${config.provider}:${accountReturnUrl().pathname}`;
     this.sessionKey = `${namespace}:${config.api}:session`;
     this.linkKey = `${namespace}:pending-link`;
+    this.ownerKey = `${this.sessionKey}:ranked-owner`;
     try {
+      const owner = sessionStorage.getItem(this.ownerKey);
+      if (owner && rankedIdPattern.test(owner)) this.owner = owner;
       const stored = JSON.parse(sessionStorage.getItem(this.sessionKey) ?? 'null') as Partial<BrowserSession> | null;
       if (typeof stored?.token === 'string' && tokenPattern.test(stored.token)
         && typeof stored.expiresAt === 'number' && Number.isFinite(stored.expiresAt)) {
@@ -76,12 +83,29 @@ export class PlayerAccount {
     } catch { /* Browser storage can be disabled or contain an old session. */ }
   }
 
+  /** The last verified owner for this tab's token. Private API requests still authenticate. */
+  get rankedOwner() {
+    return this.owner;
+  }
+
+  get rankedNamespace() {
+    return this.sessionKey;
+  }
+
   get expiresAt(): number | undefined {
     return this.session?.expiresAt;
   }
 
   get canConnect(): boolean {
     return this.session !== undefined || this.callbackProfile !== undefined;
+  }
+
+  private rememberOwner(owner?: string) {
+    this.owner = owner;
+    try {
+      if (owner) sessionStorage.setItem(this.ownerKey, owner);
+      else sessionStorage.removeItem(this.ownerKey);
+    } catch { /* The verified owner remains available in this tab. */ }
   }
 
   private remember(session?: BrowserSession): void {
@@ -157,6 +181,7 @@ export class PlayerAccount {
     if (typeof data?.access_token !== 'string' || data.access_token.length > 8192 || !tokenPattern.test(data.access_token)
       || !Number.isSafeInteger(data.expires_in) || data.expires_in <= 0) throw new AccountError('unavailable');
     // Keep only the short-lived access token in this tab. The provider's refresh token is never stored.
+    this.rememberOwner();
     this.remember({ token: data.access_token, expiresAt: Date.now() + data.expires_in * 1000 });
     return this.requestProfile('session', 'POST');
   }
@@ -167,26 +192,50 @@ export class PlayerAccount {
     return true;
   }
 
-  private async requestProfile(path: string, method: string, alias?: string): Promise<PlayerProfile> {
+  private async request(path: string, method: string, body?: object): Promise<unknown> {
     this.expire();
     const session = this.session;
     if (!session) throw new AccountError('sessionEnded');
     const headers: Record<string, string> = { Authorization: `Bearer ${session.token}` };
-    if (alias !== undefined) headers['Content-Type'] = 'application/json';
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
     const response = await accountFetch(`${this.config.api}/leaderboard/account/${path}`,
-      { method, headers, body: alias === undefined ? undefined : JSON.stringify({ alias }) });
-    if (this.session !== session || this.expire()) throw new AccountError('sessionEnded');
+      { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    if (this.session?.token !== session.token || this.expire()) throw new AccountError('sessionEnded');
     if (response.status === 401) {
       this.remember();
       throw new AccountError('sessionEnded');
     }
-    const data = await response.json();
-    if (!response.ok) throw new AccountError(data?.error ?? 'unavailable');
-    if (typeof data?.id !== 'string' || !(data.alias === null || typeof data.alias === 'string')) {
+    const data = await response.json().catch(() => undefined);
+    if (this.session?.token !== session.token || this.expire()) throw new AccountError('sessionEnded');
+    if (!response.ok) throw new AccountError(typeof data?.error === 'string' ? data.error : 'unavailable');
+    return data;
+  }
+
+  private async requestProfile(path: string, method: string, alias?: string): Promise<PlayerProfile> {
+    const token = this.session?.token;
+    const data = await this.request(path, method, alias === undefined ? undefined : { alias }) as Partial<PlayerProfile> | undefined;
+    if (!this.session || this.session.token !== token) throw new AccountError('sessionEnded');
+    if (typeof data?.id !== 'string' || !rankedIdPattern.test(data.id) || !(data.alias === null || typeof data.alias === 'string')) {
       throw new AccountError('unavailable');
     }
-    if (this.session !== session || this.expire()) throw new AccountError('sessionEnded');
+    this.rememberOwner(data.id);
     return { id: data.id, alias: data.alias };
+  }
+
+  async startRankedDungeon(owner: string, startKey: string) {
+    if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
+    const data = await this.request('attempts', 'POST', { startKey });
+    if (!isRankedDungeonAdmission(data, owner)) {
+      if (isPlainRecord(data) && data.playerId === owner && ['abandoned', 'replaced', 'finished'].includes(String(data.status)))
+        throw new AccountError('rankedAttemptClosed');
+      throw new AccountError('rankedAdmissionUnavailable');
+    }
+    return data;
+  }
+
+  async retireRankedDungeon(owner: string, runId: string, status: 'abandoned' | 'replaced') {
+    if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
+    await this.request(`attempts/${runId}`, 'PATCH', { status });
   }
 
   profile(): Promise<PlayerProfile> {
@@ -199,6 +248,7 @@ export class PlayerAccount {
 
   async signOut(): Promise<boolean> {
     const session = this.session;
+    this.rememberOwner();
     this.remember();
     if (!session) return true;
     // Revoke on the API while the provider still recognizes the current session.

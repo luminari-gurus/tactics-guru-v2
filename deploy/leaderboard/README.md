@@ -10,10 +10,9 @@ adds queue migrations and a continuously running worker service from the same
 image. The worker receives no SQLite volume and needs no separate broker.
 
 The service exposes `/leaderboard/healthz`, a loopback-only synthetic staging
-drill and opt-in account endpoints. The published game has no API dependency.
-[#646](https://github.com/luminari-gurus/tactics-guru-v2/issues/646) tracks the
-rest of the account rollout. [#647](https://github.com/luminari-gurus/tactics-guru-v2/issues/647)
-connects ranked admission and capture, and
+drill and opt-in account endpoints for ranked admission. Guest play and device
+records work with the API disabled. [#646](https://github.com/luminari-gurus/tactics-guru-v2/issues/646)
+tracks the remaining account rollout, and
 [#649](https://github.com/luminari-gurus/tactics-guru-v2/issues/649) adds standings.
 
 ## Prepare an image and the VPS
@@ -108,16 +107,12 @@ and Secrets**. Set the Production and Preview build environments separately.
 Pages builds the Vite site with `npm run build` and output directory `dist`.
 The backend build writes to `dist-leaderboard` and deploys through Docker.
 
-When the ranked client ships, use `VITE_LEADERBOARD_API_URL` for the public
-HTTPS API base, including the `/leaderboard` path. Set the Production value to
-`https://leaderboard-api.example.com/leaderboard` and set the Preview value
-to `https://leaderboard-api-staging.example.com/leaderboard` for the approved
-staging preview. Trigger a new build after changing a value. For a future CI
-direct-upload workflow, supply the same public value to the CI build step
-before uploading `dist`. The Git-integrated project currently takes this
-configuration from the Pages dashboard. #645's frontend has no consumer for
-this setting. Leave it blank for the guest-only experience until a later
-increment wires it in.
+Use `VITE_LEADERBOARD_API_ORIGIN` for the public HTTPS origin, for example
+`https://leaderboard-api-staging.example.com`. The application supplies the
+`/leaderboard` path. Set the API origin and public provider settings from
+[Records account configuration](../../docs/leaderboard-accounts.md) only for the
+approved staging preview or an approved production rollout. Trigger a new build
+after changing those values. Builds without account settings retain guest play.
 
 Set `LEADERBOARD_ALLOWED_ORIGINS` on each API to comma-separated literal
 origins, with scheme and host and port where applicable. Omit paths and trailing
@@ -127,8 +122,7 @@ origins. Staging can list an approved stable branch alias, such as
 `leaderboard-staging`. Leave all other previews guest-only. Server-side CORS
 emits `Vary: Origin` and echoes a permitted origin. The public health route
 supports GET and a 204 preflight for GET without non-simple request headers.
-When authenticated routes ship, configure their methods and headers explicitly
-and check their preflights in both environments. CORS applies to browser access,
+Check the authenticated route preflights in each environment. CORS applies to browser access,
 while authenticated routes must verify session and ownership server-side.
 
 ```sh
@@ -140,12 +134,12 @@ curl -si -H 'Origin: https://tactics-guru-v2.pages.dev' "$api/healthz"
 ```
 
 Expect 200 with the matching allow-origin header, 204 with that header and
-`Access-Control-Allow-Methods: GET`, then 403. Publish only the API URL in
-`VITE_*`. Keep database paths, fixture and worker credentials, and identity
-provider secrets server-side. The guest game and its local saves work with the
-leaderboard API disabled. The game assets still need to be reachable from the
-static site or otherwise available to the browser. #647 will add the ranked
-start failure path that offers local play.
+`Access-Control-Allow-Methods: GET`, then 403. The API origin, provider origin
+and publishable key are public build configuration. Keep database paths,
+fixture and worker credentials, and identity provider secrets server-side.
+The guest game and its local saves work with the leaderboard API disabled.
+The game assets still need to be reachable from the static site or otherwise
+available to the browser. An unsuccessful ranked start offers local play.
 
 ### Browser smoke test from Cloudflare Pages
 
@@ -194,7 +188,9 @@ provider token in `Authorization: Bearer …` and use an allowed frontend origin
 | `POST /session` | Create or return the caller's `{ id, alias }` profile. A new profile has `alias: null`. |
 | `GET /profile` | Return the caller's existing profile. |
 | `PATCH /profile` | Set the caller's public alias with a JSON `{ "alias": "Dawn Blade" }` body. A taken alias returns `409`. |
+| `POST /attempts` | Admit a signed-in account with an alias using JSON `{ "startKey": "request-id" }`. The same owner/key returns the same attempt ID, seed and ruleset, including after API restart. A new key requires an open ruleset. |
 | `GET /attempts/:runId` | Return an existing attempt owned by the caller. Missing and other accounts' attempts both return `404`. |
+| `PATCH /attempts/:runId` | Close the caller’s open attempt using JSON `{ "status": "abandoned" }` or `{ "status": "replaced" }`. Identical retries return the same attempt. A different terminal status returns `409`. |
 | `DELETE /session` | Revoke the current provider session for this API. Other devices' sessions stay active. |
 
 Aliases are Unicode NFKC-normalized, trimmed and have runs of whitespace
@@ -205,14 +201,12 @@ ignore spaces, hyphens and underscores: Admin, Administrator, Anonymous,
 Deleted Player, Guest, Mod, Moderator, Staff, Support, System and Tactics Guru.
 Changing an alias frees the previous name.
 
-The frontend account flow still needs to request and redeem email links,
-handle expiry and recovery, and call both API and provider sign-out. It must
-clear or scope account-local data and drop outstanding private responses on
-sign-out and switching accounts. Restoring a snapshot predating a sign-out can
-omit that API revocation. Live email delivery, two-browser acceptance,
+The [Records account flow](../../docs/leaderboard-accounts.md) handles email
+links, expiry, recovery and sign-out. Restoring a snapshot predating a sign-out
+can omit that API revocation. Live email delivery, two-browser acceptance,
 moderation, deletion and the account restore policy remain part of the rollout.
-The local `npm run test:leaderboard` test uses OpenSSL to create a temporary
-certificate for a fake HTTPS provider and sends no email.
+The local backend and browser tests use a temporary HTTPS identity provider
+fixture and send no email.
 
 ## Board rollover and finish grace
 

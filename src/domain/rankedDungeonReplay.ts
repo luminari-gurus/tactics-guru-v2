@@ -27,7 +27,7 @@ export const rankedDungeonReplayLimits = { bytes: 256 * 1024, inputs: 8_192, bat
 type WithoutBoundary<T> = T extends unknown ? Omit<T, keyof ReturnType<typeof dungeonBoundary>> : never;
 export type RankedDungeonReplayInput =
   | { readonly type: 'walk'; readonly cells: readonly number[] }
-  | { readonly type: 'combat'; readonly decisions: readonly (ReplayCommand | { readonly type: 'reload' })[] }
+  | { readonly type: 'combat'; readonly decisions: readonly (ReplayCommand | { readonly type: 'reload'; readonly atCommand?: number })[] }
   | { readonly type: 'item'; readonly choice: WithoutBoundary<DungeonItemCommand> };
 export interface RankedDungeonReplay {
   readonly version: number;
@@ -144,6 +144,28 @@ function advanceReplayCombat(
   const { catalog } = source;
   let result: ReturnType<typeof dispatch>;
 
+  const input = decisions[decisionIndex];
+  const positionedReload = hasShape(input, ['type', 'atCommand']) && input.type === 'reload';
+  if (positionedReload && (!Number.isSafeInteger(input.atCommand) || (input.atCommand as number) < battle.commandCount))
+    return fail('invalidTransition', inputIndex, decisionIndex);
+  if (positionedReload && input.atCommand === battle.commandCount ||
+    actor.side === 'player' && hasShape(input, ['type']) && input.type === 'reload') {
+    // Model the browser reload using the save of the already verified prefix.
+    if (battle.commandCount <= transient.lastReload) return fail('invalidTransition', inputIndex, decisionIndex);
+    if (progress.reloads.length >= rankedDungeonReplayLimits.reloads) return fail('resourceLimit', inputIndex, decisionIndex);
+    const saved = encodeDungeon(dungeon);
+    if (!saved.ok) return fail('resourceLimit', inputIndex, decisionIndex);
+    const restored = decodeDungeon(saved.text);
+    if (!restored.ok || !restored.state.activeBattle) return fail('invalidTransition', inputIndex, decisionIndex);
+    progress.dungeon = restored.state;
+    transient.lastReload = battle.commandCount;
+    transient.previousMove = null;
+    transient.enemyQueue = [];
+    transient.undoUsed = true;
+    progress.reloads.push({ stateHash: hashJson(restored.state), bytes: utf8Bytes(saved.text) });
+    progress.decisionIndex++;
+    return;
+  }
   if (actor.side === 'enemy') {
     if (!transient.enemyQueue.length) {
       const plan = planEnemyTurn(battle, actor.id, catalog);
@@ -158,23 +180,6 @@ function advanceReplayCombat(
   } else {
     transient.enemyQueue = [];
     if (decisionIndex === decisions.length) return fail('missingInput', inputIndex, decisionIndex);
-    const input = decisions[decisionIndex];
-    if (hasShape(input, ['type']) && input.type === 'reload') {
-      // Model the browser reload using the save of the already verified prefix.
-      if (battle.commandCount <= transient.lastReload) return fail('invalidTransition', inputIndex, decisionIndex);
-      if (progress.reloads.length >= rankedDungeonReplayLimits.reloads) return fail('resourceLimit', inputIndex, decisionIndex);
-      const saved = encodeDungeon(dungeon);
-      if (!saved.ok) return fail('resourceLimit', inputIndex, decisionIndex);
-      const restored = decodeDungeon(saved.text);
-      if (!restored.ok || !restored.state.activeBattle) return fail('invalidTransition', inputIndex, decisionIndex);
-      progress.dungeon = restored.state;
-      transient.lastReload = battle.commandCount;
-      transient.previousMove = null;
-      transient.undoUsed = true;
-      progress.reloads.push({ stateHash: hashJson(restored.state), bytes: utf8Bytes(saved.text) });
-      progress.decisionIndex++;
-      return;
-    }
     if (hasShape(input, ['type', 'unitId']) && input.type === 'undoMove') {
       const previous = transient.previousMove;
       if (transient.undoUsed || !previous || input.unitId !== actor.id) return fail('invalidTransition', inputIndex, decisionIndex);

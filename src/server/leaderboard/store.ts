@@ -136,6 +136,15 @@ export class LeaderboardStore {
     return storedAttempt(this.db.prepare(attemptFields + ' AND a.run_id = ?').get(playerId, runId));
   }
 
+  retireAttempt(playerId: string, runId: string, status: 'abandoned' | 'replaced'): StoredAttempt | undefined {
+    return transaction(this.db, () => {
+      this.db.prepare(`UPDATE ranked_attempts SET status = ?
+        WHERE player_id = ? AND run_id = ? AND status = 'open'`).run(status, playerId, runId);
+      const attempt = this.getAttempt(playerId, runId);
+      return attempt?.status === status ? attempt : undefined;
+    });
+  }
+
   /** Check eligibility at the first durable finish receipt, before queueing verification. */
   canFinish(playerId: string, runId: string, now = Date.now()): boolean {
     const attempt = this.getAttempt(playerId, runId);

@@ -33,6 +33,48 @@ sign-out. It clears the tab immediately even if the network is unavailable.
 The Hall of Records keeps device-local run history separate from leaderboard
 profiles. Profiles and authenticated attempt ownership come from the API.
 
+## Ranked dungeon admission and replay capture
+
+Open **Ranked dungeon** from Hall of Records or the signed-in New Game dialog.
+After sign-in and alias selection, confirm the new ranked start. The TypeScript
+API issues a random seed and the current ruleset, and its attempt ID becomes
+the ordinary production dungeon ID. The start request key is scoped to the
+owner and tab. Retry uses that key until the dungeon has been installed on the
+device. The choice to begin a local dungeon after a failed request leaves an
+unacknowledged start key available for a subsequent ranked retry.
+
+The device keeps the ordered replay inputs independently from Records
+eviction. The account and attempt scope includes the API and application base
+path. Local chunks hold up to 64 inputs with their attempt ID and zero-based
+starting position. Capture has a ceiling of 8,192 inputs and 256 KiB per
+attempt. Movement includes encounter contact, travel and manual or automatic
+loot collection. Item inputs include reward choices and preparation. Combat
+records player decisions and legal undo. The verifier derives enemy actions.
+A reload within a saved battle carries the engine’s command count at that
+boundary.
+
+The journal is staged under the same browser save lock as the gameplay save.
+Its current boundary stores the input count and a digest of gameplay state
+excluding the independent active-playtime counter. If the browser stops
+between writing the journal and the primary, the staged record also carries
+the previous boundary and its input count. Use the boundary matching the
+primary before consuming a prefix from a staged journal. An explicit backup
+resume or a divergent primary continues locally. Guest, legacy and test-route
+runs have no ranked admission. A different signed-in account uses its own
+capture namespace.
+
+Abandoning an unfinished attempt allows continued local play. Replacing an
+unfinished ranked save on the current account closes its attempt after the
+replacement save succeeds. Both close without a leaderboard score and can
+retry the retirement on reconnect. A defeated run retains its captured input
+while the device shows its ordinary result. [#648](https://github.com/luminari-gurus/tactics-guru-v2/issues/648)
+covers durable upload acknowledgement, the worker queue and verified finishes.
+
 Run `npm run test:records-account` with Node 24, OpenSSL, Chromium and WebKit.
 The suite builds the web app at a non-root base path and uses an isolated API
 database and local HTTPS email-link provider fixture.
+
+Live staging still needs an approved Pages preview and staging API image,
+real provider email and redirect configuration, an open board window, and a
+run through admission, reload and retirement using real test accounts. End-to-end
+verified finishes and publication follow the queue and result rollout.

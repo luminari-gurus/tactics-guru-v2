@@ -1,0 +1,40 @@
+import type { RankedDungeonAttempt } from './rankedDungeon';
+import { rankedDungeonV1 } from './rankedDungeonVersions';
+import type { RankedDungeonReplayInput } from './rankedDungeonReplay';
+import { isPlainRecord } from './validation';
+
+export interface RankedDungeonAdmission extends RankedDungeonAttempt {
+  readonly createdAt: number;
+  readonly ruleset: Readonly<{
+    id: string;
+    encounterPolicy: string;
+    replayVersion: number;
+    rulesVersion: number;
+    rngVersion: number;
+    contentVersion: string;
+    scoringVersion: string;
+    opensAt: number;
+    closesAt: number;
+    finishBy: number;
+  }>;
+}
+
+export type RankedDungeonInput =
+  | { readonly type: 'walk'; readonly destination: number }
+  | { readonly type: 'combat'; readonly decision: Exclude<Extract<RankedDungeonReplayInput, { type: 'combat' }>['decisions'][number], { type: 'reload' }> }
+  | { readonly type: 'reload'; readonly atCommand: number }
+  | Extract<RankedDungeonReplayInput, { type: 'item' }>;
+
+export const rankedInputLimits = { chunk: 64, inputs: 8192, bytes: 256 * 1024 } as const;
+export const rankedIdPattern = /^[a-f0-9-]{36}$/;
+
+export function isRankedDungeonAdmission(data: unknown, owner: string): data is RankedDungeonAdmission {
+  if (!isPlainRecord(data) || !isPlainRecord(data.ruleset)) return false;
+  const pins = data.ruleset;
+  return data.playerId === owner && typeof data.runId === 'string'
+    && rankedIdPattern.test(data.runId) && typeof data.seed === 'number'
+    && Number.isInteger(data.seed) && data.seed >= 0 && data.seed < 2 ** 32
+    && data.rulesetId === rankedDungeonV1.id && data.status === 'open' && Number.isSafeInteger(data.createdAt)
+    && Object.entries(rankedDungeonV1).every(([key, value]) => pins[key] === value)
+    && ['opensAt', 'closesAt', 'finishBy'].every(key => Number.isSafeInteger(pins[key]));
+}

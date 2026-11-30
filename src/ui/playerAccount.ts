@@ -32,7 +32,7 @@ function button(label: string, type: 'button' | 'submit' = 'button') {
   return node;
 }
 
-export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccount, callback?: AccountCallback) {
+export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccount, callback?: AccountCallback, onProfile?: (profile?: PlayerProfile) => void) {
   const section = element('section');
   section.className = 'player-account';
   section.setAttribute('aria-label', 'Leaderboard account');
@@ -97,6 +97,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   }
 
   function render() {
+    onProfile?.(profile);
     const previousEmail = controls.querySelector<HTMLInputElement>('input[type=email]')?.value ?? '';
     const previousAlias = controls.querySelector<HTMLInputElement>('input[name=alias]')?.value;
     controls.replaceChildren();
