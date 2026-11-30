@@ -639,7 +639,7 @@ test('main menu: five-stat records and retained personal bests stay keyboard and
   expect(cleared.records).toEqual([]);expect(cleared.bests).toEqual({run:{},dungeon:{}});
 });
 
-test('guest starts a dungeon with only the static game origin available', { tag: '@desktop-keyboard' }, async ({ page, baseURL }) => {
+test('guest starts a dungeon with only the static game origin available', async ({ page, baseURL, isMobile }) => {
   const localOrigin = new URL(baseURL!).origin;
   const unavailable: string[] = [];
   await page.route('**/*', route => {
@@ -650,7 +650,8 @@ test('guest starts a dungeon with only the static game origin available', { tag:
   });
   await page.goto('./');
   await expect(page.getByRole('navigation', { name: 'Main menu' })).toBeVisible();
-  await page.getByRole('button', { name: 'New Game', exact: true }).press('Enter');
+  const newGame = page.getByRole('button', { name: 'New Game', exact: true });
+  if (isMobile) await newGame.tap(); else await newGame.click();
   await expect(page.locator('#dungeon-map')).toBeVisible();
   expect(unavailable).toEqual([]);
 });
