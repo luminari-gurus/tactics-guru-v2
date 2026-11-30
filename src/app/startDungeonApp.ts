@@ -1,4 +1,6 @@
 import { AccountError, createPlayerAccount } from '../accounts/playerAccount';
+import { rankedFinishMessage } from '../persistence/rankedFinishOutbox';
+import { watchRankedFinishes } from '../ui/rankedFinishes';
 import { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { RNG_VERSION, RULES_VERSION } from '../domain/constants';
 import { dungeonIdentity } from '../content/dungeon';
@@ -60,6 +62,7 @@ const shell=document.querySelector<HTMLElement>('#battle-shell')!,panel=document
 let live=true,playing=false,startup=true,reviewing=false,loading=false,loadError=false,loadGeneration=0,host:RunBattleHost|null=null;
 let replacing=false;
 let defeatScreen: HTMLElement | null = null;
+let defeatRankedStatus: HTMLElement | undefined;
 const pendingDefeatKey = 'tactics-guru:pending-dungeon-defeat';
 let engine: ReturnType<typeof import('../phaser/start').createGame> | null = null;
 let deferredStart: (()=>void) | null = null;
@@ -110,7 +113,7 @@ function evidence(state:DungeonState=session.snapshot){
   publishedBattleRecord=session.completedBattle;
  }
 }
-function stop(){cancelAutomaticStep();clearBattleLogExport();defeatScreen=null;loadGeneration++;deferredStart=null;loading=false;loadError=false;playing=false;host=null;engine?.scene.stop('battle');engine?.pause();controls.hidden=true;container.style.visibility='hidden';playtime?.sync();}
+function stop(){cancelAutomaticStep();clearBattleLogExport();defeatScreen=null;defeatRankedStatus=undefined;loadGeneration++;deferredStart=null;loading=false;loadError=false;playing=false;host=null;engine?.scene.stop('battle');engine?.pause();controls.hidden=true;container.style.visibility='hidden';playtime?.sync();}
 const goToMenu = () => location.replace(routeHref('menu', import.meta.env.BASE_URL));
 const explorationTools = el('div');
 const lastBattleExport = el('button','Export last battle log');
@@ -127,6 +130,15 @@ if (ranked) {
  window.addEventListener('online', retryRetirements, { signal: automaticStepEvents.signal });
  window.addEventListener('focus', retryRetirements, { signal: automaticStepEvents.signal });
 }
+function refreshDefeatRankedStatus() {
+ if (!defeatRankedStatus || !ranked) return;
+ const entry = ranked.finishStatuses().find(({ runId }) => runId === session.spatialBoundary.id);
+ const text = entry ? rankedFinishMessage(entry.finish) : ranked.isActive
+  ? 'Ranked finish could not be saved. Open Save recovery to retry.' : '';
+ defeatRankedStatus.hidden = !text;
+ if (defeatRankedStatus.textContent !== text) defeatRankedStatus.textContent = text;
+}
+const retryRankedFinishes = ranked && watchRankedFinishes(ranked, refreshDefeatRankedStatus, automaticStepEvents.signal);
 const sandboxNotice = storage ? null : testingProgress('dungeon');
 if (sandboxNotice) explorationTools.append(sandboxNotice);
 explorationTools.append(returnLink());
@@ -364,7 +376,14 @@ function showDefeat(exportBattleLog: () => void){
  actions.append(button('Export combat log',exportBattleLog),button('Continue',()=>void finishDefeat(generation)));
  if(storage)actions.append(button('Save recovery',recovery));
  defeatScreen=el('section');
- defeatScreen.append(title,el('p','Export this battle’s log before returning to the main menu.'),actions);
+ defeatScreen.append(title,el('p','Export this battle’s log before returning to the main menu.'));
+ if (ranked) {
+  defeatRankedStatus = el('p');
+  defeatRankedStatus.setAttribute('role', 'status');
+  defeatScreen.append(defeatRankedStatus);
+  void retryRankedFinishes?.();
+ }
+ defeatScreen.append(actions);
  render();title.focus();
 }
 let finishingDefeat=false;
@@ -456,7 +475,7 @@ session.onVictory=intent=>{
  cancelAutomaticStep();
  if(live&&playing&&!document.hidden&&!dialogs.open&&!reviewing&&!replacing&&readAutoCollectLootPreference())pendingVictory=intent;
 };
-session.onChange=()=>{if(!startup||replacing)render();};restart.addEventListener('click',()=>{restart.focus();requestNew();});
+session.onChange=()=>{if(!startup||replacing)render();if(defeatRankedStatus)void retryRankedFinishes?.();};restart.addEventListener('click',()=>{restart.focus();requestNew();});
 // Exploration input cancels the pending step, including while it waits for
 // the save lock. Exporting the completed log is read-only.
 document.addEventListener('pointerdown',event=>{if(!playing&&event.target!==lastBattleExport)cancelAutomaticStep();},{capture:true,signal:automaticStepEvents.signal});

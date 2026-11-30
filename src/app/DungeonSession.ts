@@ -91,7 +91,8 @@ export class DungeonSession {
     const storage = this.storage;
     let result: ReturnType<typeof storage.save> = { ok: false, reason: 'ranked replay could not be saved' };
     const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup)).ok;
-    if (this.ranked) this.ranked.save(state, write); else write();
+    if (this.ranked) this.ranked.save(state, write, () => storage.matchesRankedPrimary(this.expectedPrimary));
+    else write();
     if (result.ok) {
       this.expectedPrimary = this.storage.lastSavedText();
       this.expectedBackup = undefined;
@@ -475,7 +476,9 @@ export class DungeonSession {
       this.report(`Reset refused: ${result.reason}. Review saved progress before retrying.`);
       return false;
     }
-    const retired = !old || old.phase === 'defeat' || !this.ranked?.owns(old) || this.ranked.retire(old, 'replaced');
+    const ended = [old, this.started && old?.id !== this.current.id ? this.current : null];
+    const retired = ended.map(state => !state || state.phase === 'defeat' || !this.ranked?.owns(state) ||
+      this.ranked.retire(state, 'replaced')).every(Boolean);
     this.reset(next);
     this.ranked?.attach(next);
     this.expectedPrimary = this.storage.lastSavedText();

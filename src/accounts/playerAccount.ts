@@ -1,4 +1,5 @@
 import { isRankedDungeonAdmission, rankedIdPattern } from '../domain/rankedDungeonAdmission';
+import { rankedFinishRejections, type RankedFinishReceipt } from '../domain/rankedDungeonFinish';
 import { isPlainRecord } from '../domain/validation';
 import { accountReturnUrl, type AccountCallback } from './links';
 
@@ -192,14 +193,14 @@ export class PlayerAccount {
     return true;
   }
 
-  private async request(path: string, method: string, body?: object): Promise<unknown> {
+  private async request(path: string, method: string, body?: object | string): Promise<unknown> {
     this.expire();
     const session = this.session;
     if (!session) throw new AccountError('sessionEnded');
     const headers: Record<string, string> = { Authorization: `Bearer ${session.token}` };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const response = await accountFetch(`${this.config.api}/leaderboard/account/${path}`,
-      { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      { method, headers, body: typeof body === 'string' || body === undefined ? body : JSON.stringify(body) });
     if (this.session?.token !== session.token || this.expire()) throw new AccountError('sessionEnded');
     if (response.status === 401) {
       this.remember();
@@ -236,6 +237,18 @@ export class PlayerAccount {
   async retireRankedDungeon(owner: string, runId: string, status: 'abandoned' | 'replaced') {
     if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
     await this.request(`attempts/${runId}`, 'PATCH', { status });
+  }
+
+  async rankedDungeonFinish(owner: string, runId: string, replay?: string): Promise<RankedFinishReceipt> {
+    if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
+    const data = await this.request(`attempts/${runId}/finish`, replay === undefined ? 'GET' : 'POST', replay);
+    if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
+    if (isPlainRecord(data) && data.runId === runId) {
+      if (data.status === 'pending' || data.status === 'verified') return { runId, status: data.status };
+      const reason = rankedFinishRejections.find(reason => reason === data.reason);
+      if (data.status === 'rejected' && reason) return { runId, status: 'rejected', reason };
+    }
+    throw new AccountError('unavailable');
   }
 
   profile(): Promise<PlayerProfile> {

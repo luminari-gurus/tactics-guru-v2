@@ -46,6 +46,36 @@ export const leaderboardMigrations = [
     session_id TEXT NOT NULL,
     PRIMARY KEY (issuer, session_id)
   ) STRICT;`,
+  `CREATE TABLE ranked_finish_jobs (
+    run_id TEXT PRIMARY KEY REFERENCES ranked_attempts(run_id),
+    digest TEXT NOT NULL,
+    received_at INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'verified', 'rejected')),
+    reason TEXT,
+    replay TEXT,
+    checkpoint TEXT,
+    revision INTEGER NOT NULL DEFAULT 0,
+    lease_id TEXT,
+    lease_until INTEGER,
+    CHECK ((status = 'pending') = (replay IS NOT NULL)),
+    CHECK ((status = 'rejected') = (reason IS NOT NULL)),
+    CHECK ((lease_id IS NULL) = (lease_until IS NULL)),
+    CHECK (status = 'pending' OR (checkpoint IS NULL AND lease_id IS NULL))
+  ) STRICT;
+  CREATE INDEX ranked_finish_pending ON ranked_finish_jobs (received_at, run_id) WHERE status = 'pending';
+  CREATE TABLE ranked_results (
+    run_id TEXT PRIMARY KEY REFERENCES ranked_attempts(run_id),
+    player_id TEXT NOT NULL REFERENCES player_profiles(id),
+    ruleset_id TEXT NOT NULL REFERENCES rulesets(id),
+    floors_cleared INTEGER NOT NULL CHECK (floors_cleared >= 0),
+    battles_won INTEGER NOT NULL CHECK (battles_won >= 0),
+    accepted_at INTEGER NOT NULL,
+    state_hash TEXT NOT NULL
+  ) STRICT;
+  CREATE TRIGGER ranked_results_no_update BEFORE UPDATE ON ranked_results
+    BEGIN SELECT RAISE(ABORT, 'Verified result is immutable'); END;
+  CREATE TRIGGER ranked_results_no_delete BEFORE DELETE ON ranked_results
+    BEGIN SELECT RAISE(ABORT, 'Verified result is immutable'); END;`,
 ] as const;
 
 export function transaction<T>(db: DatabaseSync, callback: () => T): T {

@@ -4,6 +4,7 @@ import { createLeaderboardApi } from './api';
 import { backupLeaderboard } from './backup';
 import { supabaseSessionVerifier } from './session';
 import { LeaderboardStore } from './store';
+import { workerToken } from './workerCredentials';
 
 function readBoardTime(name: string, value: string | undefined): number {
   if (!value || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)) {
@@ -61,14 +62,24 @@ export async function runLeaderboard(command: string, destination?: string): Pro
     const port = Number(env.LEADERBOARD_PORT ?? 8080);
     if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error('Invalid LEADERBOARD_PORT');
     const verifySession = supabaseSessionVerifier(env.LEADERBOARD_SUPABASE_URL, env.LEADERBOARD_SUPABASE_PUBLISHABLE_KEY);
-    const server = createLeaderboardApi(store, { origins: allowedOrigins(env.LEADERBOARD_ALLOWED_ORIGINS), stagingToken, verifySession });
+    const workerFile = env.LEADERBOARD_WORKER_TOKEN_FILE;
+    const server = createLeaderboardApi(store, { origins: allowedOrigins(env.LEADERBOARD_ALLOWED_ORIGINS), stagingToken, verifySession,
+      workerToken: workerFile ? workerToken(workerFile) : undefined });
+    store.finishes.expire();
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, env.LEADERBOARD_HOST ?? '0.0.0.0', resolve);
     });
     const address = server.address();
     if (address && typeof address !== 'string') console.log(`Leaderboard API listening on port ${address.port}`);
-    const stop = () => server.close(() => store.close());
+    const prune = setInterval(() => {
+      try { store.finishes.expire(); }
+      catch (error) { console.error('Leaderboard could not expire replay evidence', error); }
+    }, 15 * 60_000).unref();
+    const stop = () => {
+      clearInterval(prune);
+      server.close(() => store.close());
+    };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
   } catch (error) {

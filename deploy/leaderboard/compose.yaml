@@ -11,16 +11,19 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       LEADERBOARD_MODE: production
+      LEADERBOARD_WORKER_TOKEN_FILE: /run/secrets/leaderboard_worker_token
       LEADERBOARD_ALLOWED_ORIGINS: ${LEADERBOARD_ALLOWED_ORIGINS:-}
       LEADERBOARD_SUPABASE_URL: ${LEADERBOARD_SUPABASE_URL:-}
       LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: ${LEADERBOARD_SUPABASE_PUBLISHABLE_KEY:-}
       LEADERBOARD_BOARD_OPENS_AT: ${LEADERBOARD_BOARD_OPENS_AT:-}
       LEADERBOARD_BOARD_CLOSES_AT: ${LEADERBOARD_BOARD_CLOSES_AT:-}
       LEADERBOARD_BOARD_FINISH_BY: ${LEADERBOARD_BOARD_FINISH_BY:-}
+    secrets: [leaderboard_worker_token]
     volumes:
       - leaderboard-data:/var/lib/tactics-leaderboard
     networks:
       - traefik
+      - worker-private
     labels:
       - traefik.enable=true
       - traefik.docker.network=${TRAEFIK_NETWORK:?Set the shared Traefik network}
@@ -37,12 +40,38 @@ services:
       retries: 3
       start_period: 10s
 
+  worker:
+    image: ${LEADERBOARD_IMAGE:?Set a versioned leaderboard image}
+    command: ["replay-queue-worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      LEADERBOARD_WORKER_API_URL: http://api:8080
+      LEADERBOARD_WORKER_TOKEN_FILE: /run/secrets/leaderboard_worker_token
+      LEADERBOARD_CHECKPOINT_KEY_FILE: /run/secrets/leaderboard_checkpoint_key
+    secrets: [leaderboard_worker_token, leaderboard_checkpoint_key]
+    networks: [worker-private]
+
+secrets:
+  leaderboard_worker_token:
+    file: ${LEADERBOARD_WORKER_TOKEN_PATH:?Set a worker token file}
+  leaderboard_checkpoint_key:
+    file: ${LEADERBOARD_CHECKPOINT_KEY_PATH:?Set a stable checkpoint signing key file}
+
 volumes:
   leaderboard-data:
     name: ${LEADERBOARD_DATA_VOLUME}
     external: true
 
 networks:
+  worker-private:
+    internal: true
   traefik:
     name: ${TRAEFIK_NETWORK}
     external: true

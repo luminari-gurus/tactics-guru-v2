@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { RankedDungeonAttempt } from '../../domain/rankedDungeon';
+import { RankedFinishJobs } from './finishJobs.ts';
 import { migrate, transaction } from './migrations.ts';
 import type { VerifiedSession } from './session';
 
@@ -43,6 +44,7 @@ function storedAttempt(row: unknown): StoredAttempt | undefined {
 
 export class LeaderboardStore {
   private readonly db: DatabaseSync;
+  readonly finishes: RankedFinishJobs;
 
   constructor(filename: string) {
     const db = new DatabaseSync(filename);
@@ -54,6 +56,7 @@ export class LeaderboardStore {
       }
       db.exec('PRAGMA synchronous = FULL;');
       this.db = db;
+      this.finishes = new RankedFinishJobs(db, this.getAttempt.bind(this));
     } catch (error) {
       db.close();
       throw error;
@@ -86,12 +89,12 @@ export class LeaderboardStore {
       RETURNING id, alias`).get(alias, key, playerId, key, playerId) as PlayerProfile | undefined;
   }
 
-  isSessionRevoked({ issuer, sessionId }: VerifiedSession): boolean {
+  isSessionRevoked({ issuer, sessionId }: Pick<VerifiedSession, 'issuer' | 'sessionId'>): boolean {
     return !!this.db.prepare('SELECT 1 FROM revoked_provider_sessions WHERE issuer = ? AND session_id = ?')
       .get(issuer, sessionId);
   }
 
-  revokeSession({ issuer, sessionId }: VerifiedSession): void {
+  revokeSession({ issuer, sessionId }: Pick<VerifiedSession, 'issuer' | 'sessionId'>): void {
     this.db.prepare(`INSERT INTO revoked_provider_sessions (issuer, session_id) VALUES (?, ?)
       ON CONFLICT (issuer, session_id) DO NOTHING`).run(issuer, sessionId);
   }
@@ -141,7 +144,9 @@ export class LeaderboardStore {
       this.db.prepare(`UPDATE ranked_attempts SET status = ?
         WHERE player_id = ? AND run_id = ? AND status = 'open'`).run(status, playerId, runId);
       const attempt = this.getAttempt(playerId, runId);
-      return attempt?.status === status ? attempt : undefined;
+      if (attempt?.status !== status) return undefined;
+      this.finishes.retire(runId);
+      return attempt;
     });
   }
 

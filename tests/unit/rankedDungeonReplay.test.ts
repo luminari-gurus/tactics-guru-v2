@@ -60,18 +60,17 @@ it('replays the pinned two-floor dungeon through defeat, including undo, backtra
     setItem: (key: string, value: string) => { bytes.set(key, value); },
     removeItem: (key: string) => { bytes.delete(key); },
   };
-  const account = { rankedOwner: playerId, rankedNamespace: 'fixture', async retireRankedDungeon() {} };
+  const account = { rankedOwner: playerId, rankedNamespace: 'fixture', canConnect: false, async retireRankedDungeon() {},
+    async rankedDungeonFinish() { throw Error('offline'); } };
   const owner = () => new DungeonSession(freshDungeon('local', 0), createDungeonStorage(() => storage), null,
     () => 0, undefined, new RankedDungeonCapture(account, () => storage as Storage));
   let session = owner();
   assert(await session.replace(session.inspect(), start.id, start.seed, attempt));
   const battles = [], travel = [];
   const expectedInputs: RankedDungeonInput[] = [];
-  const replayInputs: RankedDungeonReplayInput[] = [];
   let undos = 0, reloads = 0;
   for (const [index, input] of fixture.inputs.entries()) {
     if (input.type === 'walk') {
-      replayInputs.push(input);
       for (const destination of input.cells) {
         expectedInputs.push({ type: 'walk', destination });
         const before = session.spatialBoundary;
@@ -80,13 +79,10 @@ it('replays the pinned two-floor dungeon through defeat, including undo, backtra
         if (after.depth !== before.depth) travel.push({ from: before.depth, to: after.depth, ...dungeonProgressStats(after) });
       }
     } else if (input.type === 'item') {
-      replayInputs.push(input);
       expectedInputs.push(input);
       assert(await session.dispatch({ ...dungeonBoundary(session.snapshot), ...input.choice }), `Input ${index}: ${session.status}`);
     } else {
       expect(session.phase).toBe('battle');
-      const decisions: Extract<RankedDungeonReplayInput, { type: 'combat' }>['decisions'][number][] = [];
-      replayInputs.push({ type: 'combat', decisions });
       let battle = await session.startEncounter();
       assert(battle && !battle.resumed);
       for (const [decisionIndex, decision] of input.decisions.entries()) {
@@ -98,7 +94,6 @@ it('replays the pinned two-floor dungeon through defeat, including undo, backtra
           assert(checkpoint.activeBattle && checkpoint.activeBattle.commandCount > 0);
           const reload = { type: 'reload', atCommand: checkpoint.activeBattle.commandCount } as const;
           expectedInputs.push(reload);
-          decisions.push(reload);
           await session.flushPlaytime();
           session.dispose();
           session = owner();
@@ -110,7 +105,6 @@ it('replays the pinned two-floor dungeon through defeat, including undo, backtra
           continue;
         }
         expectedInputs.push({ type: 'combat', decision });
-        decisions.push(decision);
         expect(decision.unitId).toBe(battle.active.id);
         const before = session.snapshot;
         if (decision.type !== 'undoMove') assert(battle.prepare(decision).ok, boundary);
@@ -157,15 +151,16 @@ it('replays the pinned two-floor dungeon through defeat, including undo, backtra
   const journal = JSON.parse(bytes.get(`fixture:ranked:v1:${playerId}:${runId}`) ?? 'null');
   expect(journal.admission).toEqual(attempt);
   expect(journal.head.through).toBe(expectedInputs.length);
-  expect(journal.chunks.flatMap((chunk: { from: number; runId: string; inputs: RankedDungeonInput[] }, i: number) => {
-    expect(chunk.from).toBe(i * 64);
-    expect(chunk.runId).toBe(runId);
-    expect(chunk.inputs.length).toBeLessThanOrEqual(64);
-    return chunk.inputs;
+  expect(journal.chunks).toEqual([]);
+  expect(journal.finish).toMatchObject({ status: 'pending' });
+  const inputs = JSON.parse(journal.finish.replay).inputs as RankedDungeonReplayInput[];
+  expect(inputs.flatMap((input): RankedDungeonInput[] => {
+    if (input.type === 'walk') return input.cells.map(destination => ({ type: 'walk', destination }));
+    if (input.type === 'combat') return input.decisions.map(decision => decision.type === 'reload'
+      ? { type: 'reload', atCommand: decision.atCommand! } : { type: 'combat', decision });
+    return [input];
   })).toEqual(expectedInputs);
-  const result = verifyRankedDungeonReplay(JSON.stringify({ version: 1, versions: {
-    rules: rankedDungeonV1.rulesVersion, rng: rankedDungeonV1.rngVersion, content: rankedDungeonV1.contentVersion,
-  }, rulesetId: attempt.rulesetId, encounterPolicy: fixture.encounterPolicy, runId, seed: attempt.seed, inputs: replayInputs }), attempt, playerId);
+  const result = verifyRankedDungeonReplay(journal.finish.replay, attempt, playerId);
   expect(result).toMatchObject({ ok: true, score: fixture.expected.score });
   session.dispose();
 }, 60_000);

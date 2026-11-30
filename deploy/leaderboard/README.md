@@ -4,10 +4,11 @@ Cloudflare Pages builds and serves the static Tactics Guru game. Run the separat
 TypeScript/Node.js API behind the VPS's existing Traefik HTTPS proxy. Keep one
 API container per database on a host-local, persistent Docker volume. The API
 opens SQLite in WAL mode, enables foreign keys and commits short writes. The
-runtime image also has a `replay-worker` command that can verify one bounded job
-from standard input. [#648](https://github.com/luminari-gurus/tactics-guru-v2/issues/648)
-adds queue migrations and a continuously running worker service from the same
-image. The worker receives no SQLite volume and needs no separate broker.
+runtime image starts an API container and a `replay-queue-worker` container from
+the same immutable revision. The worker processes one bounded verifier slice at
+a time, returns its output on the private Compose network and has no volume or
+external network. The API leases jobs and has sole write access to SQLite. The
+`replay-worker` command still verifies one bounded job from standard input.
 
 The service exposes `/leaderboard/healthz`, a loopback-only synthetic staging
 drill and opt-in account endpoints for ranked admission. Guest play and device
@@ -53,13 +54,22 @@ enabling accounts.
 ```sh
 sudo install -d -m 0750 /etc/tactics-leaderboard
 openssl rand -hex 32 | sudo tee /etc/tactics-leaderboard/staging.token >/dev/null
+for instance in staging production; do
+  openssl rand -hex 32 | sudo tee "/etc/tactics-leaderboard/$instance-worker.token" >/dev/null
+  openssl rand 32 | sudo tee "/etc/tactics-leaderboard/$instance-checkpoint.key" >/dev/null
+  sudo chown 1000:1000 "/etc/tactics-leaderboard/$instance-worker.token" "/etc/tactics-leaderboard/$instance-checkpoint.key"
+  sudo chmod 0400 "/etc/tactics-leaderboard/$instance-worker.token" "/etc/tactics-leaderboard/$instance-checkpoint.key"
+done
 sudo chown 1000:1000 /etc/tactics-leaderboard/staging.token
 sudo chmod 0400 /etc/tactics-leaderboard/staging.token
 docker volume create --driver local tactics-leaderboard-prod-data
 docker volume create --driver local tactics-leaderboard-staging-data
 ```
 
-The token file is readable by the image's Node user (UID 1000). Use its mapped
+The secret files must be readable by the image's Node user (UID 1000). Create
+these once per instance and back up the checkpoint key separately. Continue using
+the same key while queued checkpoints or restorable backups exist. The worker
+authentication token is shared with the API. Only the worker mounts the signing key. Use its mapped
 host UID on a remapped or rootless Docker installation. The production example
 leaves the initial board schedule empty until approved.
 
@@ -75,12 +85,12 @@ stage() { docker compose -p tactics-leaderboard-staging --env-file /etc/tactics-
 prod() { docker compose -p tactics-leaderboard-prod --env-file /etc/tactics-leaderboard/production.env -f compose.yaml "$@"; }
 
 stage config --quiet
-stage pull api
-stage stop api
+stage pull api worker
+stage stop worker api
 stage run --rm --no-deps api migrate
-stage up -d --wait api
+stage up -d --wait api worker
 stage ps
-stage logs --tail 50 api
+stage logs --tail 50 api worker
 curl --fail-with-body https://leaderboard-api-staging.example.com/leaderboard/healthz
 ```
 
@@ -88,11 +98,11 @@ For a planned production deployment, use the same sequence with `prod` and
 the production hostname. The health response is `{"status":"ok"}`. The entrypoint also applies forward
 migrations before binding its port, so a failed migration leaves the API
 unavailable and visible in logs. The current image migrates profiles, rulesets
-and attempts to schema version 4, which records revoked account sessions. Before
+and attempts to schema version 5, which adds ranked finish jobs and immutable results. Before
 an upgrade, take a backup and keep the previous image and its configuration.
 For a data-preserving rollback point once
 real writes exist, pause admissions/writes before the backup and hold them
-through the maintenance decision. Stop the live API before running the one-shot
+through the maintenance decision. Stop the worker and live API before running the one-shot
 migration and restart exactly one API instance. Keep the database, WAL and
 shared-memory sidecar in the same volume. Never mount the live volume into the
 replay worker or replace a live database file.
@@ -191,7 +201,25 @@ provider token in `Authorization: Bearer …` and use an allowed frontend origin
 | `POST /attempts` | Admit a signed-in account with an alias using JSON `{ "startKey": "request-id" }`. The same owner/key returns the same attempt ID, seed and ruleset, including after API restart. A new key requires an open ruleset. |
 | `GET /attempts/:runId` | Return an existing attempt owned by the caller. Missing and other accounts' attempts both return `404`. |
 | `PATCH /attempts/:runId` | Close the caller’s open attempt using JSON `{ "status": "abandoned" }` or `{ "status": "replaced" }`. Identical retries return the same attempt. A different terminal status returns `409`. |
+| `POST /attempts/:runId/finish` | Queue the owner's terminal replay JSON (up to 256 KiB). `202` confirms durable enqueue. Identical bytes return the same receipt, with `200` once it is terminal. A different replay for the same receipt returns `409`. |
+| `GET /attempts/:runId/finish` | Return the owner's `pending`, `verified` or `rejected` receipt. Missing and other accounts’ receipts both return `404`. |
 | `DELETE /session` | Revoke the current provider session for this API. Other devices' sessions stay active. |
+
+The first accepted submission must arrive before the issued attempt's finish
+window closes. Jobs already queued can finish afterward. An owner can submit
+up to four pending jobs at a time and receives a retryable `429` when the queue
+is full. Each lease expires after 60 seconds. A new claim receives a fresh lease,
+and committing a verifier slice requires that lease and the original checkpoint
+revision. The API writes the verified result and finished attempt together.
+Abandoning or replacing an open attempt invalidates its pending job. Rejection
+stores a reason and produces no score.
+
+The API drops replay and checkpoint data after completion, retirement or seven
+days pending, and retains compact receipts, hashes and verified results. Backups
+follow the separate backup retention policy. In the browser, the Hall of Records
+shows the signed-in account's most recent finishes. Unacknowledged evidence is
+kept for retry and expires on the next outbox check after seven days. A session
+expiry pauses delivery until the player signs in again under the same account.
 
 Aliases are Unicode NFKC-normalized, trimmed and have runs of whitespace
 collapsed. The resulting display name uses 3–24 ASCII letters, digits,
@@ -329,6 +357,16 @@ server run ID, seed, status and pins. Record image digest, health and check
 output for the source and the fresh restore. For a local process-level rehearsal
 without Docker, run `npm run test:leaderboard` on Node 24.
 
+For the finish queue drill, submit a synthetic ranked defeat with the staging
+worker stopped. Confirm the owner receives `202` and a pending receipt. Restart
+the API and confirm the same receipt. Resume the worker and verify the terminal
+receipt and the single result, including after resubmitting the identical replay.
+Repeat with a worker interrupted after a claim. Confirm recovery after the
+lease expires and check the worker's slice and memory budgets on this host.
+Confirm the API and worker image digests match and `/internal/replay/claim` is
+unreachable through Traefik. Use only staging identities and evidence from a
+synthetic dungeon in this drill.
+
 ## Rollback and alternative hosts
 
 If the previous image accepts the current schema, keep the current volume and
@@ -339,12 +377,12 @@ failed volume for investigation. Restoring the pre-upgrade snapshot drops any
 writes after that point. Reconcile those writes before reopening admission.
 
 ```sh
-stage stop api
+stage stop worker api
 # Restore the previous LEADERBOARD_IMAGE in staging.env and set the restored
 # LEADERBOARD_DATA_VOLUME if the migration requires a database rollback.
 stage config --quiet
-stage pull api
-stage up -d --wait api
+stage pull api worker
+stage up -d --wait api worker
 curl --fail-with-body https://leaderboard-api-staging.example.com/leaderboard/healthz
 ```
 
