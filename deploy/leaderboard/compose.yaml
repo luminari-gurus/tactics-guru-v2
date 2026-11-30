@@ -1,0 +1,46 @@
+services:
+  api:
+    image: ${LEADERBOARD_IMAGE:?Set a versioned leaderboard image}
+    container_name: ${LEADERBOARD_DATA_VOLUME:?Set a dedicated data volume}-api
+    command: ["api"]
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 20s
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      LEADERBOARD_MODE: production
+      LEADERBOARD_ALLOWED_ORIGINS: ${LEADERBOARD_ALLOWED_ORIGINS:-}
+      LEADERBOARD_BOARD_OPENS_AT: ${LEADERBOARD_BOARD_OPENS_AT:-}
+      LEADERBOARD_BOARD_CLOSES_AT: ${LEADERBOARD_BOARD_CLOSES_AT:-}
+      LEADERBOARD_BOARD_FINISH_BY: ${LEADERBOARD_BOARD_FINISH_BY:-}
+    volumes:
+      - leaderboard-data:/var/lib/tactics-leaderboard
+    networks:
+      - traefik
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK:?Set the shared Traefik network}
+      - traefik.http.routers.${LEADERBOARD_INSTANCE:?Set a unique Traefik router name}.rule=Host(`${LEADERBOARD_API_HOST:?Set the API DNS hostname}`) && PathPrefix(`/leaderboard/`)
+      - traefik.http.routers.${LEADERBOARD_INSTANCE}.entrypoints=${TRAEFIK_HTTPS_ENTRYPOINT:?Set the HTTPS entrypoint}
+      - traefik.http.routers.${LEADERBOARD_INSTANCE}.tls=true
+      - traefik.http.routers.${LEADERBOARD_INSTANCE}.tls.certresolver=${TRAEFIK_CERT_RESOLVER:?Set the existing TLS resolver}
+      - traefik.http.routers.${LEADERBOARD_INSTANCE}.service=${LEADERBOARD_INSTANCE}
+      - traefik.http.services.${LEADERBOARD_INSTANCE}.loadbalancer.server.port=8080
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/leaderboard/healthz').then(r => { if (!r.ok) process.exitCode = 1 })"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  leaderboard-data:
+    name: ${LEADERBOARD_DATA_VOLUME}
+    external: true
+
+networks:
+  traefik:
+    name: ${TRAEFIK_NETWORK}
+    external: true

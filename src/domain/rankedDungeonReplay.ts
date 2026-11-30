@@ -5,20 +5,18 @@ import { RNG_VERSION, RULES_VERSION } from './constants';
 import { hashJson } from './contentIdentity';
 import { acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, stepDungeon,
   type DungeonItemCommand, type DungeonState } from './dungeon';
-import { ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY } from './dungeonEncounters';
 import { decodeDungeon, encodeDungeon, utf8Bytes } from './dungeonSaveEnvelope';
 import { undoRecordedMove } from './movementUndo';
 import { scoreRankedDungeon, type RankedDungeonAttempt, type RankedDungeonScore } from './rankedDungeon';
+import { rankedDungeonV1 as ruleset } from './rankedDungeonVersions';
 import { acceptBattleStats, dungeonProgressStats } from './runStats';
 import { dispatch } from './turns';
 import type { BattleState, Command, ReplayCommand } from './types';
 import { hasShape, isDenseArray, isPlainRecord } from './validation';
 
-const version = 1;
-const ruleset = { id: 'ranked-dungeon-v1', encounterPolicy: ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY } as const;
 // A changed rules/content build needs a new entry before it can verify ranked runs.
 const supportedVersions = {
-  rules: 6, rng: 1, content: 'sha256:d47619aa3feb502d1470776cd34a9a04276aa281a1e69b02a6e23de6f14d65dc',
+  rules: ruleset.rulesVersion, rng: ruleset.rngVersion, content: ruleset.contentVersion,
 } as const;
 const builtVersions = {
   rules: RULES_VERSION, rng: RNG_VERSION, content: hashJson({ dungeonIdentity, progression: HERO_PROGRESSION }),
@@ -101,7 +99,7 @@ export function prepareRankedDungeonReplay(text: string, attempt: RankedDungeonA
   try { input = JSON.parse(text); } catch { return fail('invalidReplay'); }
   if (!hasShape(input, ['version', 'versions', 'rulesetId', 'encounterPolicy', 'runId', 'seed', 'inputs'])) return fail('invalidReplay');
   const versions = input.versions;
-  if (input.version !== version || input.rulesetId !== ruleset.id || input.encounterPolicy !== ruleset.encounterPolicy ||
+  if (input.version !== ruleset.replayVersion || input.rulesetId !== ruleset.id || input.encounterPolicy !== ruleset.encounterPolicy ||
     !hasShape(versions, ['rules', 'rng', 'content']) ||
     Object.entries(supportedVersions).some(([key, value]) =>
       versions[key] !== value || builtVersions[key as keyof typeof builtVersions] !== value)) return fail('unsupportedVersion');

@@ -276,6 +276,7 @@ The gameplay contracts below were reconciled against source `b343ab02ae033a57f8c
 - **Combat:** [battle foundation](docs/battle-foundation.md), [turn flow](docs/turn-flow-combat.md), [enemy decisions](docs/enemy-turns.md), [target previews](docs/target-preview-overlays.md).
 - **Adventures:** [dungeon contract](docs/dungeon.md), [run integration](docs/run-contract.md#live-integration-80), [hero progression](docs/hero-progression.md), [map laboratory](docs/overworld-map.md).
 - **Persistence:** [battle save format](docs/battle-save-format.md), [storage and recovery](docs/battle-storage.md).
+- **Global leaderboard:** [backend deployment, staging and recovery](deploy/leaderboard/README.md).
 - **Planning:** [`openspec/`](openspec/), [ongoing project notes](docs/ongoing-projects/), [GitHub issues](https://github.com/luminari-gurus/tactics-guru-v2/issues).
 
 Some technical documents retain dated implementation history. Their historical
