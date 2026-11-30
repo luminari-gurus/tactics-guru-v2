@@ -23,7 +23,7 @@ jobs:
     steps:
       - name: Cancel verification for superseded PR commits
         id: cancel
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const pr = context.payload.pull_request;
@@ -76,7 +76,7 @@ jobs:
       # A job-only rerun can reuse a successful supersede result from its original attempt.
       - name: Check that the PR commit is still current
         if: github.event_name == 'pull_request'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const pr = context.payload.pull_request;
