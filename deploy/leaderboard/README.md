@@ -254,7 +254,7 @@ restored run -T --rm --no-deps --entrypoint sh api -ec '
   umask 077
   for path in "$LEADERBOARD_DB_PATH" "$LEADERBOARD_DB_PATH-wal" "$LEADERBOARD_DB_PATH-shm"; do
     if [ -e "$path" ] || [ -L "$path" ]; then
-      printf 'Restore target is not empty: %s\n' "$path" >&2
+      printf "Restore target is not empty: %s\n" "$path" >&2
       exit 1
     fi
   done
