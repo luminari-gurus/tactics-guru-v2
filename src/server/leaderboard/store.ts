@@ -2,6 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { RankedDungeonAttempt } from '../../domain/rankedDungeon';
 import { migrate, transaction } from './migrations.ts';
+import type { VerifiedSession } from './session';
 
 export interface Ruleset {
   readonly id: string;
@@ -19,6 +20,11 @@ export interface Ruleset {
 export interface StoredAttempt extends RankedDungeonAttempt {
   readonly ruleset: Ruleset;
   readonly createdAt: number;
+}
+
+interface PlayerProfile {
+  readonly id: string;
+  readonly alias: string | null;
 }
 
 const rulesetFields = `r.id, r.encounter_policy AS encounterPolicy, r.replay_version AS replayVersion,
@@ -67,6 +73,27 @@ export class LeaderboardStore {
       return this.db.prepare('SELECT id FROM player_profiles WHERE issuer = ? AND subject = ?')
         .get(issuer, subject)!.id as string;
     });
+  }
+
+  getPlayer(issuer: string, subject: string): PlayerProfile | undefined {
+    return this.db.prepare('SELECT id, alias FROM player_profiles WHERE issuer = ? AND subject = ?')
+      .get(issuer, subject) as PlayerProfile | undefined;
+  }
+
+  setAlias(playerId: string, alias: string, key: string): PlayerProfile | undefined {
+    return this.db.prepare(`UPDATE player_profiles SET alias = ?, alias_key = ? WHERE id = ?
+      AND NOT EXISTS (SELECT 1 FROM player_profiles WHERE alias_key = ? AND id <> ?)
+      RETURNING id, alias`).get(alias, key, playerId, key, playerId) as PlayerProfile | undefined;
+  }
+
+  isSessionRevoked({ issuer, sessionId }: VerifiedSession): boolean {
+    return !!this.db.prepare('SELECT 1 FROM revoked_provider_sessions WHERE issuer = ? AND session_id = ?')
+      .get(issuer, sessionId);
+  }
+
+  revokeSession({ issuer, sessionId }: VerifiedSession): void {
+    this.db.prepare(`INSERT INTO revoked_provider_sessions (issuer, session_id) VALUES (?, ?)
+      ON CONFLICT (issuer, session_id) DO NOTHING`).run(issuer, sessionId);
   }
 
   publishRuleset(ruleset: Ruleset): void {

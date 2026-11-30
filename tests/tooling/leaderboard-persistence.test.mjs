@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer as createHttpsServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -59,7 +61,7 @@ test('clean install pins identity, enforces owner and start key, rolls over, and
   const sql = new DatabaseSync(database);
   try {
     assert.equal(sql.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
-    assert.equal(sql.prepare('PRAGMA user_version').get().user_version, 3);
+    assert.equal(sql.prepare('PRAGMA user_version').get().user_version, 4);
     const insert = sql.prepare("INSERT INTO ranked_attempts VALUES (?, ?, 'click', ?, 8, 'open', 200)");
     assert.throws(() => insert.run('duplicate', ada, board.id), /UNIQUE/);
     assert.throws(() => insert.run('unowned', 'missing', board.id), /FOREIGN KEY/);
@@ -78,17 +80,21 @@ test('clean install pins identity, enforces owner and start key, rolls over, and
 test('upgrades the exact preceding schema and rejects opening a future schema', async t => {
   const database = join(await temporary(t), 'upgrade.sqlite');
   const old = new DatabaseSync(database);
-  for (const migration of leaderboardMigrations.slice(0, 2)) old.exec(migration);
-  old.exec(`PRAGMA user_version = 2;
+  for (const migration of leaderboardMigrations.slice(0, 3)) old.exec(migration);
+  old.exec(`PRAGMA user_version = 3;
     INSERT INTO player_profiles VALUES ('prior-owner', 'issuer', 'subject', 'Test', 'test', 42);
-    INSERT INTO rulesets VALUES ('prior-board', 'policy', 1, 1, 1, 'content', 'score', 100, 200, 250);`);
+    INSERT INTO rulesets VALUES ('prior-board', 'policy', 1, 1, 1, 'content', 'score', 100, 200, 250);
+    INSERT INTO ranked_attempts VALUES ('prior-run', 'prior-owner', 'prior-key', 'prior-board', 42, 'open', 100);`);
   old.close();
 
   const upgraded = new LeaderboardStore(database);
   assert.equal(upgraded.ensurePlayer('issuer', 'subject'), 'prior-owner');
+  assert.equal(upgraded.getPlayer('issuer', 'subject').alias, 'Test');
+  assert.equal(upgraded.getAttempt('prior-owner', 'prior-run').seed, 42);
+  assert.equal(upgraded.isSessionRevoked({ issuer: 'issuer', sessionId: 'session' }), false);
   const attempt = upgraded.startAttempt('prior-owner', 'old-profile', () => 123);
   assert.equal(attempt.ruleset.id, 'prior-board');
-  assert.deepEqual({ ...upgraded.counts() }, { profiles: 1, rulesets: 1, attempts: 1 });
+  assert.deepEqual({ ...upgraded.counts() }, { profiles: 1, rulesets: 1, attempts: 2 });
   upgraded.close();
 
   const sql = new DatabaseSync(database);
@@ -97,6 +103,58 @@ test('upgrades the exact preceding schema and rejects opening a future schema', 
   sql.close();
   assert.throws(() => new LeaderboardStore(database), /schema is unsupported/);
 });
+
+async function startIdentityProvider(t, tls) {
+  const key = randomBytes(32);
+  const apikey = 'sb_publishable_local_fixture';
+  const users = new Map();
+  const issuer = () => `https://127.0.0.1:${server.address().port}/auth/v1`;
+  const mac = data => createHmac('sha256', key).update(data).digest();
+  let unavailable = false;
+  const server = createHttpsServer(tls, (request, response) => {
+    if (request.method !== 'GET' || request.url !== '/auth/v1/user' || request.headers.apikey !== apikey) {
+      response.writeHead(404).end();
+      return;
+    }
+    if (unavailable) {
+      response.writeHead(503).end();
+      return;
+    }
+    const [header, payload, signature] = (request.headers.authorization ?? '').replace(/^Bearer /, '').split('.');
+    const received = Buffer.from(signature ?? '', 'base64url');
+    const expected = mac(`${header}.${payload}`);
+    if (received.length !== expected.length || !timingSafeEqual(received, expected)) {
+      response.writeHead(401).end();
+      return;
+    }
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    const user = users.get(claims.sub);
+    if (!user || claims.iss !== issuer() || claims.exp <= Date.now() / 1000) {
+      response.writeHead(401).end();
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(user));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  return {
+    issuer: issuer(),
+    env: { LEADERBOARD_SUPABASE_URL: new URL(issuer()).origin, LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: apikey },
+    setUnavailable: value => { unavailable = value; },
+    addUser(id, email, options = {}) {
+      users.set(id, { id, email, email_confirmed_at: '2026-01-01T00:00:00Z', ...options });
+    },
+    token(sub, { session_id = randomUUID(), ...overrides } = {}) {
+      const encode = data => Buffer.from(JSON.stringify(data)).toString('base64url');
+      const data = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({
+        iss: issuer(), aud: 'authenticated', role: 'authenticated', sub, session_id,
+        exp: Math.floor(Date.now() / 1000) + 900, ...overrides,
+      })}`;
+      return `${data}.${mac(data).toString('base64url')}`;
+    },
+  };
+}
 
 async function startApi(environment) {
   const child = spawn(process.execPath, [entry, 'api'], { env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -207,6 +265,147 @@ test('API stays online during backup and returns identical rows and identities a
   t.after(production.stop);
   assert.equal((await production.fetch(health)).status, 200);
   assert.equal((await production.fetch(collector, { headers })).status, 404);
+  assert.equal((await production.fetch('/leaderboard/account/session', { method: 'POST', headers })).status, 404);
+});
+
+test('account API verifies provider sessions, arbitrates aliases and scopes private attempts to the session', { timeout: 30_000 }, async t => {
+  const directory = await temporary(t);
+  const keyPath = join(directory, 'provider.key');
+  const certPath = join(directory, 'provider.pem');
+  await command('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', keyPath, '-out', certPath]);
+  const tls = { key: await readFile(keyPath), cert: await readFile(certPath) };
+  const provider = await startIdentityProvider(t, tls);
+  const otherProvider = await startIdentityProvider(t, tls);
+  const subject = randomUUID();
+  const otherSubject = randomUUID();
+  const sessionId = randomUUID();
+  const unverified = randomUUID();
+  provider.addUser(subject, 'first@example.invalid');
+  provider.addUser(otherSubject, 'second@example.invalid');
+  provider.addUser(unverified, 'unverified@example.invalid', { email_confirmed_at: null });
+  otherProvider.addUser(subject, 'first@example.invalid');
+  const first = provider.token(subject, { session_id: sessionId });
+  const firstOtherBrowser = provider.token(subject);
+  const second = provider.token(otherSubject);
+  const otherIssuer = otherProvider.token(subject, { session_id: sessionId });
+  const filename = join(directory, 'account.sqlite');
+  const origin = 'https://accounts.frontend.invalid';
+  const env = { LEADERBOARD_DB_PATH: filename, LEADERBOARD_HOST: '127.0.0.1', LEADERBOARD_PORT: '0',
+    LEADERBOARD_ALLOWED_ORIGINS: origin, NODE_EXTRA_CA_CERTS: certPath };
+  const launch = async identityProvider => {
+    const api = await startApi({ ...env, ...identityProvider.env });
+    t.after(api.stop);
+    return api;
+  };
+  const firstApi = await launch(provider);
+  const concurrentApi = await launch(provider);
+  const otherIssuerApi = await launch(otherProvider);
+  const session = '/leaderboard/account/session';
+  const profile = '/leaderboard/account/profile';
+  const privateAttempt = runId => `/leaderboard/account/attempts/${runId}`;
+  const request = (api, path, token, method = 'GET', headers = {}, body) => api.fetch(path, {
+    method, headers: { Origin: origin, ...(token && { Authorization: `Bearer ${token}` }), ...headers }, body,
+  });
+  const json = async (response, status = 200) => {
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return response.json();
+  };
+  const signIn = (api, token) => request(api, session, token, 'POST').then(response => json(response));
+  const claim = (api, token, alias) => request(api, profile, token, 'PATCH', { 'Content-Type': 'application/json' }, JSON.stringify({ alias }));
+
+  const preflight = await request(firstApi, profile, undefined, 'OPTIONS', {
+    'Access-Control-Request-Method': 'PATCH', 'Access-Control-Request-Headers': 'authorization, content-type',
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), origin);
+  assert.equal(preflight.headers.get('access-control-allow-headers'), 'Authorization, Content-Type');
+  assert.equal(preflight.headers.get('access-control-allow-credentials'), null);
+  assert.equal((await request(firstApi, profile, undefined, 'OPTIONS', {
+    'Access-Control-Request-Method': 'PATCH', 'Access-Control-Request-Headers': 'authorization, x-player-id',
+  })).status, 403);
+  assert.equal((await request(firstApi, session, first, 'POST', { Origin: 'https://unlisted.invalid' })).status, 403);
+  const [header, payload, signature] = first.split('.');
+  const forged = { ...JSON.parse(Buffer.from(payload, 'base64url').toString()), sub: otherSubject };
+  for (const invalid of [undefined, 'local-bypass', otherIssuer, provider.token(unverified),
+    provider.token(subject, { exp: 1 }), provider.token(subject, { aud: 'other' }),
+    `${header}.${Buffer.from(JSON.stringify(forged)).toString('base64url')}.${signature}`]) {
+    assert.deepEqual(await json(await request(firstApi, session, invalid, 'POST'), 401), { error: 'authenticationRequired' });
+  }
+  provider.setUnavailable(true);
+  assert.deepEqual(await json(await request(firstApi, session, first, 'POST'), 503), { error: 'identityProviderUnavailable' });
+  provider.setUnavailable(false);
+
+  const signIns = await Promise.all(Array.from({ length: 12 }, (_, index) =>
+    signIn(index % 2 ? firstApi : concurrentApi, index % 2 ? first : firstOtherBrowser)));
+  const firstProfile = signIns[0];
+  assert.deepEqual(Object.keys(firstProfile).sort(), ['alias', 'id']);
+  assert.equal(firstProfile.alias, null);
+  assert.ok(signIns.every(row => row.id === firstProfile.id));
+  const secondProfile = await signIn(firstApi, second);
+  const otherIssuerProfile = await signIn(otherIssuerApi, otherIssuer);
+  assert.equal(new Set([firstProfile.id, secondProfile.id, otherIssuerProfile.id]).size, 3);
+
+  for (const [alias, error] of [['  Ｔactics-_Ｇuru  ', 'reservedAlias'], [' A D M I N ', 'reservedAlias'],
+    ['ab', 'invalidAlias'], ['email@example.invalid', 'invalidAlias'], ['ab<script>', 'invalidAlias']]) {
+    assert.deepEqual(await json(await claim(firstApi, first, alias), 400), { error });
+  }
+  assert.deepEqual(await json(await request(firstApi, profile, second, 'PATCH', { 'Content-Type': 'application/json' },
+    JSON.stringify({ alias: 'Valid Alias', playerId: firstProfile.id })), 400), { error: 'invalidBody' });
+  assert.deepEqual(await json(await claim(firstApi, first, 'A'.repeat(2048)), 413), { error: 'bodyTooLarge' });
+
+  const racingClaims = await Promise.all([
+    claim(firstApi, first, '  Ｄawn\tBlade  '),
+    claim(concurrentApi, second, 'dAwN blade'),
+  ]);
+  assert.deepEqual(racingClaims.map(response => response.status).sort(), [200, 409]);
+  const firstWon = racingClaims[0].status === 200;
+  const winner = firstWon ? first : second;
+  const savedAlias = firstWon ? 'Dawn Blade' : 'dAwN blade';
+  assert.equal((await json(racingClaims[firstWon ? 0 : 1])).alias, savedAlias);
+  assert.deepEqual(await json(racingClaims[firstWon ? 1 : 0], 409), { error: 'aliasTaken' });
+  assert.equal((await json(await claim(concurrentApi, winner, savedAlias))).alias, savedAlias);
+
+  const store = new LeaderboardStore(filename);
+  assert.equal(store.counts().profiles, 3);
+  store.publishRuleset({ ...rankedDungeonV1, opensAt: 100, closesAt: 200, finishBy: 250 });
+  const firstRun = store.startAttempt(firstProfile.id, 'same-device-key', () => 123);
+  const secondRun = store.startAttempt(secondProfile.id, 'same-device-key', () => 123);
+  store.close();
+  const sql = new DatabaseSync(filename);
+  try {
+    assert.throws(() => sql.prepare('UPDATE player_profiles SET alias = ?, alias_key = ? WHERE id = ?')
+      .run('DAWN BLADE', 'dawn blade', otherIssuerProfile.id), /UNIQUE/);
+  } finally {
+    sql.close();
+  }
+  assert.deepEqual(await json(await request(firstApi, privateAttempt(firstRun.runId), first)), firstRun);
+  assert.deepEqual(await json(await request(firstApi, privateAttempt(firstRun.runId), firstOtherBrowser)), firstRun);
+  assert.deepEqual(await json(await request(firstApi, privateAttempt(secondRun.runId), second)), secondRun);
+  for (const [api, token] of [[firstApi, second], [otherIssuerApi, otherIssuer]]) {
+    assert.deepEqual(await json(await request(api, privateAttempt(firstRun.runId), token, 'GET',
+      { 'x-player-id': firstProfile.id }), 404), { error: 'notFound' });
+  }
+
+  assert.equal((await request(firstApi, session, first, 'DELETE')).status, 204);
+  assert.equal((await request(concurrentApi, session, first, 'DELETE')).status, 204);
+  assert.equal((await request(concurrentApi, session, first, 'POST')).status, 401);
+  assert.equal((await request(firstApi, privateAttempt(firstRun.runId), undefined)).status, 401);
+  const refreshedOldSession = provider.token(subject, { session_id: sessionId, exp: Math.floor(Date.now() / 1000) + 1800 });
+  assert.equal((await request(firstApi, privateAttempt(firstRun.runId), refreshedOldSession)).status, 401);
+  assert.equal((await request(otherIssuerApi, profile, otherIssuer)).status, 200);
+  assert.equal((await request(concurrentApi, privateAttempt(firstRun.runId), firstOtherBrowser)).status, 200);
+
+  await firstApi.stop();
+  const restarted = await launch(provider);
+  assert.equal((await request(restarted, profile, first)).status, 401);
+  assert.equal((await signIn(restarted, provider.token(subject))).id, firstProfile.id);
+  const returningWinner = firstWon ? firstOtherBrowser : second;
+  const returningLoser = firstWon ? second : firstOtherBrowser;
+  assert.equal((await json(await request(restarted, profile, returningWinner))).alias, savedAlias);
+  assert.equal((await json(await claim(restarted, returningWinner, 'Another Name'))).alias, 'Another Name');
+  assert.equal((await json(await claim(restarted, returningLoser, 'Dawn Blade'))).alias, 'Dawn Blade');
 });
 
 test('bundled replay-worker command handles one bounded job without a database', { timeout: 20_000 }, async t => {

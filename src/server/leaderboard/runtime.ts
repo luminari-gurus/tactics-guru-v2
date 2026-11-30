@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { rankedDungeonV1 } from '../../domain/rankedDungeonVersions';
 import { createLeaderboardApi } from './api';
 import { backupLeaderboard } from './backup';
+import { supabaseSessionVerifier } from './session';
 import { LeaderboardStore } from './store';
 
 function readBoardTime(name: string, value: string | undefined): number {
@@ -59,7 +60,8 @@ export async function runLeaderboard(command: string, destination?: string): Pro
     }
     const port = Number(env.LEADERBOARD_PORT ?? 8080);
     if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error('Invalid LEADERBOARD_PORT');
-    const server = createLeaderboardApi(store, { origins: allowedOrigins(env.LEADERBOARD_ALLOWED_ORIGINS), stagingToken });
+    const verifySession = supabaseSessionVerifier(env.LEADERBOARD_SUPABASE_URL, env.LEADERBOARD_SUPABASE_PUBLISHABLE_KEY);
+    const server = createLeaderboardApi(store, { origins: allowedOrigins(env.LEADERBOARD_ALLOWED_ORIGINS), stagingToken, verifySession });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, env.LEADERBOARD_HOST ?? '0.0.0.0', resolve);

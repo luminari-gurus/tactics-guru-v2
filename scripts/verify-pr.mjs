@@ -9,6 +9,7 @@ export const stages = [
   ['tooling', ['exec', '--no', '--', 'node', '--test', 'tests/tooling/verify-pr.test.mjs', 'tests/tooling/verify-full.test.mjs']],
   ['units', ['run', 'test:unit', '--', '--reporter=json']],
   ['typecheck', ['run', 'typecheck']],
+  ['leaderboard', ['run', 'test:leaderboard']],
   ['build-integration', ['run', 'test:build', '--', '--reporter=json']],
   // All unit/content validation and both type scopes have succeeded at this point.
   ['bundle', ['run', 'build:bundle']],

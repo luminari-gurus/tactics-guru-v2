@@ -41,6 +41,11 @@ export const leaderboardMigrations = [
   CREATE TRIGGER attempts_identity_no_update
     BEFORE UPDATE OF run_id, player_id, start_key, ruleset_id, seed, created_at ON ranked_attempts
     BEGIN SELECT RAISE(ABORT, 'Issued attempt identity is immutable'); END;`,
+  `CREATE TABLE revoked_provider_sessions (
+    issuer TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    PRIMARY KEY (issuer, session_id)
+  ) STRICT;`,
 ] as const;
 
 export function transaction<T>(db: DatabaseSync, callback: () => T): T {

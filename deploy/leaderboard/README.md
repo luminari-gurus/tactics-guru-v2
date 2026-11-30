@@ -9,10 +9,10 @@ from standard input. [#648](https://github.com/luminari-gurus/tactics-guru-v2/is
 adds queue migrations and a continuously running worker service from the same
 image. The worker receives no SQLite volume and needs no separate broker.
 
-This increment exposes GET and OPTIONS for `/leaderboard/healthz` and a
-loopback-only synthetic staging drill. The published game has no API dependency.
-[#646](https://github.com/luminari-gurus/tactics-guru-v2/issues/646) adds managed
-account sessions, [#647](https://github.com/luminari-gurus/tactics-guru-v2/issues/647)
+The service exposes `/leaderboard/healthz`, a loopback-only synthetic staging
+drill and opt-in account endpoints. The published game has no API dependency.
+[#646](https://github.com/luminari-gurus/tactics-guru-v2/issues/646) tracks the
+rest of the account rollout. [#647](https://github.com/luminari-gurus/tactics-guru-v2/issues/647)
 connects ranked admission and capture, and
 [#649](https://github.com/luminari-gurus/tactics-guru-v2/issues/649) adds standings.
 
@@ -48,8 +48,8 @@ to `/etc/tactics-leaderboard/staging.env`. Replace example values with the image
 actual DNS names, exact Pages origins, the existing Traefik network, entrypoint
 and certificate resolver. Use separate Compose projects, router names, data
 volumes and hostnames. Stage with synthetic profiles and a distinct staging
-fixture token. Later account and worker integrations also need separate identity
-provider configuration and signing secrets for each environment.
+fixture token. Configure each environment with its own Supabase project when
+enabling accounts.
 
 ```sh
 sudo install -d -m 0750 /etc/tactics-leaderboard
@@ -89,8 +89,9 @@ For a planned production deployment, use the same sequence with `prod` and
 the production hostname. The health response is `{"status":"ok"}`. The entrypoint also applies forward
 migrations before binding its port, so a failed migration leaves the API
 unavailable and visible in logs. The current image migrates profiles, rulesets
-and attempts to schema version 3. Before an upgrade, take a backup and keep the
-previous image and its configuration. For a data-preserving rollback point once
+and attempts to schema version 4, which records revoked account sessions. Before
+an upgrade, take a backup and keep the previous image and its configuration.
+For a data-preserving rollback point once
 real writes exist, pause admissions/writes before the backup and hold them
 through the maintenance decision. Stop the live API before running the one-shot
 migration and restart exactly one API instance. Keep the database, WAL and
@@ -170,6 +171,48 @@ start failure path that offers local play.
    reload the approved preview, and choose **New Game**. Confirm that the
    dungeon map opens. Record the Pages preview URL, source revision, API image
    digest, browser version, and outcomes with the staging drill results.
+
+## Account API
+
+In each deployment environment file, set `LEADERBOARD_SUPABASE_URL` to the exact
+Supabase project HTTPS origin and `LEADERBOARD_SUPABASE_PUBLISHABLE_KEY` to its
+`sb_publishable_` key. Compose passes both values to the API container. Leave
+both blank to disable account routes. Apply changes with `stage up -d --wait api`
+or `prod up -d --wait api` as appropriate. An unauthenticated
+`POST /leaderboard/account/session` returns `401` when routes are enabled and
+`404` when disabled.
+
+The API verifies the caller's access token with Supabase Auth and requires a
+confirmed email.
+SQLite maps the exact project issuer and provider subject to a stable player ID.
+Each private response uses `Cache-Control: no-store`. Browser callers send the
+provider token in `Authorization: Bearer …` and use an allowed frontend origin.
+[Supabase Auth user lookup](https://supabase.com/docs/reference/javascript/auth-getuser)
+
+| Route under `/leaderboard/account` | Result |
+| --- | --- |
+| `POST /session` | Create or return the caller's `{ id, alias }` profile. A new profile has `alias: null`. |
+| `GET /profile` | Return the caller's existing profile. |
+| `PATCH /profile` | Set the caller's public alias with a JSON `{ "alias": "Dawn Blade" }` body. A taken alias returns `409`. |
+| `GET /attempts/:runId` | Return an existing attempt owned by the caller. Missing and other accounts' attempts both return `404`. |
+| `DELETE /session` | Revoke the current provider session for this API. Other devices' sessions stay active. |
+
+Aliases are Unicode NFKC-normalized, trimmed and have runs of whitespace
+collapsed. The resulting display name uses 3–24 ASCII letters, digits,
+spaces, hyphens or underscores and starts and ends with a letter or digit.
+SQLite enforces uniqueness on the lowercase normalized name. Reserved names
+ignore spaces, hyphens and underscores: Admin, Administrator, Anonymous,
+Deleted Player, Guest, Mod, Moderator, Staff, Support, System and Tactics Guru.
+Changing an alias frees the previous name.
+
+The frontend account flow still needs to request and redeem email links,
+handle expiry and recovery, and call both API and provider sign-out. It must
+clear or scope account-local data and drop outstanding private responses on
+sign-out and switching accounts. Restoring a snapshot predating a sign-out can
+omit that API revocation. Live email delivery, two-browser acceptance,
+moderation, deletion and the account restore policy remain part of the rollout.
+The local `npm run test:leaderboard` test uses OpenSSL to create a temporary
+certificate for a fake HTTPS provider and sends no email.
 
 ## Board rollover and finish grace
 
