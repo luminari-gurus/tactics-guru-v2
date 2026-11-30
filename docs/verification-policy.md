@@ -3,8 +3,9 @@
 ## Ordinary PR feedback: under ten minutes
 
 `npm run verify:pr` is the default automated PR check: all fast units (including
-content), both TypeScript scopes, both root/prefix build integrations, one ordinary
-production bundle, and five explicitly selected E2E journeys. It validates content
+content), both TypeScript scopes, leaderboard backend integration tests, both
+root/prefix build integrations, one ordinary production bundle, and five
+explicitly selected E2E journeys. It validates content
 and types once before bundling. `npm run test:pr -- --list` shows the browser list;
 `npm run test:pr -- <filters>` runs focused browser feedback after a successful build.
 The command records per-stage logs, unit/browser JSON and a source-bound summary

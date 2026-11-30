@@ -48,8 +48,8 @@ to `/etc/tactics-leaderboard/staging.env`. Replace example values with the image
 actual DNS names, exact Pages origins, the existing Traefik network, entrypoint
 and certificate resolver. Use separate Compose projects, router names, data
 volumes and hostnames. Stage with synthetic profiles and a distinct staging
-fixture token. Later account and worker integrations also need separate identity
-provider configuration and signing secrets for each environment.
+fixture token. Configure each environment with its own Supabase project when
+enabling accounts.
 
 ```sh
 sudo install -d -m 0750 /etc/tactics-leaderboard
@@ -149,11 +149,16 @@ start failure path that offers local play.
 
 ## Account API
 
-The API process enables account routes when both `LEADERBOARD_SUPABASE_URL`
-(an exact Supabase project HTTPS origin) and
-`LEADERBOARD_SUPABASE_PUBLISHABLE_KEY` (an `sb_publishable_` key) are set.
-Use a dedicated Supabase Auth project for each environment. The API verifies
-the caller's access token with Supabase Auth and requires a confirmed email.
+In each deployment environment file, set `LEADERBOARD_SUPABASE_URL` to the exact
+Supabase project HTTPS origin and `LEADERBOARD_SUPABASE_PUBLISHABLE_KEY` to its
+`sb_publishable_` key. Compose passes both values to the API container. Leave
+both blank to disable account routes. Apply changes with `stage up -d --wait api`
+or `prod up -d --wait api` as appropriate. An unauthenticated
+`POST /leaderboard/account/session` returns `401` when routes are enabled and
+`404` when disabled.
+
+The API verifies the caller's access token with Supabase Auth and requires a
+confirmed email.
 SQLite maps the exact project issuer and provider subject to a stable player ID.
 Each private response uses `Cache-Control: no-store`. Browser callers send the
 provider token in `Authorization: Bearer …` and use an allowed frontend origin.
