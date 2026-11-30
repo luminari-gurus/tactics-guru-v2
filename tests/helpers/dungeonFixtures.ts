@@ -310,7 +310,7 @@ export function fighterJourney(seed:number, policy: DungeonEncounterPolicy = DUN
 }
 
 /** Follow the nearest live marker with actual player steps and enemy movement. */
-export function walkWitness(initial:DungeonState):DungeonState {
+export function walkWitness(initial:DungeonState, onStep?: (destination: number) => void):DungeonState {
   let state=initial;
   const seen = new Set<string>(); let detour: number[] = [];
   for(let attempt=0;attempt<400;attempt++) {
@@ -337,6 +337,7 @@ export function walkWitness(initial:DungeonState):DungeonState {
     let n=destination;while(previous.get(n)!==f.position)n=previous.get(n)!;
     n = detour.shift() ?? n;
     state=checkedDungeon(stepDungeon(state,{id:state.id,depth:state.depth,revision:state.revision,destination:n}));
+    onStep?.(n);
     if(state.phase==='battle')return state;
   }
   throw Error('Encounter not reached');

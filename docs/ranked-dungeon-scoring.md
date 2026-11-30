@@ -25,13 +25,13 @@ breaking same-timestamp ties when selecting a player's best.
 attempt and the defeat state derived by verification. The repository's [current
 dungeon owner](../src/app/DungeonSession.ts) provides the start, continue and replacement
 boundaries and settles player loss through the [dungeon domain](../src/domain/dungeon.ts).
-Account admission, attempt persistence and server verification are later increments.
+The [headless verifier and runtime budgets](ranked-dungeon-verification.md) cover replay validation. Account admission and attempt persistence are later increments.
 
 ## Reproduce the pinned run
 
 [Fixture format 1](../tests/fixtures/replays/ranked-dungeon-v1.json) uses
-seed **64**, ruleset `ranked-dungeon-v1`, encounter policy `dungeon-encounters-v6`
-and the rules/content from base commit `3dfee8d5580ebca8c4aa4243a3bb3df18b2732c7`.
+seed **64**, ruleset `ranked-dungeon-v1`, encounter policy `dungeon-encounters-v6`,
+rules version 6, RNG version 1 and the pinned content fingerprint from base commit `3dfee8d5580ebca8c4aa4243a3bb3df18b2732c7`.
 Run this test from the repository root.
 
 ```sh
