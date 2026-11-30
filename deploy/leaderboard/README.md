@@ -146,6 +146,31 @@ leaderboard API disabled. The game assets still need to be reachable from the
 static site or otherwise available to the browser. #647 will add the ranked
 start failure path that offers local play.
 
+### Browser smoke test from Cloudflare Pages
+
+1. Open the approved staging Pages preview in a clean Chromium profile. Use
+   the exact preview origin configured in the staging API allowlist.
+2. In DevTools Console on that page, run the following with the actual staging
+   API hostname. Keep the browser's certificate validation enabled.
+
+   ```js
+   const response = await fetch('https://leaderboard-api-staging.example.com/leaderboard/healthz', {
+     credentials: 'omit',
+   });
+   if (response.status !== 200 || (await response.json()).status !== 'ok') {
+     throw new Error('Staging leaderboard health check failed');
+   }
+   ```
+
+3. In DevTools Network, confirm the request returned 200 over HTTPS and the
+   response's `Access-Control-Allow-Origin` matches `location.origin`. For the
+   denied-origin check, run the same fetch from a Pages preview outside the
+   allowlist and confirm that the browser rejects it.
+4. Enable DevTools network request blocking for the staging API hostname,
+   reload the approved preview, and choose **New Game**. Confirm that the
+   dungeon map opens. Record the Pages preview URL, source revision, API image
+   digest, browser version, and outcomes with the staging drill results.
+
 ## Board rollover and finish grace
 
 Server timestamps use UTC. The API can publish the shipped `ranked-dungeon-v1`
@@ -227,7 +252,12 @@ restored config --quiet
 restored pull api
 restored run -T --rm --no-deps --entrypoint sh api -ec '
   umask 077
-  test ! -e "$LEADERBOARD_DB_PATH-wal" && test ! -e "$LEADERBOARD_DB_PATH-shm"
+  for path in "$LEADERBOARD_DB_PATH" "$LEADERBOARD_DB_PATH-wal" "$LEADERBOARD_DB_PATH-shm"; do
+    if [ -e "$path" ] || [ -L "$path" ]; then
+      printf 'Restore target is not empty: %s\n' "$path" >&2
+      exit 1
+    fi
+  done
   set -C
   cat > "$LEADERBOARD_DB_PATH"
 ' < "$snapshot"
