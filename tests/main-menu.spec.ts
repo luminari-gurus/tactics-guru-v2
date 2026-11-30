@@ -514,7 +514,8 @@ test('main menu: failed new-game write retains exportable recovery copies', { ta
  expect(await page.evaluate(key=>localStorage.getItem(key),keys.dungeon.primary)).toBe(text);
 });
 
-test('main menu: routine cutscene preference persists after reload', async ({page,isMobile}) => {
+const cutsceneSettingsTest = test.extend({ routineCutscenes: true });
+cutsceneSettingsTest('main menu: routine cutscene preference persists after reload', async ({page,isMobile}) => {
  const settings = page.getByRole('button',{name:'Settings',exact:true});
  const toggle = page.getByRole('checkbox',{name:'Play routine cutscenes'});
  await page.goto('./');

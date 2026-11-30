@@ -1143,6 +1143,7 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
  expect((await readSession(page)).state).toEqual(saved.activeBattle);expect((await readSession(page)).events).toEqual([]);
  await page.screenshot({path:test.info().outputPath('battle-resumed.png')});expect(errors).toEqual([]);
 });
+const cutsceneTest = test.extend({ routineCutscenes: true });
 function watchCutsceneRequests(page: Page) {
  const requests = new Set<string>();
  page.on('request', request => {
@@ -1152,15 +1153,23 @@ function watchCutsceneRequests(page: Page) {
  return requests;
 }
 
-for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing'] as const) {
- test(`dungeon victory cutscene: ${mode} preserves the earned loot`, async ({page,isMobile}) => {
-  test.setTimeout(45000);
+for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autoplay blocked'] as const) {
+ cutsceneTest(`dungeon victory cutscene: ${mode} preserves the earned loot`, async ({page,isMobile}) => {
+  cutsceneTest.setTimeout(45000);
   const battle = dungeonGroundVictoryBoundary(1);
   if (!battle) throw Error('Missing legal ground-loot victory boundary');
   const requests = watchCutsceneRequests(page);
   const clip = page.locator('video.cutscene-video');
   const skip = page.getByRole('button', {name:'Skip cutscene'});
   if (mode === 'missing') await page.route('**/cutscenes/*.mp4', route => route.fulfill({status:404}));
+  if (mode === 'autoplay blocked') await page.addInitScript(() => {
+   const play = HTMLMediaElement.prototype.play;
+   HTMLMediaElement.prototype.play = function () {
+    if (!this.matches('video.cutscene-video')) return play.call(this);
+    document.documentElement.dataset.cutsceneAutoplayBlocked = 'true';
+    return Promise.reject(new DOMException('Autoplay denied', 'NotAllowedError'));
+   };
+  });
   await page.emulateMedia({reducedMotion:mode === 'reduced' ? 'reduce' : 'no-preference'});
   await openSavedDungeon(page,battle.snapshot);
   await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
@@ -1188,6 +1197,7 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing'] as con
   }
   await expect(page.locator('#dungeon-map')).toBeVisible();
   await expect(clip).toHaveCount(0);
+  if (mode === 'autoplay blocked') await expect(page.locator('html')).toHaveAttribute('data-cutscene-autoplay-blocked','true');
   expect([...requests]).toEqual(mode === 'disabled' || mode === 'reduced' ? [] : ['victory.mp4']);
   const entry = battle.snapshot.encounterEntry!;
   await expect.poll(async () => (await snapshot(page)).floors[0]).toMatchObject({
@@ -1209,8 +1219,8 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing'] as con
 }
 
 for (const mode of ['skip', 'disabled', 'reload'] as const) {
- test(`dungeon defeat cutscene: ${mode} reaches the main menu summary`, async ({page,isMobile}) => {
-  test.setTimeout(45000);
+ cutsceneTest(`dungeon defeat cutscene: ${mode} reaches the main menu summary`, async ({page,isMobile}) => {
+  cutsceneTest.setTimeout(45000);
   const battle = dungeonDefeatBoundary(28);
   const requests = watchCutsceneRequests(page);
   const clip = page.locator('video.cutscene-video');
@@ -1263,9 +1273,9 @@ for (const mode of ['skip', 'disabled', 'reload'] as const) {
 }
 
 for (const mode of ['recovers the result', 'keeps a replacement save', 'rejects a different defeat', 'accepts an identical concurrent save', 'rechecks after writer admission is denied'] as const) {
- test(`dungeon defeat cutscene: reload with a pending save ${mode}`,
+ cutsceneTest(`dungeon defeat cutscene: reload with a pending save ${mode}`,
   { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile}) => {
-   test.setTimeout(45000);
+   cutsceneTest.setTimeout(45000);
    const battle = dungeonDefeatBoundary(28);
    const requests = watchCutsceneRequests(page);
    const holder = await page.context().newPage();

@@ -29,6 +29,7 @@ export const redundantProfileJourneys = [
   /^(?!mobile-portrait ).*dungeon victory cutscene: disabled /,
   /^(?!(?:desktop|portrait-webkit) ).*dungeon victory cutscene: reduced /,
   /^(?!desktop ).*dungeon victory cutscene: missing /,
+  /^(?!portrait-webkit ).*dungeon victory cutscene: autoplay blocked /,
   /^(?!(?:mobile-landscape|portrait-webkit) ).*dungeon defeat cutscene: skip /,
   /^(?!portrait-webkit ).*dungeon defeat cutscene: disabled /,
   /^(?!desktop ).*dungeon defeat cutscene: reload reaches /,

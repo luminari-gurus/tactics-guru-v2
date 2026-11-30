@@ -98,6 +98,13 @@ for touch-device or WebKit coverage when those behaviors are affected. The three
 
 ### Browser profile selection
 
+The dungeon browser fixture supplies the disabled routine cutscene preference
+when a journey does not exercise cutscenes. This keeps unrelated combat,
+loot and persistence checks on the normal result path without waiting for clips.
+The cutscene and Settings cases opt into the application's ordinary default.
+Dedicated cases cover native playback, skip, missing media, rejected autoplay,
+reduced motion and defeat reload across the selected browser profiles.
+
 The broad Chromium matrix runs on desktop, native touch portrait and native
 touch landscape. WebKit menu acceptance runs on iPhone portrait and landscape.
 The WebKit Dungeon suite also includes desktop.
