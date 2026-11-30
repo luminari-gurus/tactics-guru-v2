@@ -23,6 +23,19 @@ export const redundantProfileJourneys = [
   /^(?:desktop|portrait-webkit) .*@battle-log-controls(?: |$)/,
   // One real reload per engine verifies that boot leaves the automatic pickup unscheduled.
   /^(?:mobile-portrait|mobile-landscape|portrait-webkit|landscape-webkit) .*reload before the pending step restores the ground pile without surprise movement or collection$/,
+  // Keep cutscene witnesses on the profiles that exercise distinct input, playback or save paths.
+  /^(?!(?:desktop|landscape-webkit) ).*dungeon victory cutscene: skip /,
+  /^(?!(?:mobile-portrait|desktop-webkit) ).*dungeon victory cutscene: complete /,
+  /^(?!mobile-portrait ).*dungeon victory cutscene: disabled /,
+  /^(?!(?:desktop|portrait-webkit) ).*dungeon victory cutscene: reduced /,
+  /^(?!desktop ).*dungeon victory cutscene: (?:missing|tab preference) /,
+  /^(?!portrait-webkit ).*dungeon victory cutscene: autoplay blocked /,
+  /^(?!(?:mobile-landscape|portrait-webkit) ).*dungeon defeat cutscene: skip /,
+  /^(?!portrait-webkit ).*dungeon defeat cutscene: disabled /,
+  /^(?!desktop ).*dungeon defeat cutscene: reload reaches /,
+  /^(?!desktop ).*dungeon defeat cutscene: reload with a pending save (?:keeps a replacement save|accepts an identical concurrent save)/,
+  /^(?!portrait-webkit ).*dungeon defeat cutscene: reload with a pending save (?:rejects a different defeat|rechecks after writer admission is denied)/,
+  /^(?!(?:desktop|acceptance-webkit-portrait) ).*main menu: routine cutscene preference persists after reload/,
   // Each saved/manual, saved/automatic and unsaved journey runs once in routine CI.
   /^(?!desktop-webkit ).*saved menu dungeon keeps proof tools hidden across legal encounters .*@full-first-floor/,
   /^(?!landscape-webkit ).*testing dungeon legally clears a floor, descends and backtracks without accessing saves .*@full-first-floor/,

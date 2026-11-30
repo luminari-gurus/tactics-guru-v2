@@ -2,7 +2,8 @@ import { CURRENT_DUNGEON_ENCOUNTER_POLICY } from '../domain/dungeonEncounters';
 import { levelUpFeedback } from '../domain/progression';
 import { BattleSession } from './BattleSession';
 import { stepDungeon, type ExplorationCommand, acceptDungeonBattle, dungeonBattle, dungeonItem, freshDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand } from '../domain/dungeon';
-import { encodeDungeon } from '../domain/dungeonSaveEnvelope';
+import { decodeDungeon, encodeDungeon } from '../domain/dungeonSaveEnvelope';
+import { hashCanonical, hashJson } from '../domain/contentIdentity';
 import { createDungeonStorage, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot } from '../persistence/dungeonStorage';
 import { dungeonRunRecord } from '../domain/runRecords';
 import type { RunHistory } from './RunHistory';
@@ -49,7 +50,9 @@ export class DungeonSession {
   private message = 'Progress has not been saved';
   private lootMessage = '';
   get lootStatus() { return this.lootMessage; }
-  get explorationStatus() { return this.withHistory(this.message); }
+  private victoryNotice = false;
+  get explorationStatus() { return this.withHistory(
+    this.victoryNotice ? `Victory! Encounter cleared. ${this.message}`.trim() : this.message); }
   get status() {
     const message = this.lootMessage && this.message
       ? `${this.message.replace(/\.$/, '')}. ${this.lootMessage}` : this.message || this.lootMessage;
@@ -195,6 +198,7 @@ export class DungeonSession {
       candidate.state.floors[this.current.depth - 1].position);
     this.battle?.dispose(); this.battle = null; this.current = candidate.state; this.started = true; this.review = null;
     this.progressSaved = this.storage !== null && !this.unsaved;
+    if (traveling) this.victoryNotice = false;
     const status = !this.storage ? 'Testing dungeon. Progress resets on reload.' : this.unsaved ? 'Playing unsaved. Floor travel requires saving; open Save recovery.' :
       preparation ? 'Dungeon saved on this device' : traveling ? 'Travel saved on this device' : 'Exploration saved on this device';
     this.report(status, feedback);
@@ -240,6 +244,7 @@ export class DungeonSession {
     }
     if (this.current.phase !== 'battle' || !this.current.activeBattle) return null;
     const entry = this.snapshot, source = dungeonBattle(entry); if (!source) return null;
+    this.victoryNotice = false;
     let session: BattleSession;
     const accepted = (_state?: BattleState, batch?: AcceptedBattle) => {
       if (this.disposed || this.battle !== session || this.current.phase !== 'battle') return;
@@ -252,6 +257,7 @@ export class DungeonSession {
         return;
       }
       const feedback = levelUpFeedback(this.current.party, next.state.party);
+      this.victoryNotice = session.state.outcome === 'playerWin';
       const previous = this.current;
       this.current = this.storage && batch ? { ...next.state, stats: acceptBattleStats(
         this.current.stats ?? freshRunStats('since-upgrade'), dungeonProgressStats(this.current).battlesWon, batch) } : next.state;
@@ -286,11 +292,7 @@ export class DungeonSession {
     if (!selected || !this.storage.acknowledge(review)) return false;
     // Explicit Continue abandons this live lineage, including its staged clock.
     if (this.started) this.storage.clearClockCheckpoint();
-    this.battle?.dispose(); this.battle = null; this.current = structuredClone(selected.state); this.expectedPrimary = review.primary.text; this.unsaved = false; this.progressSaved = true; this.review = null;
-    this.queuedSave = null;
-    this.expectedBackup = slot === 'backup' ? selected : undefined;
-    this.started = true; this.boundaryError = ''; this.savedRevision = this.current.revision;
-    this.savedActiveMs = selected.state.stats?.activeMs ?? 0;
+    this.adoptSavedDungeon(review, slot, selected);
     this.report(slot === 'backup' ? 'Continued backup; some progress may be lost.' : 'Continued saved dungeon');
     const recovered = this.storage.clockCheckpoint(this.current.id, review.primary.text, this.expectedBackup);
     if (recovered > this.savedActiveMs) {
@@ -299,6 +301,68 @@ export class DungeonSession {
     }
     if (this.history) void this.history.resume(this.current.id, dungeonRunRecord(this.current, this.history.now()));
     return true;
+  }
+  reconcileSavedDefeat() {
+    if (!this.storage || !this.savesProgress || !this.hasUnsavedProgress || this.current.phase !== 'defeat') return;
+    const encoded = encodeDungeon(this.current);
+    if (!encoded.ok) return;
+    const primary = this.storage.inspect().primary;
+    if (primary.status !== 'valid' || primary.text !== encoded.text) return;
+    // Admission can be denied before save() sees the other writer's commit.
+    this.expectedPrimary = primary.text;
+    this.expectedBackup = undefined;
+    this.savedRevision = this.current.revision;
+    this.savedActiveMs = this.current.stats?.activeMs ?? 0;
+    this.progressSaved = true;
+    this.report('Dungeon saved on this device');
+  }
+  pendingDefeat() {
+    if (!this.savesProgress || this.current.phase !== 'defeat' || this.expectedPrimary === undefined) return null;
+    const encoded = encodeDungeon(this.current);
+    if (!encoded.ok) return null;
+    const backup = this.expectedBackup;
+    return {
+      terminal: encoded.text,
+      primaryDigest: this.expectedPrimary === null ? null : hashCanonical(this.expectedPrimary),
+      ...(backup?.status === 'valid' ? { backupDigest: hashJson([backup.text, backup.checkpoint ?? null]) } : {}),
+    };
+  }
+  restoreDefeat(review: DungeonInspection, id: string, revision: number, pending?: ReturnType<DungeonSession['pendingDefeat']>) {
+    if (!this.storage || this.disposed || this.started || review !== this.review ||
+        !pending || typeof pending.terminal !== 'string') return false;
+    const slot = review.primary.status === 'valid' ? 'primary' : 'backup';
+    const selected = review[slot];
+    if (selected.status === 'valid' && selected.state.phase === 'defeat' &&
+        selected.state.id === id && selected.state.revision === revision) {
+      // Two tabs can resolve different battles at the same run revision.
+      if (selected.text !== pending.terminal || !this.storage.acknowledge(review)) return false;
+      this.adoptSavedDungeon(review, slot, selected);
+      this.report('Dungeon saved on this device');
+      return true;
+    }
+    // A queued defeat may only advance the exact save boundary from which it was accepted.
+    const primaryDigest = review.primary.text === null ? null : hashCanonical(review.primary.text);
+    if (primaryDigest !== pending.primaryDigest) return false;
+    const previousSlot = pending.backupDigest === undefined ? 'primary' : 'backup';
+    const previous = resumableDungeonSave(review, previousSlot);
+    if (!previous || (previousSlot === 'backup' &&
+        pending.backupDigest !== hashJson([previous.text, previous.checkpoint ?? null]))) return false;
+    const terminal = decodeDungeon(pending.terminal);
+    if (!terminal.ok || terminal.state.phase !== 'defeat' || terminal.state.id !== id || terminal.state.revision !== revision ||
+        previous.state.id !== id || previous.state.seed !== terminal.state.seed || previous.state.revision >= revision ||
+        !this.storage.acknowledge(review)) return false;
+    this.adoptSavedDungeon(review, previousSlot, previous);
+    this.current = terminal.state;
+    void this.save();
+    return true;
+  }
+  private adoptSavedDungeon(review: DungeonInspection, slot: DungeonSlot, selected: Extract<DungeonInspection[DungeonSlot], { status: 'valid' }>) {
+    this.battle?.dispose(); this.battle = null; this.current = structuredClone(selected.state); this.expectedPrimary = review.primary.text; this.unsaved = false; this.progressSaved = true; this.review = null;
+    this.queuedSave = null;
+    this.expectedBackup = slot === 'backup' ? selected : undefined;
+    this.started = true; this.boundaryError = ''; this.savedRevision = this.current.revision;
+    this.savedActiveMs = selected.state.stats?.activeMs ?? 0;
+    this.victoryNotice = false;
   }
   retry(review: DungeonInspection) { this.recordEnding(); return this.mutate(() => this.retryNow(review), false); }
   private retryNow(review: DungeonInspection) {
@@ -397,6 +461,7 @@ export class DungeonSession {
   private reset(next: DungeonState) {
     this.battle?.dispose(); this.battle = null; this.current = next; this.expectedPrimary = null; this.completedBattle = null; this.review = null; this.unsaved = false;
     this.queuedSave = null; this.started = true; this.boundaryError = '';
+    this.victoryNotice = false;
     this.expectedBackup = undefined;
   }
 }

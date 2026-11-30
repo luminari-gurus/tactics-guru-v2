@@ -6,7 +6,7 @@ import { encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
 import { AUTO_COLLECT_LOOT_KEY } from '../src/ui/autoCollectLootPreference';
 import { dispatch } from '../src/domain/turns';
-import { walkDungeon, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
+import { DUNGEON_OUTCOME_TIMEOUT_MS, walkDungeon, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
 import { battleTool, readSession, playCommand } from './helpers/battlePolicy';
 import { fighterDecision, rangerDecision, mageDecision } from './helpers/playerPolicy';
 import { journeyPreparation, rangerJourney, selectMageJourney, fighterJourney, FIGHTER_JOURNEY_SEED } from './helpers/dungeonFixtures';
@@ -20,7 +20,7 @@ async function seed(page:Page,s:DungeonState){
 
 async function continueDefeat(page:Page, touch:boolean) {
  const screen=page.locator('#dungeon-screen');
- await expect(screen.getByRole('heading',{name:'Dungeon defeat',exact:true})).toBeVisible();
+ await expect(screen.getByRole('heading',{name:'Dungeon defeat',exact:true})).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
  const final=await snapshot(page);
  const continueButton=screen.getByRole('button',{name:'Continue',exact:true});
  if(touch)await continueButton.tap();else await continueButton.press('Enter');
@@ -183,7 +183,7 @@ test('Fighter legal progression journey earns level three uses both abilities an
     }
    }
    const completed=await snapshot(page);
-   if(completed.phase!=='defeat')await expect(page.locator('#dungeon-screen')).toBeVisible();
+   if(completed.phase!=='defeat')await expect(page.locator('#dungeon-screen')).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
    // The movement-aware witness ends at a terminal defeat after both unlocks.
    if(completed.phase==='defeat'){expect(depth).toBe(witness.state.depth);expect(healed&&taunted).toBe(true);}
    else expect(completed.floors[depth-1].completed).toBe(slot+1);

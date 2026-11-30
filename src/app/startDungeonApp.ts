@@ -16,6 +16,7 @@ import { newDungeonEntryAction, type MenuDungeonReview } from './newDungeonEntry
 import { createDungeonStorage, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
 import { dungeonElement as el, renderDungeon } from '../ui/dungeon';
 import { BattleDialogs, type DialogChoice } from '../ui/dialogs';
+import { downloadSerializedBattleLog } from '../ui/battleLog';
 import type { RunBattleHost } from '../phaser/BattleScene';
 import { mountBattleLayout } from '../ui/battleLayout';
 import { diagnosticsSnapshot } from '../diagnostics/browser';
@@ -47,6 +48,7 @@ const shell=document.querySelector<HTMLElement>('#battle-shell')!,panel=document
 let live=true,playing=false,startup=true,reviewing=false,loading=false,loadError=false,loadGeneration=0,host:RunBattleHost|null=null;
 let replacing=false;
 let defeatScreen: HTMLElement | null = null;
+const pendingDefeatKey = 'tactics-guru:pending-dungeon-defeat';
 let engine: ReturnType<typeof import('../phaser/start').createGame> | null = null;
 let deferredStart: (()=>void) | null = null;
 let pendingVictory: DungeonAutoCollectIntent | null = null;
@@ -150,6 +152,7 @@ function render(){
 }
 function resumeDungeon(review: ReturnType<DungeonSession['inspect']>, slot?: 'primary'|'backup') {
  if(!session.continue(review,slot))return false;
+ clearPendingDefeat();
  startup=false;stop();
  if(session.phase==='battle')void start();else render();
  return true;
@@ -181,7 +184,7 @@ async function replace(review:ReturnType<DungeonSession['inspect']>){
   const accepted=await session.replace(review,crypto.randomUUID(),newSeed(session.snapshot.seed));
   replacing=false;
   if(!live)return;
-  if(accepted){startup=false;stop();dialogs.close();render();screen.querySelector<HTMLElement>('h1')?.focus();if(session.hasUnsavedProgress)recovery();}
+  if(accepted){clearPendingDefeat();startup=false;stop();dialogs.close();render();screen.querySelector<HTMLElement>('h1')?.focus();if(session.hasUnsavedProgress)recovery();}
   else {render();recovery();}
  }finally{replacing=false;}
 }
@@ -221,6 +224,30 @@ function failedLoad(generation:number){
  if(!live||generation!==loadGeneration)return;
  stop();loadError=true;render();screen.querySelector<HTMLElement>('#dungeon-load-error')?.focus();
 }
+function rememberDefeat(battleLog: string) {
+ if(!session.savesProgress)return;
+ if(session.phase!=='defeat')return;
+ const {id,revision}=session.spatialBoundary;
+ try {
+  sessionStorage.setItem(pendingDefeatKey,JSON.stringify({id,revision,battleLog,pending:session.pendingDefeat()}));
+ }
+ catch { /* The result remains available in the current document. */ }
+}
+function restoreDefeat(review: ReturnType<DungeonSession['inspect']>) {
+ try {
+  const text=sessionStorage.getItem(pendingDefeatKey);
+  if(!text)return false;
+  const result=JSON.parse(text);
+  if(typeof result?.id!=='string'||!Number.isSafeInteger(result.revision)||typeof result.battleLog!=='string')return false;
+  if(!session.restoreDefeat(review,result.id,result.revision,result.pending))return false;
+  startup=false;
+  showDefeat(()=>downloadSerializedBattleLog(result.battleLog));
+  return true;
+ } catch { return false; }
+}
+function clearPendingDefeat() {
+ try { sessionStorage.removeItem(pendingDefeatKey); } catch { /* Storage is optional. */ }
+}
 function showDefeat(exportBattleLog: () => void){
  stop();
  const generation=loadGeneration;
@@ -245,11 +272,13 @@ async function finishDefeat(generation:number){
    whenVisible(generation,()=>void finishDefeat(generation));
    return;
   }
+  session.reconcileSavedDefeat();
   if(!confirmMenuDeparture(()=>session.savesProgress&&session.hasUnsavedProgress,recovery))return;
   const record=dungeonRunRecord(session.snapshot,Date.now());
   if(record) try {
    sessionStorage.setItem('tactics-guru:defeat-summary',JSON.stringify({record, retryHistory:!!storage&&session.hasUnsavedProgress}));
   } catch { /* The menu remains accessible without temporary storage. */ }
+  clearPendingDefeat();
   location.assign(routeHref('menu',import.meta.env.BASE_URL));
  }finally{finishingDefeat=false;}
 }
@@ -281,7 +310,7 @@ async function start(){
     document.querySelector<HTMLElement>('#battle-heading h1')!.textContent=title;
     document.querySelector<HTMLElement>('#board-caption')!.textContent='Tap to select · Drag to pan · Wheel/pinch to zoom · Arrows and Enter to select';
     restart.textContent='Start new dungeon';persistence.hidden=false;persistence.replaceChildren(...(storage?[button('Save recovery',recovery)]:[]),el('span',session.status), returnLink());
-    host={catalog:battle.catalog,session:battle,dialogs,sound,guidance:guidanceForRun(state.id),modalTransition:()=>{},ended:exportBattleLog=>{
+    host={catalog:battle.catalog,session:battle,dialogs,sound,showOutcomeCutscenes:true,rememberDefeat,guidance:guidanceForRun(state.id),modalTransition:()=>{},ended:exportBattleLog=>{
      if(!live||!playing||generation!==loadGeneration)return;
      // This callback follows encounter-return presentation (including #397's
      // cutscene completion). Capture once before stop invalidates old work.
@@ -352,7 +381,7 @@ if(!storage){
   else if(action==='unsaved')playUnsavedDungeon();
   else void replace(review);
  }else if(entryIntent==='recovery')void recovery();
- else if(!resumeDungeon(review)){
+ else if(!restoreDefeat(review)&&!resumeDungeon(review)){
   if(entryIntent==='continue'&&resumableDungeonSlot(review))void recovery();
   else goToMenu();
  }

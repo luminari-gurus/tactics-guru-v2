@@ -125,7 +125,15 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       const old = inspectSlots();
       if (Object.values(old).some(s => s.status === 'unavailable')) return { ok: false, reason: 'unavailable' };
       if (Object.values(old).some(s => s.status === 'invalid')) return { ok: false, reason: 'recoveryRequired' };
-      if (expectedPrimary !== undefined && old.primary.text !== expectedPrimary) return { ok: false, reason: 'changed' };
+      if (expectedPrimary !== undefined && old.primary.text !== expectedPrimary) {
+        // Another owner may have saved this exact defeat while our retry was queued.
+        // Its primary and rollback checkpoint are already in place.
+        if (state.phase === 'defeat' && old.primary.status === 'valid' && old.primary.text === encoded.text) {
+          lastWritten = old.primary.text;
+          return { ok: true };
+        }
+        return { ok: false, reason: 'changed' };
+      }
       const reviewed = withRecentBackup(old);
       if (expectedBackup && !sameSlot(reviewed.backup, expectedBackup)) return { ok: false, reason: 'changed' };
       if (state.phase !== 'defeat' && [reviewed.primary, reviewed.backup].some(slot =>

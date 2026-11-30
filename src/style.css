@@ -122,6 +122,8 @@ dialog button { touch-action: manipulation; }
 .battle-mode .battle-commit { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
 .battle-mode dialog { color:var(--ink); background:var(--panel); border-color:var(--gold); }
 .battle-mode #battle-dialog-message { white-space:pre-line; overflow-wrap:anywhere; }
+.cutscene-video { display:block; width:min(720px, 80vw, 105dvh); max-width:100%; aspect-ratio:16 / 9; background:#111; }
+.battle-mode #battle-dialog:has(.cutscene-video) { max-width:calc(100vw - 48px); }
 .battle-mode #battle-log-filters { display:flex; flex-wrap:wrap; gap:6px; }
 .battle-mode #battle-log-filters button { min-width:44px; }
 .battle-mode #battle-log { padding-inline-start:24px; }

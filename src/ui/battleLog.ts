@@ -147,7 +147,10 @@ export function serializeBattleLog(log: BattleLogSnapshot, build: typeof __BUILD
 }
 
 export function downloadBattleLog(log: BattleLogSnapshot, build: typeof __BUILD_INFO__, versions: Versions): void {
-  const text = serializeBattleLog(log, build, versions);
+  downloadSerializedBattleLog(serializeBattleLog(log, build, versions));
+}
+
+export function downloadSerializedBattleLog(text: string): void {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;

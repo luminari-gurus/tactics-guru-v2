@@ -1,8 +1,8 @@
 import { HEAL_GOBLIN_CAST_LIMIT } from '../src/domain/constants';
 import { CURRENT_DUNGEON_ENCOUNTER_POLICY, dungeonBiome } from '../src/domain/dungeonEncounters';
 import { dungeonContent } from '../src/content/dungeon';
-import { openSavedDungeon, walkDungeon, acceptedDungeonSnapshot, settledDungeonSnapshot, expectSameProgress, reenterDungeonStair, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
-import { atEncounter, atStairApproach, checkedDungeon, hobgoblinDungeonBoundary, stagedMageAbility, snaredDefeatBoundary } from './helpers/dungeonFixtures';
+import { DUNGEON_OUTCOME_TIMEOUT_MS, openDungeonWithStorage, openSavedDungeon, walkDungeon, acceptedDungeonSnapshot, settledDungeonSnapshot, expectSameProgress, reenterDungeonStair, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
+import { atEncounter, atStairApproach, checkedDungeon, dungeonDefeatBoundary, dungeonGroundVictoryBoundary, hobgoblinDungeonBoundary, stagedMageAbility, snaredDefeatBoundary } from './helpers/dungeonFixtures';
 import { expect, railTest as test, test as dungeonTest, type Page } from './helpers/dungeonEntropy';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Locator } from '@playwright/test';
@@ -17,6 +17,7 @@ import { RUN_RECORD_KEYS } from '../src/persistence/runRecordsStorage';
 import { COMBAT_CONTROLS_KEY } from '../src/ui/combatControls';
 import { COMBAT_PACE_KEY } from '../src/ui/combatPacePreference';
 import { AUTO_COLLECT_LOOT_KEY } from '../src/ui/autoCollectLootPreference';
+import { ROUTINE_CUTSCENES_KEY } from '../src/ui/cutscenePreference';
 import { endTurn, battleTool, downloadCombatLog, readSession,playCommand,playUndo,checkActivePlaytime,checkBackgroundPlaytime } from './helpers/battlePolicy';
 import { playerDecision, fighterDecision } from './helpers/playerPolicy';
 import { journeyPreparation, shamanJourney } from './helpers/dungeonFixtures';
@@ -376,7 +377,7 @@ for(const {saved,autoCollect,title} of [
      const next:BattleState=JSON.parse(game.dataset.session!).state;
      if(next.commandCount>previousCount)return next;
     }
-   },state.commandCount,{timeout:5000});
+   },state.commandCount,{ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
    const next=await boundary.jsonValue();
    await boundary.dispose();
    if(next==='finished')break;
@@ -1142,6 +1143,282 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
  expect((await readSession(page)).state).toEqual(saved.activeBattle);expect((await readSession(page)).events).toEqual([]);
  await page.screenshot({path:test.info().outputPath('battle-resumed.png')});expect(errors).toEqual([]);
 });
+const cutsceneTest = test.extend({ routineCutscenes: true });
+function watchCutsceneRequests(page: Page) {
+ const requests = new Set<string>();
+ page.on('request', request => {
+  const path = new URL(request.url()).pathname;
+  if (path.includes('/cutscenes/')) requests.add(path.split('/').at(-1)!);
+ });
+ return requests;
+}
+
+for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autoplay blocked', 'tab preference'] as const) {
+ cutsceneTest(`dungeon victory cutscene: ${mode} preserves the earned loot`, async ({page,isMobile}) => {
+  cutsceneTest.setTimeout(45000);
+  const battle = dungeonGroundVictoryBoundary(1);
+  if (!battle) throw Error('Missing legal ground-loot victory boundary');
+  const requests = watchCutsceneRequests(page);
+  const clip = page.locator('video.cutscene-video');
+  const skip = page.getByRole('button', {name:'Skip cutscene'});
+  if (mode === 'missing') await page.route('**/cutscenes/*.mp4', route => route.fulfill({status:404}));
+  if (mode === 'autoplay blocked') await page.addInitScript(() => {
+   const play = HTMLMediaElement.prototype.play;
+   HTMLMediaElement.prototype.play = function () {
+    if (!this.matches('video.cutscene-video')) return play.call(this);
+    document.documentElement.dataset.cutsceneAutoplayBlocked = 'true';
+    return Promise.reject(new DOMException('Autoplay denied', 'NotAllowedError'));
+   };
+  });
+  await page.emulateMedia({reducedMotion:mode === 'reduced' ? 'reduce' : 'no-preference'});
+  if (mode === 'tab preference') {
+   await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (storageKey, value) {
+     if (this === localStorage && storageKey === key && !sessionStorage.getItem('test-allow-cutscene-save')) {
+      throw new DOMException('Preference write denied', 'QuotaExceededError');
+     }
+     setItem.call(this,storageKey,value);
+    };
+   }, ROUTINE_CUTSCENES_KEY);
+   const encoded = encodeDungeon(battle.snapshot);
+   if (!encoded.ok) throw Error(encoded.reason);
+   await openDungeonWithStorage(page,{[DUNGEON_KEYS.primary]:encoded.text},'./');
+   const settings = page.getByRole('button',{name:'Settings',exact:true});
+   const toggle = page.getByRole('checkbox',{name:'Play routine cutscenes'});
+   await settings.click();
+   await expect(toggle).toBeChecked();
+   await toggle.uncheck();
+   await expect(page.getByText('Your cutscene preference applies in this tab.')).toBeVisible();
+   await page.reload();
+   await settings.click();
+   await expect(toggle).not.toBeChecked();
+   await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
+   await page.getByRole('button',{name:'Continue',exact:true}).click();
+   await expectDungeonResumed(page);
+  } else await openSavedDungeon(page,battle.snapshot);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const autoCollect = mode === 'skip';
+  await page.evaluate(({cutsceneKey,lootKey,enabled,autoCollect}) => {
+   if (enabled !== null) localStorage.setItem(cutsceneKey,enabled ? 'on' : 'off');
+   localStorage.setItem(lootKey,autoCollect ? 'on' : 'off');
+   document.addEventListener('ended', event => {
+    if (event.target instanceof HTMLVideoElement && event.target.matches('.cutscene-video')) {
+     document.documentElement.dataset.cutsceneEnded = 'true';
+    }
+   },true);
+  },{cutsceneKey:ROUTINE_CUTSCENES_KEY,lootKey:AUTO_COLLECT_LOOT_KEY,enabled:mode === 'tab preference' ? null : mode !== 'disabled',autoCollect});
+  await playCommand(page,battle.command);
+  if (mode === 'skip' || mode === 'complete') {
+   await expect(skip).toBeFocused();
+   await expect.poll(() => clip.evaluate(video => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
+   await expect(page.locator('#dungeon-map')).toBeHidden();
+   if (mode === 'skip') {
+    if (isMobile) await skip.tap();
+    else await page.keyboard.press('Enter');
+   } else {
+    await expect(page.locator('html')).toHaveAttribute('data-cutscene-ended','true');
+   }
+  }
+  await expect(page.locator('#dungeon-map')).toBeVisible();
+  await expect(clip).toHaveCount(0);
+  if (mode === 'autoplay blocked') await expect(page.locator('html')).toHaveAttribute('data-cutscene-autoplay-blocked','true');
+  expect([...requests]).toEqual(mode === 'disabled' || mode === 'reduced' || mode === 'tab preference' ? [] : ['victory.mp4']);
+  const entry = battle.snapshot.encounterEntry!;
+  await expect.poll(async () => (await snapshot(page)).floors[0]).toMatchObject({
+   completed:1,position:autoCollect ? entry.contact : entry.origin,
+   loot:[{slot:entry.slot,cell:entry.contact,remaining:autoCollect ? 0 : 1}],
+  });
+  const notice = page.locator('.dungeon-status');
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText('Victory! Encounter cleared.');
+  const settled = (await snapshot(page)).floors[0];
+  requests.clear();
+  await page.reload();
+  await expectDungeonResumed(page);
+  await expect(page.locator('#dungeon-map')).toBeVisible();
+  await expect(clip).toHaveCount(0);
+  expect((await snapshot(page)).floors[0]).toEqual(settled);
+  expect(requests.size).toBe(0);
+  if (mode === 'tab preference') {
+   await page.evaluate(() => sessionStorage.setItem('test-allow-cutscene-save','yes'));
+   await page.getByRole('link',{name:'Main menu',exact:true}).click();
+   const settings = page.getByRole('button',{name:'Settings',exact:true});
+   const toggle = page.getByRole('checkbox',{name:'Play routine cutscenes'});
+   await settings.click();
+   await expect(toggle).not.toBeChecked();
+   await toggle.check();
+   const saved = await page.evaluate(key => [localStorage.getItem(key), sessionStorage.getItem(key)],ROUTINE_CUTSCENES_KEY);
+   expect(saved).toEqual(['on',null]);
+   await page.reload();
+   await settings.click();
+   await expect(toggle).toBeChecked();
+  }
+ });
+}
+
+for (const mode of ['skip', 'disabled', 'reload'] as const) {
+ cutsceneTest(`dungeon defeat cutscene: ${mode} reaches the main menu summary`, async ({page,isMobile}) => {
+  cutsceneTest.setTimeout(45000);
+  const battle = dungeonDefeatBoundary(28);
+  const requests = watchCutsceneRequests(page);
+  const clip = page.locator('video.cutscene-video');
+  const skip = page.getByRole('button',{name:'Skip cutscene'});
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await openSavedDungeon(page,battle.snapshot);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  await page.evaluate(({key,enabled}) => localStorage.setItem(key,enabled ? 'on' : 'off'),
+   {key:ROUTINE_CUTSCENES_KEY,enabled:mode !== 'disabled'});
+  await playCommand(page,battle.command);
+  if (mode !== 'disabled') {
+   await expect(page.getByRole('dialog',{name:'Defeat',exact:true})).toBeVisible();
+   await expect(skip).toBeFocused();
+   await expect.poll(() => clip.evaluate(video => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
+   if (mode === 'reload') {
+    await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).payload.phase,
+     DUNGEON_KEYS.primary)).toBe('defeat');
+    expect([...requests]).toEqual(['defeat.mp4']);
+    requests.clear();
+    await page.reload();
+    await expectDungeonResumed(page);
+   } else if (isMobile) await skip.tap();
+   else await page.keyboard.press('Enter');
+  }
+  const result = page.locator('#dungeon-screen');
+  await expect(result.getByRole('heading',{name:'Dungeon defeat',exact:true})).toBeVisible();
+  await expect(result.getByRole('button',{name:'Export combat log',exact:true})).toBeEnabled();
+  if (mode === 'reload') {
+   const log = await downloadCombatLog(page, button => isMobile ? button.tap() : button.press('Enter'));
+   expect(log.groups.at(-1)?.entries.at(-1)).toMatchObject({
+    type:'battleEnded', result:{outcome:'playerLoss'}, text:'Defeat',
+   });
+  }
+  const proceed = result.getByRole('button',{name:'Continue',exact:true});
+  if (isMobile) await proceed.tap();
+  else await proceed.click();
+  const summary = page.getByRole('dialog',{name:'Dungeon defeat',exact:true});
+  await expect(summary).toBeVisible();
+  await expect(summary).toContainText('Active playtime');
+  await expect(clip).toHaveCount(0);
+  expect([...requests]).toEqual(mode === 'skip' ? ['defeat.mp4'] : []);
+  await expect.poll(() => historyRows(page)).toMatchObject([{id:battle.snapshot.id,outcome:'defeat'}]);
+  if (mode === 'reload') {
+   await page.reload();
+   await expect(page.locator('#main-menu')).toBeVisible();
+   await expect(summary).toHaveCount(0);
+   expect(await historyRows(page)).toMatchObject([{id:battle.snapshot.id,outcome:'defeat'}]);
+  }
+ });
+}
+
+for (const mode of ['recovers the result', 'keeps a replacement save', 'rejects a different defeat', 'accepts an identical concurrent save', 'rechecks after writer admission is denied'] as const) {
+ cutsceneTest(`dungeon defeat cutscene: reload with a pending save ${mode}`,
+  { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile}) => {
+   cutsceneTest.setTimeout(45000);
+   const battle = dungeonDefeatBoundary(28);
+   const requests = watchCutsceneRequests(page);
+   const holder = await page.context().newPage();
+   if (mode === 'rechecks after writer admission is denied') {
+    await page.addInitScript(key => {
+     const prototype = Object.getPrototypeOf(navigator.locks) as LockManager;
+     prototype.request = new Proxy(prototype.request, {apply(target, locks, args) {
+      if (args[0] !== key || !args[1]?.ifAvailable) return Reflect.apply(target, locks, args);
+      return Reflect.apply(target, locks, [args[0],args[1],(lock: Lock | null) => {
+       if (!lock) document.documentElement.dataset.defeatWriterDenied = 'true';
+       return args[2](lock);
+      }]);
+     }});
+    },DUNGEON_KEYS.primary+':writer');
+   }
+   try {
+    await holder.goto('./');
+    await page.bringToFront();
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await openSavedDungeon(page,battle.snapshot);
+    await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+    await holder.evaluate(key => new Promise<void>(acquired => {
+     void navigator.locks.request(key, () => new Promise<void>(release => {
+      window.addEventListener('release-defeat-save', () => release(), {once:true});
+      acquired();
+     }));
+    }),mode === 'rechecks after writer admission is denied' ? DUNGEON_KEYS.primary+':writer' : DUNGEON_KEYS.primary);
+
+    await playCommand(page,battle.command);
+    const clip = page.locator('video.cutscene-video');
+    await expect(page.getByRole('dialog',{name:'Defeat',exact:true})).toBeVisible();
+    await expect.poll(() => clip.evaluate(video => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
+    const savedPhase = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).payload.phase,DUNGEON_KEYS.primary);
+    expect(await savedPhase()).toBe('battle');
+    const defeated = await snapshot(page);
+    expect(defeated.phase).toBe('defeat');
+    expect([...requests]).toEqual(['defeat.mp4']);
+    requests.clear();
+
+    const commitFromOtherTab = async (state: DungeonState) => {
+     const encoded = encodeDungeon(state);
+     if (!encoded.ok) throw Error(encoded.reason);
+     await holder.evaluate(({key,text}) => {
+      localStorage.setItem(key,text);
+      window.dispatchEvent(new Event('release-defeat-save'));
+     },{key:DUNGEON_KEYS.primary,text:encoded.text});
+     return encoded.text;
+    };
+    const result = page.locator('#dungeon-screen');
+    if (mode === 'keeps a replacement save') {
+     await commitFromOtherTab(freshDungeon('replacement-after-defeat',13));
+     await page.reload();
+     await expectDungeonResumed(page);
+     await expect(page.locator('#dungeon-map')).toBeVisible();
+     expect((await snapshot(page)).id).toBe('replacement-after-defeat');
+     expect(await savedPhase()).toBe('ready');
+    } else if (mode === 'rejects a different defeat') {
+     const other = {...defeated, stats:{...defeated.stats!, enemiesKilled:defeated.stats!.enemiesKilled+1}};
+     const saved = await commitFromOtherTab(other);
+     await page.reload();
+     await expect(page.locator('#main-menu')).toBeVisible();
+     await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeDisabled();
+     await expect(page.getByRole('button',{name:'Export combat log',exact:true})).toHaveCount(0);
+     expect(await page.evaluate(key => localStorage.getItem(key),DUNGEON_KEYS.primary)).toBe(saved);
+    } else {
+     await page.reload();
+     await expectDungeonResumed(page);
+     await expect(result.getByRole('heading',{name:'Dungeon defeat',exact:true})).toBeFocused();
+     expect(await snapshot(page)).toEqual(defeated);
+     expect(await savedPhase()).toBe('battle');
+     const activate = (button: Locator) => isMobile ? button.tap() : button.press('Enter');
+     const log = await downloadCombatLog(page,activate);
+     expect(log.groups.at(-1)?.entries.at(-1)).toMatchObject({
+      type:'battleEnded',result:{outcome:'playerLoss'},text:'Defeat',
+     });
+     const proceed = result.getByRole('button',{name:'Continue',exact:true});
+     if (mode === 'accepts an identical concurrent save' || mode === 'rechecks after writer admission is denied') {
+      if (mode === 'rechecks after writer admission is denied') {
+       await expect(page.locator('html')).toHaveAttribute('data-defeat-writer-denied','true');
+      }
+      const rollback = await page.evaluate(key => localStorage.getItem(key),DUNGEON_KEYS.backup);
+      const saved = await commitFromOtherTab(defeated);
+      const warnings: string[] = [];
+      page.on('dialog', async dialog => { warnings.push(dialog.message()); await dialog.accept(); });
+      await activate(proceed);
+      await expect(page.getByRole('dialog',{name:'Dungeon defeat',exact:true})).toBeVisible();
+      expect(warnings).toEqual([]);
+      const slots = await page.evaluate(keys => [localStorage.getItem(keys.primary),localStorage.getItem(keys.backup)],DUNGEON_KEYS);
+      expect(slots).toEqual([saved,rollback]);
+     } else {
+      await activate(proceed);
+      await expect(page.locator('#main-menu')).toHaveCount(0);
+      await holder.evaluate(() => window.dispatchEvent(new Event('release-defeat-save')));
+      await expect(page.getByRole('dialog',{name:'Dungeon defeat',exact:true})).toBeVisible();
+     }
+     expect(await savedPhase()).toBe('defeat');
+     await expect.poll(() => historyRows(page)).toMatchObject([{id:battle.snapshot.id,outcome:'defeat'}]);
+    }
+    await expect(clip).toHaveCount(0);
+    expect(requests.size).toBe(0);
+   } finally { await holder.close(); }
+ });
+}
+
 test('legal guardian reward, travel reload, backtracking and isolated saves', { tag: '@desktop-chromium-portrait-webkit' }, async({page,isMobile})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  const slot=2;
@@ -1152,7 +1429,7 @@ test('legal guardian reward, travel reload, backtracking and isolated saves', { 
  await expect(page.getByRole('dialog')).toContainText('Second Wind 1/1');
  await page.locator('#inspection-close').click();
  await expect(page.locator('#dungeon-progress')).not.toBeVisible();
- await playCommand(page,f.command);await expect(page.locator('#dungeon-screen')).toBeVisible();
+ await playCommand(page,f.command);await expect(page.locator('#dungeon-screen')).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
  const s=await snapshot(page),result=dispatch(f.snapshot.activeBattle!,f.command,dungeonBattle(f.snapshot)!.catalog);expect(result.ok).toBe(true);
  if(result.ok){const expected=acceptDungeonBattle(f.snapshot,result.state);expect(expected.ok).toBe(true);if(expected.ok){expect(s).toEqual({...expected.state,stats:expect.objectContaining({coverage:'since-upgrade',enemiesKilled:1,movesTaken:0})});expect(s.stats?.boundary).toEqual({battle:slot,command:result.state.commandCount});}}
  const rewards=page.getByRole('region',{name:'Rewards',exact:true});
@@ -1399,7 +1676,7 @@ test('hero progression commits once, heals at a threshold and survives inspectio
  await openSavedDungeon(page,f.snapshot);await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
  await (await battleTool(page, '#battle-party')).click();await expect(page.getByRole('dialog')).toContainText('Level 1');await page.locator('#inspection-close').click();
  await playCommand(page,f.command);
- await expect(page.locator('#dungeon-screen')).toBeVisible();
+ await expect(page.locator('#dungeon-screen')).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
  const reward=await snapshot(page);
  const leveled=reward.party.find((hero,i)=>hero.level>f.snapshot.party[i].level);
  if(!leveled)throw Error('Expected a hero to reach level 2');

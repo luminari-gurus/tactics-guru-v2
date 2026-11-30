@@ -4,7 +4,7 @@ import type { Locator, Page } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { openSavedDungeon, openDungeonWithStorage, dungeonSnapshot, acceptedDungeonSnapshot, expectSameProgress, walkDungeon, expectDungeonResumed, openDungeonInventory } from './helpers/dungeonTraversal';
+import { DUNGEON_OUTCOME_TIMEOUT_MS, openSavedDungeon, openDungeonWithStorage, dungeonSnapshot, acceptedDungeonSnapshot, expectSameProgress, walkDungeon, expectDungeonResumed, openDungeonInventory } from './helpers/dungeonTraversal';
 import { currentSight, neighbors, poiCell } from '../src/domain/exploration';
 import { generateMap } from '../src/map/generate';
 import { freshDungeon, floorDescriptor, floorMap, readDungeon, dungeonSeed, type DungeonState } from '../src/domain/dungeon';
@@ -43,7 +43,7 @@ test('ground loot: legal victory saves one item at contact and a manual pickup s
  if(!witness)throw Error('No legal ground-loot victory');
  await loadGroundLootBoundary(page,witness.snapshot);await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
  const before=await dungeonSnapshot(page),entry=before.encounterEntry!;
- await playCommand(page,witness.command);await expect(page.locator('#dungeon-map')).toBeVisible();
+ await playCommand(page,witness.command);await expect(page.locator('#dungeon-map')).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
  await expectDungeonMovementVisible(page);
  const won=await dungeonSnapshot(page),floor=won.floors[won.depth-1],loot=floor.loot!;
  expect(won).toMatchObject({phase:'ready',offer:null,activeBattle:null});
@@ -1221,7 +1221,7 @@ test('a second dungeon encounter reuses the engine after a legal victory without
  await expect(page.locator('canvas')).toHaveCount(1);
  const canvas=await page.locator('#game canvas').elementHandle();if(!canvas)throw Error('Missing initial battle canvas');
  await playCommand(page,witness.command);
- await expect(page.getByRole('heading',{name:'Saved reward choice',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Saved reward choice',exact:true})).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
  const won=await dungeonSnapshot(page);
  expect(won.phase).toBe('reward');expect(won.floors[0].completed).toBe(1);expect(won.activeBattle).toBeNull();
  const decline=page.getByRole('button',{name:'Decline reward',exact:true});
@@ -1288,7 +1288,7 @@ test('warm maximum-size floor step responsiveness meets the established budget a
  const canvasIdentity=()=>canvas.evaluate(node=>({connected:node.isConnected,sameCanvas:node===document.querySelector('#game canvas'),count:document.querySelectorAll('canvas').length,timeOrigin:performance.timeOrigin}));
  const originalCanvas=await canvasIdentity();
  await playCommand(page,witness.command);
- await expect(page.getByRole('heading',{name:'Saved reward choice',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Saved reward choice',exact:true})).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
  const won=await dungeonSnapshot(page);
  expect(won.phase).toBe('reward');expect(won.floors[0].completed).toBe(1);expect(won.activeBattle).toBeNull();
  const decline=page.getByRole('button',{name:'Decline reward',exact:true});
