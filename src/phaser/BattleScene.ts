@@ -12,7 +12,7 @@ import { measurements, setBattleAudioDiagnostics } from '../diagnostics/browser'
 import type { Point, BoardRegion } from '../geometry/iso';
 import { BattleHud, unitFeedback } from '../ui/hud';
 import { BattleDialogs } from '../ui/dialogs';
-import { createBattleLogContent, downloadBattleLog } from '../ui/battleLog';
+import { createBattleLogContent, downloadBattleLog, downloadSerializedBattleLog, serializeBattleLog } from '../ui/battleLog';
 import { battleCutscenes, playCutscene } from '../ui/cutscene';
 import { menuReturnLink } from '../ui/menuReturn';
 import { track } from '../telemetry/telemetry';
@@ -34,6 +34,7 @@ export interface RunBattleHost {
   guidance?: ClassGuidanceRun;
   sound: { enabled: boolean }; modalTransition: () => void;
   showOutcomeCutscenes?: boolean;
+  rememberDefeat?: (battleLog: string) => void;
   ended: (exportBattleLog: () => void) => void; restart: () => void;
 }
 export const FIRST_BATTLE_MAP_ID = 'map:forest_ruins';
@@ -154,20 +155,21 @@ export class BattleScene extends Phaser.Scene {
       if (ready && !dialogs.open && session.phase === 'ended' && !outcomeShown && outcome !== 'ongoing') {
         outcomeShown = true;
         const clip = battleCutscenes[outcome];
-        const showResult = () => {
-          if (!live) return;
-          if (this.host) {
-            const exportBattleLog = downloadBattleLog.bind(null,hud.logSnapshot(),__BUILD_INFO__,session.state.versions);
-            queueMicrotask(() => { if (live) this.host?.ended(exportBattleLog); });
-            return;
-          }
+        const host = this.host;
+        if (host) {
+          const battleLog = serializeBattleLog(hud.logSnapshot(), __BUILD_INFO__, session.state.versions);
+          if (outcome === 'playerLoss') host.rememberDefeat?.(battleLog);
+          const showResult = () => queueMicrotask(() => {
+            if (live) host.ended(() => downloadSerializedBattleLog(battleLog));
+          });
+          if (enteredOngoing && host.showOutcomeCutscenes) playCutscene(dialogs, clip, outcomePresentation.signal, showResult);
+          else showResult();
+        } else {
           dialogs.showChoices(clip.title, 'Battle complete. Restart for a fresh battle.', [
             { id: 'dialog-restart', label: 'Restart battle', run: () => this.requestRestart() },
             ...(returnToMenu ? [{ id: 'save-main-menu', label: 'Main menu', run: returnToMenu }] : []),
           ], () => {});
-        };
-        if (enteredOngoing && this.host?.showOutcomeCutscenes) playCutscene(dialogs, clip, outcomePresentation.signal, showResult);
-        else showResult();
+        }
       }
     };
     const openRadial=(cell:CellPosition, mode:'hold'|'tap', origin:Point)=>{
