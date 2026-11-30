@@ -147,6 +147,31 @@ leaderboard API disabled. The game assets still need to be reachable from the
 static site or otherwise available to the browser. #647 will add the ranked
 start failure path that offers local play.
 
+### Browser smoke test from Cloudflare Pages
+
+1. Open the approved staging Pages preview in a clean Chromium profile. Use
+   the exact preview origin configured in the staging API allowlist.
+2. In DevTools Console on that page, run the following with the actual staging
+   API hostname. Keep the browser's certificate validation enabled.
+
+   ```js
+   const response = await fetch('https://leaderboard-api-staging.example.com/leaderboard/healthz', {
+     credentials: 'omit',
+   });
+   if (response.status !== 200 || (await response.json()).status !== 'ok') {
+     throw new Error('Staging leaderboard health check failed');
+   }
+   ```
+
+3. In DevTools Network, confirm the request returned 200 over HTTPS and the
+   response's `Access-Control-Allow-Origin` matches `location.origin`. For the
+   denied-origin check, run the same fetch from a Pages preview outside the
+   allowlist and confirm that the browser rejects it.
+4. Enable DevTools network request blocking for the staging API hostname,
+   reload the approved preview, and choose **New Game**. Confirm that the
+   dungeon map opens. Record the Pages preview URL, source revision, API image
+   digest, browser version, and outcomes with the staging drill results.
+
 ## Account API
 
 In each deployment environment file, set `LEADERBOARD_SUPABASE_URL` to the exact
@@ -262,29 +287,46 @@ restore drill uses synthetic staging data. Keep any exercise using a sensitive
 snapshot in a production-equivalent, access-controlled recovery environment.
 
 ```sh
-# On the restore host, with the copied snapshot and original drill receipts available:
-cd /srv/tactics-leaderboard
-restored() { docker compose -p tactics-leaderboard-restore --env-file /etc/tactics-leaderboard/restore.env -f compose.yaml -f compose.staging.yaml "$@"; }
-docker volume create --driver local tactics-leaderboard-restore-data
-restored config --quiet
-restored pull api
-restored run -T --rm --no-deps --entrypoint sh api -ec '
-  umask 077
-  test ! -e "$LEADERBOARD_DB_PATH-wal" && test ! -e "$LEADERBOARD_DB_PATH-shm"
-  set -C
-  cat > "$LEADERBOARD_DB_PATH"
-' < "$snapshot"
-restored run --rm --no-deps api migrate
-restored up -d --wait api
-restored restart api
-restored up -d --wait api
+# On the restore host, set snapshot to the absolute path of the copied file.
+(
+  set -euo pipefail
+  cd /srv/tactics-leaderboard
+  restored() { docker compose -p tactics-leaderboard-restore --env-file /etc/tactics-leaderboard/restore.env -f compose.yaml -f compose.staging.yaml "$@"; }
+  docker volume create --driver local tactics-leaderboard-restore-data
+  restored config --quiet
+  restored pull api
+  restored run -T --rm --no-deps --entrypoint sh api -ec '
+    umask 077
+    for path in "$LEADERBOARD_DB_PATH" "$LEADERBOARD_DB_PATH-wal" "$LEADERBOARD_DB_PATH-shm"; do
+      if [ -e "$path" ] || [ -L "$path" ]; then
+        printf "Restore target is not empty: %s\n" "$path" >&2
+        exit 1
+      fi
+    done
+    set -C
+    cat > "$LEADERBOARD_DB_PATH"
+  ' < "$snapshot"
+  restored run --rm --no-deps api migrate
+  restored up -d --wait api
+  restored restart api
+  restored up -d --wait api
 
-audit restored counts | jq -S . > /tmp/leaderboard-restored-counts.json
-diff -u <(jq -S . /tmp/leaderboard-stage-counts.json) /tmp/leaderboard-restored-counts.json
-for identity in $(jq -r '.attempts[] | "players/\(.playerId)/attempts/\(.runId)"' /tmp/leaderboard-stage-fixtures.json); do
-  audit restored "$identity" | jq -S . > /tmp/leaderboard-restored-attempt.json
-  diff -u <(jq -S --arg id "${identity##*/}" '.attempts[] | select(.runId == $id)' /tmp/leaderboard-stage-fixtures.json) /tmp/leaderboard-restored-attempt.json
-done
+  audit_dir="$(mktemp -d)"
+  trap 'rm -rf -- "$audit_dir"' EXIT
+
+  jq -eS . /tmp/leaderboard-stage-counts.json > "$audit_dir/source-counts.json"
+  audit restored counts | jq -eS . > "$audit_dir/restored-counts.json"
+  diff -u "$audit_dir/source-counts.json" "$audit_dir/restored-counts.json"
+
+  jq -er '.attempts[] | "players/\(.playerId)/attempts/\(.runId)"' \
+    /tmp/leaderboard-stage-fixtures.json > "$audit_dir/attempt-paths"
+  while IFS= read -r identity; do
+    jq -eS --arg id "${identity##*/}" '.attempts[] | select(.runId == $id)' \
+      /tmp/leaderboard-stage-fixtures.json > "$audit_dir/source-attempt.json"
+    audit restored "$identity" | jq -eS . > "$audit_dir/restored-attempt.json"
+    diff -u "$audit_dir/source-attempt.json" "$audit_dir/restored-attempt.json"
+  done < "$audit_dir/attempt-paths"
+)
 ```
 
 Use Bash and `jq` for the comparisons. A clean synthetic drill has two profiles,
