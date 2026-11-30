@@ -40,7 +40,7 @@ jobs:
       - run: npm run test:verification-tooling && npm run test:verification
       - run: npm run build
       - run: node --test tests/tooling/verification-browser.test.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: issue219-owned-process-qualification

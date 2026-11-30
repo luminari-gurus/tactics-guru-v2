@@ -68,7 +68,7 @@ jobs:
           JS
           npm run build
           npm run test:browser -- -c playwright.exploration.config.ts tests/dungeon-exploration.spec.ts --project=landscape-webkit -g 'unavailable battle modules preserve dungeon exploration, recovery and the saved encounter' --diagnostics
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: issue-257-startup-${{ github.run_id }}-${{ github.run_attempt }}

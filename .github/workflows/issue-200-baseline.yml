@@ -99,7 +99,7 @@ jobs:
           npm run --silent measure:verification -- compare "$RECEIPT/report.json" "$RECEIPT/report.json" > "$RECEIPT/self-comparison.json"
           cat "$RECEIPT/summary.md" >> "$GITHUB_STEP_SUMMARY"
         timeout-minutes: 5
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: issue208-qualification-${{ github.run_id }}-${{ github.run_attempt }}
@@ -133,7 +133,7 @@ jobs:
       - name: Discover the full browser case manifest
         run: npm run verify:batches -- discover verification-receipts/serial/discovery-plan
         timeout-minutes: 3
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: issue208-discovery-${{ github.run_id }}-${{ github.run_attempt }}
           path: verification-receipts/serial/discovery-plan/plan.json
@@ -198,7 +198,7 @@ jobs:
         id: seal
         run: npm run verify:batches -- seal-build verification-receipts/serial/bundle verification-receipts/serial/discovery-plan/plan.json
         timeout-minutes: 3
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: issue208-build-${{ github.run_id }}-${{ github.run_attempt }}
@@ -207,7 +207,7 @@ jobs:
           compression-level: 1
           if-no-files-found: warn
       - name: Upload preparation metadata for aggregation
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         if: always()
         with:
           name: issue208-build-${{ github.run_id }}-${{ github.run_attempt }}-metadata
@@ -265,7 +265,7 @@ jobs:
           npm run verify:batches -- ready verification-receipts/serial/bundle \
             "$SERIAL_BATCH_ID" "verification-receipts/serial/jobs/$SERIAL_BATCH_ID"
         timeout-minutes: 5
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: startsWith(inputs.mode, 'parallel-')
         with:
           name: issue208-ready-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}
@@ -285,7 +285,7 @@ jobs:
           timeout --signal=TERM --kill-after=15s 65m npm run verify:batches -- run \
             verification-receipts/serial/bundle "$SERIAL_BATCH_ID" "verification-receipts/serial/jobs/$SERIAL_BATCH_ID"
         timeout-minutes: 66
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: issue208-receipts-${{ github.run_id }}-${{ matrix.id }}-${{ github.run_attempt }}
@@ -326,7 +326,7 @@ jobs:
           SERIAL_FULL_TOOLING_RESULT: ${{ inputs.mode == 'parallel-full' && needs.tooling.result || '' }}
           SERIAL_FULL_BATCH_RESULT: ${{ inputs.mode == 'parallel-full' && needs.batch.result || '' }}
         run: node scripts/verification-batches.mjs aggregate verification-receipts/serial/bundle verification-receipts/serial/downloads verification-receipts/serial/aggregate
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: issue208-aggregate-${{ github.run_id }}-${{ github.run_attempt }}
@@ -366,7 +366,7 @@ jobs:
       - name: Execute full regression with original limits
         run: npm run verify:full
         timeout-minutes: 390
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: full-verify-${{ github.run_id }}-${{ github.run_attempt }}
