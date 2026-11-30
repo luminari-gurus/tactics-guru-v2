@@ -9,6 +9,9 @@ import { mountCutscenePreference } from './cutscenePreference';
 import { mountAutoCollectLootPreference } from './autoCollectLootPreference';
 import { mountClassGuidancePreferences } from './classGuidancePreferences';
 import { mountCombatPacePreference } from './combatPacePreference';
+import type { AccountCallback } from '../accounts/links';
+import { createPlayerAccount } from '../accounts/playerAccount';
+import { mountPlayerAccount } from './playerAccount';
 import { mountRunRecords } from './runRecords';
 import './mainMenu.css';
 export const menuDefinition = [
@@ -42,7 +45,7 @@ function retryDefeatHistory(history: RunHistory, record: RunRecord | null) {
   }
 }
 
-export function startMainMenu() {
+export function startMainMenu(accountCallback: AccountCallback | null = null) {
   document.title = 'Tactics Guru';
   document.body.classList.add('main-menu-page');
   for (const id of ['game', 'battle-shell']) document.getElementById(id)!.hidden = true;
@@ -95,6 +98,23 @@ export function startMainMenu() {
     });
   }
   const runHistory = new RunHistory('dungeon');
+  const account = createPlayerAccount();
+  function showRecords(callback?: AccountCallback) {
+    show('Hall of Records', () => {
+      const disposeAccount = mountPlayerAccount(body, account, callback);
+      const local = element('section');
+      local.setAttribute('aria-label', 'Device records');
+      body.append(local);
+      if (account) {
+        local.className = 'device-records';
+        local.append(element('h3', 'Device records'));
+      }
+      const history = element('div');
+      local.append(history);
+      const disposeRecords = mountRunRecords(history, runHistory.store, runHistory.whenIdle());
+      disposeContent = () => { disposeRecords(); disposeAccount(); };
+    });
+  }
   const actionsMenu: Record<string, () => void> = {
     continue: () => {
       if (refresh().resumable) location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'continue'));
@@ -121,7 +141,7 @@ export function startMainMenu() {
         body.append(confirm);
       });
     },
-    records: () => show('Hall of Records', () => { disposeContent = mountRunRecords(body, runHistory.store, runHistory.whenIdle()); }),
+    records: () => showRecords(),
     settings: () => show('Settings', () => {
       body.append(element('p', 'Use the in-game Sound controls to enable or mute audio. Sound starts after your interaction.'));
       mountCombatControlsPreference(body);
@@ -180,6 +200,10 @@ export function startMainMenu() {
       const records=element('button','Hall of Records');records.type='button';records.onclick=()=>{invoker=buttons.get('records')!;actionsMenu.records();};
       actions.append(newGame,records);body.append(actions);
     });
+  }
+  if (accountCallback) {
+    buttons.get('records')?.focus();
+    showRecords(accountCallback);
   }
   for (const event of ['focus', 'pageshow', 'storage']) window.addEventListener(event, refresh);
   document.addEventListener('keydown', event => {

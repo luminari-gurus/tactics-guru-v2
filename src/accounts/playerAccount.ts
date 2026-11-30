@@ -1,0 +1,211 @@
+import { accountReturnUrl, type AccountCallback } from './links';
+
+export interface PlayerProfile {
+  readonly id: string;
+  readonly alias: string | null;
+}
+
+interface AccountConfig {
+  readonly api: string;
+  readonly provider: string;
+  readonly key: string;
+}
+
+interface BrowserSession {
+  readonly token: string;
+  readonly expiresAt: number;
+}
+
+interface PendingLink {
+  readonly verifier: string;
+  readonly expiresAt: number;
+}
+
+export class AccountError extends Error {
+  constructor(readonly code: string) { super(code); }
+}
+
+function exactOrigin(value: string | undefined, loopback = false): string | undefined {
+  if (!value) return;
+  try {
+    const url = new URL(value);
+    if (url.origin !== value) return;
+    if (url.protocol === 'https:' || (loopback && url.protocol === 'http:'
+      && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) return value;
+  } catch { /* An invalid account configuration disables the feature. */ }
+}
+
+export function createPlayerAccount(): PlayerAccount | undefined {
+  const api = exactOrigin(import.meta.env.VITE_LEADERBOARD_API_ORIGIN, true);
+  const provider = exactOrigin(import.meta.env.VITE_LEADERBOARD_SUPABASE_URL);
+  const key: string | undefined = import.meta.env.VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY;
+  if (api && provider && key?.match(/^sb_publishable_[\w-]+$/)) return new PlayerAccount({ api, provider, key });
+}
+
+async function accountFetch(url: string | URL, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, cache: 'no-store', credentials: 'omit', redirect: 'error',
+      referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(6500) });
+  } catch {
+    throw new AccountError('unavailable');
+  }
+}
+
+function base64url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+const tokenPattern = /^[\w-]+\.[\w-]+\.[\w-]+$/;
+
+export class PlayerAccount {
+  private session: BrowserSession | undefined;
+  private callbackProfile?: Promise<PlayerProfile>;
+  private readonly sessionKey: string;
+  private readonly linkKey: string;
+
+  constructor(private readonly config: AccountConfig) {
+    const namespace = `tactics-guru:account:${config.provider}:${accountReturnUrl().pathname}`;
+    this.sessionKey = `${namespace}:${config.api}:session`;
+    this.linkKey = `${namespace}:pending-link`;
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(this.sessionKey) ?? 'null') as Partial<BrowserSession> | null;
+      if (typeof stored?.token === 'string' && tokenPattern.test(stored.token)
+        && typeof stored.expiresAt === 'number' && Number.isFinite(stored.expiresAt)) {
+        this.session = { token: stored.token, expiresAt: stored.expiresAt };
+      }
+    } catch { /* Browser storage can be disabled or contain an old session. */ }
+  }
+
+  get expiresAt(): number | undefined {
+    return this.session?.expiresAt;
+  }
+
+  get canConnect(): boolean {
+    return this.session !== undefined || this.callbackProfile !== undefined;
+  }
+
+  private remember(session?: BrowserSession): void {
+    this.session = session;
+    try {
+      if (session) sessionStorage.setItem(this.sessionKey, JSON.stringify(session));
+      else sessionStorage.removeItem(this.sessionKey);
+    } catch { /* The active page can hold the session without tab storage. */ }
+  }
+
+  private provider(path: string | URL, body?: unknown, token?: string): Promise<Response> {
+    const headers: Record<string, string> = { apikey: this.config.key };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const url = new URL(path, `${this.config.provider}/auth/v1/`);
+    return accountFetch(url, { method: 'POST', headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  }
+
+  async sendLink(email: string): Promise<void> {
+    if (this.canConnect) throw new AccountError('alreadySignedIn');
+    let stored: string;
+    let previous: string | null;
+    let challenge: string;
+    try {
+      const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+      challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+      stored = JSON.stringify({ verifier, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+      previous = localStorage.getItem(this.linkKey);
+      localStorage.setItem(this.linkKey, stored);
+    } catch {
+      throw new AccountError('linkStorage');
+    }
+    try {
+      const url = new URL(`${this.config.provider}/auth/v1/otp`);
+      url.searchParams.set('redirect_to', accountReturnUrl().href);
+      const response = await this.provider(url, { email, create_user: true, code_challenge: challenge, code_challenge_method: 's256' });
+      if (!response.ok) throw new AccountError(response.status === 429 ? 'rateLimit' : 'sendFailed');
+    } catch (error) {
+      try {
+        if (localStorage.getItem(this.linkKey) === stored) {
+          if (previous === null) localStorage.removeItem(this.linkKey);
+          else localStorage.setItem(this.linkKey, previous);
+        }
+      } catch { /* A fresh request can create a verifier once storage is available. */ }
+      throw error;
+    }
+  }
+
+  finishLink(callback: AccountCallback): Promise<PlayerProfile> {
+    if (this.canConnect) return Promise.reject(new AccountError('alreadySignedIn'));
+    this.callbackProfile = this.exchangeLink(callback).finally(() => { this.callbackProfile = undefined; });
+    return this.callbackProfile;
+  }
+
+  private async exchangeLink(callback: AccountCallback): Promise<PlayerProfile> {
+    if (!callback.code) throw new AccountError('invalidLink');
+    let stored: string | null;
+    let pending: Partial<PendingLink> | null;
+    try {
+      stored = localStorage.getItem(this.linkKey);
+      pending = JSON.parse(stored ?? 'null');
+    } catch {
+      throw new AccountError('linkStorage');
+    }
+    if (typeof pending?.verifier !== 'string' || !/^[\w-]{43}$/.test(pending.verifier)
+      || typeof pending.expiresAt !== 'number' || pending.expiresAt <= Date.now()) throw new AccountError('missingLink');
+    const response = await this.provider('token?grant_type=pkce', { auth_code: callback.code, code_verifier: pending.verifier });
+    if (!response.ok) throw new AccountError(response.status < 500 ? 'invalidLink' : 'unavailable');
+    try {
+      if (localStorage.getItem(this.linkKey) === stored) localStorage.removeItem(this.linkKey);
+    } catch { /* The provider has already consumed the code. */ }
+    const data = await response.json();
+    if (typeof data?.access_token !== 'string' || data.access_token.length > 8192 || !tokenPattern.test(data.access_token)
+      || !Number.isSafeInteger(data.expires_in) || data.expires_in <= 0) throw new AccountError('unavailable');
+    // Keep only the short-lived access token in this tab. The provider's refresh token is never stored.
+    this.remember({ token: data.access_token, expiresAt: Date.now() + data.expires_in * 1000 });
+    return this.requestProfile('session', 'POST');
+  }
+
+  expire(): boolean {
+    if (!this.session || this.session.expiresAt > Date.now()) return false;
+    this.remember();
+    return true;
+  }
+
+  private async requestProfile(path: string, method: string, alias?: string): Promise<PlayerProfile> {
+    this.expire();
+    const session = this.session;
+    if (!session) throw new AccountError('sessionEnded');
+    const headers: Record<string, string> = { Authorization: `Bearer ${session.token}` };
+    if (alias !== undefined) headers['Content-Type'] = 'application/json';
+    const response = await accountFetch(`${this.config.api}/leaderboard/account/${path}`,
+      { method, headers, body: alias === undefined ? undefined : JSON.stringify({ alias }) });
+    if (this.session !== session || this.expire()) throw new AccountError('sessionEnded');
+    if (response.status === 401) {
+      this.remember();
+      throw new AccountError('sessionEnded');
+    }
+    const data = await response.json();
+    if (!response.ok) throw new AccountError(data?.error ?? 'unavailable');
+    if (typeof data?.id !== 'string' || !(data.alias === null || typeof data.alias === 'string')) {
+      throw new AccountError('unavailable');
+    }
+    if (this.session !== session || this.expire()) throw new AccountError('sessionEnded');
+    return { id: data.id, alias: data.alias };
+  }
+
+  profile(): Promise<PlayerProfile> {
+    return this.callbackProfile ?? this.requestProfile('session', 'POST');
+  }
+
+  saveAlias(alias: string): Promise<PlayerProfile> {
+    return this.requestProfile('profile', 'PATCH', alias);
+  }
+
+  async signOut(): Promise<boolean> {
+    const session = this.session;
+    this.remember();
+    if (!session) return true;
+    // Revoke on the API while the provider still recognizes the current session.
+    const revoke = await accountFetch(`${this.config.api}/leaderboard/account/session`,
+      { method: 'DELETE', headers: { Authorization: `Bearer ${session.token}` } }).catch(() => undefined);
+    const logout = await this.provider('logout?scope=local', undefined, session.token).catch(() => undefined);
+    return Boolean((revoke?.ok || revoke?.status === 401)
+      && (logout?.ok || logout?.status === 401 || logout?.status === 404));
+  }
+}
