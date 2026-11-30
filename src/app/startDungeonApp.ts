@@ -272,6 +272,7 @@ async function finishDefeat(generation:number){
    whenVisible(generation,()=>void finishDefeat(generation));
    return;
   }
+  session.reconcileSavedDefeat();
   if(!confirmMenuDeparture(()=>session.savesProgress&&session.hasUnsavedProgress,recovery))return;
   const record=dungeonRunRecord(session.snapshot,Date.now());
   if(record) try {

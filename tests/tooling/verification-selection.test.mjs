@@ -41,6 +41,34 @@ test('real discoveries preserve every retained ID with the approved desktop and 
   }
 });
 
+test('cutscene verification keeps distinct playback, input and save witnesses', () => {
+  const victory = 'dungeon victory cutscene: ';
+  const defeat = 'dungeon defeat cutscene: ';
+  const pending = defeat + 'reload with a pending save ';
+  const expected = {
+    [victory + 'skip preserves the earned loot']: ['desktop', 'landscape-webkit'],
+    [victory + 'complete preserves the earned loot']: ['mobile-portrait', 'desktop-webkit'],
+    [victory + 'disabled preserves the earned loot']: ['mobile-portrait'],
+    [victory + 'reduced preserves the earned loot']: ['desktop', 'portrait-webkit'],
+    [victory + 'missing preserves the earned loot']: ['desktop'],
+    [defeat + 'skip reaches the main menu summary']: ['mobile-landscape', 'portrait-webkit'],
+    [defeat + 'disabled reaches the main menu summary']: ['portrait-webkit'],
+    [defeat + 'reload reaches the main menu summary']: ['desktop'],
+    [pending + 'recovers the result']: ['desktop', 'portrait-webkit'],
+    [pending + 'keeps a replacement save']: ['desktop'],
+    [pending + 'rejects a different defeat']: ['portrait-webkit'],
+    [pending + 'accepts an identical concurrent save']: ['desktop'],
+    [pending + 'rechecks after writer admission is denied']: ['portrait-webkit'],
+    'main menu: routine cutscene preference persists after reload': ['desktop', 'acceptance-webkit-portrait'],
+  };
+  const cases = ['chromium', 'webkit-exploration', 'webkit-acceptance']
+    .flatMap(stage => after.selections[stage].tests)
+    .filter(row => row.title.includes('cutscene'))
+    .map(row => [row.title, row.project]);
+  const witnesses = Object.entries(expected).flatMap(([title, profiles]) => profiles.map(profile => [title, profile]));
+  assert.deepEqual(cases.sort(), witnesses.sort());
+});
+
 test('battle-log journey and control checks have separate case identities on the intended profiles', () => {
   for (const [stage, fullProject, shortProjects] of [
     ['chromium', 'desktop', ['mobile-landscape', 'mobile-portrait']],

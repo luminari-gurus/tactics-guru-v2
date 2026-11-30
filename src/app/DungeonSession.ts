@@ -302,6 +302,20 @@ export class DungeonSession {
     if (this.history) void this.history.resume(this.current.id, dungeonRunRecord(this.current, this.history.now()));
     return true;
   }
+  reconcileSavedDefeat() {
+    if (!this.storage || !this.savesProgress || !this.hasUnsavedProgress || this.current.phase !== 'defeat') return;
+    const encoded = encodeDungeon(this.current);
+    if (!encoded.ok) return;
+    const primary = this.storage.inspect().primary;
+    if (primary.status !== 'valid' || primary.text !== encoded.text) return;
+    // Admission can be denied before save() sees the other writer's commit.
+    this.expectedPrimary = primary.text;
+    this.expectedBackup = undefined;
+    this.savedRevision = this.current.revision;
+    this.savedActiveMs = this.current.stats?.activeMs ?? 0;
+    this.progressSaved = true;
+    this.report('Dungeon saved on this device');
+  }
   pendingDefeat() {
     if (!this.savesProgress || this.current.phase !== 'defeat' || this.expectedPrimary === undefined) return null;
     const encoded = encodeDungeon(this.current);

@@ -1262,13 +1262,25 @@ for (const mode of ['skip', 'disabled', 'reload'] as const) {
  });
 }
 
-for (const mode of ['recovers the result', 'keeps a replacement save', 'rejects a different defeat', 'accepts an identical concurrent save'] as const) {
+for (const mode of ['recovers the result', 'keeps a replacement save', 'rejects a different defeat', 'accepts an identical concurrent save', 'rechecks after writer admission is denied'] as const) {
  test(`dungeon defeat cutscene: reload with a pending save ${mode}`,
   { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile}) => {
    test.setTimeout(45000);
    const battle = dungeonDefeatBoundary(28);
    const requests = watchCutsceneRequests(page);
    const holder = await page.context().newPage();
+   if (mode === 'rechecks after writer admission is denied') {
+    await page.addInitScript(key => {
+     const prototype = Object.getPrototypeOf(navigator.locks) as LockManager;
+     prototype.request = new Proxy(prototype.request, {apply(target, locks, args) {
+      if (args[0] !== key || !args[1]?.ifAvailable) return Reflect.apply(target, locks, args);
+      return Reflect.apply(target, locks, [args[0],args[1],(lock: Lock | null) => {
+       if (!lock) document.documentElement.dataset.defeatWriterDenied = 'true';
+       return args[2](lock);
+      }]);
+     }});
+    },DUNGEON_KEYS.primary+':writer');
+   }
    try {
     await holder.goto('./');
     await page.bringToFront();
@@ -1280,7 +1292,7 @@ for (const mode of ['recovers the result', 'keeps a replacement save', 'rejects 
       window.addEventListener('release-defeat-save', () => release(), {once:true});
       acquired();
      }));
-    }),DUNGEON_KEYS.primary);
+    }),mode === 'rechecks after writer admission is denied' ? DUNGEON_KEYS.primary+':writer' : DUNGEON_KEYS.primary);
 
     await playCommand(page,battle.command);
     const clip = page.locator('video.cutscene-video');
@@ -1330,7 +1342,10 @@ for (const mode of ['recovers the result', 'keeps a replacement save', 'rejects 
       type:'battleEnded',result:{outcome:'playerLoss'},text:'Defeat',
      });
      const proceed = result.getByRole('button',{name:'Continue',exact:true});
-     if (mode === 'accepts an identical concurrent save') {
+     if (mode === 'accepts an identical concurrent save' || mode === 'rechecks after writer admission is denied') {
+      if (mode === 'rechecks after writer admission is denied') {
+       await expect(page.locator('html')).toHaveAttribute('data-defeat-writer-denied','true');
+      }
       const rollback = await page.evaluate(key => localStorage.getItem(key),DUNGEON_KEYS.backup);
       const saved = await commitFromOtherTab(defeated);
       const warnings: string[] = [];
