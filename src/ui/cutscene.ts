@@ -35,6 +35,7 @@ export function playCutscene(
   video.playsInline = true;
   video.setAttribute('aria-hidden', 'true');
 
+  let mediaUrl: string | undefined;
   let startupTimeout: number;
   let playbackTimeout: number;
   const cleanup = () => {
@@ -45,6 +46,7 @@ export function playCutscene(
     video.removeAttribute('src');
     video.load();
     video.remove();
+    if (mediaUrl !== undefined) URL.revokeObjectURL(mediaUrl);
   };
   const finish = () => {
     if (signal.aborted) return;
@@ -72,6 +74,16 @@ export function playCutscene(
 
   startupTimeout = window.setTimeout(finish, STARTUP_TIMEOUT_MS);
   playbackTimeout = window.setTimeout(finish, PLAYBACK_TIMEOUT_MS);
-  video.src = publicAssetUrl(clip.path);
-  void video.play().catch(finish);
+  // Buffer these short clips before playback. Mobile WebKit can stall on the HTTP media source.
+  void fetch(publicAssetUrl(clip.path), { signal }).then(async response => {
+    if (!response.ok) {
+      finish();
+      return;
+    }
+    const media = await response.blob();
+    if (signal.aborted) return;
+    mediaUrl = URL.createObjectURL(media);
+    video.src = mediaUrl;
+    await video.play();
+  }).catch(finish);
 }
