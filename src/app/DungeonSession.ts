@@ -314,18 +314,19 @@ export class DungeonSession {
     };
   }
   restoreDefeat(review: DungeonInspection, id: string, revision: number, pending?: ReturnType<DungeonSession['pendingDefeat']>) {
-    if (!this.storage || this.disposed || this.started || review !== this.review) return false;
+    if (!this.storage || this.disposed || this.started || review !== this.review ||
+        !pending || typeof pending.terminal !== 'string') return false;
     const slot = review.primary.status === 'valid' ? 'primary' : 'backup';
     const selected = review[slot];
     if (selected.status === 'valid' && selected.state.phase === 'defeat' &&
         selected.state.id === id && selected.state.revision === revision) {
-      if (!this.storage.acknowledge(review)) return false;
+      // Two tabs can resolve different battles at the same run revision.
+      if (selected.text !== pending.terminal || !this.storage.acknowledge(review)) return false;
       this.adoptSavedDungeon(review, slot, selected);
       this.report('Dungeon saved on this device');
       return true;
     }
     // A queued defeat may only advance the exact save boundary from which it was accepted.
-    if (!pending || typeof pending.terminal !== 'string') return false;
     const primaryDigest = review.primary.text === null ? null : hashCanonical(review.primary.text);
     if (primaryDigest !== pending.primaryDigest) return false;
     const previousSlot = pending.backupDigest === undefined ? 'primary' : 'backup';

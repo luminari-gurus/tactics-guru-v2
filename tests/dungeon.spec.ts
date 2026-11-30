@@ -1262,8 +1262,8 @@ for (const mode of ['skip', 'disabled', 'reload'] as const) {
  });
 }
 
-for (const replaced of [false,true]) {
- test(`dungeon defeat cutscene: reload with a pending save ${replaced ? 'keeps a replacement save' : 'recovers the result'}`,
+for (const mode of ['recovers the result', 'keeps a replacement save', 'rejects a different defeat', 'accepts an identical concurrent save'] as const) {
+ test(`dungeon defeat cutscene: reload with a pending save ${mode}`,
   { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile}) => {
    test.setTimeout(45000);
    const battle = dungeonDefeatBoundary(28);
@@ -1293,22 +1293,34 @@ for (const replaced of [false,true]) {
     expect([...requests]).toEqual(['defeat.mp4']);
     requests.clear();
 
-    if (replaced) {
-     const replacement = encodeDungeon(freshDungeon('replacement-after-defeat',13));
-     if (!replacement.ok) throw Error(replacement.reason);
+    const commitFromOtherTab = async (state: DungeonState) => {
+     const encoded = encodeDungeon(state);
+     if (!encoded.ok) throw Error(encoded.reason);
      await holder.evaluate(({key,text}) => {
       localStorage.setItem(key,text);
       window.dispatchEvent(new Event('release-defeat-save'));
-     },{key:DUNGEON_KEYS.primary,text:replacement.text});
+     },{key:DUNGEON_KEYS.primary,text:encoded.text});
+     return encoded.text;
+    };
+    const result = page.locator('#dungeon-screen');
+    if (mode === 'keeps a replacement save') {
+     await commitFromOtherTab(freshDungeon('replacement-after-defeat',13));
      await page.reload();
      await expectDungeonResumed(page);
      await expect(page.locator('#dungeon-map')).toBeVisible();
      expect((await snapshot(page)).id).toBe('replacement-after-defeat');
      expect(await savedPhase()).toBe('ready');
+    } else if (mode === 'rejects a different defeat') {
+     const other = {...defeated, stats:{...defeated.stats!, enemiesKilled:defeated.stats!.enemiesKilled+1}};
+     const saved = await commitFromOtherTab(other);
+     await page.reload();
+     await expect(page.locator('#main-menu')).toBeVisible();
+     await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeDisabled();
+     await expect(page.getByRole('button',{name:'Export combat log',exact:true})).toHaveCount(0);
+     expect(await page.evaluate(key => localStorage.getItem(key),DUNGEON_KEYS.primary)).toBe(saved);
     } else {
      await page.reload();
      await expectDungeonResumed(page);
-     const result = page.locator('#dungeon-screen');
      await expect(result.getByRole('heading',{name:'Dungeon defeat',exact:true})).toBeFocused();
      expect(await snapshot(page)).toEqual(defeated);
      expect(await savedPhase()).toBe('battle');
@@ -1317,10 +1329,23 @@ for (const replaced of [false,true]) {
      expect(log.groups.at(-1)?.entries.at(-1)).toMatchObject({
       type:'battleEnded',result:{outcome:'playerLoss'},text:'Defeat',
      });
-     await activate(result.getByRole('button',{name:'Continue',exact:true}));
-     await expect(page.locator('#main-menu')).toHaveCount(0);
-     await holder.evaluate(() => window.dispatchEvent(new Event('release-defeat-save')));
-     await expect(page.getByRole('dialog',{name:'Dungeon defeat',exact:true})).toBeVisible();
+     const proceed = result.getByRole('button',{name:'Continue',exact:true});
+     if (mode === 'accepts an identical concurrent save') {
+      const rollback = await page.evaluate(key => localStorage.getItem(key),DUNGEON_KEYS.backup);
+      const saved = await commitFromOtherTab(defeated);
+      const warnings: string[] = [];
+      page.on('dialog', async dialog => { warnings.push(dialog.message()); await dialog.accept(); });
+      await activate(proceed);
+      await expect(page.getByRole('dialog',{name:'Dungeon defeat',exact:true})).toBeVisible();
+      expect(warnings).toEqual([]);
+      const slots = await page.evaluate(keys => [localStorage.getItem(keys.primary),localStorage.getItem(keys.backup)],DUNGEON_KEYS);
+      expect(slots).toEqual([saved,rollback]);
+     } else {
+      await activate(proceed);
+      await expect(page.locator('#main-menu')).toHaveCount(0);
+      await holder.evaluate(() => window.dispatchEvent(new Event('release-defeat-save')));
+      await expect(page.getByRole('dialog',{name:'Dungeon defeat',exact:true})).toBeVisible();
+     }
      expect(await savedPhase()).toBe('defeat');
      await expect.poll(() => historyRows(page)).toMatchObject([{id:battle.snapshot.id,outcome:'defeat'}]);
     }
