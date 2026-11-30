@@ -2,7 +2,8 @@ import { CURRENT_DUNGEON_ENCOUNTER_POLICY } from '../domain/dungeonEncounters';
 import { levelUpFeedback } from '../domain/progression';
 import { BattleSession } from './BattleSession';
 import { stepDungeon, type ExplorationCommand, acceptDungeonBattle, dungeonBattle, dungeonItem, freshDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand } from '../domain/dungeon';
-import { encodeDungeon } from '../domain/dungeonSaveEnvelope';
+import { decodeDungeon, encodeDungeon } from '../domain/dungeonSaveEnvelope';
+import { hashCanonical, hashJson } from '../domain/contentIdentity';
 import { createDungeonStorage, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot } from '../persistence/dungeonStorage';
 import { dungeonRunRecord } from '../domain/runRecords';
 import type { RunHistory } from './RunHistory';
@@ -301,14 +302,43 @@ export class DungeonSession {
     if (this.history) void this.history.resume(this.current.id, dungeonRunRecord(this.current, this.history.now()));
     return true;
   }
-  restoreDefeat(review: DungeonInspection, id: string, revision: number) {
+  pendingDefeat() {
+    if (!this.savesProgress || this.current.phase !== 'defeat' || this.expectedPrimary === undefined) return null;
+    const encoded = encodeDungeon(this.current);
+    if (!encoded.ok) return null;
+    const backup = this.expectedBackup;
+    return {
+      terminal: encoded.text,
+      primaryDigest: this.expectedPrimary === null ? null : hashCanonical(this.expectedPrimary),
+      ...(backup?.status === 'valid' ? { backupDigest: hashJson([backup.text, backup.checkpoint ?? null]) } : {}),
+    };
+  }
+  restoreDefeat(review: DungeonInspection, id: string, revision: number, pending?: ReturnType<DungeonSession['pendingDefeat']>) {
     if (!this.storage || this.disposed || this.started || review !== this.review) return false;
     const slot = review.primary.status === 'valid' ? 'primary' : 'backup';
     const selected = review[slot];
-    if (selected.status !== 'valid' || selected.state.phase !== 'defeat' ||
-        selected.state.id !== id || selected.state.revision !== revision || !this.storage.acknowledge(review)) return false;
-    this.adoptSavedDungeon(review, slot, selected);
-    this.report('Dungeon saved on this device');
+    if (selected.status === 'valid' && selected.state.phase === 'defeat' &&
+        selected.state.id === id && selected.state.revision === revision) {
+      if (!this.storage.acknowledge(review)) return false;
+      this.adoptSavedDungeon(review, slot, selected);
+      this.report('Dungeon saved on this device');
+      return true;
+    }
+    // A queued defeat may only advance the exact save boundary from which it was accepted.
+    if (!pending || typeof pending.terminal !== 'string') return false;
+    const primaryDigest = review.primary.text === null ? null : hashCanonical(review.primary.text);
+    if (primaryDigest !== pending.primaryDigest) return false;
+    const previousSlot = pending.backupDigest === undefined ? 'primary' : 'backup';
+    const previous = resumableDungeonSave(review, previousSlot);
+    if (!previous || (previousSlot === 'backup' &&
+        pending.backupDigest !== hashJson([previous.text, previous.checkpoint ?? null]))) return false;
+    const terminal = decodeDungeon(pending.terminal);
+    if (!terminal.ok || terminal.state.phase !== 'defeat' || terminal.state.id !== id || terminal.state.revision !== revision ||
+        previous.state.id !== id || previous.state.seed !== terminal.state.seed || previous.state.revision >= revision ||
+        !this.storage.acknowledge(review)) return false;
+    this.adoptSavedDungeon(review, previousSlot, previous);
+    this.current = terminal.state;
+    void this.save();
     return true;
   }
   private adoptSavedDungeon(review: DungeonInspection, slot: DungeonSlot, selected: Extract<DungeonInspection[DungeonSlot], { status: 'valid' }>) {

@@ -1262,6 +1262,74 @@ for (const mode of ['skip', 'disabled', 'reload'] as const) {
  });
 }
 
+for (const replaced of [false,true]) {
+ test(`dungeon defeat cutscene: reload with a pending save ${replaced ? 'keeps a replacement save' : 'recovers the result'}`,
+  { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile}) => {
+   test.setTimeout(45000);
+   const battle = dungeonDefeatBoundary(28);
+   const requests = watchCutsceneRequests(page);
+   const holder = await page.context().newPage();
+   try {
+    await holder.goto('./');
+    await page.bringToFront();
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await openSavedDungeon(page,battle.snapshot);
+    await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+    await holder.evaluate(key => new Promise<void>(acquired => {
+     void navigator.locks.request(key, () => new Promise<void>(release => {
+      window.addEventListener('release-defeat-save', () => release(), {once:true});
+      acquired();
+     }));
+    }),DUNGEON_KEYS.primary);
+
+    await playCommand(page,battle.command);
+    const clip = page.locator('video.cutscene-video');
+    await expect(page.getByRole('dialog',{name:'Defeat',exact:true})).toBeVisible();
+    await expect.poll(() => clip.evaluate(video => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
+    const savedPhase = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).payload.phase,DUNGEON_KEYS.primary);
+    expect(await savedPhase()).toBe('battle');
+    const defeated = await snapshot(page);
+    expect(defeated.phase).toBe('defeat');
+    expect([...requests]).toEqual(['defeat.mp4']);
+    requests.clear();
+
+    if (replaced) {
+     const replacement = encodeDungeon(freshDungeon('replacement-after-defeat',13));
+     if (!replacement.ok) throw Error(replacement.reason);
+     await holder.evaluate(({key,text}) => {
+      localStorage.setItem(key,text);
+      window.dispatchEvent(new Event('release-defeat-save'));
+     },{key:DUNGEON_KEYS.primary,text:replacement.text});
+     await page.reload();
+     await expectDungeonResumed(page);
+     await expect(page.locator('#dungeon-map')).toBeVisible();
+     expect((await snapshot(page)).id).toBe('replacement-after-defeat');
+     expect(await savedPhase()).toBe('ready');
+    } else {
+     await page.reload();
+     await expectDungeonResumed(page);
+     const result = page.locator('#dungeon-screen');
+     await expect(result.getByRole('heading',{name:'Dungeon defeat',exact:true})).toBeFocused();
+     expect(await snapshot(page)).toEqual(defeated);
+     expect(await savedPhase()).toBe('battle');
+     const activate = (button: Locator) => isMobile ? button.tap() : button.press('Enter');
+     const log = await downloadCombatLog(page,activate);
+     expect(log.groups.at(-1)?.entries.at(-1)).toMatchObject({
+      type:'battleEnded',result:{outcome:'playerLoss'},text:'Defeat',
+     });
+     await activate(result.getByRole('button',{name:'Continue',exact:true}));
+     await expect(page.locator('#main-menu')).toHaveCount(0);
+     await holder.evaluate(() => window.dispatchEvent(new Event('release-defeat-save')));
+     await expect(page.getByRole('dialog',{name:'Dungeon defeat',exact:true})).toBeVisible();
+     expect(await savedPhase()).toBe('defeat');
+     await expect.poll(() => historyRows(page)).toMatchObject([{id:battle.snapshot.id,outcome:'defeat'}]);
+    }
+    await expect(clip).toHaveCount(0);
+    expect(requests.size).toBe(0);
+   } finally { await holder.close(); }
+ });
+}
+
 test('legal guardian reward, travel reload, backtracking and isolated saves', { tag: '@desktop-chromium-portrait-webkit' }, async({page,isMobile})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  const slot=2;

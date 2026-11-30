@@ -228,7 +228,9 @@ function rememberDefeat(battleLog: string) {
  if(!session.savesProgress)return;
  if(session.phase!=='defeat')return;
  const {id,revision}=session.spatialBoundary;
- try { sessionStorage.setItem(pendingDefeatKey,JSON.stringify({id,revision,battleLog})); }
+ try {
+  sessionStorage.setItem(pendingDefeatKey,JSON.stringify({id,revision,battleLog,pending:session.pendingDefeat()}));
+ }
  catch { /* The result remains available in the current document. */ }
 }
 function restoreDefeat(review: ReturnType<DungeonSession['inspect']>) {
@@ -237,7 +239,7 @@ function restoreDefeat(review: ReturnType<DungeonSession['inspect']>) {
   if(!text)return false;
   const result=JSON.parse(text);
   if(typeof result?.id!=='string'||!Number.isSafeInteger(result.revision)||typeof result.battleLog!=='string')return false;
-  if(!session.restoreDefeat(review,result.id,result.revision))return false;
+  if(!session.restoreDefeat(review,result.id,result.revision,result.pending))return false;
   startup=false;
   showDefeat(()=>downloadSerializedBattleLog(result.battleLog));
   return true;

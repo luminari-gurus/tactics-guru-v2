@@ -99,6 +99,7 @@ export class BattleScene extends Phaser.Scene {
     const selection=new BattleSelection(session);
     const enteredOngoing = session.state.outcome === 'ongoing';
     const outcomePresentation = new AbortController();
+    let defeatLog: string | undefined;
     let live=true,ready=false,outcomeShown=false,initialFit=true,skin:CombatSkin=resolveCombatControlsSkin();
     let keepRadialDuringDialog=false;
     let movingPresentation=false,planInFlight=false,planInterrupted=false;
@@ -157,8 +158,7 @@ export class BattleScene extends Phaser.Scene {
         const clip = battleCutscenes[outcome];
         const host = this.host;
         if (host) {
-          const battleLog = serializeBattleLog(hud.logSnapshot(), __BUILD_INFO__, session.state.versions);
-          if (outcome === 'playerLoss') host.rememberDefeat?.(battleLog);
+          const battleLog = defeatLog ?? serializeBattleLog(hud.logSnapshot(), __BUILD_INFO__, session.state.versions);
           const showResult = () => queueMicrotask(() => {
             if (live) host.ended(() => downloadSerializedBattleLog(battleLog));
           });
@@ -270,6 +270,11 @@ export class BattleScene extends Phaser.Scene {
       presentationStart=step.before;
       if(followPlan){planInFlight=true;planInterrupted=false;}
       clear(followPlan);selection.selectedCell=null;removeInput.reset();hud.append(step.before, step.events);audio.present(step.token,step.events);
+      // Capture the accepted result before the final animation and the asynchronous save.
+      if (step.after.outcome === 'playerLoss' && this.host?.rememberDefeat) {
+        defeatLog = serializeBattleLog(hud.logSnapshot(), __BUILD_INFO__, step.after.versions);
+        this.host.rememberDefeat(defeatLog);
+      }
       refresh();animation=board.animate(step.before,step.after,step.events);
       const moving=step.events.some(event=>event.type==='moved' || event.type==='pushed');movingPresentation=moving;
       if(moving)measurements.workload('move',performance.now());
