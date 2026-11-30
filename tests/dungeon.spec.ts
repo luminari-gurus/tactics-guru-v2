@@ -1,7 +1,7 @@
 import { HEAL_GOBLIN_CAST_LIMIT } from '../src/domain/constants';
 import { CURRENT_DUNGEON_ENCOUNTER_POLICY, dungeonBiome } from '../src/domain/dungeonEncounters';
 import { dungeonContent } from '../src/content/dungeon';
-import { DUNGEON_OUTCOME_TIMEOUT_MS, openSavedDungeon, walkDungeon, acceptedDungeonSnapshot, settledDungeonSnapshot, expectSameProgress, reenterDungeonStair, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
+import { DUNGEON_OUTCOME_TIMEOUT_MS, openDungeonWithStorage, openSavedDungeon, walkDungeon, acceptedDungeonSnapshot, settledDungeonSnapshot, expectSameProgress, reenterDungeonStair, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
 import { atEncounter, atStairApproach, checkedDungeon, dungeonDefeatBoundary, dungeonGroundVictoryBoundary, hobgoblinDungeonBoundary, stagedMageAbility, snaredDefeatBoundary } from './helpers/dungeonFixtures';
 import { expect, railTest as test, test as dungeonTest, type Page } from './helpers/dungeonEntropy';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -1153,7 +1153,7 @@ function watchCutsceneRequests(page: Page) {
  return requests;
 }
 
-for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autoplay blocked'] as const) {
+for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autoplay blocked', 'tab preference'] as const) {
  cutsceneTest(`dungeon victory cutscene: ${mode} preserves the earned loot`, async ({page,isMobile}) => {
   cutsceneTest.setTimeout(45000);
   const battle = dungeonGroundVictoryBoundary(1);
@@ -1171,18 +1171,43 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
    };
   });
   await page.emulateMedia({reducedMotion:mode === 'reduced' ? 'reduce' : 'no-preference'});
-  await openSavedDungeon(page,battle.snapshot);
+  if (mode === 'tab preference') {
+   await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (storageKey, value) {
+     if (this === localStorage && storageKey === key && !sessionStorage.getItem('test-allow-cutscene-save')) {
+      throw new DOMException('Preference write denied', 'QuotaExceededError');
+     }
+     setItem.call(this,storageKey,value);
+    };
+   }, ROUTINE_CUTSCENES_KEY);
+   const encoded = encodeDungeon(battle.snapshot);
+   if (!encoded.ok) throw Error(encoded.reason);
+   await openDungeonWithStorage(page,{[DUNGEON_KEYS.primary]:encoded.text},'./');
+   const settings = page.getByRole('button',{name:'Settings',exact:true});
+   const toggle = page.getByRole('checkbox',{name:'Play routine cutscenes'});
+   await settings.click();
+   await expect(toggle).toBeChecked();
+   await toggle.uncheck();
+   await expect(page.getByText('Your cutscene preference applies in this tab.')).toBeVisible();
+   await page.reload();
+   await settings.click();
+   await expect(toggle).not.toBeChecked();
+   await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
+   await page.getByRole('button',{name:'Continue',exact:true}).click();
+   await expectDungeonResumed(page);
+  } else await openSavedDungeon(page,battle.snapshot);
   await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
   const autoCollect = mode === 'skip';
   await page.evaluate(({cutsceneKey,lootKey,enabled,autoCollect}) => {
-   localStorage.setItem(cutsceneKey,enabled ? 'on' : 'off');
+   if (enabled !== null) localStorage.setItem(cutsceneKey,enabled ? 'on' : 'off');
    localStorage.setItem(lootKey,autoCollect ? 'on' : 'off');
    document.addEventListener('ended', event => {
     if (event.target instanceof HTMLVideoElement && event.target.matches('.cutscene-video')) {
      document.documentElement.dataset.cutsceneEnded = 'true';
     }
    },true);
-  },{cutsceneKey:ROUTINE_CUTSCENES_KEY,lootKey:AUTO_COLLECT_LOOT_KEY,enabled:mode !== 'disabled',autoCollect});
+  },{cutsceneKey:ROUTINE_CUTSCENES_KEY,lootKey:AUTO_COLLECT_LOOT_KEY,enabled:mode === 'tab preference' ? null : mode !== 'disabled',autoCollect});
   await playCommand(page,battle.command);
   if (mode === 'skip' || mode === 'complete') {
    await expect(skip).toBeFocused();
@@ -1198,7 +1223,7 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
   await expect(page.locator('#dungeon-map')).toBeVisible();
   await expect(clip).toHaveCount(0);
   if (mode === 'autoplay blocked') await expect(page.locator('html')).toHaveAttribute('data-cutscene-autoplay-blocked','true');
-  expect([...requests]).toEqual(mode === 'disabled' || mode === 'reduced' ? [] : ['victory.mp4']);
+  expect([...requests]).toEqual(mode === 'disabled' || mode === 'reduced' || mode === 'tab preference' ? [] : ['victory.mp4']);
   const entry = battle.snapshot.encounterEntry!;
   await expect.poll(async () => (await snapshot(page)).floors[0]).toMatchObject({
    completed:1,position:autoCollect ? entry.contact : entry.origin,
@@ -1215,6 +1240,20 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
   await expect(clip).toHaveCount(0);
   expect((await snapshot(page)).floors[0]).toEqual(settled);
   expect(requests.size).toBe(0);
+  if (mode === 'tab preference') {
+   await page.evaluate(() => sessionStorage.setItem('test-allow-cutscene-save','yes'));
+   await page.getByRole('link',{name:'Main menu',exact:true}).click();
+   const settings = page.getByRole('button',{name:'Settings',exact:true});
+   const toggle = page.getByRole('checkbox',{name:'Play routine cutscenes'});
+   await settings.click();
+   await expect(toggle).not.toBeChecked();
+   await toggle.check();
+   const saved = await page.evaluate(key => [localStorage.getItem(key), sessionStorage.getItem(key)],ROUTINE_CUTSCENES_KEY);
+   expect(saved).toEqual(['on',null]);
+   await page.reload();
+   await settings.click();
+   await expect(toggle).toBeChecked();
+  }
  });
 }
 
