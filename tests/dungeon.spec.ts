@@ -1,8 +1,9 @@
-import { EXPANDED_ENCOUNTER_POLICY } from '../src/domain/dungeonEncounters';
+import { HEAL_GOBLIN_CAST_LIMIT } from '../src/domain/constants';
+import { CURRENT_DUNGEON_ENCOUNTER_POLICY, dungeonBiome } from '../src/domain/dungeonEncounters';
 import { dungeonContent } from '../src/content/dungeon';
 import { openSavedDungeon, walkDungeon, acceptedDungeonSnapshot, settledDungeonSnapshot, expectSameProgress, reenterDungeonStair, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
 import { atEncounter, atStairApproach, checkedDungeon, hobgoblinDungeonBoundary, stagedMageAbility, snaredDefeatBoundary } from './helpers/dungeonFixtures';
-import { expect,railTest as test,type Page } from './helpers/dungeonEntropy';
+import { expect, railTest as test, test as dungeonTest, type Page } from './helpers/dungeonEntropy';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Locator } from '@playwright/test';
 import { dungeonCapacityFixture, dungeonVictoryBoundary } from './helpers/dungeonFixtures';
@@ -16,19 +17,19 @@ import { RUN_RECORD_KEYS } from '../src/persistence/runRecordsStorage';
 import { COMBAT_CONTROLS_KEY } from '../src/ui/combatControls';
 import { COMBAT_PACE_KEY } from '../src/ui/combatPacePreference';
 import { AUTO_COLLECT_LOOT_KEY } from '../src/ui/autoCollectLootPreference';
-import { endTurn, battleTool, readSession,playCommand,playUndo,checkActivePlaytime,checkBackgroundPlaytime } from './helpers/battlePolicy';
+import { endTurn, battleTool, downloadCombatLog, readSession,playCommand,playUndo,checkActivePlaytime,checkBackgroundPlaytime } from './helpers/battlePolicy';
 import { playerDecision, fighterDecision } from './helpers/playerPolicy';
 import { journeyPreparation, shamanJourney } from './helpers/dungeonFixtures';
 import { dispatch } from '../src/domain/turns';
 import { previewMovement } from '../src/domain/grid';
-import type { Command, BattleEvent, BattleState } from '../src/domain/types';
+import type { BattleState } from '../src/domain/types';
 import { movementBlockSource } from '../src/domain/effects';
 import { expectDungeonMovementVisible } from './helpers/dungeonLayout';
 import { BattleSession } from '../src/app/BattleSession';
 
 const fixedSeedTest = test.extend({ pinDungeonSeed: 28 });
-// Fresh saved runs avoid the initial dormant seed. Seed 5 clears Wetlands with the Fighter policy.
-const savedWetlandsSeed = 5;
+// Fresh saved runs avoid the initial dormant seed. Seed 22 clears generated Wetlands with the Fighter policy.
+const savedWetlandsSeed = 22;
 const savedWetlandsTest = test.extend({ pinDungeonSeed: savedWetlandsSeed - 1 });
 async function snapshot(page:Page):Promise<DungeonState>{return JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);}
 const boardReport=async(page:Page)=>JSON.parse((await page.locator('#game').getAttribute('data-battle-report'))!);
@@ -309,8 +310,13 @@ for(const {saved,autoCollect,title} of [
  {saved:false,autoCollect:false,title:'testing dungeon legally clears a floor, descends and backtracks without accessing saves'},
  {saved:true,autoCollect:false,title:'saved menu dungeon keeps proof tools hidden across legal encounters'},
  {saved:true,autoCollect:true,title:'saved menu dungeon auto-collects loot across a complete first floor'},
-])(saved?savedWetlandsTest:fixedSeedTest)(title,async({page,isMobile})=>{
+])(saved?savedWetlandsTest:fixedSeedTest)(title, { tag: '@full-first-floor' }, async({page,isMobile})=>{
  test.setTimeout(300000); // Three complete battles plus normal exploration and stair input.
+ const activateWithKeyboard = async (control: Locator) => {
+  await expect(control).toBeVisible();
+  await expect(control).toBeEnabled();
+  await control.press('Enter');
+ };
  // Reuse the complete first floor of the existing legal Fighter journey.
  const errors:string[]=[];let taunted=false;const lootJourney:unknown[]=[];page.on('pageerror',error=>errors.push(error.message));
  // Exercise automatic pickup through a complete floor with reduced-motion combat.
@@ -361,7 +367,8 @@ for(const {saved,autoCollect,title} of [
   let state=(await readSession(page)).state;
   for(let step=0;step<500;step++){
    const command=fighterDecision(state,catalog,taunted);
-   await playCommand(page,command,state);taunted ||= command.type==='useAbility'&&command.abilityId==='ability:taunt';
+   await playCommand(page, command, state, isMobile ? undefined : activateWithKeyboard);
+   taunted ||= command.type==='useAbility'&&command.abilityId==='ability:taunt';
    const boundary=await page.waitForFunction(previousCount=>{
     if((window as unknown as {issue408Return:DungeonState|null}).issue408Return)return 'finished' as const;
     const game=document.querySelector<HTMLElement>('#game');
@@ -506,7 +513,13 @@ savedWetlandsTest('saved dungeon downloads only after explicit recovery export',
   expect(enemyTurn,'the legal witness must cross an enemy turn and return to player control').toBe(true);
  });
 
- const saved=await stored(),boundary=await snapshot(page),battle=(await readSession(page)).state;
+ const battle=(await readSession(page)).state;
+ // Battle commands publish before their queued save settles. Compare export and
+ // reload against the durable bytes for this exact accepted boundary.
+ await expect.poll(async()=>(await snapshot(page)).activeBattle).toEqual(battle);
+ const boundary=await snapshot(page);
+ await expect.poll(async()=>JSON.parse((await stored()).primary ?? 'null')?.payload).toEqual(boundary);
+ const saved=await stored();
  expect(saved.primary).not.toBeNull();expect(saved.backup).not.toBeNull();
  const unchanged=async()=>{
   expect(await stored()).toEqual(saved);
@@ -617,67 +630,356 @@ test('Forest Elite keeps a living goblin visible behind raised terrain', async (
  const archer = board.units.find((unit: { id: number }) => unit.id === 5);
  expect(archer.tile).toEqual({ x: 5, y: 2, elevation: 0 });
  await page.screenshot({ path: info.outputPath('forest-elite-archer.png') });
- for (const x of [5, 6]) expect(board.fadedTerrain ?? []).toContainEqual({ x, y: 3, columnAlpha: 0.3, surfaceAlpha: 0.3 });
+ expect(board.fadedTerrain).toEqual(expect.arrayContaining([
+  expect.objectContaining({ x: 5, y: 3 }),
+  expect.objectContaining({ x: 6, y: 3 }),
+ ]));
 });
 
-test('Shaman production journey uses Hex and ally healing, reloads Weakened and replays a complete legal battle', { tag: '@desktop-chromium-portrait-webkit' }, async({page,isMobile},info)=>{
- test.setTimeout(120000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
- const witness=shamanJourney(189),catalog=dungeonBattle(witness.entry)!.catalog;
- // This is the canonical unplayed save: level 1, full HP, no fabricated inventory or combat boundary.
- await openSavedDungeon(page,freshDungeon('shaman-production-journey',189));
- await walkDungeon(page,undefined,isMobile?'touch':'keyboard');await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
- const first=await readSession(page);expect(first.state.units.find(u=>u.id===6)?.defId).toBe('goblin_shaman');
- const board=JSON.parse((await page.locator('#game').getAttribute('data-battle-report'))!);
- const shaman=board.units.find((u:any)=>u.unitId==='goblin_shaman');
- expect(shaman).toMatchObject({assetId:'asset:goblin_shaman_sprite'});expect(shaman.anchorError).toBeLessThan(0.001);
- await page.screenshot({path:info.outputPath('shaman-production-board.png')});
- await (await battleTool(page, '#battle-party')).click();await page.locator('#inspect-unit-6').click();
- await expect(page.getByRole('dialog')).toContainText('Weakening Hex range 2–4');
- await expect(page.getByRole('dialog')).toContainText('Heal Goblin range 1–4');
- await expect(page.getByRole('dialog')).toContainText('Fighter #1 50%');
- await expect(page.getByRole('dialog')).toContainText('Ranger #2 45%');
- await expect(page.getByRole('dialog')).toContainText('Mage #3 55%');
- await page.screenshot({path:info.outputPath('shaman-abilities-inspection.png')});await page.locator('#inspection-close').click();
- let reloaded=false;let prefixCommands:readonly Command[]=[],prefixEvents:readonly BattleEvent[]=[];
- for(let step=0;(await snapshot(page)).phase==='battle'&&step<500;step++) {
-  await expect.poll(async()=>{const s=await snapshot(page);return s.phase!=='battle'||(await readSession(page)).phase==='player';}).toBe(true);
-  if((await snapshot(page)).phase!=='battle')break;
-  const before=await readSession(page),weak=before.state.units.find(u=>u.weakenedBy!==undefined);
-  if(weak&&!reloaded) {
-   const saved=await snapshot(page);
-   await (await battleTool(page, '#battle-log-open')).click();await expect(page.getByRole('dialog')).toContainText('Will save fails');
-   await expect(page.getByRole('dialog')).toContainText('50% save chance');
-   await page.screenshot({path:info.outputPath('shaman-will-save-log.png')});await page.locator('#log-close').click();
-   await (await battleTool(page, '#battle-party')).click();await page.locator(`#inspect-unit-${weak.id}`).click();
-   await expect(page.getByRole('dialog')).toContainText('Weakened by Goblin Shaman #6');
-   await expect(page.getByRole('dialog')).toContainText('−2 accuracy');
-   await page.screenshot({path:info.outputPath('shaman-weakened-inspection.png')});await page.locator('#inspection-close').click();
-   const commands=before.replay?.commands??before.continuation!.commands;
-   if(commands.some(c=>c.type==='undoMove'))throw Error('Unexpected undo in Shaman witness');
-   prefixCommands=commands as readonly Command[];prefixEvents=before.events;
-   expect(prefixEvents.some(e=>e.type==='saveRolled'&&!e.saved)).toBe(true);
-   await page.reload();await expectDungeonResumed(page);
-   await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
-   expect((await snapshot(page)).activeBattle).toEqual(saved.activeBattle);
-   expect((await readSession(page)).events).toEqual([]);reloaded=true;continue;
+test('Forest Elite keeps the round-seven Shaman visible behind overlapping terrain', async ({ page, isMobile }, info) => {
+ if (!isMobile) await page.setViewportSize({ width: 1280, height: 800 });
+ const dungeon = atEncounter(freshDungeon('forest-elite-visibility', 41), 1);
+ const entry = checkedDungeon(startDungeonBattle(dungeon));
+ const { catalog, battlefield, state } = dungeonBattle(entry)!;
+ const battle = new BattleSession(catalog, state, state.seed, undefined, true, battlefield);
+ // Hold position until round five, then retreat along the west edge. The
+ // Shaman follows the surviving heroes behind both raised columns.
+ const retreats = [
+  { round: 5, unitId: 2, to: { x: 2, y: 4 } },
+  { round: 5, unitId: 3, to: { x: 0, y: 11 } },
+  { round: 5, unitId: 1, to: { x: 0, y: 11 } },
+  { round: 6, unitId: 2, to: { x: 0, y: 2 } },
+ ];
+ while (battle.state.commandCount < 65) {
+  if (battle.phase === 'player') {
+   const move = retreats.find(({ round, unitId }) => round === battle.state.round && unitId === battle.active.id);
+   const command = move && !battle.active.hasMoved
+    ? { type: 'move' as const, unitId: move.unitId, to: move.to }
+    : { type: 'endTurn' as const, unitId: battle.active.id };
+   expect(battle.prepare(command).ok).toBe(true);
   }
-  await playCommand(page,playerDecision(before.state,catalog));
-  await expect.poll(async()=>{const s=await snapshot(page);return s.phase!=='battle'||(await readSession(page)).state.commandCount>before.state.commandCount;}).toBe(true);
+  const step = battle.phase === 'player' ? battle.confirm() : battle.nextEnemy();
+  if (!step) throw Error('Forest Elite round-seven fixture did not advance');
+  battle.finishPresentation(step.token);
  }
- expect(reloaded).toBe(true);
- const record=JSON.parse((await page.locator('#game').getAttribute('data-dungeon-battle-record'))!);
- const commands=[...prefixCommands,...(record.replay?.commands??record.continuation.commands)],events=[...prefixEvents,...record.events];
- // The HUD submits one automatic missile as unitId; the pure policy uses its equivalent one-entry array.
- const expectedCommands=witness.commands.map(c=>c.type==='useAbility'&&c.abilityId==='ability:magic_missile'&&'missileTargets' in c.target&&c.target.missileTargets.length===1
-  ?{...c,target:{unitId:c.target.missileTargets[0]}}:c);
- expect(commands).toEqual(expectedCommands);expect(record.state).toEqual(witness.state);
- let replayed=witness.entry.activeBattle!;const replayEvents:BattleEvent[]=[];
- for(const command of commands){const r=dispatch(replayed,command,catalog);if(!r.ok)throw Error(r.reason);replayed=r.state;replayEvents.push(...r.events);}
- expect({state:replayed,events:replayEvents}).toEqual({state:record.state,events});
- expect(record.state.outcome).toBe('playerWin');expect((await snapshot(page)).party.every(h=>!Object.hasOwn(h,'weakenedBy'))).toBe(true);
- expect(errors).toEqual([]);
- writeFileSync(info.outputPath('shaman-production-journey.json'),JSON.stringify({seed:189,entry:witness.entry,commands,events,state:record.state,reloaded,final:await snapshot(page)},null,2));
- await page.screenshot({path:info.outputPath('shaman-terminal.png'),fullPage:true});
+ expect(battle.state.round).toBe(7);
+ expect(battle.state.units.filter(unit => unit.hp > 0).map(unit => unit.defId))
+  .toEqual(['fighter', 'ranger', 'goblin_grunt', 'goblin_archer', 'goblin_shaman']);
+ await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(entry, battle.state)));
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ expect((await readSession(page)).state).toEqual(battle.state);
+ const board = await boardReport(page);
+ const shaman = board.units.find((unit: { unitId: string }) => unit.unitId === 'goblin_shaman');
+ expect(shaman.tile).toMatchObject({ x: 3, y: 3 });
+ await page.screenshot({ path: info.outputPath('forest-elite-round-seven.png') });
+ for (const [x, y] of [[4, 3], [4, 4]]) {
+  const tile = board.fadedTerrain.find((tile: { x: number; y: number }) => tile.x === x && tile.y === y);
+  expect(tile).toBeDefined();
+  // Both draws can cover the same pixel. Their combined opacity is bounded.
+  expect(1 - (1 - tile.columnAlpha) * (1 - tile.surfaceAlpha)).toBeCloseTo(0.3, 5);
+ }
+});
+
+async function openResumedBattleLog(page: Page, isMobile: boolean) {
+ test.setTimeout(90_000);
+ if (!isMobile) await page.setViewportSize({width:1280,height:800});
+ await page.addInitScript(key => {
+   localStorage.setItem(key,JSON.stringify({version:1,pace:'fast'}));
+ },COMBAT_PACE_KEY);
+ // Resume after the Fighter's first Guarded Strike. Its next End Turn lets the
+ // Shaman heal and the Grunt attack while the Fighter's Weakened status expires.
+ const witness = shamanJourney(189);
+ const { catalog, state: initial } = dungeonBattle(witness.entry)!;
+ const guarded = witness.commands.findIndex(command => command.type === 'useAbility' && command.abilityId === 'ability:guarded_strike');
+ expect(guarded).toBeGreaterThanOrEqual(0);
+ let state = initial;
+ for (const command of witness.commands.slice(0,guarded+1)) {
+   const next = dispatch(state,command,catalog);
+   if (!next.ok) throw Error(next.reason);
+   state = next.state;
+ }
+ await openSavedDungeon(page,checkedDungeon(acceptDungeonBattle(witness.entry,state)));
+ const game = page.locator('#game');
+ await expect(game).toHaveAttribute('data-phase','player',{timeout:15_000});
+ const resumed = await readSession(page);
+
+ const activate = async (button: Locator) => {
+   if (isMobile) await button.tap();
+   else await button.press('Enter');
+ };
+ const dialog = page.getByRole('dialog',{name:'Battle log',exact:true});
+ const filters = dialog.getByRole('group',{name:'Filter battle log'});
+ const filterButton = (name: string) => filters.getByRole('button',{name,exact:true});
+ const hide = dialog.getByRole('button',{name:'Hide',exact:true});
+ const groups = dialog.locator('#battle-log > li > strong');
+ const lines = dialog.locator('#battle-log > li > ol > li');
+ const openLog = async () => {
+   const launcher = await battleTool(page,'#battle-log-open');
+   await activate(launcher);
+   await expect(filters.getByRole('button',{pressed:true})).toHaveText('All');
+   return launcher;
+ };
+ const selectFilter = async (name: string) => {
+   await activate(filterButton(name));
+   await expect(filters.getByRole('button',{pressed:true})).toHaveText(name);
+ };
+ const expectControlsFit = async () => {
+   await expect.poll(() => dialog.evaluate(element =>
+     element.scrollWidth <= element.clientWidth && [...element.querySelectorAll('button')].every(button => {
+       const {width,height} = button.getBoundingClientRect();
+       return width >= 44 && height >= 44;
+     }),
+   )).toBe(true);
+ };
+
+ const launcher = await openLog();
+ await expect(lines).toHaveText([/^Round 2: Fighter #1's turn$/]);
+ if (!isMobile) {
+   await filterButton('All').press('Tab');
+   await expect(filterButton('Actions')).toBeFocused();
+ }
+ await selectFilter('Status & Saves');
+ await expect(lines).toHaveCount(0);
+ await expect(dialog.getByRole('status')).toHaveText('No events for this filter.');
+ await expectControlsFit();
+ await activate(hide);
+ await expect(dialog).toBeHidden();
+ if (!isMobile) await expect(launcher).toBeFocused();
+
+ return { state, game, resumed, activate, dialog, filters, hide, groups, lines, openLog, selectFilter, expectControlsFit };
+}
+
+test('battle log controls fit and reset the filter when reopened', { tag: '@battle-log-controls' }, async ({ page, isMobile }) => {
+ const { openLog, lines, resumed } = await openResumedBattleLog(page, isMobile);
+ await openLog();
+ await expect(lines).toHaveText([/^Round 2: Fighter #1's turn$/]);
+ expect(await readSession(page)).toEqual(resumed);
+});
+
+test('battle log filters and keeps history across Hide and reopen', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }) => {
+ const { state, game, activate, dialog, filters, hide, groups, lines, openLog, selectFilter, expectControlsFit } =
+   await openResumedBattleLog(page, isMobile);
+ await endTurn(page,selector => activate(page.locator(selector)));
+ await expect.poll(async () => (await readSession(page)).state.commandCount).toBeGreaterThan(state.commandCount);
+ await expect(game).toHaveAttribute('data-phase','player',{timeout:15_000});
+ const before = await readSession(page);
+ const launcher = await openLog();
+ await expect(lines).toContainText([/^Round 2:/,/Fighter #1 waits/,/Weakened expires/,/uses Heal Goblin/,/heals \d+ HP/,/: miss \(/]);
+ await expect(groups).toContainText([/Round 2 · Fighter #1 · End turn/, /Goblin Shaman.* · Heal Goblin/]);
+ const history = await lines.allTextContents();
+ const damageLine = /(heals \d+ HP|: miss \()/;
+ const statusLine = / expires$/;
+ await selectFilter('Actions');
+ await expect(lines).toHaveText(history.filter(line => !damageLine.test(line) && !statusLine.test(line)));
+ await selectFilter('All');
+ await expect(lines).toHaveText(history);
+ await selectFilter('Damage & Healing');
+ await expect(lines).toHaveText(history.filter(line => damageLine.test(line)));
+ await selectFilter('Status & Saves');
+ await expect(lines).toHaveText(history.filter(line => statusLine.test(line)));
+ await expect(groups).toContainText([/Round 2 · Fighter #1 · End turn/]);
+
+ const exported = await downloadCombatLog(page,activate);
+ expect(exported).toMatchObject({
+   format:'tactics-guru-combat-log', version:1,
+   build:{commit:expect.stringMatching(/^[0-9a-f]{40}$/),dirty:expect.any(Boolean)},
+   versions:before.state.versions, history:{limit:40,resumed:true,truncated:false},
+ });
+ expect(exported.groups.flatMap(group => group.entries.map(entry => entry.text))).toEqual(history);
+ expect(exported.groups).toContainEqual(expect.objectContaining({
+   actor:expect.objectContaining({name:expect.stringMatching(/Goblin Shaman/)}),
+   action:expect.objectContaining({abilityId:'ability:heal_goblin'}),
+   entries:expect.arrayContaining([expect.objectContaining({
+     type:'healed', unit:expect.objectContaining({name:expect.stringMatching(/Goblin Grunt/)}),
+     result:{healing:expect.any(Number),hp:expect.any(Number)},
+   })]),
+ }));
+ await expect(filters.getByRole('button',{pressed:true})).toHaveText('Status & Saves');
+ await expect.poll(() => dialog.evaluate(element => element.matches(':modal'))).toBe(true);
+ if (!isMobile) await expect(dialog.getByRole('button',{name:'Export combat log'})).toBeFocused();
+ expect(await readSession(page)).toEqual(before);
+
+ if (!isMobile) await page.setViewportSize({width:360,height:600});
+ await expectControlsFit();
+ if (isMobile) await activate(hide);
+ else {
+   await page.keyboard.press('w');
+   await expect(hide).toBeVisible();
+   await page.keyboard.press('Escape');
+ }
+ await expect(dialog).toBeHidden();
+ if (!isMobile) await expect(launcher).toBeFocused();
+ expect(await readSession(page)).toEqual(before);
+
+ await openLog();
+ await expect(lines).toHaveText(history);
+ expect(await readSession(page)).toEqual(before);
+ await activate(hide);
+ await settledDungeonSnapshot(page);
+ await page.reload();
+ await expectDungeonResumed(page);
+ await expect(game).toHaveAttribute('data-phase','player',{timeout:15_000});
+ expect((await readSession(page)).state).toEqual(before.state);
+ await openLog();
+ await expect(lines).toHaveText([new RegExp(`^Round ${before.state.round}: .+'s turn$`)]);
+ await expect(lines).toHaveCount(1);
+});
+
+dungeonTest('combat log exports when local storage is unavailable', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile}) => {
+ test.setTimeout(90_000);
+ await page.addInitScript(() => {
+   Object.defineProperty(window,'localStorage',{get(){throw new DOMException('denied','SecurityError');}});
+ });
+ await page.goto('./dungeon');
+ await walkDungeon(page,undefined,isMobile?'touch':'keyboard');
+ await expect(page.locator('#game')).toHaveAttribute('data-phase','player',{timeout:15_000});
+ if (isMobile) await expect(page.locator('body')).toHaveClass(/battle-skin-radial/);
+ const before = await readSession(page);
+ const activate = (button: Locator) => isMobile ? button.tap() : button.press('Enter');
+ await activate(await battleTool(page,'#battle-log-open'));
+ const dialog = page.getByRole('dialog',{name:'Battle log',exact:true});
+ const log = await downloadCombatLog(page,activate);
+ expect(log).toMatchObject({
+   format:'tactics-guru-combat-log', versions:before.state.versions,
+   history:{limit:40,resumed:false,truncated:false},
+ });
+ expect(log.groups.at(-1)?.entries.at(-1)).toMatchObject({type:'turnStarted'});
+ await expect(dialog).toBeVisible();
+ await activate(dialog.getByRole('button',{name:'Hide',exact:true}));
+ await expect(dialog).toBeHidden();
+ expect(await readSession(page)).toEqual(before);
+});
+
+async function expectSavedBattle(page: Page, state: BattleState) {
+ await expect.poll(async () => {
+  const raw = await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary);
+  if (!raw) return null;
+  const saved = decodeDungeon(raw);
+  return saved.ok ? saved.state.activeBattle : null;
+ }).toEqual(state);
+}
+
+async function inspectShaman(page: Page) {
+ await (await battleTool(page, '#battle-party')).click();
+ await page.locator('#inspect-unit-6').click();
+ return page.getByRole('dialog');
+}
+
+test('resumed Shaman Hex shows the Weakened hero and accuracy penalty', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page }, info) => {
+ const errors: string[] = [];
+ page.on('pageerror', error => errors.push(error.message));
+ const witness = shamanJourney(189);
+ const { catalog, state: initial } = dungeonBattle(witness.entry)!;
+ let state = initial;
+ let lastPlayerTurn: BattleState | undefined;
+ for (const command of witness.commands) {
+  if (state.units.find(unit => unit.id === state.initiative[state.activeIndex])?.side === 'player') {
+   lastPlayerTurn = state;
+  }
+  const result = dispatch(state, command, catalog);
+  if (!result.ok) throw Error(result.reason);
+  state = result.state;
+  const actor = state.units.find(unit => unit.id === state.initiative[state.activeIndex]);
+  const weakened = state.units.find(unit => unit.weakenedBy !== undefined);
+  if (actor?.side !== 'player' || !weakened) continue;
+
+  if (!lastPlayerTurn) throw Error('No player turn before the Shaman cast');
+  expect(lastPlayerTurn.units.every(unit => unit.weakenedBy === undefined)).toBe(true);
+  await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(witness.entry, lastPlayerTurn)));
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+  await expect(async () => {
+   const board = await boardReport(page);
+   const shaman = board?.units.find((unit: { unitId: string }) => unit.unitId === 'goblin_shaman');
+   expect(shaman).toMatchObject({ assetId: 'asset:goblin_shaman_sprite' });
+   expect(shaman.anchorError).toBeLessThan(0.001);
+  }).toPass();
+  await page.screenshot({ path: info.outputPath('shaman-production-board.png') });
+
+  const inspection = await inspectShaman(page);
+  for (const detail of ['Weakening Hex range 2–4', 'Heal Goblin range 1–4', 'Fighter #1 50%', 'Ranger #2 45%', 'Mage #3 55%']) {
+   await expect(inspection).toContainText(detail);
+  }
+  await page.screenshot({ path: info.outputPath('shaman-abilities-inspection.png') });
+  await page.locator('#inspection-close').click();
+
+  await playCommand(page, playerDecision(lastPlayerTurn, catalog), lastPlayerTurn);
+  await expectSavedBattle(page, state);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+  expect((await readSession(page)).events.some(event => event.type === 'saveRolled' && !event.saved)).toBe(true);
+  await (await battleTool(page, '#battle-log-open')).click();
+  const log = page.getByRole('dialog');
+  await expect(log).toContainText('Will save fails');
+  await expect(log).toContainText('50% save chance');
+  await page.screenshot({ path: info.outputPath('shaman-will-save-log.png') });
+  await page.locator('#log-close').click();
+
+  await page.reload();
+  await expectDungeonResumed(page);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+  const resumed = await readSession(page);
+  expect(resumed.state).toEqual(state);
+  expect(resumed.events).toEqual([]);
+  await (await battleTool(page, '#battle-party')).click();
+  await page.locator(`#inspect-unit-${weakened.id}`).click();
+  await expect(page.getByRole('dialog')).toContainText('Weakened by Goblin Shaman #6');
+  await expect(page.getByRole('dialog')).toContainText('−2 accuracy');
+  await page.screenshot({ path: info.outputPath('shaman-weakened-inspection.png') });
+  expect(errors).toEqual([]);
+  return;
+ }
+ throw Error('Shaman journey never reached a player turn with a Weakened hero');
+});
+
+test('Shaman inspection shows spent Heal Goblin casts and preserves them on reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page }, info) => {
+ const witness = shamanJourney(189);
+ const { catalog, state: initial } = dungeonBattle(witness.entry)!;
+ let state = initial;
+ let beforeFirstCast: BattleState | undefined;
+ let afterFirstCast: BattleState | undefined;
+ let exhausted: BattleState | undefined;
+ for (const command of witness.commands) {
+  const actor = state.units.find(unit => unit.id === state.initiative[state.activeIndex]);
+  if (actor?.side === 'player') {
+   const remaining = state.units.find(unit => unit.id === 6)?.healGoblinRemaining;
+   if (remaining === HEAL_GOBLIN_CAST_LIMIT) beforeFirstCast = state;
+   if (remaining === 1) afterFirstCast ??= state;
+   if (remaining === 0) {
+    exhausted = state;
+    break;
+   }
+  }
+  const result = dispatch(state, command, catalog);
+  if (!result.ok) throw Error(result.reason);
+  state = result.state;
+ }
+
+ if (!beforeFirstCast || !afterFirstCast || !exhausted) throw Error('Shaman journey did not reach both Heal Goblin cast checkpoints');
+
+ const openCheckpoint = async (state: BattleState) => {
+  await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(witness.entry, state)));
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ };
+ const expectCasts = async (remaining: number, screenshot?: string) => {
+  const inspection = await inspectShaman(page);
+  await expect(inspection).toContainText(`Heal Goblin: ${remaining}/${HEAL_GOBLIN_CAST_LIMIT} casts remaining`);
+  if (screenshot) await page.screenshot({ path: info.outputPath(screenshot) });
+  await page.locator('#inspection-close').click();
+ };
+
+ await openCheckpoint(beforeFirstCast);
+ await expectCasts(HEAL_GOBLIN_CAST_LIMIT);
+ await playCommand(page, playerDecision(beforeFirstCast, catalog), beforeFirstCast);
+ await expectSavedBattle(page, afterFirstCast);
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ await expectCasts(1, 'shaman-one-cast.png');
+ await page.reload();
+ await expectDungeonResumed(page);
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ expect((await readSession(page)).state).toEqual(afterFirstCast);
+ await expectCasts(1, 'shaman-one-cast-after-continue.png');
+
+ await openCheckpoint(exhausted);
+ await expectCasts(0, 'shaman-casts-exhausted.png');
 });
 
 test('Hobgoblin formation affects Shield Bash, displaces the hero and survives Continue', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page }) => {
@@ -728,6 +1030,53 @@ fixedSeedTest('dungeon battle undo survives reload', { tag: '@desktop-chromium-p
  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');expect((await readSession(page)).state).toEqual(restored);
  await expect(page.locator('#battle-undo')).toBeDisabled();
 });
+for (const { biome, label, terrains, materials } of [
+ { biome: 'grassland', label: 'Grassland', terrains: ['grass', 'grass_path', 'forest'], materials: [] },
+ { biome: 'forest', label: 'Forest', terrains: ['grass', 'grass_path', 'forest'], materials: [] },
+ { biome: 'ember-wastes', label: 'Ember Wastes', terrains: ['ash', 'lava', 'rubble', 'stone'], materials: ['ash', 'lava'] },
+ { biome: 'winter-tundra', label: 'Winter Tundra', terrains: ['ice', 'rubble', 'snow'], materials: [] },
+] as const) {
+ const seed = Array.from({ length: 128 }, (_, index) => index + 1)
+  .find(seed => dungeonBiome(seed, 1, CURRENT_DUNGEON_ENCOUNTER_POLICY) === biome)!;
+ const savedGeneratedTest = test.extend({ pinDungeonSeed: seed - 1 });
+ savedGeneratedTest(`generated ${label} renders, saves a real action and reloads the same battlefield`, {
+  tag: '@desktop-chromium-portrait-webkit',
+ }, async ({ page, isMobile }) => {
+  const textures = new Set<string>();
+  page.on('response', response => {
+   const material = /\/textures\/terrain\/runtime\/([a-z]+)-top-down-v1\.png$/.exec(new URL(response.url()).pathname);
+   if (response.ok() && material) textures.add(material[1]);
+  });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'New Game', exact: true }).click();
+  await expect(page.locator('#dungeon-map')).toHaveAttribute('data-biome', biome);
+  await expect.poll(async () => (await snapshot(page)).seed).toBe(seed);
+  await walkDungeon(page, undefined, isMobile ? 'touch' : 'keyboard');
+  const game = page.locator('#game');
+  await expect(game).toHaveAttribute('data-phase', 'player');
+  const entry = await snapshot(page);
+  expect(entry.battlefield).toMatchObject({ kind: 'generated', biome, profileVersion: `${biome}-v1` });
+  expect(entry.activeBattle!.mapId).toBe(entry.battlefield!.mapId);
+  const map = dungeonBattle(entry)!.catalog.maps[entry.battlefield!.mapId];
+  expect(new Set(map.cells.map(cell => cell.terrainId))).toEqual(new Set(terrains));
+  for (const material of materials) expect(textures.has(material)).toBe(true);
+
+  await endTurn(page);
+  await expect(game).toHaveAttribute('data-phase', 'player');
+  await expect.poll(async () => (await snapshot(page)).activeBattle!.commandCount).toBeGreaterThan(entry.activeBattle!.commandCount);
+  const saved = await settledDungeonSnapshot(page);
+  await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).payload.activeBattle, DUNGEON_KEYS.primary))
+   .toEqual(saved.activeBattle);
+
+  await page.reload();
+  await expectDungeonResumed(page);
+  await expect(game).toHaveAttribute('data-phase', 'player');
+  const restored = await snapshot(page);
+  expectSameProgress(restored, saved);
+  expect(dungeonBattle(restored)!.catalog.maps[restored.battlefield!.mapId]).toEqual(map);
+ });
+}
+
 savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active resume', { tag: '@desktop-chromium-portrait-webkit' }, async({page,isMobile})=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{
@@ -755,7 +1104,7 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
  await newGame.focus();await page.keyboard.press('Enter');
  await expect(map).toBeVisible();
  const exploration=await snapshot(page);
- expect(exploration.encounterPolicy).toBe(EXPANDED_ENCOUNTER_POLICY);
+ expect(exploration.encounterPolicy).toBe(CURRENT_DUNGEON_ENCOUNTER_POLICY);
  await expect(map).toHaveAttribute('data-biome', 'wetlands');
  await page.getByRole('link',{name:'Main menu',exact:true}).click();
  await expect(menu).toBeVisible();await expect(resume).toBeEnabled();
@@ -773,6 +1122,7 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
  await expect(game).toHaveAttribute('data-phase','player');
  expect(await mounts()).not.toContain('continuation');
  const shortcutEntry=await snapshot(page);
+ expect(shortcutEntry.battlefield).toMatchObject({ kind: 'generated', biome: 'wetlands', profileVersion: 'wetlands-v1' });
  await page.locator('canvas').focus();await page.keyboard.press('a');
  await expect(page.locator('[data-action=basic]')).toHaveAttribute('aria-pressed','true');
  await page.keyboard.press('m');await expect(page.locator('#battle-move')).toHaveAttribute('aria-pressed','true');
@@ -813,7 +1163,13 @@ test('legal guardian reward, travel reload, backtracking and isolated saves', { 
  await expect(page.locator('#dungeon-stair-ascend')).toHaveText('Upstairs: unavailable on floor 1');
  await expect(rewards).toBeInViewport({ratio:1});
  await expect(status).toContainText('Dungeon saved on this device');
+ const exportName = 'Export last battle log';
+ const terminalLog = await downloadCombatLog(page,button=>isMobile?button.tap():button.press('Enter'),exportName);
+ expect(terminalLog.groups.at(-1)?.entries.at(-1)).toMatchObject({
+   type:'battleEnded', result:{outcome:'playerWin'}, text:'Victory',
+ });
  await page.reload();await expectDungeonResumed(page);expectSameProgress(await snapshot(page),s);
+ await expect(page.getByRole('button',{name:exportName,exact:true})).toHaveCount(0);
  await expect(progress).toHaveText(`Encounters: ${slot+1} / 3 cleared`);
  await expect(stairs).toHaveText('Downstairs: locked · resolve reward');
  await page.screenshot({path:test.info().outputPath(`floor-progress-reward-${slot}.png`),fullPage:true});
