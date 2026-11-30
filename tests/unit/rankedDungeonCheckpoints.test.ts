@@ -7,6 +7,7 @@ import { rankedDungeonFixture as replay, rankedDungeonFixtureAttempt as attempt 
 const key = Buffer.alloc(32, 71);
 const text = JSON.stringify(replay);
 const playerId = attempt.playerId;
+type PendingJob = Extract<RankedDungeonVerificationJob, { status: 'pending' }>;
 
 function payload(token: string): { version: number; identity: string; progress: RankedDungeonReplayProgress } {
   return JSON.parse(Buffer.from(token.split('.')[0], 'base64url').toString('utf8'));
@@ -47,12 +48,12 @@ it('resumes after move and enemy checkpoints and matches the full result through
   let reloadSeen = false;
   let jobs = 0;
   while (result.status === 'pending' && jobs++ < 30) {
-    const previous = result;
+    const previous: PendingJob = result;
     result = worker(text, attempt, playerId, previous.checkpoint);
     expect(result.work).toBeLessThanOrEqual(rankedDungeonCheckpointLimits.work);
     if (!reloadSeen && result.status === 'pending' && payload(result.checkpoint).progress.reloads.length === 1) {
       // Replay the same slice at single-action granularity to touch the exact reload boundary.
-      let edge = previous;
+      let edge: PendingJob = previous;
       for (let i = 0; payload(edge.checkpoint).progress.reloads.length === 0 && i < rankedDungeonCheckpointLimits.work; i++) {
         edge = pending(single(text, attempt, playerId, edge.checkpoint));
       }
