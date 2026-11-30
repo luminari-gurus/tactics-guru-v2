@@ -638,3 +638,20 @@ test('main menu: five-stat records and retained personal bests stay keyboard and
   const cleared=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)!),RUN_RECORD_KEYS.primary);
   expect(cleared.records).toEqual([]);expect(cleared.bests).toEqual({run:{},dungeon:{}});
 });
+
+test('guest starts a dungeon with only the static game origin available', async ({ page, baseURL, isMobile }) => {
+  const localOrigin = new URL(baseURL!).origin;
+  const unavailable: string[] = [];
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin === localOrigin && !url.pathname.startsWith('/leaderboard/')) return route.continue();
+    unavailable.push(url.origin + url.pathname);
+    return route.abort('internetdisconnected');
+  });
+  await page.goto('./');
+  await expect(page.getByRole('navigation', { name: 'Main menu' })).toBeVisible();
+  const newGame = page.getByRole('button', { name: 'New Game', exact: true });
+  if (isMobile) await newGame.tap(); else await newGame.click();
+  await expect(page.locator('#dungeon-map')).toBeVisible();
+  expect(unavailable).toEqual([]);
+});

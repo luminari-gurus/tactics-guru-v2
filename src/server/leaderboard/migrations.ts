@@ -1,0 +1,69 @@
+import type { DatabaseSync } from 'node:sqlite';
+
+export const leaderboardMigrations = [
+  `CREATE TABLE player_profiles (
+    id TEXT PRIMARY KEY,
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    alias TEXT,
+    alias_key TEXT UNIQUE,
+    created_at INTEGER NOT NULL,
+    UNIQUE (issuer, subject),
+    CHECK ((alias IS NULL) = (alias_key IS NULL))
+  ) STRICT;`,
+  `CREATE TABLE rulesets (
+    id TEXT PRIMARY KEY,
+    encounter_policy TEXT NOT NULL,
+    replay_version INTEGER NOT NULL CHECK (replay_version > 0),
+    rules_version INTEGER NOT NULL CHECK (rules_version > 0),
+    rng_version INTEGER NOT NULL CHECK (rng_version > 0),
+    content_version TEXT NOT NULL,
+    scoring_version TEXT NOT NULL,
+    opens_at INTEGER NOT NULL,
+    closes_at INTEGER NOT NULL,
+    finish_by INTEGER NOT NULL,
+    CHECK (opens_at < closes_at AND closes_at <= finish_by)
+  ) STRICT;
+  CREATE TRIGGER rulesets_no_update BEFORE UPDATE ON rulesets
+    BEGIN SELECT RAISE(ABORT, 'Published ruleset is immutable'); END;
+  CREATE TRIGGER rulesets_no_delete BEFORE DELETE ON rulesets
+    BEGIN SELECT RAISE(ABORT, 'Published ruleset is immutable'); END;`,
+  `CREATE TABLE ranked_attempts (
+    run_id TEXT PRIMARY KEY,
+    player_id TEXT NOT NULL REFERENCES player_profiles(id),
+    start_key TEXT NOT NULL,
+    ruleset_id TEXT NOT NULL REFERENCES rulesets(id),
+    seed INTEGER NOT NULL CHECK (seed >= 0 AND seed <= 4294967295),
+    status TEXT NOT NULL CHECK (status IN ('open', 'abandoned', 'replaced', 'finished')),
+    created_at INTEGER NOT NULL,
+    UNIQUE (player_id, start_key)
+  ) STRICT;
+  CREATE TRIGGER attempts_identity_no_update
+    BEFORE UPDATE OF run_id, player_id, start_key, ruleset_id, seed, created_at ON ranked_attempts
+    BEGIN SELECT RAISE(ABORT, 'Issued attempt identity is immutable'); END;`,
+] as const;
+
+export function transaction<T>(db: DatabaseSync, callback: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = callback();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export function migrate(db: DatabaseSync): void {
+  transaction(db, () => {
+    const current = Number(db.prepare('PRAGMA user_version').get()?.user_version);
+    if (!Number.isInteger(current) || current < 0 || current > leaderboardMigrations.length) {
+      throw new Error('Leaderboard database schema is unsupported by this image');
+    }
+    for (let index = current; index < leaderboardMigrations.length; index++) {
+      db.exec(leaderboardMigrations[index]);
+      db.exec(`PRAGMA user_version = ${index + 1}`);
+    }
+  });
+}
