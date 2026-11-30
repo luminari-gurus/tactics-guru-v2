@@ -188,7 +188,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm run verify:batches -- await-discovery "issue208-discovery-${{ github.run_id }}-${{ github.run_attempt }}"
         timeout-minutes: 3
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         if: inputs.mode == 'parallel-full'
         with:
           name: issue208-discovery-${{ github.run_id }}-${{ github.run_attempt }}
@@ -253,7 +253,7 @@ jobs:
         timeout-minutes: 10
       - run: npm run setup:browsers && npm run check:browsers
         timeout-minutes: 5
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: ${{ needs.prepare.outputs.bundle }}
           path: verification-receipts/serial/bundle/
@@ -311,11 +311,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ (inputs.mode == 'pilot' || (startsWith(inputs.mode, 'parallel-') || inputs.mode == 'serial-pair')) && env.PILOT_NODE_VERSION || '24' }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: ${{ needs.prepare.outputs.bundle }}-metadata
           path: verification-receipts/serial/bundle/
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: issue208-receipts-${{ github.run_id }}-*
           path: verification-receipts/serial/downloads/
