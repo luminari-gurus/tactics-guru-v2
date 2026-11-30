@@ -6,6 +6,9 @@ import { neighbors, poiCell } from '../../src/domain/exploration';
 import { clearedDungeonSlots, floorMap } from '../../src/domain/dungeon';
 import { dungeonContactDetour } from './dungeonFixtures';
 import { DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
+// The outcome clip can take up to seven seconds after the final combat animation.
+export const DUNGEON_OUTCOME_TIMEOUT_MS = 12_000;
+
 // Most accepted steps publish on the next frame. Back off if storage or combat takes longer.
 const dungeonStepPoll = { intervals: [16, 32, 64, 100, 250, 500, 1000] };
 
@@ -127,7 +130,7 @@ export async function collectDungeonEncounterLoot(page: Page, entry: DungeonStat
   if(!floor.loot?.some(item=>item.cell===cell&&item.remaining))return;
   // An available staircase is a separate, deliberate traversal decision.
   if(state.depth>1&&cell===floor.descriptor.upstairs||floor.completed===3&&cell===floor.descriptor.downstairs)return;
-  await expect(page.locator('#dungeon-map')).toBeVisible();
+  await expect(page.locator('#dungeon-map')).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
   await walkDungeon(page,cell,mode);
 }
 

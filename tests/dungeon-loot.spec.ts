@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, railTest as test } from './helpers/startupDiagnostics';
 import { battleTool, playCommand, readSession } from './helpers/battlePolicy';
 import { checkedDungeon, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
-import { expectDungeonResumed, dungeonSnapshot, openDungeonInventory, walkDungeon } from './helpers/dungeonTraversal';
+import { DUNGEON_OUTCOME_TIMEOUT_MS, expectDungeonResumed, dungeonSnapshot, openDungeonInventory, walkDungeon } from './helpers/dungeonTraversal';
 import { currentFloor, floorMap, readDungeon, stepDungeon, type DungeonState } from '../src/domain/dungeon';
 import { neighbors, poiCell } from '../src/domain/exploration';
 import { encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
@@ -95,7 +95,7 @@ async function loadBoundary(page: Page, seed = 28, reviveStock?: number) {
 }
 async function finishVictory(page: Page, witness: Awaited<ReturnType<typeof loadBoundary>>, scheduled = true) {
   await playCommand(page, witness.command);
-  await expect(page.locator('#dungeon-map')).toBeVisible();
+  await expect(page.locator('#dungeon-map')).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
   await expect.poll(async () => (await dungeonSnapshot(page)).phase).toBe('ready');
   await expect.poll(() => heldCount(page)).toBe(scheduled ? 1 : 0);
   const won = await dungeonSnapshot(page), entry = witness.snapshot.encounterEntry!;

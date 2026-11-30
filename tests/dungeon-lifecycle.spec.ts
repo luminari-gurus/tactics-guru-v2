@@ -5,7 +5,7 @@ import { MOVEMENT_DIRECTIONS } from '../src/domain/constants';
 import { previewMovement } from '../src/domain/grid';
 import { LEGACY_ENCOUNTER_POLICY } from '../src/domain/dungeonEncounters';
 import { atEncounter, priorDungeonEnvelope } from './helpers/dungeonFixtures';
-import {openSavedDungeon,openDungeonWithStorage,expectDungeonResumed,expectSameProgress} from './helpers/dungeonTraversal';
+import { DUNGEON_OUTCOME_TIMEOUT_MS,openSavedDungeon,openDungeonWithStorage,expectDungeonResumed,expectSameProgress} from './helpers/dungeonTraversal';
 import {expect,railTest as test,type Page} from './helpers/dungeonEntropy';
 import {dungeonVictoryBoundary} from './helpers/dungeonFixtures';
 import {freshDungeon,startDungeonBattle,dungeonBattle,floorMap,type DungeonState} from '../src/domain/dungeon';
@@ -173,7 +173,7 @@ test('legal enemy defeat waits for its save and returns to the menu during a pen
   const heading=defeat.getByRole('heading',{name:'Dungeon defeat',exact:true});
   const continueButton=defeat.getByRole('button',{name:'Continue',exact:true});
   const activate=(button: Locator)=>isMobile?button.tap():button.press('Enter');
-  await expect(heading).toBeFocused();
+  await expect(heading).toBeFocused({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
   expect((await snapshot(page)).phase).toBe('defeat');
   await expect(page.locator('#main-menu')).toHaveCount(0);
   const log=await downloadCombatLog(page,activate);

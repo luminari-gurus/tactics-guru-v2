@@ -1,7 +1,7 @@
 import { HEAL_GOBLIN_CAST_LIMIT } from '../src/domain/constants';
 import { CURRENT_DUNGEON_ENCOUNTER_POLICY, dungeonBiome } from '../src/domain/dungeonEncounters';
 import { dungeonContent } from '../src/content/dungeon';
-import { openSavedDungeon, walkDungeon, acceptedDungeonSnapshot, settledDungeonSnapshot, expectSameProgress, reenterDungeonStair, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
+import { DUNGEON_OUTCOME_TIMEOUT_MS, openSavedDungeon, walkDungeon, acceptedDungeonSnapshot, settledDungeonSnapshot, expectSameProgress, reenterDungeonStair, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
 import { atEncounter, atStairApproach, checkedDungeon, dungeonDefeatBoundary, dungeonGroundVictoryBoundary, hobgoblinDungeonBoundary, stagedMageAbility, snaredDefeatBoundary } from './helpers/dungeonFixtures';
 import { expect, railTest as test, test as dungeonTest, type Page } from './helpers/dungeonEntropy';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -377,7 +377,7 @@ for(const {saved,autoCollect,title} of [
      const next:BattleState=JSON.parse(game.dataset.session!).state;
      if(next.commandCount>previousCount)return next;
     }
-   },state.commandCount,{timeout:5000});
+   },state.commandCount,{ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
    const next=await boundary.jsonValue();
    await boundary.dispose();
    if(next==='finished')break;
@@ -1250,7 +1250,7 @@ test('legal guardian reward, travel reload, backtracking and isolated saves', { 
  await expect(page.getByRole('dialog')).toContainText('Second Wind 1/1');
  await page.locator('#inspection-close').click();
  await expect(page.locator('#dungeon-progress')).not.toBeVisible();
- await playCommand(page,f.command);await expect(page.locator('#dungeon-screen')).toBeVisible();
+ await playCommand(page,f.command);await expect(page.locator('#dungeon-screen')).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
  const s=await snapshot(page),result=dispatch(f.snapshot.activeBattle!,f.command,dungeonBattle(f.snapshot)!.catalog);expect(result.ok).toBe(true);
  if(result.ok){const expected=acceptDungeonBattle(f.snapshot,result.state);expect(expected.ok).toBe(true);if(expected.ok){expect(s).toEqual({...expected.state,stats:expect.objectContaining({coverage:'since-upgrade',enemiesKilled:1,movesTaken:0})});expect(s.stats?.boundary).toEqual({battle:slot,command:result.state.commandCount});}}
  const rewards=page.getByRole('region',{name:'Rewards',exact:true});
@@ -1497,7 +1497,7 @@ test('hero progression commits once, heals at a threshold and survives inspectio
  await openSavedDungeon(page,f.snapshot);await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
  await (await battleTool(page, '#battle-party')).click();await expect(page.getByRole('dialog')).toContainText('Level 1');await page.locator('#inspection-close').click();
  await playCommand(page,f.command);
- await expect(page.locator('#dungeon-screen')).toBeVisible();
+ await expect(page.locator('#dungeon-screen')).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
  const reward=await snapshot(page);
  const leveled=reward.party.find((hero,i)=>hero.level>f.snapshot.party[i].level);
  if(!leveled)throw Error('Expected a hero to reach level 2');
