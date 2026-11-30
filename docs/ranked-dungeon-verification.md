@@ -4,16 +4,19 @@
 
 Each accepted spatial step, item choice and player battle command is replayed through the dungeon and battle domain. Enemy commands come from the shared planner. This includes the actual step for automatic or manual ground-loot collection. Combat reload markers encode and decode the verifier's own state at a player decision boundary and reset transient undo history. Defeat must be the last boundary. The verifier derives the score from completed encounter slots and cleared floors and rejects envelopes containing supplied totals or snapshots.
 
-A missing input fails when it leaves an encounter or run unfinished or makes a later action illegal. If a shortened transcript is itself a complete legal run, its independently derived outcome is valid for that transcript. Proving fidelity to the original capture over an otherwise legal alternative requires a server-acknowledged input history. Attempt issuance, capture, recovery reconciliation, submission and the checkpoint worker are later increments.
+A missing input fails when it leaves an encounter or run unfinished or makes a later action illegal. If a shortened transcript is itself a complete legal run, its independently derived outcome is valid for that transcript. Proving fidelity to the original capture over an otherwise legal alternative requires a server-acknowledged input history. Attempt issuance, capture, recovery reconciliation, and submission are later increments.
 
 ## Reproduction
 
 ```sh
-npm run test:unit -- tests/unit/rankedDungeon.test.ts tests/unit/rankedDungeonReplay.test.ts tests/unit/rankedDungeonVerifier.test.ts
+npm run test:unit -- tests/unit/rankedDungeon.test.ts tests/unit/rankedDungeonReplay.test.ts tests/unit/rankedDungeonVerifier.test.ts tests/unit/rankedDungeonCheckpoints.test.ts
 node --test tests/tooling/ranked-dungeon-browser.test.mjs
 node scripts/measure-ranked-dungeon-replay.mjs fixture
 node scripts/measure-ranked-dungeon-replay.mjs long
 node scripts/measure-ranked-dungeon-replay.mjs walk-limit
+node scripts/measure-ranked-dungeon-replay.mjs fixture incremental
+node scripts/measure-ranked-dungeon-replay.mjs long incremental
+node scripts/measure-ranked-dungeon-replay.mjs walk-limit incremental
 ```
 
 The browser test uses Playwright Chromium by default. Set
@@ -50,14 +53,54 @@ or 64 reloads. These bounds limit the proof and apply regardless of client
 claims. The four-floor trace does not qualify the maximum floor depth,
 combat count, reload frequency, concurrency or deployment host.
 
-Use a dedicated Node worker for incremental verification before enabling
-production submissions. A single four-floor replay uses roughly 15 CPU seconds,
-so a full rerun on submission exceeds a 2 CPU-second job target. Start with one
-worker per 384 MiB RSS budget and target at most 256 KiB for each server-owned
-checkpoint, within the existing 1 MiB save-envelope ceiling. Benchmark chunks
-and the highest admitted floor on the deployment host before setting the
-production admission limits, CPU timeout and concurrency. Persist the verified
-input offset, attempt and ruleset identity, domain state and any live battle
-continuation history required for exact undo and enemy-turn parity. Ordinary
-browser reloads deliberately clear that history. A resumable verification job
-must preserve it unless the replay itself contains a reload.
+## Incremental Node verification
+
+[The Node worker](../src/server/rankedDungeonVerification.ts) performs up to 24
+actions per job. Exploration steps, item choices, player commands, derived
+enemy commands and explicit reloads each consume one work unit. Every job
+revalidates the issued attempt and replay bounds. An unfinished job returns
+only an authenticated continuation and the work count. A successful terminal
+job returns the same defeat proof as the one-pass verifier.
+
+The continuation binds the checkpoint format, exact replay text, account,
+run, seed and ruleset. It preserves the verified input position and state,
+the undo move boundary, the enemy command queue and the accumulated verification
+receipts. A browser reload clears undo history as part of the game rules. A
+worker restart restores it so changing job boundaries cannot change action
+legality. The checkpoint format is independent of the player replay format.
+Incompatible verifier state changes require a checkpoint format bump.
+
+Persist only the latest continuation for an attempt in server storage. A
+worker replica uses the same dedicated signing secret and the same immutable
+replay text. Retry a job from its original checkpoint if its result is lost.
+Use a conditional update against the original checkpoint when publishing its
+replacement, so a late retry cannot overwrite a newer job. Publish terminal
+results once per issued attempt. Checkpoints are HMAC-authenticated and should
+remain private to the worker and its store. Production job scheduling,
+conditional persistence and result publication remain outside this module.
+
+### Comparative benchmark
+
+Each strategy ran in a fresh Linux x64 Node 24.22.3 process on the same
+AMD EPYC 9V74 workspace. The incremental process exercised encoding,
+authentication and restoration on every job. The timing excludes process and
+bundle startup, fixture generation and external storage or queue latency.
+Each pair produced the same terminal state hash, battle score and browser
+reload checkpoint sizes.
+
+| Trace | Strategy | Jobs | Total CPU | Total wall | Peak RSS | Slowest job CPU | Largest signed checkpoint |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Seed 64 | Full | 1 | 8.68 s | 7.57 s | 167 MiB | 8.68 s | — |
+| Seed 64 | Incremental | 14 | 8.16 s | 7.26 s | 158 MiB | 0.98 s | 17,919 B |
+| Four floors | Full | 1 | 13.76 s | 12.68 s | 163 MiB | 13.76 s | — |
+| Four floors | Incremental | 27 | 13.45 s | 12.37 s | 163 MiB | 1.02 s | 33,838 B |
+| Near movement limit | Full | 1 | 14.49 s | 13.26 s | 233 MiB | 14.49 s | — |
+| Near movement limit | Incremental | 344 | 15.47 s | 14.19 s | 237 MiB | 1.02 s | 33,882 B |
+
+The work count is a deterministic cap on accepted actions, with one atomic
+action potentially doing more work than another. Use a dedicated Node worker
+for production submissions and qualify a 2 CPU-second job target, a 384 MiB
+RSS budget per worker and the implemented 256 KiB signed-checkpoint ceiling
+on the deployment host. These measurements cover serial execution in one
+process. They leave upper-depth workloads, concurrent attempts and storage
+round trips for deployment qualification.
