@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [scenario = 'fixture', mode, directory] = process.argv.slice(2);
+const [scenario = 'fixture', strategy = 'full', mode, directory] = process.argv.slice(2);
 const viteConfig = { configFile: false, publicDir: false, logLevel: 'silent', define: { __BATTLE_IMAGE_URLS__: '{}' } };
 
 if (mode === 'generate') {
@@ -26,13 +26,30 @@ if (mode === 'generate') {
   }
 } else if (mode === 'measure') {
   // A fresh Node process imports only the bundled verifier and fixtures.
-  const { verifyRankedDungeonReplay } = await import(pathToFileURL(join(directory, 'verifier.mjs')).href);
+  const verifier = await import(pathToFileURL(join(directory, 'verifier.mjs')).href);
   const { replay, attempt, resolvedBattleCommands } = JSON.parse(await readFile(join(directory, 'replay.json'), 'utf8'));
   const text = JSON.stringify(replay);
+  const verifyJob = strategy === 'incremental' ? verifier.createRankedDungeonVerificationWorker(Buffer.alloc(32, 1)) :
+    () => ({ status: 'complete', result: verifier.verifyRankedDungeonReplay(text, attempt, attempt.playerId) });
   global.gc();
   const before = process.memoryUsage();
   const cpuStart = process.cpuUsage(), wallStart = performance.now();
-  const verified = verifyRankedDungeonReplay(text, attempt, attempt.playerId);
+  const jobCpuMs = [], jobWallMs = [];
+  let largestVerifierCheckpointBytes = 0, checkpoint, verified;
+  do {
+    const jobCpu = process.cpuUsage(), jobWall = performance.now();
+    const job = verifyJob(text, attempt, attempt.playerId, checkpoint);
+    const usage = process.cpuUsage(jobCpu);
+    jobCpuMs.push((usage.user + usage.system) / 1_000);
+    jobWallMs.push(performance.now() - jobWall);
+    if (job.status === 'pending') {
+      checkpoint = job.checkpoint;
+      largestVerifierCheckpointBytes = Math.max(largestVerifierCheckpointBytes, Buffer.byteLength(checkpoint));
+    } else {
+      verified = job.result;
+      checkpoint = undefined;
+    }
+  } while (checkpoint);
   const wallMs = performance.now() - wallStart, cpu = process.cpuUsage(cpuStart);
   const maxRssMiB = process.resourceUsage().maxRSS / 1024;
   assert.ok(verified.ok, JSON.stringify(verified));
@@ -42,20 +59,25 @@ if (mode === 'generate') {
     else if (input.type === 'item') counts.item++;
     else for (const decision of input.decisions) counts[decision.type === 'reload' ? 'reload' : 'combat']++;
   }
-  console.log(JSON.stringify({ scenario, node: process.version, platform: process.platform, arch: process.arch,
+  const p95 = samples => Math.round(samples.toSorted((a, b) => a - b)[Math.ceil(samples.length * 0.95) - 1]);
+  console.log(JSON.stringify({ scenario, strategy, node: process.version, platform: process.platform, arch: process.arch,
     bytes: Buffer.byteLength(text), counts, resolvedBattleCommands, battles: verified.battles.length, depth: verified.depth, score: verified.score,
     largestCheckpointBytes: Math.max(...verified.reloads.map(reload => reload.bytes)),
+    jobs: jobCpuMs.length, largestVerifierCheckpointBytes, p95JobCpuMs: p95(jobCpuMs),
+    maxJobCpuMs: Math.round(Math.max(...jobCpuMs)), maxJobWallMs: Math.round(Math.max(...jobWallMs)),
     cpuMs: (cpu.user + cpu.system) / 1_000, wallMs: Math.round(wallMs), rssBeforeMiB: Math.round(before.rss / 2 ** 20),
     maxRssMiB: Math.round(maxRssMiB), stateHash: verified.stateHash }));
 } else {
   assert.ok(['fixture', 'long', 'walk-limit'].includes(scenario), 'Choose fixture, long or walk-limit');
+  assert.ok(['full', 'incremental'].includes(strategy), 'Choose full or incremental');
+  const entry = strategy === 'full' ? 'src/domain/rankedDungeonReplay.ts' : 'src/server/rankedDungeonVerification.ts';
   const directory = await mkdtemp(join(tmpdir(), 'ranked-dungeon-benchmark-'));
   try {
-    execFileSync(process.execPath, [process.argv[1], scenario, 'generate', directory], { stdio: 'inherit' });
+    execFileSync(process.execPath, [process.argv[1], scenario, strategy, 'generate', directory], { stdio: 'inherit' });
     const { build } = await import('vite');
-    await build({ ...viteConfig, build: { ssr: 'src/domain/rankedDungeonReplay.ts', outDir: directory, emptyOutDir: false,
+    await build({ ...viteConfig, build: { ssr: entry, outDir: directory, emptyOutDir: false,
       rolldownOptions: { output: { entryFileNames: 'verifier.mjs', codeSplitting: false } } } });
-    execFileSync(process.execPath, ['--expose-gc', process.argv[1], scenario, 'measure', directory], { stdio: 'inherit' });
+    execFileSync(process.execPath, ['--expose-gc', process.argv[1], scenario, strategy, 'measure', directory], { stdio: 'inherit' });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
