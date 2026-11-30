@@ -244,34 +244,46 @@ restore drill uses synthetic staging data. Keep any exercise using a sensitive
 snapshot in a production-equivalent, access-controlled recovery environment.
 
 ```sh
-# On the restore host, with the copied snapshot and original drill receipts available:
-cd /srv/tactics-leaderboard
-restored() { docker compose -p tactics-leaderboard-restore --env-file /etc/tactics-leaderboard/restore.env -f compose.yaml -f compose.staging.yaml "$@"; }
-docker volume create --driver local tactics-leaderboard-restore-data
-restored config --quiet
-restored pull api
-restored run -T --rm --no-deps --entrypoint sh api -ec '
-  umask 077
-  for path in "$LEADERBOARD_DB_PATH" "$LEADERBOARD_DB_PATH-wal" "$LEADERBOARD_DB_PATH-shm"; do
-    if [ -e "$path" ] || [ -L "$path" ]; then
-      printf "Restore target is not empty: %s\n" "$path" >&2
-      exit 1
-    fi
-  done
-  set -C
-  cat > "$LEADERBOARD_DB_PATH"
-' < "$snapshot"
-restored run --rm --no-deps api migrate
-restored up -d --wait api
-restored restart api
-restored up -d --wait api
+# On the restore host, set snapshot to the absolute path of the copied file.
+(
+  set -euo pipefail
+  cd /srv/tactics-leaderboard
+  restored() { docker compose -p tactics-leaderboard-restore --env-file /etc/tactics-leaderboard/restore.env -f compose.yaml -f compose.staging.yaml "$@"; }
+  docker volume create --driver local tactics-leaderboard-restore-data
+  restored config --quiet
+  restored pull api
+  restored run -T --rm --no-deps --entrypoint sh api -ec '
+    umask 077
+    for path in "$LEADERBOARD_DB_PATH" "$LEADERBOARD_DB_PATH-wal" "$LEADERBOARD_DB_PATH-shm"; do
+      if [ -e "$path" ] || [ -L "$path" ]; then
+        printf "Restore target is not empty: %s\n" "$path" >&2
+        exit 1
+      fi
+    done
+    set -C
+    cat > "$LEADERBOARD_DB_PATH"
+  ' < "$snapshot"
+  restored run --rm --no-deps api migrate
+  restored up -d --wait api
+  restored restart api
+  restored up -d --wait api
 
-audit restored counts | jq -S . > /tmp/leaderboard-restored-counts.json
-diff -u <(jq -S . /tmp/leaderboard-stage-counts.json) /tmp/leaderboard-restored-counts.json
-for identity in $(jq -r '.attempts[] | "players/\(.playerId)/attempts/\(.runId)"' /tmp/leaderboard-stage-fixtures.json); do
-  audit restored "$identity" | jq -S . > /tmp/leaderboard-restored-attempt.json
-  diff -u <(jq -S --arg id "${identity##*/}" '.attempts[] | select(.runId == $id)' /tmp/leaderboard-stage-fixtures.json) /tmp/leaderboard-restored-attempt.json
-done
+  audit_dir="$(mktemp -d)"
+  trap 'rm -rf -- "$audit_dir"' EXIT
+
+  jq -eS . /tmp/leaderboard-stage-counts.json > "$audit_dir/source-counts.json"
+  audit restored counts | jq -eS . > "$audit_dir/restored-counts.json"
+  diff -u "$audit_dir/source-counts.json" "$audit_dir/restored-counts.json"
+
+  jq -er '.attempts[] | "players/\(.playerId)/attempts/\(.runId)"' \
+    /tmp/leaderboard-stage-fixtures.json > "$audit_dir/attempt-paths"
+  while IFS= read -r identity; do
+    jq -eS --arg id "${identity##*/}" '.attempts[] | select(.runId == $id)' \
+      /tmp/leaderboard-stage-fixtures.json > "$audit_dir/source-attempt.json"
+    audit restored "$identity" | jq -eS . > "$audit_dir/restored-attempt.json"
+    diff -u "$audit_dir/source-attempt.json" "$audit_dir/restored-attempt.json"
+  done < "$audit_dir/attempt-paths"
+)
 ```
 
 Use Bash and `jq` for the comparisons. A clean synthetic drill has two profiles,
