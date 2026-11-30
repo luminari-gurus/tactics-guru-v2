@@ -30,11 +30,11 @@ jobs:
     steps:
       - name: Check host disposition before browser setup
         run: test ! -f "$RUNNER_TOOL_CACHE/issue208-unsafe-host"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
           cache: npm
@@ -65,7 +65,7 @@ jobs:
           if test ! -f "$config"; then config=playwright.config.ts; fi
           npm run test:browser -- -c "$config" tests/dungeon.spec.ts -g 'menu dungeon restores Mage XP' --diagnostics
           npm run test:browser -- -c playwright.exploration.config.ts tests/dungeon.spec.ts -g 'menu dungeon restores Mage XP' --diagnostics
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: browser-setup-${{ github.run_id }}-${{ github.run_attempt }}

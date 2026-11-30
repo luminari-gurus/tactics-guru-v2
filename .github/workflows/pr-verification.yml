@@ -23,7 +23,7 @@ jobs:
     steps:
       - name: Cancel verification for superseded PR commits
         id: cancel
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const pr = context.payload.pull_request;
@@ -76,7 +76,7 @@ jobs:
       # A job-only rerun can reuse a successful supersede result from its original attempt.
       - name: Check that the PR commit is still current
         if: github.event_name == 'pull_request'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const pr = context.payload.pull_request;
@@ -86,7 +86,7 @@ jobs:
             }
       - name: Check host disposition
         run: test ! -f "$RUNNER_TOOL_CACHE/issue208-unsafe-host"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Isolate cold dependency and browser setup
@@ -97,7 +97,7 @@ jobs:
           mkdir "$cache_root/npm" "$cache_root/browsers"
           printf 'npm_config_cache=%s/npm\nPLAYWRIGHT_BROWSERS_PATH=%s/browsers\n' \
             "$cache_root" "$cache_root" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
           cache: ${{ inputs.cold_setup != true && 'npm' || '' }}
@@ -105,7 +105,7 @@ jobs:
       - run: npm ci
       - run: npm run setup:browsers
       - run: npm run verify:pr
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: pr-verification-${{ github.run_id }}-${{ github.run_attempt }}
