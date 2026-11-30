@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "versions": {"rules": 6, "rng": 1, "content": "sha256:d47619aa3feb502d1470776cd34a9a04276aa281a1e69b02a6e23de6f14d65dc"},
   "rulesetId": "ranked-dungeon-v1",
   "encounterPolicy": "dungeon-encounters-v6",
   "runId": "ranked-dungeon-fixture-v1",
@@ -177,6 +178,8 @@
   "expected": {
     "outcome": "defeat",
     "depth": 2,
+    "stateHash": "sha256:9aa7814711fe11015bcc2d3b4a1a68d7e4601bd8d5ed164d333448955833b459",
+    "reload": {"stateHash": "sha256:cadb817974a95d32276d8bf1e8f0c6286f65e6453f02fc4b0d54e2c8cada8708", "bytes": 11723},
     "score": {"battlesWon": 4, "floorsCleared": 1},
     "battles": [
       {"depth": 1, "kind": "boss", "outcome": "playerWin", "battlesWon": 1, "floorsCleared": 0},
