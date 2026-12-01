@@ -1382,7 +1382,36 @@ describe('unordered encounters and moving dungeon enemies', () => {
     expect((await second.step({id:before.id,depth:before.depth,revision:before.revision,destination}))).toBe(false);expect(second.snapshot).toEqual(before);
     expect(second.status).toContain('changed');
     expect(m.getItem(DUNGEON_KEYS.primary)).toBe(primary);expect(m.getItem(DUNGEON_KEYS.backup)).toBe(backup);
-    expect((await second.retry(second.inspect()))).toBe(true); // Explicit recovery adopts the reviewed storage boundary.
+    const reviewed = second.inspect();
+    expect(second.retryWouldReplaceSave(reviewed)).toBe(true);
+    expect(await second.retry(reviewed)).toBe(false);
+    expect(m.getItem(DUNGEON_KEYS.primary)).toBe(primary);
+    expect(m.getItem(DUNGEON_KEYS.backup)).toBe(backup);
+    const advanced=first.snapshot, next=move(advanced).floors[0].position;
+    expect(await first.step({ ...first.spatialBoundary, destination: next })).toBe(true);
+    const after = secondStore.inspect();
+    expect(await second.retry(reviewed, true)).toBe(false);
+    expect(secondStore.inspect()).toEqual(after);
+    expect(await second.retry(second.inspect(), true)).toBe(true);
+  });
+  it('asks before Retry installs a stale run over a different backup-only journey', async () => {
+    const data = memory(), firstStore = createDungeonStorage(() => data), secondStore = createDungeonStorage(() => data);
+    const initial = freshDungeon('old-retry-owner', 13), replacement = freshLocalDungeon('replacement-backup-only', 14);
+    assert(firstStore.save(initial).ok);
+    const owner = new DungeonSession(initial, firstStore);
+    assert(owner.continue(owner.inspect()));
+    assert(secondStore.replace(secondStore.inspect(), replacement).ok);
+    assert(secondStore.remove('primary', secondStore.inspect().primary.text).ok);
+    const review = owner.inspect();
+    expect(review.primary.status).toBe('missing');
+    expect(review.backup).toMatchObject({ status: 'valid', state: { id: replacement.id } });
+    expect(owner.retryWouldReplaceSave(review)).toBe(true);
+    expect(await owner.retry(review)).toBe(false);
+    expect(secondStore.inspect()).toEqual(review);
+    expect(await owner.retry(review, true)).toBe(true);
+    expect(secondStore.inspect()).toMatchObject({
+      primary: { state: { id: initial.id } }, backup: { state: { id: replacement.id } },
+    });
   });
   it('reads current-format legacy exploration and upgrades its movement state only after a step', () => {
     const s=withLegacySight(fresh()), body={kind:'tactics-guru:dungeon',format:9,identity:hashJson({dungeonIdentity:previousDungeonIdentity,progression:HERO_PROGRESSION}),payload:s};

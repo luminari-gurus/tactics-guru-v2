@@ -399,11 +399,33 @@ export class DungeonSession {
     this.ranked?.attach(this.current, slot === 'backup');
     this.victoryNotice = '';
   }
-  retry(review: DungeonInspection) { this.recordEnding(); return this.mutate(() => this.retryNow(review), false); }
-  private retryNow(review: DungeonInspection) {
-    if (!this.storage || this.disposed || review !== this.review || !this.storage.acknowledge(review)) return false;
+  retryWouldReplaceSave(review: DungeonInspection) {
+    const { primary, backup } = review;
+    const saved = primary.status === 'missing' ? backup : primary;
+    if (saved.status !== 'valid') return false;
+    const expectedBackup = this.expectedBackup;
+    const expected = primary.status === 'missing'
+      ? expectedBackup?.status === 'valid' && saved.text === expectedBackup.text && saved.checkpoint === expectedBackup.checkpoint
+      : saved.text === this.expectedPrimary;
+    if (expected) return false;
+    const current = encodeDungeon(this.current);
+    return !current.ok || saved.checkpoint !== undefined || current.text !== saved.text;
+  }
+  retry(review: DungeonInspection, replaceConfirmed = false) {
+    this.recordEnding();
+    return this.mutate(() => this.retryNow(review, replaceConfirmed), false);
+  }
+  private retryNow(review: DungeonInspection, replaceConfirmed: boolean) {
+    if (!this.storage || this.disposed) return false;
+    if (review !== this.review || !this.storage.acknowledge(review)) {
+      this.report('The saved dungeon changed. Open Save recovery to review its latest progress.');
+      return false;
+    }
+    if (!replaceConfirmed && this.retryWouldReplaceSave(review)) {
+      this.report('The saved dungeon differs from this tab’s progress. Review the replacement in Save recovery.');
+      return false;
+    }
     this.expectedPrimary = review.primary.text;
-    // An explicit retry acknowledges the newly reviewed storage boundary.
     if (this.expectedBackup) this.expectedBackup = review.backup.status === 'valid' ? review.backup : undefined;
     this.review = null;
     return this.saveNow({ retryUnsaved: true });

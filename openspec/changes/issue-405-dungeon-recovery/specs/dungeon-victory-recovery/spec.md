@@ -39,6 +39,11 @@ The victory presentation SHALL name each recipient and show their actual recover
 - **WHEN** the battle is won but the follow-up save is refused
 - **THEN** the screen shows the recovery and the existing save failure, and a retry writes the already-settled HP once
 
+#### Scenario: A different save is present after a refused victory write
+
+- **WHEN** another tab has saved a different dungeon while this tab retains a won battle in memory
+- **THEN** Retry requires confirmation of replacement, Cancel preserves both slots, and confirmation only writes against the reviewed slot bytes
+
 ### Requirement: Run rules survive reload and ranked replay
 
 A run SHALL keep its recovery rule from creation across primary and backup Continue. Previously created runs and ranked v1 SHALL retain their original victory settlement.

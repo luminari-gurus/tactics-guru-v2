@@ -164,6 +164,46 @@ test('dungeon victory recovery survives a refused save, Continue, and the next e
  expect(next.activeBattle?.units.find(unit => unit.defId === 'ranger')?.hp).toBe(7);
 });
 
+test('retrying a stale victory requires confirmation before replacing another tab’s save', async ({page, context, isMobile}) => {
+ const seed = 64;
+ const fixture = dungeonVictoryBoundary(seed, 0, true, freshLocalDungeon('stale-victory-browser', seed));
+ if (!fixture) throw Error('Missing legal local victory fixture');
+ await openSavedDungeon(page, fixture.snapshot);
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ await page.evaluate(key => localStorage.setItem(key, 'off'), AUTO_COLLECT_LOOT_KEY);
+ const activate = (control: Locator) => isMobile ? control.tap() : control.click();
+ const other = await context.newPage();
+ await other.goto('./');
+ await activate(other.getByRole('button', {name:'New Game', exact:true}));
+ await activate(other.getByRole('button', {name:'Start new dungeon', exact:true}));
+ await expect(other.locator('#dungeon-map')).toBeVisible();
+ expect((await snapshot(other)).id).not.toBe(fixture.snapshot.id);
+ await other.close();
+ await page.bringToFront();
+
+ await playCommand(page, fixture.command, fixture.snapshot.activeBattle!, activate);
+ const notice = page.locator('#dungeon-screen .dungeon-status');
+ await expect(notice).toContainText('Progress unsaved: changed', {timeout:DUNGEON_OUTCOME_TIMEOUT_MS});
+ const slots = () => page.evaluate(keys => [localStorage.getItem(keys.primary), localStorage.getItem(keys.backup)], DUNGEON_KEYS);
+ const replacement = await slots();
+ const recovery = page.getByRole('dialog', {name:'Dungeon save recovery'});
+ const confirm = page.getByRole('dialog', {name:'Replace the saved dungeon?'});
+ await activate(page.getByRole('button', {name:'Save recovery', exact:true}));
+ await activate(recovery.getByRole('button', {name:'Retry saving current progress'}));
+ await expect(confirm).toBeVisible();
+ expect(await slots()).toEqual(replacement);
+ await activate(confirm.getByRole('button', {name:'Cancel', exact:true}));
+ await expect(recovery.getByRole('button', {name:'Continue primary dungeon'})).toBeVisible();
+ expect(await slots()).toEqual(replacement);
+
+ await activate(recovery.getByRole('button', {name:'Retry saving current progress'}));
+ await activate(confirm.getByRole('button', {name:'Replace saved progress'}));
+ await expect(notice).toContainText('Dungeon saved on this device');
+ const [primary, backup] = await slots();
+ expect(JSON.parse(primary!).payload).toMatchObject({id:fixture.snapshot.id, phase:'ready'});
+ expect(backup).toBe(replacement[0]);
+});
+
 test('restart during accepted presentation discards old callbacks and history', { tag: '@desktop-chromium-portrait-webkit' }, async({page})=>{
  const f=dungeonVictoryBoundary(1,0);if(!f)throw Error('legal victory fixture changed');await openSavedDungeon(page,f.snapshot);await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
  const cmd=f.command,state=(await readSession(page)).state;if(cmd.type!=='useAbility')throw Error('expected finishing attack');

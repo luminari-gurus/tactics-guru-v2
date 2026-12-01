@@ -332,7 +332,15 @@ async function recovery(){
   ])});
  }
  if(startup)choices.push({id:'dungeon-play-unsaved',label:'Play unsaved dungeon',run:playUnsavedDungeon});
- else choices.push({id:'dungeon-retry-save',label:'Retry saving current progress',run:async()=>{await session.retry(review);close();}});
+ else choices.push({id:'dungeon-retry-save',label:'Retry saving current progress',run:()=>{
+  const retry=async(replaceConfirmed=false)=>{await session.retry(review,replaceConfirmed);close();};
+  if(!session.retryWouldReplaceSave(review))return retry();
+  dialogs.showChoices('Replace the saved dungeon?',
+   'This tab’s progress will become the primary save. Cancel to continue the saved dungeon or export either version.',[
+    {id:'dungeon-retry-replace',label:'Replace saved progress',run:()=>retry(true)},
+    {id:'dungeon-retry-cancel',label:'Cancel',run:recovery},
+   ],recovery,{focusTitle:true});
+ }});
  choices.push({id:'dungeon-close-recovery',label:'Close',run:close});
  if (!startup && session.phase !== 'defeat' && session.ownsRanked(session.snapshot))
   choices.unshift({ id: 'dungeon-abandon-ranked', label: 'Abandon ranked attempt', keepOpen: true, run: () => {

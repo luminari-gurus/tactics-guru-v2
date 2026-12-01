@@ -153,7 +153,7 @@ async function verifyRankedJourney(page, api, owner, authorization) {
   const scripts = await createVite({ configFile: false, publicDir: false, server: { middlewareMode: true, ws: false } });
   const { dungeonSnapshot, walkDungeon, settledDungeonSnapshot } = await scripts.ssrLoadModule('/tests/helpers/dungeonTraversal.ts');
   const { playUndo, endTurn } = await scripts.ssrLoadModule('/tests/helpers/battlePolicy.ts');
-  const { dungeonBattle } = await scripts.ssrLoadModule('/src/domain/dungeon.ts');
+  const { dungeonBattle, DUNGEON_VICTORY_RECOVERY } = await scripts.ssrLoadModule('/src/domain/dungeon.ts');
   const { verifyRankedDungeonReplay } = await scripts.ssrLoadModule('/src/domain/rankedDungeonReplay.ts');
   const { DUNGEON_KEYS } = await scripts.ssrLoadModule('/src/persistence/dungeonStorage.ts');
   const collection = `${api}/leaderboard/account/attempts`;
@@ -344,7 +344,7 @@ async function verifyRankedJourney(page, api, owner, authorization) {
     await expect(page.locator('#dungeon-map')).toBeVisible();
     const local = await dungeonSnapshot(page);
     assert.equal(await journal(local.id), null);
-    assert.equal(local.victoryRecovery, 'quarter-missing-hp-v1');
+    assert.equal(local.victoryRecovery, DUNGEON_VICTORY_RECOVERY);
     console.log(JSON.stringify({ runId: started.id, seed: started.seed, walked: walked.length,
       decisions: decisions.length, outcome: verification.outcome, reloads: verification.reloads.length }));
     return { retained: verifiedJournal, readJournal: () => journal(started.id) };

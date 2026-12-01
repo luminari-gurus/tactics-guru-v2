@@ -1,10 +1,14 @@
 # Issue #405 — Recovery after dungeon victories
 
-[GitHub issue #405](https://github.com/luminari-gurus/tactics-guru-v2/issues/405) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/405#issuecomment-7318199502) · [Development branch](https://github.com/luminari-gurus/tactics-guru-v2/tree/work/issue-405-dungeon-recovery) · [OpenSpec change](../../openspec/changes/issue-405-dungeon-recovery/proposal.md)
+[GitHub issue #405](https://github.com/luminari-gurus/tactics-guru-v2/issues/405) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/405#issuecomment-7318199502) · [PR #661](https://github.com/luminari-gurus/tactics-guru-v2/pull/661) · [OpenSpec change](../../openspec/changes/issue-405-dungeon-recovery/proposal.md)
 
 Assignee `moshehbenavraham` · planning base `f41cbfd251ba9784eb291d49465a9ea996cc1688` · December 1, 2026
 
 [Previous handoff for #640](issue-640-encounter-confirmation-plan.md)
+
+## Independent merge review
+
+Reproduced a pre-existing save conflict on `7f3af1a2` and on the original review head `4f05a156`. After a victory autosave was refused because another tab had installed a different dungeon, one Retry made the stale dungeon the primary. The next ordinary save could rotate out that different dungeon, including when it had only a backup. Retry now requests replacement confirmation for a different valid primary or backup-only state and validates both reviewed slots again under the existing save lock. Ordinary retries still use the existing path. [PR finding](https://github.com/luminari-gurus/tactics-guru-v2/pull/661#issuecomment-7319520545)
 
 ## Implementation handoff
 
