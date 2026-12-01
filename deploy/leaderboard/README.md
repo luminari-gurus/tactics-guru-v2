@@ -12,9 +12,8 @@ external network. The API leases jobs and has sole write access to SQLite. The
 
 The service exposes `/leaderboard/healthz`, a loopback-only synthetic staging
 drill and opt-in account endpoints for ranked admission. Guest play and device
-records work with the API disabled. [#646](https://github.com/luminari-gurus/tactics-guru-v2/issues/646)
-tracks the remaining account rollout, and
-[#649](https://github.com/luminari-gurus/tactics-guru-v2/issues/649) adds standings.
+records work with the API disabled. Public standings and pilot admissions
+have separate deployment settings.
 
 ## Prepare an image and the VPS
 
@@ -97,9 +96,10 @@ curl --fail-with-body https://leaderboard-api-staging.example.com/leaderboard/he
 For a planned production deployment, use the same sequence with `prod` and
 the production hostname. The health response is `{"status":"ok"}`. The entrypoint also applies forward
 migrations before binding its port, so a failed migration leaves the API
-unavailable and visible in logs. The current image migrates profiles, rulesets
-and attempts to schema version 5, which adds ranked finish jobs and immutable results. Before
-an upgrade, take a backup and keep the previous image and its configuration.
+unavailable and visible in logs. Schema version 6 adds deleted-profile
+markers, disqualifications and a board lookup index to the existing ranked
+finish jobs and immutable results. Before an upgrade, take a backup and keep
+the previous image and its configuration.
 For a data-preserving rollback point once
 real writes exist, pause admissions/writes before the backup and hold them
 through the maintenance decision. Stop the worker and live API before running the one-shot
@@ -197,8 +197,10 @@ provider token in `Authorization: Bearer …` and use an allowed frontend origin
 | --- | --- |
 | `POST /session` | Create or return the caller's `{ id, alias }` profile. A new profile has `alias: null`. |
 | `GET /profile` | Return the caller's existing profile. |
+| `DELETE /profile` | Remove the caller's leaderboard profile and ranked access. The provider identity and device records have their own retention. |
+| `GET /records` | Return the caller's best and current rank, plus at most 10 recent finish receipts across rulesets. |
 | `PATCH /profile` | Set the caller's public alias with a JSON `{ "alias": "Dawn Blade" }` body. A taken alias returns `409`. |
-| `POST /attempts` | Admit a signed-in account with an alias using JSON `{ "startKey": "request-id" }`. The same owner/key returns the same attempt ID, seed and ruleset, including after API restart. A new key requires an open ruleset. |
+| `POST /attempts` | Admit a signed-in account with an alias using JSON `{ "startKey": "request-id" }`. The same owner/key returns the same attempt ID, seed and ruleset, including after API restart. A new key requires admission for the player's profile and an open ruleset. |
 | `GET /attempts/:runId` | Return an existing attempt owned by the caller. Missing and other accounts' attempts both return `404`. |
 | `PATCH /attempts/:runId` | Close the caller’s open attempt using JSON `{ "status": "abandoned" }` or `{ "status": "replaced" }`. Identical retries return the same attempt. A different terminal status returns `409`. |
 | `POST /attempts/:runId/finish` | Queue the owner's terminal replay JSON (up to 256 KiB). `202` confirms durable enqueue. Identical bytes return the same receipt, with `200` once it is terminal. A different replay for the same receipt returns `409`. |
@@ -366,6 +368,120 @@ lease expires and check the worker's slice and memory budgets on this host.
 Confirm the API and worker image digests match and `/internal/replay/claim` is
 unreachable through Traefik. Use only staging identities and evidence from a
 synthetic dungeon in this drill.
+
+## Pilot global Records
+
+`GET /leaderboard/standings` serves a guest-readable table of up to 20 players.
+The current board is the latest already-open ruleset, including after its
+admission window closes. The table uses verified results: one eligible best per
+player, floors cleared descending, then battles won descending. Equal scores
+share a competition rank. Earlier server acceptance orders equal rows and keeps
+the player's earlier equal best. A run ID orders identical timestamps internally.
+Public rows expose the alias, rank and counters only. The authenticated Records
+route computes the owner's rank over the entire board, even below the top 20.
+
+| Setting | Values and effect |
+| --- | --- |
+| `LEADERBOARD_PUBLIC_READS` | `off` (default), or `on` to serve the public route. |
+| `LEADERBOARD_ADMISSIONS` | `closed` (default), `pilot` for the listed profiles, or `open` for all eligible profiles. |
+| `LEADERBOARD_PILOT_PLAYER_IDS` | Comma-separated SQLite profile IDs from authenticated `POST /leaderboard/account/session` responses. Clear the list before setting admissions to `open`. |
+| `LEADERBOARD_LOG_VERIFIER_METRICS` | `1` logs per-slice worker wall time, CPU time and peak process RSS in KiB. Use during the staging pilot. |
+
+1. Keep public reads off. Sign in with separate test accounts, choose aliases,
+   and enable pilot admissions for their profile IDs. Apply settings using
+   `stage up -d --wait api worker`. Confirm a non-pilot account cannot start
+   a new ranked dungeon and the public route returns `503 publicLeaderboardClosed`.
+2. Play staged ranked dungeons through legal defeats. Include score ties, a
+   worse run after a best, and an earlier equal best from a returning account.
+   Queue one attempt with the worker paused and keep one still in flight.
+   Set admissions to closed, recreate the API and verify new start keys are
+   rejected. The original key still returns its issued identity, the in-flight
+   attempt can submit, and queued work finishes when the worker resumes.
+3. Turn public reads on independently. On staging, compare every public row to
+   the corresponding eligible result in the SQLite snapshot. Compare owner
+   rank and recent receipts through another signed-in browser. Use a guest
+   browser to verify the public table with no account and a different account
+   to verify receipt isolation. Exercise keyboard, touch, narrow viewports,
+   offline and retry flows in Chromium and WebKit.
+4. Run the off-host backup and isolated restore above after the staged
+   finishes settle. Capture public standings and each pilot user's owner
+   Records response and attempt receipts before backup. Use the same identity
+   project on the isolated restore for synthetic test sessions. Open reads
+   there only for the staging comparison. Compare sorted JSON for public and
+   owner responses before/after restore, including attempt ID, status, ruleset,
+   rank and scores. Save the snapshot checksum and API image digest. Keep
+   authorizations and private response fixtures out of shared logs.
+5. Rehearse rollback by closing public reads, keeping admissions closed and
+   confirming verification continues through the worker. Reopen only after the
+   rollback gates and data compare pass. If rehearsing the schema-5 image, use
+   the saved pre-upgrade snapshot in a separate volume with its own closed
+   staging routes. Schema 5 cannot open a schema-6 database.
+
+While replay jobs are active, collect elapsed HTTPS read samples from the
+target VPS or an external probe and save loopback metrics at the start and end
+of the sample using the `audit` function above.
+
+```sh
+umask 077
+audit stage pilot > /tmp/leaderboard-pilot-before.json
+for sample in $(seq 1 60); do
+  curl --fail --silent --show-error --output /dev/null --write-out '%{time_total}
+'     https://leaderboard-api-staging.example.com/leaderboard/standings
+  sleep 1
+done > /tmp/leaderboard-pilot-read-seconds.txt
+audit stage pilot > /tmp/leaderboard-pilot-after.json
+stage logs --no-color worker > /tmp/leaderboard-pilot-worker.log
+stage stats --no-stream api worker
+```
+
+Review HTTP read latency separately from the API's board-query and serialization
+histogram. The write-lock histogram measures time acquiring SQLite's write
+transaction. Busy/locked errors and admission failures are process-local, so keep
+the process start times and account for restarts when comparing windows. Record
+the oldest queued job age, submission failures and persisted rejection reasons,
+time from receipt to accepted result, worker slice latency and CPU, and peak
+worker RSS. Record workload size, observed CPU and memory limits, and timing
+percentiles for successful reads. Exercise representative concurrent admissions
+and finishes before broadening the pilot. The loopback metrics endpoint is
+available only in staging with its token.
+
+Keep SQLite if the single writable API meets the admission, queue, and read
+latency targets under that load. Revisit PostgreSQL if repeated measurements
+show sustained write-lock waits or busy errors that cause admissions or verifier
+commits to miss those targets after reducing transaction size and unnecessary
+writes, or if operation requires multiple writable API hosts.
+
+### Remove a profile or disqualify a result
+
+Players can confirm **Delete leaderboard profile** from Records. Deletion frees
+the alias, anonymizes the stored provider mapping, removes queued replay and
+checkpoint bytes and prevents the same provider identity from recreating that
+leaderboard profile. Immutable results and receipts retain their opaque owner
+ID for reconciliation. They are ineligible after profile deletion. Existing
+sessions in other browsers lose access on their next authenticated request.
+The managed provider login has a separate lifecycle.
+
+Disqualification affects one verified result. The player's next eligible best
+takes its place, and the owner can see the disqualified status. During staging
+maintenance, stop the API and worker before operating on the database:
+
+```sh
+stage stop worker api
+stage run --rm --no-deps api moderate disqualify "$run_id"
+stage up -d --wait api worker
+```
+
+Use `moderate reinstate "$run_id"` to reverse a disqualification, or
+`moderate delete-player "$player_id"` for an approved operator deletion. Record
+the affected opaque ID, action and date in the restricted recovery log. Preserve
+the API's `leaderboardProfileDeleted` events off-host with that log. Keep
+both access gates closed when restoring a historical real-data snapshot.
+Reapply later profile deletions and moderation decisions before reopening.
+Use the latest available restricted recovery log and tombstones from later
+snapshots to recover those decisions. A snapshot made before deletion can
+contain the old alias, provider mapping or evidence. Treat it as restricted
+data until its retention expires and verify any unresolved deletions before
+republishing.
 
 ## Rollback and alternative hosts
 

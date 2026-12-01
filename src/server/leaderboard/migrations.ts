@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { pilotByDatabase } from './pilotMetrics.ts';
 
 export const leaderboardMigrations = [
   `CREATE TABLE player_profiles (
@@ -76,15 +77,31 @@ export const leaderboardMigrations = [
     BEGIN SELECT RAISE(ABORT, 'Verified result is immutable'); END;
   CREATE TRIGGER ranked_results_no_delete BEFORE DELETE ON ranked_results
     BEGIN SELECT RAISE(ABORT, 'Verified result is immutable'); END;`,
+  `ALTER TABLE player_profiles ADD COLUMN deleted_at INTEGER;
+  CREATE TABLE ranked_disqualifications (
+    run_id TEXT PRIMARY KEY REFERENCES ranked_results(run_id),
+    disqualified_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX ranked_results_board ON ranked_results
+    (ruleset_id, player_id, floors_cleared DESC, battles_won DESC, accepted_at, run_id);`,
 ] as const;
 
 export function transaction<T>(db: DatabaseSync, callback: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
+  const metrics = pilotByDatabase.get(db);
+  const start = performance.now();
+  try { db.exec('BEGIN IMMEDIATE'); }
+  catch (error) {
+    metrics?.writeConflict(error);
+    throw error;
+  } finally {
+    metrics?.writeLock.observe(performance.now() - start);
+  }
   try {
     const result = callback();
     db.exec('COMMIT');
     return result;
   } catch (error) {
+    metrics?.writeConflict(error);
     db.exec('ROLLBACK');
     throw error;
   }

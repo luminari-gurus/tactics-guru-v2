@@ -11,9 +11,10 @@ import { mountClassGuidancePreferences } from './classGuidancePreferences';
 import { mountCombatPacePreference } from './combatPacePreference';
 import type { AccountCallback } from '../accounts/links';
 import { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
-import { createPlayerAccount } from '../accounts/playerAccount';
+import { createDungeonStandingsReader, createPlayerAccount } from '../accounts/playerAccount';
 import { mountPlayerAccount } from './playerAccount';
 import { showRankedFinishReceipts, watchRankedFinishes } from './rankedFinishes';
+import { mountDungeonStandings } from './dungeonStandings';
 import { mountRunRecords } from './runRecords';
 import './mainMenu.css';
 export const menuDefinition = [
@@ -76,7 +77,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   // Match native dialog focus behavior on WebKit's button-skipping Tab policy.
   dialog.addEventListener('keydown', event => {
     if (event.key !== 'Tab') return;
-    const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input, summary')]
+    const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), a[href], input, summary')]
       .filter(node => node.checkVisibility());
     const index = controls.indexOf(document.activeElement as HTMLElement);
     event.preventDefault(); controls[(index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length]?.focus();
@@ -101,6 +102,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   }
   const runHistory = new RunHistory('dungeon');
   const account = createPlayerAccount();
+  const readBoard = createDungeonStandingsReader();
   const rankedCapture = account && new RankedDungeonCapture(account);
   let finishReceipts: HTMLElement | undefined;
   const refreshFinishes = () => { if (finishReceipts && rankedCapture) showRankedFinishReceipts(finishReceipts, rankedCapture); };
@@ -112,7 +114,55 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   }
   function showRecords(callback?: AccountCallback) {
     show('Hall of Records', () => {
+      const device = element('section');
+      device.setAttribute('aria-label', 'Device records');
+      const local = element('div');
+      const global = element('section');
+      const standings = readBoard && mountDungeonStandings(global, readBoard, account);
+      if (standings) {
+        const tabs = element('div');
+        tabs.className = 'records-tabs';
+        tabs.setAttribute('role', 'tablist');
+        tabs.setAttribute('aria-label', 'Records views');
+        const views = [
+          { tab: element('button', 'Device'), panel: local, id: 'device' },
+          { tab: element('button', 'Global'), panel: global, id: 'global' },
+        ];
+        const select = (selected: number) => {
+          views.forEach(({ tab, panel }, index) => {
+            const active = index === selected;
+            tab.tabIndex = active ? 0 : -1;
+            tab.setAttribute('aria-selected', String(active));
+            panel.hidden = !active;
+          });
+          standings.setVisible(selected === 1);
+        };
+        views.forEach(({ tab, panel, id }, index) => {
+          tab.type = 'button';
+          tab.id = `records-tab-${id}`;
+          tab.setAttribute('role', 'tab');
+          tab.setAttribute('aria-controls', `records-view-${id}`);
+          panel.id = `records-view-${id}`;
+          panel.setAttribute('role', 'tabpanel');
+          panel.setAttribute('aria-labelledby', tab.id);
+          tab.onclick = () => select(index);
+          tab.onkeydown = event => {
+            if (event.key === 'Home' || event.key === 'End' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault();
+              const target = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : 1 - index;
+              select(target);
+              views[target].tab.focus();
+            }
+          };
+          tabs.append(tab);
+        });
+        select(0);
+        body.append(tabs);
+        device.append(element('h3', 'Device records'));
+        local.append(device);
+      }
       const disposeAccount = mountPlayerAccount(body, account, callback, profile => {
+        standings?.updateProfile(profile);
         if (profile) retryRankedRetirements();
         void retryFinishes?.();
       });
@@ -128,17 +178,17 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
         body.append(finishReceipts);
         refreshFinishes();
       }
-      const local = element('section');
-      local.setAttribute('aria-label', 'Device records');
-      body.append(local);
-      if (account) {
-        local.className = 'device-records';
-        local.append(element('h3', 'Device records'));
-      }
       const history = element('div');
-      local.append(history);
+      device.append(history);
+      body.append(standings ? local : device);
+      if (standings) body.append(global);
       const disposeRecords = mountRunRecords(history, runHistory.store, runHistory.whenIdle());
-      disposeContent = () => { finishReceipts = undefined; disposeRecords(); disposeAccount(); };
+      disposeContent = () => {
+        finishReceipts = undefined;
+        disposeRecords();
+        disposeAccount();
+        standings?.dispose();
+      };
     });
   }
   function showRanked() {

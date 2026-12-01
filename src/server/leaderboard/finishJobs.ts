@@ -77,6 +77,12 @@ export class RankedFinishJobs {
     this.db.prepare(rejectJob + ' run_id = ?').run('attemptClosed', runId);
   }
 
+  /** Remove sensitive queued evidence when an owner deletes their profile. */
+  deletePlayerEvidence(playerId: string): void {
+    this.db.prepare(rejectJob + ' run_id IN (SELECT run_id FROM ranked_attempts WHERE player_id = ?)')
+      .run('attemptClosed', playerId);
+  }
+
   claim(now = Date.now()): ClaimedFinish | undefined {
     return transaction(this.db, () => {
       this.expire(now);

@@ -1,6 +1,6 @@
 import type { DungeonState } from './dungeon';
 import type { DungeonEncounterPolicy } from './dungeonEncounters';
-import { dungeonProgressStats } from './runStats';
+import { dungeonProgressStats } from './runStats.ts';
 
 export type RankedDungeonScore = ReturnType<typeof dungeonProgressStats>;
 

@@ -1,5 +1,6 @@
 import { isRankedDungeonAdmission, rankedIdPattern } from '../domain/rankedDungeonAdmission';
 import { rankedFinishRejections, type RankedFinishReceipt } from '../domain/rankedDungeonFinish';
+import { isDungeonStandings, isPersonalDungeonRecords } from '../domain/rankedDungeonStandings';
 import { isPlainRecord } from '../domain/validation';
 import { accountReturnUrl, type AccountCallback } from './links';
 
@@ -38,8 +39,12 @@ function exactOrigin(value: string | undefined, loopback = false): string | unde
   } catch { /* An invalid account configuration disables the feature. */ }
 }
 
+function leaderboardOrigin(): string | undefined {
+  return exactOrigin(import.meta.env.VITE_LEADERBOARD_API_ORIGIN, true);
+}
+
 export function createPlayerAccount(): PlayerAccount | undefined {
-  const api = exactOrigin(import.meta.env.VITE_LEADERBOARD_API_ORIGIN, true);
+  const api = leaderboardOrigin();
   const provider = exactOrigin(import.meta.env.VITE_LEADERBOARD_SUPABASE_URL);
   const key: string | undefined = import.meta.env.VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY;
   if (api && provider && key?.match(/^sb_publishable_[\w-]+$/)) return new PlayerAccount({ api, provider, key });
@@ -52,6 +57,20 @@ async function accountFetch(url: string | URL, init: RequestInit): Promise<Respo
   } catch {
     throw new AccountError('unavailable');
   }
+}
+
+export function createDungeonStandingsReader() {
+  const api = leaderboardOrigin();
+  if (!api) return;
+  return async () => {
+    const response = await accountFetch(`${api}/leaderboard/standings`, { method: 'GET' });
+    const data: unknown = await response.json().catch(() => undefined);
+    if (response.ok && isDungeonStandings(data)) return data;
+    if (response.status === 503 && isPlainRecord(data) && data.error === 'publicLeaderboardClosed') {
+      throw new AccountError('publicLeaderboardClosed');
+    }
+    throw new AccountError('unavailable');
+  };
 }
 
 function base64url(bytes: Uint8Array): string {
@@ -67,6 +86,7 @@ export class PlayerAccount {
   private readonly sessionKey: string;
   private readonly linkKey: string;
   private readonly ownerKey: string;
+  private readonly sessionEnded = new Set<() => void>();
 
   constructor(private readonly config: AccountConfig) {
     const namespace = `tactics-guru:account:${config.provider}:${accountReturnUrl().pathname}`;
@@ -109,12 +129,19 @@ export class PlayerAccount {
     } catch { /* The verified owner remains available in this tab. */ }
   }
 
+  onSessionEnded(listener: () => void): () => void {
+    this.sessionEnded.add(listener);
+    return () => { this.sessionEnded.delete(listener); };
+  }
+
   private remember(session?: BrowserSession): void {
+    const previous = this.session;
     this.session = session;
     try {
       if (session) sessionStorage.setItem(this.sessionKey, JSON.stringify(session));
       else sessionStorage.removeItem(this.sessionKey);
     } catch { /* The active page can hold the session without tab storage. */ }
+    if (previous && !session) for (const listener of this.sessionEnded) listener();
   }
 
   private provider(path: string | URL, body?: unknown, token?: string): Promise<Response> {
@@ -208,6 +235,10 @@ export class PlayerAccount {
     }
     const data = await response.json().catch(() => undefined);
     if (this.session?.token !== session.token || this.expire()) throw new AccountError('sessionEnded');
+    if (response.status === 410 && data?.error === 'accountDeleted') {
+      this.rememberOwner();
+      this.remember();
+    }
     if (!response.ok) throw new AccountError(typeof data?.error === 'string' ? data.error : 'unavailable');
     return data;
   }
@@ -249,6 +280,20 @@ export class PlayerAccount {
       if (data.status === 'rejected' && reason) return { runId, status: 'rejected', reason };
     }
     throw new AccountError('unavailable');
+  }
+
+  async personalDungeonRecords(owner: string) {
+    if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
+    const data = await this.request('records', 'GET');
+    if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
+    if (!isPersonalDungeonRecords(data)) throw new AccountError('unavailable');
+    return data;
+  }
+
+  async deleteProfile(): Promise<void> {
+    await this.request('profile', 'DELETE');
+    this.rememberOwner();
+    this.remember();
   }
 
   profile(): Promise<PlayerProfile> {

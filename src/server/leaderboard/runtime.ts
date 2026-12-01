@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { rankedIdPattern } from '../../domain/rankedDungeonAdmission';
 import { rankedDungeonV1 } from '../../domain/rankedDungeonVersions';
 import { createLeaderboardApi } from './api';
 import { backupLeaderboard } from './backup';
@@ -27,6 +28,38 @@ function allowedOrigins(value = ''): ReadonlySet<string> {
     }
   }
   return new Set(origins);
+}
+
+function admissionsPolicy(mode = 'closed', configuredIds = '') {
+  const ids = configuredIds.split(',').map(id => id.trim()).filter(Boolean);
+  if (mode === 'closed' || mode === 'open') {
+    if (mode === 'open' && ids.length) throw new Error('Clear pilot IDs before opening ranked admissions');
+    return mode;
+  }
+  if (mode !== 'pilot' || ids.length === 0 || ids.some(id => !rankedIdPattern.test(id))) {
+    throw new Error('Use closed, open or pilot admissions with valid player IDs');
+  }
+  return new Set(ids);
+}
+
+function publicReadsEnabled(value = 'off'): boolean {
+  if (value !== 'off' && value !== 'on') throw new Error('LEADERBOARD_PUBLIC_READS must be off or on');
+  return value === 'on';
+}
+
+export function moderateLeaderboard(action?: string, id?: string): void {
+  if (!id || !rankedIdPattern.test(id) || !['delete-player', 'disqualify', 'reinstate'].includes(action ?? '')) {
+    throw new Error('Supply delete-player <player ID>, disqualify <run ID> or reinstate <run ID>');
+  }
+  const filename = process.env.LEADERBOARD_DB_PATH;
+  if (!filename) throw new Error('LEADERBOARD_DB_PATH is required');
+  const store = new LeaderboardStore(filename);
+  try {
+    const changed = action === 'delete-player' ? store.deletePlayer(id) : store.setDisqualified(id, action === 'disqualify');
+    if (!changed) throw new Error('No matching record');
+  } finally {
+    store.close();
+  }
 }
 
 export async function runLeaderboard(command: string, destination?: string): Promise<void> {
@@ -64,7 +97,9 @@ export async function runLeaderboard(command: string, destination?: string): Pro
     const verifySession = supabaseSessionVerifier(env.LEADERBOARD_SUPABASE_URL, env.LEADERBOARD_SUPABASE_PUBLISHABLE_KEY);
     const workerFile = env.LEADERBOARD_WORKER_TOKEN_FILE;
     const server = createLeaderboardApi(store, { origins: allowedOrigins(env.LEADERBOARD_ALLOWED_ORIGINS), stagingToken, verifySession,
-      workerToken: workerFile ? workerToken(workerFile) : undefined });
+      workerToken: workerFile ? workerToken(workerFile) : undefined,
+      publicReads: publicReadsEnabled(env.LEADERBOARD_PUBLIC_READS),
+      admissions: admissionsPolicy(env.LEADERBOARD_ADMISSIONS, env.LEADERBOARD_PILOT_PLAYER_IDS) });
     store.finishes.expire();
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);

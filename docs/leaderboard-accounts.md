@@ -5,7 +5,7 @@ require the following public values at web build time.
 
 | Variable | Value |
 | --- | --- |
-| `VITE_LEADERBOARD_API_ORIGIN` | Exact leaderboard API origin. Use HTTPS or HTTP loopback for local testing. |
+| `VITE_LEADERBOARD_API_ORIGIN` | Exact leaderboard API origin for public standings and account features. Use HTTPS or HTTP loopback for local testing. |
 | `VITE_LEADERBOARD_SUPABASE_URL` | Exact HTTPS origin of the Supabase project used by the API. |
 | `VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY` | The project's public `sb_publishable_` key. |
 
@@ -31,7 +31,11 @@ current session with the leaderboard API and requests local-scope Supabase
 sign-out. It clears the tab immediately even if the network is unavailable.
 
 The Hall of Records keeps device-local run history separate from leaderboard
-profiles. Profiles and authenticated attempt ownership come from the API.
+profiles. The **Global** tab shows the current ruleset, public standings and
+the signed-in player's rank and recent ranked finishes. Each private read uses
+the current session. **Delete leaderboard profile** removes the alias, public
+scores and access to ranked history across devices. Device-local Records and
+the provider login are managed separately.
 
 ## Ranked dungeon admission and replay capture
 
@@ -67,14 +71,15 @@ Abandoning an unfinished attempt allows continued local play. Replacing an
 unfinished ranked save on the current account closes its attempt after the
 replacement save succeeds. Both close without a leaderboard score and can
 retry the retirement on reconnect. A defeated run retains its captured input
-while the device shows its ordinary result. [#648](https://github.com/luminari-gurus/tactics-guru-v2/issues/648)
-covers durable upload acknowledgement, the worker queue and verified finishes.
+while the device shows its ordinary result. The device can retry uploads and
+read durable pending, verified and rejected receipts. The Global tab uses the
+server's verified scores.
 
 Run `npm run test:records-account` with Node 24, OpenSSL, Chromium and WebKit.
 The suite builds the web app at a non-root base path and uses an isolated API
 database and local HTTPS email-link provider fixture.
 
 Live staging still needs an approved Pages preview and staging API image,
-real provider email and redirect configuration, an open board window, and a
-run through admission, reload and retirement using real test accounts. End-to-end
-verified finishes and publication follow the queue and result rollout.
+real provider email and redirect configuration, and an open board window.
+Run the [staging pilot](../deploy/leaderboard/README.md#pilot-global-records)
+with real staging test accounts before expanding admissions or public reads.

@@ -1,8 +1,10 @@
-import { randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { RankedDungeonAttempt } from '../../domain/rankedDungeon';
 import { RankedFinishJobs } from './finishJobs.ts';
 import { migrate, transaction } from './migrations.ts';
+import { PilotMetrics, pilotByDatabase } from './pilotMetrics.ts';
+import { RankedStandings } from './standings.ts';
 import type { VerifiedSession } from './session';
 
 export interface Ruleset {
@@ -42,9 +44,15 @@ function storedAttempt(row: unknown): StoredAttempt | undefined {
   return { runId, playerId, seed, rulesetId, status, createdAt, ruleset };
 }
 
+const deletedIssuer = 'deleted';
+const identityDigest = (issuer: string, subject: string) =>
+  createHash('sha256').update(JSON.stringify([issuer, subject])).digest('hex');
+
 export class LeaderboardStore {
   private readonly db: DatabaseSync;
   readonly finishes: RankedFinishJobs;
+  readonly standings: RankedStandings;
+  readonly pilot: PilotMetrics;
 
   constructor(filename: string) {
     const db = new DatabaseSync(filename);
@@ -57,6 +65,9 @@ export class LeaderboardStore {
       db.exec('PRAGMA synchronous = FULL;');
       this.db = db;
       this.finishes = new RankedFinishJobs(db, this.getAttempt.bind(this));
+      this.standings = new RankedStandings(db);
+      this.pilot = new PilotMetrics(db);
+      pilotByDatabase.set(db, this.pilot);
     } catch (error) {
       db.close();
       throw error;
@@ -68,9 +79,10 @@ export class LeaderboardStore {
   }
 
   /** Use issuer and subject from a verified provider session. */
-  ensurePlayer(issuer: string, subject: string): string {
-    if (!issuer || !subject) throw new TypeError('Player identity requires issuer and subject');
+  ensurePlayer(issuer: string, subject: string): string | undefined {
+    if (!issuer || issuer === deletedIssuer || !subject) throw new TypeError('Player identity requires issuer and subject');
     return transaction(this.db, () => {
+      if (this.isPlayerDeleted(issuer, subject)) return undefined;
       this.db.prepare(`INSERT INTO player_profiles (id, issuer, subject, created_at) VALUES (?, ?, ?, ?)
         ON CONFLICT (issuer, subject) DO NOTHING`).run(randomUUID(), issuer, subject, Date.now());
       return this.db.prepare('SELECT id FROM player_profiles WHERE issuer = ? AND subject = ?')
@@ -79,14 +91,46 @@ export class LeaderboardStore {
   }
 
   getPlayer(issuer: string, subject: string): PlayerProfile | undefined {
-    return this.db.prepare('SELECT id, alias FROM player_profiles WHERE issuer = ? AND subject = ?')
+    return this.db.prepare('SELECT id, alias FROM player_profiles WHERE issuer = ? AND subject = ? AND deleted_at IS NULL')
       .get(issuer, subject) as PlayerProfile | undefined;
   }
 
   setAlias(playerId: string, alias: string, key: string): PlayerProfile | undefined {
-    return this.db.prepare(`UPDATE player_profiles SET alias = ?, alias_key = ? WHERE id = ?
+    return this.db.prepare(`UPDATE player_profiles SET alias = ?, alias_key = ? WHERE id = ? AND deleted_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM player_profiles WHERE alias_key = ? AND id <> ?)
       RETURNING id, alias`).get(alias, key, playerId, key, playerId) as PlayerProfile | undefined;
+  }
+
+  isPlayerDeleted(issuer: string, subject: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM player_profiles WHERE issuer = ? AND subject = ?')
+      .get(deletedIssuer, identityDigest(issuer, subject));
+  }
+
+  deletePlayer(playerId: string): boolean {
+    return transaction(this.db, () => {
+      const profile = this.db.prepare('SELECT issuer, subject, deleted_at FROM player_profiles WHERE id = ?').get(playerId);
+      if (!profile) return false;
+      if (profile.deleted_at !== null) return true;
+      this.db.prepare(`UPDATE player_profiles SET deleted_at = ?, issuer = ?, subject = ?, alias = NULL, alias_key = NULL
+        WHERE id = ?`).run(Date.now(), deletedIssuer, identityDigest(profile.issuer as string, profile.subject as string), playerId);
+      this.db.prepare(`UPDATE ranked_attempts SET status = 'abandoned'
+        WHERE player_id = ? AND status = 'open'`).run(playerId);
+      this.finishes.deletePlayerEvidence(playerId);
+      return true;
+    });
+  }
+
+  setDisqualified(runId: string, disqualified: boolean): boolean {
+    return transaction(this.db, () => {
+      if (!this.db.prepare('SELECT 1 FROM ranked_results WHERE run_id = ?').get(runId)) return false;
+      if (disqualified) {
+        this.db.prepare(`INSERT INTO ranked_disqualifications (run_id, disqualified_at) VALUES (?, ?)
+          ON CONFLICT (run_id) DO NOTHING`).run(runId, Date.now());
+      } else {
+        this.db.prepare('DELETE FROM ranked_disqualifications WHERE run_id = ?').run(runId);
+      }
+      return true;
+    });
   }
 
   isSessionRevoked({ issuer, sessionId }: Pick<VerifiedSession, 'issuer' | 'sessionId'>): boolean {
@@ -120,12 +164,12 @@ export class LeaderboardStore {
     });
   }
 
-  startAttempt(playerId: string, startKey: string, clock: () => number = Date.now): StoredAttempt | undefined {
+  startAttempt(playerId: string, startKey: string, clock: () => number = Date.now, admit = true): StoredAttempt | undefined {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(startKey)) throw new TypeError('Invalid start request key');
     return transaction(this.db, () => {
       const lookup = this.db.prepare(attemptFields + ' AND a.start_key = ?');
       const existing = storedAttempt(lookup.get(playerId, startKey));
-      if (existing) return existing;
+      if (existing || !admit) return existing;
       const now = clock();
       const ruleset = this.db.prepare('SELECT id FROM rulesets WHERE opens_at <= ? AND ? < closes_at').get(now, now);
       if (!ruleset) return undefined;

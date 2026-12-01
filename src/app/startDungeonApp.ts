@@ -219,6 +219,7 @@ function rankedStartFailure(review: ReturnType<DungeonSession['inspect']>, error
  const messages: Record<string, string> = {
   aliasRequired: 'Choose a public alias in the Hall of Records before starting ranked play.',
   sessionEnded: 'Sign in through the Hall of Records before starting ranked play.',
+  admissionsClosed: 'The leaderboard is closed to new ranked attempts for this account.',
   noOpenRuleset: 'The leaderboard is closed to new ranked attempts.',
   storageUnavailable: 'This browser could not save the ranked dungeon.',
   rankedAttemptClosed: 'The previous request belongs to a closed attempt. Retry to request a new one.',
