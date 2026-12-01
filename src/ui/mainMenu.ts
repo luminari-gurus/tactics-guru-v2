@@ -1,3 +1,4 @@
+import { leaderboardEnabled } from '../accounts/leaderboardFlag';
 import { inspectMenuSave } from '../app/menuSaves';
 import { RunHistory } from '../app/RunHistory';
 import { readRunRecord, type RunRecord } from '../domain/runRecords';
@@ -127,8 +128,10 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
       const local = element('div');
       const global = element('section');
       const standings = readBoard && mountDungeonStandings(global, readBoard, account);
+      const tabs = element('div');
+      tabs.hidden = true;
+      let resetView = () => {};
       if (standings) {
-        const tabs = element('div');
         tabs.className = 'records-tabs';
         tabs.setAttribute('role', 'tablist');
         tabs.setAttribute('aria-label', 'Records views');
@@ -164,21 +167,34 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
           };
           tabs.append(tab);
         });
+        resetView = () => select(0);
         select(0);
         body.append(tabs);
         device.append(element('h3', 'Device records'));
         local.append(device);
       }
+      const rankedButton = element('button', 'Ranked dungeon');
+      rankedButton.hidden = true;
+      let evaluatedOwner: string | undefined;
+      let flagRequest = 0;
       const disposeAccount = mountPlayerAccount(body, account, callback, profile => {
+        if (profile?.id !== evaluatedOwner) {
+          evaluatedOwner = profile?.id;
+          const request = ++flagRequest;
+          resetView();
+          tabs.hidden = rankedButton.hidden = true;
+          if (profile) void leaderboardEnabled(account).then(enabled => {
+            if (request === flagRequest) tabs.hidden = rankedButton.hidden = !enabled;
+          });
+        }
         standings?.updateProfile(profile);
         if (profile) retryRankedRetirements();
         void retryFinishes?.();
       });
       if (account) {
-        const ranked = element('button', 'Ranked dungeon');
-        ranked.type = 'button';
-        ranked.onclick = showRanked;
-        body.append(ranked);
+        rankedButton.type = 'button';
+        rankedButton.onclick = showRanked;
+        body.append(rankedButton);
         finishReceipts = element('div');
         finishReceipts.setAttribute('role', 'status');
         finishReceipts.setAttribute('aria-label', 'Ranked dungeon finishes');
@@ -192,6 +208,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
       if (standings) body.append(global);
       const disposeRecords = mountRunRecords(history, runHistory.store, runHistory.whenIdle());
       disposeContent = () => {
+        flagRequest++;
         finishReceipts = undefined;
         disposeRecords();
         disposeAccount();
@@ -206,7 +223,15 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
       next.type = 'button';
       next.disabled = true;
       next.onclick = () => location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'ranked'));
-      disposeContent = mountPlayerAccount(body, account, undefined, profile => { next.disabled = !profile?.alias; });
+      let request = 0;
+      const dispose = mountPlayerAccount(body, account, undefined, profile => {
+        const generation = ++request;
+        next.disabled = true;
+        if (profile?.alias) void leaderboardEnabled(account).then(enabled => {
+          if (generation === request) next.disabled = !enabled;
+        });
+      });
+      disposeContent = () => { request++; dispose(); };
       body.append(next);
     });
   }
@@ -238,6 +263,8 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
         if (account) {
           const ranked = element('button', 'Ranked dungeon');
           ranked.type = 'button';
+          ranked.hidden = true;
+          void leaderboardEnabled(account).then(enabled => { ranked.hidden = !enabled; });
           ranked.onclick = showRanked;
           body.append(ranked);
         }

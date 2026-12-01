@@ -1,3 +1,4 @@
+import { leaderboardEnabled } from '../accounts/leaderboardFlag';
 import { AccountError, createPlayerAccount } from '../accounts/playerAccount';
 import { rankedFinishMessage } from '../persistence/rankedFinishOutbox';
 import { watchRankedFinishes } from '../ui/rankedFinishes';
@@ -220,6 +221,11 @@ async function requestNew(){
  if (account) choices.push({ id: 'dungeon-review-ranked', label: 'Start ranked dungeon', run: () => reviewRanked(review), keepOpen: true });
  choices.push({id:'dungeon-cancel-new',label:'Cancel',run:cancelNew});
  dialogs.showChoices('Start new dungeon?','End this unfinished journey and replace this device’s dungeon save with a full party and empty inventory? Replacing an unfinished ranked attempt on your account closes it without a score. Export saved progress first if needed.',choices,cancelNew);
+ const rankedChoice = dialogs.element.querySelector<HTMLButtonElement>('#dungeon-review-ranked');
+ if (rankedChoice) {
+  rankedChoice.hidden = true;
+  void leaderboardEnabled(account).then(enabled => { rankedChoice.hidden = !enabled; });
+ }
 }
 function cancelNew() {
  if (startup) goToMenu();
@@ -236,6 +242,7 @@ function rankedStartFailure(review: ReturnType<DungeonSession['inspect']>, error
  const messages: Record<string, string> = {
   aliasRequired: 'Choose a public alias in the Hall of Records before starting ranked play.',
   sessionEnded: 'Sign in through the Hall of Records before starting ranked play.',
+  leaderboardUnavailable: 'Ranked play is unavailable for this account.',
   admissionsClosed: 'The leaderboard is closed to new ranked attempts for this account.',
   noOpenRuleset: 'The leaderboard is closed to new ranked attempts.',
   storageUnavailable: 'This browser could not save the ranked dungeon.',
@@ -275,6 +282,7 @@ async function replace(review: ReturnType<DungeonSession['inspect']>, requestRan
   if (requestRanked) {
    if (!account?.canConnect) throw new AccountError('sessionEnded');
    const profile = await account.profile();
+   if (!await leaderboardEnabled(account)) throw new AccountError('leaderboardUnavailable');
    if (!profile.alias) throw new AccountError('aliasRequired');
    const storageKey = `${account.rankedNamespace}:ranked-start:${profile.id}`;
    try {
@@ -523,7 +531,13 @@ if(!storage){
  const entryIntent=consumeEntryIntent();
  const review=session.inspect();
  void session.history?.reconcileDungeonDefeat(review);
- if (entryIntent === 'ranked' && account) reviewRanked(review);
+ if (entryIntent === 'ranked') {
+  void leaderboardEnabled(account).then(enabled => {
+   if (!live) return;
+   if (enabled) reviewRanked(review);
+   else goToMenu();
+  });
+ }
  else if(entryIntent==='new'){
   let approved: MenuDungeonReview | null=null;
   try {

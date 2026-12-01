@@ -37,6 +37,26 @@ the current session. **Delete leaderboard profile** removes the alias, public
 scores and access to ranked history across devices. Device-local Records and
 the provider login are managed separately.
 
+## Global leaderboard testers
+
+Sign in through **Hall of Records**, which remains available to first-time testers.
+Give the rollout operator the **Leaderboard player ID** shown in the account
+panel. The signed-in game supplies that opaque profile ID as the PostHog
+distinct ID for the `global-leaderboard` flag. The operator must provision a
+PostHog person under this exact distinct ID if needed, set the boolean person
+property `global_leaderboard_tester` to true, and enable the flag in the
+corresponding project. Other game analytics use anonymous per-document IDs.
+Reopen Records after a targeting change to evaluate again.
+
+In addition to the account build variables above, set `VITE_POSTHOG_ENABLED=true`,
+`VITE_POSTHOG_KEY` to the project's public token, and `VITE_POSTHOG_HOST` to
+the matching `https://us.i.posthog.com` or `https://eu.i.posthog.com` endpoint.
+Build and deploy the web client with these values. Browser privacy opt-out,
+Do Not Track and Global Privacy Control suppress flag requests. Missing
+configuration or an unavailable flag leaves local play available. Existing
+ranked attempts can still resume and submit. The leaderboard API separately
+enforces account ownership, public reads and pilot admission.
+
 ## Ranked dungeon admission and replay capture
 
 Open **Ranked dungeon** from Hall of Records or the signed-in New Game dialog.

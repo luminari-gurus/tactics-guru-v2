@@ -111,6 +111,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     if (client.expiresAt !== undefined) {
       if (profile) {
         if (profile.alias) controls.append(element('p', `Signed in as ${profile.alias}.`));
+        controls.append(element('p', `Leaderboard player ID: ${profile.id}`));
         const form = element('form');
         const alias = element('input');
         alias.name = 'alias';

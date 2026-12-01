@@ -9,6 +9,11 @@ export function collectionAllowed(env: Record<string, unknown>, signals: { autom
     && (!signals.automated || env.VITE_POSTHOG_TEST_OPT_IN === 'true') && !signals.dnt && !signals.optedOut;
 }
 
+export function browserCollectionAllowed(env: Record<string, unknown>): boolean {
+  return collectionAllowed(env, { automated: navigator.webdriver, local: ['localhost','127.0.0.1','[::1]'].includes(location.hostname), dnt: navigator.doNotTrack === '1' || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true,
+    optedOut: stopped || localStorage.getItem(OPT_OUT) === 'true' });
+}
+
 /** Explicit local opt-out, also available before the next page load. */
 export function optOutTelemetry() {
   stopped = true;
@@ -34,8 +39,7 @@ export function startTelemetry() {
   initialized = true;
   try {
     const env = import.meta.env;
-    if (!collectionAllowed(env, { automated: navigator.webdriver, local: ['localhost','127.0.0.1','[::1]'].includes(location.hostname), dnt: navigator.doNotTrack === '1' || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true,
-      optedOut: localStorage.getItem(OPT_OUT) === 'true' })) return;
+    if (!browserCollectionAllowed(env)) return;
     const route = classifyRoute(location.pathname, location.search, env.BASE_URL);
     if(route==='menu'||route==='dungeon'||route==='qbert')return;
     accepting = true;
