@@ -1002,7 +1002,12 @@ test('encounter confirmation keeps the selected slot through cancellation and sa
  await stillExploring();
  await page.evaluate(()=>(window as unknown as {restoreContactStorage:()=>void}).restoreContactStorage());
  await attempt();
- await confirmDungeonContact(page,isMobile);
+ if(isMobile)await confirmDungeonContact(page,true);
+ else {
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button',{name:'Confirm',exact:true})).toBeFocused();
+  await page.keyboard.press('Enter');
+ }
  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
  const entered=await dungeonSnapshot(page);
  expect(entered.revision).toBe(before.revision+1);

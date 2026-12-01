@@ -561,7 +561,7 @@ export function dungeonContactApproach(slot: number, seed = 13) {
   throw Error('No two-step contact approach');
 }
 
-/** Two seeded live slots sharing a legal approach tile. Slot 1 is the pursuer. */
+/** Two seeded live slots sharing a legal approach tile, with a player turn first on contact. */
 export function adjacentDungeonContacts() {
   for (let seed = 1; seed <= 128; seed++) {
     const base = freshDungeon(`adjacent-contacts-${seed}`, seed), floor = base.floors[0], map = floorMap(floor.descriptor);
@@ -572,8 +572,12 @@ export function adjacentDungeonContacts() {
       map.cells[cell] && nearRival.includes(cell) && !occupied.includes(cell));
     if (origin === undefined) continue;
     const exploration = movableExploration(floor.exploration, floor.descriptor.seed, floor.completed, base.phase);
-    const staged = atCell({ ...base, floors: [{ ...floor, exploration }] }, origin);
-    return { state: checkedDungeon(readDungeon(staged)), origin, rival, target };
+    const state = checkedDungeon(readDungeon(atCell({ ...base, floors: [{ ...floor, exploration }] }, origin)));
+    // A first enemy turn would advance the published revision before the browser reaches player input.
+    const entered = stepDungeon(state, { id: state.id, depth: state.depth, revision: state.revision, destination: target });
+    const battle = entered.ok ? entered.state.activeBattle : null;
+    if (battle?.units.find(unit => unit.id === battle.initiative[battle.activeIndex])?.side !== 'player') continue;
+    return { state, origin, rival, target };
   }
   throw Error('No shared approach for two seeded encounter markers');
 }
