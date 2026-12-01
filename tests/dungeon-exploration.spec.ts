@@ -4,7 +4,7 @@ import type { Locator, Page } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { DUNGEON_OUTCOME_TIMEOUT_MS, openSavedDungeon, openDungeonWithStorage, dungeonSnapshot, acceptedDungeonSnapshot, expectSameProgress, walkDungeon, expectDungeonResumed, openDungeonInventory } from './helpers/dungeonTraversal';
+import { DUNGEON_OUTCOME_TIMEOUT_MS, confirmDungeonContact, openSavedDungeon, openDungeonWithStorage, dungeonSnapshot, acceptedDungeonSnapshot, expectSameProgress, walkDungeon, expectDungeonResumed, openDungeonInventory } from './helpers/dungeonTraversal';
 import { currentSight, neighbors, poiCell } from '../src/domain/exploration';
 import { generateMap } from '../src/map/generate';
 import { freshDungeon, floorDescriptor, floorMap, readDungeon, dungeonSeed, type DungeonState } from '../src/domain/dungeon';
@@ -15,7 +15,7 @@ import { endTurn, battleTool, readSession,playCommand } from './helpers/battlePo
 import { installRailControls } from './helpers/forceRailControls';
 import { playerDecision } from './helpers/playerPolicy';
 import { dungeonBattle } from '../src/domain/dungeon';
-import { atCell, atEncounter, atStairApproach, dungeonCapacityFixture, dungeonContactApproach, dungeonVictoryBoundary, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
+import { adjacentDungeonContacts, atCell, atEncounter, atStairApproach, dungeonCapacityFixture, dungeonContactApproach, dungeonVictoryBoundary, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
 import { freshExploration } from '../src/domain/exploration';
 import { encodeDungeon, utf8Bytes } from '../src/domain/dungeonSaveEnvelope';
 import { holdFinalRecordsWrite } from './helpers/recordsWriteGate';
@@ -121,11 +121,12 @@ test('ground loot: full capacity keeps same-cell rewards and retries on discard 
 test('ground loot: entering an occupied pile starts combat and closes inventory',async({page,isMobile})=>{
  const {state,cell}=sharedGroundPile(1,true);await loadGroundLootBoundary(page,state);
  const tile=page.locator(`#dungeon-map [data-cell="${cell}"]`);
- await expect(tile).toHaveAttribute('data-loot','2');await expect(tile).toHaveAttribute('data-loot-overlay','true');await expect(tile).toHaveText('M');
+ await expect(tile).toHaveAttribute('data-loot','2');await expect(tile).toHaveAttribute('data-loot-overlay','true');await expect(tile).toHaveText('G');
  await openDungeonInventory(page);
  const discard=page.getByRole('button',{name:'Discard Warding Charm',exact:true});
  await expect(discard).toBeVisible();
  if(isMobile)await tile.tap();else await tile.click();
+ await confirmDungeonContact(page,isMobile);
  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
  await expect(discard).toHaveCount(0);
 });
@@ -146,7 +147,8 @@ test('map markers respect stair availability, discovery and saved floor state', 
  await expect(cell(floor.descriptor.downstairs)).toHaveText('');
  for (const poi of floor.exploration.pois) {
   const index = poiCell(poi, firstMap.width), visible = sight.includes(index);
-  await expect(cell(index)).toHaveText(visible ? 'M' : '');
+  const kind=floor.descriptor.encounters[poi.encounterSlot].selection.kind;
+  await expect(cell(index)).toHaveText(visible ? {normal:'N',elite:'E',vault:'V',boss:'G'}[kind] : '');
   if (!visible) {
    const location = `at row ${Math.floor(index / firstMap.width) + 1}, column ${index % firstMap.width + 1}.`;
    await expect(accessibleMap).not.toHaveAccessibleDescription(new RegExp(location.replace('.', '\\.')));
@@ -154,7 +156,7 @@ test('map markers respect stair availability, discovery and saved floor state', 
  }
  await expect(page.locator('#dungeon-map')).not.toContainText(/[123]/);
  await page.locator('#dungeon-travel-summary').click();
- await expect(page.getByText('● Player · M encounter or guardian',{exact:false})).toBeVisible();
+ await expect(page.getByText('● Player · N Normal · E Elite · V Vault · G Guardian',{exact:false})).toBeVisible();
  await page.locator('#dungeon-travel-summary').click();
  await expect(page.locator('#dungeon-descend')).toHaveCount(0);
  await page.locator('#dungeon-map').screenshot({path:test.info().outputPath('markers-uncleared-map.png')});
@@ -205,7 +207,8 @@ test('live markers follow current sight across movement, art changes and reload'
    await expect(marker).toHaveCount(visible ? 1 : 0);
    if (visible) {
     const index = encounterCell(state);
-    await expect(marker).toHaveText('M');
+    const kind = state.floors[0].descriptor.encounters[slot].selection.kind;
+    await expect(marker).toHaveText({normal:'N',elite:'E',vault:'V',boss:'G'}[kind]);
     await expect(marker).toHaveAttribute('data-cell', String(index));
     await expect(accessibleMap).toHaveAccessibleDescription(new RegExp(
      `${label} at row ${Math.floor(index / map.width) + 1}, column ${index % map.width + 1}\\. Available\\.`));
@@ -943,6 +946,72 @@ test('maximum-size floor step responsiveness meets the established budget', asyn
  expect(p95).toBeLessThanOrEqual(33.4);expect(frameP95).toBeLessThanOrEqual(33.4);
 });
 
+test('encounter confirmation keeps the selected slot through cancellation and save refusal', async ({page,isMobile})=>{
+ // The active clock can save independently of exploration intent.
+ await page.addInitScript(()=>{document.hasFocus=()=>false;});
+ const {state,origin,rival,target}=adjacentDungeonContacts();
+ await openSavedDungeon(page,state);
+ const before=await dungeonSnapshot(page);
+ const slotsBefore=await dungeonSlots(page);
+ const map=page.locator('#dungeon-map');
+ const tile=(cell:number)=>map.locator(`[data-cell="${cell}"]`);
+ await expect(tile(target)).toHaveText('G');
+ await expect(tile(rival)).toHaveText(/^[EV]$/);
+ const width=floorMap(before.floors[0].descriptor).width, delta=target-origin;
+ const direction=delta===-width?'North':delta===width?'South':delta===1?'East':'West';
+ const compass=page.getByRole('button',{name:direction,exact:true});
+ const adjacent=page.getByRole('list',{name:'Adjacent encounters'});
+ const guardian=adjacent.getByText(`${direction} · Guardian · `,{exact:false});
+ await expect(guardian).toBeInViewport();
+ await expect(adjacent.getByText(/^(North|East|South|West) · (Elite|Vault) · Goblin /)).toBeVisible();
+ const label=(await guardian.innerText()).slice(direction.length+3);
+ const dialog=page.getByRole('dialog',{name:'Enter encounter?'});
+ const attempt=async()=>{
+  if(isMobile)await compass.tap();else await tile(target).click();
+  await expect(dialog.locator('#battle-dialog-message')).toHaveText(label);
+ };
+ const stillExploring=async()=>{
+  await expect(dialog).toBeHidden();
+  await expect(map).toHaveAttribute('data-position',String(origin));
+  expectSameProgress(await dungeonSnapshot(page),before);
+  expect(await dungeonSlots(page)).toEqual(slotsBefore);
+ };
+ await attempt();
+ await expect(dialog.locator('h2')).toBeFocused();
+ await page.keyboard.press('ArrowDown');
+ expectSameProgress(await dungeonSnapshot(page),before);
+ const cancel=dialog.getByRole('button',{name:'Cancel',exact:true});
+ if(isMobile)await cancel.tap();else await cancel.click();
+ await stillExploring();
+ await expect(isMobile?compass:map).toBeFocused();
+ if(!isMobile){
+  await page.keyboard.press(delta===-width?'ArrowUp':delta===width?'ArrowDown':delta===1?'ArrowRight':'ArrowLeft');
+  await expect(dialog.locator('#battle-dialog-message')).toHaveText(label);
+  await page.keyboard.press('Escape');
+  await stillExploring();
+  await expect(map).toBeFocused();
+ }
+ await page.evaluate(key=>{
+  const original=Storage.prototype.setItem;
+  (window as unknown as {restoreContactStorage:()=>void}).restoreContactStorage=()=>{Storage.prototype.setItem=original;};
+  Storage.prototype.setItem=function(k,v){if(k===key)throw Error('encounter write refused');original.call(this,k,v);};
+ },DUNGEON_KEYS.backup);
+ await attempt();
+ await confirmDungeonContact(page,isMobile);
+ await expect(page.locator('.dungeon-status')).toContainText('Movement not published');
+ await stillExploring();
+ await page.evaluate(()=>(window as unknown as {restoreContactStorage:()=>void}).restoreContactStorage());
+ await attempt();
+ await confirmDungeonContact(page,isMobile);
+ await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+ const entered=await dungeonSnapshot(page);
+ expect(entered.revision).toBe(before.revision+1);
+ expect(entered.encounterEntry).toEqual({origin,contact:target,slot:2});
+ expect(entered.floors[0].exploration.movement).toEqual(before.floors[0].exploration.movement);
+ expect(entered.floors[0].exploration.pois).toEqual(before.floors[0].exploration.pois);
+ await expect(page.locator('#battle-heading h1')).toContainText('Guardian');
+});
+
 test('closing on the guardian first holds contact and resumes its battle', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile})=>{
  const slot=2;
  const {state,approach,target}=dungeonContactApproach(slot);
@@ -954,6 +1023,7 @@ test('closing on the guardian first holds contact and resumes its battle', { tag
  const delta=target-approach;
  if(isMobile)await page.locator(`#dungeon-step-${delta===-20?'north':delta===20?'south':delta===1?'east':'west'}`).tap();
  else {await page.locator('#dungeon-map').focus();await page.keyboard.press(delta===-20?'w':delta===20?'s':delta===1?'d':'a');}
+ await confirmDungeonContact(page,isMobile);
  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
  const entered=await dungeonSnapshot(page);
  await expect(page.locator('#battle-heading h1')).toContainText('Guardian');
@@ -961,6 +1031,7 @@ test('closing on the guardian first holds contact and resumes its battle', { tag
  await page.reload();await expectDungeonResumed(page);
  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
  expectSameProgress(await dungeonSnapshot(page),entered);
+ await expect(page.getByRole('dialog',{name:'Enter encounter?'})).toHaveCount(0);
  await expect(page.locator('#battle-heading h1')).toContainText('Guardian');
  await expect(await battleTool(page, '#battle-party')).toBeVisible();
 });

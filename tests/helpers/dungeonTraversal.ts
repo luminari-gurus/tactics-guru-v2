@@ -63,6 +63,12 @@ export async function openDungeonInventory(page: Page) {
   await expect(summary).toBeVisible();
   if (await page.locator('#dungeon-inventory').getAttribute('open') === null) await summary.click();
 }
+export async function confirmDungeonContact(page: Page, touch = false) {
+  const confirm = page.getByRole('dialog', { name: 'Enter encounter?' }).getByRole('button', { name: 'Confirm', exact: true });
+  if (touch) await confirm.tap();
+  else await confirm.click();
+}
+
 export async function walkDungeon(page: Page, target?: number, mode: 'keyboard'|'touch'|'pointer' = 'keyboard') {
   // The screen is also visible while New Dungeon still owns the dormant snapshot.
   await expect(page.locator('#dungeon-map')).toBeVisible();
@@ -105,6 +111,8 @@ export async function walkDungeon(page: Page, target?: number, mode: 'keyboard'|
     if(mode==='keyboard'){await page.locator('#dungeon-map').focus();await page.keyboard.press(delta===-width?'ArrowUp':delta===width?'ArrowDown':delta===1?'ArrowRight':'ArrowLeft');}
     else if(mode==='touch')await page.locator(`#dungeon-step-${name}`).tap();
     else await page.locator(`#dungeon-map [data-cell="${n}"]`).click();
+    const contact = live.find(poi => poiCell(poi, width) === n);
+    if (contact) await confirmDungeonContact(page, mode === 'touch');
     // Encounter contact interrupts the attempted step. Wait for the accepted
     // boundary without treating the destination as a completed exploration move.
     await expect.poll(async () => {
@@ -115,7 +123,7 @@ export async function walkDungeon(page: Page, target?: number, mode: 'keyboard'|
     path.push(n);
     if(current.phase==='battle') {
       expect(current.floors[s.depth-1].position).toBe(f.position);
-      expect(current.encounterEntry).toMatchObject({origin:f.position,contact:n});
+      expect(current.encounterEntry).toEqual({origin:f.position,contact:n,slot:contact?.encounterSlot});
       return path;
     }
   }

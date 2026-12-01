@@ -3,14 +3,14 @@ import { assert, describe, expect, it } from 'vitest';
 import { DungeonSession } from '../../src/app/DungeonSession';
 import { canonical, hashJson } from '../../src/domain/contentIdentity';
 import {
-  acceptDungeonBattle, currentFloor, dungeonBoundary, dungeonItem, dungeonSeed, floorMap, freshDungeon,
+  acceptDungeonBattle, currentFloor, dungeonBoundary, dungeonContactAt, dungeonItem, dungeonSeed, floorMap, freshDungeon,
   readDungeon, startDungeonBattle, stepDungeon, type DungeonState,
 } from '../../src/domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { neighbors, poiCell } from '../../src/domain/exploration';
 import { freshRunStats } from '../../src/domain/runStats';
 import { createDungeonStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
-import { atCell, atEncounter, checkedDungeon, dungeonContactApproach, withLegacySight } from '../helpers/dungeonFixtures';
+import { adjacentDungeonContacts, atCell, atEncounter, checkedDungeon, dungeonContactApproach, withLegacySight } from '../helpers/dungeonFixtures';
 
 function step(state: DungeonState, destination: number) {
   return checkedDungeon(stepDungeon(state, { id: state.id, depth: state.depth, revision: state.revision, destination }));
@@ -72,6 +72,22 @@ describe('dungeon interrupted encounter entry', () => {
     const body = { kind: envelope.kind, format: envelope.format, identity: envelope.identity,
       payload: { ...entered, stats: { ...counters, version: 1 } } };
     expect(decodeDungeon(canonical({ ...body, digest: hashJson(body) }))).toEqual({ ok: false, reason: 'invalidState' });
+  });
+
+  it('enters the selected marker before the adjacent pursuer can take the origin', () => {
+    const { state, origin, rival, target } = adjacentDungeonContacts();
+    const floor = currentFloor(state), map = floorMap(floor.descriptor);
+    expect(dungeonContactAt(floor, rival, map.width)?.encounterSlot).toBe(1);
+    expect(dungeonContactAt(floor, target, map.width)?.encounterSlot).toBe(2);
+
+    const entered = step(state, target), after = currentFloor(entered);
+    expect(entered.encounterEntry).toEqual({ origin, contact: target, slot: 2 });
+    expect(entered.activeBattle?.seed).toBe(dungeonSeed(state.seed, state.depth, 'battle', 2));
+    expect(after.position).toBe(origin);
+    expect(after.exploration.movement).toEqual(floor.exploration.movement);
+    expect(after.exploration.pois).toEqual(floor.exploration.pois);
+    expect(stepDungeon(entered, { id: state.id, depth: state.depth, revision: state.revision, destination: target }))
+      .toEqual({ ok: false, reason: 'staleBoundary' });
   });
 
   it('captures a moving enemy at its current contact cell rather than its seeded spawn', () => {

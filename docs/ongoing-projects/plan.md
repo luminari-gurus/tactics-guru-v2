@@ -4,7 +4,13 @@
 
 Assignee `moshehbenavraham` · planning base `e05a7e41f00fafcacaf1d0b630a59facbec39460` · November 30, 2026
 
-[Previous handoff for #179](issue-179-combat-log-export-plan.md)
+[Previous handoff for #179](issue-179-combat-log-export-plan.md) · [OpenSpec change](../../openspec/changes/issue-640-encounter-confirmation/proposal.md)
+
+## Implementation status
+
+Implementation authorized December 1, 2026. The original plan branch is checked out in the dedicated local worktree. Current main `9495d0d957147e923ed1762bee19645d63f749d1` was merged before editing because the ranked dungeon work now records accepted movement in the same session path. The OpenSpec delta passed strict validation. Confirmation stays before dispatch and uses the existing command, so accepted ranked movement keeps its form.
+
+The label and entry use the same live-contact lookup, including the automatic loot guard. The modal captures the rendered spatial revision and serializes map input through confirmation and publication. The browser traversal helper confirms a contact only when the next step targets a known live slot. Focused iteration passed 36 unit tests, including the pinned ranked replay and a competing pursuer case, plus both TypeScript scopes. Production browser verification is pending. The proof checkout is `/home/aiwithapex/projects/tactics-640-verification.IF0ZZU/checkout` with Linux Node and both emulated engines.
 
 ## Outcome
 

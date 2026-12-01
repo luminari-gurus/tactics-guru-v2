@@ -19,7 +19,7 @@ import { DungeonSession } from './DungeonSession';
 import { DelayedDungeonStep } from './DelayedDungeonStep';
 import { RunHistory } from './RunHistory';
 import { dungeonRunRecord } from '../domain/runRecords';
-import { freshDungeon, FloorCache, newDungeonSeed, type DungeonState } from '../domain/dungeon';
+import { freshDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
 import type { DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
 import { newDungeonEntryAction, type MenuDungeonReview } from './newDungeonEntry';
 import { createDungeonStorage, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
@@ -60,7 +60,7 @@ function guidanceForRun(id: string): ClassGuidanceRun {
 const screen=el('main');screen.id='dungeon-screen';screen.dataset.boot='loading';document.body.append(screen);
 const shell=document.querySelector<HTMLElement>('#battle-shell')!,panel=document.querySelector<HTMLElement>('#fit-panel')!,container=document.querySelector<HTMLElement>('#game')!,status=document.querySelector<HTMLElement>('#fit-status')!,controls=document.querySelector<HTMLElement>('#battle-controls')!,restart=document.querySelector<HTMLButtonElement>('#fit-restart')!,persistence=document.querySelector<HTMLElement>('#battle-persistence')!;
 let live=true,playing=false,startup=true,reviewing=false,loading=false,loadError=false,loadGeneration=0,host:RunBattleHost|null=null;
-let replacing=false;
+let replacing=false, submittingStep=false;
 let defeatScreen: HTMLElement | null = null;
 let defeatRankedStatus: HTMLElement | undefined;
 const pendingDefeatKey = 'tactics-guru:pending-dungeon-defeat';
@@ -71,7 +71,7 @@ const automaticStep = new DelayedDungeonStep();
 const automaticStepEvents = new AbortController();
 function cancelAutomaticStep() { pendingVictory = null; automaticStep.cancel(); }
 function activeExploration() {
- return live&&!playing&&!loading&&!reviewing&&!startup&&!loadError&&!replacing&&!dialogs.open&&
+ return live&&!playing&&!loading&&!reviewing&&!startup&&!loadError&&!replacing&&!submittingStep&&!dialogs.open&&
   !document.hidden&&!screen.hidden&&screen.isConnected&&session.phase==='ready';
 }
 const sound={enabled:false};
@@ -103,7 +103,25 @@ function returnLink(){
 }
 panel.setAttribute('aria-label','Dungeon battle controls');
 mountBattleLayout();window.fitDiagnostics=diagnosticsSnapshot;
-const mapView=new DungeonMap(async destination=>{cancelAutomaticStep();if(!live||playing||loading||loadError||replacing||dialogs.open)return;if(await session.step({...session.spatialBoundary,destination})&&session.phase==='battle')start();},()=>!live||playing||loading||loadError||replacing||dialogs.open);
+async function submitMapStep(command: ExplorationCommand) {
+ if(!activeExploration())return;
+ submittingStep=true;
+ try {
+  if(await session.step(command)&&session.phase==='battle')void start();
+ }finally{
+  submittingStep=false;
+ }
+}
+const mapView=new DungeonMap((command,invoker,label)=>{
+ cancelAutomaticStep();
+ if(!activeExploration())return;
+ if(!label){void submitMapStep(command);return;}
+ const cancel=()=>{};
+ dialogs.showChoices('Enter encounter?',label,[
+  {id:'dungeon-confirm-encounter',label:'Confirm',run:()=>void submitMapStep(command)},
+  {id:'dungeon-cancel-encounter',label:'Cancel',run:cancel},
+ ],cancel,{focusTitle:true,returnFocus:()=>invoker});
+},()=>!activeExploration());
 function button(label:string,run:()=>void){const n=el('button',label);n.type='button';n.onclick=run;return n;}
 let publishedBattleRecord: unknown;
 function evidence(state:DungeonState=session.snapshot){

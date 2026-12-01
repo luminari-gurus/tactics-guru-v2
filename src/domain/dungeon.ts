@@ -70,6 +70,10 @@ export function dungeonStairStatus(s: DungeonState, direction: 'ascend' | 'desce
 }
 export const clearedDungeonSlots = (f: DungeonFloor): readonly number[] =>
   f.exploration.version === 'exploration-v2' ? f.exploration.cleared! : Array.from({length:f.completed},(_,i)=>i);
+export function dungeonContactAt(floor: DungeonFloor, destination: number, width: number) {
+  const cleared = clearedDungeonSlots(floor);
+  return floor.exploration.pois.find(poi => !cleared.includes(poi.encounterSlot) && poiCell(poi, width) === destination);
+}
 const activeDungeonSlot = (s: DungeonState): number => currentFloor(s).exploration.version === 'exploration-v2'
   ? currentFloor(s).exploration.active ?? currentFloor(s).completed : currentFloor(s).completed;
 export function dungeonSeed(seed: number, depth: number, purpose: 'floor' | 'battle' | 'reward', slot = 0): number {
@@ -434,13 +438,13 @@ export function travelDungeon(s: DungeonState, direction: 'ascend' | 'descend', 
 }
 export function startDungeonBattle(s: DungeonState, destination?: number): DungeonResult {
   if (s.phase !== 'ready') return fail('wrongPhase');
-  const f = currentFloor(s), cleared = clearedDungeonSlots(f), map = floorMap(f.descriptor);
+  const f = currentFloor(s), map = floorMap(f.descriptor);
   // The no-destination path only resumes a legacy occupied-cell boundary. It
   // cannot recover an origin and must not manufacture an interrupted movement.
   const contact = destination ?? f.position;
   if (destination !== undefined && (!safeCount(destination) || !map.cells[destination] ||
       !neighbors(f.position, map.width, map.height).includes(destination))) return fail('blockedStep');
-  const poi = f.exploration.pois.find(p => !cleared.includes(p.encounterSlot) && contact === poiCell(p, map.width));
+  const poi = dungeonContactAt(f, contact, map.width);
   if (!poi) return fail('remoteEncounter');
   const exploration = movableExploration(f.exploration, f.descriptor.seed, f.completed, s.phase);
   const floors = [...s.floors];
@@ -528,7 +532,7 @@ export function stepDungeon(s: DungeonState, command: ExplorationCommand): Dunge
   if (s.phase !== 'ready') return fail('wrongPhase');
   const f = currentFloor(s), map = floorMap(f.descriptor);
   if (!neighbors(f.position, map.width, map.height).includes(command.destination) || !map.cells[command.destination]) return fail('blockedStep');
-  if (f.exploration.pois.some(p => !clearedDungeonSlots(f).includes(p.encounterSlot) && command.destination === poiCell(p, map.width))) return startDungeonBattle(s, command.destination);
+  if (dungeonContactAt(f, command.destination, map.width)) return startDungeonBattle(s, command.destination);
   const floors = [...s.floors];
   floors[s.depth-1] = { ...f, position: command.destination, exploration: visit(f.exploration, command.destination, map) };
   let candidate: DungeonState = { ...s, floors,

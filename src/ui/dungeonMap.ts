@@ -1,6 +1,6 @@
-import { DUNGEON_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY } from '../domain/dungeonEncounters';
-import type { DungeonFloor, DungeonState } from '../domain/dungeon';
-import { currentFloor, clearedDungeonSlots, dungeonStairStatus } from '../domain/dungeon';
+import { DUNGEON_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY, type EncounterSelection } from '../domain/dungeonEncounters';
+import type { DungeonFloor, DungeonState, ExplorationCommand } from '../domain/dungeon';
+import { currentFloor, clearedDungeonSlots, dungeonContactAt, dungeonStairStatus } from '../domain/dungeon';
 import { dungeonContent } from '../content/dungeon';
 import type { ItemId } from '../content/itemTypes';
 import { currentSight, neighbors, poiCell } from '../domain/exploration';
@@ -11,17 +11,27 @@ import { BIOMES, type Terrain } from '../map/biomes';
 export function dungeonBiomeLabel(s: DungeonState): string {
   return BIOMES.find(b => b.version === currentFloor(s).descriptor.biome)!.label;
 }
+type EncounterKind = EncounterSelection['kind'];
+const encounterKinds: Record<EncounterKind, string> = { normal: 'Normal', elite: 'Elite', vault: 'Vault', boss: 'Guardian' };
+const rosterName = (id: string) => id.replace(/_boss$/, '').replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase());
+
+export function dungeonContactLabel(floor: DungeonFloor, slot: number): string {
+  const { kind, encounter } = floor.descriptor.encounters[slot].selection;
+  const lead = encounter.roster.find(spawn => spawn.side === 'enemies');
+  return lead ? `${encounterKinds[kind]} · ${rosterName(lead.unitId)}` : encounterKinds[kind];
+}
+
 export function dungeonEncounterLabel(s: DungeonState, slot: number): string {
   const selection = currentFloor(s).descriptor.encounters[slot].selection;
   const { kind } = selection;
-  if (kind !== 'boss') return `${kind[0].toUpperCase()}${kind.slice(1)} encounter ${slot + 1}`;
+  if (kind !== 'boss') return `${encounterKinds[kind]} encounter ${slot + 1}`;
   const leader = selection.encounter.roster.find(spawn => spawn.side === 'enemies');
   if (selection.policy === LEGACY_ENCOUNTER_POLICY || selection.policy === DUNGEON_ENCOUNTER_POLICY || !leader || leader.unitId.startsWith('goblin_')) return 'Guardian · Goblins';
-  return `Guardian · ${leader.unitId.replace(/_boss$/, '').replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase())}`;
+  return `Guardian · ${rosterName(leader.unitId)}`;
 }
 
-export function dungeonCellMarker(stair: '' | '↑' | '↓', encounter: 'live' | 'cleared' | undefined, hasLoot: boolean): string {
-  if (encounter === 'live') return 'M';
+export function dungeonCellMarker(stair: '' | '↑' | '↓', encounter: EncounterKind | 'cleared' | undefined, hasLoot: boolean): string {
+  if (encounter && encounter !== 'cleared') return encounterKinds[encounter][0];
   if (stair) return stair;
   if (hasLoot) return '◆';
   return encounter === 'cleared' ? '✓' : '';
@@ -65,11 +75,12 @@ export class DungeonMap {
   private readonly viewport = document.createElement('div');
   private readonly directions = document.createElement('div');
   private readonly markerDescription = document.createElement('p');
+  private readonly adjacentEncounters = document.createElement('ul');
   private readonly lootGuide = document.createElement('p');
   private readonly lootHere = document.createElement('p');
   private readonly lootStatus = document.createElement('p');
   private readonly feedback = document.createElement('p');
-  private readonly controls: { button: HTMLButtonElement; dx: number; dy: number }[] = [];
+  private readonly controls: { button: HTMLButtonElement; name: string; dx: number; dy: number }[] = [];
   private readonly cells: HTMLSpanElement[] = [];
   private readonly terrainCells = new Set<HTMLElement>();
   private readonly fallbackCells = new Set<HTMLElement>();
@@ -91,7 +102,10 @@ export class DungeonMap {
     maxLeft: number; maxTop: number;
   } | null = null;
   private readonly treatment = createMapArt(() => { if (this.live) this.paintArt(); });
-  constructor(private readonly move: (destination: number) => void, private readonly locked: () => boolean) {
+  constructor(
+    private readonly move: (command: ExplorationCommand, invoker: HTMLElement, label: string | undefined) => void,
+    private readonly locked: () => boolean,
+  ) {
     const el = <K extends keyof HTMLElementTagNameMap>(tag:K,text='') => { const n=document.createElement(tag);n.textContent=text;return n; };
     const signal = this.abort.signal;
     this.root.setAttribute('aria-label','Floor exploration');
@@ -121,6 +135,10 @@ export class DungeonMap {
     this.markerDescription.id = 'dungeon-map-markers';
     this.markerDescription.hidden = true;
     this.grid.setAttribute('aria-describedby', this.markerDescription.id);
+    this.adjacentEncounters.className = 'dungeon-adjacent-encounters';
+    this.adjacentEncounters.setAttribute('role', 'list');
+    this.adjacentEncounters.setAttribute('aria-label', 'Adjacent encounters');
+    this.adjacentEncounters.hidden = true;
     this.lootGuide.className = 'dungeon-loot-guide';
     this.lootGuide.textContent = '◆ Loot · Step onto it to collect what fits.';
     this.lootGuide.hidden = true;
@@ -137,7 +155,7 @@ export class DungeonMap {
         return;
       }
       const destination=Number(cell.dataset.cell),floor=currentFloor(this.state);
-      if(neighbors(floor.position,this.map.width,this.map.height).includes(destination))this.move(destination);
+      if(neighbors(floor.position,this.map.width,this.map.height).includes(destination))this.requestStep(this.state, this.map.width, destination, this.grid);
       else this.feedback.textContent='Choose an adjacent cell or use the direction controls.';
     },{signal});
     this.feedback.id='dungeon-map-feedback';this.feedback.setAttribute('role','status');
@@ -151,15 +169,16 @@ export class DungeonMap {
       const icon=el('span',arrow);icon.className='dungeon-direction-arrow';icon.setAttribute('aria-hidden','true');
       const label=el('span',name[0]);label.setAttribute('aria-hidden','true');
       button.append(icon,label);
-      button.addEventListener('click',()=>this.step(dx+dy*(this.map?.width??20)),{signal});
-      this.controls.push({button,dx,dy});directions.append(button);
+      button.addEventListener('click',()=>this.step(dx+dy*(this.map?.width??20), button),{signal});
+      this.controls.push({button,name,dx,dy});directions.append(button);
     }
-    this.root.append(this.heading,directions,this.markerDescription);
+    this.root.append(this.heading,this.adjacentEncounters,directions,this.markerDescription);
     this.controlsRoot.className = 'dungeon-map-controls';
     this.controlsRoot.append(this.feedback,label,keyboardPreference);
     this.resize.observe(this.viewport);
     this.resize.observe(this.grid);
     this.resize.observe(this.heading);
+    this.resize.observe(this.adjacentEncounters);
     this.viewport.addEventListener('scroll', () => {
       const left = this.viewport.scrollLeft, top = this.viewport.scrollTop;
       const width = this.viewport.clientWidth, height = this.viewport.clientHeight;
@@ -294,11 +313,17 @@ export class DungeonMap {
       maxLeft: this.viewport.scrollWidth - size.width, maxTop: this.viewport.scrollHeight - size.height,
     };
   }
-  private step(delta: number) {
-    if (!this.live || !this.state || this.locked() || document.hidden) return;
-    const f = currentFloor(this.state), destination = f.position + delta;
+  private step(delta: number, invoker: HTMLElement = this.grid) {
+    if (!this.live || !this.state || !this.map || this.locked() || document.hidden) return;
+    const floor = currentFloor(this.state), destination = floor.position + delta;
     // Send an invalid sentinel at row wrap so authoritative rejection supplies feedback.
-    this.move(neighbors(f.position, this.map?.width ?? 20, this.map?.height ?? 20).includes(destination) ? destination : -1);
+    const cell = neighbors(floor.position, this.map.width, this.map.height).includes(destination) ? destination : -1;
+    this.requestStep(this.state, this.map.width, cell, invoker);
+  }
+  private requestStep(state: DungeonState, width: number, destination: number, invoker: HTMLElement) {
+    const { id, depth, revision } = state;
+    const floor = currentFloor(state), contact = dungeonContactAt(floor, destination, width);
+    this.move({ id, depth, revision, destination }, invoker, contact && dungeonContactLabel(floor, contact.encounterSlot));
   }
   private updateKeyboardLabel() {
     if (!this.state || !this.map) return;
@@ -424,7 +449,8 @@ export class DungeonMap {
           : showUpstairs && i === f.descriptor.upstairs ? '↑' : '';
         const marker = pois.get(i);
         poi = marker?.id;
-        const encounter = marker && (cleared.includes(marker.encounterSlot) ? 'cleared' : 'live');
+        const encounter = marker && (cleared.includes(marker.encounterSlot)
+          ? 'cleared' : f.descriptor.encounters[marker.encounterSlot].selection.kind);
         text = dungeonCellMarker(stair, encounter, Boolean(loot));
       } else if(cell.dataset.terrain!==undefined) {
         delete cell.dataset.terrain;cell.style.backgroundImage='';this.terrainCells.delete(cell);this.fallbackCells.delete(cell);
@@ -445,11 +471,24 @@ export class DungeonMap {
     }
     this.visual={map,biome:biome.id,revealed,sight,markers};
     const adjacent=neighbors(f.position,map.width,map.height);
-    for(const {button,dx,dy} of this.controls){
+    const labels: string[] = [];
+    for(const {button,name,dx,dy} of this.controls){
       const destination=f.position+dx+dy*map.width;
       const disabled=s.phase!=='ready'||!adjacent.includes(destination)||!map.cells[destination];
       if(button.disabled!==disabled)button.disabled=disabled;
+      if (disabled || !sight.has(destination)) continue;
+      const contact = dungeonContactAt(f, destination, map.width);
+      if (contact) labels.push(`${name} · ${dungeonContactLabel(f, contact.encounterSlot)}`);
     }
+    const list = this.adjacentEncounters;
+    if (list.children.length !== labels.length || labels.some((label, i) => list.children[i].textContent !== label)) {
+      list.replaceChildren(...labels.map(label => {
+        const item = document.createElement('li');
+        item.textContent = label;
+        return item;
+      }));
+    }
+    list.hidden = !labels.length;
     // Movement only treats newly changed terrain. Style changes and image completion repaint remembered and visible terrain.
     this.paintArt(artDirty);
     if(focused&&document.activeElement!==focused&&focused.isConnected)focused.focus({preventScroll:true});
