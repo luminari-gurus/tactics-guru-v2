@@ -10,6 +10,8 @@ Assignee `moshehbenavraham` · planning base `f41cbfd251ba9784eb291d49465a9ea996
 
 Reproduced a pre-existing save conflict on `7f3af1a2` and on the original review head `4f05a156`. After a victory autosave was refused because another tab had installed a different dungeon, one Retry made the stale dungeon the primary. The next ordinary save could rotate out that different dungeon, including when it had only a backup. Retry now requests replacement confirmation for a different valid primary or backup-only state and validates both reviewed slots again under the existing save lock. Ordinary retries still use the existing path. [PR finding](https://github.com/luminari-gurus/tactics-guru-v2/pull/661#issuecomment-7319520545)
 
+Merged the updated main at `5e9bd9bb` (PR #659) into the review branch. The first combined-head local run passed 1,740 of 1,741 units and exposed a precedence regression. Stored defeat must still refuse Retry directly. The session and storage now use the same persisted-defeat check, so this case keeps its original message without a replacement prompt. The original failure is retained in `review661-verify-pr-102cc97b.log` and its unit receipt.
+
 ## Implementation handoff
 
 Implementation was authorized December 1, 2026. Work continues on the linked branch from the recorded planning base. The victory reducer now returns the actual per-hero awards and commits recovered HP with the existing XP and loot settlement. Fresh local creation carries one recovery marker in save format 20. Ranked v1 and historical saves follow their original settlement. The Dungeon status retains the award through save feedback and loot pickup.

@@ -624,6 +624,7 @@ describe('dungeon run history boundaries', () => {
       f.m.setItem(DUNGEON_KEYS.primary, saved.text);
     }
     const review = owner.inspect();
+    expect(owner.retryWouldReplaceSave(review)).toBe(false);
     expect(await owner.retry(review)).toBe(false);
     expect(owner.status).toContain('defeat');
     expect(await owner.save()).toBe(false);
