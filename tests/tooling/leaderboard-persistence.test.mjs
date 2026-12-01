@@ -730,10 +730,10 @@ test('durable finish queue commits verified results during gate changes and pres
   assert.equal((await status(runId, provider.token(other))).status, 404);
   const scores = sql.prepare(`SELECT run_id, player_id, ruleset_id, floors_cleared AS floorsCleared,
     battles_won AS battlesWon FROM ranked_results`).all().map(row => ({ ...row }));
-  assert.deepEqual(scores, [
+  assert.deepEqual(new Map(scores.map(row => [row.run_id, row])), new Map([
     { run_id: runId, player_id: player, ruleset_id: input.rulesetId, ...expected.score },
     { run_id: inFlight, player_id: bystander, ruleset_id: input.rulesetId, ...expected.score },
-  ]);
+  ].map(row => [row.run_id, row])));
   const board = await read(await api.fetch(publicPath), 200);
   assert.deepEqual(board.rows, [
     { rank: 1, alias: 'Dawn Blade', ...expected.score },
@@ -780,6 +780,18 @@ test('durable finish queue commits verified results during gate changes and pres
   await command(process.execPath, [entry, 'moderate', 'reinstate', runId], { env: moderationEnv });
   const reinstated = await launch({ ...moderationEnv, LEADERBOARD_PUBLIC_READS: 'on' });
   assert.deepEqual(await read(await reinstated.fetch(publicPath), 200), board);
+  const restoredStore = new LeaderboardStore(recovered);
+  t.after(() => restoredStore.close());
+  const pendingRun = admitted.runId;
+  const pending = restoredStore.finishes.enqueue(player, pendingRun, replayFor(pendingRun));
+  assert.equal(pending.status, 'pending');
+  const evidence = new DatabaseSync(recovered);
+  t.after(() => evidence.close());
+  evidence.prepare('UPDATE ranked_finish_jobs SET checkpoint = ? WHERE run_id = ?').run('saved checkpoint', pendingRun);
+  const pendingEvidence = evidence.prepare('SELECT status, reason, replay, checkpoint FROM ranked_finish_jobs WHERE run_id = ?');
+  assert.deepEqual({ ...pendingEvidence.get(pendingRun) }, {
+    status: 'pending', reason: null, replay: replayFor(pendingRun), checkpoint: 'saved checkpoint',
+  });
   assert.equal((await reinstated.fetch('/leaderboard/account/profile', {
     method: 'DELETE', headers: { Authorization: `Bearer ${ownerToken}` },
   })).status, 204);
@@ -788,8 +800,11 @@ test('durable finish queue commits verified results during gate changes and pres
   assert.deepEqual(await read(await reinstated.fetch(ownedPath, { headers: otherBrowser }), 410), { error: 'accountDeleted' });
   assert.equal((await reinstated.fetch('/leaderboard/account/session', { method: 'POST', headers: otherBrowser })).status, 410);
   assert.equal((await reinstated.fetch(ownedPath, { headers: { Authorization: `Bearer ${otherToken}` } })).status, 200);
-  assert.throws(() => sql.exec('DELETE FROM ranked_results'), /immutable/);
-  assert.deepEqual({ ...sql.prepare(`SELECT a.status AS attempt, j.replay, j.checkpoint FROM ranked_attempts a
+  assert.deepEqual({ ...pendingEvidence.get(pendingRun) }, {
+    status: 'rejected', reason: 'attemptClosed', replay: null, checkpoint: null,
+  });
+  assert.throws(() => evidence.exec('DELETE FROM ranked_results'), /immutable/);
+  assert.deepEqual({ ...evidence.prepare(`SELECT a.status AS attempt, j.replay, j.checkpoint FROM ranked_attempts a
     JOIN ranked_finish_jobs j USING(run_id) WHERE a.run_id = ?`).get(runId) }, { attempt: 'finished', replay: null, checkpoint: null });
 });
 
