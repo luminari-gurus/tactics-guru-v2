@@ -155,6 +155,7 @@ async function verifyRankedJourney(page, api, owner, authorization) {
   const { playUndo, endTurn } = await scripts.ssrLoadModule('/tests/helpers/battlePolicy.ts');
   const { dungeonBattle } = await scripts.ssrLoadModule('/src/domain/dungeon.ts');
   const { verifyRankedDungeonReplay } = await scripts.ssrLoadModule('/src/domain/rankedDungeonReplay.ts');
+  const { DUNGEON_KEYS } = await scripts.ssrLoadModule('/src/persistence/dungeonStorage.ts');
   const collection = `${api}/leaderboard/account/attempts`;
   const journal = id => page.evaluate(({ owner, id }) => {
     const key = Object.keys(localStorage).find(key => key.endsWith(`:ranked:v1:${owner}:${id}`));
@@ -224,6 +225,16 @@ async function verifyRankedJourney(page, api, owner, authorization) {
       original.chunks.flatMap(chunk => chunk.inputs));
     assert.deepEqual(resumed.chunks.at(-1).inputs.at(-1), { type: 'reload', atCommand: (await dungeonSnapshot(page)).activeBattle.commandCount });
 
+    // Deny terminal writer admission in this document. Reload restores real lock access.
+    await page.evaluate(writer => {
+      const prototype = Object.getPrototypeOf(navigator.locks);
+      prototype.request = new Proxy(prototype.request, { apply(target, locks, args) {
+        if (args[0] === writer && args[1]?.ifAvailable && sessionStorage.getItem('tactics-guru:pending-dungeon-defeat')) {
+          return Promise.resolve(args[2](null));
+        }
+        return Reflect.apply(target, locks, args);
+      } });
+    }, DUNGEON_KEYS.primary + ':writer');
     const defeat = page.getByRole('heading', { name: 'Dungeon defeat' });
     for (let turns = 0; turns < 65; turns++) {
       await expect.poll(async () => await defeat.isVisible() ? 'defeat' : game.getAttribute('data-phase'),
@@ -232,6 +243,10 @@ async function verifyRankedJourney(page, api, owner, authorization) {
       await endTurn(page);
     }
     await expect(defeat).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('Ranked finish could not be saved. Open Save recovery to retry.', { exact: true })).toBeVisible();
+    assert.equal((await journal(started.id)).finish, undefined);
+    await page.reload();
+    await expect(defeat).toBeVisible();
     await settledDungeonSnapshot(page);
     const terminal = await journal(started.id);
     assert.equal(terminal.finish.status, 'pending');
@@ -241,7 +256,7 @@ async function verifyRankedJourney(page, api, owner, authorization) {
     assert.equal(verification.ok, true, JSON.stringify(verification));
     assert.equal(verification.reloads.length, 1);
     const finishes = page.getByRole('status', { name: 'Ranked dungeon finishes' });
-    await expect(page.getByText(/Ranked finish pending upload/)).toBeVisible();
+    await expect(page.locator('#dungeon-screen').getByRole('status').filter({ hasText: 'Ranked finish pending upload' })).toBeVisible();
     assert.equal((await getAttempt(started.id)).status, 'open');
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page).toHaveURL(home);
