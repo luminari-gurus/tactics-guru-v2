@@ -7,7 +7,6 @@ import { dungeonIdentity } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
 import { hashJson } from '../domain/contentIdentity';
 import { rankedDungeonV1 } from '../domain/rankedDungeonVersions';
-import { CURRENT_DUNGEON_ENCOUNTER_POLICY } from '../domain/dungeonEncounters';
 import { testingProgress } from '../ui/testingProgress';
 import { consumeEntryIntent, routeHref } from './routes';
 import { appEntry } from './entry';
@@ -19,7 +18,7 @@ import { DungeonSession } from './DungeonSession';
 import { DelayedDungeonStep } from './DelayedDungeonStep';
 import { RunHistory } from './RunHistory';
 import { dungeonRunRecord } from '../domain/runRecords';
-import { freshDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
+import { freshDungeon, freshLocalDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
 import type { DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
 import { newDungeonEntryAction, type MenuDungeonReview } from './newDungeonEntry';
 import { createDungeonStorage, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
@@ -39,7 +38,7 @@ function newSeed(previous?: number) {
 const storage = appEntry.persistent ? createDungeonStorage() : null;
 const account = storage ? createPlayerAccount() : undefined;
 const ranked = account ? new RankedDungeonCapture(account) : undefined;
-const session = new DungeonSession(freshDungeon(crypto.randomUUID(), newSeed(), storage ? CURRENT_DUNGEON_ENCOUNTER_POLICY : undefined, !!storage),
+const session = new DungeonSession((storage ? freshLocalDungeon : freshDungeon)(crypto.randomUUID(), newSeed()),
  storage, storage ? new RunHistory('dungeon') : null, undefined, serializeBrowserDungeonWrite, ranked);
 const cache = new FloorCache();
 let guidanceScope: { id: string; run: ClassGuidanceRun; persistent: boolean } | null = null;
@@ -334,7 +333,15 @@ async function recovery(){
   ])});
  }
  if(startup)choices.push({id:'dungeon-play-unsaved',label:'Play unsaved dungeon',run:playUnsavedDungeon});
- else choices.push({id:'dungeon-retry-save',label:'Retry saving current progress',run:async()=>{await session.retry(review);close();}});
+ else choices.push({id:'dungeon-retry-save',label:'Retry saving current progress',run:()=>{
+  const retry=async(replaceConfirmed=false)=>{await session.retry(review,replaceConfirmed);close();};
+  if(!session.retryWouldReplaceSave(review))return retry();
+  dialogs.showChoices('Replace the saved dungeon?',
+   'This tab’s progress will become the primary save. Cancel to continue the saved dungeon or export either version.',[
+    {id:'dungeon-retry-replace',label:'Replace saved progress',run:()=>retry(true)},
+    {id:'dungeon-retry-cancel',label:'Cancel',run:recovery},
+   ],recovery,{focusTitle:true});
+ }});
  choices.push({id:'dungeon-close-recovery',label:'Close',run:close});
  if (!startup && session.phase !== 'defeat' && session.ownsRanked(session.snapshot))
   choices.unshift({ id: 'dungeon-abandon-ranked', label: 'Abandon ranked attempt', keepOpen: true, run: () => {

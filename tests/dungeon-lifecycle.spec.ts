@@ -5,10 +5,10 @@ import { MOVEMENT_DIRECTIONS } from '../src/domain/constants';
 import { previewMovement } from '../src/domain/grid';
 import { LEGACY_ENCOUNTER_POLICY } from '../src/domain/dungeonEncounters';
 import { atEncounter, priorDungeonEnvelope } from './helpers/dungeonFixtures';
-import { DUNGEON_OUTCOME_TIMEOUT_MS,openSavedDungeon,openDungeonWithStorage,expectDungeonResumed,expectSameProgress} from './helpers/dungeonTraversal';
+import { DUNGEON_OUTCOME_TIMEOUT_MS,openSavedDungeon,openDungeonWithStorage,expectDungeonResumed,expectSameProgress,walkDungeon} from './helpers/dungeonTraversal';
 import {expect,railTest as test,type Page} from './helpers/dungeonEntropy';
 import {dungeonVictoryBoundary} from './helpers/dungeonFixtures';
-import {freshDungeon,startDungeonBattle,dungeonBattle,floorMap,type DungeonState} from '../src/domain/dungeon';
+import {freshDungeon,freshLocalDungeon,startDungeonBattle,dungeonBattle,floorMap,type DungeonState} from '../src/domain/dungeon';
 import {BattleSession} from '../src/app/BattleSession';
 import {encodeDungeon} from '../src/domain/dungeonSaveEnvelope';
 import {DUNGEON_KEYS} from '../src/persistence/dungeonStorage';
@@ -16,6 +16,7 @@ import {downloadCombatLog,endTurn,playCommand,readSession} from './helpers/battl
 import { readFileSync } from 'node:fs';
 import { canonical, hashJson } from '../src/domain/contentIdentity';
 import { RUN_RECORD_KEYS } from '../src/persistence/runRecordsStorage';
+import { AUTO_COLLECT_LOOT_KEY } from '../src/ui/autoCollectLootPreference';
 
 test('boxed-in hero can cancel Wait before acting and end immediately after acting', { tag: '@desktop-chromium-portrait-webkit' }, async ({page, isMobile}) => {
  const base = freshDungeon('boxed-in-wait', 1);
@@ -117,6 +118,92 @@ test('dungeon previous-format recovery preserves and exports both original slots
  await page.reload();await expect(page.locator('#main-menu')).toBeVisible();expect(await stored()).toEqual({...texts,unrelated:'retain'});
 });
 async function snapshot(page:Page):Promise<DungeonState>{return JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);}
+test('dungeon victory recovery survives a refused save, Continue, and the next encounter', async ({page, isMobile}) => {
+ const seed = 64;
+ const fixture = dungeonVictoryBoundary(seed, 0, true, freshLocalDungeon('victory-recovery-browser', seed));
+ if (!fixture) throw Error('Missing legal local victory fixture');
+ const { snapshot: entry, command } = fixture;
+ const battle = entry.activeBattle!;
+ const ranger = battle.units.find(unit => unit.defId === 'ranger')!;
+ expect(ranger.hp).toBeGreaterThanOrEqual(5);
+ const activeBattle = { ...battle, units: battle.units.map(unit => unit === ranger ? { ...unit, hp: 5 } : unit) };
+ await openSavedDungeon(page, { ...entry, activeBattle });
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ const activate = (control: Locator) => isMobile ? control.tap() : control.click();
+ const persisted = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).payload as DungeonState, DUNGEON_KEYS.primary);
+ await page.evaluate(({ primary, autoCollect }) => {
+  localStorage.setItem(autoCollect, 'off');
+  const original = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key: string, value: string) {
+   if (key === primary && JSON.parse(value).payload.phase === 'ready') throw new DOMException('Fixture write refused', 'QuotaExceededError');
+   original.call(this, key, value);
+  };
+  window.addEventListener('allow-victory-save', () => { Storage.prototype.setItem = original; }, { once: true });
+ }, { primary: DUNGEON_KEYS.primary, autoCollect: AUTO_COLLECT_LOOT_KEY });
+ await playCommand(page, command, activeBattle, activate);
+ const notice = page.locator('#dungeon-screen .dungeon-status');
+ await expect(notice).toContainText('Ranger recovered 2 HP.', { timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
+ await expect(notice).toContainText('Progress unsaved');
+ const healed = (await snapshot(page)).party.find(hero => hero.heroId === 'ranger');
+ expect(healed).toMatchObject({ hp: 7, maxHp: 12 });
+ expect((await persisted()).phase).toBe('battle');
+ await page.evaluate(() => window.dispatchEvent(new Event('allow-victory-save')));
+ await activate(page.getByRole('button', { name: 'Save recovery', exact: true }));
+ await activate(page.getByRole('button', { name: 'Retry saving current progress' }));
+ await expect(notice).toContainText('Dungeon saved on this device');
+ await expect(notice).toContainText('Ranger recovered 2 HP.');
+ expect((await persisted()).party.find(hero => hero.heroId === 'ranger')).toEqual(healed);
+
+ await page.reload();
+ await expectDungeonResumed(page);
+ await expect(notice).not.toContainText('recovered');
+ expect((await snapshot(page)).party.find(hero => hero.heroId === 'ranger')).toEqual(healed);
+ await walkDungeon(page, undefined, isMobile ? 'touch' : 'keyboard');
+ const next = await snapshot(page);
+ expect(next.phase).toBe('battle');
+ expect(next.activeBattle?.units.find(unit => unit.defId === 'ranger')?.hp).toBe(7);
+});
+
+test('retrying a stale victory requires confirmation before replacing another tab’s save', async ({page, context, isMobile}) => {
+ const seed = 64;
+ const fixture = dungeonVictoryBoundary(seed, 0, true, freshLocalDungeon('stale-victory-browser', seed));
+ if (!fixture) throw Error('Missing legal local victory fixture');
+ await openSavedDungeon(page, fixture.snapshot);
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ await page.evaluate(key => localStorage.setItem(key, 'off'), AUTO_COLLECT_LOOT_KEY);
+ const activate = (control: Locator) => isMobile ? control.tap() : control.click();
+ const other = await context.newPage();
+ await other.goto('./');
+ await activate(other.getByRole('button', {name:'New Game', exact:true}));
+ await activate(other.getByRole('button', {name:'Start new dungeon', exact:true}));
+ await expect(other.locator('#dungeon-map')).toBeVisible();
+ expect((await snapshot(other)).id).not.toBe(fixture.snapshot.id);
+ await other.close();
+ await page.bringToFront();
+
+ await playCommand(page, fixture.command, fixture.snapshot.activeBattle!, activate);
+ const notice = page.locator('#dungeon-screen .dungeon-status');
+ await expect(notice).toContainText('Progress unsaved: changed', {timeout:DUNGEON_OUTCOME_TIMEOUT_MS});
+ const slots = () => page.evaluate(keys => [localStorage.getItem(keys.primary), localStorage.getItem(keys.backup)], DUNGEON_KEYS);
+ const replacement = await slots();
+ const recovery = page.getByRole('dialog', {name:'Dungeon save recovery'});
+ const confirm = page.getByRole('dialog', {name:'Replace the saved dungeon?'});
+ await activate(page.getByRole('button', {name:'Save recovery', exact:true}));
+ await activate(recovery.getByRole('button', {name:'Retry saving current progress'}));
+ await expect(confirm).toBeVisible();
+ expect(await slots()).toEqual(replacement);
+ await activate(confirm.getByRole('button', {name:'Cancel', exact:true}));
+ await expect(recovery.getByRole('button', {name:'Continue primary dungeon'})).toBeVisible();
+ expect(await slots()).toEqual(replacement);
+
+ await activate(recovery.getByRole('button', {name:'Retry saving current progress'}));
+ await activate(confirm.getByRole('button', {name:'Replace saved progress'}));
+ await expect(notice).toContainText('Dungeon saved on this device');
+ const [primary, backup] = await slots();
+ expect(JSON.parse(primary!).payload).toMatchObject({id:fixture.snapshot.id, phase:'ready'});
+ expect(backup).toBe(replacement[0]);
+});
+
 test('restart during accepted presentation discards old callbacks and history', { tag: '@desktop-chromium-portrait-webkit' }, async({page})=>{
  const f=dungeonVictoryBoundary(1,0);if(!f)throw Error('legal victory fixture changed');await openSavedDungeon(page,f.snapshot);await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
  const cmd=f.command,state=(await readSession(page)).state;if(cmd.type!=='useAbility')throw Error('expected finishing attack');

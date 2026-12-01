@@ -13,7 +13,7 @@ import { combatStats } from '../../src/domain/effects';
 import { assert,expect,it } from 'vitest';
 import { previewSupportAbility } from '../../src/domain/combat';
 import { dungeonJourney, dungeonVictoryBoundary, walkWitness, rangerJourney, selectMageJourney, MAGE_JOURNEY_SEEDS, FIGHTER_JOURNEY_SEED, healedFighterBoundary, shamanJourney, fighterJourney } from '../helpers/dungeonFixtures';
-import { dungeonStairStatus, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, type DungeonState } from '../../src/domain/dungeon';
+import { DUNGEON_VICTORY_RECOVERY, dungeonStairStatus, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, type DungeonState } from '../../src/domain/dungeon';
 import { BattleSession } from '../../src/app/BattleSession';
 import { playerDecision } from '../helpers/playerPolicy';
 import { encodeDungeon,decodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
@@ -24,6 +24,68 @@ import { EXPANDED_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY } from '../../src/do
 import { priorDungeonEnvelope } from '../helpers/dungeonFixtures';
 import { freshExploration } from '../../src/domain/exploration';
 import { createDungeonStorage, DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
+
+it.each([false, true])('settles recovery once with the victory reward (ground loot: %s)', groundLoot => {
+  const fixture = dungeonVictoryBoundary(13, 0, groundLoot);
+  assert(fixture);
+  const entry = fixture.snapshot;
+  const before = entry.activeBattle;
+  assert(before);
+  const win = dispatch(before, fixture.command, dungeonBattle(entry)!.catalog);
+  assert(win.ok && win.state.outcome === 'playerWin');
+  const fighter = entry.party.find(hero => hero.heroId === 'fighter')!;
+  const battle = { ...win.state, units: win.state.units.map(unit => {
+    if (unit.defId === 'fighter') return { ...unit, hp: fighter.maxHp - Number(groundLoot) };
+    if (unit.defId === 'ranger') return { ...unit, hp: 5 };
+    if (unit.defId === 'mage') return { ...unit, hp: 0 };
+    return unit;
+  }) };
+  const local: DungeonState = { ...entry, victoryRecovery: DUNGEON_VICTORY_RECOVERY };
+  const ordinary = acceptDungeonBattle(entry, battle);
+  const recovered = acceptDungeonBattle(local, battle);
+  assert(ordinary.ok && recovered.ok);
+  expect(recovered.recovery).toEqual([
+    ...(groundLoot ? [{ heroId: 'fighter', hp: 1 }] : []),
+    { heroId: 'ranger', hp: 2 },
+  ]);
+  expect(recovered.state).toEqual({
+    ...ordinary.state, victoryRecovery: DUNGEON_VICTORY_RECOVERY,
+    party: ordinary.state.party.map(hero => ({ ...hero, hp: { fighter: fighter.maxHp, ranger: 7, mage: 0 }[hero.heroId] })),
+  });
+  expect(ordinary.recovery).toBeUndefined();
+  expect(recovered.state.phase).toBe(groundLoot ? 'ready' : 'reward');
+  expect(acceptDungeonBattle(recovered.state, battle)).toEqual({ ok: false, reason: 'staleBoundary' });
+
+  const loss = acceptDungeonBattle(local, { ...battle, outcome: 'playerLoss',
+    units: before.units.map(unit => unit.side === 'player' ? { ...unit, hp: 0 } : unit) });
+  assert(loss.ok);
+  expect(loss.recovery).toBeUndefined();
+  expect(loss.state.party.map(hero => hero.hp)).toEqual([0, 0, 0]);
+  expect(loss.state.floors[0].completed).toBe(0);
+});
+
+it.each([5, 42])('settles the final Dungeon victory after resolving progression for seed %s', seed => {
+  const fixture = dungeonVictoryBoundary(seed, 2);
+  assert(fixture);
+  const entry = fixture.snapshot;
+  const win = dispatch(entry.activeBattle, fixture.command, dungeonBattle(entry)!.catalog);
+  assert(win.ok && win.state.outcome === 'playerWin');
+  const ordinary = acceptDungeonBattle(entry, win.state);
+  const recovered = acceptDungeonBattle({ ...entry, victoryRecovery: DUNGEON_VICTORY_RECOVERY }, win.state);
+  assert(ordinary.ok && recovered.ok);
+  expect(recovered.state.floors[0].completed).toBe(3);
+  expect(recovered.state.offer).toEqual(ordinary.state.offer);
+  const leveled = recovered.state.party.filter((hero, index) => hero.level > entry.party[index].level);
+  if (seed === 42) {
+    expect(leveled.map(hero => hero.heroId)).toEqual(['fighter', 'ranger']);
+    for (const hero of leveled) expect(hero.hp).toBe(hero.maxHp);
+    expect(recovered.recovery).toBeUndefined();
+  } else {
+    expect(ordinary.state.party.find(hero => hero.heroId === 'ranger')).toMatchObject({ hp: 5, maxHp: 17 });
+    expect(recovered.state.party.find(hero => hero.heroId === 'ranger')).toMatchObject({ hp: 8, maxHp: 17 });
+    expect(recovered.recovery).toContainEqual({ heroId: 'ranger', hp: 3 });
+  }
+});
 
 it.each(['ability:frost_snare', 'ability:magic_missile'] as const)('replays and restores a staged Mage cast of %s', abilityId => {
   const { state, command } = stagedMageAbility(abilityId);

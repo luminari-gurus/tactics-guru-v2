@@ -20,4 +20,4 @@ Players need to know which fight they are about to enter and be able to back out
 
 ## Impact
 
-Dungeon exploration UI and its shared entry lookup, focused tests and the dungeon guide. See [issue #640](https://github.com/luminari-gurus/tactics-guru-v2/issues/640) and its [implementation handoff](../../../docs/ongoing-projects/plan.md).
+Dungeon exploration UI and its shared entry lookup, focused tests and the dungeon guide. See [issue #640](https://github.com/luminari-gurus/tactics-guru-v2/issues/640) and its [implementation handoff](../../../docs/ongoing-projects/issue-640-encounter-confirmation-plan.md).

@@ -29,6 +29,10 @@ export function resumableDungeonSlot(review: DungeonInspection): DungeonSlot | n
   if (resumableDungeonSave(review, 'primary')) return 'primary';
   return resumableDungeonSave(review, 'backup') ? 'backup' : null;
 }
+export function hasSavedDungeonDefeat(review: DungeonInspection, id: string): boolean {
+  return [review.primary, review.backup].some(slot =>
+    slot.status === 'valid' && slot.state.id === id && slot.state.phase === 'defeat');
+}
 export type DungeonWrite = { ok: true } | { ok: false; reason: string };
 /** True only when both slots are missing. Unavailable, backup-only, and unreadable saves are not empty. */
 export function bothDungeonSlotsMissing(review: DungeonInspection): boolean {
@@ -137,8 +141,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       }
       const reviewed = withRecentBackup(old);
       if (expectedBackup && !sameSlot(reviewed.backup, expectedBackup)) return { ok: false, reason: 'changed' };
-      if (state.phase !== 'defeat' && [reviewed.primary, reviewed.backup].some(slot =>
-        slot.status === 'valid' && slot.state.id === state.id && slot.state.phase === 'defeat'))
+      if (state.phase !== 'defeat' && hasSavedDungeonDefeat(reviewed, state.id))
         return { ok: false, reason: 'this dungeon has ended in defeat' };
       if (old.primary.status === 'valid' && old.primary.state.id !== state.id)
         preserveDungeonReplacement(storage, old.primary.state.id);
