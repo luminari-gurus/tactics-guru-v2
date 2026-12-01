@@ -1,7 +1,7 @@
 import type { RankedDungeonAttempt } from './rankedDungeon';
-import { rankedDungeonV1 } from './rankedDungeonVersions';
+import { rankedDungeonV1 } from './rankedDungeonVersions.ts';
 import type { RankedDungeonReplayInput } from './rankedDungeonReplay';
-import { isPlainRecord } from './validation';
+import { isPlainRecord } from './validation.ts';
 
 export interface RankedDungeonAdmission extends RankedDungeonAttempt {
   readonly createdAt: number;

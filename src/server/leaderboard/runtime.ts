@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
+import { rankedIdPattern } from '../../domain/rankedDungeonAdmission';
+import { isPlainRecord } from '../../domain/validation';
 import { rankedDungeonV1 } from '../../domain/rankedDungeonVersions';
 import { createLeaderboardApi } from './api';
 import { backupLeaderboard } from './backup';
 import { supabaseSessionVerifier } from './session';
-import { LeaderboardStore } from './store';
+import { LeaderboardStore, type PlayerDeletion } from './store';
 import { workerToken } from './workerCredentials';
 
 function readBoardTime(name: string, value: string | undefined): number {
@@ -27,6 +29,58 @@ function allowedOrigins(value = ''): ReadonlySet<string> {
     }
   }
   return new Set(origins);
+}
+
+function admissionsPolicy(mode = 'closed', configuredIds = '') {
+  const ids = configuredIds.split(',').map(id => id.trim()).filter(Boolean);
+  if (mode === 'closed' || mode === 'open') {
+    if (mode === 'open' && ids.length) throw new Error('Clear pilot IDs before opening ranked admissions');
+    return mode;
+  }
+  if (mode !== 'pilot' || ids.length === 0 || ids.some(id => !rankedIdPattern.test(id))) {
+    throw new Error('Use closed, open or pilot admissions with valid player IDs');
+  }
+  return new Set(ids);
+}
+
+function publicReadsEnabled(value = 'off'): boolean {
+  if (value !== 'off' && value !== 'on') throw new Error('LEADERBOARD_PUBLIC_READS must be off or on');
+  return value === 'on';
+}
+
+function isPlayerDeletion(value: unknown): value is PlayerDeletion {
+  return isPlainRecord(value) && typeof value.digest === 'string' && /^[0-9a-f]{64}$/.test(value.digest)
+    && typeof value.deletedAt === 'number' && Number.isSafeInteger(value.deletedAt) && value.deletedAt > 0;
+}
+
+export function moderateLeaderboard(action?: string, id?: string): void {
+  const filename = process.env.LEADERBOARD_DB_PATH;
+  if (!filename) throw new Error('LEADERBOARD_DB_PATH is required');
+  const store = new LeaderboardStore(filename);
+  try {
+    if (action === 'export-deletions' && !id) {
+      console.log(JSON.stringify(store.playerDeletions()));
+      return;
+    }
+    if (action === 'restore-deletions' && !id) {
+      const input: unknown = JSON.parse(readFileSync(0, 'utf8'));
+      if (!Array.isArray(input) || !input.every(isPlayerDeletion)) throw new Error('Invalid deletion records');
+      store.restorePlayerDeletions(input);
+      return;
+    }
+    if (!id || !rankedIdPattern.test(id)) throw new Error('Supply a player ID or run ID');
+    if (action === 'delete-player') {
+      const deletion = store.deletePlayer(id);
+      if (!deletion) throw new Error('No matching record');
+      console.info(JSON.stringify({ event: 'leaderboardProfileDeleted', playerId: id, ...deletion }));
+    } else if (action === 'disqualify' || action === 'reinstate') {
+      if (!store.setDisqualified(id, action === 'disqualify')) throw new Error('No matching record');
+    } else {
+      throw new Error('Choose delete-player, disqualify, reinstate, export-deletions or restore-deletions');
+    }
+  } finally {
+    store.close();
+  }
 }
 
 export async function runLeaderboard(command: string, destination?: string): Promise<void> {
@@ -64,7 +118,9 @@ export async function runLeaderboard(command: string, destination?: string): Pro
     const verifySession = supabaseSessionVerifier(env.LEADERBOARD_SUPABASE_URL, env.LEADERBOARD_SUPABASE_PUBLISHABLE_KEY);
     const workerFile = env.LEADERBOARD_WORKER_TOKEN_FILE;
     const server = createLeaderboardApi(store, { origins: allowedOrigins(env.LEADERBOARD_ALLOWED_ORIGINS), stagingToken, verifySession,
-      workerToken: workerFile ? workerToken(workerFile) : undefined });
+      workerToken: workerFile ? workerToken(workerFile) : undefined,
+      publicReads: publicReadsEnabled(env.LEADERBOARD_PUBLIC_READS),
+      admissions: admissionsPolicy(env.LEADERBOARD_ADMISSIONS, env.LEADERBOARD_PILOT_PLAYER_IDS) });
     store.finishes.expire();
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);

@@ -2,6 +2,7 @@ import type { AccountCallback } from '../accounts/links';
 import { AccountError, type PlayerAccount, type PlayerProfile } from '../accounts/playerAccount';
 
 const messages: Record<string, string> = {
+  accountDeleted: 'This leaderboard profile has been deleted.',
   alreadySignedIn: 'An account is already signed in here. Sign out before using another email address.',
   aliasTaken: 'That public alias is already in use. Choose another.',
   invalidAlias: 'Use 3–24 letters, numbers, spaces, hyphens or underscores. Start and end with a letter or number.',
@@ -56,11 +57,17 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 
   function expire() {
-    if (!client.expire()) return;
-    profile = undefined;
-    status.textContent = messages.sessionEnded;
-    render();
+    client.expire();
   }
+
+  const unsubscribe = client.onSessionEnded(() => {
+    profile = undefined;
+    onProfile?.();
+    if (!busy && live) {
+      status.textContent = messages.sessionEnded;
+      render();
+    }
+  });
 
   function scheduleExpiry() {
     clearTimeout(expiryTimer);
@@ -121,6 +128,25 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
           }, 'Saving public alias…');
         };
         controls.append(form);
+        const deletion = button('Delete leaderboard profile');
+        deletion.onclick = () => {
+          if (controls.querySelector('[data-confirm-profile-deletion]')) return;
+          const confirmation = element('section');
+          confirmation.dataset.confirmProfileDeletion = '';
+          confirmation.setAttribute('aria-label', 'Confirm leaderboard profile deletion');
+          const confirm = button('Confirm profile deletion');
+          confirm.onclick = () => { void update(async () => {
+            await client.deleteProfile();
+            emailSent = false;
+            return 'Leaderboard profile deleted.';
+          }, 'Deleting leaderboard profile…'); };
+          const cancel = button('Cancel deletion');
+          cancel.onclick = () => { confirmation.remove(); deletion.focus(); };
+          confirmation.append(element('p', 'This removes your public alias and scores, closes unfinished ranked attempts, and removes access to your ranked history. Device records stay on this browser.'), confirm, cancel);
+          controls.append(confirmation);
+          confirm.focus();
+        };
+        controls.append(deletion);
       } else {
         const retry = button('Retry account connection');
         retry.onclick = () => { void update(refreshProfile, 'Connecting to your account…'); };
@@ -181,6 +207,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   return () => {
     live = false;
     clearTimeout(expiryTimer);
+    unsubscribe();
     window.removeEventListener('pageshow', expire);
     window.removeEventListener('focus', expire);
   };

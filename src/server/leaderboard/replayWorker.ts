@@ -50,6 +50,7 @@ export async function runReplayQueueWorker(): Promise<void> {
     method: 'POST', headers: { Authorization: `Bearer ${token}`, ...(body && { 'Content-Type': 'application/json' }) },
     body: body && JSON.stringify(body), redirect: 'error', signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]),
   });
+  const measure = process.env.LEADERBOARD_LOG_VERIFIER_METRICS === '1';
   let unavailable = false;
   console.log('Replay queue worker started');
   try {
@@ -69,7 +70,14 @@ export async function runReplayQueueWorker(): Promise<void> {
         if (attempt.runId !== runId || !isRankedDungeonAdmission(attempt, attempt.playerId)) {
           throw new Error('Invalid ranked attempt claim');
         }
+        const start = performance.now();
+        const cpu = measure ? process.cpuUsage() : undefined;
         const job = verify(replay, attempt, attempt.playerId, checkpoint);
+        if (cpu) {
+          const { user, system } = process.cpuUsage(cpu);
+          console.log(JSON.stringify({ event: 'replaySlice', wallMs: Math.round(performance.now() - start),
+            cpuMs: Math.round((user + system) / 1000), peakRssKiB: process.resourceUsage().maxRSS, status: job.status }));
+        }
         // A mismatched signing key or incompatible checkpoint is an infrastructure failure.
         // Leave the lease recoverable after the verifier is restored.
         if (job.status === 'complete' && !job.result.ok && job.result.reason === 'invalidCheckpoint') {

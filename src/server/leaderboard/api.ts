@@ -15,6 +15,8 @@ interface ApiOptions {
   readonly stagingToken?: string;
   readonly workerToken?: string;
   readonly verifySession?: VerifySession;
+  readonly publicReads?: boolean;
+  readonly admissions?: 'closed' | 'open' | ReadonlySet<string>;
 }
 
 function send(response: ServerResponse, status: number, body: unknown): void {
@@ -82,15 +84,25 @@ async function jsonBody(request: IncomingMessage, response: ServerResponse, key:
 async function accountRequest(request: IncomingMessage, response: ServerResponse, store: LeaderboardStore, options: ApiOptions) {
   const sessionPath = request.url === '/leaderboard/account/session';
   const profilePath = request.url === '/leaderboard/account/profile';
+  const recordsPath = request.url === '/leaderboard/account/records';
   const startPath = request.url === '/leaderboard/account/attempts';
   const finish = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})\/finish$/.exec(request.url ?? '');
   const attempt = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})$/.exec(request.url ?? '');
-  if (!options.verifySession || (!sessionPath && !profilePath && !startPath && !attempt && !finish)) {
+  if (!options.verifySession || (!sessionPath && !profilePath && !recordsPath && !startPath && !attempt && !finish)) {
     return send(response, 404, { error: 'notFound' });
   }
   if (!allowOrigin(request, response, options)) return;
 
-  const methods = sessionPath ? ['POST', 'DELETE'] : startPath ? ['POST'] : finish ? ['GET', 'POST'] : ['GET', 'PATCH'];
+  const methods = sessionPath ? ['POST', 'DELETE'] : startPath ? ['POST'] : finish ? ['GET', 'POST']
+    : recordsPath ? ['GET'] : profilePath ? ['GET', 'PATCH', 'DELETE'] : ['GET', 'PATCH'];
+  const failAdmission = (status: number, error: string) => {
+    store.pilot.admission(error);
+    send(response, status, { error });
+  };
+  const authRequired = () => {
+    if (startPath) store.pilot.admission('authenticationRequired');
+    unauthorized(response);
+  };
   if (request.method === 'OPTIONS') {
     const method = request.headers['access-control-request-method'];
     const headers = request.headers['access-control-request-headers']?.toLowerCase().split(',').map(name => name.trim());
@@ -110,29 +122,53 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
   }
 
   const token = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/i.exec(request.headers.authorization ?? '')?.[1];
-  if (!token) return unauthorized(response);
+  if (!token) return authRequired();
   const session = await options.verifySession(token);
-  if (!session) return unauthorized(response);
+  if (!session) return authRequired();
   if (sessionPath && request.method === 'DELETE') {
     store.revokeSession(session);
     response.writeHead(204, { 'Cache-Control': 'no-store' });
     return response.end();
   }
-  if (store.isSessionRevoked(session)) return unauthorized(response);
+  if (store.isSessionRevoked(session)) return authRequired();
+  if (store.isPlayerDeleted(session.issuer, session.subject)) {
+    if (startPath) store.pilot.admission('accountDeleted');
+    if (profilePath && request.method === 'DELETE') {
+      response.writeHead(204, { 'Cache-Control': 'no-store' });
+      return response.end();
+    }
+    return send(response, 410, { error: 'accountDeleted' });
+  }
 
   if (sessionPath) store.ensurePlayer(session.issuer, session.subject);
   const profile = store.getPlayer(session.issuer, session.subject);
-  if (!profile) return send(response, 404, { error: 'notFound' });
+  if (!profile) {
+    if (startPath) store.pilot.admission('notFound');
+    return send(response, 404, { error: 'notFound' });
+  }
+  if (recordsPath) return send(response, 200, store.standings.personal(profile.id));
+  if (profilePath && request.method === 'DELETE') {
+    const deletion = store.deletePlayer(profile.id);
+    if (deletion) console.info(JSON.stringify({ event: 'leaderboardProfileDeleted', playerId: profile.id, ...deletion }));
+    response.writeHead(204, { 'Cache-Control': 'no-store' });
+    return response.end();
+  }
   if (startPath) {
     const startKey = await jsonBody(request, response, 'startKey');
-    if (startKey === undefined) return;
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(startKey)) return send(response, 400, { error: 'invalidStartKey' });
-    if (store.isSessionRevoked(session)) return unauthorized(response);
-    if (!store.getPlayer(session.issuer, session.subject)?.alias) return send(response, 409, { error: 'aliasRequired' });
-    const issued = store.startAttempt(profile.id, startKey);
-    if (issued?.status === 'open' && Date.now() >= issued.ruleset.finishBy)
-      return send(response, 409, { error: 'attemptExpired' });
-    return issued ? send(response, 200, issued) : send(response, 409, { error: 'noOpenRuleset' });
+    if (startKey === undefined) {
+      store.pilot.admission('invalidBody');
+      return;
+    }
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(startKey)) return failAdmission(400, 'invalidStartKey');
+    if (store.isSessionRevoked(session) || session.expiresAt <= Date.now()) return authRequired();
+    if (!store.getPlayer(session.issuer, session.subject)?.alias) return failAdmission(409, 'aliasRequired');
+    const admissions = options.admissions ?? 'closed';
+    const admit = admissions === 'open' || (admissions !== 'closed' && admissions.has(profile.id));
+    const issued = store.startAttempt(profile.id, startKey, Date.now, admit);
+    if (!issued) return failAdmission(409, admit ? 'noOpenRuleset' : 'admissionsClosed');
+    if (issued.status === 'open' && Date.now() >= issued.ruleset.finishBy) return failAdmission(409, 'attemptExpired');
+    store.pilot.admission('issuedOrReplayed');
+    return send(response, 200, issued);
   }
   if (finish) {
     const runId = finish[1];
@@ -150,6 +186,7 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
     const receipt = store.finishes.enqueue(profile.id, runId, replay, prepared.ok ? undefined : prepared.reason);
     if ('error' in receipt) {
       const { error } = receipt;
+      store.pilot.submissionFailure(error);
       const status = error === 'notFound' ? 404 : error === 'queueFull' ? 429
         : ['attemptClosed', 'submissionConflict', 'finishWindowClosed'].includes(error) ? 409 : 422;
       return send(response, status, receipt);
@@ -236,6 +273,7 @@ function stageFixtures(store: LeaderboardStore) {
   const issuer = 'https://leaderboard-fixtures.invalid';
   const first = store.ensurePlayer(issuer, 'first');
   const second = store.ensurePlayer(issuer, 'second');
+  if (!first || !second) return;
   const attempts = [
     store.startAttempt(first, 'staging-one'),
     store.startAttempt(first, 'staging-two'),
@@ -265,6 +303,22 @@ export function createLeaderboardApi(store: LeaderboardStore, options: ApiOption
         }
         return send(response, 200, { status: 'ok' });
       }
+      if (url === '/leaderboard/standings' || url?.startsWith('/leaderboard/standings?')) {
+        if (!allowOrigin(request, response, options)) return;
+        if (method !== 'GET') {
+          response.setHeader('Allow', 'GET');
+          return send(response, 405, { error: 'methodNotAllowed' });
+        }
+        if (!options.publicReads) return send(response, 503, { error: 'publicLeaderboardClosed' });
+        const start = performance.now();
+        try {
+          const requested = new URLSearchParams(url.slice('/leaderboard/standings'.length)).getAll('ruleset');
+          if (requested.length > 1 || requested[0] === '') return send(response, 400, { error: 'invalidRuleset' });
+          const board = store.standings.publicBoard(Date.now(), requested[0]);
+          if (requested.length && !board.ruleset) return send(response, 404, { error: 'rulesetNotFound' });
+          return send(response, 200, board);
+        } finally { store.pilot.boardRead.observe(performance.now() - start); }
+      }
       if (url?.startsWith('/leaderboard/account/')) {
         return await accountRequest(request, response, store, options);
       }
@@ -277,6 +331,9 @@ export function createLeaderboardApi(store: LeaderboardStore, options: ApiOption
           const attempts = stageFixtures(store);
           return attempts ? send(response, 200, { attempts }) : send(response, 409, { error: 'noOpenRuleset' });
         }
+        if (method === 'GET' && url === '/internal/staging/pilot') {
+          return send(response, 200, store.pilot.snapshot());
+        }
         if (method === 'GET' && url === '/internal/staging/counts') {
           return send(response, 200, store.counts());
         }
@@ -288,6 +345,9 @@ export function createLeaderboardApi(store: LeaderboardStore, options: ApiOption
       }
       return send(response, 404, { error: 'notFound' });
     } catch (error) {
+      if (url === '/leaderboard/account/attempts' && method === 'POST') {
+        store.pilot.admission(error instanceof IdentityProviderUnavailable ? 'identityProviderUnavailable' : 'internalError');
+      }
       if (error instanceof IdentityProviderUnavailable) {
         return send(response, 503, { error: 'identityProviderUnavailable' });
       }
