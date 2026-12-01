@@ -2,6 +2,7 @@ import { DUNGEON_SAVE_MAX_BYTES, decodeDungeon, encodeDungeonRollback, encodeDun
 import type { DungeonState } from '../domain/dungeon';
 import { hobgoblinEncounterIdentity } from '../content/dungeonEncounters';
 import { hashJson } from '../domain/contentIdentity';
+import { preserveDungeonReplacement } from './dungeonReplacementReceipt';
 import type { RunStorageProvider } from './runStorage';
 export const DUNGEON_KEYS = { primary: 'tactics-guru:phaser:dungeon:primary:v1', backup: 'tactics-guru:phaser:dungeon:backup:v1' } as const;
 export const DUNGEON_BACKUP_CHECKPOINT_KEY = 'tactics-guru:phaser:dungeon:backup-sight:v1';
@@ -139,6 +140,8 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       if (state.phase !== 'defeat' && [reviewed.primary, reviewed.backup].some(slot =>
         slot.status === 'valid' && slot.state.id === state.id && slot.state.phase === 'defeat'))
         return { ok: false, reason: 'this dungeon has ended in defeat' };
+      if (old.primary.status === 'valid' && old.primary.state.id !== state.id)
+        preserveDungeonReplacement(storage, old.primary.state.id);
       let backup = old.primary.status === 'valid' ? old.primary.text : old.backup.status === 'missing' ? encoded.text : null;
       let backupState: DungeonState | undefined = old.primary.status === 'valid' ? old.primary.state
         : old.backup.status === 'valid' ? old.backup.state : encoded.state;
@@ -270,6 +273,10 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
             (reviewed.status === 'valid' ? reviewed.checkpoint ?? null : null) !== expectedCheckpoint) return { ok: false, reason: 'changed' };
       } else {
         if (storage.getItem(DUNGEON_KEYS.primary) !== expected) return { ok: false, reason: 'changed' };
+        if (expected !== null) {
+          const current = read(expected);
+          if (current.ok) preserveDungeonReplacement(storage, current.state.id);
+        }
         if (expected !== null && storage.getItem(DUNGEON_RECENT_BACKUP_KEY) !== null) {
           const { primary, backup } = inspectSlots();
           if (primary.status === 'unavailable' || backup.status === 'unavailable') return { ok: false, reason: 'unavailable' };
@@ -291,13 +298,15 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     } catch (e) { return { ok: false, reason: error(e) }; }
   }
   /** Replace under the dungeon lock. Keep the last readable slot until its successor is verified. */
-  function replace(review: DungeonInspection, state: DungeonState): DungeonWrite {
+  function replace(review: DungeonInspection, state: DungeonState, prepare?: () => boolean): DungeonWrite {
     if (!acknowledge(review)) return { ok: false, reason: 'changed' };
     const encoded = encodeDungeonWithState(state);
     if (!encoded.ok) return encoded;
     try {
       const storage = provider();
       if (!storage) return { ok: false, reason: 'unavailable' };
+      if (review.primary.status === 'valid') preserveDungeonReplacement(storage, review.primary.state.id);
+      if (prepare && !prepare()) return { ok: false, reason: 'could not prepare to close the previous ranked attempt' };
       const first = review.primary.status === 'valid' ? DUNGEON_KEYS.backup : DUNGEON_KEYS.primary;
       const second = first === DUNGEON_KEYS.primary ? DUNGEON_KEYS.backup : DUNGEON_KEYS.primary;
       const original = storage.getItem(first), other = storage.getItem(second);
@@ -368,7 +377,12 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     if (equal) uncertain = false;
     return equal;
   }
-  return { inspect, save, replace, remove, acknowledge, clockCheckpoint, clearClockCheckpoint, lastSavedText: () => lastWritten };
+  function matchesRankedPrimary(primary: string | null | undefined) {
+    try { return primary !== undefined && provider()?.getItem(DUNGEON_KEYS.primary) === primary; }
+    catch { return false; }
+  }
+
+  return { inspect, save, replace, remove, acknowledge, matchesRankedPrimary, clockCheckpoint, clearClockCheckpoint, lastSavedText: () => lastWritten };
 }
 
 // Keep requests from one document in order. A second document must not join the

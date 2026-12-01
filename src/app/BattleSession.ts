@@ -16,7 +16,7 @@ import type { BattleEvent, BattleState, Command, Replay, ReplayCommand } from '.
 import type { AcceptedBattle } from '../domain/runStats';
 
 export type SessionPhase = 'player' | 'enemy' | 'presenting' | 'ended' | 'error' | 'disposed';
-export type AcceptedState = (state: BattleState, accepted: AcceptedBattle) => void;
+export type AcceptedState = (state: BattleState, accepted: AcceptedBattle, decision?: ReplayCommand) => void;
 export interface Presentation { readonly before: BattleState; readonly after: BattleState; readonly events: readonly BattleEvent[]; readonly token: number }
 export type ActionPreview = ReturnType<typeof previewMove> | ReturnType<typeof previewAbility> | ReturnType<typeof previewCommand> | ReturnType<typeof previewDraught>;
 function freeze<T>(value: T): T {
@@ -124,12 +124,13 @@ export class BattleSession {
     if (!result.ok) { this.error = result.reason; return null; }
     this.current = freeze(result.state);
     this.undoUsedThisTurn = true;
-    this.commands.push(freeze({type:'undoMove',unitId:previous.move.unitId}));
+    const decision = freeze({ type: 'undoMove', unitId: previous.move.unitId } as const);
+    this.commands.push(decision);
     const events = freeze(result.events);
     this.resolvedEvents.push(...events);
     this.phase = 'presenting';
     setTelemetryContext({phase:'presenting'});
-    try {this.accepted?.(this.current, { before, after: this.current, events });} catch { /* Persistence reports its own nonfatal status. */ }
+    try {this.accepted?.(this.current, { before, after: this.current, events }, decision);} catch { /* Persistence reports its own nonfatal status. */ }
     return {before,after:this.current,events,token:++this.generation};
   }
   confirm(): Presentation | null {
@@ -156,13 +157,14 @@ export class BattleSession {
     this.lastMove = !enemy && command.type === 'move' && result.events.length === 1
       && result.events[0].type === 'moved' && !actor.hasActed && !actor.hasMoved
       ? {before,move:command} : null;
-    this.commands.push(freeze(structuredClone(command)));
+    const decision = freeze(structuredClone(command));
+    this.commands.push(decision);
     const events = freeze(result.events);
     this.resolvedEvents.push(...events);
     this.phase = 'presenting';
     setTelemetryContext({ phase: 'presenting' });
     // Observers cannot undo an accepted command or prevent its presentation.
-    try { this.accepted?.(this.current, { before, after: this.current, events }); } catch { /* Persistence reports its own nonfatal status. */ }
+    try { this.accepted?.(this.current, { before, after: this.current, events }, enemy ? undefined : decision); } catch { /* Persistence reports its own nonfatal status. */ }
     return {before,after:this.current,events,token:++this.generation};
   }
   finishPresentation(token: number) {

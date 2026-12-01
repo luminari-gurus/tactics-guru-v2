@@ -1,0 +1,10 @@
+services:
+  api:
+    environment:
+      LEADERBOARD_MODE: staging
+      LEADERBOARD_STAGING_TOKEN_FILE: /run/secrets/leaderboard_staging_token
+    secrets: [leaderboard_staging_token]
+
+secrets:
+  leaderboard_staging_token:
+    file: ${LEADERBOARD_STAGING_TOKEN_PATH:?Set a staging token file}

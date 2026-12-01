@@ -1,0 +1,52 @@
+import { rankedInputLimits, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
+import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
+import type { RankedDungeonReplay } from '../domain/rankedDungeonReplay';
+
+export const rankedFinishEvidenceAge = 7 * 24 * 60 * 60_000;
+export type LocalRankedFinish = { readonly at: number } & (
+  | { readonly status: 'pending'; readonly replay?: string }
+  | { readonly status: 'verified' }
+  | { readonly status: 'rejected'; readonly reason: string }
+);
+
+/** Translate accepted choices into the verifier's ordered groups. Enemy actions are derived. */
+export function freezeRankedFinish(admission: RankedDungeonAdmission, inputs: Iterable<RankedDungeonInput>): LocalRankedFinish {
+  type Group = RankedDungeonReplay['inputs'][number];
+  type Decision = Extract<Group, { type: 'combat' }>['decisions'][number];
+  let walk: number[] | undefined;
+  let combat: Decision[] | undefined;
+  const groups: Group[] = [];
+  for (const input of inputs) {
+    if (input.type === 'walk') {
+      combat = undefined;
+      if (!walk) groups.push({ type: 'walk', cells: walk = [] });
+      walk.push(input.destination);
+    } else if (input.type === 'item') {
+      walk = combat = undefined;
+      groups.push(input);
+    } else {
+      walk = undefined;
+      if (!combat) groups.push({ type: 'combat', decisions: combat = [] });
+      combat.push(input.type === 'combat' ? input.decision : input);
+    }
+  }
+  // A loss caused entirely by enemy actions still has a final combat group.
+  if (!combat) groups.push({ type: 'combat', decisions: [] });
+  const { ruleset } = admission;
+  const replay = JSON.stringify({ version: ruleset.replayVersion, versions: { rules: ruleset.rulesVersion,
+    rng: ruleset.rngVersion, content: ruleset.contentVersion }, rulesetId: admission.rulesetId,
+  encounterPolicy: ruleset.encounterPolicy, runId: admission.runId, seed: admission.seed, inputs: groups } satisfies RankedDungeonReplay);
+  const at = Date.now();
+  return utf8Bytes(replay) <= rankedInputLimits.bytes
+    ? { at, status: 'pending', replay } : { at, status: 'rejected', reason: 'resourceLimit' };
+}
+
+export function rankedFinishMessage(finish: LocalRankedFinish): string {
+  if (finish.status === 'verified') return 'Ranked finish verified.';
+  if (finish.status === 'pending') return finish.replay === undefined
+    ? 'Ranked finish pending verification.' : 'Ranked finish pending upload. Sign in with the same account to retry.';
+  if (finish.reason === 'finishWindowClosed') return 'Ranked finish rejected. The submission window has closed.';
+  if (finish.reason === 'evidenceExpired') return 'Ranked finish rejected. The replay evidence expired.';
+  if (finish.reason === 'attemptClosed') return 'Ranked finish rejected. The attempt was closed.';
+  return 'Ranked finish rejected. The replay could not be accepted.';
+}

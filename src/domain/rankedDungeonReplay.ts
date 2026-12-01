@@ -1,0 +1,277 @@
+import { dungeonIdentity } from '../content/dungeon';
+import { HERO_PROGRESSION } from '../content/progression';
+import { planEnemyTurn } from './ai';
+import { RNG_VERSION, RULES_VERSION } from './constants';
+import { hashJson } from './contentIdentity';
+import { acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, stepDungeon,
+  type DungeonItemCommand, type DungeonState } from './dungeon';
+import { decodeDungeon, encodeDungeon, utf8Bytes } from './dungeonSaveEnvelope';
+import { undoRecordedMove } from './movementUndo';
+import { scoreRankedDungeon, type RankedDungeonAttempt, type RankedDungeonScore } from './rankedDungeon';
+import { rankedFloorLimit, rankedReloadLimit } from './rankedDungeonAdmission';
+import { rankedDungeonV1 as ruleset } from './rankedDungeonVersions';
+import { acceptBattleStats, dungeonProgressStats } from './runStats';
+import { dispatch } from './turns';
+import type { BattleState, Command, ReplayCommand } from './types';
+import { hasShape, isDenseArray, isPlainRecord } from './validation';
+
+// A changed rules/content build needs a new entry before it can verify ranked runs.
+const supportedVersions = {
+  rules: ruleset.rulesVersion, rng: ruleset.rngVersion, content: ruleset.contentVersion,
+} as const;
+const builtVersions = {
+  rules: RULES_VERSION, rng: RNG_VERSION, content: hashJson({ dungeonIdentity, progression: HERO_PROGRESSION }),
+};
+
+export const rankedDungeonReplayLimits = { bytes: 256 * 1024, inputs: 8_192, battleCommands: 12_288, floors: rankedFloorLimit, reloads: rankedReloadLimit } as const;
+
+type WithoutBoundary<T> = T extends unknown ? Omit<T, keyof ReturnType<typeof dungeonBoundary>> : never;
+export type RankedDungeonReplayInput =
+  | { readonly type: 'walk'; readonly cells: readonly number[] }
+  | { readonly type: 'combat'; readonly decisions: readonly (ReplayCommand | { readonly type: 'reload'; readonly atCommand?: number })[] }
+  | { readonly type: 'item'; readonly choice: WithoutBoundary<DungeonItemCommand> };
+export interface RankedDungeonReplay {
+  readonly version: number;
+  readonly versions: { readonly rules: number; readonly rng: number; readonly content: string };
+  readonly rulesetId: string;
+  readonly encounterPolicy: string;
+  readonly runId: string;
+  readonly seed: number;
+  readonly inputs: readonly RankedDungeonReplayInput[];
+}
+
+type Failure = {
+  readonly ok: false;
+  readonly reason: 'invalidReplay' | 'unsupportedVersion' | 'attemptMismatch' | 'missingInput' | 'invalidTransition' | 'resourceLimit';
+  readonly inputIndex?: number;
+  readonly decisionIndex?: number;
+};
+type BattleReceipt = RankedDungeonScore & {
+  readonly depth: number;
+  readonly kind: NonNullable<ReturnType<typeof dungeonBattle>>['selection']['kind'];
+  readonly outcome: Exclude<BattleState['outcome'], 'ongoing'>;
+  readonly stateHash: string;
+};
+export type RankedDungeonVerification = Failure | {
+  readonly ok: true;
+  readonly outcome: 'defeat';
+  readonly depth: number;
+  readonly score: RankedDungeonScore;
+  readonly stateHash: string;
+  readonly battles: readonly BattleReceipt[];
+  readonly reloads: readonly { readonly stateHash: string; readonly bytes: number }[];
+};
+const fail = (reason: Failure['reason'], inputIndex?: number, decisionIndex?: number): Failure =>
+  ({ ok: false, reason, inputIndex, decisionIndex });
+
+type PreviousMove = { before: BattleState; move: Extract<Command, { type: 'move' }> };
+
+type PreparedReplay = { readonly inputs: readonly RankedDungeonReplayInput[] };
+type BattleProgress = {
+  previousMove: PreviousMove | null;
+  undoUsed: boolean;
+  lastReload: number;
+  enemyQueue: readonly Command[];
+};
+
+/** Private continuation data. The server must authenticate a stored checkpoint before passing it back. */
+export interface RankedDungeonReplayProgress {
+  dungeon: DungeonState;
+  inputIndex: number;
+  decisionIndex: number;
+  battle: BattleProgress | null;
+  commands: number;
+  battles: BattleReceipt[];
+  reloads: { stateHash: string; bytes: number }[];
+}
+
+type ReplaySlice =
+  | { readonly status: 'pending'; readonly work: number; readonly progress: RankedDungeonReplayProgress }
+  | { readonly status: 'complete'; readonly work: number; readonly result: RankedDungeonVerification };
+
+const complete = (result: RankedDungeonVerification, work = 0): ReplaySlice => ({ status: 'complete', work, result });
+
+/** Validate the replay and its issued identity before any generation or partial score. */
+export function prepareRankedDungeonReplay(text: string, attempt: RankedDungeonAttempt, playerId: string):
+  Failure | { readonly ok: true; readonly replay: PreparedReplay } {
+  const limit = rankedDungeonReplayLimits;
+  if (text.length > limit.bytes || utf8Bytes(text) > limit.bytes) return fail('resourceLimit');
+  let input: unknown;
+  try { input = JSON.parse(text); } catch { return fail('invalidReplay'); }
+  if (!hasShape(input, ['version', 'versions', 'rulesetId', 'encounterPolicy', 'runId', 'seed', 'inputs'])) return fail('invalidReplay');
+  const versions = input.versions;
+  if (input.version !== ruleset.replayVersion || input.rulesetId !== ruleset.id || input.encounterPolicy !== ruleset.encounterPolicy ||
+    !hasShape(versions, ['rules', 'rng', 'content']) ||
+    Object.entries(supportedVersions).some(([key, value]) =>
+      versions[key] !== value || builtVersions[key as keyof typeof builtVersions] !== value)) return fail('unsupportedVersion');
+  if (!playerId || attempt.playerId !== playerId || attempt.status !== 'open' || attempt.rulesetId !== ruleset.id ||
+    input.runId !== attempt.runId || input.seed !== attempt.seed || !/^[A-Za-z0-9-]{1,64}$/.test(attempt.runId) ||
+    !Number.isInteger(attempt.seed) || attempt.seed < 0 || attempt.seed >= 2 ** 32) return fail('attemptMismatch');
+
+  if (!isDenseArray(input.inputs)) return fail('invalidReplay');
+  if (input.inputs.length > limit.inputs) return fail('resourceLimit');
+  let count = 0;
+  for (const [index, group] of input.inputs.entries()) {
+    if (hasShape(group, ['type', 'cells']) && group.type === 'walk' && isDenseArray(group.cells) && group.cells.length) {
+      count += group.cells.length;
+    } else if (hasShape(group, ['type', 'decisions']) && group.type === 'combat' && isDenseArray(group.decisions)) {
+      count += group.decisions.length;
+    } else if (hasShape(group, ['type', 'choice']) && group.type === 'item' && isPlainRecord(group.choice)) {
+      count++;
+    } else {
+      return fail('invalidReplay', index);
+    }
+    if (count > limit.inputs) return fail('resourceLimit', index);
+  }
+  // Group framing is validated here. The domain still checks every individual action.
+  return { ok: true, replay: { inputs: input.inputs as unknown as RankedDungeonReplayInput[] } };
+}
+
+function finishGroup(progress: RankedDungeonReplayProgress) {
+  progress.inputIndex++;
+  progress.decisionIndex = 0;
+  progress.battle = null;
+}
+
+function advanceReplayCombat(
+  progress: RankedDungeonReplayProgress,
+  source: NonNullable<ReturnType<typeof dungeonBattle>>,
+  decisions: readonly unknown[],
+): Failure | undefined {
+  const { dungeon, inputIndex, decisionIndex } = progress;
+  const battle = dungeon.activeBattle!;
+  const actor = battle.units.find(unit => unit.id === battle.initiative[battle.activeIndex])!;
+  const transient = progress.battle ??= { previousMove: null, undoUsed: false, lastReload: 0, enemyQueue: [] };
+  const { catalog } = source;
+  let result: ReturnType<typeof dispatch>;
+
+  const input = decisions[decisionIndex];
+  const positionedReload = hasShape(input, ['type', 'atCommand']) && input.type === 'reload';
+  if (positionedReload && (!Number.isSafeInteger(input.atCommand) || (input.atCommand as number) < battle.commandCount))
+    return fail('invalidTransition', inputIndex, decisionIndex);
+  if (positionedReload && input.atCommand === battle.commandCount ||
+    actor.side === 'player' && hasShape(input, ['type']) && input.type === 'reload') {
+    // Model the browser reload using the save of the already verified prefix.
+    if (battle.commandCount <= transient.lastReload) return fail('invalidTransition', inputIndex, decisionIndex);
+    if (progress.reloads.length >= rankedDungeonReplayLimits.reloads) return fail('resourceLimit', inputIndex, decisionIndex);
+    const saved = encodeDungeon(dungeon);
+    if (!saved.ok) return fail('resourceLimit', inputIndex, decisionIndex);
+    const restored = decodeDungeon(saved.text);
+    if (!restored.ok || !restored.state.activeBattle) return fail('invalidTransition', inputIndex, decisionIndex);
+    progress.dungeon = restored.state;
+    transient.lastReload = battle.commandCount;
+    transient.previousMove = null;
+    transient.enemyQueue = [];
+    transient.undoUsed = true;
+    progress.reloads.push({ stateHash: hashJson(restored.state), bytes: utf8Bytes(saved.text) });
+    progress.decisionIndex++;
+    return;
+  }
+  if (actor.side === 'enemy') {
+    if (!transient.enemyQueue.length) {
+      const plan = planEnemyTurn(battle, actor.id, catalog);
+      if (!plan.ok || !plan.commands.length) return fail('invalidTransition', inputIndex, decisionIndex);
+      transient.enemyQueue = plan.commands;
+    }
+    const [command, ...rest] = transient.enemyQueue;
+    result = dispatch(battle, command, catalog);
+    transient.enemyQueue = command.type === 'endTurn' ? [] : rest;
+    if (command.type === 'endTurn') transient.undoUsed = false;
+    transient.previousMove = null;
+  } else {
+    transient.enemyQueue = [];
+    if (decisionIndex === decisions.length) return fail('missingInput', inputIndex, decisionIndex);
+    if (hasShape(input, ['type', 'unitId']) && input.type === 'undoMove') {
+      const previous = transient.previousMove;
+      if (transient.undoUsed || !previous || input.unitId !== actor.id) return fail('invalidTransition', inputIndex, decisionIndex);
+      result = undoRecordedMove(previous.before, battle, previous.move, catalog);
+      transient.previousMove = null;
+      transient.undoUsed = true;
+    } else {
+      result = dispatch(battle, input, catalog);
+      if (result.ok) {
+        const command = input as Command; // dispatch validated the shape and active actor.
+        transient.previousMove = command.type === 'move' ? { before: battle, move: command } : null;
+        if (command.type === 'endTurn') transient.undoUsed = false;
+      }
+    }
+    progress.decisionIndex++;
+  }
+
+  if (!result.ok) return fail('invalidTransition', inputIndex, decisionIndex);
+  if (++progress.commands > rankedDungeonReplayLimits.battleCommands) return fail('resourceLimit', inputIndex, decisionIndex);
+  const next = acceptDungeonBattle(dungeon, result.state);
+  if (!next.ok) return fail('invalidTransition', inputIndex, decisionIndex);
+  const battleNumber = progress.battles.length; // Every prior battle was won. Defeat ends a run.
+  progress.dungeon = { ...next.state, stats: acceptBattleStats(dungeon.stats!, battleNumber, {
+    before: battle, after: result.state, events: result.events,
+  }) };
+
+  if (result.state.outcome !== 'ongoing') {
+    if (progress.decisionIndex !== decisions.length) return fail('invalidTransition', inputIndex, progress.decisionIndex);
+    progress.battles.push({ depth: dungeon.depth, kind: source.selection.kind, outcome: result.state.outcome,
+      stateHash: hashJson(result.state), ...dungeonProgressStats(progress.dungeon) });
+    finishGroup(progress);
+  }
+}
+
+/** Advance a prepared replay by work units. One unit accepts at most one spatial step,
+ * item choice, combat command (including enemy commands), or browser reload marker.
+ * A continuation here is verifier state, never a player save. This function owns it for the slice. */
+export function verifyRankedDungeonReplaySlice(
+  replay: PreparedReplay, attempt: RankedDungeonAttempt, playerId: string, maxWork: number,
+  continuation?: RankedDungeonReplayProgress,
+): ReplaySlice {
+  if (maxWork !== Infinity && (!Number.isSafeInteger(maxWork) || maxWork < 1)) throw new RangeError('Invalid replay work budget');
+  const progress: RankedDungeonReplayProgress = continuation ?? {
+    dungeon: freshDungeon(attempt.runId, attempt.seed, ruleset.encounterPolicy, true),
+    inputIndex: 0, decisionIndex: 0, battle: null, commands: 0, battles: [], reloads: [],
+  };
+  let work = 0;
+  let source: ReturnType<typeof dungeonBattle> = null;
+  while (progress.inputIndex < replay.inputs.length) {
+    const { dungeon, inputIndex, decisionIndex } = progress;
+    if (dungeon.phase === 'defeat') return complete(fail('invalidTransition', inputIndex), work);
+    if (work === maxWork) return { status: 'pending', work, progress };
+    work++;
+    const group = replay.inputs[inputIndex];
+    if (group.type === 'walk') {
+      const destination = group.cells[decisionIndex];
+      if (!Number.isSafeInteger(destination)) return complete(fail('invalidReplay', inputIndex, decisionIndex), work);
+      const step = stepDungeon(dungeon, { id: dungeon.id, depth: dungeon.depth, revision: dungeon.revision, destination });
+      if (!step.ok) return complete(fail('invalidTransition', inputIndex, decisionIndex), work);
+      progress.dungeon = step.state;
+      if (step.state.floors.length > rankedDungeonReplayLimits.floors) return complete(fail('resourceLimit', inputIndex, decisionIndex), work);
+      if (++progress.decisionIndex === group.cells.length) finishGroup(progress);
+    } else if (group.type === 'item') {
+      const boundary = dungeonBoundary(dungeon);
+      if (Object.keys(boundary).some(key => Object.hasOwn(group.choice, key))) return complete(fail('invalidReplay', inputIndex), work);
+      const item = dungeonItem(dungeon, { ...group.choice, ...boundary });
+      if (!item.ok) return complete(fail('invalidTransition', inputIndex), work);
+      progress.dungeon = item.state;
+      finishGroup(progress);
+    } else {
+      if (dungeon.phase !== 'battle' || !dungeon.activeBattle) return complete(fail('invalidTransition', inputIndex), work);
+      source ??= dungeonBattle(dungeon);
+      if (!source) return complete(fail('invalidTransition', inputIndex), work);
+      const rejection = advanceReplayCombat(progress, source, group.decisions);
+      if (rejection) return complete(rejection, work);
+      if (progress.battle === null) source = null;
+    }
+  }
+
+  const dungeon = progress.dungeon;
+  if (dungeon.phase !== 'defeat') return complete(fail('missingInput', replay.inputs.length), work);
+  const score = scoreRankedDungeon(dungeon, attempt, playerId, ruleset);
+  return complete(score ? { ok: true, outcome: 'defeat', depth: dungeon.depth, score, stateHash: hashJson(dungeon),
+    battles: progress.battles, reloads: progress.reloads } : fail('attemptMismatch'), work);
+}
+
+/** Verify a complete replay in the current process. Only terminal verification returns a score. */
+export function verifyRankedDungeonReplay(text: string, attempt: RankedDungeonAttempt, playerId: string): RankedDungeonVerification {
+  const prepared = prepareRankedDungeonReplay(text, attempt, playerId);
+  if (!prepared.ok) return prepared;
+  const slice = verifyRankedDungeonReplaySlice(prepared.replay, attempt, playerId, Infinity);
+  if (slice.status === 'pending') throw new Error('Unbounded replay returned a continuation');
+  return slice.result;
+}

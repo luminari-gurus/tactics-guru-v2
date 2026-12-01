@@ -23,11 +23,11 @@ jobs:
     steps:
       - name: Check host disposition before cleanup qualification
         run: test ! -f "$RUNNER_TOOL_CACHE/issue208-unsafe-host"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
           cache: npm
@@ -40,7 +40,7 @@ jobs:
       - run: npm run test:verification-tooling && npm run test:verification
       - run: npm run build
       - run: node --test tests/tooling/verification-browser.test.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: issue219-owned-process-qualification

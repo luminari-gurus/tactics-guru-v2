@@ -1,0 +1,7 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.leaderboard.config.ts
+!src
+!src/**

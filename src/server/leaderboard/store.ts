@@ -1,0 +1,163 @@
+import { randomInt, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import type { RankedDungeonAttempt } from '../../domain/rankedDungeon';
+import { RankedFinishJobs } from './finishJobs.ts';
+import { migrate, transaction } from './migrations.ts';
+import type { VerifiedSession } from './session';
+
+export interface Ruleset {
+  readonly id: string;
+  readonly encounterPolicy: string;
+  readonly replayVersion: number;
+  readonly rulesVersion: number;
+  readonly rngVersion: number;
+  readonly contentVersion: string;
+  readonly scoringVersion: string;
+  readonly opensAt: number;
+  readonly closesAt: number;
+  readonly finishBy: number;
+}
+
+export interface StoredAttempt extends RankedDungeonAttempt {
+  readonly ruleset: Ruleset;
+  readonly createdAt: number;
+}
+
+interface PlayerProfile {
+  readonly id: string;
+  readonly alias: string | null;
+}
+
+const rulesetFields = `r.id, r.encounter_policy AS encounterPolicy, r.replay_version AS replayVersion,
+  r.rules_version AS rulesVersion, r.rng_version AS rngVersion, r.content_version AS contentVersion,
+  r.scoring_version AS scoringVersion, r.opens_at AS opensAt, r.closes_at AS closesAt, r.finish_by AS finishBy`;
+const attemptFields = `SELECT a.run_id AS runId, a.player_id AS playerId, a.seed, a.ruleset_id AS rulesetId,
+  a.status, a.created_at AS createdAt, ${rulesetFields}
+  FROM ranked_attempts a JOIN rulesets r ON r.id = a.ruleset_id WHERE a.player_id = ?`;
+
+function storedAttempt(row: unknown): StoredAttempt | undefined {
+  if (row === undefined) return undefined;
+  const { runId, playerId, seed, rulesetId, status, createdAt, ...ruleset } =
+    row as Omit<StoredAttempt, 'ruleset'> & Ruleset;
+  return { runId, playerId, seed, rulesetId, status, createdAt, ruleset };
+}
+
+export class LeaderboardStore {
+  private readonly db: DatabaseSync;
+  readonly finishes: RankedFinishJobs;
+
+  constructor(filename: string) {
+    const db = new DatabaseSync(filename);
+    try {
+      db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+      migrate(db);
+      if (db.prepare('PRAGMA journal_mode = WAL').get()?.journal_mode !== 'wal') {
+        throw new Error('Leaderboard database requires SQLite WAL mode');
+      }
+      db.exec('PRAGMA synchronous = FULL;');
+      this.db = db;
+      this.finishes = new RankedFinishJobs(db, this.getAttempt.bind(this));
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  /** Use issuer and subject from a verified provider session. */
+  ensurePlayer(issuer: string, subject: string): string {
+    if (!issuer || !subject) throw new TypeError('Player identity requires issuer and subject');
+    return transaction(this.db, () => {
+      this.db.prepare(`INSERT INTO player_profiles (id, issuer, subject, created_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT (issuer, subject) DO NOTHING`).run(randomUUID(), issuer, subject, Date.now());
+      return this.db.prepare('SELECT id FROM player_profiles WHERE issuer = ? AND subject = ?')
+        .get(issuer, subject)!.id as string;
+    });
+  }
+
+  getPlayer(issuer: string, subject: string): PlayerProfile | undefined {
+    return this.db.prepare('SELECT id, alias FROM player_profiles WHERE issuer = ? AND subject = ?')
+      .get(issuer, subject) as PlayerProfile | undefined;
+  }
+
+  setAlias(playerId: string, alias: string, key: string): PlayerProfile | undefined {
+    return this.db.prepare(`UPDATE player_profiles SET alias = ?, alias_key = ? WHERE id = ?
+      AND NOT EXISTS (SELECT 1 FROM player_profiles WHERE alias_key = ? AND id <> ?)
+      RETURNING id, alias`).get(alias, key, playerId, key, playerId) as PlayerProfile | undefined;
+  }
+
+  isSessionRevoked({ issuer, sessionId }: Pick<VerifiedSession, 'issuer' | 'sessionId'>): boolean {
+    return !!this.db.prepare('SELECT 1 FROM revoked_provider_sessions WHERE issuer = ? AND session_id = ?')
+      .get(issuer, sessionId);
+  }
+
+  revokeSession({ issuer, sessionId }: Pick<VerifiedSession, 'issuer' | 'sessionId'>): void {
+    this.db.prepare(`INSERT INTO revoked_provider_sessions (issuer, session_id) VALUES (?, ?)
+      ON CONFLICT (issuer, session_id) DO NOTHING`).run(issuer, sessionId);
+  }
+
+  publishRuleset(ruleset: Ruleset): void {
+    transaction(this.db, () => {
+      const existing = this.db.prepare(`SELECT ${rulesetFields} FROM rulesets r WHERE id = ?`).get(ruleset.id);
+      if (existing) {
+        if (Object.keys(existing).some(key => existing[key] !== ruleset[key as keyof Ruleset])) {
+          throw new Error('Published ruleset is immutable');
+        }
+        return;
+      }
+      if (this.db.prepare('SELECT 1 FROM rulesets WHERE opens_at < ? AND ? < closes_at')
+        .get(ruleset.closesAt, ruleset.opensAt)) {
+        throw new Error('Ruleset start windows cannot overlap');
+      }
+      this.db.prepare(`INSERT INTO rulesets (id, encounter_policy, replay_version, rules_version, rng_version,
+        content_version, scoring_version, opens_at, closes_at, finish_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        ruleset.id, ruleset.encounterPolicy, ruleset.replayVersion, ruleset.rulesVersion, ruleset.rngVersion,
+        ruleset.contentVersion, ruleset.scoringVersion, ruleset.opensAt, ruleset.closesAt, ruleset.finishBy,
+      );
+    });
+  }
+
+  startAttempt(playerId: string, startKey: string, clock: () => number = Date.now): StoredAttempt | undefined {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(startKey)) throw new TypeError('Invalid start request key');
+    return transaction(this.db, () => {
+      const lookup = this.db.prepare(attemptFields + ' AND a.start_key = ?');
+      const existing = storedAttempt(lookup.get(playerId, startKey));
+      if (existing) return existing;
+      const now = clock();
+      const ruleset = this.db.prepare('SELECT id FROM rulesets WHERE opens_at <= ? AND ? < closes_at').get(now, now);
+      if (!ruleset) return undefined;
+      this.db.prepare(`INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at)
+        VALUES (?, ?, ?, ?, ?, 'open', ?)`).run(randomUUID(), playerId, startKey, ruleset.id as string, randomInt(2 ** 32), now);
+      return storedAttempt(lookup.get(playerId, startKey))!;
+    });
+  }
+
+  getAttempt(playerId: string, runId: string): StoredAttempt | undefined {
+    return storedAttempt(this.db.prepare(attemptFields + ' AND a.run_id = ?').get(playerId, runId));
+  }
+
+  retireAttempt(playerId: string, runId: string, status: 'abandoned' | 'replaced'): StoredAttempt | undefined {
+    return transaction(this.db, () => {
+      this.db.prepare(`UPDATE ranked_attempts SET status = ?
+        WHERE player_id = ? AND run_id = ? AND status = 'open'`).run(status, playerId, runId);
+      const attempt = this.getAttempt(playerId, runId);
+      if (attempt?.status !== status) return undefined;
+      this.finishes.retire(runId);
+      return attempt;
+    });
+  }
+
+  /** Check eligibility at the first durable finish receipt, before queueing verification. */
+  canFinish(playerId: string, runId: string, now = Date.now()): boolean {
+    const attempt = this.getAttempt(playerId, runId);
+    return !!attempt && attempt.status === 'open' && attempt.createdAt <= now && now < attempt.ruleset.finishBy;
+  }
+
+  counts() {
+    return this.db.prepare(`SELECT (SELECT count(*) FROM player_profiles) AS profiles,
+      (SELECT count(*) FROM rulesets) AS rulesets, (SELECT count(*) FROM ranked_attempts) AS attempts`).get();
+  }
+}

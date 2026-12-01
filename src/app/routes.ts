@@ -1,5 +1,5 @@
 export type AppRoute = 'menu' | 'battle' | 'run' | 'dungeon' | 'map' | 'qbert';
-export type EntryIntent = 'continue' | 'new' | 'recovery';
+export type EntryIntent = 'continue' | 'new' | 'recovery' | 'ranked';
 export type GameMode = 'battle' | 'run' | 'dungeon';
 export interface AppEntry { route: AppRoute; persistent: boolean; redirectToMenu?: true }
 /** Self-contained so the production preload script uses this exact policy too. */
@@ -41,5 +41,5 @@ export function consumeEntryIntent(): EntryIntent | null {
   const url = new URL(location.href), value = url.searchParams.get('entry');
   if (value === null) return null;
   url.searchParams.delete('entry'); history.replaceState(history.state, '', url);
-  return value === 'continue' || value === 'new' || value === 'recovery' ? value : null;
+  return value === 'continue' || value === 'new' || value === 'recovery' || value === 'ranked' ? value : null;
 }

@@ -75,11 +75,11 @@ jobs:
     steps:
       - name: Check host disposition before qualification
         run: test ! -f "$RUNNER_TOOL_CACHE/issue208-unsafe-host"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
           cache: npm
@@ -99,7 +99,7 @@ jobs:
           npm run --silent measure:verification -- compare "$RECEIPT/report.json" "$RECEIPT/report.json" > "$RECEIPT/self-comparison.json"
           cat "$RECEIPT/summary.md" >> "$GITHUB_STEP_SUMMARY"
         timeout-minutes: 5
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: issue208-qualification-${{ github.run_id }}-${{ github.run_attempt }}
@@ -120,11 +120,11 @@ jobs:
     steps:
       - name: Check host disposition
         run: test ! -f "$RUNNER_TOOL_CACHE/issue208-unsafe-host"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.PILOT_NODE_VERSION }}
           cache: npm
@@ -133,7 +133,7 @@ jobs:
       - name: Discover the full browser case manifest
         run: npm run verify:batches -- discover verification-receipts/serial/discovery-plan
         timeout-minutes: 3
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: issue208-discovery-${{ github.run_id }}-${{ github.run_attempt }}
           path: verification-receipts/serial/discovery-plan/plan.json
@@ -157,12 +157,12 @@ jobs:
         run: |
           echo "SERIAL_JOB_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
           test ! -f "$RUNNER_TOOL_CACHE/issue208-unsafe-host"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ (inputs.mode == 'pilot' || (startsWith(inputs.mode, 'parallel-') || inputs.mode == 'serial-pair')) && env.PILOT_NODE_VERSION || '24' }}
           cache: npm
@@ -188,7 +188,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm run verify:batches -- await-discovery "issue208-discovery-${{ github.run_id }}-${{ github.run_attempt }}"
         timeout-minutes: 3
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         if: inputs.mode == 'parallel-full'
         with:
           name: issue208-discovery-${{ github.run_id }}-${{ github.run_attempt }}
@@ -198,7 +198,7 @@ jobs:
         id: seal
         run: npm run verify:batches -- seal-build verification-receipts/serial/bundle verification-receipts/serial/discovery-plan/plan.json
         timeout-minutes: 3
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: issue208-build-${{ github.run_id }}-${{ github.run_attempt }}
@@ -207,7 +207,7 @@ jobs:
           compression-level: 1
           if-no-files-found: warn
       - name: Upload preparation metadata for aggregation
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         if: always()
         with:
           name: issue208-build-${{ github.run_id }}-${{ github.run_attempt }}-metadata
@@ -240,12 +240,12 @@ jobs:
         run: |
           echo "SERIAL_JOB_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
           test ! -f "$RUNNER_TOOL_CACHE/issue208-unsafe-host"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ (inputs.mode == 'pilot' || (startsWith(inputs.mode, 'parallel-') || inputs.mode == 'serial-pair')) && env.PILOT_NODE_VERSION || '24' }}
           cache: npm
@@ -253,7 +253,7 @@ jobs:
         timeout-minutes: 10
       - run: npm run setup:browsers && npm run check:browsers
         timeout-minutes: 5
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: ${{ needs.prepare.outputs.bundle }}
           path: verification-receipts/serial/bundle/
@@ -265,7 +265,7 @@ jobs:
           npm run verify:batches -- ready verification-receipts/serial/bundle \
             "$SERIAL_BATCH_ID" "verification-receipts/serial/jobs/$SERIAL_BATCH_ID"
         timeout-minutes: 5
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: startsWith(inputs.mode, 'parallel-')
         with:
           name: issue208-ready-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}
@@ -285,7 +285,7 @@ jobs:
           timeout --signal=TERM --kill-after=15s 65m npm run verify:batches -- run \
             verification-receipts/serial/bundle "$SERIAL_BATCH_ID" "verification-receipts/serial/jobs/$SERIAL_BATCH_ID"
         timeout-minutes: 66
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: issue208-receipts-${{ github.run_id }}-${{ matrix.id }}-${{ github.run_attempt }}
@@ -304,18 +304,18 @@ jobs:
       cancel-in-progress: false
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ (inputs.mode == 'pilot' || (startsWith(inputs.mode, 'parallel-') || inputs.mode == 'serial-pair')) && env.PILOT_NODE_VERSION || '24' }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: ${{ needs.prepare.outputs.bundle }}-metadata
           path: verification-receipts/serial/bundle/
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: issue208-receipts-${{ github.run_id }}-*
           path: verification-receipts/serial/downloads/
@@ -326,7 +326,7 @@ jobs:
           SERIAL_FULL_TOOLING_RESULT: ${{ inputs.mode == 'parallel-full' && needs.tooling.result || '' }}
           SERIAL_FULL_BATCH_RESULT: ${{ inputs.mode == 'parallel-full' && needs.batch.result || '' }}
         run: node scripts/verification-batches.mjs aggregate verification-receipts/serial/bundle verification-receipts/serial/downloads verification-receipts/serial/aggregate
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: issue208-aggregate-${{ github.run_id }}-${{ github.run_attempt }}
@@ -344,12 +344,12 @@ jobs:
     steps:
       - name: Check host disposition
         run: test ! -f "$RUNNER_TOOL_CACHE/issue208-unsafe-host"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
           cache: npm
@@ -366,7 +366,7 @@ jobs:
       - name: Execute full regression with original limits
         run: npm run verify:full
         timeout-minutes: 390
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: full-verify-${{ github.run_id }}-${{ github.run_attempt }}

@@ -9,6 +9,11 @@ import { mountCutscenePreference } from './cutscenePreference';
 import { mountAutoCollectLootPreference } from './autoCollectLootPreference';
 import { mountClassGuidancePreferences } from './classGuidancePreferences';
 import { mountCombatPacePreference } from './combatPacePreference';
+import type { AccountCallback } from '../accounts/links';
+import { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
+import { createPlayerAccount } from '../accounts/playerAccount';
+import { mountPlayerAccount } from './playerAccount';
+import { showRankedFinishReceipts, watchRankedFinishes } from './rankedFinishes';
 import { mountRunRecords } from './runRecords';
 import './mainMenu.css';
 export const menuDefinition = [
@@ -42,7 +47,7 @@ function retryDefeatHistory(history: RunHistory, record: RunRecord | null) {
   }
 }
 
-export function startMainMenu() {
+export function startMainMenu(accountCallback: AccountCallback | null = null) {
   document.title = 'Tactics Guru';
   document.body.classList.add('main-menu-page');
   for (const id of ['game', 'battle-shell']) document.getElementById(id)!.hidden = true;
@@ -95,19 +100,72 @@ export function startMainMenu() {
     });
   }
   const runHistory = new RunHistory('dungeon');
+  const account = createPlayerAccount();
+  const rankedCapture = account && new RankedDungeonCapture(account);
+  let finishReceipts: HTMLElement | undefined;
+  const refreshFinishes = () => { if (finishReceipts && rankedCapture) showRankedFinishReceipts(finishReceipts, rankedCapture); };
+  const retryFinishes = rankedCapture && watchRankedFinishes(rankedCapture, refreshFinishes);
+  const retryRankedRetirements = () => { void rankedCapture?.flushRetirements(); };
+  if (rankedCapture) {
+    retryRankedRetirements();
+    window.addEventListener('online', retryRankedRetirements);
+  }
+  function showRecords(callback?: AccountCallback) {
+    show('Hall of Records', () => {
+      const disposeAccount = mountPlayerAccount(body, account, callback, profile => {
+        if (profile) retryRankedRetirements();
+        void retryFinishes?.();
+      });
+      if (account) {
+        const ranked = element('button', 'Ranked dungeon');
+        ranked.type = 'button';
+        ranked.onclick = showRanked;
+        body.append(ranked);
+        finishReceipts = element('div');
+        finishReceipts.setAttribute('role', 'status');
+        finishReceipts.setAttribute('aria-label', 'Ranked dungeon finishes');
+        finishReceipts.style.whiteSpace = 'pre-line';
+        body.append(finishReceipts);
+        refreshFinishes();
+      }
+      const local = element('section');
+      local.setAttribute('aria-label', 'Device records');
+      body.append(local);
+      if (account) {
+        local.className = 'device-records';
+        local.append(element('h3', 'Device records'));
+      }
+      const history = element('div');
+      local.append(history);
+      const disposeRecords = mountRunRecords(history, runHistory.store, runHistory.whenIdle());
+      disposeContent = () => { finishReceipts = undefined; disposeRecords(); disposeAccount(); };
+    });
+  }
+  function showRanked() {
+    show('Ranked dungeon', () => {
+      body.append(element('p', 'Sign in and choose a public alias to start a ranked journey.'));
+      const next = element('button', 'Review ranked start');
+      next.type = 'button';
+      next.disabled = true;
+      next.onclick = () => location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'ranked'));
+      disposeContent = mountPlayerAccount(body, account, undefined, profile => { next.disabled = !profile?.alias; });
+      body.append(next);
+    });
+  }
   const actionsMenu: Record<string, () => void> = {
     continue: () => {
       if (refresh().resumable) location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'continue'));
     },
     new: () => {
       const review = createDungeonStorage().inspect();
-      if (resumableDungeonSlot(review) === null) {
+      const saved = resumableDungeonSlot(review) !== null;
+      if (!saved && !account?.canConnect) {
         try { sessionStorage.removeItem('tactics-guru:menu-new-dungeon-review'); } catch { /* The destination rechecks storage. */ }
         location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'new'));
         return;
       }
       show('Start new dungeon?', () => {
-        body.append(element('p', 'End this unfinished journey and replace only this device’s dungeon save with a full party and empty inventory? Export saved progress first if needed.'));
+        if (saved) body.append(element('p', 'End this unfinished journey and replace this device’s dungeon save? Replacing an unfinished ranked attempt on your account closes it without a score. Export saved progress first if needed.'));
         const confirm = element('button', 'Start new dungeon'); confirm.type = 'button';
         confirm.onclick = () => {
           try {
@@ -119,9 +177,15 @@ export function startMainMenu() {
           location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'new'));
         };
         body.append(confirm);
+        if (account) {
+          const ranked = element('button', 'Ranked dungeon');
+          ranked.type = 'button';
+          ranked.onclick = showRanked;
+          body.append(ranked);
+        }
       });
     },
-    records: () => show('Hall of Records', () => { disposeContent = mountRunRecords(body, runHistory.store, runHistory.whenIdle()); }),
+    records: () => showRecords(),
     settings: () => show('Settings', () => {
       body.append(element('p', 'Use the in-game Sound controls to enable or mute audio. Sound starts after your interaction.'));
       mountCombatControlsPreference(body);
@@ -180,6 +244,10 @@ export function startMainMenu() {
       const records=element('button','Hall of Records');records.type='button';records.onclick=()=>{invoker=buttons.get('records')!;actionsMenu.records();};
       actions.append(newGame,records);body.append(actions);
     });
+  }
+  if (accountCallback) {
+    buttons.get('records')?.focus();
+    showRecords(accountCallback);
   }
   for (const event of ['focus', 'pageshow', 'storage']) window.addEventListener(event, refresh);
   document.addEventListener('keydown', event => {

@@ -481,15 +481,16 @@ test('workflow defaults to serial and pins the manual pilot to distinct per-VM l
   jobs.push(...['browser-setup.yml', 'issue-219-process-cleanup.yml'].map(file =>
     readFileSync(new URL('../../.github/workflows/' + file, import.meta.url), 'utf8')));
   for (const job of jobs) {
-    assert.ok(job.indexOf('test ! -f "$RUNNER_TOOL_CACHE/issue208-unsafe-host"') > 0);
-    assert.ok(job.indexOf('test ! -f "$RUNNER_TOOL_CACHE/issue208-unsafe-host"') < job.indexOf('uses: actions/checkout@v4'));
+    const guard = job.match(/test ! -f "\$RUNNER_TOOL_CACHE\/issue208-unsafe-host"/);
+    const checkout = job.search(/^[ \t]*(?:-[ \t]+)?uses:[ \t]+actions\/checkout@\S+/m);
+    assert.ok(guard, 'Expected an unsafe-host guard');
+    assert.ok(guard.index < checkout, 'Expected the unsafe-host guard before checkout');
     const directory = mkdtempSync(join(tmpdir(), 'tg-host-guard-'));
     try {
-      const guard = job.match(/test ! -f "\$RUNNER_TOOL_CACHE\/issue208-unsafe-host"/)[0];
       const options = { env: { ...process.env, RUNNER_TOOL_CACHE: directory } };
-      assert.equal(spawnSync('sh', ['-c', guard], options).status, 0);
+      assert.equal(spawnSync('sh', ['-c', guard[0]], options).status, 0);
       writeFileSync(join(directory, 'issue208-unsafe-host'), 'unsafe');
-      assert.equal(spawnSync('sh', ['-c', guard], options).status, 1);
+      assert.equal(spawnSync('sh', ['-c', guard[0]], options).status, 1);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   }
 });

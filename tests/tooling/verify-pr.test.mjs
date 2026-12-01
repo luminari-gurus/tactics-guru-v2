@@ -23,8 +23,11 @@ test('PR discovery contains exactly the five core journeys on their intended dev
 
 });
 
-test('PR validation includes all units, both types and build integrations before bundling', () => {
-  assert.deepEqual(stages.map(([id]) => id), ['tooling', 'units', 'typecheck', 'build-integration', 'bundle', 'journeys']);
+test('PR validation includes units, type checks, leaderboard and build integrations before bundling', () => {
+  assert.deepEqual(stages.map(([id]) => id), [
+    'tooling', 'units', 'typecheck', 'leaderboard', 'build-integration', 'bundle', 'journeys',
+  ]);
+  assert.deepEqual(stages.find(([id]) => id === 'leaderboard')[1], ['run', 'test:leaderboard']);
   assert.ok(stages.find(([id]) => id === 'units')[1].includes('test:unit'));
   assert.ok(stages.find(([id]) => id === 'typecheck')[1].includes('typecheck'));
   assert.ok(stages.find(([id]) => id === 'build-integration')[1].includes('test:build'));
