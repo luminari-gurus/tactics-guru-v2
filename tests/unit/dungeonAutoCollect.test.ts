@@ -4,7 +4,7 @@ import { DungeonSession } from '../../src/app/DungeonSession';
 import { ITEM_BOUNDS } from '../../src/content/itemTypes';
 import { dungeonContent } from '../../src/content/dungeon';
 import { autoCollectDungeon, victoryAutoCollectIntent } from '../../src/domain/dungeonAutoCollect';
-import { acceptDungeonBattle, currentFloor, dungeonBoundary, dungeonItem, dungeonLootReward, floorDescriptor, floorMap, freshDungeon,
+import { DUNGEON_VICTORY_RECOVERY, acceptDungeonBattle, currentFloor, dungeonBoundary, dungeonItem, dungeonLootReward, floorDescriptor, floorMap, freshDungeon,
   readDungeon, startDungeonBattle, stepDungeon, type DungeonResult, type DungeonState } from '../../src/domain/dungeon';
 import { freshExploration, movableExploration, neighbors, poiCell } from '../../src/domain/exploration';
 import { createDungeonStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
@@ -187,13 +187,20 @@ it('saves one automatic transition and never schedules it when a completed save 
 
 it('emits one newly accepted victory event but leaves the party at origin until its owner requests the step', async () => {
   const { entry } = victory(), battle = entry.activeBattle!;
-  const terminal = { ...entry, activeBattle: { ...battle, outcome: 'playerWin' as const,
-    units: battle.units.map(unit => unit.side === 'enemy' ? { ...unit, hp: 0 } : unit) } };
-  const owner = new DungeonSession(terminal, null), received: unknown[] = [];
+  const terminal = { ...entry, victoryRecovery: DUNGEON_VICTORY_RECOVERY, activeBattle: { ...battle, outcome: 'playerWin' as const,
+    units: battle.units.map(unit => unit.side === 'enemy' ? { ...unit, hp: 0 } :
+      unit.defId === 'ranger' ? { ...unit, hp: 5 } : unit) } };
+  const owner = new DungeonSession(terminal, null), received: NonNullable<ReturnType<typeof victoryAutoCollectIntent>>[] = [];
   owner.onVictory = intent => received.push(intent);
   expect(await owner.startEncounter()).toBeNull(); expect(received).toHaveLength(1);
   expect(currentFloor(owner.snapshot).position).toBe(entry.encounterEntry!.origin);
   expect(currentFloor(owner.snapshot).loot![0].remaining).toBe(1);
+  const party = owner.snapshot.party;
+  expect(owner.explorationStatus).toContain('Ranger recovered 2 HP.');
+  expect(await owner.autoCollect(received[0], () => true)).toBe(true);
+  expect(currentFloor(owner.snapshot).loot![0].remaining).toBe(0);
+  expect(owner.snapshot.party).toEqual(party);
+  expect(owner.explorationStatus).toContain('Ranger recovered 2 HP.');
   expect(await owner.startEncounter()).toBeNull(); expect(received).toHaveLength(1);
 });
 

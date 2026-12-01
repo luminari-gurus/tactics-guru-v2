@@ -18,7 +18,7 @@ import { resolveBattlefield, sameBattlefield, layoutSeed, type BattlefieldDescri
 import { createBattle } from './turns';
 import { hasHealGoblinCap, readBattleState } from './battle';
 import type { BattleState } from './types';
-import { DUNGEON_ENCOUNTER_POLICY, isSeededEncounterPolicy, LEGACY_ENCOUNTER_POLICY, dungeonBiome, legacyDungeonEncounter, selectDungeonEncounter, readDungeonEncounterSelection,
+import { CURRENT_DUNGEON_ENCOUNTER_POLICY, DUNGEON_ENCOUNTER_POLICY, isSeededEncounterPolicy, LEGACY_ENCOUNTER_POLICY, dungeonBiome, legacyDungeonEncounter, selectDungeonEncounter, readDungeonEncounterSelection,
   encounterBattleCatalog, projectDungeonEnemies, type EncounterSelection, type DungeonEncounterPolicy } from './dungeonEncounters';
 import { readBattlefieldDescriptor } from './battlefield';
 import { encounterHpLimit } from './effects';
@@ -44,8 +44,10 @@ export interface DungeonFloor {
 }
 /** The interrupted cardinal step, captured before an encounter moves the party. */
 export interface DungeonEncounterEntry { readonly origin: number; readonly contact: number; readonly slot: number }
+export const DUNGEON_VICTORY_RECOVERY = 'quarter-missing-hp-v1';
 export interface DungeonState {
   readonly stats?: RunStats;
+  readonly victoryRecovery?: typeof DUNGEON_VICTORY_RECOVERY;
   readonly encounterPolicy: DungeonEncounterPolicy;
   readonly id: string; readonly seed: number; readonly revision: number; readonly depth: number;
   readonly floors: readonly DungeonFloor[]; readonly party: readonly RunHero[]; readonly ownership: ItemOwnership;
@@ -55,6 +57,7 @@ export interface DungeonState {
   readonly encounterEntry?: DungeonEncounterEntry;
 }
 export type DungeonResult = { readonly ok: true; readonly state: DungeonState } | { readonly ok: false; readonly reason: string };
+type DungeonBattleResult = DungeonResult & { readonly recovery?: readonly { heroId: RunHero['heroId']; hp: number }[] };
 const fail = (reason: string): DungeonResult => ({ ok: false, reason });
 export const safeCount = (v: unknown, min = 0): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
 const seedOk = (v: unknown): v is number => safeCount(v) && v <= 0xffffffff;
@@ -164,6 +167,9 @@ export function freshDungeon(id: string, seed: number, encounterPolicy: DungeonE
     ownership: emptyItemOwnership(), phase: 'ready', offer: null, activeBattle: null, battlefield: null,
     ...(tracking ? { stats: freshRunStats() } : {}) };
 }
+export function freshLocalDungeon(id: string, seed: number): DungeonState {
+  return { ...freshDungeon(id, seed, CURRENT_DUNGEON_ENCOUNTER_POLICY, true), victoryRecovery: DUNGEON_VICTORY_RECOVERY };
+}
 export function dungeonBoundary(s: DungeonState) {
   const slot = dungeonSlot(s), encounterId = `${s.id}:floor:${s.depth}:encounter:${slot}`;
   return { runId: s.id, revision: s.revision, itemRevision: s.revision, encounterId, boundaryId: `${encounterId}:${s.phase}` };
@@ -243,7 +249,10 @@ export function readDungeon(input: unknown, items: ItemCatalog = dungeonContent.
 function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
   const tracked = typeof input === 'object' && input !== null && Object.hasOwn(input, 'stats');
   const entered = typeof input === 'object' && input !== null && Object.hasOwn(input, 'encounterEntry');
-  if (!hasShape(input, ['id','seed','revision','depth','floors','party','ownership','phase','offer','activeBattle','battlefield', 'encounterPolicy', ...(tracked ? ['stats'] : []), ...(entered ? ['encounterEntry'] : [])]) ||
+  const recovery = typeof input === 'object' && input !== null && Object.hasOwn(input, 'victoryRecovery');
+  if (!hasShape(input, ['id','seed','revision','depth','floors','party','ownership','phase','offer','activeBattle','battlefield', 'encounterPolicy',
+    ...(tracked ? ['stats'] : []), ...(entered ? ['encounterEntry'] : []), ...(recovery ? ['victoryRecovery'] : [])]) ||
+    recovery && input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY ||
     typeof input.id !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(input.id) || !seedOk(input.seed) || !safeCount(input.revision) || !safeCount(input.depth, 1) ||
     !isDenseArray(input.floors, MAX_DUNGEON_FLOORS) || !input.floors.length || input.depth > input.floors.length || !isDenseArray(input.party, 3) || input.party.length !== 3) return fail('invalidState');
   const stats = tracked ? readRunStats(input.stats) : null;
@@ -454,7 +463,7 @@ export function startDungeonBattle(s: DungeonState, destination?: number): Dunge
   return battle ? advance(staged, { phase: 'battle', activeBattle: battle.state, battlefield: battle.battlefield }) : fail('invalidBattle');
 }
 /** Only the session owning this active battle may call this accepted-state boundary. */
-export function acceptDungeonBattle(s: DungeonState, battle: BattleState): DungeonResult {
+export function acceptDungeonBattle(s: DungeonState, battle: BattleState): DungeonBattleResult {
   if (s.phase !== 'battle' || !s.activeBattle) return fail('staleBoundary');
   const checked = readDungeon({ ...s, activeBattle: battle });
   if (!checked.ok) return checked;
@@ -476,16 +485,26 @@ export function acceptDungeonBattle(s: DungeonState, battle: BattleState): Dunge
   }
   floors[s.depth - 1] = { ...f, completed: f.completed + 1,
     exploration:{...exploration,cleared:[...exploration.cleared!,selected].sort((a,b)=>a-b),active:selected} };
-  const next = { ...s, floors };
   const awarded = party.map(h => awardHero(h, HERO_PROGRESSION.awards[f.descriptor.encounters[selected].selection.kind], dungeonContent.catalog));
+  const recovery: { heroId: RunHero['heroId']; hp: number }[] = [];
+  const recovered = s.victoryRecovery === DUNGEON_VICTORY_RECOVERY ? awarded.map(hero => {
+    if (hero.hp === 0 || hero.hp === hero.maxHp) return hero;
+    const hp = Math.ceil((hero.maxHp - hero.hp) / 4);
+    recovery.push({ heroId: hero.heroId, hp });
+    return { ...hero, hp: hero.hp + hp };
+  }) : awarded;
+  const patch = { floors, party: recovered, ownership, activeBattle: null, battlefield: null };
+  let result: DungeonResult;
   if (s.encounterEntry) {
     const loot = dungeonLootReward(s, f.completed, selected, s.encounterEntry.contact);
     floors[s.depth - 1] = { ...floors[s.depth - 1], loot: [...(f.loot ?? []), loot],
       exploration: { ...floors[s.depth - 1].exploration, active: null } };
     const { encounterEntry: _, ...settled } = s;
-    return advance(settled, { floors, party: awarded, ownership, phase: 'ready', offer: null, activeBattle: null, battlefield: null });
+    result = advance(settled, { ...patch, phase: 'ready', offer: null });
+  } else {
+    result = advance(s, { ...patch, phase: 'reward', offer: dungeonOffer({ ...s, floors }) });
   }
-  return advance(s, { floors, party: awarded, ownership, phase: 'reward', offer: dungeonOffer(next), activeBattle: null, battlefield: null });
+  return result.ok && recovery.length ? { ...result, recovery } : result;
 }
 export type DungeonItemCommand = ItemCommand | (ReturnType<typeof dungeonBoundary> & (
   { readonly type: 'discardEquipment'; readonly instanceId: string } |

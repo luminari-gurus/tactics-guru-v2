@@ -61,8 +61,8 @@ export function priorDungeonEnvelope(s: DungeonState, format: 1 | 2) {
 }
 export const checkedDungeon = (r: DungeonResult) => { if(!r.ok)throw Error(r.reason);return r.state; };
 /** Legal pure-domain play fixture, not a claim that all preceding turns used browser input. */
-export function dungeonVictoryBoundary(seed: number, slot = 0, groundLoot = false) {
-  let dungeon=freshDungeon('dungeon-browser-fixture',seed);
+export function dungeonVictoryBoundary(seed: number, slot = 0, groundLoot = false, initial = freshDungeon('dungeon-browser-fixture',seed)) {
+  let dungeon=initial;
   const histories: unknown[]=[];
   for(let index=0;index<=slot;index++) {
     if (groundLoot) {

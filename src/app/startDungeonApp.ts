@@ -7,7 +7,6 @@ import { dungeonIdentity } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
 import { hashJson } from '../domain/contentIdentity';
 import { rankedDungeonV1 } from '../domain/rankedDungeonVersions';
-import { CURRENT_DUNGEON_ENCOUNTER_POLICY } from '../domain/dungeonEncounters';
 import { testingProgress } from '../ui/testingProgress';
 import { consumeEntryIntent, routeHref } from './routes';
 import { appEntry } from './entry';
@@ -19,7 +18,7 @@ import { DungeonSession } from './DungeonSession';
 import { DelayedDungeonStep } from './DelayedDungeonStep';
 import { RunHistory } from './RunHistory';
 import { dungeonRunRecord } from '../domain/runRecords';
-import { freshDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
+import { freshDungeon, freshLocalDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
 import type { DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
 import { newDungeonEntryAction, type MenuDungeonReview } from './newDungeonEntry';
 import { createDungeonStorage, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
@@ -39,7 +38,7 @@ function newSeed(previous?: number) {
 const storage = appEntry.persistent ? createDungeonStorage() : null;
 const account = storage ? createPlayerAccount() : undefined;
 const ranked = account ? new RankedDungeonCapture(account) : undefined;
-const session = new DungeonSession(freshDungeon(crypto.randomUUID(), newSeed(), storage ? CURRENT_DUNGEON_ENCOUNTER_POLICY : undefined, !!storage),
+const session = new DungeonSession((storage ? freshLocalDungeon : freshDungeon)(crypto.randomUUID(), newSeed()),
  storage, storage ? new RunHistory('dungeon') : null, undefined, serializeBrowserDungeonWrite, ranked);
 const cache = new FloorCache();
 let guidanceScope: { id: string; run: ClassGuidanceRun; persistent: boolean } | null = null;

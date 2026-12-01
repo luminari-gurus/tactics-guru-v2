@@ -2,7 +2,7 @@
 
 ## 1. Settlement and compatibility
 
-- [ ] 1.1 Apply bounded recovery in the accepted Dungeon victory and expose the actual per-hero award. Cover wounded, full and fallen heroes, level-up, defeat, repeated callbacks, final slot, and both victory reward paths in the existing battle and session units.
+- [x] 1.1 Apply bounded recovery in the accepted Dungeon victory and expose the actual per-hero award. Cover wounded, full and fallen heroes, level-up, defeat, repeated callbacks, final slot, and both victory reward paths in the existing battle and session units.
 - [ ] 1.2 Set the saved rule at fresh local entry and version the existing envelope for that state. Verify normal and unsaved local starts, fallback after failed ranked admission, exact historical and ranked restores, primary and backup Continue, and malformed/mismatched envelope rejection. Record eligibility and compatibility in the Dungeon guide.
 
 ## 2. Feedback and integration proof

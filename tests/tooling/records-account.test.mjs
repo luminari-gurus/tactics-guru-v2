@@ -196,6 +196,7 @@ async function verifyRankedJourney(page, api, owner, authorization) {
     assert.deepEqual(await receipt.json(), lost);
     await expect(page.locator('#dungeon-map')).toBeVisible();
     const started = await dungeonSnapshot(page);
+    assert.equal(started.victoryRecovery, undefined);
     assert.equal(started.id, lost.runId);
     assert.equal(started.seed, lost.seed);
     assert.equal(started.encounterPolicy, lost.ruleset.encounterPolicy);
@@ -341,7 +342,9 @@ async function verifyRankedJourney(page, api, owner, authorization) {
     await expect(page.getByRole('dialog')).toContainText('could not start your ranked dungeon');
     await page.getByRole('button', { name: 'Start local dungeon' }).click();
     await expect(page.locator('#dungeon-map')).toBeVisible();
-    assert.equal(await journal((await dungeonSnapshot(page)).id), null);
+    const local = await dungeonSnapshot(page);
+    assert.equal(await journal(local.id), null);
+    assert.equal(local.victoryRecovery, 'quarter-missing-hp-v1');
     console.log(JSON.stringify({ runId: started.id, seed: started.seed, walked: walked.length,
       decisions: decisions.length, outcome: verification.outcome, reloads: verification.reloads.length }));
     return { retained: verifiedJournal, readJournal: () => journal(started.id) };

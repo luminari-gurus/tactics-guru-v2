@@ -7,8 +7,8 @@ import { HERO_PROGRESSION } from '../../src/content/progression';
 import { assert, describe, expect, it, vi } from 'vitest';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dungeonCapacityFixture, dungeonVictoryBoundary, walkWitness } from '../helpers/dungeonFixtures';
-import { dungeonStairStatus, clearedDungeonSlots, freshDungeon, newDungeonSeed, stepDungeon, dungeonBattle, dungeonOffer, floorDescriptor, floorMap, FloorCache, dungeonSeed, readDungeon, travelDungeon, startDungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, type DungeonState, type DungeonResult } from '../../src/domain/dungeon';
-import { encodeDungeon, decodeDungeon, encodeDungeonRollback, WALL_SIGHT_STATS_SAVE_FORMAT, utf8Bytes } from '../../src/domain/dungeonSaveEnvelope';
+import { DUNGEON_VICTORY_RECOVERY, dungeonStairStatus, clearedDungeonSlots, freshDungeon, freshLocalDungeon, newDungeonSeed, stepDungeon, dungeonBattle, dungeonOffer, floorDescriptor, floorMap, FloorCache, dungeonSeed, readDungeon, travelDungeon, startDungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, type DungeonState, type DungeonResult } from '../../src/domain/dungeon';
+import { encodeDungeon, decodeDungeon, encodeDungeonRollback, utf8Bytes } from '../../src/domain/dungeonSaveEnvelope';
 import { dungeonContent, dungeonIdentity, previousDungeonIdentity } from '../../src/content/dungeon';
 import { bothDungeonSlotsMissing, createDungeonStorage, resumableDungeonSlot, serializeBrowserDungeonWrite, DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_KEYS, DUNGEON_RECENT_BACKUP_KEY } from '../../src/persistence/dungeonStorage';
 import { DungeonSession } from '../../src/app/DungeonSession';
@@ -159,6 +159,53 @@ it('roundtrips versioned stats and rejects malformed, downgraded and future dung
     { payload: freshDungeon('stats-save', 13) }]) {
     const { digest: _, ...body } = { ...JSON.parse(encoded.text), ...patch };
     expect(decodeDungeon(JSON.stringify({ ...body, digest: hashJson(body) })).ok).toBe(false);
+  }
+});
+
+it('binds the local recovery rule to its save format in both directions', () => {
+  const local = freshLocalDungeon('new-local-envelope', 13);
+  const { victoryRecovery: _, ...prior } = local;
+  const encoded = encodeDungeon(local), legacy = encodeDungeon(prior);
+  assert(encoded.ok && legacy.ok);
+  const { digest: _digest, ...body } = JSON.parse(encoded.text);
+  const { digest: _legacyDigest, ...legacyBody } = JSON.parse(legacy.text);
+  const signed = (value: typeof body) => canonical({ ...value, digest: hashJson(value) });
+  expect(body).toMatchObject({ format: 20, payload: { victoryRecovery: DUNGEON_VICTORY_RECOVERY } });
+  expect(decodeDungeon(encoded.text)).toEqual({ ok: true, state: local });
+  expect(decodeDungeon(legacy.text)).toEqual({ ok: true, state: prior });
+  for (const input of [
+    { ...legacyBody, payload: local },
+    { ...body, payload: prior },
+    { ...body, identity: legacyBody.identity },
+    { ...body, payload: { ...local, victoryRecovery: 'future' } },
+    { ...body, payload: { ...local, victoryRecovery: null } },
+  ]) expect(decodeDungeon(signed(input)).ok).toBe(false);
+});
+
+it('keeps the selected recovery rule on local creation and both saved Continue paths', async () => {
+  const data = memory(), storage = createDungeonStorage(() => data);
+  const previous = freshDungeon('pre-feature', 13);
+  assert(storage.save(previous).ok);
+  const session = new DungeonSession(freshLocalDungeon('local-startup', 14), storage);
+  session.playUnsaved();
+  expect(session.snapshot.victoryRecovery).toBe(DUNGEON_VICTORY_RECOVERY);
+  const previousReview = session.inspect();
+  assert(session.continue(previousReview, 'primary'));
+  expect(session.snapshot).toEqual(previous);
+
+  assert(await session.replace(session.inspect(), 'new-local-save', 14));
+  const local = session.snapshot;
+  expect(local.victoryRecovery).toBe(DUNGEON_VICTORY_RECOVERY);
+  const floor = local.floors[0], map = floorMap(floor.descriptor);
+  const destination = neighbors(floor.position, map.width, map.height)
+    .find(cell => map.cells[cell] && !floor.exploration.pois.some(poi => poiCell(poi, map.width) === cell));
+  assert(destination !== undefined);
+  assert(await session.step({ ...session.spatialBoundary, destination }));
+  const saved = session.snapshot;
+  for (const [slot, state] of [['primary', saved], ['backup', local]] as const) {
+    const next = new DungeonSession(freshDungeon('continue-local', 15), storage);
+    assert(next.continue(next.inspect(), slot));
+    expect(next.snapshot).toEqual(state);
   }
 });
 
@@ -633,8 +680,9 @@ describe('dungeon run history boundaries', () => {
     expect(history.bests.dungeon.movesTaken?.id).toBe(old.id);
     expect(history.bests.dungeon.activeMs).toBeUndefined();
     const next = JSON.parse(f.m.getItem(DUNGEON_KEYS.primary)!);
-    expect(next).toMatchObject({ format: WALL_SIGHT_STATS_SAVE_FORMAT, payload: {
-      id: 'timed-new-dungeon', stats: { version: 2, coverage: 'whole-run', timeCoverage: 'whole-run' },
+    expect(next).toMatchObject({ format: 20, payload: {
+      id: 'timed-new-dungeon', victoryRecovery: DUNGEON_VICTORY_RECOVERY,
+      stats: { version: 2, coverage: 'whole-run', timeCoverage: 'whole-run' },
     } });
     session.dispose();
   });

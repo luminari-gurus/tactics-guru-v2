@@ -6,6 +6,12 @@ Assignee `moshehbenavraham` · planning base `f41cbfd251ba9784eb291d49465a9ea996
 
 [Previous handoff for #640](issue-640-encounter-confirmation-plan.md)
 
+## Implementation handoff
+
+Implementation was authorized December 1, 2026. Work continues on the linked branch from the recorded planning base. The victory reducer now returns the actual per-hero awards and commits recovered HP with the existing XP and loot settlement. Fresh local creation carries one recovery marker in save format 20. Ranked v1 and historical saves follow their original settlement. The Dungeon status retains the award through save feedback and loot pickup.
+
+The first unit iteration exposed two fixture assumptions. The level-one Ranger has 12 max HP, so that case heals 5 to 7. The saved level-two 5/17 case uses seed 5. Seed 42 exercises the final-victory level-up. A later iteration passed 208 tests, including the pinned Node replay, and found the expected save-format assertion in the old-to-new replacement test. The updated assertion checks format 20 and the retained time coverage. Linux verification checkout and iteration logs are in `/home/aiwithapex/projects/tactics-405-proof.NVwBli/`.
+
 ## Why this issue
 
 The backlog review covered 42 open issues and three open PRs, including unlabeled work. #405 had no assignee, open prerequisite, or overlapping branch or PR. QA ranked recovery second and identified early attrition as a concrete cause of floor-one wipes. [#642](https://github.com/luminari-gurus/tactics-guru-v2/issues/642) can teach this recovery beat, and the change helps address the low-HP follow-up fights in [#313](https://github.com/luminari-gurus/tactics-guru-v2/issues/313) and [#320](https://github.com/luminari-gurus/tactics-guru-v2/issues/320). Those issues retain their own acceptance decisions. The broader [#161](https://github.com/luminari-gurus/tactics-guru-v2/issues/161) foundation already has an owner, [#470](https://github.com/luminari-gurus/tactics-guru-v2/issues/470) has biome generation on main, and the leaderboard pilot has [PR #659](https://github.com/luminari-gurus/tactics-guru-v2/pull/659) in flight. [QA recovery report](https://github.com/luminari-gurus/tactics-guru-v2/issues/405#issuecomment-7278476641)
