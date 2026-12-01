@@ -8,7 +8,7 @@ import { supabaseSessionVerifier } from './session';
 import { LeaderboardStore, type PlayerDeletion } from './store';
 import { workerToken } from './workerCredentials';
 
-function readBoardTime(name: string, value: string | undefined): number {
+function readUtcTime(name: string, value: string | undefined): number {
   if (!value || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)) {
     throw new Error(`${name} must use UTC YYYY-MM-DDTHH:mm:ssZ`);
   }
@@ -97,8 +97,8 @@ export async function runLeaderboard(command: string, destination?: string): Pro
   try {
     const { LEADERBOARD_BOARD_OPENS_AT: opens, LEADERBOARD_BOARD_CLOSES_AT: closes, LEADERBOARD_BOARD_FINISH_BY: finish } = env;
     if (opens || closes || finish) {
-      store.publishRuleset({ ...rankedDungeonV1, opensAt: readBoardTime('LEADERBOARD_BOARD_OPENS_AT', opens),
-        closesAt: readBoardTime('LEADERBOARD_BOARD_CLOSES_AT', closes), finishBy: readBoardTime('LEADERBOARD_BOARD_FINISH_BY', finish) });
+      store.publishRuleset({ ...rankedDungeonV1, opensAt: readUtcTime('LEADERBOARD_BOARD_OPENS_AT', opens),
+        closesAt: readUtcTime('LEADERBOARD_BOARD_CLOSES_AT', closes), finishBy: readUtcTime('LEADERBOARD_BOARD_FINISH_BY', finish) });
     }
     if (command === 'migrate') {
       store.close();
@@ -115,7 +115,9 @@ export async function runLeaderboard(command: string, destination?: string): Pro
     }
     const port = Number(env.LEADERBOARD_PORT ?? 8080);
     if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error('Invalid LEADERBOARD_PORT');
-    const verifySession = supabaseSessionVerifier(env.LEADERBOARD_SUPABASE_URL, env.LEADERBOARD_SUPABASE_PUBLISHABLE_KEY);
+    const cutoff = env.LEADERBOARD_SESSION_ISSUED_AFTER;
+    const issuedAfter = cutoff ? readUtcTime('LEADERBOARD_SESSION_ISSUED_AFTER', cutoff) : undefined;
+    const verifySession = supabaseSessionVerifier(env.LEADERBOARD_SUPABASE_URL, env.LEADERBOARD_SUPABASE_PUBLISHABLE_KEY, issuedAfter);
     const workerFile = env.LEADERBOARD_WORKER_TOKEN_FILE;
     const server = createLeaderboardApi(store, { origins: allowedOrigins(env.LEADERBOARD_ALLOWED_ORIGINS), stagingToken, verifySession,
       workerToken: workerFile ? workerToken(workerFile) : undefined,

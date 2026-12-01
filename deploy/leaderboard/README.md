@@ -232,11 +232,8 @@ Deleted Player, Guest, Mod, Moderator, Staff, Support, System and Tactics Guru.
 Changing an alias frees the previous name.
 
 The [Records account flow](../../docs/leaderboard-accounts.md) handles email
-links, expiry, recovery and sign-out. Restoring a snapshot predating a sign-out
-can omit that API revocation. Live email delivery, two-browser acceptance,
-moderation, deletion and the account restore policy remain part of the rollout.
-The local backend and browser tests use a temporary HTTPS identity provider
-fixture and send no email.
+links, expiry, recovery and sign-out. Use the [historical restore procedure](#recover-account-safety-after-a-historical-restore)
+to preserve deletion and sign-out behavior when recovering an older database.
 
 ## Board rollover and finish grace
 
@@ -486,10 +483,13 @@ umask 077
 stage exec -T api node /app/leaderboard.mjs moderate export-deletions > profile-deletions.json
 ```
 
-Keep both access gates closed on a historical restore. Before starting the API,
-replay the latest export and any newer off-host deletion events as JSON arrays
-of records containing `digest` and `deletedAt`. The restore can be repeated
-and covers identities missing from the snapshot.
+### Recover account safety after a historical restore
+
+Keep public reads and ranked admissions closed during recovery. With the old
+writer stopped and before starting the restored API, replay the latest export
+and any newer off-host deletion events as JSON arrays of records containing
+`digest` and `deletedAt`. The restore can be repeated and covers identities
+missing from the snapshot.
 
 ```sh
 stage run --rm --no-deps -T api moderate restore-deletions < profile-deletions.json
@@ -500,6 +500,20 @@ Reapply later moderation decisions before reopening. A snapshot made before
 deletion can contain the old alias, provider mapping or evidence. Treat it as
 restricted data until its retention expires and verify any unresolved
 deletions before republishing.
+
+Before reopening authenticated traffic, set `LEADERBOARD_SESSION_ISSUED_AFTER`
+in the restored API environment to the current UTC time from
+`date -u +%Y-%m-%dT%H:%M:%SZ`. An older snapshot may omit a sign-out, and an
+already-issued access token may still be unexpired. The API requires a token
+issued strictly after this timestamp, so players request a fresh email link.
+Keep the cutoff with the restored deployment configuration through restarts.
+If a rollback image cannot enforce it, leave the provider settings blank
+until all tokens issued at or before the cutoff have expired.
+
+Before reopening the gates, verify that an unexpired pre-cutoff token receives
+`401`, a fresh session reaches an unaffected profile, and a fresh session for
+a deleted profile receives `410 accountDeleted`. Use synthetic profiles on
+staging for this check.
 
 ## Rollback and alternative hosts
 

@@ -11,7 +11,7 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 export class IdentityProviderUnavailable extends Error {}
 
-export function supabaseSessionVerifier(projectUrl?: string, publishableKey?: string): VerifySession | undefined {
+export function supabaseSessionVerifier(projectUrl?: string, publishableKey?: string, issuedAfter?: number): VerifySession | undefined {
   if (!projectUrl && !publishableKey) return undefined;
   if (!projectUrl || !publishableKey?.match(/^sb_publishable_[A-Za-z0-9_-]+$/)) {
     throw new Error('Configure both the Supabase project HTTPS origin and its publishable key');
@@ -39,6 +39,8 @@ export function supabaseSessionVerifier(projectUrl?: string, publishableKey?: st
       || typeof claims.exp !== 'number' || !Number.isSafeInteger(claims.exp) || claims.exp <= Date.now() / 1000) {
       return undefined;
     }
+    if (issuedAfter !== undefined && (typeof claims.iat !== 'number' || !Number.isSafeInteger(claims.iat)
+      || claims.iat >= claims.exp || claims.iat * 1000 <= issuedAfter)) return undefined;
 
     try {
       // Supabase Auth's getUser endpoint validates the bearer token on the provider.
