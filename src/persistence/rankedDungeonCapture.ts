@@ -1,11 +1,12 @@
 import { AccountError, type PlayerAccount } from '../accounts/playerAccount';
-import { hashJson } from '../domain/contentIdentity';
+import { hashCanonical, hashJson } from '../domain/contentIdentity';
 import { rankedFinishRejections } from '../domain/rankedDungeonFinish';
 import { freezeRankedFinish, rankedFinishEvidenceAge, rankedFinishMessage, type LocalRankedFinish } from './rankedFinishOutbox';
 import type { DungeonState } from '../domain/dungeon';
 import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import { isRankedDungeonAdmission, rankedIdPattern, rankedInputLimits,
   type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
+import { isPlainRecord } from '../domain/validation';
 
 type Retirement = 'abandoned' | 'replaced';
 interface Chunk {
@@ -27,6 +28,12 @@ interface Journal {
   readonly retirementAcknowledged?: true;
 }
 
+interface DefeatEvidence {
+  readonly source: string;
+  readonly head: Boundary;
+  readonly finish: LocalRankedFinish;
+}
+
 function digest(state: DungeonState): string {
   // The independent playtime checkpoint can change without any gameplay input.
   return hashJson(state.stats ? { ...state, stats: { ...state.stats, activeMs: 0 } } : state);
@@ -38,7 +45,7 @@ function cutChunks(chunks: readonly Chunk[], through: number): Chunk[] {
 }
 
 export class RankedDungeonCapture {
-  private active?: { key: string; text: string; journal: Journal; pending: RankedDungeonInput[] };
+  private active?: { key: string; text: string; journal: Journal; pending: RankedDungeonInput[]; defeat?: DefeatEvidence };
   private flushing?: Promise<void>;
   private publishing?: Promise<void>;
   private notice = '';
@@ -115,6 +122,37 @@ export class RankedDungeonCapture {
 
   rewindPending() { this.active?.pending.pop(); }
 
+  /** Freeze the original decisions while the terminal save is still waiting for its lock. */
+  defeatEvidence(state: DungeonState): DefeatEvidence | undefined {
+    const active = this.active;
+    if (!active || state.phase !== 'defeat' || active.journal.admission.playerId !== this.account.rankedOwner) return;
+    if (active.defeat) return active.defeat;
+    const { text, journal, pending } = active;
+    const through = journal.head.through + pending.length;
+    const finish = through > rankedInputLimits.inputs ? { at: Date.now(), status: 'rejected', reason: 'resourceLimit' } as const
+      : freezeRankedFinish(journal.admission, [...journal.chunks.flatMap(chunk => chunk.inputs), ...pending]);
+    active.defeat = { source: hashCanonical(text), head: { digest: digest(state), through }, finish };
+    return active.defeat;
+  }
+
+  /** The caller has checked the primary and attached its journal before recovering defeat. */
+  restoreDefeatEvidence(state: DungeonState, evidence: unknown): boolean {
+    const active = this.active;
+    if (!active || state.phase !== 'defeat' || !isPlainRecord(evidence) || evidence.source !== hashCanonical(active.text)
+      || !isPlainRecord(evidence.head) || evidence.head.digest !== digest(state)
+      || typeof evidence.head.through !== 'number' || !Number.isSafeInteger(evidence.head.through)
+      || evidence.head.through < active.journal.head.through || !isPlainRecord(evidence.finish)) return false;
+    const { at, status, replay, reason } = evidence.finish;
+    if (typeof at !== 'number' || !Number.isFinite(at)) return false;
+    const finish = status === 'pending' && evidence.head.through <= rankedInputLimits.inputs
+      && typeof replay === 'string' && utf8Bytes(replay) <= rankedInputLimits.bytes
+      ? { at, status, replay } as const
+      : status === 'rejected' && reason === 'resourceLimit' ? { at, status, reason } as const : undefined;
+    if (!finish) return false;
+    active.defeat = { source: evidence.source, head: { digest: evidence.head.digest, through: evidence.head.through }, finish };
+    return true;
+  }
+
   /** Write a recoverable journal before the primary. The previous boundary handles an interrupted save. */
   save(state: DungeonState, write: () => boolean, matchesSave?: () => boolean): 'saved' | 'saveFailed' | 'captureFailed' {
     const active = this.active;
@@ -125,20 +163,21 @@ export class RankedDungeonCapture {
       const { journal, pending } = active;
       const nextDigest = digest(state);
       if (!pending.length && nextDigest === journal.head.digest) return write() ? 'saved' : 'saveFailed';
-      const through = journal.head.through + pending.length;
       if (state.phase === 'defeat') {
         if (matchesSave?.() === false) return 'captureFailed';
-        const finish = through > rankedInputLimits.inputs ? { at: Date.now(), status: 'rejected', reason: 'resourceLimit' } as const
-          : freezeRankedFinish(journal.admission, [...journal.chunks.flatMap(chunk => chunk.inputs), ...pending]);
+        const evidence = this.defeatEvidence(state);
+        if (!evidence || evidence.head.digest !== nextDigest) return 'captureFailed';
+        const { head, finish } = evidence;
         // Store the immutable evidence in the journal's existing slot before the
         // defeated save can be removed or replaced. A failed primary write can't erase it.
         this.storage().setItem(active.key, JSON.stringify({ admission: journal.admission,
-          head: { digest: nextDigest, through }, chunks: [], finish } satisfies Journal));
+          head, chunks: [], finish } satisfies Journal));
         this.active = undefined;
         this.notice = rankedFinishMessage(finish);
         void this.flushFinishes();
         return write() ? 'saved' : 'saveFailed';
       }
+      const through = journal.head.through + pending.length;
       if (through > rankedInputLimits.inputs) return 'captureFailed';
       const chunks = journal.chunks.slice();
       const last = chunks.at(-1);

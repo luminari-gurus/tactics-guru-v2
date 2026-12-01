@@ -155,3 +155,26 @@ test('replacement retires distinct saved and live ranked dungeons without freezi
     expect(journal(attempt.runId).finish).toBeUndefined();
   }
 });
+
+test('defeat recovery requires the same replay journal and terminal state', () => {
+  const { playerId, first, capture, storage } = setupOutbox();
+  const account = { rankedOwner: playerId, rankedNamespace: 'fixture', canConnect: false, async retireRankedDungeon() {},
+    async rankedDungeonFinish() { throw Error('offline'); } };
+  const start = freshDungeon(first.runId, first.seed, rankedDungeonV1.encounterPolicy, true);
+  const terminal = { ...start, phase: 'defeat', revision: start.revision + 1 } as const;
+  const playing = capture(account);
+  expect(playing.begin(first, start)).toBe(true);
+  playing.attach(start);
+  const evidence = playing.defeatEvidence(terminal);
+  expect(evidence).toBeDefined();
+
+  const recovered = capture(account);
+  recovered.attach(start);
+  expect(recovered.restoreDefeatEvidence({ ...terminal, revision: terminal.revision + 1 }, evidence)).toBe(false);
+  const key = `fixture:ranked:v1:${playerId}:${first.runId}`;
+  const original = storage.getItem(key)!;
+  storage.setItem(key, original + '\n');
+  recovered.attach(start);
+  expect(recovered.restoreDefeatEvidence(terminal, evidence)).toBe(false);
+  expect(storage.getItem(key)).toBe(original + '\n');
+});

@@ -345,10 +345,12 @@ export class DungeonSession {
     const encoded = encodeDungeon(this.current);
     if (!encoded.ok) return null;
     const backup = this.expectedBackup;
+    const ranked = this.ranked?.defeatEvidence(this.current);
     return {
       terminal: encoded.text,
       primaryDigest: this.expectedPrimary === null ? null : hashCanonical(this.expectedPrimary),
       ...(backup?.status === 'valid' ? { backupDigest: hashJson([backup.text, backup.checkpoint ?? null]) } : {}),
+      ...(ranked ? { ranked } : {}),
     };
   }
   restoreDefeat(review: DungeonInspection, id: string, revision: number, pending?: ReturnType<DungeonSession['pendingDefeat']>) {
@@ -377,7 +379,7 @@ export class DungeonSession {
         !this.storage.acknowledge(review)) return false;
     this.adoptSavedDungeon(review, previousSlot, previous);
     this.current = terminal.state;
-    this.ranked?.attach(this.current);
+    if (this.ranked && !this.ranked.restoreDefeatEvidence(this.current, pending.ranked)) this.ranked.attach(this.current);
     void this.save();
     return true;
   }
