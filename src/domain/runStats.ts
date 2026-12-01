@@ -1,7 +1,7 @@
 import type { BattleEvent, BattleState } from './types';
 import type { RunState } from './run';
 import type { DungeonState } from './dungeon';
-import { hasShape, isPlainRecord } from './validation';
+import { hasShape, isPlainRecord } from './validation.ts';
 
 /** Store only facts that validated journey progress cannot reconstruct.
  * Future class/type damage totals belong in a new accepted-event reducer version,

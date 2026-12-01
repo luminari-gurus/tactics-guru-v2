@@ -114,7 +114,7 @@ async function startApi(t, db, auth, tokenFile) {
   const child = spawn(process.execPath, ['dist-leaderboard/leaderboard.mjs', 'api'], {
     env: { ...process.env, LEADERBOARD_MODE: 'production', LEADERBOARD_DB_PATH: db, LEADERBOARD_PORT: '0',
       LEADERBOARD_HOST: '127.0.0.1', LEADERBOARD_ALLOWED_ORIGINS: webOrigin, LEADERBOARD_SUPABASE_URL: auth.origin,
-      LEADERBOARD_WORKER_TOKEN_FILE: tokenFile,
+      LEADERBOARD_WORKER_TOKEN_FILE: tokenFile, LEADERBOARD_PUBLIC_READS: 'on', LEADERBOARD_ADMISSIONS: 'open',
       LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: key, NODE_EXTRA_CA_CERTS: auth.certFile },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
@@ -131,6 +131,13 @@ async function startApi(t, db, auth, tokenFile) {
 }
 
 const account = page => page.getByRole('region', { name: 'Leaderboard account' });
+const recordsPanel = page => page.getByRole('tabpanel', { name: 'Global' });
+const activateButton = (button, touch) => touch ? button.tap() : button.click();
+
+async function openGlobal(page, touch) {
+  await activateButton(page.getByRole('tab', { name: 'Global', exact: true }), touch);
+  await expect(recordsPanel(page)).toBeVisible();
+}
 
 async function openRecords(page, touch) {
   const button = page.getByRole('button', { name: 'Hall of Records', exact: true });
@@ -289,6 +296,17 @@ async function verifyRankedJourney(page, api, owner, authorization) {
     await openRecords(tab, false);
     await expect(tab.getByRole('status', { name: 'Ranked dungeon finishes' })).toContainText('Ranked finish verified', { timeout: 20_000 });
     await expect(finishes).toContainText('Ranked finish verified', { timeout: 20_000 });
+    const beforeExpiry = await journal(started.id);
+    await tab.evaluate(() => {
+      // Playwright's clock affects every page in the context. Expire only this tab.
+      const expiredTime = Date.now() + 2 * 60 * 60 * 1000;
+      Date.now = () => expiredTime;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await expect(account(tab).getByRole('status')).toContainText('Your session has ended.');
+    await expect(tab.locator('[aria-label="Ranked dungeon finishes"]')).toHaveText('');
+    await expect(tab.locator('[aria-label="Ranked dungeon finishes"]')).toBeHidden();
+    assert.deepEqual(await journal(started.id), beforeExpiry);
     await tab.close();
     const verifiedJournal = await journal(started.id);
     assert.equal(verifiedJournal.finish.replay, undefined);
@@ -365,6 +383,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
   const workerExit = once(worker, 'exit');
   t.after(async () => { worker.kill('SIGTERM'); assert.equal((await workerExit)[0], 0); });
   const initial = new LeaderboardStore(db);
+  initial.publishRuleset({ ...rankedDungeonV1, id: 'previous-board', opensAt: 10, closesAt: 100, finishBy: 100 });
   initial.publishRuleset({ ...rankedDungeonV1, opensAt: 100, closesAt: Date.now() + 600_000, finishBy: Date.now() + 900_000 });
   initial.close();
   const outDir = join(directory, 'web');
@@ -375,6 +394,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
   const web = await preview({ base, configLoader: 'bundle', build: { outDir }, preview: { host: '127.0.0.1', port: 4175, strictPort: true } });
   t.after(() => web.close());
 
+  let publishedRows;
   for (const [name, engine, descriptor] of [
     ['desktop Chromium', chromium, 'Desktop Chrome'],
     ['portrait touch WebKit', webkit, 'iPhone 13'],
@@ -398,6 +418,37 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await a.goto(home);
     await openRecords(a, touch);
     await expect(a.getByRole('region', { name: 'Device records' })).toContainText('No finished journeys recorded yet.');
+    const route = `${api}/leaderboard/standings`;
+    let release;
+    const blocked = new Promise(resolve => { release = resolve; });
+    await a.route(route, async intercept => { await blocked; await intercept.continue(); }, { times: 1 });
+    try {
+      if (touch) await openGlobal(a, touch);
+      else {
+        const deviceTab = a.getByRole('tab', { name: 'Device' });
+        await deviceTab.focus();
+        await a.keyboard.press('ArrowRight');
+        await expect(a.getByRole('tab', { name: 'Global' })).toBeFocused();
+        await expect(a.getByRole('tab', { name: 'Global' })).toHaveAttribute('aria-selected', 'true');
+      }
+      await expect(recordsPanel(a)).toContainText('Loading global standings');
+    } finally { release(); }
+    await expect(recordsPanel(a)).toContainText('Ranked by floors cleared, then battles won');
+    await expect(recordsPanel(a)).toContainText('Sign in to see your rank');
+    if (!publishedRows) await expect(recordsPanel(a)).toContainText('No verified ranked finishes yet.');
+    else {
+      assert.deepEqual(await recordsPanel(a).locator('tbody tr').allTextContents(), publishedRows);
+      const dialog = a.getByRole('dialog');
+      assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
+    }
+    const boards = recordsPanel(a).getByRole('combobox', { name: 'Ruleset' });
+    await boards.selectOption('previous-board');
+    await expect(recordsPanel(a)).toContainText('Ruleset previous-board.');
+    await expect(recordsPanel(a)).toContainText('No verified ranked finishes yet.');
+    await boards.selectOption('');
+    await expect(recordsPanel(a)).toContainText(`Ruleset ${rankedDungeonV1.id}.`);
+    await activateButton(a.getByRole('tab', { name: 'Device', exact: true }), touch);
+
     auth.flags.rateLimited = true;
     await send(a, mailA, touch);
     await expect(account(a).getByRole('status')).toHaveText('Please wait before requesting another link.');
@@ -461,7 +512,33 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(account(b)).toContainText(`Signed in as ${alias}.`);
 
     const captured = isChromium ? await verifyRankedJourney(returning, api, firstProfile.id, firstToken) : undefined;
-    if (captured) { await returning.goto(home); await openRecords(returning, touch); }
+    if (captured) {
+      await returning.goto(home);
+      await openRecords(returning, touch);
+      await openGlobal(returning, touch);
+      const panel = recordsPanel(returning);
+      await expect(panel.getByRole('table', { name: 'Top 20 players' })).toContainText(alias);
+      await expect(panel).toContainText('Rank 1 ·');
+      await expect(panel).toContainText('Verified ·');
+      publishedRows = await panel.locator('tbody tr').allTextContents();
+      const failPublicRead = route => route.abort('internetdisconnected');
+      await returning.route(route, failPublicRead);
+      const refresh = panel.getByRole('button', { name: 'Refresh global records' });
+      await refresh.focus();
+      await returning.keyboard.press('Enter');
+      await expect(panel).toContainText('Standings may be stale.');
+      await expect(refresh).toBeFocused();
+      assert.deepEqual(await panel.locator('tbody tr').allTextContents(), publishedRows);
+      await returning.unroute(route, failPublicRead);
+      await refresh.click();
+      await expect(panel).not.toContainText('Standings may be stale.');
+
+      await openGlobal(b, touch);
+      const otherBrowser = recordsPanel(b);
+      await expect(otherBrowser).toContainText('Rank 1 ·');
+      await expect(otherBrowser).toContainText('Verified ·');
+      assert.deepEqual(await otherBrowser.locator('tbody tr').allTextContents(), publishedRows);
+    }
     const store = new LeaderboardStore(db);
     const attempt = store.startAttempt(firstProfile.id, 'fixture-start', () => 150);
     store.close();
@@ -472,6 +549,11 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     if (touch) await signOut.tap(); else await signOut.click();
     await expect(account(returning).getByRole('status')).toContainText('Signed out. Enter an email');
     await expect(account(returning)).not.toContainText(alias);
+    if (captured) {
+      await expect(recordsPanel(returning)).toContainText('Sign in to see your rank');
+      await expect(recordsPanel(returning)).not.toContainText('Verified ·');
+      await expect(recordsPanel(returning).getByRole('table')).toContainText(alias);
+    }
     assert.equal((await readAttempt(firstToken)).status, 401);
     assert.equal((await readAttempt(await secondProfileResp.request().headerValue('authorization'))).status, 200);
     await send(returning, mailB, touch);
@@ -483,6 +565,9 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     if (captured) {
       assert.deepEqual(await captured.readJournal(), captured.retained);
       await expect(returning.getByRole('status', { name: 'Ranked dungeon finishes' })).toBeHidden();
+      await openGlobal(returning, touch);
+      await expect(recordsPanel(returning)).toContainText('No ranked finishes submitted yet.');
+      await expect(recordsPanel(returning)).not.toContainText('Verified ·');
       const sandbox = await first.newPage();
       const external = [];
       await sandbox.route(`${api}/**`, route => { external.push(route.request().url()); return route.abort(); });

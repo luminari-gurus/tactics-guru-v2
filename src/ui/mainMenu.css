@@ -61,8 +61,7 @@
 
 .menu-cutscene-setting { display:flex; align-items:center; gap:8px; min-height:44px; }
 
-.device-records { border-top:1px solid var(--records-edge); margin-top:1.25rem; padding-top:.25rem; }
-.player-account h3,.device-records > h3 { font:1.2rem Georgia,serif; }
+.player-account h3,#records-view-device h3 { font:1.2rem Georgia,serif; }
 .player-account form { display:flex; align-items:end; flex-wrap:wrap; gap:.65rem; margin:.75rem 0; }
 .player-account label { flex:1 1 12rem; min-width:0; }
 .menu-dialog .player-account input {
@@ -71,3 +70,48 @@
 }
 .player-account button:disabled { opacity:.55; cursor:default; }
 .player-account [role=status]:empty { display:none; }
+
+.records-tabs {
+  display:flex;
+  gap:.5rem;
+  margin-block:.75rem;
+}
+.records-tabs button {
+  flex:1;
+  box-shadow:none;
+}
+.records-tabs button[aria-selected=true] {
+  background:#36483a;
+  border-color:var(--records-accent);
+}
+.records-tabs button:focus-visible {
+  outline:2px solid var(--records-accent);
+  outline-offset:2px;
+}
+#records-view-device, #records-view-global {
+  border-top:1px solid var(--records-edge);
+  margin-top:1.25rem;
+  padding-top:.25rem;
+}
+#records-view-global [role=status]:empty { display:none; }
+.dungeon-standings-table {
+  width:100%;
+  border-collapse:collapse;
+  table-layout:fixed;
+  font-size:.9rem;
+}
+.dungeon-standings-table caption {
+  color:var(--records-accent);
+  font-weight:600;
+  text-align:left;
+}
+.dungeon-standings-table th, .dungeon-standings-table td {
+  padding:.45rem .25rem;
+  text-align:right;
+  border-bottom:1px solid var(--records-edge);
+}
+.dungeon-standings-table :is(th,td):nth-child(2) {
+  width:45%;
+  text-align:left;
+}
+.dungeon-standings-table th[scope=row] { font-weight:500; }
