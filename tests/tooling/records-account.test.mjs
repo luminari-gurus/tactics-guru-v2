@@ -199,8 +199,14 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     await page.route(collection, loseResponse, { times: 1 });
     await page.getByRole('button', { name: 'Begin ranked dungeon' }).click();
     await expect(page.getByRole('heading', { name: 'Ranked dungeon unavailable' })).toBeVisible();
-    const recovered = page.waitForResponse(response => response.url() === collection && response.request().method() === 'POST');
-    await page.getByRole('button', { name: 'Retry ranked start' }).click();
+    setTesterEnabled(false);
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await openRecords(page, false);
+    await expect(page.getByRole('button', { name: 'Ranked dungeon', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Recover ranked start', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Recover ranked start?' })).toBeVisible();
+    const recovered = page.waitForResponse(response => response.url() === collection + '/recover' && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Recover issued attempt' }).click();
     const receipt = await recovered;
     assert.equal(receipt.request().postDataJSON().startKey, startKey);
     assert.deepEqual(await receipt.json(), lost);
@@ -213,7 +219,6 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     assert.deepEqual((await journal(started.id)).admission, lost);
     assert.deepEqual(await getAttempt(started.id), lost);
 
-    setTesterEnabled(false);
     const walked = await walkDungeon(page);
     const game = page.locator('#game');
     await expect(game).toHaveAttribute('data-phase', 'player', { timeout: 20_000 });

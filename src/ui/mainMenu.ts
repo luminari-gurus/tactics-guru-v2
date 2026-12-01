@@ -175,6 +175,10 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
       }
       const rankedButton = element('button', 'Ranked dungeon');
       rankedButton.hidden = true;
+      const recoverRanked = element('button', 'Recover ranked start');
+      recoverRanked.type = 'button';
+      recoverRanked.hidden = true;
+      recoverRanked.onclick = () => location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'ranked-recovery'));
       let evaluatedOwner: string | undefined;
       let flagRequest = 0;
       const disposeAccount = mountPlayerAccount(body, account, callback, profile => {
@@ -187,6 +191,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
             if (request === flagRequest) tabs.hidden = rankedButton.hidden = !enabled;
           });
         }
+        recoverRanked.hidden = !profile || !account?.pendingRankedStart(profile.id);
         standings?.updateProfile(profile);
         if (profile) retryRankedRetirements();
         void retryFinishes?.();
@@ -194,7 +199,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
       if (account) {
         rankedButton.type = 'button';
         rankedButton.onclick = showRanked;
-        body.append(rankedButton);
+        body.append(rankedButton, recoverRanked);
         finishReceipts = element('div');
         finishReceipts.setAttribute('role', 'status');
         finishReceipts.setAttribute('aria-label', 'Ranked dungeon finishes');

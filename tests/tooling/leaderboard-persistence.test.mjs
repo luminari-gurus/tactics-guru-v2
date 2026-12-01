@@ -619,12 +619,16 @@ test('account API verifies provider sessions, arbitrates aliases and scopes priv
   const collection = '/leaderboard/account/attempts';
   const jsonHeaders = { 'Content-Type': 'application/json' };
   const start = (api, token, startKey) => request(api, collection, token, 'POST', jsonHeaders, JSON.stringify({ startKey }));
+  const recover = (api, token, startKey) => request(api, collection + '/recover', token, 'POST', jsonHeaders, JSON.stringify({ startKey }));
   assert.deepEqual(await json(await start(restarted, firstOtherBrowser, 'ranked-start'), 409), { error: 'noOpenRuleset' });
   const currentBoard = { ...rankedDungeonV1, opensAt: Date.now() - 1000, closesAt: Date.now() + 60_000, finishBy: Date.now() + 120_000 };
   const publisher = new LeaderboardStore(filename);
   publisher.publishRuleset(currentBoard);
   publisher.close();
   assert.deepEqual(await json(await start(restarted, firstOtherBrowser, 'same-device-key'), 409), { error: 'attemptExpired' });
+  assert.deepEqual(await json(await recover(restarted, firstOtherBrowser, 'same-device-key'), 409), { error: 'attemptExpired' });
+  assert.deepEqual(await json(await recover(restarted, firstOtherBrowser, 'ranked-start'), 404), { error: 'rankedStartNotFound' });
+  assert.deepEqual(await json(await recover(restarted, first, 'ranked-start'), 401), { error: 'authenticationRequired' });
   assert.deepEqual(await json(await request(restarted, privateAttempt(firstRun.runId), firstOtherBrowser)), firstRun);
   assert.deepEqual(await json(await start(restarted, undefined, 'ranked-start'), 401), { error: 'authenticationRequired' });
   assert.deepEqual(await json(await start(restarted, otherIssuer, 'ranked-start'), 401), { error: 'authenticationRequired' });
@@ -638,6 +642,8 @@ test('account API verifies provider sessions, arbitrates aliases and scopes priv
   assert.ok(retries.every(receipt => JSON.stringify(receipt) === JSON.stringify(ranked)));
   assert.deepEqual(ranked.ruleset, currentBoard);
   assert.equal(ranked.playerId, firstProfile.id);
+  assert.deepEqual(await json(await recover(restarted, firstOtherBrowser, 'ranked-start')), ranked);
+  assert.deepEqual(await json(await recover(restarted, second, 'ranked-start'), 404), { error: 'rankedStartNotFound' });
   assert.notEqual((await json(await start(concurrentApi, second, 'ranked-start'))).runId, ranked.runId);
   await restarted.stop();
   const afterRestart = await launch(provider);
@@ -751,6 +757,8 @@ test('durable finish queue commits verified results during gate changes and pres
   await api.stop();
   api = await launch({ LEADERBOARD_PUBLIC_READS: 'on', LEADERBOARD_ADMISSIONS: 'closed' });
   assert.deepEqual(await read(await start('pilot-key'), 200), admitted);
+  assert.deepEqual(await read(await request(admissionPath + '/recover', 'POST', undefined,
+    JSON.stringify({ startKey: 'pilot-key' })), 200), admitted);
   assert.deepEqual(await read(await start('new-key'), 409), { error: 'admissionsClosed' });
   const publicEmpty = await read(await api.fetch(publicPath), 200);
   assert.deepEqual(publicEmpty, {

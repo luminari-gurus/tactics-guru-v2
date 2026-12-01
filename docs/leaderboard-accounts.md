@@ -54,8 +54,12 @@ the matching `https://us.i.posthog.com` or `https://eu.i.posthog.com` endpoint.
 Build and deploy the web client with these values. Browser privacy opt-out,
 Do Not Track and Global Privacy Control suppress flag requests. Missing
 configuration or an unavailable flag leaves local play available. Existing
-ranked attempts can still resume and submit. The leaderboard API separately
-enforces account ownership, public reads and pilot admission.
+ranked attempts can still resume and submit. If the browser lost the response
+to an issued attempt, open **Recover ranked start** in Hall of Records in the
+same browser tab. Recovery looks up the saved request for your account. The
+leaderboard API separately enforces account ownership, public reads and pilot
+admission. Deploy the API with the ranked-start recovery route before deploying
+the web client.
 
 ## Ranked dungeon admission and replay capture
 

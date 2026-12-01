@@ -9,10 +9,10 @@ export function mountTelemetryPreferences(parent: HTMLElement) {
   const summary = document.createElement('summary'); summary.textContent = 'Privacy & analytics';
   const notice = document.createElement('p');
   const region = import.meta.env.VITE_POSTHOG_HOST === 'https://eu.i.posthog.com' ? 'EU' : 'US';
-  notice.textContent = `Anonymous gameplay events and sanitized error reports help improve Tactics Guru. Reports go to PostHog in the ${region}. No saves, personal profiles, replay, or page URLs are collected. Retention target: 30 days. Browser privacy signals can keep reports off. Turning reports off does not delete data already sent.`;
+  notice.textContent = `Anonymous gameplay events and sanitized error reports help improve Tactics Guru. Reports go to PostHog in the ${region}. When you’re signed in, the game also sends your stable Leaderboard player ID to PostHog to check tester access. Turning this setting off or using supported browser privacy signals disables reports and tester access checks. Reports exclude saves, replay, and page URLs. Report retention target: 30 days. Turning this setting off does not delete data already sent.`;
   const label = document.createElement('label');
   const choice = document.createElement('input'); choice.type = 'checkbox'; choice.dataset.telemetryChoice = '';
-  label.append(choice, 'Allow anonymous analytics and error reports');
+  label.append(choice, 'Allow anonymous analytics, error reports, and leaderboard access checks');
   const status = document.createElement('p'); status.setAttribute('role', 'status'); status.dataset.telemetryStatus = '';
   const refresh = () => {
     const preference = telemetryPreference(); choice.checked = preference.allowed;
