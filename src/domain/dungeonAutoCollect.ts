@@ -1,6 +1,6 @@
-import { clearedDungeonSlots, collectableDungeonLoot, currentFloor, dungeonStairStatus, floorMap, stepDungeon,
+import { clearedDungeonSlots, collectableDungeonLoot, currentFloor, dungeonContactAt, dungeonStairStatus, floorMap, stepDungeon,
   type DungeonResult, type DungeonState } from './dungeon';
-import { neighbors, poiCell } from './exploration';
+import { neighbors } from './exploration';
 import { hasShape } from './validation';
 
 export interface DungeonAutoCollectIntent {
@@ -37,7 +37,7 @@ export function autoCollectDungeon(state: DungeonState, intent: DungeonAutoColle
   const loot = floor.loot?.find(item => item.id === intent.lootId && item.slot === intent.slot &&
     item.cell === intent.destination && item.remaining > 0);
   if (!loot || !cleared.includes(intent.slot)) return fail('staleLoot');
-  if (floor.exploration.pois.some(poi => !cleared.includes(poi.encounterSlot) && poiCell(poi, map.width) === intent.destination)) return fail('occupiedLoot');
+  if (dungeonContactAt(floor, intent.destination, map.width)) return fail('occupiedLoot');
   // Share the travel projection so automatic pickup never enters a stair the step reducer would travel.
   if (intent.destination === floor.descriptor.upstairs && dungeonStairStatus(state, 'ascend') === 'available' ||
       intent.destination === floor.descriptor.downstairs && dungeonStairStatus(state, 'descend') === 'available') return fail('automaticStairs');

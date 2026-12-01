@@ -561,6 +561,27 @@ export function dungeonContactApproach(slot: number, seed = 13) {
   throw Error('No two-step contact approach');
 }
 
+/** Two seeded live slots sharing a legal approach tile, with a player turn first on contact. */
+export function adjacentDungeonContacts() {
+  for (let seed = 1; seed <= 128; seed++) {
+    const base = freshDungeon(`adjacent-contacts-${seed}`, seed), floor = base.floors[0], map = floorMap(floor.descriptor);
+    const occupied = floor.exploration.pois.map(poi => poiCell(poi, map.width));
+    const [, rival, target] = occupied;
+    const nearRival = neighbors(rival, map.width, map.height);
+    const origin = neighbors(target, map.width, map.height).find(cell =>
+      map.cells[cell] && nearRival.includes(cell) && !occupied.includes(cell));
+    if (origin === undefined) continue;
+    const exploration = movableExploration(floor.exploration, floor.descriptor.seed, floor.completed, base.phase);
+    const state = checkedDungeon(readDungeon(atCell({ ...base, floors: [{ ...floor, exploration }] }, origin)));
+    // A first enemy turn would advance the published revision before the browser reaches player input.
+    const entered = stepDungeon(state, { id: state.id, depth: state.depth, revision: state.revision, destination: target });
+    const battle = entered.ok ? entered.state.activeBattle : null;
+    if (battle?.units.find(unit => unit.id === battle.initiative[battle.activeIndex])?.side !== 'player') continue;
+    return { state, origin, rival, target };
+  }
+  throw Error('No shared approach for two seeded encounter markers');
+}
+
 /** Saved production roster at a staged player turn beside the two Warriors. */
 export function hobgoblinDungeonBoundary() {
   for (let seed = 0; seed < 128; seed++) {

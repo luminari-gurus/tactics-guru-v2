@@ -255,7 +255,11 @@ export class DungeonSession {
       return this.publishSpatial(candidate, input);
     }, false, !this.unsaved);
   }
-  startEncounter() { return this.mutate(() => this.startEncounterNow(), null, !this.unsaved); }
+  async startEncounter() {
+    // This battle already passed encounter admission. Opening it leaves pending saves on the writer queue.
+    if (this.current.phase === 'battle') return this.startEncounterNow();
+    return this.mutate(() => this.startEncounterNow(), null, !this.unsaved);
+  }
   private startEncounterNow(): BattleSession | null {
     if (this.disposed) return null;
     if (this.battle && !['ended','disposed'].includes(this.battle.phase)) return this.battle;
