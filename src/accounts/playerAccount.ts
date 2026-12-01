@@ -256,9 +256,21 @@ export class PlayerAccount {
     return { id: data.id, alias: data.alias };
   }
 
-  async startRankedDungeon(owner: string, startKey: string) {
+  rankedStartStorageKey(owner: string) {
+    return `${this.rankedNamespace}:ranked-start:${owner}`;
+  }
+
+  pendingRankedStart(owner: string): string | undefined {
+    if (this.rankedOwner !== owner) return;
+    try {
+      const key = sessionStorage.getItem(this.rankedStartStorageKey(owner));
+      if (key && /^[A-Za-z0-9_-]{1,128}$/.test(key)) return key;
+    } catch { /* This browser cannot recover a pending start without tab storage. */ }
+  }
+
+  async startRankedDungeon(owner: string, startKey: string, mode: 'start' | 'recover' = 'start') {
     if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
-    const data = await this.request('attempts', 'POST', { startKey });
+    const data = await this.request(mode === 'recover' ? 'attempts/recover' : 'attempts', 'POST', { startKey });
     if (!isRankedDungeonAdmission(data, owner)) {
       if (isPlainRecord(data) && data.playerId === owner && ['abandoned', 'replaced', 'finished'].includes(String(data.status)))
         throw new AccountError('rankedAttemptClosed');

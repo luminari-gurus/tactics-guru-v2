@@ -123,9 +123,12 @@ async function startApi(t, db, auth, tokenFile) {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
     assert.equal((await exited)[0], 0);
   });
-  for await (const chunk of child.stdout) {
+  for await (const chunk of child.stdout.iterator({ destroyOnReturn: false })) {
     const port = /listening on port (\d+)/.exec(chunk.toString())?.[1];
-    if (port) return `http://127.0.0.1:${port}`;
+    if (port) {
+      child.stdout.resume();
+      return `http://127.0.0.1:${port}`;
+    }
   }
   throw new Error('Leaderboard API exited during startup');
 }
@@ -156,7 +159,7 @@ function profileRequest(page) {
     && response.request().method() === 'POST');
 }
 
-async function verifyRankedJourney(page, api, owner, authorization) {
+async function verifyRankedJourney(page, api, owner, authorization, setTesterEnabled) {
   const scripts = await createVite({ configFile: false, publicDir: false, server: { middlewareMode: true, ws: false } });
   const { dungeonSnapshot, walkDungeon, settledDungeonSnapshot } = await scripts.ssrLoadModule('/tests/helpers/dungeonTraversal.ts');
   const { playUndo, endTurn } = await scripts.ssrLoadModule('/tests/helpers/battlePolicy.ts');
@@ -196,8 +199,14 @@ async function verifyRankedJourney(page, api, owner, authorization) {
     await page.route(collection, loseResponse, { times: 1 });
     await page.getByRole('button', { name: 'Begin ranked dungeon' }).click();
     await expect(page.getByRole('heading', { name: 'Ranked dungeon unavailable' })).toBeVisible();
-    const recovered = page.waitForResponse(response => response.url() === collection && response.request().method() === 'POST');
-    await page.getByRole('button', { name: 'Retry ranked start' }).click();
+    setTesterEnabled(false);
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await openRecords(page, false);
+    await expect(page.getByRole('button', { name: 'Ranked dungeon', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Recover ranked start', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Recover ranked start?' })).toBeVisible();
+    const recovered = page.waitForResponse(response => response.url() === collection + '/recover' && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Recover issued attempt' }).click();
     const receipt = await recovered;
     assert.equal(receipt.request().postDataJSON().startKey, startKey);
     assert.deepEqual(await receipt.json(), lost);
@@ -314,6 +323,7 @@ async function verifyRankedJourney(page, api, owner, authorization) {
     assert.equal((await getAttempt(started.id)).status, 'finished');
     await page.getByRole('button', { name: 'Close', exact: true }).click();
 
+    setTesterEnabled(true);
     // Explicitly abandon while offline. Only the original owner can deliver the retirement on reconnect.
     await openRanked();
     await page.getByRole('button', { name: 'Begin ranked dungeon' }).click();
@@ -392,7 +402,8 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
   const outDir = join(directory, 'web');
   await exec('npm', ['run', 'build:bundle', '--', `--base=${base}`, `--outDir=${outDir}`], {
     env: { ...process.env, VITE_LEADERBOARD_API_ORIGIN: api, VITE_LEADERBOARD_SUPABASE_URL: auth.origin,
-      VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: key },
+      VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: key, VITE_POSTHOG_KEY: 'phc_local663',
+      VITE_POSTHOG_HOST: 'https://us.i.posthog.com', VITE_POSTHOG_ENABLED: 'true', VITE_POSTHOG_TEST_OPT_IN: 'true' },
   });
   const web = await preview({ base, configLoader: 'bundle', build: { outDir }, preview: { host: '127.0.0.1', port: 4175, strictPort: true } });
   t.after(() => web.close());
@@ -412,6 +423,16 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     sub.after(() => browser.close());
     const first = await browser.newContext({ ...device, ignoreHTTPSErrors: true });
     const second = await browser.newContext({ ...device, ignoreHTTPSErrors: true });
+    let testerId;
+    let flagUnavailable = false;
+    const flagEndpoint = 'https://us.i.posthog.com/flags/?v=2';
+    for (const context of [first, second]) await context.route(flagEndpoint, async route => {
+      const input = route.request().postDataJSON();
+      assert.deepEqual(Object.keys(input).sort(), ['distinct_id', 'flag_keys_to_evaluate', 'token']);
+      assert.deepEqual(input.flag_keys_to_evaluate, ['global-leaderboard']);
+      if (flagUnavailable) return route.abort();
+      return route.fulfill({ json: { flags: { 'global-leaderboard': { enabled: input.distinct_id === testerId } } } });
+    });
     const a = await first.newPage();
     const b = await second.newPage();
     const mailA = name.replaceAll(' ', '-').toLowerCase() + '-' + firstEmail;
@@ -422,35 +443,8 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await openRecords(a, touch);
     await expect(a.getByRole('region', { name: 'Device records' })).toContainText('No finished journeys recorded yet.');
     const route = `${api}/leaderboard/standings`;
-    let release;
-    const blocked = new Promise(resolve => { release = resolve; });
-    await a.route(route, async intercept => { await blocked; await intercept.continue(); }, { times: 1 });
-    try {
-      if (touch) await openGlobal(a, touch);
-      else {
-        const deviceTab = a.getByRole('tab', { name: 'Device' });
-        await deviceTab.focus();
-        await a.keyboard.press('ArrowRight');
-        await expect(a.getByRole('tab', { name: 'Global' })).toBeFocused();
-        await expect(a.getByRole('tab', { name: 'Global' })).toHaveAttribute('aria-selected', 'true');
-      }
-      await expect(recordsPanel(a)).toContainText('Loading global standings');
-    } finally { release(); }
-    await expect(recordsPanel(a)).toContainText('Ranked by floors cleared, then battles won');
-    await expect(recordsPanel(a)).toContainText('Sign in to see your rank');
-    if (!publishedRows) await expect(recordsPanel(a)).toContainText('No verified ranked finishes yet.');
-    else {
-      assert.deepEqual(await recordsPanel(a).locator('tbody tr').allTextContents(), publishedRows);
-      const dialog = a.getByRole('dialog');
-      assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
-    }
-    const boards = recordsPanel(a).getByRole('combobox', { name: 'Ruleset' });
-    await boards.selectOption('previous-board');
-    await expect(recordsPanel(a)).toContainText('Ruleset previous-board.');
-    await expect(recordsPanel(a)).toContainText('No verified ranked finishes yet.');
-    await boards.selectOption('');
-    await expect(recordsPanel(a)).toContainText(`Ruleset ${rankedDungeonV1.id}.`);
-    await activateButton(a.getByRole('tab', { name: 'Device', exact: true }), touch);
+    await expect(a.getByRole('tab', { name: 'Global' })).toHaveCount(0);
+    await expect(a.getByRole('button', { name: 'Ranked dungeon', exact: true })).toHaveCount(0);
 
     auth.flags.rateLimited = true;
     await send(a, mailA, touch);
@@ -502,9 +496,45 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     assert.equal(await returning.evaluate(email => JSON.stringify({ ...localStorage, ...sessionStorage }).includes(email), mailA), false);
     assert.equal(await returning.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }).includes('fixture-refresh-token')), false);
 
+    await expect(account(returning)).toContainText(firstProfile.id);
+    testerId = firstProfile.id;
+    flagUnavailable = true;
+    await returning.goto(home + '?game=dungeon&entry=ranked');
+    await expect(returning.getByRole('button', { name: 'Hall of Records' })).toBeVisible();
+    flagUnavailable = false;
     await returning.reload();
     await openRecords(returning, touch);
     await expect(account(returning)).toContainText(`Signed in as ${alias}.`);
+
+    let release;
+    const blocked = new Promise(resolve => { release = resolve; });
+    await returning.route(route, async intercept => { await blocked; await intercept.continue(); }, { times: 1 });
+    try {
+      if (touch) await openGlobal(returning, touch);
+      else {
+        const deviceTab = returning.getByRole('tab', { name: 'Device' });
+        await deviceTab.focus();
+        await returning.keyboard.press('ArrowRight');
+        await expect(returning.getByRole('tab', { name: 'Global' })).toBeFocused();
+        await expect(returning.getByRole('tab', { name: 'Global' })).toHaveAttribute('aria-selected', 'true');
+      }
+      await expect(recordsPanel(returning)).toContainText('Loading global standings');
+    } finally { release(); }
+    await expect(recordsPanel(returning)).toContainText('Ranked by floors cleared, then battles won');
+    await expect(recordsPanel(returning)).toContainText('Your rank on the current board');
+    if (!publishedRows) await expect(recordsPanel(returning)).toContainText('No verified ranked finishes yet.');
+    else {
+      assert.deepEqual(await recordsPanel(returning).locator('tbody tr').allTextContents(), publishedRows);
+      const dialog = returning.getByRole('dialog');
+      assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
+    }
+    const boards = recordsPanel(returning).getByRole('combobox', { name: 'Ruleset' });
+    await boards.selectOption('previous-board');
+    await expect(recordsPanel(returning)).toContainText('Ruleset previous-board.');
+    await expect(recordsPanel(returning)).toContainText('No verified ranked finishes yet.');
+    await boards.selectOption('');
+    await expect(recordsPanel(returning)).toContainText(`Ruleset ${rankedDungeonV1.id}.`);
+    await activateButton(returning.getByRole('tab', { name: 'Device', exact: true }), touch);
 
     await send(b, mailA, touch);
     await expect(account(b).getByRole('status')).toContainText('Check your email.');
@@ -514,7 +544,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     assert.equal((await secondProfileResp.json()).id, firstProfile.id);
     await expect(account(b)).toContainText(`Signed in as ${alias}.`);
 
-    const captured = isChromium ? await verifyRankedJourney(returning, api, firstProfile.id, firstToken) : undefined;
+    const captured = isChromium ? await verifyRankedJourney(returning, api, firstProfile.id, firstToken, enabled => { testerId = enabled ? firstProfile.id : undefined; }) : undefined;
     if (captured) {
       await returning.goto(home);
       await openRecords(returning, touch);
@@ -552,11 +582,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     if (touch) await signOut.tap(); else await signOut.click();
     await expect(account(returning).getByRole('status')).toContainText('Signed out. Enter an email');
     await expect(account(returning)).not.toContainText(alias);
-    if (captured) {
-      await expect(recordsPanel(returning)).toContainText('Sign in to see your rank');
-      await expect(recordsPanel(returning)).not.toContainText('Verified ·');
-      await expect(recordsPanel(returning).getByRole('table')).toContainText(alias);
-    }
+    await expect(returning.getByRole('tab', { name: 'Global' })).toHaveCount(0);
     assert.equal((await readAttempt(firstToken)).status, 401);
     assert.equal((await readAttempt(await secondProfileResp.request().headerValue('authorization'))).status, 200);
     await send(returning, mailB, touch);
@@ -568,9 +594,8 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     if (captured) {
       assert.deepEqual(await captured.readJournal(), captured.retained);
       await expect(returning.getByRole('status', { name: 'Ranked dungeon finishes' })).toBeHidden();
-      await openGlobal(returning, touch);
-      await expect(recordsPanel(returning)).toContainText('No ranked finishes submitted yet.');
-      await expect(recordsPanel(returning)).not.toContainText('Verified ·');
+      await expect(returning.getByRole('tab', { name: 'Global' })).toHaveCount(0);
+      await expect(returning.getByRole('button', { name: 'Ranked dungeon', exact: true })).toHaveCount(0);
       const sandbox = await first.newPage();
       const external = [];
       await sandbox.route(`${api}/**`, route => { external.push(route.request().url()); return route.abort(); });

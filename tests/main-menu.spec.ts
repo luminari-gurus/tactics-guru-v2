@@ -450,7 +450,8 @@ test('main menu: unavailable storage and failed artwork keep native actions usab
  await expect(page.getByRole('heading',{name:'Tactics Guru'})).toBeVisible();await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeDisabled();
  await expect(page.getByRole('button',{name:'Save recovery',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByText('Privacy & analytics', {exact:true}).click();
- await expect(page.getByRole('dialog').locator('[data-telemetry-status]')).toBeVisible();await page.getByRole('checkbox',{name:'Allow anonymous analytics and error reports',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('could not save your preference');
+ await expect(page.getByRole('dialog')).toContainText('sends your stable Leaderboard player ID to PostHog');
+ await expect(page.getByRole('dialog').locator('[data-telemetry-status]')).toBeVisible();await page.getByRole('checkbox',{name:'Allow anonymous analytics, error reports, and leaderboard access checks',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('could not save your preference');
  await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
  const newGame=page.getByRole('button',{name:'New Game',exact:true});
  if(isMobile)await newGame.tap();else await newGame.click();

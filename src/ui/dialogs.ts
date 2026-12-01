@@ -23,7 +23,7 @@ export class BattleDialogs {
     this.element.addEventListener('cancel',e=>{e.preventDefault();if(this.cancel)this.close(this.cancel);},{signal});
     this.element.addEventListener('keydown',e=>{
       if(e.key!=='Tab')return;
-      const buttons=[...this.element.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+      const buttons=[...this.element.querySelectorAll<HTMLButtonElement>('button:not(:disabled):not([hidden])')];
       if(!buttons.length){e.preventDefault();return;}
       // WebKit's native Tab policy can skip buttons and leave the document.
       // Own the complete cycle, including focus initially on the dialog itself.

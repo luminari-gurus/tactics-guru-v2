@@ -7,7 +7,8 @@ import { runCommand } from './verification-timings.mjs';
 
 export const stages = [
   ['tooling', ['exec', '--no', '--', 'node', '--test', 'tests/tooling/verify-pr.test.mjs', 'tests/tooling/verify-full.test.mjs']],
-  ['units', ['run', 'test:unit', '--', '--reporter=json']],
+  // Bound contention between CPU-heavy suites and asset reads on the shared runner.
+  ['units', ['run', 'test:unit', '--', '--maxWorkers=4', '--reporter=json']],
   ['typecheck', ['run', 'typecheck']],
   ['leaderboard', ['run', 'test:leaderboard']],
   ['build-integration', ['run', 'test:build', '--', '--reporter=json']],

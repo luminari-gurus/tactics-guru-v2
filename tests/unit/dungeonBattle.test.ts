@@ -256,6 +256,7 @@ it.each([[10, 11], [10, 15]])('saves a draught in checkpoint/battle formats %i/%
   }
 });
 
+// This plays two encounters and validates the dungeon state after each command.
 it('settles the last earned draught after playing the next encounter to completion', () => {
   const witness = dungeonVictoryBoundary(13);
   assert(witness);
@@ -301,7 +302,7 @@ it('settles the last earned draught after playing the next encounter to completi
   const encoded = encodeDungeon(dungeon);
   assert(encoded.ok);
   expect(decodeDungeon(encoded.text)).toEqual({ ok: true, state: dungeon });
-});
+}, 15_000);
 
 function legacyShamanBattle() {
   const fixture = 'tests/fixtures/saves/issue-476';

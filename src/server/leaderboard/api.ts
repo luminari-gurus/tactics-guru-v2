@@ -86,17 +86,18 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
   const profilePath = request.url === '/leaderboard/account/profile';
   const recordsPath = request.url === '/leaderboard/account/records';
   const startPath = request.url === '/leaderboard/account/attempts';
+  const recoverStart = request.url === '/leaderboard/account/attempts/recover';
   const finish = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})\/finish$/.exec(request.url ?? '');
   const attempt = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})$/.exec(request.url ?? '');
-  if (!options.verifySession || (!sessionPath && !profilePath && !recordsPath && !startPath && !attempt && !finish)) {
+  if (!options.verifySession || (!sessionPath && !profilePath && !recordsPath && !startPath && !recoverStart && !attempt && !finish)) {
     return send(response, 404, { error: 'notFound' });
   }
   if (!allowOrigin(request, response, options)) return;
 
-  const methods = sessionPath ? ['POST', 'DELETE'] : startPath ? ['POST'] : finish ? ['GET', 'POST']
+  const methods = sessionPath ? ['POST', 'DELETE'] : (startPath || recoverStart) ? ['POST'] : finish ? ['GET', 'POST']
     : recordsPath ? ['GET'] : profilePath ? ['GET', 'PATCH', 'DELETE'] : ['GET', 'PATCH'];
   const failAdmission = (status: number, error: string) => {
-    store.pilot.admission(error);
+    if (startPath) store.pilot.admission(error);
     send(response, status, { error });
   };
   const authRequired = () => {
@@ -106,7 +107,7 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
   if (request.method === 'OPTIONS') {
     const method = request.headers['access-control-request-method'];
     const headers = request.headers['access-control-request-headers']?.toLowerCase().split(',').map(name => name.trim());
-    const json = startPath || (finish && method === 'POST') || method === 'PATCH';
+    const json = startPath || recoverStart || (finish && method === 'POST') || method === 'PATCH';
     if (!request.headers.origin || !method || !methods.includes(method)
       || headers?.some(name => name !== 'authorization' && !(json && name === 'content-type'))) {
       return send(response, 403, { error: 'preflightDenied' });
@@ -156,14 +157,20 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
     response.writeHead(204, { 'Cache-Control': 'no-store' });
     return response.end();
   }
-  if (startPath) {
+  if (startPath || recoverStart) {
     const startKey = await jsonBody(request, response, 'startKey');
     if (startKey === undefined) {
-      store.pilot.admission('invalidBody');
+      if (startPath) store.pilot.admission('invalidBody');
       return;
     }
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(startKey)) return failAdmission(400, 'invalidStartKey');
     if (store.isSessionRevoked(session) || session.expiresAt <= Date.now()) return authRequired();
+    if (recoverStart) {
+      const issued = store.getAttemptByStartKey(profile.id, startKey);
+      if (!issued) return send(response, 404, { error: 'rankedStartNotFound' });
+      if (issued.status === 'open' && Date.now() >= issued.ruleset.finishBy) return send(response, 409, { error: 'attemptExpired' });
+      return send(response, 200, issued);
+    }
     if (!store.getPlayer(session.issuer, session.subject)?.alias) return failAdmission(409, 'aliasRequired');
     const admissions = options.admissions ?? 'closed';
     const admit = admissions === 'open' || (admissions !== 'closed' && admissions.has(profile.id));

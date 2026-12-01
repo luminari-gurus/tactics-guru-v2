@@ -212,16 +212,19 @@ export class LeaderboardStore {
   startAttempt(playerId: string, startKey: string, clock: () => number = Date.now, admit = true): StoredAttempt | undefined {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(startKey)) throw new TypeError('Invalid start request key');
     return transaction(this.db, () => {
-      const lookup = this.db.prepare(attemptFields + ' AND a.start_key = ?');
-      const existing = storedAttempt(lookup.get(playerId, startKey));
+      const existing = this.getAttemptByStartKey(playerId, startKey);
       if (existing || !admit) return existing;
       const now = clock();
       const ruleset = this.db.prepare('SELECT id FROM rulesets WHERE opens_at <= ? AND ? < closes_at').get(now, now);
       if (!ruleset) return undefined;
       this.db.prepare(`INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at)
         VALUES (?, ?, ?, ?, ?, 'open', ?)`).run(randomUUID(), playerId, startKey, ruleset.id as string, randomInt(2 ** 32), now);
-      return storedAttempt(lookup.get(playerId, startKey))!;
+      return this.getAttemptByStartKey(playerId, startKey)!;
     });
+  }
+
+  getAttemptByStartKey(playerId: string, startKey: string): StoredAttempt | undefined {
+    return storedAttempt(this.db.prepare(attemptFields + ' AND a.start_key = ?').get(playerId, startKey));
   }
 
   getAttempt(playerId: string, runId: string): StoredAttempt | undefined {

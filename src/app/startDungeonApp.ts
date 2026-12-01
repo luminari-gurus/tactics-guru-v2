@@ -1,3 +1,4 @@
+import { leaderboardEnabled } from '../accounts/leaderboardFlag';
 import { AccountError, createPlayerAccount } from '../accounts/playerAccount';
 import { rankedFinishMessage } from '../persistence/rankedFinishOutbox';
 import { watchRankedFinishes } from '../ui/rankedFinishes';
@@ -220,22 +221,32 @@ async function requestNew(){
  if (account) choices.push({ id: 'dungeon-review-ranked', label: 'Start ranked dungeon', run: () => reviewRanked(review), keepOpen: true });
  choices.push({id:'dungeon-cancel-new',label:'Cancel',run:cancelNew});
  dialogs.showChoices('Start new dungeon?','End this unfinished journey and replace this device’s dungeon save with a full party and empty inventory? Replacing an unfinished ranked attempt on your account closes it without a score. Export saved progress first if needed.',choices,cancelNew);
+ const rankedChoice = dialogs.element.querySelector<HTMLButtonElement>('#dungeon-review-ranked');
+ if (rankedChoice) {
+  rankedChoice.hidden = true;
+  void leaderboardEnabled(account).then(enabled => { rankedChoice.hidden = !enabled; });
+ }
 }
 function cancelNew() {
  if (startup) goToMenu();
  else { render(); screen.querySelector<HTMLElement>('h1')?.focus(); }
 }
-function reviewRanked(review: ReturnType<DungeonSession['inspect']>) {
- dialogs.showChoices('Start ranked dungeon?',
-  'Start a new dungeon with the leaderboard’s seed and rules. This replaces this device’s dungeon save. Replacing or abandoning an unfinished ranked attempt on your account closes it without a score.', [
-   { id: 'dungeon-confirm-ranked', label: 'Begin ranked dungeon', run: () => replace(review, true), keepOpen: true },
+type RankedEntry = 'start' | 'recover';
+function reviewRanked(review: ReturnType<DungeonSession['inspect']>, mode: RankedEntry = 'start') {
+ const recovering = mode === 'recover';
+ dialogs.showChoices(recovering ? 'Recover ranked start?' : 'Start ranked dungeon?',
+  recovering ? 'Recover the ranked attempt already issued to this browser. This replaces this device’s dungeon save.'
+   : 'Start a new dungeon with the leaderboard’s seed and rules. This replaces this device’s dungeon save. Replacing or abandoning an unfinished ranked attempt on your account closes it without a score.', [
+   { id: 'dungeon-confirm-ranked', label: recovering ? 'Recover issued attempt' : 'Begin ranked dungeon', run: () => replace(review, mode), keepOpen: true },
    { id: 'dungeon-cancel-ranked', label: 'Cancel', run: cancelNew },
   ], cancelNew);
 }
-function rankedStartFailure(review: ReturnType<DungeonSession['inspect']>, error: unknown) {
+function rankedStartFailure(review: ReturnType<DungeonSession['inspect']>, mode: RankedEntry, error: unknown) {
  const messages: Record<string, string> = {
   aliasRequired: 'Choose a public alias in the Hall of Records before starting ranked play.',
   sessionEnded: 'Sign in through the Hall of Records before starting ranked play.',
+  leaderboardUnavailable: 'Ranked play is unavailable for this account.',
+  rankedStartNotFound: 'No issued ranked attempt was found for this request.',
   admissionsClosed: 'The leaderboard is closed to new ranked attempts for this account.',
   noOpenRuleset: 'The leaderboard is closed to new ranked attempts.',
   storageUnavailable: 'This browser could not save the ranked dungeon.',
@@ -250,8 +261,8 @@ function rankedStartFailure(review: ReturnType<DungeonSession['inspect']>, error
   messages[code] ?? 'The leaderboard could not start your ranked dungeon. You can retry or start a local dungeon.', [
    { id: 'dungeon-retry-ranked', label: 'Retry ranked start', run: () => {
     const current = session.inspect();
-    if (reviewed(current)) void replace(current, true);
-    else reviewRanked(current);
+    if (reviewed(current)) void replace(current, mode);
+    else reviewRanked(current, mode);
    }, keepOpen: true },
    { id: 'dungeon-start-local', label: 'Start local dungeon', run: () => {
     const current = session.inspect();
@@ -264,26 +275,34 @@ function rankedStartFailure(review: ReturnType<DungeonSession['inspect']>, error
    { id: 'dungeon-cancel-ranked-failure', label: 'Cancel', run: cancelNew },
   ], cancelNew);
 }
-async function replace(review: ReturnType<DungeonSession['inspect']>, requestRanked = false) {
+async function replace(review: ReturnType<DungeonSession['inspect']>, requestRanked?: RankedEntry) {
  cancelAutomaticStep();
  if (!live || replacing) return;
  replacing = true; render();
- dialogs.showChoices('Preparing new dungeon', requestRanked ? 'Requesting a ranked attempt.' : 'Starting your next journey.', []);
+ dialogs.showChoices('Preparing new dungeon', requestRanked === 'recover' ? 'Looking for your issued ranked attempt.'
+  : requestRanked ? 'Requesting a ranked attempt.' : 'Starting your next journey.', []);
  try {
-  let registration: { storageKey: string; startKey: string } | undefined;
+  let pendingStartStorageKey: string | undefined;
   let admission;
   if (requestRanked) {
    if (!account?.canConnect) throw new AccountError('sessionEnded');
    const profile = await account.profile();
-   if (!profile.alias) throw new AccountError('aliasRequired');
-   const storageKey = `${account.rankedNamespace}:ranked-start:${profile.id}`;
+   const mode = requestRanked === 'start' && await leaderboardEnabled(account) ? 'start' : 'recover';
+   if (!live) return;
+   const pending = account.pendingRankedStart(profile.id);
+   if (mode === 'start' && !profile.alias) throw new AccountError('aliasRequired');
+   if (mode === 'recover' && !pending) {
+    throw new AccountError(requestRanked === 'recover' ? 'rankedStartNotFound' : 'leaderboardUnavailable');
+   }
+   const storageKey = account.rankedStartStorageKey(profile.id);
+   const startKey = pending ?? crypto.randomUUID();
+   if (!pending) {
+    try { sessionStorage.setItem(storageKey, startKey); }
+    catch { throw new AccountError('storageUnavailable'); }
+   }
+   pendingStartStorageKey = storageKey;
    try {
-    const startKey = sessionStorage.getItem(storageKey) ?? crypto.randomUUID();
-    sessionStorage.setItem(storageKey, startKey);
-    registration = { storageKey, startKey };
-   } catch { throw new AccountError('storageUnavailable'); }
-   try {
-    admission = await account.startRankedDungeon(profile.id, registration.startKey);
+    admission = await account.startRankedDungeon(profile.id, startKey, mode);
    } catch (error) {
     if (error instanceof AccountError && ['rankedAttemptClosed', 'attemptExpired'].includes(error.code)) sessionStorage.removeItem(storageKey);
     throw error;
@@ -300,12 +319,12 @@ async function replace(review: ReturnType<DungeonSession['inspect']>, requestRan
   replacing = false;
   if (!live) return;
   if (!accepted) {
-   if (requestRanked) rankedStartFailure(review, new AccountError('storageUnavailable'));
+   if (requestRanked) rankedStartFailure(review, requestRanked, new AccountError('storageUnavailable'));
    else { render(); recovery(); }
    return;
   }
-  if (registration) {
-   try { sessionStorage.removeItem(registration.storageKey); } catch { /* Next retry recognizes the installed run ID. */ }
+  if (pendingStartStorageKey) {
+   try { sessionStorage.removeItem(pendingStartStorageKey); } catch { /* Next retry recognizes the installed run ID. */ }
   }
   clearPendingDefeat();
   startup = false; stop(); dialogs.close(); render();
@@ -314,7 +333,7 @@ async function replace(review: ReturnType<DungeonSession['inspect']>, requestRan
   if (session.hasUnsavedProgress) recovery();
  } catch (error) {
   replacing = false;
-  if (live && requestRanked) rankedStartFailure(review, error);
+  if (live && requestRanked) rankedStartFailure(review, requestRanked, error);
   else if (live) recovery();
  } finally { replacing = false; }
 }
@@ -523,7 +542,18 @@ if(!storage){
  const entryIntent=consumeEntryIntent();
  const review=session.inspect();
  void session.history?.reconcileDungeonDefeat(review);
- if (entryIntent === 'ranked' && account) reviewRanked(review);
+ if (entryIntent === 'ranked-recovery') {
+  const owner = account?.rankedOwner;
+  if (owner && account?.expiresAt && account.expiresAt > Date.now() && account.pendingRankedStart(owner)) {
+   reviewRanked(review, 'recover');
+  } else goToMenu();
+ } else if (entryIntent === 'ranked') {
+  void leaderboardEnabled(account).then(enabled => {
+   if (!live) return;
+   if (enabled) reviewRanked(review);
+   else goToMenu();
+  });
+ }
  else if(entryIntent==='new'){
   let approved: MenuDungeonReview | null=null;
   try {
