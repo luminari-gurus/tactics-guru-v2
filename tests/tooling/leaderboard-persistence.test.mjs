@@ -326,6 +326,69 @@ async function startApi(environment) {
   };
 }
 
+test('historical restore preserves revocations and deletions while requiring fresh access tokens', async t => {
+  const directory = await temporary(t);
+  const live = join(directory, 'live.sqlite');
+  const snapshot = join(directory, 'restore.sqlite');
+  const certPath = join(directory, 'provider.pem');
+  const keyPath = join(directory, 'provider.key');
+  await command('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', keyPath, '-out', certPath]);
+  const provider = await startIdentityProvider(t, { key: await readFile(keyPath), cert: await readFile(certPath) });
+  const retainedSubject = randomUUID();
+  const deletedSubject = randomUUID();
+  provider.addUser(retainedSubject, 'retained@example.invalid');
+  provider.addUser(deletedSubject, 'deleted@example.invalid');
+  const cutoff = Math.floor(Date.now() / 1000) - 30;
+  const signedOutSession = randomUUID();
+  const old = provider.token(retainedSubject, { session_id: signedOutSession, iat: cutoff - 1 });
+  const deleted = provider.token(deletedSubject, { iat: cutoff - 1 });
+  const env = { ...provider.env, LEADERBOARD_DB_PATH: live, LEADERBOARD_HOST: '127.0.0.1',
+    LEADERBOARD_PORT: '0', NODE_EXTRA_CA_CERTS: certPath };
+  const source = await startApi(env);
+  t.after(source.stop);
+  const session = '/leaderboard/account/session';
+  const profile = '/leaderboard/account/profile';
+  const request = (api, path, method, token) => api.fetch(path, {
+    method, headers: { Authorization: `Bearer ${token}` },
+  });
+
+  const retained = await request(source, session, 'POST', old);
+  assert.equal(retained.status, 200);
+  const originalProfile = await retained.json();
+  assert.equal((await request(source, session, 'POST', deleted)).status, 200);
+  await command(process.execPath, [entry, 'backup', snapshot], { env });
+  assert.equal((await request(source, session, 'DELETE', old)).status, 204);
+  assert.equal((await request(source, profile, 'GET', old)).status, 401);
+  assert.equal((await request(source, profile, 'DELETE', deleted)).status, 204);
+
+  const restoreEnv = { ...env, LEADERBOARD_DB_PATH: snapshot,
+    LEADERBOARD_SESSION_ISSUED_AFTER: new Date(cutoff * 1000).toISOString().replace('.000Z', 'Z') };
+  for (const records of ['deletions', 'session-revocations']) {
+    const { stdout } = await command(process.execPath, [entry, 'moderate', `export-${records}`], { env });
+    const restoredMarkers = spawnSync(process.execPath, [entry, 'moderate', `restore-${records}`], {
+      env: restoreEnv, input: stdout, encoding: 'utf8',
+    });
+    assert.equal(restoredMarkers.status, 0, restoredMarkers.stderr);
+  }
+  const { stdout: recoveredRevocations } = await command(
+    process.execPath, [entry, 'moderate', 'export-session-revocations'], { env: restoreEnv },
+  );
+  assert.deepEqual(JSON.parse(recoveredRevocations), [{ issuer: provider.issuer, sessionId: signedOutSession }]);
+  const recovered = await startApi(restoreEnv);
+  t.after(recovered.stop);
+
+  assert.equal((await request(recovered, session, 'POST', old)).status, 401);
+  assert.equal((await request(recovered, session, 'POST', provider.token(retainedSubject, { iat: cutoff }))).status, 401);
+  assert.equal((await request(recovered, session, 'POST', provider.token(retainedSubject))).status, 401);
+  const fresh = await request(recovered, session, 'POST', provider.token(retainedSubject, { iat: cutoff + 1 }));
+  assert.equal(fresh.status, 200);
+  assert.deepEqual(await fresh.json(), originalProfile);
+  const stillDeleted = await request(recovered, session, 'POST', provider.token(deletedSubject, { iat: cutoff + 1 }));
+  assert.equal(stillDeleted.status, 410);
+  assert.deepEqual(await stillDeleted.json(), { error: 'accountDeleted' });
+});
+
 test('API stays online during backup and returns identical rows and identities after isolated restore and restart', { timeout: 30_000 }, async t => {
   const directory = await temporary(t);
   const source = join(directory, 'source.sqlite');

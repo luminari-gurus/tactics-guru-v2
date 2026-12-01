@@ -1,7 +1,12 @@
-export interface VerifiedSession {
+import { isPlainRecord } from '../../domain/validation';
+
+export interface ProviderSession {
   readonly issuer: string;
-  readonly subject: string;
   readonly sessionId: string;
+}
+
+export interface VerifiedSession extends ProviderSession {
+  readonly subject: string;
   readonly expiresAt: number;
 }
 
@@ -9,9 +14,16 @@ export type VerifySession = (token: string) => Promise<VerifiedSession | undefin
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
+export function isProviderSession(value: unknown): value is ProviderSession {
+  if (!isPlainRecord(value) || typeof value.issuer !== 'string'
+    || typeof value.sessionId !== 'string' || !uuid.test(value.sessionId)) return false;
+  const issuer = URL.parse(value.issuer);
+  return issuer?.protocol === 'https:' && value.issuer === `${issuer.origin}/auth/v1`;
+}
+
 export class IdentityProviderUnavailable extends Error {}
 
-export function supabaseSessionVerifier(projectUrl?: string, publishableKey?: string): VerifySession | undefined {
+export function supabaseSessionVerifier(projectUrl?: string, publishableKey?: string, issuedAfter?: number): VerifySession | undefined {
   if (!projectUrl && !publishableKey) return undefined;
   if (!projectUrl || !publishableKey?.match(/^sb_publishable_[A-Za-z0-9_-]+$/)) {
     throw new Error('Configure both the Supabase project HTTPS origin and its publishable key');
@@ -39,6 +51,8 @@ export function supabaseSessionVerifier(projectUrl?: string, publishableKey?: st
       || typeof claims.exp !== 'number' || !Number.isSafeInteger(claims.exp) || claims.exp <= Date.now() / 1000) {
       return undefined;
     }
+    if (issuedAfter !== undefined && (typeof claims.iat !== 'number' || !Number.isSafeInteger(claims.iat)
+      || claims.iat >= claims.exp || claims.iat * 1000 <= issuedAfter)) return undefined;
 
     try {
       // Supabase Auth's getUser endpoint validates the bearer token on the provider.

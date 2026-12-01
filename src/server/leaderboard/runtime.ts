@@ -4,11 +4,11 @@ import { isPlainRecord } from '../../domain/validation';
 import { rankedDungeonV1 } from '../../domain/rankedDungeonVersions';
 import { createLeaderboardApi } from './api';
 import { backupLeaderboard } from './backup';
-import { supabaseSessionVerifier } from './session';
+import { isProviderSession, supabaseSessionVerifier } from './session';
 import { LeaderboardStore, type PlayerDeletion } from './store';
 import { workerToken } from './workerCredentials';
 
-function readBoardTime(name: string, value: string | undefined): number {
+function readUtcTime(name: string, value: string | undefined): number {
   if (!value || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)) {
     throw new Error(`${name} must use UTC YYYY-MM-DDTHH:mm:ssZ`);
   }
@@ -68,6 +68,16 @@ export function moderateLeaderboard(action?: string, id?: string): void {
       store.restorePlayerDeletions(input);
       return;
     }
+    if (action === 'export-session-revocations' && !id) {
+      console.log(JSON.stringify(store.sessionRevocations()));
+      return;
+    }
+    if (action === 'restore-session-revocations' && !id) {
+      const input: unknown = JSON.parse(readFileSync(0, 'utf8'));
+      if (!Array.isArray(input) || !input.every(isProviderSession)) throw new Error('Invalid session revocation records');
+      store.restoreSessionRevocations(input);
+      return;
+    }
     if (!id || !rankedIdPattern.test(id)) throw new Error('Supply a player ID or run ID');
     if (action === 'delete-player') {
       const deletion = store.deletePlayer(id);
@@ -76,7 +86,7 @@ export function moderateLeaderboard(action?: string, id?: string): void {
     } else if (action === 'disqualify' || action === 'reinstate') {
       if (!store.setDisqualified(id, action === 'disqualify')) throw new Error('No matching record');
     } else {
-      throw new Error('Choose delete-player, disqualify, reinstate, export-deletions or restore-deletions');
+      throw new Error('Choose delete-player, disqualify, reinstate, export-deletions, restore-deletions, export-session-revocations or restore-session-revocations');
     }
   } finally {
     store.close();
@@ -97,8 +107,8 @@ export async function runLeaderboard(command: string, destination?: string): Pro
   try {
     const { LEADERBOARD_BOARD_OPENS_AT: opens, LEADERBOARD_BOARD_CLOSES_AT: closes, LEADERBOARD_BOARD_FINISH_BY: finish } = env;
     if (opens || closes || finish) {
-      store.publishRuleset({ ...rankedDungeonV1, opensAt: readBoardTime('LEADERBOARD_BOARD_OPENS_AT', opens),
-        closesAt: readBoardTime('LEADERBOARD_BOARD_CLOSES_AT', closes), finishBy: readBoardTime('LEADERBOARD_BOARD_FINISH_BY', finish) });
+      store.publishRuleset({ ...rankedDungeonV1, opensAt: readUtcTime('LEADERBOARD_BOARD_OPENS_AT', opens),
+        closesAt: readUtcTime('LEADERBOARD_BOARD_CLOSES_AT', closes), finishBy: readUtcTime('LEADERBOARD_BOARD_FINISH_BY', finish) });
     }
     if (command === 'migrate') {
       store.close();
@@ -115,7 +125,9 @@ export async function runLeaderboard(command: string, destination?: string): Pro
     }
     const port = Number(env.LEADERBOARD_PORT ?? 8080);
     if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error('Invalid LEADERBOARD_PORT');
-    const verifySession = supabaseSessionVerifier(env.LEADERBOARD_SUPABASE_URL, env.LEADERBOARD_SUPABASE_PUBLISHABLE_KEY);
+    const cutoff = env.LEADERBOARD_SESSION_ISSUED_AFTER;
+    const issuedAfter = cutoff ? readUtcTime('LEADERBOARD_SESSION_ISSUED_AFTER', cutoff) : undefined;
+    const verifySession = supabaseSessionVerifier(env.LEADERBOARD_SUPABASE_URL, env.LEADERBOARD_SUPABASE_PUBLISHABLE_KEY, issuedAfter);
     const workerFile = env.LEADERBOARD_WORKER_TOKEN_FILE;
     const server = createLeaderboardApi(store, { origins: allowedOrigins(env.LEADERBOARD_ALLOWED_ORIGINS), stagingToken, verifySession,
       workerToken: workerFile ? workerToken(workerFile) : undefined,
