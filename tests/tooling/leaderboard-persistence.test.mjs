@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions.ts';
 import { leaderboardMigrations } from '../../src/server/leaderboard/migrations.ts';
 import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
@@ -61,7 +62,7 @@ test('clean install pins identity, enforces owner and start key, rolls over, and
   const sql = new DatabaseSync(database);
   try {
     assert.equal(sql.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
-    assert.equal(sql.prepare('PRAGMA user_version').get().user_version, 4);
+    assert.equal(sql.prepare('PRAGMA user_version').get().user_version, 5);
     const insert = sql.prepare("INSERT INTO ranked_attempts VALUES (?, ?, 'click', ?, 8, 'open', 200)");
     assert.throws(() => insert.run('duplicate', ada, board.id), /UNIQUE/);
     assert.throws(() => insert.run('unowned', 'missing', board.id), /FOREIGN KEY/);
@@ -80,9 +81,10 @@ test('clean install pins identity, enforces owner and start key, rolls over, and
 test('upgrades the exact preceding schema and rejects opening a future schema', async t => {
   const database = join(await temporary(t), 'upgrade.sqlite');
   const old = new DatabaseSync(database);
-  for (const migration of leaderboardMigrations.slice(0, 3)) old.exec(migration);
-  old.exec(`PRAGMA user_version = 3;
+  for (const migration of leaderboardMigrations.slice(0, 4)) old.exec(migration);
+  old.exec(`PRAGMA user_version = 4;
     INSERT INTO player_profiles VALUES ('prior-owner', 'issuer', 'subject', 'Test', 'test', 42);
+    INSERT INTO revoked_provider_sessions VALUES ('issuer', 'revoked');
     INSERT INTO rulesets VALUES ('prior-board', 'policy', 1, 1, 1, 'content', 'score', 100, 200, 250);
     INSERT INTO ranked_attempts VALUES ('prior-run', 'prior-owner', 'prior-key', 'prior-board', 42, 'open', 100);`);
   old.close();
@@ -92,6 +94,7 @@ test('upgrades the exact preceding schema and rejects opening a future schema', 
   assert.equal(upgraded.getPlayer('issuer', 'subject').alias, 'Test');
   assert.equal(upgraded.getAttempt('prior-owner', 'prior-run').seed, 42);
   assert.equal(upgraded.isSessionRevoked({ issuer: 'issuer', sessionId: 'session' }), false);
+  assert.equal(upgraded.isSessionRevoked({ issuer: 'issuer', sessionId: 'revoked' }), true);
   const attempt = upgraded.startAttempt('prior-owner', 'old-profile', () => 123);
   assert.equal(attempt.ruleset.id, 'prior-board');
   assert.deepEqual({ ...upgraded.counts() }, { profiles: 1, rulesets: 1, attempts: 2 });
@@ -171,6 +174,7 @@ async function startApi(environment) {
     exited.then(() => { throw new Error(`API exited during startup: ${stderr}`); }),
   ]);
   return {
+    origin: `http://127.0.0.1:${port}`,
     fetch: (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init),
     stop: async () => {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
@@ -463,4 +467,164 @@ test('bundled replay-worker command handles one bounded job without a database',
   assert.equal(result.status, 'pending', JSON.stringify(result));
   assert.equal(result.work, 24);
   assert.ok(result.checkpoint);
+});
+
+test('durable finish queue survives lost acknowledgements and worker claims and commits one verified result', { timeout: 45_000 }, async t => {
+  const directory = await temporary(t);
+  const filename = join(directory, 'finishes.sqlite');
+  const keyPath = join(directory, 'provider.key');
+  const certPath = join(directory, 'provider.pem');
+  await command('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', keyPath, '-out', certPath]);
+  const provider = await startIdentityProvider(t, { key: await readFile(keyPath), cert: await readFile(certPath) });
+  const subject = randomUUID();
+  const other = randomUUID();
+  provider.addUser(subject, 'first@example.invalid');
+  provider.addUser(other, 'second@example.invalid');
+  const ownerToken = provider.token(subject);
+  const workerSecret = randomBytes(32).toString('base64url');
+  const tokenFile = join(directory, 'worker.token');
+  const checkpointKey = join(directory, 'checkpoint.key');
+  await writeFile(tokenFile, workerSecret, { mode: 0o600 });
+  await writeFile(checkpointKey, randomBytes(32), { mode: 0o600 });
+  const env = { ...provider.env, LEADERBOARD_DB_PATH: filename, LEADERBOARD_HOST: '127.0.0.1', LEADERBOARD_PORT: '0',
+    NODE_EXTRA_CA_CERTS: certPath, LEADERBOARD_WORKER_TOKEN_FILE: tokenFile };
+  const launch = async () => { const current = await startApi(env); t.after(current.stop); return current; };
+  let api = await launch();
+  const fixture = JSON.parse(await readFile(new URL('../fixtures/replays/ranked-dungeon-v1.json', import.meta.url), 'utf8'));
+  const { expected, ...input } = fixture;
+  const runId = randomUUID(), abandoned = randomUUID(), replaced = randomUUID(), invalid = randomUUID();
+  const now = Date.now();
+  const store = new LeaderboardStore(filename);
+  const player = store.ensurePlayer(provider.issuer, subject);
+  store.ensurePlayer(provider.issuer, other);
+  store.publishRuleset({ ...rankedDungeonV1, opensAt: now - 1000, closesAt: now + 120_000, finishBy: now + 180_000 });
+  store.close();
+  const sql = new DatabaseSync(filename);
+  t.after(() => sql.close());
+  for (const id of [runId, abandoned, replaced, invalid]) {
+    sql.prepare(`INSERT INTO ranked_attempts VALUES (?, ?, ?, ?, ?, 'open', ?)`).run(id, player, id, input.rulesetId, input.seed, now);
+  }
+  const body = JSON.stringify(input).replaceAll(input.runId, runId);
+  const finishPath = id => `/leaderboard/account/attempts/${id}/finish`;
+  const request = (path, method, token = ownerToken, body) => api.fetch(path, {
+    method, headers: { Authorization: `Bearer ${token}`, ...(body && { 'Content-Type': 'application/json' }) }, body,
+  });
+  const submit = (id, body, token) => request(finishPath(id), 'POST', token, body);
+  const status = (id, token) => request(finishPath(id), 'GET', token);
+  const claim = () => request('/internal/replay/claim', 'POST', workerSecret);
+  const complete = ({ leaseId, revision }, output) => request('/internal/replay/complete', 'POST', workerSecret,
+    JSON.stringify({ lease: { runId, leaseId, revision }, output }));
+  const read = async (response, code) => { assert.equal(response.status, code); return response.json(); };
+
+  assert.equal((await request('/internal/replay/claim', 'POST')).status, 404);
+  assert.equal((await status(runId, provider.token(other))).status, 404);
+  assert.equal((await submit(runId, body, provider.token(subject, { exp: 1 }))).status, 401);
+  assert.equal((await submit(runId, body, provider.token(other))).status, 404);
+  assert.equal((await submit(runId, ' '.repeat(256 * 1024 + 1))).status, 413);
+  const lost = await submit(runId, body);
+  assert.equal(lost.status, 202);
+  assert.equal(lost.headers.get('location'), finishPath(runId));
+  await lost.body.cancel();
+  await api.stop();
+  api = await launch();
+  const retries = await Promise.all(Array.from({ length: 6 }, () => submit(runId, body, provider.token(subject))));
+  for (const response of retries) assert.deepEqual(await read(response, 202), { runId, status: 'pending' });
+  assert.deepEqual(await read(await status(runId), 200), { runId, status: 'pending' });
+  assert.deepEqual(await read(await submit(runId, body + ' '), 409), { error: 'submissionConflict' });
+
+  const expired = await read(await claim(), 200);
+  assert.equal(expired.revision, 0);
+  assert.equal((await claim()).status, 204);
+  // Model a worker exit before returning the claim by advancing only the lease expiry.
+  sql.prepare('UPDATE ranked_finish_jobs SET lease_until = 1 WHERE run_id = ?').run(runId);
+  const current = await read(await claim(), 200);
+  assert.equal(current.revision, 0);
+  assert.notEqual(current.leaseId, expired.leaseId);
+  const output = await new Promise((resolve, reject) => {
+    const worker = spawn(process.execPath, [entry, 'replay-worker'], {
+      env: { LEADERBOARD_CHECKPOINT_KEY_FILE: checkpointKey }, stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    worker.on('error', reject);
+    worker.stdin.end(JSON.stringify({ ...current, playerId: player }));
+    let raw = '';
+    worker.stdout.on('data', chunk => { raw += chunk; });
+    worker.on('close', code => code === 0 ? resolve(JSON.parse(raw)) : reject(new Error(`Worker exit ${code}`)));
+  });
+  const checkpoint = { status: output.status, checkpoint: output.checkpoint };
+  assert.equal(checkpoint.status, 'pending');
+  assert.equal((await complete(expired, checkpoint)).status, 409);
+  assert.equal((await complete(current, checkpoint)).status, 200);
+  assert.equal((await complete(current, checkpoint)).status, 409);
+  const later = await read(await claim(), 200);
+  assert.equal(later.revision, 1);
+  assert.equal(later.checkpoint, checkpoint.checkpoint);
+  assert.equal((await complete({ ...later, revision: 0 }, checkpoint)).status, 409);
+  sql.prepare('UPDATE ranked_finish_jobs SET lease_until = 1 WHERE run_id = ?').run(runId);
+
+  // Submitted but retired runs cannot score, including work already assigned to a worker.
+  for (const [id, retirement] of [[abandoned, 'abandoned'], [replaced, 'replaced']]) {
+    const retired = await request(`/leaderboard/account/attempts/${id}`, 'PATCH', ownerToken, JSON.stringify({ status: retirement }));
+    assert.equal((await read(retired, 200)).status, retirement);
+    assert.deepEqual(await read(await submit(id, JSON.stringify({ ...input, runId: id })), 409), { error: 'attemptClosed' });
+  }
+  const illegal = JSON.stringify({ ...input, runId: invalid, inputs: [] });
+  assert.equal((await submit(invalid, illegal)).status, 202);
+  const worker = spawn(process.execPath, [entry, 'replay-queue-worker'], {
+    env: { LEADERBOARD_WORKER_API_URL: api.origin, LEADERBOARD_WORKER_TOKEN_FILE: tokenFile,
+      LEADERBOARD_CHECKPOINT_KEY_FILE: checkpointKey }, stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  const done = once(worker, 'exit');
+  t.after(async () => { worker.kill('SIGTERM'); assert.equal((await done)[0], 0); });
+  const waitForReceipt = async (id, expectedStatus) => {
+    for (let poll = 0; poll < 200; poll++) {
+      const receipt = await read(await status(id), 200);
+      if (receipt.status !== 'pending') {
+        assert.equal(receipt.status, expectedStatus, JSON.stringify(receipt));
+        return receipt;
+      }
+      await delay(100);
+    }
+    assert.fail(`Timed out waiting for ${expectedStatus}`);
+  };
+  const verified = await waitForReceipt(runId, 'verified');
+  const rejected = await waitForReceipt(invalid, 'rejected');
+  assert.equal(rejected.reason, 'missingInput');
+  assert.deepEqual(await read(await submit(invalid, illegal), 200), rejected);
+  assert.deepEqual(await read(await submit(runId, body), 200), verified);
+  assert.deepEqual(await read(await submit(runId, body + ' '), 409), { error: 'submissionConflict' });
+  assert.equal((await status(runId, provider.token(other))).status, 404);
+  const scores = sql.prepare(`SELECT run_id, player_id, ruleset_id, floors_cleared AS floorsCleared,
+    battles_won AS battlesWon FROM ranked_results`).all().map(row => ({ ...row }));
+  assert.deepEqual(scores, [{ run_id: runId, player_id: player, ruleset_id: input.rulesetId, ...expected.score }]);
+  assert.throws(() => sql.exec('DELETE FROM ranked_results'), /immutable/);
+  assert.deepEqual({ ...sql.prepare(`SELECT a.status AS attempt, j.replay, j.checkpoint FROM ranked_attempts a
+    JOIN ranked_finish_jobs j USING(run_id) WHERE a.run_id = ?`).get(runId) }, { attempt: 'finished', replay: null, checkpoint: null });
+});
+
+test('retirement and evidence expiry discard pending work, including claimed revisions', async t => {
+  const filename = join(await temporary(t), 'retirement.sqlite');
+  const store = new LeaderboardStore(filename);
+  t.after(() => store.close());
+  const player = store.ensurePlayer('issuer', 'owner');
+  store.publishRuleset({ ...rankedDungeonV1, opensAt: 0, closesAt: 6000, finishBy: 6500 });
+  for (const retirement of ['abandoned', 'replaced']) {
+    const attempt = store.startAttempt(player, retirement, () => 1000);
+    store.finishes.enqueue(player, attempt.runId, '{}', undefined, 2000);
+    const lease = store.finishes.claim(2000);
+    store.retireAttempt(player, attempt.runId, retirement);
+    assert.equal(store.finishes.complete(lease, { status: 'verified', score: { floorsCleared: 0, battlesWon: 0 }, stateHash: 'unused' }, 2000), false);
+    assert.deepEqual(store.finishes.receipt(player, attempt.runId), { runId: attempt.runId, status: 'rejected', reason: 'attemptClosed' });
+  }
+  const expiring = store.startAttempt(player, 'expire', () => 1000);
+  assert.deepEqual(store.finishes.enqueue(player, expiring.runId, '{}', undefined, 6500), { error: 'finishWindowClosed' });
+  store.finishes.enqueue(player, expiring.runId, '{}', undefined, 6499);
+  assert.ok(store.finishes.claim(6500), 'admitted evidence can still verify after the finish deadline');
+  store.finishes.expire(6500 + 7 * 24 * 60 * 60_000);
+  assert.deepEqual(store.finishes.receipt(player, expiring.runId), { runId: expiring.runId, status: 'rejected', reason: 'evidenceExpired' });
+  const sql = new DatabaseSync(filename);
+  try {
+    assert.equal(sql.prepare('SELECT count(*) AS count FROM ranked_results').get().count, 0);
+    assert.equal(sql.prepare('SELECT count(*) AS count FROM ranked_finish_jobs WHERE replay IS NOT NULL OR checkpoint IS NOT NULL').get().count, 0);
+  } finally { sql.close(); }
 });

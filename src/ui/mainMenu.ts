@@ -13,6 +13,7 @@ import type { AccountCallback } from '../accounts/links';
 import { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { createPlayerAccount } from '../accounts/playerAccount';
 import { mountPlayerAccount } from './playerAccount';
+import { showRankedFinishReceipts, watchRankedFinishes } from './rankedFinishes';
 import { mountRunRecords } from './runRecords';
 import './mainMenu.css';
 export const menuDefinition = [
@@ -101,6 +102,9 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   const runHistory = new RunHistory('dungeon');
   const account = createPlayerAccount();
   const rankedCapture = account && new RankedDungeonCapture(account);
+  let finishReceipts: HTMLElement | undefined;
+  const refreshFinishes = () => { if (finishReceipts && rankedCapture) showRankedFinishReceipts(finishReceipts, rankedCapture); };
+  const retryFinishes = rankedCapture && watchRankedFinishes(rankedCapture, refreshFinishes);
   const retryRankedRetirements = () => { void rankedCapture?.flushRetirements(); };
   if (rankedCapture) {
     retryRankedRetirements();
@@ -108,12 +112,21 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   }
   function showRecords(callback?: AccountCallback) {
     show('Hall of Records', () => {
-      const disposeAccount = mountPlayerAccount(body, account, callback, profile => { if (profile) retryRankedRetirements(); });
+      const disposeAccount = mountPlayerAccount(body, account, callback, profile => {
+        if (profile) retryRankedRetirements();
+        void retryFinishes?.();
+      });
       if (account) {
         const ranked = element('button', 'Ranked dungeon');
         ranked.type = 'button';
         ranked.onclick = showRanked;
         body.append(ranked);
+        finishReceipts = element('div');
+        finishReceipts.setAttribute('role', 'status');
+        finishReceipts.setAttribute('aria-label', 'Ranked dungeon finishes');
+        finishReceipts.style.whiteSpace = 'pre-line';
+        body.append(finishReceipts);
+        refreshFinishes();
       }
       const local = element('section');
       local.setAttribute('aria-label', 'Device records');
@@ -125,7 +138,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
       const history = element('div');
       local.append(history);
       const disposeRecords = mountRunRecords(history, runHistory.store, runHistory.whenIdle());
-      disposeContent = () => { disposeRecords(); disposeAccount(); };
+      disposeContent = () => { finishReceipts = undefined; disposeRecords(); disposeAccount(); };
     });
   }
   function showRanked() {

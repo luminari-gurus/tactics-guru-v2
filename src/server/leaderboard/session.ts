@@ -2,6 +2,7 @@ export interface VerifiedSession {
   readonly issuer: string;
   readonly subject: string;
   readonly sessionId: string;
+  readonly expiresAt: number;
 }
 
 export type VerifySession = (token: string) => Promise<VerifiedSession | undefined>;
@@ -57,7 +58,7 @@ export function supabaseSessionVerifier(projectUrl?: string, publishableKey?: st
       if (user?.id !== claims.sub || user.is_anonymous === true || typeof user.email !== 'string' || !user.email
         || typeof user.email_confirmed_at !== 'string' || !Number.isFinite(Date.parse(user.email_confirmed_at))
         || claims.exp <= Date.now() / 1000) return undefined;
-      return { issuer, subject: claims.sub, sessionId: claims.session_id };
+      return { issuer, subject: claims.sub, sessionId: claims.session_id, expiresAt: claims.exp * 1000 };
     } catch {
       throw new IdentityProviderUnavailable();
     }

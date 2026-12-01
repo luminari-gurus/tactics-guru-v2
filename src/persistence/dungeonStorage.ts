@@ -377,7 +377,12 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     if (equal) uncertain = false;
     return equal;
   }
-  return { inspect, save, replace, remove, acknowledge, clockCheckpoint, clearClockCheckpoint, lastSavedText: () => lastWritten };
+  function matchesRankedPrimary(primary: string | null | undefined) {
+    try { return primary !== undefined && provider()?.getItem(DUNGEON_KEYS.primary) === primary; }
+    catch { return false; }
+  }
+
+  return { inspect, save, replace, remove, acknowledge, matchesRankedPrimary, clockCheckpoint, clearClockCheckpoint, lastSavedText: () => lastWritten };
 }
 
 // Keep requests from one document in order. A second document must not join the

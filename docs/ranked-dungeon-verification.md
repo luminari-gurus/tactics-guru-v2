@@ -4,7 +4,7 @@
 
 Each accepted spatial step, item choice and player battle command is replayed through the dungeon and battle domain. Enemy commands come from the shared planner. This includes the actual step for automatic or manual ground-loot collection. Combat reload markers encode and decode the verifier's own state at a player decision boundary and reset transient undo history. Defeat must be the last boundary. The verifier derives the score from completed encounter slots and cleared floors and rejects envelopes containing supplied totals or snapshots.
 
-A missing input fails when it leaves an encounter or run unfinished or makes a later action illegal. If a shortened transcript is itself a complete legal run, its independently derived outcome is valid for that transcript. Proving fidelity to the original capture over an otherwise legal alternative requires a server-acknowledged input history. Attempt issuance, capture, recovery reconciliation, and submission are later increments.
+A missing input fails when it leaves an encounter or run unfinished or makes a later action illegal. If a shortened transcript is itself a complete legal run, its independently derived outcome is valid for that transcript. Proving fidelity to the original capture over an otherwise legal alternative requires a server-acknowledged input history. Attempt issuance and capture bind a browser journal to the save boundary. The API queues a frozen terminal transcript for bounded verification.
 
 ## Reproduction
 
@@ -77,7 +77,7 @@ Use a conditional update against the original checkpoint when publishing its
 replacement, so a late retry cannot overwrite a newer job. Publish terminal
 results once per issued attempt. Checkpoints are HMAC-authenticated and should
 remain private to the worker and its store. Production job scheduling,
-conditional persistence and result publication remain outside this module.
+conditional persistence and result publication live in the leaderboard API.
 
 ### Comparative benchmark
 

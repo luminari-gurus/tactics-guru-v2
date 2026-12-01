@@ -12,8 +12,11 @@ try {
     case 'replay-worker':
       await (await import('./replayWorker')).runReplayWorker();
       break;
+    case 'replay-queue-worker':
+      await (await import('./replayWorker')).runReplayQueueWorker();
+      break;
     default:
-      throw new Error('Choose api, migrate, backup or replay-worker');
+      throw new Error('Choose api, migrate, backup, replay-worker or replay-queue-worker');
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);

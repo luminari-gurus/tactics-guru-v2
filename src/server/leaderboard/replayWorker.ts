@@ -1,4 +1,8 @@
 import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { isRankedDungeonAdmission } from '../../domain/rankedDungeonAdmission';
+import type { ClaimedFinish } from './finishJobs';
+import { workerToken } from './workerCredentials';
 import { createRankedDungeonVerificationWorker, rankedDungeonCheckpointLimits } from '../rankedDungeonVerification';
 import type { RankedDungeonAttempt } from '../../domain/rankedDungeon';
 import { rankedDungeonReplayLimits } from '../../domain/rankedDungeonReplay';
@@ -27,4 +31,66 @@ export async function runReplayWorker(): Promise<void> {
   const attempt: RankedDungeonAttempt = { playerId: input.attempt.playerId, runId: input.attempt.runId,
     rulesetId: input.attempt.rulesetId, seed: input.attempt.seed, status: input.attempt.status };
   console.log(JSON.stringify(verify(input.replay, attempt, input.playerId, input.checkpoint)));
+}
+
+/** The queue runner never opens SQLite. Only the API can lease and commit a revision. */
+export async function runReplayQueueWorker(): Promise<void> {
+  const { LEADERBOARD_WORKER_API_URL: address, LEADERBOARD_WORKER_TOKEN_FILE: tokenFile,
+    LEADERBOARD_CHECKPOINT_KEY_FILE: keyFile } = process.env;
+  if (!address || !tokenFile || !keyFile) throw new Error('Worker API origin, token file and checkpoint key file are required');
+  const api = new URL(address);
+  if (!['http:', 'https:'].includes(api.protocol) || api.origin !== address) throw new Error('Worker API URL must be an exact origin');
+  const token = workerToken(tokenFile);
+  const verify = createRankedDungeonVerificationWorker(await readFile(keyFile));
+  const stop = new AbortController();
+  const abort = () => stop.abort();
+  process.once('SIGINT', abort);
+  process.once('SIGTERM', abort);
+  const request = (action: string, body?: object) => fetch(`${api.origin}/internal/replay/${action}`, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, ...(body && { 'Content-Type': 'application/json' }) },
+    body: body && JSON.stringify(body), redirect: 'error', signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]),
+  });
+  let unavailable = false;
+  console.log('Replay queue worker started');
+  try {
+    while (!stop.signal.aborted) {
+      try {
+        const claimed = await request('claim');
+        if (claimed.status === 204) {
+          unavailable = false;
+          await delay(1000, undefined, { signal: stop.signal });
+          continue;
+        }
+        if (claimed.status !== 200) {
+          await claimed.body?.cancel();
+          throw new Error(`Claim failed with HTTP ${claimed.status}`);
+        }
+        const { runId, leaseId, revision, replay, checkpoint, attempt } = await claimed.json() as ClaimedFinish;
+        if (attempt.runId !== runId || !isRankedDungeonAdmission(attempt, attempt.playerId)) {
+          throw new Error('Invalid ranked attempt claim');
+        }
+        const job = verify(replay, attempt, attempt.playerId, checkpoint);
+        // A mismatched signing key or incompatible checkpoint is an infrastructure failure.
+        // Leave the lease recoverable after the verifier is restored.
+        if (job.status === 'complete' && !job.result.ok && job.result.reason === 'invalidCheckpoint') {
+          throw new Error('The stored checkpoint could not be authenticated');
+        }
+        const output = job.status === 'pending' ? { status: 'pending', checkpoint: job.checkpoint }
+          : job.result.ok ? { status: 'verified', score: job.result.score, stateHash: job.result.stateHash }
+          : { status: 'rejected', reason: job.result.reason };
+        const completed = await request('complete', { lease: { runId, leaseId, revision }, output });
+        await completed.body?.cancel();
+        if (completed.status !== 200 && completed.status !== 409) throw new Error(`Commit failed with HTTP ${completed.status}`);
+        unavailable = false;
+      } catch (error) {
+        if (stop.signal.aborted) break;
+        if (!unavailable) console.error('Replay worker will retry', error instanceof Error ? error.message : error);
+        unavailable = true;
+        await delay(3000, undefined, { signal: stop.signal }).catch(() => {});
+      }
+    }
+  } finally {
+    process.removeListener('SIGINT', abort);
+    process.removeListener('SIGTERM', abort);
+  }
 }

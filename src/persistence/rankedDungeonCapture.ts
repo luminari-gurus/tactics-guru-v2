@@ -1,11 +1,14 @@
 import { AccountError, type PlayerAccount } from '../accounts/playerAccount';
-import { hashJson } from '../domain/contentIdentity';
+import { hashCanonical, hashJson } from '../domain/contentIdentity';
+import { rankedFinishRejections } from '../domain/rankedDungeonFinish';
+import { freezeRankedFinish, rankedFinishEvidenceAge, rankedFinishMessage, type LocalRankedFinish } from './rankedFinishOutbox';
 import type { DungeonState } from '../domain/dungeon';
 import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import { createDungeonStorage, serializeBrowserDungeonWrite } from './dungeonStorage';
 import { dungeonReplacementReceiptPrefix, readDungeonReplacement, stageDungeonReplacement } from './dungeonReplacementReceipt';
 import { isRankedDungeonAdmission, rankedIdPattern, rankedInputLimits, rankedFloorLimit, rankedReloadLimit,
   type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
+import { isDenseArray, isPlainRecord } from '../domain/validation';
 
 type Retirement = 'abandoned' | 'replaced';
 interface Chunk {
@@ -22,15 +25,16 @@ interface Journal {
   readonly head: Boundary;
   readonly previous?: Boundary;
   readonly chunks: readonly Chunk[];
+  readonly finish?: LocalRankedFinish;
   readonly replacement?: string;
   readonly retired?: Retirement;
   readonly retirementAcknowledged?: true;
 }
 
-export interface PendingRankedDefeat {
-  readonly owner: string;
+interface DefeatEvidence {
+  readonly source: string;
   readonly head: Boundary;
-  readonly inputs: readonly RankedDungeonInput[];
+  readonly finish: LocalRankedFinish;
 }
 
 function digest(state: DungeonState): string {
@@ -42,17 +46,24 @@ function reloadCount(inputs: readonly RankedDungeonInput[]) {
   return inputs.filter(input => input.type === 'reload').length;
 }
 
+function exceededReplayLimit(state: DungeonState, journal: Journal, pending: readonly RankedDungeonInput[]) {
+  if (state.floors.length > rankedFloorLimit) return 'floor';
+  if (pending.some(input => input.type === 'reload') &&
+    journal.chunks.reduce((count, chunk) => count + reloadCount(chunk.inputs), reloadCount(pending)) > rankedReloadLimit) return 'reload';
+}
+
 function cutChunks(chunks: readonly Chunk[], through: number): Chunk[] {
   return chunks.filter(chunk => chunk.from < through)
     .map(chunk => ({ ...chunk, inputs: chunk.inputs.slice(0, through - chunk.from) }));
 }
 
 export class RankedDungeonCapture {
-  private active?: { key: string; text: string; journal: Journal; pending: RankedDungeonInput[] };
+  private active?: { key: string; text: string; journal: Journal; pending: RankedDungeonInput[]; defeat?: DefeatEvidence };
   private flushing?: Promise<void>;
+  private publishing?: Promise<void>;
   private notice = '';
 
-  constructor(private readonly account: Pick<PlayerAccount, 'rankedOwner' | 'rankedNamespace' | 'retireRankedDungeon'>, private readonly storage: () => Storage = () => localStorage) {}
+  constructor(private readonly account: Pick<PlayerAccount, 'rankedOwner' | 'rankedNamespace' | 'retireRankedDungeon' | 'rankedDungeonFinish' | 'canConnect'>, private readonly storage: () => Storage = () => localStorage) {}
 
   get status() { return this.active ? 'Ranked dungeon. Replay inputs are being saved on this device.' : this.notice; }
   get isActive() { return this.active !== undefined; }
@@ -79,7 +90,7 @@ export class RankedDungeonCapture {
       const key = this.key(admission.playerId, admission.runId);
       const existing = this.read(admission.playerId, admission.runId);
       const head = { digest: digest(initial), through: 0 };
-      if (existing && (existing.journal.retired || existing.journal.head.digest !== head.digest
+      if (existing && (existing.journal.retired || existing.journal.finish || existing.journal.head.digest !== head.digest
         || existing.journal.head.through !== 0)) return false;
       if (!existing) storage.setItem(key, JSON.stringify({ admission, head, chunks: [] } satisfies Journal));
       return true;
@@ -97,6 +108,11 @@ export class RankedDungeonCapture {
       if (!saved || saved.journal.retired || saved.journal.admission.seed !== state.seed
         || saved.journal.admission.ruleset.encounterPolicy !== state.encounterPolicy) return;
       const current = digest(state);
+      if (saved.journal.finish) {
+        this.notice = state.phase === 'defeat' && saved.journal.head.digest === current ? rankedFinishMessage(saved.journal.finish)
+          : 'This ranked attempt already ended. Play continues locally.';
+        return;
+      }
       const { head, previous, chunks } = saved.journal;
       if (backup || (head.digest !== current && previous?.digest !== current)) {
         this.notice = 'This save has diverged from the ranked replay. Play continues locally.';
@@ -114,23 +130,17 @@ export class RankedDungeonCapture {
     } catch { this.notice = 'Ranked replay storage is unavailable. Play continues locally.'; }
   }
 
-  pendingDefeat(): PendingRankedDefeat | undefined {
-    const active = this.active;
-    if (active) return {
-      owner: active.journal.admission.playerId, head: active.journal.head, inputs: [...active.pending],
-    };
-  }
-
-  recoverDefeat(previous: DungeonState, terminal: DungeonState, pending?: PendingRankedDefeat) {
-    if (this.attach(terminal) || !pending) return;
+  recoverDefeat(previous: DungeonState, terminal: DungeonState, backup: boolean, pending: unknown) {
+    if (this.restoreDefeatEvidence(terminal, pending) || this.attach(terminal, backup)) return;
+    // Admission-only builds stored the unsaved input tail in the reload marker.
+    if (backup || !isPlainRecord(pending) || !isPlainRecord(pending.head)
+      || !isDenseArray(pending.inputs, rankedInputLimits.inputs) || pending.inputs.some(input => !isPlainRecord(input))) return;
     const active = this.attach(previous, false, false);
     if (active && pending.owner === active.journal.admission.playerId &&
-        pending.head?.digest === active.journal.head.digest && pending.head.through === active.journal.head.through &&
-        Array.isArray(pending.inputs)) {
-      active.pending.push(...pending.inputs);
+        pending.head.digest === active.journal.head.digest && pending.head.through === active.journal.head.through) {
+      active.pending.push(...pending.inputs as RankedDungeonInput[]);
     } else {
-      this.active = undefined;
-      this.notice = 'The ranked replay could not be recovered. The result is saved locally.';
+      this.attach(terminal);
     }
   }
 
@@ -140,8 +150,39 @@ export class RankedDungeonCapture {
 
   rewindPending() { this.active?.pending.pop(); }
 
+  /** Freeze the original decisions while the terminal save is still waiting for its lock. */
+  defeatEvidence(state: DungeonState): DefeatEvidence | undefined {
+    const active = this.active;
+    if (!active || state.phase !== 'defeat' || active.journal.admission.playerId !== this.account.rankedOwner) return;
+    if (active.defeat) return active.defeat;
+    const { text, journal, pending } = active;
+    const through = journal.head.through + pending.length;
+    const finish = through > rankedInputLimits.inputs || exceededReplayLimit(state, journal, pending) ? { at: Date.now(), status: 'rejected', reason: 'resourceLimit' } as const
+      : freezeRankedFinish(journal.admission, [...journal.chunks.flatMap(chunk => chunk.inputs), ...pending]);
+    active.defeat = { source: hashCanonical(text), head: { digest: digest(state), through }, finish };
+    return active.defeat;
+  }
+
+  /** The caller has checked the primary and attached its journal before recovering defeat. */
+  restoreDefeatEvidence(state: DungeonState, evidence: unknown): boolean {
+    const active = this.active;
+    if (!active || state.phase !== 'defeat' || !isPlainRecord(evidence) || evidence.source !== hashCanonical(active.text)
+      || !isPlainRecord(evidence.head) || evidence.head.digest !== digest(state)
+      || typeof evidence.head.through !== 'number' || !Number.isSafeInteger(evidence.head.through)
+      || evidence.head.through < active.journal.head.through || !isPlainRecord(evidence.finish)) return false;
+    const { at, status, replay, reason } = evidence.finish;
+    if (typeof at !== 'number' || !Number.isFinite(at)) return false;
+    const finish = status === 'pending' && evidence.head.through <= rankedInputLimits.inputs
+      && typeof replay === 'string' && utf8Bytes(replay) <= rankedInputLimits.bytes
+      ? { at, status, replay } as const
+      : status === 'rejected' && reason === 'resourceLimit' ? { at, status, reason } as const : undefined;
+    if (!finish) return false;
+    active.defeat = { source: evidence.source, head: { digest: evidence.head.digest, through: evidence.head.through }, finish };
+    return true;
+  }
+
   /** Write a recoverable journal before the primary. The previous boundary handles an interrupted save. */
-  save(state: DungeonState, write: () => boolean): 'saved' | 'saveFailed' | 'captureFailed' {
+  save(state: DungeonState, write: () => boolean, matchesSave?: () => boolean): 'saved' | 'saveFailed' | 'captureFailed' {
     const active = this.active;
     if (!active) return write() ? 'saved' : 'saveFailed';
     try {
@@ -149,11 +190,23 @@ export class RankedDungeonCapture {
         return 'captureFailed';
       const { journal, pending } = active;
       const nextDigest = digest(state);
-      if (!pending.length && nextDigest === journal.head.digest) return write() ? 'saved' : 'saveFailed';
-      const exceededFloors = state.floors.length > rankedFloorLimit;
-      const exceededReloads = pending.some(input => input.type === 'reload') &&
-        journal.chunks.reduce((count, chunk) => count + reloadCount(chunk.inputs), reloadCount(pending)) > rankedReloadLimit;
-      if (exceededFloors || exceededReloads) {
+      if (state.phase !== 'defeat' && !pending.length && nextDigest === journal.head.digest) return write() ? 'saved' : 'saveFailed';
+      if (state.phase === 'defeat') {
+        if (matchesSave?.() === false) return 'captureFailed';
+        const evidence = this.defeatEvidence(state);
+        if (!evidence || evidence.head.digest !== nextDigest) return 'captureFailed';
+        const { head, finish } = evidence;
+        // Store the immutable evidence in the journal's existing slot before the
+        // defeated save can be removed or replaced. A failed primary write can't erase it.
+        this.storage().setItem(active.key, JSON.stringify({ admission: journal.admission,
+          head, chunks: [], finish } satisfies Journal));
+        this.active = undefined;
+        this.notice = rankedFinishMessage(finish);
+        void this.flushFinishes();
+        return write() ? 'saved' : 'saveFailed';
+      }
+      const exceeded = exceededReplayLimit(state, journal, pending);
+      if (exceeded) {
         // Stage the local-only transition under the same lock as the gameplay save.
         // A refused gameplay write keeps the current attempt eligible.
         const storage = this.storage();
@@ -163,7 +216,7 @@ export class RankedDungeonCapture {
           return 'saveFailed';
         }
         this.active = undefined;
-        this.notice = `Ranked replay reached the ${exceededFloors ? 'floor' : 'reload'} limit. Play continues locally.`;
+        this.notice = `Ranked replay reached the ${exceeded} limit. Play continues locally.`;
         void this.flushRetirements();
         return 'saved';
       }
@@ -205,7 +258,7 @@ export class RankedDungeonCapture {
     if (!owner) return false;
     try {
       const saved = this.read(owner, state.id);
-      return !!saved && !saved.journal.retired && saved.journal.admission.seed === state.seed;
+      return !!saved && !saved.journal.retired && !saved.journal.finish && saved.journal.admission.seed === state.seed;
     } catch { return false; }
   }
 
@@ -214,23 +267,88 @@ export class RankedDungeonCapture {
     if (!owner) return true;
     try {
       const saved = this.read(owner, state.id);
-      if (!saved || saved.journal.retired || saved.journal.admission.seed !== state.seed) return true;
+      if (!saved || saved.journal.finish || saved.journal.retired || saved.journal.admission.seed !== state.seed) return true;
       return stageDungeonReplacement(this.storage(), replacement, saved.key);
     } catch { return false; }
   }
 
   /** Owners alone can retire their capture. Keep the retirement durable until the API acknowledges it. */
   retire(state: DungeonState, status: Retirement) {
+    if (state.phase === 'defeat') return true;
     const owner = this.account.rankedOwner;
     if (!owner) return false;
     try {
       const saved = this.read(owner, state.id);
       if (!saved || saved.journal.admission.seed !== state.seed) return false;
-      if (!saved.journal.retired) this.storage().setItem(saved.key, JSON.stringify({ ...saved.journal, retired: status }));
+      if (saved.journal.finish) return true;
+      if (!saved.journal.retired) this.storage().setItem(saved.key, JSON.stringify({ ...saved.journal, chunks: [], previous: undefined, retired: status }));
       if (this.active?.key === saved.key) this.active = undefined;
       void this.flushRetirements();
       return true;
     } catch { return false; }
+  }
+
+  private finishes(owner: string) {
+    const records = [];
+    const storage = this.storage();
+    const prefix = this.ownerPrefix(owner);
+    for (const key of Object.keys(storage)) {
+      if (!key.startsWith(prefix)) continue;
+      try {
+        const saved = this.read(owner, key.slice(prefix.length));
+        const finish = saved?.journal.finish;
+        if (saved && finish && Number.isFinite(finish.at)) records.push({ saved, finish });
+      } catch { /* A damaged journal cannot block other finishes. */ }
+    }
+    return records.sort((a, b) => b.finish.at - a.finish.at);
+  }
+
+  finishStatuses() {
+    const owner = this.account.rankedOwner;
+    if (!owner) return [];
+    try { return this.finishes(owner).map(({ saved, finish }) => ({ runId: saved.journal.admission.runId, finish })); }
+    catch { return []; }
+  }
+
+  get canUpload() { return this.account.canConnect; }
+
+  flushFinishes() {
+    if (this.publishing) return this.publishing;
+    const owner = this.account.rankedOwner;
+    if (!owner) return Promise.resolve();
+    const drain = async () => {
+      const storage = this.storage();
+      for (const { saved, finish } of this.finishes(owner).reverse()) {
+        if (this.account.rankedOwner !== owner) return;
+        if (finish.status !== 'pending' || storage.getItem(saved.key) !== saved.text) continue;
+        const { at } = finish;
+        const expired = at <= Date.now() - rankedFinishEvidenceAge;
+        const replay = expired ? undefined : finish.replay;
+        const replace = (text: string, update: LocalRankedFinish) => {
+          if (this.account.rankedOwner !== owner || storage.getItem(saved.key) !== text) return;
+          const next = JSON.stringify({ ...saved.journal, finish: update });
+          if (next !== text) storage.setItem(saved.key, next);
+          return next;
+        };
+        const text = expired ? replace(saved.text, { at, status: 'pending' }) : saved.text;
+        if (!text || !this.canUpload) continue;
+        try {
+          const { runId, ...receipt } = await this.account.rankedDungeonFinish(owner, saved.journal.admission.runId, replay);
+          replace(text, { at, ...receipt });
+        } catch (error) {
+          if (!(error instanceof AccountError) || ![...rankedFinishRejections, 'notFound', 'submissionConflict', 'bodyTooLarge', 'invalidBody'].includes(error.code)) return;
+          const reason = expired && error.code === 'notFound' ? 'evidenceExpired' : error.code;
+          replace(text, { at, status: 'rejected', reason });
+        }
+      }
+      // Keep a bounded local receipt history. Pending evidence survives until it can be delivered or expires.
+      const terminal = this.finishes(owner).filter(record => record.finish.status !== 'pending');
+      for (const { saved } of terminal.slice(10)) {
+        if (storage.getItem(saved.key) === saved.text) storage.removeItem(saved.key);
+      }
+    };
+    this.publishing = drain().catch(() => {}).finally(() => { this.publishing = undefined; });
+    return this.publishing;
   }
 
   flushRetirements() {
@@ -257,7 +375,7 @@ export class RankedDungeonCapture {
         if (!receipt?.journalKey.startsWith(prefix)) continue;
         const saved = this.read(owner, receipt.journalKey.slice(prefix.length));
         if (!saved) continue;
-        if (!saved.journal.retired) {
+        if (!saved.journal.finish && !saved.journal.retired) {
           if (!receipt.published && currentPrimaryId() !== key.slice(dungeonReplacementReceiptPrefix.length)) continue;
           storage.setItem(saved.key, JSON.stringify({ ...saved.journal, retired: 'replaced' }));
         }
@@ -266,7 +384,7 @@ export class RankedDungeonCapture {
       for (const key of keys) {
         if (!key.startsWith(prefix)) continue;
         const saved = this.read(owner, key.slice(prefix.length));
-        if (!saved || saved.journal.retirementAcknowledged) continue;
+        if (!saved || saved.journal.finish || saved.journal.retirementAcknowledged) continue;
         // A journal from a previous build may still have a pending replacement.
         const { retired, replacement } = saved.journal;
         const status = retired ?? (replacement && currentPrimaryId() === replacement ? 'replaced' : undefined);

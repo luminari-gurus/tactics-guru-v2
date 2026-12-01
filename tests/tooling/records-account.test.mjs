@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -110,10 +110,11 @@ async function fromStream(stream) {
   return Buffer.concat(chunks);
 }
 
-async function startApi(t, db, auth) {
+async function startApi(t, db, auth, tokenFile) {
   const child = spawn(process.execPath, ['dist-leaderboard/leaderboard.mjs', 'api'], {
     env: { ...process.env, LEADERBOARD_MODE: 'production', LEADERBOARD_DB_PATH: db, LEADERBOARD_PORT: '0',
       LEADERBOARD_HOST: '127.0.0.1', LEADERBOARD_ALLOWED_ORIGINS: webOrigin, LEADERBOARD_SUPABASE_URL: auth.origin,
+      LEADERBOARD_WORKER_TOKEN_FILE: tokenFile,
       LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: key, NODE_EXTRA_CA_CERTS: auth.certFile },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
@@ -154,6 +155,7 @@ async function verifyRankedJourney(page, api, owner, authorization) {
   const { playUndo, endTurn } = await scripts.ssrLoadModule('/tests/helpers/battlePolicy.ts');
   const { dungeonBattle } = await scripts.ssrLoadModule('/src/domain/dungeon.ts');
   const { verifyRankedDungeonReplay } = await scripts.ssrLoadModule('/src/domain/rankedDungeonReplay.ts');
+  const { DUNGEON_KEYS } = await scripts.ssrLoadModule('/src/persistence/dungeonStorage.ts');
   const collection = `${api}/leaderboard/account/attempts`;
   const journal = id => page.evaluate(({ owner, id }) => {
     const key = Object.keys(localStorage).find(key => key.endsWith(`:ranked:v1:${owner}:${id}`));
@@ -222,8 +224,17 @@ async function verifyRankedJourney(page, api, owner, authorization) {
     assert.deepEqual(resumed.chunks.flatMap(chunk => chunk.inputs).slice(0, original.head.through),
       original.chunks.flatMap(chunk => chunk.inputs));
     assert.deepEqual(resumed.chunks.at(-1).inputs.at(-1), { type: 'reload', atCommand: (await dungeonSnapshot(page)).activeBattle.commandCount });
-    await page.unroute(`${api}/**`, disconnect);
 
+    // Deny terminal writer admission in this document. Reload restores real lock access.
+    await page.evaluate(writer => {
+      const prototype = Object.getPrototypeOf(navigator.locks);
+      prototype.request = new Proxy(prototype.request, { apply(target, locks, args) {
+        if (args[0] === writer && args[1]?.ifAvailable && sessionStorage.getItem('tactics-guru:pending-dungeon-defeat')) {
+          return Promise.resolve(args[2](null));
+        }
+        return Reflect.apply(target, locks, args);
+      } });
+    }, DUNGEON_KEYS.primary + ':writer');
     const defeat = page.getByRole('heading', { name: 'Dungeon defeat' });
     for (let turns = 0; turns < 65; turns++) {
       await expect.poll(async () => await defeat.isVisible() ? 'defeat' : game.getAttribute('data-phase'),
@@ -232,22 +243,56 @@ async function verifyRankedJourney(page, api, owner, authorization) {
       await endTurn(page);
     }
     await expect(defeat).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('Ranked finish could not be saved. Open Save recovery to retry.', { exact: true })).toBeVisible();
+    assert.equal((await journal(started.id)).finish, undefined);
+    await page.reload();
+    await expect(defeat).toBeVisible();
     await settledDungeonSnapshot(page);
     const terminal = await journal(started.id);
-    const decisions = terminal.chunks.flatMap(chunk => chunk.inputs).slice(walked.length).map(input =>
-      input.type === 'reload' ? input : input.decision);
-    const versions = { rules: lost.ruleset.rulesVersion, rng: lost.ruleset.rngVersion, content: lost.ruleset.contentVersion };
-    const verification = verifyRankedDungeonReplay(JSON.stringify({ version: lost.ruleset.replayVersion, versions,
-      rulesetId: lost.ruleset.id, encounterPolicy: lost.ruleset.encounterPolicy, runId: started.id, seed: started.seed,
-      inputs: [{ type: 'walk', cells: walked }, { type: 'combat', decisions }],
-    }), lost, owner);
+    assert.equal(terminal.finish.status, 'pending');
+    const replay = terminal.finish.replay;
+    const decisions = JSON.parse(replay).inputs.at(-1).decisions;
+    const verification = verifyRankedDungeonReplay(replay, lost, owner);
     assert.equal(verification.ok, true, JSON.stringify(verification));
     assert.equal(verification.reloads.length, 1);
-    assert.equal(apiRequests.length, 0);
+    const finishes = page.getByRole('status', { name: 'Ranked dungeon finishes' });
+    await expect(page.locator('#dungeon-screen').getByRole('status').filter({ hasText: 'Ranked finish pending upload' })).toBeVisible();
+    assert.equal((await getAttempt(started.id)).status, 'open');
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page).toHaveURL(home);
+    await expect(page.getByRole('dialog').getByRole('heading', { name: 'Dungeon defeat' })).toBeVisible();
+    await page.reload();
+    await openRecords(page, false);
+    await expect(finishes).toContainText('Ranked finish pending upload');
     assert.deepEqual(await journal(started.id), terminal);
-    assert.equal((await getAttempt(started.id)).status, 'open');
+
+    // The backend commits the first POST even though the browser loses its response.
+    const finishPath = `${collection}/${started.id}/finish`;
+    let acknowledged;
+    await page.route(finishPath, async route => {
+      const response = await route.fetch();
+      assert.equal(route.request().postData(), replay);
+      assert.ok([200, 202].includes(response.status()));
+      acknowledged = await response.json();
+      await route.abort('connectionreset');
+    }, { times: 1 });
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect.poll(() => acknowledged?.runId, { timeout: 20_000 }).toBe(started.id);
+    assert.equal((await journal(started.id)).finish.replay, replay);
+    await page.unroute(`${api}/**`, disconnect);
+    // A second tab has an authenticated session for the same owner and shares the outbox.
+    const tab = await page.context().newPage();
+    const session = await page.evaluate(() => Object.entries(sessionStorage).filter(([key]) => key.includes(':account:')));
+    await tab.addInitScript(data => { for (const [key, value] of data) sessionStorage.setItem(key, value); }, session);
+    await tab.goto(home);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await openRecords(tab, false);
+    await expect(tab.getByRole('status', { name: 'Ranked dungeon finishes' })).toContainText('Ranked finish verified', { timeout: 20_000 });
+    await expect(finishes).toContainText('Ranked finish verified', { timeout: 20_000 });
+    await tab.close();
+    const verifiedJournal = await journal(started.id);
+    assert.equal(verifiedJournal.finish.replay, undefined);
+    assert.equal((await getAttempt(started.id)).status, 'finished');
     await page.getByRole('button', { name: 'Close', exact: true }).click();
 
     // Explicitly abandon while offline. Only the original owner can deliver the retirement on reconnect.
@@ -299,7 +344,7 @@ async function verifyRankedJourney(page, api, owner, authorization) {
     assert.equal(await journal((await dungeonSnapshot(page)).id), null);
     console.log(JSON.stringify({ runId: started.id, seed: started.seed, walked: walked.length,
       decisions: decisions.length, outcome: verification.outcome, reloads: verification.reloads.length }));
-    return { retained: terminal, readJournal: () => journal(started.id) };
+    return { retained: verifiedJournal, readJournal: () => journal(started.id) };
   } finally { await scripts.close(); }
 }
 
@@ -308,7 +353,17 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
   t.after(() => rm(directory, { recursive: true, force: true }));
   const auth = await provider(t, directory);
   const db = join(directory, 'accounts.sqlite');
-  const api = await startApi(t, db, auth);
+  const tokenFile = join(directory, 'worker.token');
+  const keyFile = join(directory, 'checkpoint.key');
+  await writeFile(tokenFile, randomBytes(32).toString('hex'), { mode: 0o600 });
+  await writeFile(keyFile, randomBytes(32), { mode: 0o600 });
+  const api = await startApi(t, db, auth, tokenFile);
+  const worker = spawn(process.execPath, ['dist-leaderboard/leaderboard.mjs', 'replay-queue-worker'], {
+    env: { LEADERBOARD_WORKER_API_URL: api, LEADERBOARD_WORKER_TOKEN_FILE: tokenFile, LEADERBOARD_CHECKPOINT_KEY_FILE: keyFile },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  const workerExit = once(worker, 'exit');
+  t.after(async () => { worker.kill('SIGTERM'); assert.equal((await workerExit)[0], 0); });
   const initial = new LeaderboardStore(db);
   initial.publishRuleset({ ...rankedDungeonV1, opensAt: 100, closesAt: Date.now() + 600_000, finishBy: Date.now() + 900_000 });
   initial.close();
@@ -427,6 +482,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     assert.notEqual((await switched.json()).id, firstProfile.id);
     if (captured) {
       assert.deepEqual(await captured.readJournal(), captured.retained);
+      await expect(returning.getByRole('status', { name: 'Ranked dungeon finishes' })).toBeHidden();
       const sandbox = await first.newPage();
       const external = [];
       await sandbox.route(`${api}/**`, route => { external.push(route.request().url()); return route.abort(); });

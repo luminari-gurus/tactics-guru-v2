@@ -42,7 +42,7 @@ function advanceEnemies(battle: BattleSession) {
   }
 }
 
-it.each([false, true])('replays the pinned two-floor dungeon through defeat (save-lock contention: %s)', async (recoverDefeat) => {
+it.each(['saved defeat', 'blocked defeat then reload', 'legacy reload marker'])('replays the pinned two-floor dungeon with %s', async mode => {
   const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const fixture = JSON.parse(JSON.stringify(fixtureJson).replaceAll(fixtureJson.runId, runId)) as Fixture;
   expect(fixture.version).toBe(1);
@@ -60,19 +60,22 @@ it.each([false, true])('replays the pinned two-floor dungeon through defeat (sav
     setItem: (key: string, value: string) => { bytes.set(key, value); },
     removeItem: (key: string) => { bytes.delete(key); },
   };
-  const account = { rankedOwner: playerId, rankedNamespace: 'fixture', async retireRankedDungeon() {} };
-  let denyWrites = false;
+  const account = { rankedOwner: playerId, rankedNamespace: 'fixture', canConnect: false, async retireRankedDungeon() {},
+    async rankedDungeonFinish() { throw Error('offline'); } };
+  const recoverDefeat = mode !== 'saved defeat';
+  let blockWrites = false;
   const owner = () => new DungeonSession(freshDungeon('local', 0), createDungeonStorage(() => storage), null,
-    () => 0, (task, unavailable) => denyWrites ? unavailable(true) : task(), new RankedDungeonCapture(account, () => storage as Storage));
+    () => 0, (write, unavailable) => {
+      if (blockWrites) unavailable(true);
+      else write();
+    }, new RankedDungeonCapture(account, () => storage as Storage));
   let session = owner();
   assert(await session.replace(session.inspect(), start.id, start.seed, attempt));
   const battles = [], travel = [];
   const expectedInputs: RankedDungeonInput[] = [];
-  const replayInputs: RankedDungeonReplayInput[] = [];
   let undos = 0, reloads = 0;
   for (const [index, input] of fixture.inputs.entries()) {
     if (input.type === 'walk') {
-      replayInputs.push(input);
       for (const destination of input.cells) {
         expectedInputs.push({ type: 'walk', destination });
         const before = session.spatialBoundary;
@@ -81,17 +84,14 @@ it.each([false, true])('replays the pinned two-floor dungeon through defeat (sav
         if (after.depth !== before.depth) travel.push({ from: before.depth, to: after.depth, ...dungeonProgressStats(after) });
       }
     } else if (input.type === 'item') {
-      replayInputs.push(input);
       expectedInputs.push(input);
       assert(await session.dispatch({ ...dungeonBoundary(session.snapshot), ...input.choice }), `Input ${index}: ${session.status}`);
     } else {
       expect(session.phase).toBe('battle');
-      const decisions: Extract<RankedDungeonReplayInput, { type: 'combat' }>['decisions'][number][] = [];
-      replayInputs.push({ type: 'combat', decisions });
       let battle = await session.startEncounter();
       assert(battle && !battle.resumed);
-      if (recoverDefeat && index === fixture.inputs.length - 1) denyWrites = true;
-      for (const [decisionIndex, decision] of input.decisions.entries()) {
+      if (recoverDefeat && index === fixture.inputs.length - 1) blockWrites = true;
+        for (const [decisionIndex, decision] of input.decisions.entries()) {
         advanceEnemies(battle);
         const boundary = `Input ${index}, combat decision ${decisionIndex}`;
         assert(battle.phase === 'player', boundary);
@@ -100,7 +100,6 @@ it.each([false, true])('replays the pinned two-floor dungeon through defeat (sav
           assert(checkpoint.activeBattle && checkpoint.activeBattle.commandCount > 0);
           const reload = { type: 'reload', atCommand: checkpoint.activeBattle.commandCount } as const;
           expectedInputs.push(reload);
-          decisions.push(reload);
           await session.flushPlaytime();
           session.dispose();
           session = owner();
@@ -112,7 +111,6 @@ it.each([false, true])('replays the pinned two-floor dungeon through defeat (sav
           continue;
         }
         expectedInputs.push({ type: 'combat', decision });
-        decisions.push(decision);
         expect(decision.unitId).toBe(battle.active.id);
         const before = session.snapshot;
         if (decision.type !== 'undoMove') assert(battle.prepare(decision).ok, boundary);
@@ -132,16 +130,6 @@ it.each([false, true])('replays the pinned two-floor dungeon through defeat (sav
       battles.push({ depth: state.depth, kind: completed.selection.kind, outcome: battle.state.outcome, ...dungeonProgressStats(state) });
     }
     if (index < fixture.inputs.length - 1) expect(scoreRankedDungeon(session.snapshot, attempt, playerId, ruleset)).toBeNull();
-  }
-  if (recoverDefeat) {
-    const terminal = session.snapshot;
-    const pending = session.pendingDefeat();
-    assert(pending?.ranked?.inputs.length);
-    denyWrites = false;
-    session = owner();
-    assert(session.restoreDefeat(session.inspect(), terminal.id, terminal.revision, pending));
-    await session.flushPlaytime();
-    expect(session.inspect().primary).toMatchObject({ state: { phase: 'defeat' } });
   }
   expect(undos).toBe(1);
   expect(reloads).toBe(1);
@@ -166,18 +154,40 @@ it.each([false, true])('replays the pinned two-floor dungeon through defeat (sav
   expect(scoreRankedDungeon(terminal, attempt, null, ruleset)).toBeNull();
   expect(scoreRankedDungeon(terminal, attempt, playerId, { ...ruleset, encounterPolicy: 'legacy-fixed-v1' })).toBeNull();
   await session.flushPlaytime();
-  const journal = JSON.parse(bytes.get(`fixture:ranked:v1:${playerId}:${runId}`) ?? 'null');
+  const journalKey = `fixture:ranked:v1:${playerId}:${runId}`;
+  if (recoverDefeat) {
+    expect(session.hasUnsavedProgress).toBe(true);
+    const incomplete = JSON.parse(bytes.get(journalKey)!);
+    expect(incomplete.head.through).toBeLessThan(expectedInputs.length);
+    expect(incomplete.finish).toBeUndefined();
+    const pending = JSON.parse(JSON.stringify(session.pendingDefeat()));
+    const frozen = pending.ranked.finish;
+    if (mode === 'legacy reload marker') pending.ranked = {
+      owner: playerId, head: incomplete.head, inputs: expectedInputs.slice(incomplete.head.through),
+    };
+    session.dispose();
+    blockWrites = false;
+    session = owner();
+    assert(session.restoreDefeat(session.inspect(), runId, terminal.revision, pending));
+    await session.flushPlaytime();
+    expect(session.hasUnsavedProgress).toBe(false);
+    const recovered = JSON.parse(bytes.get(journalKey)!).finish;
+    if (mode === 'legacy reload marker') expect(recovered.replay).toBe(frozen.replay);
+    else expect(recovered).toEqual(frozen);
+  }
+  const journal = JSON.parse(bytes.get(journalKey) ?? 'null');
   expect(journal.admission).toEqual(attempt);
   expect(journal.head.through).toBe(expectedInputs.length);
-  expect(journal.chunks.flatMap((chunk: { from: number; runId: string; inputs: RankedDungeonInput[] }, i: number) => {
-    expect(chunk.from).toBe(i * 64);
-    expect(chunk.runId).toBe(runId);
-    expect(chunk.inputs.length).toBeLessThanOrEqual(64);
-    return chunk.inputs;
+  expect(journal.finish).toMatchObject({ status: 'pending' });
+  expect(journal.chunks).toEqual([]);
+  const inputs = JSON.parse(journal.finish.replay).inputs as RankedDungeonReplayInput[];
+  expect(inputs.flatMap((input): RankedDungeonInput[] => {
+    if (input.type === 'walk') return input.cells.map(destination => ({ type: 'walk', destination }));
+    if (input.type === 'combat') return input.decisions.map(decision => decision.type === 'reload'
+      ? { type: 'reload', atCommand: decision.atCommand! } : { type: 'combat', decision });
+    return [input];
   })).toEqual(expectedInputs);
-  const result = verifyRankedDungeonReplay(JSON.stringify({ version: 1, versions: {
-    rules: rankedDungeonV1.rulesVersion, rng: rankedDungeonV1.rngVersion, content: rankedDungeonV1.contentVersion,
-  }, rulesetId: attempt.rulesetId, encounterPolicy: fixture.encounterPolicy, runId, seed: attempt.seed, inputs: replayInputs }), attempt, playerId);
+  const result = verifyRankedDungeonReplay(journal.finish.replay, attempt, playerId);
   expect(result).toMatchObject({ ok: true, score: fixture.expected.score });
   session.dispose();
 }, 60_000);
