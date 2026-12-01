@@ -48,6 +48,11 @@ const deletedIssuer = 'deleted';
 const identityDigest = (issuer: string, subject: string) =>
   createHash('sha256').update(JSON.stringify([issuer, subject])).digest('hex');
 
+export interface PlayerDeletion {
+  readonly digest: string;
+  readonly deletedAt: number;
+}
+
 export class LeaderboardStore {
   private readonly db: DatabaseSync;
   readonly finishes: RankedFinishJobs;
@@ -102,21 +107,50 @@ export class LeaderboardStore {
   }
 
   isPlayerDeleted(issuer: string, subject: string): boolean {
-    return !!this.db.prepare('SELECT 1 FROM player_profiles WHERE issuer = ? AND subject = ?')
-      .get(deletedIssuer, identityDigest(issuer, subject));
+    return !!this.db.prepare('SELECT 1 FROM deleted_player_identities WHERE digest = ?')
+      .get(identityDigest(issuer, subject));
   }
 
-  deletePlayer(playerId: string): boolean {
+  playerDeletions(): PlayerDeletion[] {
+    return this.db.prepare('SELECT digest, deleted_at AS deletedAt FROM deleted_player_identities ORDER BY deleted_at, digest')
+      .all() as unknown as PlayerDeletion[];
+  }
+
+  private rememberDeletion(marker: PlayerDeletion): void {
+    this.db.prepare(`INSERT INTO deleted_player_identities (digest, deleted_at) VALUES (?, ?)
+      ON CONFLICT (digest) DO NOTHING`).run(marker.digest, marker.deletedAt);
+  }
+
+  private scrubPlayer(playerId: string, marker: PlayerDeletion): void {
+    this.db.prepare(`UPDATE player_profiles SET deleted_at = ?, issuer = ?, subject = ?, alias = NULL, alias_key = NULL
+      WHERE id = ?`).run(marker.deletedAt, deletedIssuer, marker.digest, playerId);
+    this.db.prepare(`UPDATE ranked_attempts SET status = 'abandoned'
+      WHERE player_id = ? AND status = 'open'`).run(playerId);
+    this.finishes.deletePlayerEvidence(playerId);
+  }
+
+  deletePlayer(playerId: string): PlayerDeletion | undefined {
     return transaction(this.db, () => {
       const profile = this.db.prepare('SELECT issuer, subject, deleted_at FROM player_profiles WHERE id = ?').get(playerId);
-      if (!profile) return false;
-      if (profile.deleted_at !== null) return true;
-      this.db.prepare(`UPDATE player_profiles SET deleted_at = ?, issuer = ?, subject = ?, alias = NULL, alias_key = NULL
-        WHERE id = ?`).run(Date.now(), deletedIssuer, identityDigest(profile.issuer as string, profile.subject as string), playerId);
-      this.db.prepare(`UPDATE ranked_attempts SET status = 'abandoned'
-        WHERE player_id = ? AND status = 'open'`).run(playerId);
-      this.finishes.deletePlayerEvidence(playerId);
-      return true;
+      if (!profile) return;
+      if (typeof profile.deleted_at === 'number') return { digest: profile.subject as string, deletedAt: profile.deleted_at };
+      const marker = { digest: identityDigest(profile.issuer as string, profile.subject as string), deletedAt: Date.now() };
+      this.rememberDeletion(marker);
+      this.scrubPlayer(playerId, marker);
+      return marker;
+    });
+  }
+
+  restorePlayerDeletions(markers: readonly PlayerDeletion[]): void {
+    transaction(this.db, () => {
+      const digests = new Map(markers.map(marker => [marker.digest, marker]));
+      for (const marker of digests.values()) this.rememberDeletion(marker);
+      const profiles = this.db.prepare('SELECT id, issuer, subject FROM player_profiles WHERE deleted_at IS NULL')
+        .all() as { id: string; issuer: string; subject: string }[];
+      for (const { id, issuer, subject } of profiles) {
+        const marker = digests.get(identityDigest(issuer, subject));
+        if (marker) this.scrubPlayer(id, marker);
+      }
     });
   }
 

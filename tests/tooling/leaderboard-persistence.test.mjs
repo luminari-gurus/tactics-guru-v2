@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer as createHttpsServer } from 'node:https';
@@ -64,7 +64,7 @@ test('clean install pins identity, enforces owner and start key, rolls over, and
   const sql = new DatabaseSync(database);
   try {
     assert.equal(sql.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
-    assert.equal(sql.prepare('PRAGMA user_version').get().user_version, 6);
+    assert.equal(sql.prepare('PRAGMA user_version').get().user_version, 7);
     const insert = sql.prepare("INSERT INTO ranked_attempts VALUES (?, ?, 'click', ?, 8, 'open', 200)");
     assert.throws(() => insert.run('duplicate', ada, board.id), /UNIQUE/);
     assert.throws(() => insert.run('unowned', 'missing', board.id), /FOREIGN KEY/);
@@ -80,7 +80,7 @@ test('clean install pins identity, enforces owner and start key, rolls over, and
   closedAttempts.close();
 });
 
-test('upgrades the exact preceding schema and rejects opening a future schema', async t => {
+test('upgrades schema 5 with verified results and rejects opening a future schema', async t => {
   const database = join(await temporary(t), 'upgrade.sqlite');
   const old = new DatabaseSync(database);
   for (const migration of leaderboardMigrations.slice(0, 5)) old.exec(migration);
@@ -164,7 +164,13 @@ test('standings and personal rank agree on shared ranks, equal bests, limits and
   assert.deepEqual(board.rows, expected.slice(0, dungeonStandingsLimit));
   assert.deepEqual(board.rows.slice(0, 3).map(({ alias, rank }) => [alias, rank]), [['Dawn Blade', 1], ['Dusk Blade', 1], ['Deep Delver', 3]]);
   assert.equal(store.standings.publicBoard(9).ruleset, null);
+  assert.deepEqual(board.rulesets, [ruleset.id, oldRuleset.id]);
+  assert.equal(store.standings.publicBoard(now, nextRuleset.id).ruleset, null);
   assert.deepEqual(store.standings.publicBoard(10_000).rows, []);
+  assert.deepEqual(store.standings.publicBoard(10_000).rulesets, [nextRuleset.id, ruleset.id, oldRuleset.id]);
+  assert.deepEqual(store.standings.publicBoard(10_000, ruleset.id).rows, board.rows);
+  assert.deepEqual(store.standings.publicBoard(10_000, oldRuleset.id).rows,
+    [{ alias: 'Dawn Blade', rank: 1, floorsCleared: 6, battlesWon: 18 }]);
   assert.deepEqual(store.standings.personal(low, now).best, expected.at(-1));
   assert.ok(store.standings.personal(low, now).best.rank > dungeonStandingsLimit);
   assert.equal(store.standings.personal(ada, now).recent.length, recentRankedFinishesLimit);
@@ -182,11 +188,65 @@ test('standings and personal rank agree on shared ranks, equal bests, limits and
   assert.equal(store.standings.publicBoard(now).rows[0].alias, 'Deep Delver');
   assert.equal(store.setDisqualified(earlyAda, false), true);
   assert.equal(store.standings.publicBoard(now).rows[0].alias, 'Dawn Blade');
-  assert.equal(store.deletePlayer(ada), true);
+  assert.ok(store.deletePlayer(ada));
   assert.equal(store.ensurePlayer(issuer, 'Dawn Blade'), undefined);
   assert.equal(store.getPlayer(issuer, 'Dawn Blade'), undefined);
   assert.equal(store.standings.publicBoard(now).rows[0].alias, 'Deep Delver');
   assert.ok(!store.standings.publicBoard(now).rows.some(row => row.alias === 'Dawn Blade'));
+});
+
+test('migration preserves deletion markers from schema 6', async t => {
+  const filename = join(await temporary(t), 'deleted-profiles.sqlite');
+  const issuer = 'https://deletion-migration.invalid';
+  const subject = 'removed-profile';
+  const digest = createHash('sha256').update(JSON.stringify([issuer, subject])).digest('hex');
+  const sql = new DatabaseSync(filename);
+  for (const migration of leaderboardMigrations.slice(0, 6)) sql.exec(migration);
+  sql.exec('PRAGMA user_version = 6');
+  sql.prepare("INSERT INTO player_profiles (id, issuer, subject, created_at, deleted_at) VALUES (?, 'deleted', ?, 1, 2)")
+    .run(randomUUID(), digest);
+  sql.close();
+
+  const upgraded = new LeaderboardStore(filename);
+  try {
+    assert.equal(upgraded.ensurePlayer(issuer, subject), undefined);
+    assert.deepEqual(upgraded.playerDeletions().map(marker => ({ ...marker })), [{ digest, deletedAt: 2 }]);
+  } finally { upgraded.close(); }
+});
+
+test('restore reapplies deletions for identities created before and after the snapshot', async t => {
+  const directory = await temporary(t);
+  const live = join(directory, 'live.sqlite');
+  const snapshot = join(directory, 'restore.sqlite');
+  const issuer = 'https://deletion-recovery.invalid';
+  const store = new LeaderboardStore(live);
+  const existing = store.ensurePlayer(issuer, 'before-snapshot');
+  store.setAlias(existing, 'Dawn Blade', 'dawn blade');
+  await command(process.execPath, [entry, 'backup', snapshot], { env: { LEADERBOARD_DB_PATH: live } });
+  const addedLater = store.ensurePlayer(issuer, 'after-snapshot');
+  const first = store.deletePlayer(existing);
+  const second = store.deletePlayer(addedLater);
+  store.close();
+
+  const { stdout } = await command(process.execPath, [entry, 'moderate', 'export-deletions'],
+    { env: { LEADERBOARD_DB_PATH: live } });
+  assert.deepEqual(new Set(JSON.parse(stdout).map(marker => marker.digest)), new Set([first.digest, second.digest]));
+  const restore = () => spawnSync(process.execPath, [entry, 'moderate', 'restore-deletions'], {
+    env: { LEADERBOARD_DB_PATH: snapshot }, input: stdout, encoding: 'utf8',
+  });
+  for (let repeat = 0; repeat < 2; repeat++) {
+    const result = restore();
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const recovered = new LeaderboardStore(snapshot);
+  try {
+    for (const subject of ['before-snapshot', 'after-snapshot']) {
+      assert.equal(recovered.getPlayer(issuer, subject), undefined);
+      assert.equal(recovered.ensurePlayer(issuer, subject), undefined);
+    }
+    const eligible = recovered.ensurePlayer(issuer, 'another-profile');
+    assert.equal(recovered.setAlias(eligible, 'Dawn Blade', 'dawn blade').alias, 'Dawn Blade');
+  } finally { recovered.close(); }
 });
 
 async function startIdentityProvider(t, tls) {
@@ -501,6 +561,8 @@ test('account API verifies provider sessions, arbitrates aliases and scopes priv
   const publisher = new LeaderboardStore(filename);
   publisher.publishRuleset(currentBoard);
   publisher.close();
+  assert.deepEqual(await json(await start(restarted, firstOtherBrowser, 'same-device-key'), 409), { error: 'attemptExpired' });
+  assert.deepEqual(await json(await request(restarted, privateAttempt(firstRun.runId), firstOtherBrowser)), firstRun);
   assert.deepEqual(await json(await start(restarted, undefined, 'ranked-start'), 401), { error: 'authenticationRequired' });
   assert.deepEqual(await json(await start(restarted, otherIssuer, 'ranked-start'), 401), { error: 'authenticationRequired' });
   assert.deepEqual(await json(await start(otherIssuerApi, otherIssuer, 'ranked-start'), 409), { error: 'aliasRequired' });
@@ -580,7 +642,9 @@ test('durable finish queue commits verified results during gate changes and pres
   const bystander = store.ensurePlayer(provider.issuer, other);
   store.setAlias(player, 'Dawn Blade', 'dawn blade');
   store.setAlias(bystander, 'Dusk Blade', 'dusk blade');
+  store.publishRuleset({ ...rankedDungeonV1, id: 'previous-board', opensAt: now - 30_000, closesAt: now - 1000, finishBy: now });
   store.publishRuleset({ ...rankedDungeonV1, opensAt: now - 1000, closesAt: now + 120_000, finishBy: now + 180_000 });
+  store.publishRuleset({ ...rankedDungeonV1, id: 'future-board', opensAt: now + 120_000, closesAt: now + 240_000, finishBy: now + 300_000 });
   store.close();
   const sql = new DatabaseSync(filename);
   t.after(() => sql.close());
@@ -626,7 +690,13 @@ test('durable finish queue commits verified results during gate changes and pres
   assert.deepEqual(await read(await start('pilot-key'), 200), admitted);
   assert.deepEqual(await read(await start('new-key'), 409), { error: 'admissionsClosed' });
   const publicEmpty = await read(await api.fetch(publicPath), 200);
-  assert.deepEqual(publicEmpty, { ruleset: { id: rankedDungeonV1.id, scoringVersion: rankedDungeonV1.scoringVersion }, rows: [] });
+  assert.deepEqual(publicEmpty, {
+    rulesets: [rankedDungeonV1.id, 'previous-board'],
+    ruleset: { id: rankedDungeonV1.id, scoringVersion: rankedDungeonV1.scoringVersion }, rows: [],
+  });
+  const previous = await read(await api.fetch(publicPath + '?ruleset=previous-board'), 200);
+  assert.equal(previous.ruleset.id, 'previous-board');
+  assert.deepEqual(await read(await api.fetch(publicPath + '?ruleset=future-board'), 404), { error: 'rulesetNotFound' });
   assert.deepEqual((await read(await request(ownedPath, 'GET'), 200)).recent.map(item => item.status), ['pending']);
   assert.deepEqual((await read(await request(ownedPath, 'GET', otherToken), 200)).recent, []);
   const metricsPath = '/internal/staging/pilot';

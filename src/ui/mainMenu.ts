@@ -77,7 +77,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   // Match native dialog focus behavior on WebKit's button-skipping Tab policy.
   dialog.addEventListener('keydown', event => {
     if (event.key !== 'Tab') return;
-    const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), a[href], input, summary')]
+    const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), a[href], input, select, summary')]
       .filter(node => node.checkVisibility());
     const index = controls.indexOf(document.activeElement as HTMLElement);
     event.preventDefault(); controls[(index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length]?.focus();

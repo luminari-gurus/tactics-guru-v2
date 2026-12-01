@@ -96,9 +96,9 @@ curl --fail-with-body https://leaderboard-api-staging.example.com/leaderboard/he
 For a planned production deployment, use the same sequence with `prod` and
 the production hostname. The health response is `{"status":"ok"}`. The entrypoint also applies forward
 migrations before binding its port, so a failed migration leaves the API
-unavailable and visible in logs. Schema version 6 adds deleted-profile
-markers, disqualifications and a board lookup index to the existing ranked
-finish jobs and immutable results. Before an upgrade, take a backup and keep
+unavailable and visible in logs. Schema version 7 adds independently
+recoverable profile deletions to version 6, which added deleted profiles,
+disqualifications and a board lookup index. Before an upgrade, take a backup and keep
 the previous image and its configuration.
 For a data-preserving rollback point once
 real writes exist, pause admissions/writes before the backup and hold them
@@ -200,7 +200,7 @@ provider token in `Authorization: Bearer …` and use an allowed frontend origin
 | `DELETE /profile` | Remove the caller's leaderboard profile and ranked access. The provider identity and device records have their own retention. |
 | `GET /records` | Return the caller's best and current rank, plus at most 10 recent finish receipts across rulesets. |
 | `PATCH /profile` | Set the caller's public alias with a JSON `{ "alias": "Dawn Blade" }` body. A taken alias returns `409`. |
-| `POST /attempts` | Admit a signed-in account with an alias using JSON `{ "startKey": "request-id" }`. The same owner/key returns the same attempt ID, seed and ruleset, including after API restart. A new key requires admission for the player's profile and an open ruleset. |
+| `POST /attempts` | Admit a signed-in account with an alias using JSON `{ "startKey": "request-id" }`. The same owner/key returns the same attempt ID, seed and ruleset, including after API restart. An open attempt past its finish deadline returns `409 attemptExpired`. A new key requires admission for the player's profile and an open ruleset. |
 | `GET /attempts/:runId` | Return an existing attempt owned by the caller. Missing and other accounts' attempts both return `404`. |
 | `PATCH /attempts/:runId` | Close the caller’s open attempt using JSON `{ "status": "abandoned" }` or `{ "status": "replaced" }`. Identical retries return the same attempt. A different terminal status returns `409`. |
 | `POST /attempts/:runId/finish` | Queue the owner's terminal replay JSON (up to 256 KiB). `202` confirms durable enqueue. Identical bytes return the same receipt, with `200` once it is terminal. A different replay for the same receipt returns `409`. |
@@ -373,7 +373,9 @@ synthetic dungeon in this drill.
 
 `GET /leaderboard/standings` serves a guest-readable table of up to 20 players.
 The current board is the latest already-open ruleset, including after its
-admission window closes. The table uses verified results: one eligible best per
+admission window closes. Hall of Records lists previously opened rulesets.
+Use `GET /leaderboard/standings?ruleset=<id>` to read one of those boards.
+The table uses verified results: one eligible best per
 player, floors cleared descending, then battles won descending. Equal scores
 share a competition rank. Earlier server acceptance orders equal rows and keeps
 the player's earlier equal best. A run ID orders identical timestamps internally.
@@ -415,7 +417,7 @@ route computes the owner's rank over the entire board, even below the top 20.
    confirming verification continues through the worker. Reopen only after the
    rollback gates and data compare pass. If rehearsing the schema-5 image, use
    the saved pre-upgrade snapshot in a separate volume with its own closed
-   staging routes. Schema 5 cannot open a schema-6 database.
+   staging routes. Schema 5 cannot open a schema-7 database.
 
 While replay jobs are active, collect elapsed HTTPS read samples from the
 target VPS or an external probe and save loopback metrics at the start and end
@@ -473,15 +475,31 @@ stage up -d --wait api worker
 
 Use `moderate reinstate "$run_id"` to reverse a disqualification, or
 `moderate delete-player "$player_id"` for an approved operator deletion. Record
-the affected opaque ID, action and date in the restricted recovery log. Preserve
-the API's `leaderboardProfileDeleted` events off-host with that log. Keep
-both access gates closed when restoring a historical real-data snapshot.
-Reapply later profile deletions and moderation decisions before reopening.
-Use the latest available restricted recovery log and tombstones from later
-snapshots to recover those decisions. A snapshot made before deletion can
-contain the old alias, provider mapping or evidence. Treat it as restricted
-data until its retention expires and verify any unresolved deletions before
-republishing.
+moderation decisions in the restricted recovery log. Ship the
+`leaderboardProfileDeleted` events from API logs and operator deletions to
+restricted off-host storage. These records contain an identity digest and
+deletion time. Keep them out of shared logs. A recovery export also includes
+markers already committed to SQLite, including any whose log event was lost.
+
+```sh
+umask 077
+stage exec -T api node /app/leaderboard.mjs moderate export-deletions > profile-deletions.json
+```
+
+Keep both access gates closed on a historical restore. Before starting the API,
+replay the latest export and any newer off-host deletion events as JSON arrays
+of records containing `digest` and `deletedAt`. The restore can be repeated
+and covers identities missing from the snapshot.
+
+```sh
+stage run --rm --no-deps -T api moderate restore-deletions < profile-deletions.json
+stage run --rm --no-deps -T api moderate restore-deletions < later-deletion-events.json
+```
+
+Reapply later moderation decisions before reopening. A snapshot made before
+deletion can contain the old alias, provider mapping or evidence. Treat it as
+restricted data until its retention expires and verify any unresolved
+deletions before republishing.
 
 ## Rollback and alternative hosts
 

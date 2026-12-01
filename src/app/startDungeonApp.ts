@@ -222,6 +222,7 @@ function rankedStartFailure(review: ReturnType<DungeonSession['inspect']>, error
   admissionsClosed: 'The leaderboard is closed to new ranked attempts for this account.',
   noOpenRuleset: 'The leaderboard is closed to new ranked attempts.',
   storageUnavailable: 'This browser could not save the ranked dungeon.',
+  attemptExpired: 'The previous ranked attempt’s finish window expired. Retry to request a new one.',
   rankedAttemptClosed: 'The previous request belongs to a closed attempt. Retry to request a new one.',
  };
  const code = error instanceof AccountError ? error.code : '';
@@ -267,7 +268,7 @@ async function replace(review: ReturnType<DungeonSession['inspect']>, requestRan
    try {
     admission = await account.startRankedDungeon(profile.id, registration.startKey);
    } catch (error) {
-    if (error instanceof AccountError && error.code === 'rankedAttemptClosed') sessionStorage.removeItem(storageKey);
+    if (error instanceof AccountError && ['rankedAttemptClosed', 'attemptExpired'].includes(error.code)) sessionStorage.removeItem(storageKey);
     throw error;
    }
    if (admission.ruleset.rulesVersion !== RULES_VERSION || admission.ruleset.rngVersion !== RNG_VERSION ||

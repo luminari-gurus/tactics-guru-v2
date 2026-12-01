@@ -5,17 +5,18 @@ import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
 import type { RankedFinishReceipt } from '../../src/domain/rankedDungeonFinish';
 import { freshDungeon, floorMap, stepDungeon } from '../../src/domain/dungeon';
 import { neighbors } from '../../src/domain/exploration';
-import type { RankedDungeonAdmission } from '../../src/domain/rankedDungeonAdmission';
+import { rankedFloorLimit, rankedReloadLimit, type RankedDungeonAdmission } from '../../src/domain/rankedDungeonAdmission';
 import { rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions';
 import { RankedDungeonCapture } from '../../src/persistence/rankedDungeonCapture';
 
+const admission: RankedDungeonAdmission = {
+  runId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+  playerId: 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+  seed: 64, status: 'open', createdAt: 1, rulesetId: rankedDungeonV1.id,
+  ruleset: { ...rankedDungeonV1, opensAt: 0, closesAt: 2, finishBy: 3 },
+};
+
 test('recovers an interrupted save without creating a ranked fork or mixing accounts', () => {
-  const admission: RankedDungeonAdmission = {
-    runId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
-    playerId: 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee',
-    seed: 64, status: 'open', createdAt: 1, rulesetId: rankedDungeonV1.id,
-    ruleset: { ...rankedDungeonV1, opensAt: 0, closesAt: 2, finishBy: 3 },
-  };
   const start = freshDungeon(admission.runId, admission.seed, rankedDungeonV1.encounterPolicy, true);
   const floor = start.floors[0], map = floorMap(floor.descriptor);
   const directions = neighbors(floor.position, map.width, map.height).filter(index => !!map.cells[index]);
@@ -154,4 +155,160 @@ test('replacement retires distinct saved and live ranked dungeons without freezi
     expect(journal(attempt.runId)).toMatchObject({ retired: 'replaced', chunks: [] });
     expect(journal(attempt.runId).finish).toBeUndefined();
   }
+});
+
+test('defeat recovery requires the same replay journal and terminal state', () => {
+  const { playerId, first, capture, storage } = setupOutbox();
+  const account = { rankedOwner: playerId, rankedNamespace: 'fixture', canConnect: false, async retireRankedDungeon() {},
+    async rankedDungeonFinish() { throw Error('offline'); } };
+  const start = freshDungeon(first.runId, first.seed, rankedDungeonV1.encounterPolicy, true);
+  const terminal = { ...start, phase: 'defeat', revision: start.revision + 1 } as const;
+  const playing = capture(account);
+  expect(playing.begin(first, start)).toBe(true);
+  playing.attach(start);
+  const evidence = playing.defeatEvidence(terminal);
+  expect(evidence).toBeDefined();
+
+  const recovered = capture(account);
+  recovered.attach(start);
+  expect(recovered.restoreDefeatEvidence({ ...terminal, revision: terminal.revision + 1 }, evidence)).toBe(false);
+  const key = `fixture:ranked:v1:${playerId}:${first.runId}`;
+  const original = storage.getItem(key)!;
+  storage.setItem(key, original + '\n');
+  recovered.attach(start);
+  expect(recovered.restoreDefeatEvidence(terminal, evidence)).toBe(false);
+  expect(storage.getItem(key)).toBe(original + '\n');
+});
+
+function rankedFixture() {
+  const calls: unknown[] = [];
+  const account = {
+    rankedOwner: admission.playerId, rankedNamespace: 'fixture', canConnect: false,
+    async rankedDungeonFinish() { throw Error('offline'); },
+    async retireRankedDungeon(...args: unknown[]) { calls.push(args); },
+  };
+  const entries: Record<string, string> = {};
+  const storage = Object.create({
+    getItem(key: string) { return entries[key] ?? null; },
+    setItem(key: string, value: string) { entries[key] = value; Object.defineProperty(this, key, { value, configurable: true, enumerable: true }); },
+    removeItem(key: string) { delete entries[key]; Reflect.deleteProperty(this, key); },
+  }) as Storage;
+  const capture = () => new RankedDungeonCapture(account, () => storage);
+  const saves = createDungeonStorage(() => storage);
+  const start = freshDungeon(admission.runId, admission.seed, rankedDungeonV1.encounterPolicy, true);
+  return { account, calls, capture, saves, start };
+}
+
+test('retries a staged replacement only once its primary save has been published', async () => {
+  const { calls, capture, saves, start } = rankedFixture();
+  const replacing = capture();
+  expect(replacing.begin(admission, start)).toBe(true);
+  expect(saves.save(start).ok).toBe(true);
+  const next = freshDungeon('replacement', 42);
+  expect(replacing.stageReplacement(start, next.id)).toBe(true);
+  await capture().flushRetirements();
+  expect(calls).toEqual([]);
+
+  expect(saves.replace(saves.inspect(), next).ok).toBe(true);
+  await capture().flushRetirements();
+  await capture().flushRetirements();
+  expect(calls).toEqual([[admission.playerId, start.id, 'replaced']]);
+});
+
+test('saves locally when the ranked reload budget is exceeded', async () => {
+  const { calls, capture, start } = rankedFixture();
+  const ranked = capture();
+  expect(ranked.begin(admission, start)).toBe(true);
+  ranked.attach(start);
+  for (let atCommand = 1; atCommand <= rankedReloadLimit; atCommand++) ranked.record({ type: 'reload', atCommand });
+  expect(ranked.save(start, () => true)).toBe('saved');
+  expect(ranked.isActive).toBe(true);
+  ranked.record({ type: 'reload', atCommand: rankedReloadLimit + 1 });
+  let localSaved = false;
+  expect(ranked.save(start, () => (localSaved = true))).toBe('saved');
+  expect(localSaved).toBe(true);
+  expect(ranked.isActive).toBe(false);
+  expect(ranked.status).toMatch(/reload limit/);
+  await ranked.flushRetirements();
+  expect(calls).toEqual([[admission.playerId, start.id, 'abandoned']]);
+});
+
+
+test('refusing a stale replacement preserves the primary writer’s journal and save token', () => {
+  const { capture, saves, start } = rankedFixture();
+  const stale = capture(), winner = capture();
+  expect(stale.begin(admission, start)).toBe(true);
+  expect(saves.save(start).ok).toBe(true);
+  stale.attach(start);
+  winner.attach(start);
+  const reviewed = saves.inspect();
+  const floor = start.floors[0];
+  const map = floorMap(floor.descriptor);
+  const directions = neighbors(floor.position, map.width, map.height).filter(index => !!map.cells[index]);
+  const step = (destination: number) => {
+    const next = stepDungeon(start, { id: start.id, revision: 0, depth: 1, destination });
+    if (!next.ok) throw Error(next.reason);
+    return next.state;
+  };
+  const successful = step(directions[0]);
+  winner.record({ type: 'walk', destination: directions[0] });
+  expect(winner.save(successful, () => saves.save(successful, reviewed.primary.text).ok)).toBe('saved');
+
+  const replacement = freshDungeon('replacement', 42);
+  const stage = () => stale.stageReplacement(start, replacement.id);
+  expect(saves.replace(reviewed, replacement, stage)).toEqual({ ok: false, reason: 'changed' });
+  // Even direct staging must not advance the stale writer’s compare-and-swap token.
+  expect(stage()).toBe(true);
+  stale.record({ type: 'walk', destination: directions[1] });
+  let staleReachedPrimary = false;
+  expect(stale.save(step(directions[1]), () => { staleReachedPrimary = true; return false; })).toBe('captureFailed');
+  expect(staleReachedPrimary).toBe(false);
+  expect(winner.save(successful, () => true)).toBe('saved');
+  expect(capture().attach(successful)).toBeTruthy();
+});
+
+test.each(['replace', 'remove', 'save'] as const)('keeps a replacement receipt when a different player uses %s', async operation => {
+  const { account, calls, capture, saves, start } = rankedFixture();
+  const original = capture();
+  expect(original.begin(admission, start)).toBe(true);
+  expect(saves.save(start).ok).toBe(true);
+  const replacement = freshDungeon('replacement', 42);
+  expect(saves.replace(saves.inspect(), replacement, () => original.stageReplacement(start, replacement.id)).ok).toBe(true);
+
+  account.rankedOwner = 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  await capture().flushRetirements();
+  const reviewed = saves.inspect();
+  const next = freshDungeon('replacement-two', 43);
+  const mutate = {
+    replace: () => saves.replace(reviewed, next),
+    remove: () => saves.remove('primary', reviewed.primary.text),
+    save: () => saves.save(next, reviewed.primary.text),
+  };
+  expect(mutate[operation]().ok).toBe(true);
+  expect(calls).toEqual([]);
+
+  account.rankedOwner = admission.playerId;
+  await capture().flushRetirements();
+  await capture().flushRetirements();
+  expect(calls).toEqual([[admission.playerId, start.id, 'replaced']]);
+});
+
+test('keeps floor 32 ranked and continues locally on entry to floor 33', async () => {
+  const { calls, capture, start } = rankedFixture();
+  const ranked = capture();
+  expect(ranked.begin(admission, start)).toBe(true);
+  ranked.attach(start);
+  const withinLimit = { ...start, depth: rankedFloorLimit, floors: Array(rankedFloorLimit).fill(start.floors[0]) };
+  expect(ranked.save(withinLimit, () => true)).toBe('saved');
+  expect(ranked.isActive).toBe(true);
+  const beyondLimit = { ...withinLimit, depth: rankedFloorLimit + 1, floors: [...withinLimit.floors, start.floors[0]] };
+  expect(ranked.save(beyondLimit, () => false)).toBe('saveFailed');
+  expect(ranked.isActive).toBe(true);
+  await ranked.flushRetirements();
+  expect(calls).toEqual([]);
+  expect(ranked.save(beyondLimit, () => true)).toBe('saved');
+  expect(ranked.isActive).toBe(false);
+  expect(ranked.status).toContain('floor limit');
+  await ranked.flushRetirements();
+  expect(calls).toEqual([[admission.playerId, start.id, 'abandoned']]);
 });

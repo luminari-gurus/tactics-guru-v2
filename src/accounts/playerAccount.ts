@@ -62,8 +62,10 @@ async function accountFetch(url: string | URL, init: RequestInit): Promise<Respo
 export function createDungeonStandingsReader() {
   const api = leaderboardOrigin();
   if (!api) return;
-  return async () => {
-    const response = await accountFetch(`${api}/leaderboard/standings`, { method: 'GET' });
+  return async (ruleset?: string) => {
+    const url = new URL('/leaderboard/standings', api);
+    if (ruleset) url.searchParams.set('ruleset', ruleset);
+    const response = await accountFetch(url, { method: 'GET' });
     const data: unknown = await response.json().catch(() => undefined);
     if (response.ok && isDungeonStandings(data)) return data;
     if (response.status === 503 && isPlainRecord(data) && data.error === 'publicLeaderboardClosed') {

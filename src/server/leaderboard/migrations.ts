@@ -84,6 +84,12 @@ export const leaderboardMigrations = [
   ) STRICT;
   CREATE INDEX ranked_results_board ON ranked_results
     (ruleset_id, player_id, floors_cleared DESC, battles_won DESC, accepted_at, run_id);`,
+  `CREATE TABLE deleted_player_identities (
+    digest TEXT PRIMARY KEY,
+    deleted_at INTEGER NOT NULL
+  ) STRICT;
+  INSERT INTO deleted_player_identities (digest, deleted_at)
+    SELECT subject, deleted_at FROM player_profiles WHERE issuer = 'deleted' AND deleted_at IS NOT NULL;`,
 ] as const;
 
 export function transaction<T>(db: DatabaseSync, callback: () => T): T {

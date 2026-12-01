@@ -41,16 +41,19 @@ export class RankedStandings {
 
   private currentRuleset(now: number): StandingRuleset | null {
     const ruleset = this.db.prepare(`SELECT id, scoring_version AS scoringVersion FROM rulesets
-      WHERE opens_at <= ? ORDER BY opens_at DESC LIMIT 1`).get(now);
+      WHERE opens_at <= ? AND scoring_version = ? ORDER BY opens_at DESC, id LIMIT 1`).get(now, rankedDungeonV1.scoringVersion);
     return ruleset?.scoringVersion === rankedDungeonV1.scoringVersion && typeof ruleset.id === 'string'
       ? { id: ruleset.id, scoringVersion: ruleset.scoringVersion } : null;
   }
 
-  publicBoard(now = Date.now()): DungeonStandings {
-    const ruleset = this.currentRuleset(now);
+  publicBoard(now = Date.now(), rulesetId?: string): DungeonStandings {
+    const rulesets = this.db.prepare(`SELECT id FROM rulesets WHERE opens_at <= ? AND scoring_version = ?
+      ORDER BY opens_at DESC, id`).all(now, rankedDungeonV1.scoringVersion).map(row => row.id as string);
+    const id = rulesetId ?? rulesets[0];
+    const ruleset = id && rulesets.includes(id) ? { id, scoringVersion: rankedDungeonV1.scoringVersion } : null;
     const rows = ruleset ? this.db.prepare(`${ranked} SELECT ${publicFields} FROM ranked
       ORDER BY ${displayOrder} LIMIT ?`).all(ruleset.id, dungeonStandingsLimit) as unknown as DungeonStanding[] : [];
-    return { ruleset, rows: rows.map(row => ({ ...row })) };
+    return { rulesets, ruleset, rows: rows.map(row => ({ ...row })) };
   }
 
   personal(playerId: string, now = Date.now()): PersonalDungeonRecords {

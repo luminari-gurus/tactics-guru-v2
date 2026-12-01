@@ -56,7 +56,7 @@ function finishText(finish: RecentRankedFinish) {
 }
 
 function renderPersonal(container: HTMLElement, records: PersonalDungeonRecords) {
-  container.replaceChildren(element('h4', 'Your global rank'));
+  container.replaceChildren(element('h4', 'Your rank on the current board'));
   if (records.best && records.ruleset) {
     container.append(element('p', `Rank ${records.best.rank.toLocaleString()} · ${scoreText(records.best)} · ${records.ruleset.id}`));
   } else {
@@ -80,7 +80,7 @@ function renderPersonal(container: HTMLElement, records: PersonalDungeonRecords)
 }
 
 export function mountDungeonStandings(
-  container: HTMLElement, readBoard: () => Promise<DungeonStandings>, account?: PlayerAccount,
+  container: HTMLElement, readBoard: (ruleset?: string) => Promise<DungeonStandings>, account?: PlayerAccount,
 ) {
   const addStatus = () => {
     const node = element('p');
@@ -89,6 +89,11 @@ export function mountDungeonStandings(
     return node;
   };
   container.append(element('h3', 'Global dungeon standings'));
+  const boardPicker = element('label', 'Ruleset ');
+  const rulesetSelect = element('select');
+  boardPicker.append(rulesetSelect);
+  boardPicker.hidden = true;
+  container.append(boardPicker);
   const publicStatus = addStatus();
   const publicRows = element('div');
   container.append(publicRows, element('h3', 'Your ranked records'));
@@ -105,6 +110,7 @@ export function mountDungeonStandings(
   let profile: PlayerProfile | undefined;
   let personalRequest = 0;
   let boardTime: string | undefined;
+  let selectedRuleset = '';
   let personalTime: string | undefined;
 
   const connected = () => !subscriptions.signal.aborted;
@@ -114,18 +120,25 @@ export function mountDungeonStandings(
       return;
     }
     loading = true;
+    const requested = selectedRuleset;
     publicStatus.textContent = boardTime ? 'Refreshing standings…' : 'Loading global standings…';
     try {
-      const board = await readBoard();
-      if (!connected()) return;
+      const board = await readBoard(requested || undefined);
+      if (!connected() || requested !== selectedRuleset) return;
+      const rulesets = board.rulesets ?? [];
+      rulesetSelect.replaceChildren(new Option('Current board', ''), ...rulesets.map(id => new Option(id, id)));
+      rulesetSelect.value = requested;
+      boardPicker.hidden = rulesets.length < 2;
       boardTime = new Date().toLocaleTimeString();
       renderBoard(publicRows, board);
       publicStatus.textContent = board.ruleset
         ? board.rows.length ? '' : 'No verified ranked finishes yet.'
         : 'A global dungeon ruleset has yet to open.';
     } catch (error) {
-      if (!connected()) return;
+      if (!connected() || requested !== selectedRuleset) return;
       if (error instanceof AccountError && error.code === 'publicLeaderboardClosed') {
+        boardPicker.hidden = true;
+        selectedRuleset = '';
         boardTime = undefined;
         publicRows.replaceChildren();
         publicStatus.textContent = 'Public standings are currently closed.';
@@ -185,6 +198,12 @@ export function mountDungeonStandings(
   }
   updateProfile();
   refreshButton.onclick = refresh;
+  rulesetSelect.onchange = () => {
+    selectedRuleset = rulesetSelect.value;
+    boardTime = undefined;
+    publicRows.replaceChildren();
+    void refreshPublic(true);
+  };
   window.addEventListener('online', refresh, { signal: subscriptions.signal });
   window.addEventListener('pageshow', event => { if (event.persisted) refresh(); }, { signal: subscriptions.signal });
   const clearOnPageHide = () => {

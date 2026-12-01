@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { rankedIdPattern } from '../../domain/rankedDungeonAdmission';
+import { isPlainRecord } from '../../domain/validation';
 import { rankedDungeonV1 } from '../../domain/rankedDungeonVersions';
 import { createLeaderboardApi } from './api';
 import { backupLeaderboard } from './backup';
 import { supabaseSessionVerifier } from './session';
-import { LeaderboardStore } from './store';
+import { LeaderboardStore, type PlayerDeletion } from './store';
 import { workerToken } from './workerCredentials';
 
 function readBoardTime(name: string, value: string | undefined): number {
@@ -47,16 +48,36 @@ function publicReadsEnabled(value = 'off'): boolean {
   return value === 'on';
 }
 
+function isPlayerDeletion(value: unknown): value is PlayerDeletion {
+  return isPlainRecord(value) && typeof value.digest === 'string' && /^[0-9a-f]{64}$/.test(value.digest)
+    && typeof value.deletedAt === 'number' && Number.isSafeInteger(value.deletedAt) && value.deletedAt > 0;
+}
+
 export function moderateLeaderboard(action?: string, id?: string): void {
-  if (!id || !rankedIdPattern.test(id) || !['delete-player', 'disqualify', 'reinstate'].includes(action ?? '')) {
-    throw new Error('Supply delete-player <player ID>, disqualify <run ID> or reinstate <run ID>');
-  }
   const filename = process.env.LEADERBOARD_DB_PATH;
   if (!filename) throw new Error('LEADERBOARD_DB_PATH is required');
   const store = new LeaderboardStore(filename);
   try {
-    const changed = action === 'delete-player' ? store.deletePlayer(id) : store.setDisqualified(id, action === 'disqualify');
-    if (!changed) throw new Error('No matching record');
+    if (action === 'export-deletions' && !id) {
+      console.log(JSON.stringify(store.playerDeletions()));
+      return;
+    }
+    if (action === 'restore-deletions' && !id) {
+      const input: unknown = JSON.parse(readFileSync(0, 'utf8'));
+      if (!Array.isArray(input) || !input.every(isPlayerDeletion)) throw new Error('Invalid deletion records');
+      store.restorePlayerDeletions(input);
+      return;
+    }
+    if (!id || !rankedIdPattern.test(id)) throw new Error('Supply a player ID or run ID');
+    if (action === 'delete-player') {
+      const deletion = store.deletePlayer(id);
+      if (!deletion) throw new Error('No matching record');
+      console.info(JSON.stringify({ event: 'leaderboardProfileDeleted', playerId: id, ...deletion }));
+    } else if (action === 'disqualify' || action === 'reinstate') {
+      if (!store.setDisqualified(id, action === 'disqualify')) throw new Error('No matching record');
+    } else {
+      throw new Error('Choose delete-player, disqualify, reinstate, export-deletions or restore-deletions');
+    }
   } finally {
     store.close();
   }

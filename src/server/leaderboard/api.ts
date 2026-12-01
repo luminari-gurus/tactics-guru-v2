@@ -148,9 +148,8 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
   }
   if (recordsPath) return send(response, 200, store.standings.personal(profile.id));
   if (profilePath && request.method === 'DELETE') {
-    if (store.deletePlayer(profile.id)) {
-      console.info(JSON.stringify({ event: 'leaderboardProfileDeleted', playerId: profile.id, at: Date.now() }));
-    }
+    const deletion = store.deletePlayer(profile.id);
+    if (deletion) console.info(JSON.stringify({ event: 'leaderboardProfileDeleted', playerId: profile.id, ...deletion }));
     response.writeHead(204, { 'Cache-Control': 'no-store' });
     return response.end();
   }
@@ -167,6 +166,7 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
     const admit = admissions === 'open' || (admissions !== 'closed' && admissions.has(profile.id));
     const issued = store.startAttempt(profile.id, startKey, Date.now, admit);
     if (!issued) return failAdmission(409, admit ? 'noOpenRuleset' : 'admissionsClosed');
+    if (issued.status === 'open' && Date.now() >= issued.ruleset.finishBy) return failAdmission(409, 'attemptExpired');
     store.pilot.admission('issuedOrReplayed');
     return send(response, 200, issued);
   }
@@ -303,7 +303,7 @@ export function createLeaderboardApi(store: LeaderboardStore, options: ApiOption
         }
         return send(response, 200, { status: 'ok' });
       }
-      if (url === '/leaderboard/standings') {
+      if (url === '/leaderboard/standings' || url?.startsWith('/leaderboard/standings?')) {
         if (!allowOrigin(request, response, options)) return;
         if (method !== 'GET') {
           response.setHeader('Allow', 'GET');
@@ -311,8 +311,13 @@ export function createLeaderboardApi(store: LeaderboardStore, options: ApiOption
         }
         if (!options.publicReads) return send(response, 503, { error: 'publicLeaderboardClosed' });
         const start = performance.now();
-        try { return send(response, 200, store.standings.publicBoard()); }
-        finally { store.pilot.boardRead.observe(performance.now() - start); }
+        try {
+          const requested = new URLSearchParams(url.slice('/leaderboard/standings'.length)).getAll('ruleset');
+          if (requested.length > 1 || requested[0] === '') return send(response, 400, { error: 'invalidRuleset' });
+          const board = store.standings.publicBoard(Date.now(), requested[0]);
+          if (requested.length && !board.ruleset) return send(response, 404, { error: 'rulesetNotFound' });
+          return send(response, 200, board);
+        } finally { store.pilot.boardRead.observe(performance.now() - start); }
       }
       if (url?.startsWith('/leaderboard/account/')) {
         return await accountRequest(request, response, store, options);

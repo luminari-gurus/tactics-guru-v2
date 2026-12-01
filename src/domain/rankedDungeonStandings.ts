@@ -15,6 +15,7 @@ export interface DungeonStanding extends RankedDungeonScore {
 }
 
 export interface DungeonStandings {
+  readonly rulesets?: readonly string[];
   readonly ruleset: StandingRuleset | null;
   readonly rows: readonly DungeonStanding[];
 }
@@ -72,6 +73,9 @@ function isRecentFinish(value: unknown): value is RecentRankedFinish {
 export function isDungeonStandings(value: unknown): value is DungeonStandings {
   return isPlainRecord(value) && Array.isArray(value.rows) && value.rows.length <= dungeonStandingsLimit
     && (isRuleset(value.ruleset) || (value.ruleset === null && value.rows.length === 0))
+    && (value.rulesets === undefined || (Array.isArray(value.rulesets)
+      && value.rulesets.every(id => typeof id === 'string' && id.length > 0)
+      && (!isRuleset(value.ruleset) || value.rulesets.includes(value.ruleset.id))))
     && value.rows.every(isStanding);
 }
 
