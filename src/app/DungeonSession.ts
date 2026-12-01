@@ -186,17 +186,18 @@ export class DungeonSession {
     // Accepted endings survive an independent active-save opt-out or conflict.
     if (!this.storage) { this.reportSave('Testing dungeon. Progress resets on reload.', feedback); return false; }
     if (this.unsaved && !retryUnsaved) { this.reportSave('Playing unsaved. Floor travel requires saving; open Save recovery.', feedback); return false; }
+    const wasRanked = this.ranked?.isActive;
     const result = this.write(this.current);
     this.progressSaved = result.ok;
     if (result.ok) this.unsaved = false;
-    if (!quiet || !result.ok || this.message.startsWith('Progress unsaved'))
+    if (!quiet || !result.ok || wasRanked !== this.ranked?.isActive || this.message.startsWith('Progress unsaved'))
       this.reportSave(result.ok ? 'Dungeon saved on this device' : `Progress unsaved: ${result.reason}. Open Save recovery to retry or export.`, feedback);
     return result.ok;
   }
   ownsRanked(state: DungeonState) { return this.ranked?.owns(state) ?? false; }
   abandonRanked() {
     return this.mutate(() => {
-      if (!this.ranked?.retire(this.current, 'abandoned')) return false;
+      if (this.current.phase === 'defeat' || !this.ranked?.retire(this.current, 'abandoned')) return false;
       this.report('Ranked attempt abandoned. This journey now continues locally.');
       return true;
     }, false);
@@ -364,6 +365,7 @@ export class DungeonSession {
       if (selected.text !== pending.terminal || !this.storage.acknowledge(review)) return false;
       this.adoptSavedDungeon(review, slot, selected);
       this.report('Dungeon saved on this device');
+      if (this.ranked?.isActive) void this.save(true);
       return true;
     }
     // A queued defeat may only advance the exact save boundary from which it was accepted.
@@ -379,7 +381,7 @@ export class DungeonSession {
         !this.storage.acknowledge(review)) return false;
     this.adoptSavedDungeon(review, previousSlot, previous);
     this.current = terminal.state;
-    if (this.ranked && !this.ranked.restoreDefeatEvidence(this.current, pending.ranked)) this.ranked.attach(this.current);
+    this.ranked?.recoverDefeat(previous.state, terminal.state, previousSlot === 'backup', pending.ranked);
     void this.save();
     return true;
   }
@@ -472,7 +474,10 @@ export class DungeonSession {
       return false;
     }
     this.retainExports(review);
-    const result = this.storage.replace(review, next);
+    const ranked = this.ranked;
+    const prepare = old && old.phase !== 'defeat' && ranked
+      ? () => ranked.stageReplacement(old, id) : undefined;
+    const result = this.storage.replace(review, next, prepare);
     this.review = null;
     if (!result.ok) {
       this.report(`Reset refused: ${result.reason}. Review saved progress before retrying.`);

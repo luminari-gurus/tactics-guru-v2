@@ -325,9 +325,20 @@ async function verifyRankedJourney(page, api, owner, authorization) {
 
     await page.goto(home);
     await openRanked();
-    await page.route(collection, route => route.abort(), { times: 1 });
+    let expiredKey;
+    await page.route(collection, route => {
+      expiredKey = route.request().postDataJSON().startKey;
+      return route.fulfill({ status: 409, json: { error: 'attemptExpired' },
+        headers: { 'Access-Control-Allow-Origin': new URL(home).origin } });
+    }, { times: 1 });
     await page.getByRole('button', { name: 'Begin ranked dungeon' }).click();
-    await expect(page.getByRole('heading', { name: 'Ranked dungeon unavailable' })).toBeVisible();
+    await expect(page.getByRole('dialog')).toContainText('finish window expired');
+    await page.route(collection, route => {
+      assert.notEqual(route.request().postDataJSON().startKey, expiredKey);
+      return route.abort();
+    }, { times: 1 });
+    await page.getByRole('button', { name: 'Retry ranked start' }).click();
+    await expect(page.getByRole('dialog')).toContainText('could not start your ranked dungeon');
     await page.getByRole('button', { name: 'Start local dungeon' }).click();
     await expect(page.locator('#dungeon-map')).toBeVisible();
     assert.equal(await journal((await dungeonSnapshot(page)).id), null);

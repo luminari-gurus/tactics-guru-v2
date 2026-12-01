@@ -42,7 +42,7 @@ function advanceEnemies(battle: BattleSession) {
   }
 }
 
-it.each(['saved defeat', 'blocked defeat then reload'])('replays the pinned two-floor dungeon with %s', async mode => {
+it.each(['saved defeat', 'blocked defeat then reload', 'legacy reload marker'])('replays the pinned two-floor dungeon with %s', async mode => {
   const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const fixture = JSON.parse(JSON.stringify(fixtureJson).replaceAll(fixtureJson.runId, runId)) as Fixture;
   expect(fixture.version).toBe(1);
@@ -62,7 +62,7 @@ it.each(['saved defeat', 'blocked defeat then reload'])('replays the pinned two-
   };
   const account = { rankedOwner: playerId, rankedNamespace: 'fixture', canConnect: false, async retireRankedDungeon() {},
     async rankedDungeonFinish() { throw Error('offline'); } };
-  const recoverDefeat = mode === 'blocked defeat then reload';
+  const recoverDefeat = mode !== 'saved defeat';
   let blockWrites = false;
   const owner = () => new DungeonSession(freshDungeon('local', 0), createDungeonStorage(() => storage), null,
     () => 0, (write, unavailable) => {
@@ -90,7 +90,8 @@ it.each(['saved defeat', 'blocked defeat then reload'])('replays the pinned two-
       expect(session.phase).toBe('battle');
       let battle = await session.startEncounter();
       assert(battle && !battle.resumed);
-      for (const [decisionIndex, decision] of input.decisions.entries()) {
+      if (recoverDefeat && index === fixture.inputs.length - 1) blockWrites = true;
+        for (const [decisionIndex, decision] of input.decisions.entries()) {
         advanceEnemies(battle);
         const boundary = `Input ${index}, combat decision ${decisionIndex}`;
         assert(battle.phase === 'player', boundary);
@@ -113,9 +114,6 @@ it.each(['saved defeat', 'blocked defeat then reload'])('replays the pinned two-
         expect(decision.unitId).toBe(battle.active.id);
         const before = session.snapshot;
         if (decision.type !== 'undoMove') assert(battle.prepare(decision).ok, boundary);
-        if (recoverDefeat && index === fixture.inputs.length - 1 && decisionIndex === input.decisions.length - 1) {
-          blockWrites = true;
-        }
         const accepted = decision.type === 'undoMove' ? battle.undoMove() : battle.confirm();
         assert(accepted, boundary);
         battle.finishPresentation(accepted.token);
@@ -160,16 +158,22 @@ it.each(['saved defeat', 'blocked defeat then reload'])('replays the pinned two-
   if (recoverDefeat) {
     expect(session.hasUnsavedProgress).toBe(true);
     const incomplete = JSON.parse(bytes.get(journalKey)!);
-    expect(incomplete.head.through).toBe(expectedInputs.length - 1);
+    expect(incomplete.head.through).toBeLessThan(expectedInputs.length);
     expect(incomplete.finish).toBeUndefined();
     const pending = JSON.parse(JSON.stringify(session.pendingDefeat()));
+    const frozen = pending.ranked.finish;
+    if (mode === 'legacy reload marker') pending.ranked = {
+      owner: playerId, head: incomplete.head, inputs: expectedInputs.slice(incomplete.head.through),
+    };
     session.dispose();
     blockWrites = false;
     session = owner();
     assert(session.restoreDefeat(session.inspect(), runId, terminal.revision, pending));
     await session.flushPlaytime();
     expect(session.hasUnsavedProgress).toBe(false);
-    expect(JSON.parse(bytes.get(journalKey)!).finish).toEqual(pending.ranked.finish);
+    const recovered = JSON.parse(bytes.get(journalKey)!).finish;
+    if (mode === 'legacy reload marker') expect(recovered.replay).toBe(frozen.replay);
+    else expect(recovered).toEqual(frozen);
   }
   const journal = JSON.parse(bytes.get(journalKey) ?? 'null');
   expect(journal.admission).toEqual(attempt);

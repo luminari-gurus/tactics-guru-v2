@@ -130,6 +130,8 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
     if (store.isSessionRevoked(session)) return unauthorized(response);
     if (!store.getPlayer(session.issuer, session.subject)?.alias) return send(response, 409, { error: 'aliasRequired' });
     const issued = store.startAttempt(profile.id, startKey);
+    if (issued?.status === 'open' && Date.now() >= issued.ruleset.finishBy)
+      return send(response, 409, { error: 'attemptExpired' });
     return issued ? send(response, 200, issued) : send(response, 409, { error: 'noOpenRuleset' });
   }
   if (finish) {
