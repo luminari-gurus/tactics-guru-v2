@@ -12,6 +12,10 @@ Reproduced a pre-existing save conflict on `7f3af1a2` and on the original review
 
 Merged the updated main at `5e9bd9bb` (PR #659) into the review branch. The first combined-head local run passed 1,740 of 1,741 units and exposed a precedence regression. Stored defeat must still refuse Retry directly. The session and storage now use the same persisted-defeat check, so this case keeps its original message without a replacement prompt. The original failure is retained in `review661-verify-pr-102cc97b.log` and its unit receipt.
 
+Clean repair source `a0b98972ee36474c3d3e6f45c7defc26575f78c2` passed all seven stages of `npm run verify:pr`, including 1,741 units, 10 leaderboard tests, both type and build paths, and five core journeys. Receipt `checkout/verification-receipts/pr/1796146951595-1687445/summary.json`. The compiled root distribution manifest SHA-256 is `89ed53308ca6206fcf3692dc21f28b543badfe55ab84a516d6ba2b97c9ecdb07`.
+
+The repaired head passed 22 selected production-preview journeys with zero retries or skips. The two-tab witness covered desktop and emulated portrait and landscape touch in Chromium and WebKit. It verified Cancel keeps both slots and confirmed replacement makes the current victory the primary. Units verified that any later change to the reviewed slots invalidates confirmation, and that recovery protects backup-only games and leaves an already defeated run sealed. The HTTPS account harness passed all four reported tests, and the pinned ranked Node and Chromium/WebKit scores and hashes matched the pre-feature baseline. Receipts and exact discovery are `review661-*-a0b98972.*`. This handoff is Markdown only.
+
 ## Implementation handoff
 
 Implementation was authorized December 1, 2026. Work continues on the linked branch from the recorded planning base. The victory reducer now returns the actual per-hero awards and commits recovered HP with the existing XP and loot settlement. Fresh local creation carries one recovery marker in save format 20. Ranked v1 and historical saves follow their original settlement. The Dungeon status retains the award through save feedback and loot pickup.
