@@ -297,8 +297,12 @@ async function verifyRankedJourney(page, api, owner, authorization) {
     await expect(tab.getByRole('status', { name: 'Ranked dungeon finishes' })).toContainText('Ranked finish verified', { timeout: 20_000 });
     await expect(finishes).toContainText('Ranked finish verified', { timeout: 20_000 });
     const beforeExpiry = await journal(started.id);
-    await tab.clock.setSystemTime(new Date(Date.now() + 2 * 60 * 60 * 1000));
-    await tab.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await tab.evaluate(() => {
+      // Playwright's clock affects every page in the context. Expire only this tab.
+      const expiredTime = Date.now() + 2 * 60 * 60 * 1000;
+      Date.now = () => expiredTime;
+      window.dispatchEvent(new Event('focus'));
+    });
     await expect(account(tab).getByRole('status')).toContainText('Your session has ended.');
     await expect(tab.locator('[aria-label="Ranked dungeon finishes"]')).toHaveText('');
     await expect(tab.locator('[aria-label="Ranked dungeon finishes"]')).toBeHidden();
