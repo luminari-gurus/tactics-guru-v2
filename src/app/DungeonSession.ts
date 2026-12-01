@@ -470,12 +470,11 @@ export class DungeonSession {
       this.report('Ranked replay storage is unavailable.');
       return false;
     }
-    if (old && old.phase !== 'defeat' && this.ranked && !this.ranked.stageReplacement(old, id)) {
-      this.report('Could not prepare to close the previous ranked attempt. The current save was kept.');
-      return false;
-    }
     this.retainExports(review);
-    const result = this.storage.replace(review, next);
+    const ranked = this.ranked;
+    const prepare = old && old.phase !== 'defeat' && ranked
+      ? () => ranked.stageReplacement(old, id) : undefined;
+    const result = this.storage.replace(review, next, prepare);
     this.review = null;
     if (!result.ok) {
       this.report(`Reset refused: ${result.reason}. Review saved progress before retrying.`);

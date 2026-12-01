@@ -53,7 +53,8 @@ loot collection. Item inputs include reward choices and preparation. Combat
 records player decisions and legal undo. The verifier derives enemy actions.
 A reload within a saved battle carries the engine’s command count at that
 boundary. After 64 recorded battle reloads, another distinct battle reload
-closes the ranked attempt and the dungeon continues locally.
+closes the ranked attempt and the dungeon continues locally. Entering floor 33
+also closes the ranked attempt and allows local play to continue.
 
 The journal is staged under the same browser save lock as the gameplay save.
 Its current boundary stores the input count and a digest of gameplay state

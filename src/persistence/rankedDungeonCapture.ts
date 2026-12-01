@@ -2,8 +2,9 @@ import { AccountError, type PlayerAccount } from '../accounts/playerAccount';
 import { hashJson } from '../domain/contentIdentity';
 import type { DungeonState } from '../domain/dungeon';
 import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
-import { createDungeonStorage } from './dungeonStorage';
-import { isRankedDungeonAdmission, rankedIdPattern, rankedInputLimits, rankedReloadLimit,
+import { createDungeonStorage, serializeBrowserDungeonWrite } from './dungeonStorage';
+import { dungeonReplacementReceiptPrefix, readDungeonReplacement, stageDungeonReplacement } from './dungeonReplacementReceipt';
+import { isRankedDungeonAdmission, rankedIdPattern, rankedInputLimits, rankedFloorLimit, rankedReloadLimit,
   type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 
 type Retirement = 'abandoned' | 'replaced';
@@ -149,11 +150,22 @@ export class RankedDungeonCapture {
       const { journal, pending } = active;
       const nextDigest = digest(state);
       if (!pending.length && nextDigest === journal.head.digest) return write() ? 'saved' : 'saveFailed';
-      if (pending.some(input => input.type === 'reload') &&
-          journal.chunks.reduce((count, chunk) => count + reloadCount(chunk.inputs), reloadCount(pending)) > rankedReloadLimit) {
-        if (!this.retire(state, 'abandoned')) return 'captureFailed';
-        this.notice = 'Ranked replay reached the reload limit. Play continues locally.';
-        return write() ? 'saved' : 'saveFailed';
+      const exceededFloors = state.floors.length > rankedFloorLimit;
+      const exceededReloads = pending.some(input => input.type === 'reload') &&
+        journal.chunks.reduce((count, chunk) => count + reloadCount(chunk.inputs), reloadCount(pending)) > rankedReloadLimit;
+      if (exceededFloors || exceededReloads) {
+        // Stage the local-only transition under the same lock as the gameplay save.
+        // A refused gameplay write keeps the current attempt eligible.
+        const storage = this.storage();
+        storage.setItem(active.key, JSON.stringify({ ...journal, retired: 'abandoned' }));
+        if (!write()) {
+          storage.setItem(active.key, active.text);
+          return 'saveFailed';
+        }
+        this.active = undefined;
+        this.notice = `Ranked replay reached the ${exceededFloors ? 'floor' : 'reload'} limit. Play continues locally.`;
+        void this.flushRetirements();
+        return 'saved';
       }
       const through = journal.head.through + pending.length;
       if (through > rankedInputLimits.inputs) return 'captureFailed';
@@ -203,10 +215,7 @@ export class RankedDungeonCapture {
     try {
       const saved = this.read(owner, state.id);
       if (!saved || saved.journal.retired || saved.journal.admission.seed !== state.seed) return true;
-      const text = JSON.stringify({ ...saved.journal, replacement });
-      this.storage().setItem(saved.key, text);
-      if (this.active?.key === saved.key) this.active.text = text;
-      return true;
+      return stageDungeonReplacement(this.storage(), replacement, saved.key);
     } catch { return false; }
   }
 
@@ -228,26 +237,53 @@ export class RankedDungeonCapture {
     if (this.flushing) return this.flushing;
     const owner = this.account.rankedOwner;
     if (!owner) return Promise.resolve();
-    const drain = async () => {
+    const collect = () => {
       const storage = this.storage();
       const prefix = this.ownerPrefix(owner);
       const pending: { key: string; text: string; journal: Journal; status: Retirement }[] = [];
+      if (this.account.rankedOwner !== owner) return pending;
       let primaryId: string | null | undefined;
-      for (const key of Object.keys(storage)) {
-        if (!key.startsWith(prefix)) continue;
-        const saved = this.read(owner, key.slice(prefix.length));
-        if (!saved || saved.journal.retirementAcknowledged) continue;
-        const { retired, replacement } = saved.journal;
-        if (replacement && !retired && primaryId === undefined) {
+      const currentPrimaryId = () => {
+        if (primaryId === undefined) {
           const primary = createDungeonStorage(this.storage).inspect().primary;
           primaryId = primary.status === 'valid' ? primary.state.id : null;
         }
-        const status = retired ?? (replacement && primaryId === replacement ? 'replaced' : undefined);
+        return primaryId;
+      };
+      const keys = Object.keys(storage);
+      for (const key of keys) {
+        if (!key.startsWith(dungeonReplacementReceiptPrefix)) continue;
+        const receipt = readDungeonReplacement(storage, key);
+        if (!receipt?.journalKey.startsWith(prefix)) continue;
+        const saved = this.read(owner, receipt.journalKey.slice(prefix.length));
+        if (!saved) continue;
+        if (!saved.journal.retired) {
+          if (!receipt.published && currentPrimaryId() !== key.slice(dungeonReplacementReceiptPrefix.length)) continue;
+          storage.setItem(saved.key, JSON.stringify({ ...saved.journal, retired: 'replaced' }));
+        }
+        storage.removeItem(key);
+      }
+      for (const key of keys) {
+        if (!key.startsWith(prefix)) continue;
+        const saved = this.read(owner, key.slice(prefix.length));
+        if (!saved || saved.journal.retirementAcknowledged) continue;
+        // A journal from a previous build may still have a pending replacement.
+        const { retired, replacement } = saved.journal;
+        const status = retired ?? (replacement && currentPrimaryId() === replacement ? 'replaced' : undefined);
         if (!status) continue;
         const retirement = retired ? saved.text : JSON.stringify({ ...saved.journal, retired: status });
         if (!retired) storage.setItem(key, retirement);
         pending.push({ key, text: retirement, journal: saved.journal, status });
       }
+      return pending;
+    };
+    const drain = async () => {
+      // Reconcile receipts under the same lock as the primary and replay journal.
+      // Network acknowledgements can wait without holding the gameplay save lock.
+      const pending = !globalThis.navigator?.locks ? collect() : await new Promise<ReturnType<typeof collect>>(resolve => {
+        serializeBrowserDungeonWrite(() => resolve(collect()), () => resolve([]));
+      });
+      const storage = this.storage();
       for (const { key, text, journal, status } of pending) {
         if (this.account.rankedOwner !== owner) return;
         try {
