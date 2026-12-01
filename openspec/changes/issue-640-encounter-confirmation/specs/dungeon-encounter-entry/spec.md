@@ -45,3 +45,8 @@ Ordinary movement, the explicit Enter encounter control on legacy occupied-cell 
 - **WHEN** the player reloads a saved battle from a confirmed contact
 - **THEN** the same saved encounter resumes without a second review
 - **AND** ranking and replay use the existing accepted walk input
+
+#### Scenario: Save writer in another tab
+- **WHEN** the player opens an already committed battle while a different tab owns the save-writer lock
+- **THEN** the battle opens from the accepted snapshot
+- **AND** fresh encounter publication and subsequent saves still require write admission.

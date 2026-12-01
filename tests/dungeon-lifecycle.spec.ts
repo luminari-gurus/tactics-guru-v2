@@ -298,6 +298,43 @@ test(`${departure} recovers the last four seconds exactly once across a held dun
  } finally { await holder.close(); }
 });
 
+test('a committed battle opens while another tab owns the write lock', { tag: '@desktop-chromium-portrait-webkit' }, async ({page, context}) => {
+ const ready = atEncounter(freshDungeon('resume-with-writer-held', 13));
+ const entered = startDungeonBattle(ready);
+ if (!entered.ok) throw Error(entered.reason);
+ const battle = entered.state.activeBattle!;
+ const activeIndex = battle.initiative.findIndex(id => battle.units.some(unit => unit.id === id && unit.side === 'player'));
+ const saved = { ...entered.state, activeBattle: { ...battle, activeIndex } };
+ const writer = DUNGEON_KEYS.primary + ':writer';
+ // Freeze the unrelated active-time checkpoint so these checks isolate encounter publication.
+ await page.addInitScript(() => { document.hasFocus = () => false; });
+ const holder = await context.newPage();
+ try {
+  await holder.goto('./');
+  await holder.evaluate(key => new Promise<void>(acquired => {
+   void navigator.locks.request(key, () => new Promise<void>(() => acquired()));
+  }), writer);
+
+  await openSavedDungeon(page, ready);
+  const savedText = () => page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary);
+  const before = await savedText();
+  await page.getByRole('button', { name: 'Enter encounter', exact: true }).click();
+  await expect(page.locator('.dungeon-status')).toContainText('another tab is saving');
+  expect(await savedText()).toBe(before);
+
+  await openSavedDungeon(page, saved);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+  expect((await readSession(page)).state).toEqual(saved.activeBattle);
+  const encoded = encodeDungeon(saved);
+  if (!encoded.ok) throw Error(encoded.reason);
+  expect(await savedText()).toBe(encoded.text);
+  expect(await page.evaluate(async key =>
+   (await navigator.locks.query()).held?.some(lock => lock.name === key), writer)).toBe(true);
+ } finally {
+  await holder.close();
+ }
+});
+
 test('dungeon tabs serialize spatial publication and refuse the stale owner', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,context,isMobile}) => {
   // Freeze only playtime; the origin Web Lock and both tabs are real.
   await context.addInitScript(()=>Object.defineProperty(performance,'now',{value:()=>0}));

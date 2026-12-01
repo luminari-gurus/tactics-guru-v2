@@ -213,6 +213,30 @@ describe('dungeon interrupted encounter entry', () => {
     expect(primary.state).toEqual(entered);
   });
 
+  it('opens a committed battle without acquiring a writer or hiding a pending save from flush', async () => {
+    const { state, target } = contact(), accepted = step(state, target);
+    const data = memory(), storage = createDungeonStorage(() => data), pending: (() => void)[] = [];
+    assert(storage.save(accepted).ok);
+    const owner = new DungeonSession(state, storage, null, () => 0, task => pending.push(task));
+    assert(owner.continue(owner.inspect()));
+    const saving = owner.save(true);
+
+    const opening = owner.startEncounter();
+    expect(pending).toHaveLength(1);
+    assert(await opening);
+    expect(owner.snapshot).toEqual(accepted);
+
+    let flushed = false;
+    const flushing = owner.flushPlaytime().then(() => { flushed = true; });
+    await Promise.resolve();
+    expect(flushed).toBe(false);
+    pending.shift()!();
+    expect(await saving).toBe(true);
+    await flushing;
+    expect(owner.hasUnsavedProgress).toBe(false);
+    owner.dispose();
+  });
+
   it('refuses a failed entry save without moving and can resume the accepted origin/contact exactly once', async () => {
     const { state, target } = contact(), data = memory(), storage = createDungeonStorage(() => data), owner = new DungeonSession(state, storage);
     assert(await owner.save()); assert(owner.continue(owner.inspect()));
