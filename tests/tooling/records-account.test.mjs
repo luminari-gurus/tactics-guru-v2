@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { chromium, devices, expect, webkit } from '@playwright/test';
-import { preview } from 'vite';
+import { createServer as createVite, preview } from 'vite';
 import { rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions.ts';
 import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
 
@@ -148,12 +148,170 @@ function profileRequest(page) {
     && response.request().method() === 'POST');
 }
 
+async function verifyRankedJourney(page, api, owner, authorization) {
+  const scripts = await createVite({ configFile: false, publicDir: false, server: { middlewareMode: true, ws: false } });
+  const { dungeonSnapshot, walkDungeon, settledDungeonSnapshot } = await scripts.ssrLoadModule('/tests/helpers/dungeonTraversal.ts');
+  const { playUndo, endTurn } = await scripts.ssrLoadModule('/tests/helpers/battlePolicy.ts');
+  const { dungeonBattle } = await scripts.ssrLoadModule('/src/domain/dungeon.ts');
+  const { verifyRankedDungeonReplay } = await scripts.ssrLoadModule('/src/domain/rankedDungeonReplay.ts');
+  const collection = `${api}/leaderboard/account/attempts`;
+  const journal = id => page.evaluate(({ owner, id }) => {
+    const key = Object.keys(localStorage).find(key => key.endsWith(`:ranked:v1:${owner}:${id}`));
+    return key ? JSON.parse(localStorage.getItem(key)) : null;
+  }, { owner, id });
+  const getAttempt = id => fetch(`${collection}/${id}`, { headers: { authorization } }).then(response => response.json());
+  const openRanked = async () => {
+    await page.getByRole('button', { name: 'New Game', exact: true }).click();
+    await page.getByRole('button', { name: 'Ranked dungeon', exact: true }).click();
+    await page.getByRole('button', { name: 'Review ranked start' }).click();
+    await expect(page.getByRole('heading', { name: 'Start ranked dungeon?' })).toBeVisible();
+  };
+
+  try {
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.evaluate(() => {
+      sessionStorage.setItem('tactics-guru:routine-cutscenes', 'off');
+      localStorage.setItem('tactics-guru:combat-controls', 'rail');
+      localStorage.setItem('tactics-guru:combat-pace', JSON.stringify({ version: 1, pace: 'fast' }));
+    });
+    await openRanked();
+    let lost;
+    let startKey;
+    const loseResponse = async route => {
+      startKey = route.request().postDataJSON().startKey;
+      const issued = await route.fetch();
+      assert.equal(issued.status(), 200);
+      lost = await issued.json();
+      await route.abort();
+    };
+    await page.route(collection, loseResponse, { times: 1 });
+    await page.getByRole('button', { name: 'Begin ranked dungeon' }).click();
+    await expect(page.getByRole('heading', { name: 'Ranked dungeon unavailable' })).toBeVisible();
+    const recovered = page.waitForResponse(response => response.url() === collection && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Retry ranked start' }).click();
+    const receipt = await recovered;
+    assert.equal(receipt.request().postDataJSON().startKey, startKey);
+    assert.deepEqual(await receipt.json(), lost);
+    await expect(page.locator('#dungeon-map')).toBeVisible();
+    const started = await dungeonSnapshot(page);
+    assert.equal(started.id, lost.runId);
+    assert.equal(started.seed, lost.seed);
+    assert.equal(started.encounterPolicy, lost.ruleset.encounterPolicy);
+    assert.deepEqual((await journal(started.id)).admission, lost);
+    assert.deepEqual(await getAttempt(started.id), lost);
+
+    const walked = await walkDungeon(page);
+    const game = page.locator('#game');
+    await expect(game).toHaveAttribute('data-phase', 'player', { timeout: 20_000 });
+    const combat = dungeonBattle(await dungeonSnapshot(page));
+    await playUndo(page, combat.catalog, false);
+    await settledDungeonSnapshot(page);
+    const original = await journal(started.id);
+    assert.deepEqual(original.chunks.flatMap(chunk => chunk.inputs).slice(0, walked.length),
+      walked.map(destination => ({ type: 'walk', destination })));
+    assert.equal(original.chunks.at(-1).inputs.at(-1).decision.type, 'undoMove');
+
+    const apiRequests = [];
+    const disconnect = route => { apiRequests.push(route.request().url()); return route.abort('internetdisconnected'); };
+    await page.route(`${api}/**`, disconnect);
+    await page.reload();
+    await expect(game).toHaveAttribute('data-phase', 'player', { timeout: 20_000 });
+    await settledDungeonSnapshot(page);
+    const resumed = await journal(started.id);
+    assert.equal((await dungeonSnapshot(page)).id, started.id);
+    assert.deepEqual(resumed.chunks.flatMap(chunk => chunk.inputs).slice(0, original.head.through),
+      original.chunks.flatMap(chunk => chunk.inputs));
+    assert.deepEqual(resumed.chunks.at(-1).inputs.at(-1), { type: 'reload', atCommand: (await dungeonSnapshot(page)).activeBattle.commandCount });
+    await page.unroute(`${api}/**`, disconnect);
+
+    const defeat = page.getByRole('heading', { name: 'Dungeon defeat' });
+    for (let turns = 0; turns < 65; turns++) {
+      await expect.poll(async () => await defeat.isVisible() ? 'defeat' : game.getAttribute('data-phase'),
+        { timeout: 15_000 }).toMatch(/^(player|defeat)$/);
+      if (await defeat.isVisible()) break;
+      await endTurn(page);
+    }
+    await expect(defeat).toBeVisible({ timeout: 20_000 });
+    await settledDungeonSnapshot(page);
+    const terminal = await journal(started.id);
+    const decisions = terminal.chunks.flatMap(chunk => chunk.inputs).slice(walked.length).map(input =>
+      input.type === 'reload' ? input : input.decision);
+    const versions = { rules: lost.ruleset.rulesVersion, rng: lost.ruleset.rngVersion, content: lost.ruleset.contentVersion };
+    const verification = verifyRankedDungeonReplay(JSON.stringify({ version: lost.ruleset.replayVersion, versions,
+      rulesetId: lost.ruleset.id, encounterPolicy: lost.ruleset.encounterPolicy, runId: started.id, seed: started.seed,
+      inputs: [{ type: 'walk', cells: walked }, { type: 'combat', decisions }],
+    }), lost, owner);
+    assert.equal(verification.ok, true, JSON.stringify(verification));
+    assert.equal(verification.reloads.length, 1);
+    assert.equal(apiRequests.length, 0);
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(page).toHaveURL(home);
+    assert.deepEqual(await journal(started.id), terminal);
+    assert.equal((await getAttempt(started.id)).status, 'open');
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+    // Explicitly abandon while offline. Only the original owner can deliver the retirement on reconnect.
+    await openRanked();
+    await page.getByRole('button', { name: 'Begin ranked dungeon' }).click();
+    await expect(page.locator('#dungeon-map')).toBeVisible();
+    const abandoned = await dungeonSnapshot(page);
+    await page.route(`${api}/**`, disconnect);
+    await page.getByRole('button', { name: 'Save recovery', exact: true }).click();
+    await page.getByRole('button', { name: 'Abandon ranked attempt', exact: true }).click();
+    await page.getByRole('button', { name: 'Abandon and play locally' }).click();
+    await expect.poll(() => journal(abandoned.id)).toMatchObject({ retired: 'abandoned' });
+    assert.equal((await getAttempt(abandoned.id)).status, 'open');
+    await page.unroute(`${api}/**`, disconnect);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect.poll(async () => (await getAttempt(abandoned.id)).status).toBe('abandoned');
+
+    await page.goto(home);
+    await openRanked();
+    await page.getByRole('button', { name: 'Begin ranked dungeon' }).click();
+    await expect(page.locator('#dungeon-map')).toBeVisible();
+    const replaced = await dungeonSnapshot(page);
+    await page.goto(home);
+    await page.getByRole('button', { name: 'New Game', exact: true }).click();
+    await expect(page.getByRole('dialog')).toContainText('closes it without a score');
+    await page.getByRole('button', { name: 'Start new dungeon', exact: true }).click();
+    await expect(page.locator('#dungeon-map')).toBeVisible();
+    assert.notEqual((await dungeonSnapshot(page)).id, replaced.id);
+    await expect.poll(async () => (await getAttempt(replaced.id)).status).toBe('replaced');
+
+    await page.goto(home);
+    await openRanked();
+    let expiredKey;
+    await page.route(collection, route => {
+      expiredKey = route.request().postDataJSON().startKey;
+      return route.fulfill({ status: 409, json: { error: 'attemptExpired' },
+        headers: { 'Access-Control-Allow-Origin': new URL(home).origin } });
+    }, { times: 1 });
+    await page.getByRole('button', { name: 'Begin ranked dungeon' }).click();
+    await expect(page.getByRole('dialog')).toContainText('finish window expired');
+    await page.route(collection, route => {
+      assert.notEqual(route.request().postDataJSON().startKey, expiredKey);
+      return route.abort();
+    }, { times: 1 });
+    await page.getByRole('button', { name: 'Retry ranked start' }).click();
+    await expect(page.getByRole('dialog')).toContainText('could not start your ranked dungeon');
+    await page.getByRole('button', { name: 'Start local dungeon' }).click();
+    await expect(page.locator('#dungeon-map')).toBeVisible();
+    assert.equal(await journal((await dungeonSnapshot(page)).id), null);
+    console.log(JSON.stringify({ runId: started.id, seed: started.seed, walked: walked.length,
+      decisions: decisions.length, outcome: verification.outcome, reloads: verification.reloads.length }));
+    return { retained: terminal, readJournal: () => journal(started.id) };
+  } finally { await scripts.close(); }
+}
+
 test('production Records account through an HTTPS provider fixture', { timeout: 180_000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'tactics-records-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const auth = await provider(t, directory);
   const db = join(directory, 'accounts.sqlite');
   const api = await startApi(t, db, auth);
+  const initial = new LeaderboardStore(db);
+  initial.publishRuleset({ ...rankedDungeonV1, opensAt: 100, closesAt: Date.now() + 600_000, finishBy: Date.now() + 900_000 });
+  initial.close();
   const outDir = join(directory, 'web');
   await exec('npm', ['run', 'build:bundle', '--', `--base=${base}`, `--outDir=${outDir}`], {
     env: { ...process.env, VITE_LEADERBOARD_API_ORIGIN: api, VITE_LEADERBOARD_SUPABASE_URL: auth.origin,
@@ -247,8 +405,9 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     assert.equal((await secondProfileResp.json()).id, firstProfile.id);
     await expect(account(b)).toContainText(`Signed in as ${alias}.`);
 
+    const captured = isChromium ? await verifyRankedJourney(returning, api, firstProfile.id, firstToken) : undefined;
+    if (captured) { await returning.goto(home); await openRecords(returning, touch); }
     const store = new LeaderboardStore(db);
-    store.publishRuleset({ ...rankedDungeonV1, opensAt: 100, closesAt: 200, finishBy: 250 });
     const attempt = store.startAttempt(firstProfile.id, 'fixture-start', () => 150);
     store.close();
     const readAttempt = authorization => fetch(`${api}/leaderboard/account/attempts/${attempt.runId}`, { headers: { authorization } });
@@ -266,6 +425,16 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await returning.goto(auth.mailUrl(mailB));
     const switched = await different;
     assert.notEqual((await switched.json()).id, firstProfile.id);
+    if (captured) {
+      assert.deepEqual(await captured.readJournal(), captured.retained);
+      const sandbox = await first.newPage();
+      const external = [];
+      await sandbox.route(`${api}/**`, route => { external.push(route.request().url()); return route.abort(); });
+      await sandbox.goto(home + 'dungeon?entry=ranked');
+      await expect(sandbox.locator('#dungeon-map')).toBeVisible();
+      assert.equal(external.length, 0);
+      await sandbox.close();
+    }
     assert.equal((await readAttempt(await switched.request().headerValue('authorization'))).status, 404);
     await account(returning).getByLabel('Public alias').fill(alias.toLowerCase());
     await account(returning).getByRole('button', { name: 'Save alias' }).click();
@@ -285,7 +454,8 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
 
     // Guest boot and New Game never depend on the enabled provider or API.
     const external = [];
-    const guest = await first.newPage();
+    const guestContext = await browser.newContext(device);
+    const guest = await guestContext.newPage();
     await guest.route('**/*', route => {
       if (new URL(route.request().url()).origin === webOrigin) return route.continue();
       external.push(route.request().url());
@@ -295,6 +465,16 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     const newGame = guest.getByRole('button', { name: 'New Game', exact: true });
     if (touch) await newGame.tap(); else await newGame.click();
     await expect(guest.locator('#dungeon-map')).toBeVisible({ timeout: 20_000 });
+    assert.deepEqual(external, []);
+
+    const legacy = await readFile(new URL('../fixtures/saves/issue-476/legacy-dungeon.json', import.meta.url), 'utf8');
+    await guest.evaluate(legacy => {
+      localStorage.clear();
+      localStorage.setItem('tactics-guru:phaser:dungeon:primary:v1', legacy);
+    }, legacy);
+    await guest.goto(home + '?game=dungeon');
+    await expect(guest.locator('#game')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
+    await expect(guest.locator('#game')).toHaveAttribute('data-dungeon-snapshot', new RegExp(JSON.parse(legacy).payload.id));
     assert.deepEqual(external, []);
   });
 });

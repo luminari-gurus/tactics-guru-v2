@@ -10,6 +10,7 @@ import { mountAutoCollectLootPreference } from './autoCollectLootPreference';
 import { mountClassGuidancePreferences } from './classGuidancePreferences';
 import { mountCombatPacePreference } from './combatPacePreference';
 import type { AccountCallback } from '../accounts/links';
+import { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { createPlayerAccount } from '../accounts/playerAccount';
 import { mountPlayerAccount } from './playerAccount';
 import { mountRunRecords } from './runRecords';
@@ -99,9 +100,21 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   }
   const runHistory = new RunHistory('dungeon');
   const account = createPlayerAccount();
+  const rankedCapture = account && new RankedDungeonCapture(account);
+  const retryRankedRetirements = () => { void rankedCapture?.flushRetirements(); };
+  if (rankedCapture) {
+    retryRankedRetirements();
+    window.addEventListener('online', retryRankedRetirements);
+  }
   function showRecords(callback?: AccountCallback) {
     show('Hall of Records', () => {
-      const disposeAccount = mountPlayerAccount(body, account, callback);
+      const disposeAccount = mountPlayerAccount(body, account, callback, profile => { if (profile) retryRankedRetirements(); });
+      if (account) {
+        const ranked = element('button', 'Ranked dungeon');
+        ranked.type = 'button';
+        ranked.onclick = showRanked;
+        body.append(ranked);
+      }
       const local = element('section');
       local.setAttribute('aria-label', 'Device records');
       body.append(local);
@@ -115,19 +128,31 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
       disposeContent = () => { disposeRecords(); disposeAccount(); };
     });
   }
+  function showRanked() {
+    show('Ranked dungeon', () => {
+      body.append(element('p', 'Sign in and choose a public alias to start a ranked journey.'));
+      const next = element('button', 'Review ranked start');
+      next.type = 'button';
+      next.disabled = true;
+      next.onclick = () => location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'ranked'));
+      disposeContent = mountPlayerAccount(body, account, undefined, profile => { next.disabled = !profile?.alias; });
+      body.append(next);
+    });
+  }
   const actionsMenu: Record<string, () => void> = {
     continue: () => {
       if (refresh().resumable) location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'continue'));
     },
     new: () => {
       const review = createDungeonStorage().inspect();
-      if (resumableDungeonSlot(review) === null) {
+      const saved = resumableDungeonSlot(review) !== null;
+      if (!saved && !account?.canConnect) {
         try { sessionStorage.removeItem('tactics-guru:menu-new-dungeon-review'); } catch { /* The destination rechecks storage. */ }
         location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'new'));
         return;
       }
       show('Start new dungeon?', () => {
-        body.append(element('p', 'End this unfinished journey and replace only this device’s dungeon save with a full party and empty inventory? Export saved progress first if needed.'));
+        if (saved) body.append(element('p', 'End this unfinished journey and replace this device’s dungeon save? Replacing an unfinished ranked attempt on your account closes it without a score. Export saved progress first if needed.'));
         const confirm = element('button', 'Start new dungeon'); confirm.type = 'button';
         confirm.onclick = () => {
           try {
@@ -139,6 +164,12 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
           location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'new'));
         };
         body.append(confirm);
+        if (account) {
+          const ranked = element('button', 'Ranked dungeon');
+          ranked.type = 'button';
+          ranked.onclick = showRanked;
+          body.append(ranked);
+        }
       });
     },
     records: () => showRecords(),

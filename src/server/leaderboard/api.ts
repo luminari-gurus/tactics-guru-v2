@@ -32,7 +32,7 @@ function unauthorized(response: ServerResponse): void {
   send(response, 401, { error: 'authenticationRequired' });
 }
 
-async function aliasBody(request: IncomingMessage, response: ServerResponse) {
+async function jsonBody(request: IncomingMessage, response: ServerResponse, key: string): Promise<string | undefined> {
   if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     send(response, 415, { error: 'jsonRequired' });
     return undefined;
@@ -55,34 +55,35 @@ async function aliasBody(request: IncomingMessage, response: ServerResponse) {
     send(response, 400, { error: 'invalidBody' });
     return undefined;
   }
-  if (!body || typeof body !== 'object' || !('alias' in body) || Object.keys(body).length !== 1) {
+  if (!body || typeof body !== 'object' || !Object.hasOwn(body, key) || Object.keys(body).length !== 1
+    || typeof (body as Record<string, unknown>)[key] !== 'string') {
     send(response, 400, { error: 'invalidBody' });
     return undefined;
   }
-  const alias = normalizeAlias(body.alias);
-  if (typeof alias !== 'string') return alias;
-  send(response, 400, { error: alias });
+  return (body as Record<string, string>)[key];
 }
 
 async function accountRequest(request: IncomingMessage, response: ServerResponse, store: LeaderboardStore, options: ApiOptions) {
   const sessionPath = request.url === '/leaderboard/account/session';
   const profilePath = request.url === '/leaderboard/account/profile';
+  const startPath = request.url === '/leaderboard/account/attempts';
   const attempt = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})$/.exec(request.url ?? '');
-  if (!options.verifySession || (!sessionPath && !profilePath && !attempt)) {
+  if (!options.verifySession || (!sessionPath && !profilePath && !startPath && !attempt)) {
     return send(response, 404, { error: 'notFound' });
   }
   if (!allowOrigin(request, response, options)) return;
 
-  const methods = sessionPath ? ['POST', 'DELETE'] : profilePath ? ['GET', 'PATCH'] : ['GET'];
+  const methods = sessionPath ? ['POST', 'DELETE'] : startPath ? ['POST'] : ['GET', 'PATCH'];
   if (request.method === 'OPTIONS') {
     const method = request.headers['access-control-request-method'];
     const headers = request.headers['access-control-request-headers']?.toLowerCase().split(',').map(name => name.trim());
+    const json = startPath || method === 'PATCH';
     if (!request.headers.origin || !method || !methods.includes(method)
-      || headers?.some(name => name !== 'authorization' && !(method === 'PATCH' && name === 'content-type'))) {
+      || headers?.some(name => name !== 'authorization' && !(json && name === 'content-type'))) {
       return send(response, 403, { error: 'preflightDenied' });
     }
     response.writeHead(204, { 'Access-Control-Allow-Methods': methods.join(', '),
-      'Access-Control-Allow-Headers': method === 'PATCH' ? 'Authorization, Content-Type' : 'Authorization',
+      'Access-Control-Allow-Headers': json ? 'Authorization, Content-Type' : 'Authorization',
       'Cache-Control': 'no-store', Vary: 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers' });
     return response.end();
   }
@@ -93,8 +94,6 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
 
   const token = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/i.exec(request.headers.authorization ?? '')?.[1];
   if (!token) return unauthorized(response);
-  const alias = request.method === 'PATCH' ? await aliasBody(request, response) : undefined;
-  if (request.method === 'PATCH' && !alias) return;
   const session = await options.verifySession(token);
   if (!session) return unauthorized(response);
   if (sessionPath && request.method === 'DELETE') {
@@ -107,11 +106,34 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
   if (sessionPath) store.ensurePlayer(session.issuer, session.subject);
   const profile = store.getPlayer(session.issuer, session.subject);
   if (!profile) return send(response, 404, { error: 'notFound' });
+  if (startPath) {
+    const startKey = await jsonBody(request, response, 'startKey');
+    if (startKey === undefined) return;
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(startKey)) return send(response, 400, { error: 'invalidStartKey' });
+    if (store.isSessionRevoked(session)) return unauthorized(response);
+    if (!store.getPlayer(session.issuer, session.subject)?.alias) return send(response, 409, { error: 'aliasRequired' });
+    const issued = store.startAttempt(profile.id, startKey);
+    if (issued?.status === 'open' && Date.now() >= issued.ruleset.finishBy)
+      return send(response, 409, { error: 'attemptExpired' });
+    return issued ? send(response, 200, issued) : send(response, 409, { error: 'noOpenRuleset' });
+  }
   if (attempt) {
     const owned = store.getAttempt(profile.id, attempt[1]);
-    return owned ? send(response, 200, owned) : send(response, 404, { error: 'notFound' });
+    if (!owned) return send(response, 404, { error: 'notFound' });
+    if (request.method === 'GET') return send(response, 200, owned);
+    const status = await jsonBody(request, response, 'status');
+    if (status === undefined) return;
+    if (status !== 'abandoned' && status !== 'replaced') return send(response, 400, { error: 'invalidStatus' });
+    if (store.isSessionRevoked(session)) return unauthorized(response);
+    const retired = store.retireAttempt(profile.id, owned.runId, status);
+    return retired ? send(response, 200, retired) : send(response, 409, { error: 'attemptClosed' });
   }
-  if (alias) {
+  if (request.method === 'PATCH') {
+    const value = await jsonBody(request, response, 'alias');
+    if (value === undefined) return;
+    const alias = normalizeAlias(value);
+    if (typeof alias === 'string') return send(response, 400, { error: alias });
+    if (store.isSessionRevoked(session)) return unauthorized(response);
     const updated = store.setAlias(profile.id, alias.alias, alias.key);
     return updated ? send(response, 200, updated) : send(response, 409, { error: 'aliasTaken' });
   }

@@ -369,7 +369,7 @@ test('account API verifies provider sessions, arbitrates aliases and scopes priv
 
   const store = new LeaderboardStore(filename);
   assert.equal(store.counts().profiles, 3);
-  store.publishRuleset({ ...rankedDungeonV1, opensAt: 100, closesAt: 200, finishBy: 250 });
+  store.publishRuleset({ ...rankedDungeonV1, id: 'expired-fixture', opensAt: 100, closesAt: 200, finishBy: 250 });
   const firstRun = store.startAttempt(firstProfile.id, 'same-device-key', () => 123);
   const secondRun = store.startAttempt(secondProfile.id, 'same-device-key', () => 123);
   store.close();
@@ -406,6 +406,41 @@ test('account API verifies provider sessions, arbitrates aliases and scopes priv
   assert.equal((await json(await request(restarted, profile, returningWinner))).alias, savedAlias);
   assert.equal((await json(await claim(restarted, returningWinner, 'Another Name'))).alias, 'Another Name');
   assert.equal((await json(await claim(restarted, returningLoser, 'Dawn Blade'))).alias, 'Dawn Blade');
+
+  const collection = '/leaderboard/account/attempts';
+  const jsonHeaders = { 'Content-Type': 'application/json' };
+  const start = (api, token, startKey) => request(api, collection, token, 'POST', jsonHeaders, JSON.stringify({ startKey }));
+  assert.deepEqual(await json(await start(restarted, firstOtherBrowser, 'ranked-start'), 409), { error: 'noOpenRuleset' });
+  const currentBoard = { ...rankedDungeonV1, opensAt: Date.now() - 1000, closesAt: Date.now() + 60_000, finishBy: Date.now() + 120_000 };
+  const publisher = new LeaderboardStore(filename);
+  publisher.publishRuleset(currentBoard);
+  publisher.close();
+  assert.deepEqual(await json(await start(restarted, firstOtherBrowser, 'same-device-key'), 409), { error: 'attemptExpired' });
+  assert.deepEqual(await json(await request(restarted, privateAttempt(firstRun.runId), firstOtherBrowser)), firstRun);
+  assert.deepEqual(await json(await start(restarted, undefined, 'ranked-start'), 401), { error: 'authenticationRequired' });
+  assert.deepEqual(await json(await start(restarted, otherIssuer, 'ranked-start'), 401), { error: 'authenticationRequired' });
+  assert.deepEqual(await json(await start(otherIssuerApi, otherIssuer, 'ranked-start'), 409), { error: 'aliasRequired' });
+  assert.deepEqual(await json(await request(restarted, collection, firstOtherBrowser, 'POST', jsonHeaders,
+    JSON.stringify({ startKey: 'ranked-start', playerId: secondProfile.id })), 400), { error: 'invalidBody' });
+  assert.deepEqual(await json(await start(restarted, firstOtherBrowser, 'invalid key'), 400), { error: 'invalidStartKey' });
+  const retries = await Promise.all(Array.from({ length: 12 }, (_, i) =>
+    start(i % 2 ? restarted : concurrentApi, firstOtherBrowser, 'ranked-start').then(response => json(response))));
+  const ranked = retries[0];
+  assert.ok(retries.every(receipt => JSON.stringify(receipt) === JSON.stringify(ranked)));
+  assert.deepEqual(ranked.ruleset, currentBoard);
+  assert.equal(ranked.playerId, firstProfile.id);
+  assert.notEqual((await json(await start(concurrentApi, second, 'ranked-start'))).runId, ranked.runId);
+  await restarted.stop();
+  const afterRestart = await launch(provider);
+  assert.deepEqual(await json(await start(afterRestart, firstOtherBrowser, 'ranked-start')), ranked);
+  const retire = (token, status) => request(afterRestart, privateAttempt(ranked.runId), token,
+    'PATCH', jsonHeaders, JSON.stringify({ status }));
+  assert.deepEqual(await json(await retire(second, 'abandoned'), 404), { error: 'notFound' });
+  assert.deepEqual(await json(await retire(firstOtherBrowser, 'finished'), 400), { error: 'invalidStatus' });
+  assert.deepEqual(await json(await retire(firstOtherBrowser, 'abandoned')), { ...ranked, status: 'abandoned' });
+  assert.deepEqual(await json(await retire(firstOtherBrowser, 'abandoned')), { ...ranked, status: 'abandoned' });
+  assert.deepEqual(await json(await retire(firstOtherBrowser, 'replaced'), 409), { error: 'attemptClosed' });
+  assert.deepEqual(await json(await start(afterRestart, firstOtherBrowser, 'ranked-start')), { ...ranked, status: 'abandoned' });
 });
 
 test('bundled replay-worker command handles one bounded job without a database', { timeout: 20_000 }, async t => {

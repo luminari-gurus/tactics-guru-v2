@@ -1,16 +1,19 @@
 import { CURRENT_DUNGEON_ENCOUNTER_POLICY } from '../domain/dungeonEncounters';
 import { levelUpFeedback } from '../domain/progression';
 import { BattleSession } from './BattleSession';
-import { stepDungeon, type ExplorationCommand, acceptDungeonBattle, dungeonBattle, dungeonItem, freshDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand } from '../domain/dungeon';
+import { stepDungeon, type ExplorationCommand, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../domain/dungeonSaveEnvelope';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
 import { createDungeonStorage, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot } from '../persistence/dungeonStorage';
 import { dungeonRunRecord } from '../domain/runRecords';
 import type { RunHistory } from './RunHistory';
 import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, type AcceptedBattle } from '../domain/runStats';
-import type { BattleState } from '../domain/types';
+import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
 import { dungeonContent } from '../content/dungeon';
+import { rankedDungeonV1 } from '../domain/rankedDungeonVersions';
+import type { RankedDungeonAdmission, RankedDungeonInput } from '../domain/rankedDungeonAdmission';
+import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { autoCollectDungeon, victoryAutoCollectIntent, type DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
 
 /** Describe the accepted transfer, including pickups that accompany a stair step. */
@@ -59,14 +62,15 @@ export class DungeonSession {
     return this.withHistory(message);
   }
   private withHistory(message: string) {
-    return [this.boundaryError, message, this.history?.status].filter(Boolean).join('. ');
+    return [this.boundaryError, message, this.ranked?.status, this.history?.status].filter(Boolean).join('. ');
   }
   onChange: (() => void) | null = null;
   onVictory: ((intent: DungeonAutoCollectIntent) => void) | null = null;
   completedBattle: unknown = null;
   constructor(initial: unknown, readonly storage: ReturnType<typeof createDungeonStorage> | null = createDungeonStorage(), history: RunHistory | null = null,
     now: () => number = () => performance.now(),
-    private readonly serializeWrite?: (task: () => void, unavailable: (contended?: boolean) => void) => void) {
+    private readonly serializeWrite?: (task: () => void, unavailable: (contended?: boolean) => void) => void,
+    private readonly ranked?: RankedDungeonCapture) {
     const checked = readDungeon(initial); if (!checked.ok) throw Error('Invalid dungeon'); this.current = checked.state;
     this.playtime = storage ? new ActivePlaytime(now) : null;
     if (!storage) { const { stats: _, ...untracked } = this.current; this.current = untracked; }
@@ -84,7 +88,10 @@ export class DungeonSession {
   get savesProgress() { return this.storage !== null && !this.unsaved; }
   private write(state: DungeonState) {
     if (!this.storage) throw Error('Testing dungeons have no save storage');
-    const result = this.storage.save(state, this.expectedPrimary, this.expectedBackup);
+    const storage = this.storage;
+    let result: ReturnType<typeof storage.save> = { ok: false, reason: 'ranked replay could not be saved' };
+    const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup)).ok;
+    if (this.ranked) this.ranked.save(state, write); else write();
     if (result.ok) {
       this.expectedPrimary = this.storage.lastSavedText();
       this.expectedBackup = undefined;
@@ -178,21 +185,31 @@ export class DungeonSession {
     // Accepted endings survive an independent active-save opt-out or conflict.
     if (!this.storage) { this.reportSave('Testing dungeon. Progress resets on reload.', feedback); return false; }
     if (this.unsaved && !retryUnsaved) { this.reportSave('Playing unsaved. Floor travel requires saving; open Save recovery.', feedback); return false; }
+    const wasRanked = this.ranked?.isActive;
     const result = this.write(this.current);
     this.progressSaved = result.ok;
     if (result.ok) this.unsaved = false;
-    if (!quiet || !result.ok || this.message.startsWith('Progress unsaved'))
+    if (!quiet || !result.ok || wasRanked !== this.ranked?.isActive || this.message.startsWith('Progress unsaved'))
       this.reportSave(result.ok ? 'Dungeon saved on this device' : `Progress unsaved: ${result.reason}. Open Save recovery to retry or export.`, feedback);
     return result.ok;
   }
+  ownsRanked(state: DungeonState) { return this.ranked?.owns(state) ?? false; }
+  abandonRanked() {
+    return this.mutate(() => {
+      if (this.current.phase === 'defeat' || !this.ranked?.retire(this.current, 'abandoned')) return false;
+      this.report('Ranked attempt abandoned. This journey now continues locally.');
+      return true;
+    }, false);
+  }
   playUnsaved() { if (!this.storage) return; this.unsaved = true; this.started = true; this.report('Playing unsaved. Floor travel requires saving; open Save recovery.'); }
-  private publishSpatial(candidate: ReturnType<typeof stepDungeon>, preparation = false) {
+  private publishSpatial(candidate: ReturnType<typeof stepDungeon>, input?: RankedDungeonInput, preparation = false) {
     if (!candidate.ok) { this.report(`Movement refused: ${{blockedStep:'Choose an adjacent walkable cell',staleBoundary:'The floor changed; choose again',wrongPhase:'Finish the current encounter or reward first',remoteEncounter:'Walk onto the available encounter marker',resourceLimit:'Progress has reached a storage or counter limit'}[candidate.reason] ?? 'This step is unavailable'}. Nothing changed.`); return false; }
     const traveling = candidate.state.depth !== this.current.depth;
     if (traveling && this.unsaved) { this.report('Travel requires saving. Open Save recovery to retry or export.'); return false; }
     if (this.storage && !this.unsaved) {
+      if (input) this.ranked?.record(input);
       const saved = this.write(candidate.state);
-      if (!saved.ok) { this.report(`${preparation ? 'Item choice' : traveling ? 'Travel' : 'Movement'} not published: ${saved.reason}. Current ${preparation ? 'progress' : 'floor'} retained; open Save recovery to retry or export.`); return false; }
+      if (!saved.ok) { if (input) this.ranked?.rewindPending(); this.report(`${preparation ? 'Item choice' : traveling ? 'Travel' : 'Movement'} not published: ${saved.reason}. Current ${preparation ? 'progress' : 'floor'} retained; open Save recovery to retry or export.`); return false; }
     }
     const feedback = candidate.state.phase === 'battle' ? '' : pickupFeedback(this.current, candidate.state,
       candidate.state.floors[this.current.depth - 1].position);
@@ -209,9 +226,10 @@ export class DungeonSession {
     if (this.disposed || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
     const source = this.storage && !this.current.stats ? { ...this.current, stats: freshRunStats('since-upgrade') } : this.current;
     const candidate = stepDungeon(source, command);
+    const input = { type: 'walk', destination: command.destination } as const;
     if (candidate.ok && this.capturePlaytime()) return this.publishSpatial({ ...candidate,
-      state: { ...candidate.state, stats: { ...candidate.state.stats!, activeMs: this.current.stats!.activeMs } } });
-    return this.publishSpatial(candidate);
+      state: { ...candidate.state, stats: { ...candidate.state.stats!, activeMs: this.current.stats!.activeMs } } }, input);
+    return this.publishSpatial(candidate, input);
   }
   autoCollect(intent: DungeonAutoCollectIntent, isCurrent: () => boolean) {
     return this.mutate(() => {
@@ -230,9 +248,10 @@ export class DungeonSession {
           : 'Loot remains on the ground. Automatic movement was canceled.');
         return false;
       }
+      const input = { type: 'walk', destination: intent.destination } as const;
       if (this.capturePlaytime()) return this.publishSpatial({ ...candidate,
-        state: { ...candidate.state, stats: { ...candidate.state.stats!, activeMs: this.current.stats!.activeMs } } });
-      return this.publishSpatial(candidate);
+        state: { ...candidate.state, stats: { ...candidate.state.stats!, activeMs: this.current.stats!.activeMs } } }, input);
+      return this.publishSpatial(candidate, input);
     }, false, !this.unsaved);
   }
   startEncounter() { return this.mutate(() => this.startEncounterNow(), null, !this.unsaved); }
@@ -246,7 +265,7 @@ export class DungeonSession {
     const entry = this.snapshot, source = dungeonBattle(entry); if (!source) return null;
     this.victoryNotice = false;
     let session: BattleSession;
-    const accepted = (_state?: BattleState, batch?: AcceptedBattle) => {
+    const accepted = (_state?: BattleState, batch?: AcceptedBattle, decision?: ReplayCommand) => {
       if (this.disposed || this.battle !== session || this.current.phase !== 'battle') return;
       this.capturePlaytime(session.state.outcome === 'ongoing' ? undefined : false);
       const next = acceptDungeonBattle(this.current, session.state);
@@ -261,6 +280,7 @@ export class DungeonSession {
       const previous = this.current;
       this.current = this.storage && batch ? { ...next.state, stats: acceptBattleStats(
         this.current.stats ?? freshRunStats('since-upgrade'), dungeonProgressStats(this.current).battlesWon, batch) } : next.state;
+      if (decision) this.ranked?.record({ type: 'combat', decision });
       this.review = null;
       if (session.state.outcome !== 'ongoing') this.completedBattle = { entry, selection: source.selection, state: session.state, replay: session.replay, continuation: session.continuation, events: session.events };
       const intent = victoryAutoCollectIntent(previous, this.current);
@@ -281,9 +301,12 @@ export class DungeonSession {
     if (this.disposed || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
     const next = dungeonItem(this.current, command);
     if (!next.ok) { this.report(`Choice refused: ${next.reason}. Nothing changed.`); return false; }
+    // Replay supplies fresh boundary identifiers before dispatching the same item choice.
+    const { runId, revision, itemRevision, encounterId, boundaryId, ...choice } = { ...command, ...dungeonBoundary(this.current) };
+    const input = { type: 'item', choice } as const;
     if (this.capturePlaytime()) return this.publishSpatial({ ...next,
-      state: { ...next.state, stats: { ...this.current.stats! } } }, true);
-    return this.publishSpatial(next, true);
+      state: { ...next.state, stats: { ...this.current.stats! } } }, input, true);
+    return this.publishSpatial(next, input, true);
   }
   inspect() { if (!this.storage) throw Error('Testing dungeons have no save storage'); const review = this.storage.inspect(); this.review = review; return review; }
   continue(review: DungeonInspection, slot: DungeonSlot | null = resumableDungeonSlot(review)) {
@@ -299,6 +322,7 @@ export class DungeonSession {
       this.current = { ...this.current, stats: { ...(this.current.stats ?? freshRunStats('since-upgrade')), activeMs: recovered } };
       void this.save(true);
     }
+    if (this.ranked?.isActive && this.current.phase === 'battle') void this.save(true);
     if (this.history) void this.history.resume(this.current.id, dungeonRunRecord(this.current, this.history.now()));
     return true;
   }
@@ -323,6 +347,7 @@ export class DungeonSession {
     const backup = this.expectedBackup;
     return {
       terminal: encoded.text,
+      ranked: this.ranked?.pendingDefeat(),
       primaryDigest: this.expectedPrimary === null ? null : hashCanonical(this.expectedPrimary),
       ...(backup?.status === 'valid' ? { backupDigest: hashJson([backup.text, backup.checkpoint ?? null]) } : {}),
     };
@@ -353,6 +378,7 @@ export class DungeonSession {
         !this.storage.acknowledge(review)) return false;
     this.adoptSavedDungeon(review, previousSlot, previous);
     this.current = terminal.state;
+    this.ranked?.recoverDefeat(previous.state, terminal.state, pending.ranked);
     void this.save();
     return true;
   }
@@ -362,6 +388,7 @@ export class DungeonSession {
     this.expectedBackup = slot === 'backup' ? selected : undefined;
     this.started = true; this.boundaryError = ''; this.savedRevision = this.current.revision;
     this.savedActiveMs = selected.state.stats?.activeMs ?? 0;
+    this.ranked?.attach(this.current, slot === 'backup');
     this.victoryNotice = false;
   }
   retry(review: DungeonInspection) { this.recordEnding(); return this.mutate(() => this.retryNow(review), false); }
@@ -421,7 +448,7 @@ export class DungeonSession {
     this.review = null;
     this.report(result.ok ? 'Reviewed save removed. Retry saving to preserve current progress.' : `Removal refused: ${result.reason}`); return result.ok;
   }
-  async replace(review: DungeonInspection, id: string, seed: number): Promise<boolean> {
+  async replace(review: DungeonInspection, id: string, seed: number, admission?: RankedDungeonAdmission): Promise<boolean> {
     if (!this.storage || this.disposed || review !== this.review) return false;
     const expected = this.current;
     const selected = review.primary.status === 'valid' ? review.primary.state : review.backup.status === 'valid' ? review.backup.state : null;
@@ -432,25 +459,34 @@ export class DungeonSession {
       ? dungeonRunRecord(this.current, recordedAt, true) : null;
     const perform = async () => {
       if (this.current !== expected) { this.report('Reset refused: the dungeon changed while confirming. Review again.'); return false; }
-      return this.mutate(() => this.current === expected && this.replaceNow(review, id, seed), false);
+      return this.mutate(() => this.current === expected && this.replaceNow(review, id, seed, old, admission), false);
     };
     return this.history ? this.history.replace(record, id, perform, other) : perform();
   }
-  private replaceNow(review: DungeonInspection, id: string, seed: number) {
-    if (!this.storage || this.disposed || review !== this.review || id === this.current.id || seed === this.current.seed) return false;
-    const next = freshDungeon(id, seed, CURRENT_DUNGEON_ENCOUNTER_POLICY, true);
+  private replaceNow(review: DungeonInspection, id: string, seed: number, old: DungeonState | null, admission?: RankedDungeonAdmission) {
+    if (!this.storage || this.disposed || review !== this.review || id === this.current.id || (!admission && seed === this.current.seed)) return false;
+    const next = freshDungeon(id, seed, admission ? rankedDungeonV1.encounterPolicy : CURRENT_DUNGEON_ENCOUNTER_POLICY, true);
+    if (admission && !this.ranked?.begin(admission, next)) {
+      this.report('Ranked replay storage is unavailable.');
+      return false;
+    }
     this.retainExports(review);
-    const result = this.storage.replace(review, next);
+    const ranked = this.ranked;
+    const prepare = old && old.phase !== 'defeat' && ranked
+      ? () => ranked.stageReplacement(old, id) : undefined;
+    const result = this.storage.replace(review, next, prepare);
     this.review = null;
     if (!result.ok) {
       this.report(`Reset refused: ${result.reason}. Review saved progress before retrying.`);
       return false;
     }
+    const retired = !old || old.phase === 'defeat' || !this.ranked?.owns(old) || this.ranked.retire(old, 'replaced');
     this.reset(next);
+    this.ranked?.attach(next);
     this.expectedPrimary = this.storage.lastSavedText();
     this.progressSaved = true; this.savedRevision = next.revision; this.savedActiveMs = 0;
     this.storage.clearClockCheckpoint();
-    this.report('Dungeon saved on this device');
+    this.report(retired ? 'Dungeon saved on this device' : 'Dungeon saved. The previous ranked attempt could not be closed.');
     return true;
   }
   /** Testing restart has no durable replacement or recovery step. */
