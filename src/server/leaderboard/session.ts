@@ -1,13 +1,25 @@
-export interface VerifiedSession {
+import { isPlainRecord } from '../../domain/validation';
+
+export interface ProviderSession {
   readonly issuer: string;
-  readonly subject: string;
   readonly sessionId: string;
+}
+
+export interface VerifiedSession extends ProviderSession {
+  readonly subject: string;
   readonly expiresAt: number;
 }
 
 export type VerifySession = (token: string) => Promise<VerifiedSession | undefined>;
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+export function isProviderSession(value: unknown): value is ProviderSession {
+  if (!isPlainRecord(value) || typeof value.issuer !== 'string'
+    || typeof value.sessionId !== 'string' || !uuid.test(value.sessionId)) return false;
+  const issuer = URL.parse(value.issuer);
+  return issuer?.protocol === 'https:' && value.issuer === `${issuer.origin}/auth/v1`;
+}
 
 export class IdentityProviderUnavailable extends Error {}
 

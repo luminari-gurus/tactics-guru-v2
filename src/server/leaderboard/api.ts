@@ -126,7 +126,10 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
   const session = await options.verifySession(token);
   if (!session) return authRequired();
   if (sessionPath && request.method === 'DELETE') {
-    store.revokeSession(session);
+    if (store.revokeSession(session)) {
+      const { issuer, sessionId } = session;
+      console.info(JSON.stringify({ event: 'leaderboardSessionRevoked', issuer, sessionId }));
+    }
     response.writeHead(204, { 'Cache-Control': 'no-store' });
     return response.end();
   }

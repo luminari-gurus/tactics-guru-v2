@@ -481,53 +481,82 @@ markers already committed to SQLite, including any whose log event was lost.
 ```sh
 umask 077
 stage exec -T api node /app/leaderboard.mjs moderate export-deletions > profile-deletions.json
+stage exec -T api node /app/leaderboard.mjs moderate export-session-revocations > session-revocations.json
 ```
+
+Ship `leaderboardSessionRevoked` events to restricted off-host storage alongside
+deletion events. A revocation record contains only the provider `issuer` and
+`sessionId`. Keep these records out of shared logs and export them whenever
+you export deletion markers.
 
 ### Recover account safety after a historical restore
 
-Keep public reads and ranked admissions closed during recovery. With the old
-writer stopped and before starting the restored API, replay the latest export
-and any newer off-host deletion events as JSON arrays of records containing
-`digest` and `deletedAt`. The restore can be repeated and covers identities
-missing from the snapshot.
+Keep public reads and ranked admissions closed and the restored API stopped.
+Stop the old writer and export both sets of records from its volume if it is
+available. With the source volume still selected, use the export commands
+above with `stage run --rm --no-deps -T api moderate` in place of
+`stage exec -T api node /app/leaderboard.mjs moderate`. Use a compatible
+image that includes both export commands. If the old volume is unavailable,
+use the latest off-host exports and all subsequent events.
+
+Select the restored volume and replay these JSON arrays with an image that
+supports both restore commands. Both imports can be repeated safely.
 
 ```sh
 stage run --rm --no-deps -T api moderate restore-deletions < profile-deletions.json
 stage run --rm --no-deps -T api moderate restore-deletions < later-deletion-events.json
+stage run --rm --no-deps -T api moderate restore-session-revocations < session-revocations.json
+stage run --rm --no-deps -T api moderate restore-session-revocations < later-revocation-events.json
 ```
+
+Deletion records use `digest` and `deletedAt`. Revocation records use
+`issuer` and `sessionId`. Use an empty array if there are no later events.
 
 Reapply later moderation decisions before reopening. A snapshot made before
 deletion can contain the old alias, provider mapping or evidence. Treat it as
 restricted data until its retention expires and verify any unresolved
 deletions before republishing.
 
-Before reopening authenticated traffic, set `LEADERBOARD_SESSION_ISSUED_AFTER`
+Before the first start of the restored API, set `LEADERBOARD_SESSION_ISSUED_AFTER`
 in the restored API environment to the current UTC time from
 `date -u +%Y-%m-%dT%H:%M:%SZ`. An older snapshot may omit a sign-out, and an
 already-issued access token may still be unexpired. The API requires a token
-issued strictly after this timestamp, so players request a fresh email link.
-Keep the cutoff with the restored deployment configuration through restarts.
-If a rollback image cannot enforce it, leave the provider settings blank
-until all tokens issued at or before the cutoff have expired.
+issued strictly after this timestamp. Players using Records request a fresh
+email link. Replayed revocations keep signed-out sessions blocked after token
+refresh. Keep the cutoff with the restored deployment configuration through
+restarts.
 
-Before reopening the gates, verify that an unexpired pre-cutoff token receives
-`401`, a fresh session reaches an unaffected profile, and a fresh session for
-a deleted profile receives `410 accountDeleted`. Use synthetic profiles on
-staging for this check.
+If the selected image cannot enforce the cutoff, start with both
+`LEADERBOARD_SUPABASE_URL` and `LEADERBOARD_SUPABASE_PUBLISHABLE_KEY` blank.
+Keep account routes disabled until all pre-cutoff access tokens have expired.
+If the recovered revocation history is incomplete, keep account routes
+disabled until any affected provider sessions have expired or been revoked
+and their outstanding access tokens have expired.
+
+Keep the restored API reachable only from the recovery environment while
+checking it. On staging with synthetic profiles, verify that an unexpired
+pre-cutoff token receives `401`, a fresh session reaches an unaffected profile,
+and a fresh session for a deleted profile receives `410 accountDeleted`.
+If the provider settings are blank, verify account routes return `404` and
+run the authenticated checks separately on staging before restoring account
+service.
 
 ## Rollback and alternative hosts
 
 If the previous image accepts the current schema, keep the current volume and
 restore the previous image reference in the selected environment file. Otherwise
 restore the pre-upgrade snapshot into a new volume by the procedure above.
-Use the prior image and configuration on the recovered volume. Preserve the
-failed volume for investigation. Restoring the pre-upgrade snapshot drops any
-writes after that point. Reconcile those writes before reopening admission.
+Choose a compatible image and apply the historical restore settings to the
+recovered volume before starting it. Preserve the failed volume for
+investigation. Restoring the pre-upgrade snapshot drops any writes after that
+point. Reconcile those writes before reopening admission.
 
 ```sh
 stage stop worker api
 # Restore the previous LEADERBOARD_IMAGE in staging.env and set the restored
 # LEADERBOARD_DATA_VOLUME if the migration requires a database rollback.
+# For a historical rollback, complete the recovery imports and configure the
+# cutoff or blank both Supabase settings in staging.env before continuing.
 stage config --quiet
 stage pull api worker
 stage up -d --wait api worker

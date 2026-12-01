@@ -5,7 +5,7 @@ import { RankedFinishJobs } from './finishJobs.ts';
 import { migrate, transaction } from './migrations.ts';
 import { PilotMetrics, pilotByDatabase } from './pilotMetrics.ts';
 import { RankedStandings } from './standings.ts';
-import type { VerifiedSession } from './session';
+import type { ProviderSession } from './session';
 
 export interface Ruleset {
   readonly id: string;
@@ -167,14 +167,25 @@ export class LeaderboardStore {
     });
   }
 
-  isSessionRevoked({ issuer, sessionId }: Pick<VerifiedSession, 'issuer' | 'sessionId'>): boolean {
+  isSessionRevoked({ issuer, sessionId }: ProviderSession): boolean {
     return !!this.db.prepare('SELECT 1 FROM revoked_provider_sessions WHERE issuer = ? AND session_id = ?')
       .get(issuer, sessionId);
   }
 
-  revokeSession({ issuer, sessionId }: Pick<VerifiedSession, 'issuer' | 'sessionId'>): void {
-    this.db.prepare(`INSERT INTO revoked_provider_sessions (issuer, session_id) VALUES (?, ?)
-      ON CONFLICT (issuer, session_id) DO NOTHING`).run(issuer, sessionId);
+  revokeSession({ issuer, sessionId }: ProviderSession): boolean {
+    return this.db.prepare(`INSERT INTO revoked_provider_sessions (issuer, session_id) VALUES (?, ?)
+      ON CONFLICT (issuer, session_id) DO NOTHING`).run(issuer, sessionId).changes > 0;
+  }
+
+  sessionRevocations(): ProviderSession[] {
+    return this.db.prepare(`SELECT issuer, session_id AS sessionId FROM revoked_provider_sessions
+      ORDER BY issuer, session_id`).all() as unknown as ProviderSession[];
+  }
+
+  restoreSessionRevocations(sessions: readonly ProviderSession[]): void {
+    transaction(this.db, () => {
+      for (const session of sessions) this.revokeSession(session);
+    });
   }
 
   publishRuleset(ruleset: Ruleset): void {

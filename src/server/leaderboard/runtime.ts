@@ -4,7 +4,7 @@ import { isPlainRecord } from '../../domain/validation';
 import { rankedDungeonV1 } from '../../domain/rankedDungeonVersions';
 import { createLeaderboardApi } from './api';
 import { backupLeaderboard } from './backup';
-import { supabaseSessionVerifier } from './session';
+import { isProviderSession, supabaseSessionVerifier } from './session';
 import { LeaderboardStore, type PlayerDeletion } from './store';
 import { workerToken } from './workerCredentials';
 
@@ -68,6 +68,16 @@ export function moderateLeaderboard(action?: string, id?: string): void {
       store.restorePlayerDeletions(input);
       return;
     }
+    if (action === 'export-session-revocations' && !id) {
+      console.log(JSON.stringify(store.sessionRevocations()));
+      return;
+    }
+    if (action === 'restore-session-revocations' && !id) {
+      const input: unknown = JSON.parse(readFileSync(0, 'utf8'));
+      if (!Array.isArray(input) || !input.every(isProviderSession)) throw new Error('Invalid session revocation records');
+      store.restoreSessionRevocations(input);
+      return;
+    }
     if (!id || !rankedIdPattern.test(id)) throw new Error('Supply a player ID or run ID');
     if (action === 'delete-player') {
       const deletion = store.deletePlayer(id);
@@ -76,7 +86,7 @@ export function moderateLeaderboard(action?: string, id?: string): void {
     } else if (action === 'disqualify' || action === 'reinstate') {
       if (!store.setDisqualified(id, action === 'disqualify')) throw new Error('No matching record');
     } else {
-      throw new Error('Choose delete-player, disqualify, reinstate, export-deletions or restore-deletions');
+      throw new Error('Choose delete-player, disqualify, reinstate, export-deletions, restore-deletions, export-session-revocations or restore-session-revocations');
     }
   } finally {
     store.close();
