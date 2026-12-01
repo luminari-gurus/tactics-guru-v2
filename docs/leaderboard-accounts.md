@@ -41,7 +41,8 @@ API issues a random seed and the current ruleset, and its attempt ID becomes
 the ordinary production dungeon ID. The start request key is scoped to the
 owner and tab. Retry uses that key until the dungeon has been installed on the
 device. The choice to begin a local dungeon after a failed request leaves an
-unacknowledged start key available for a subsequent ranked retry.
+unacknowledged start key available for a subsequent ranked retry. If the attempt’s
+finish window expires, retry requests a new attempt.
 
 The device keeps the ordered replay inputs independently from Records
 eviction. The account and attempt scope includes the API and application base
@@ -51,7 +52,8 @@ attempt. Movement includes encounter contact, travel and manual or automatic
 loot collection. Item inputs include reward choices and preparation. Combat
 records player decisions and legal undo. The verifier derives enemy actions.
 A reload within a saved battle carries the engine’s command count at that
-boundary.
+boundary. After 64 recorded battle reloads, another distinct battle reload
+closes the ranked attempt and the dungeon continues locally.
 
 The journal is staged under the same browser save lock as the gameplay save.
 Its current boundary stores the input count and a digest of gameplay state

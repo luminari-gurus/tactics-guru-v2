@@ -42,7 +42,7 @@ function advanceEnemies(battle: BattleSession) {
   }
 }
 
-it('replays the pinned two-floor dungeon through defeat, including undo, backtracking, loot and a saved battle', async () => {
+it.each([false, true])('replays the pinned two-floor dungeon through defeat (save-lock contention: %s)', async (recoverDefeat) => {
   const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const fixture = JSON.parse(JSON.stringify(fixtureJson).replaceAll(fixtureJson.runId, runId)) as Fixture;
   expect(fixture.version).toBe(1);
@@ -61,8 +61,9 @@ it('replays the pinned two-floor dungeon through defeat, including undo, backtra
     removeItem: (key: string) => { bytes.delete(key); },
   };
   const account = { rankedOwner: playerId, rankedNamespace: 'fixture', async retireRankedDungeon() {} };
+  let denyWrites = false;
   const owner = () => new DungeonSession(freshDungeon('local', 0), createDungeonStorage(() => storage), null,
-    () => 0, undefined, new RankedDungeonCapture(account, () => storage as Storage));
+    () => 0, (task, unavailable) => denyWrites ? unavailable(true) : task(), new RankedDungeonCapture(account, () => storage as Storage));
   let session = owner();
   assert(await session.replace(session.inspect(), start.id, start.seed, attempt));
   const battles = [], travel = [];
@@ -89,6 +90,7 @@ it('replays the pinned two-floor dungeon through defeat, including undo, backtra
       replayInputs.push({ type: 'combat', decisions });
       let battle = await session.startEncounter();
       assert(battle && !battle.resumed);
+      if (recoverDefeat && index === fixture.inputs.length - 1) denyWrites = true;
       for (const [decisionIndex, decision] of input.decisions.entries()) {
         advanceEnemies(battle);
         const boundary = `Input ${index}, combat decision ${decisionIndex}`;
@@ -130,6 +132,16 @@ it('replays the pinned two-floor dungeon through defeat, including undo, backtra
       battles.push({ depth: state.depth, kind: completed.selection.kind, outcome: battle.state.outcome, ...dungeonProgressStats(state) });
     }
     if (index < fixture.inputs.length - 1) expect(scoreRankedDungeon(session.snapshot, attempt, playerId, ruleset)).toBeNull();
+  }
+  if (recoverDefeat) {
+    const terminal = session.snapshot;
+    const pending = session.pendingDefeat();
+    assert(pending?.ranked?.inputs.length);
+    denyWrites = false;
+    session = owner();
+    assert(session.restoreDefeat(session.inspect(), terminal.id, terminal.revision, pending));
+    await session.flushPlaytime();
+    expect(session.inspect().primary).toMatchObject({ state: { phase: 'defeat' } });
   }
   expect(undos).toBe(1);
   expect(reloads).toBe(1);

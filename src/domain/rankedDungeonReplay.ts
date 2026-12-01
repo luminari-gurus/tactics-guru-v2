@@ -8,6 +8,7 @@ import { acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, fresh
 import { decodeDungeon, encodeDungeon, utf8Bytes } from './dungeonSaveEnvelope';
 import { undoRecordedMove } from './movementUndo';
 import { scoreRankedDungeon, type RankedDungeonAttempt, type RankedDungeonScore } from './rankedDungeon';
+import { rankedReloadLimit } from './rankedDungeonAdmission';
 import { rankedDungeonV1 as ruleset } from './rankedDungeonVersions';
 import { acceptBattleStats, dungeonProgressStats } from './runStats';
 import { dispatch } from './turns';
@@ -22,7 +23,7 @@ const builtVersions = {
   rules: RULES_VERSION, rng: RNG_VERSION, content: hashJson({ dungeonIdentity, progression: HERO_PROGRESSION }),
 };
 
-export const rankedDungeonReplayLimits = { bytes: 256 * 1024, inputs: 8_192, battleCommands: 12_288, floors: 32, reloads: 64 } as const;
+export const rankedDungeonReplayLimits = { bytes: 256 * 1024, inputs: 8_192, battleCommands: 12_288, floors: 32, reloads: rankedReloadLimit } as const;
 
 type WithoutBoundary<T> = T extends unknown ? Omit<T, keyof ReturnType<typeof dungeonBoundary>> : never;
 export type RankedDungeonReplayInput =

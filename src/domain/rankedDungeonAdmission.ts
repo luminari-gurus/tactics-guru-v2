@@ -25,6 +25,7 @@ export type RankedDungeonInput =
   | { readonly type: 'reload'; readonly atCommand: number }
   | Extract<RankedDungeonReplayInput, { type: 'item' }>;
 
+export const rankedReloadLimit = 64;
 export const rankedInputLimits = { chunk: 64, inputs: 8192, bytes: 256 * 1024 } as const;
 export const rankedIdPattern = /^[a-f0-9-]{36}$/;
 

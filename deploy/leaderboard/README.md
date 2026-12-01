@@ -188,7 +188,7 @@ provider token in `Authorization: Bearer …` and use an allowed frontend origin
 | `POST /session` | Create or return the caller's `{ id, alias }` profile. A new profile has `alias: null`. |
 | `GET /profile` | Return the caller's existing profile. |
 | `PATCH /profile` | Set the caller's public alias with a JSON `{ "alias": "Dawn Blade" }` body. A taken alias returns `409`. |
-| `POST /attempts` | Admit a signed-in account with an alias using JSON `{ "startKey": "request-id" }`. The same owner/key returns the same attempt ID, seed and ruleset, including after API restart. A new key requires an open ruleset. |
+| `POST /attempts` | Admit a signed-in account with an alias using JSON `{ "startKey": "request-id" }`. The same owner/key returns the same attempt ID, seed and ruleset, including after API restart. An open attempt past its finish deadline returns `409 attemptExpired`. A new key requires an open ruleset. |
 | `GET /attempts/:runId` | Return an existing attempt owned by the caller. Missing and other accounts' attempts both return `404`. |
 | `PATCH /attempts/:runId` | Close the caller’s open attempt using JSON `{ "status": "abandoned" }` or `{ "status": "replaced" }`. Identical retries return the same attempt. A different terminal status returns `409`. |
 | `DELETE /session` | Revoke the current provider session for this API. Other devices' sessions stay active. |
