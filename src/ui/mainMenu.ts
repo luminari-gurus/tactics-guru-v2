@@ -105,7 +105,15 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   const readBoard = createDungeonStandingsReader();
   const rankedCapture = account && new RankedDungeonCapture(account);
   let finishReceipts: HTMLElement | undefined;
-  const refreshFinishes = () => { if (finishReceipts && rankedCapture) showRankedFinishReceipts(finishReceipts, rankedCapture); };
+  const refreshFinishes = () => {
+    if (!finishReceipts || !rankedCapture) return;
+    if (account?.expiresAt && account.expiresAt > Date.now()) {
+      showRankedFinishReceipts(finishReceipts, rankedCapture);
+    } else {
+      finishReceipts.hidden = true;
+      finishReceipts.replaceChildren();
+    }
+  };
   const retryFinishes = rankedCapture && watchRankedFinishes(rankedCapture, refreshFinishes);
   const retryRankedRetirements = () => { void rankedCapture?.flushRetirements(); };
   if (rankedCapture) {
