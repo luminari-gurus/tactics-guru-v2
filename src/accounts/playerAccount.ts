@@ -18,6 +18,7 @@ interface AccountConfig {
 interface BrowserSession {
   readonly token: string;
   readonly expiresAt: number;
+  readonly owner?: string;
 }
 
 interface PendingLink {
@@ -81,34 +82,67 @@ function base64url(bytes: Uint8Array): string {
 
 const tokenPattern = /^[\w-]+\.[\w-]+\.[\w-]+$/;
 
+function parseStoredSession(value: string | null): { session?: BrowserSession; expiredOwner?: string } {
+  try {
+    const stored = JSON.parse(value ?? 'null') as (Partial<BrowserSession> & { expiredOwner?: string }) | null;
+    const expiredOwner = typeof stored?.expiredOwner === 'string' && rankedIdPattern.test(stored.expiredOwner)
+      ? stored.expiredOwner : undefined;
+    if (typeof stored?.token === 'string' && stored.token.length <= 8192 && tokenPattern.test(stored.token)
+      && typeof stored.expiresAt === 'number' && Number.isFinite(stored.expiresAt)) {
+      const owner = typeof stored.owner === 'string' && rankedIdPattern.test(stored.owner) ? stored.owner : undefined;
+      return { session: { token: stored.token, expiresAt: stored.expiresAt, owner }, expiredOwner: owner ? undefined : expiredOwner };
+    }
+    return { expiredOwner };
+  } catch { return {}; }
+}
+
 export class PlayerAccount {
-  private session: BrowserSession | undefined;
-  private owner?: string;
+  private session?: BrowserSession;
+  private expiredOwner?: string;
+  private revision = 0;
+  private storedSession?: string | null;
+  private expiryTimer?: ReturnType<typeof setTimeout>;
   private callbackProfile?: Promise<PlayerProfile>;
   private readonly sessionKey: string;
   private readonly linkKey: string;
-  private readonly ownerKey: string;
-  private readonly sessionEnded = new Set<() => void>();
+  private readonly sessionChanged = new Set<(source: 'local' | 'shared') => void>();
 
   constructor(private readonly config: AccountConfig) {
-    const namespace = `tactics-guru:account:${config.provider}:${accountReturnUrl().pathname}`;
-    this.sessionKey = `${namespace}:${config.api}:session`;
+    const namespace = `tactics-guru:account:${config.provider}:${accountReturnUrl().pathname}:${config.api}`;
+    this.sessionKey = `${namespace}:session`;
     this.linkKey = `${namespace}:pending-link`;
-    this.ownerKey = `${this.sessionKey}:ranked-owner`;
+    this.syncSession();
     try {
-      const owner = sessionStorage.getItem(this.ownerKey);
-      if (owner && rankedIdPattern.test(owner)) this.owner = owner;
-      const stored = JSON.parse(sessionStorage.getItem(this.sessionKey) ?? 'null') as Partial<BrowserSession> | null;
-      if (typeof stored?.token === 'string' && tokenPattern.test(stored.token)
-        && typeof stored.expiresAt === 'number' && Number.isFinite(stored.expiresAt)) {
-        this.session = { token: stored.token, expiresAt: stored.expiresAt };
+      const { session: legacy } = parseStoredSession(sessionStorage.getItem(this.sessionKey));
+      const legacyOwner = sessionStorage.getItem(`${this.sessionKey}:ranked-owner`);
+      const owner = legacyOwner && rankedIdPattern.test(legacyOwner) ? legacyOwner : undefined;
+      if (this.storedSession === null) {
+        if (legacy && legacy.expiresAt > Date.now()) this.remember({ ...legacy, owner });
+        else if (owner) this.remember(undefined, owner);
       }
-    } catch { /* Browser storage can be disabled or contain an old session. */ }
+      sessionStorage.removeItem(this.sessionKey);
+      sessionStorage.removeItem(`${this.sessionKey}:ranked-owner`);
+    } catch { /* Previous builds used tab storage. */ }
+    this.expire();
+    window.addEventListener('storage', event => {
+      if (event.key === null || event.key === this.sessionKey) this.expire();
+    });
+    window.addEventListener('pageshow', () => this.expire());
+    window.addEventListener('focus', () => this.expire());
   }
 
-  /** The last verified owner for this tab's token. Private API requests still authenticate. */
+  /** The verified owner of the current session. Private API requests still authenticate. */
   get rankedOwner() {
-    return this.owner;
+    return this.session?.owner;
+  }
+
+  /** Local capture can outlive authentication. Private reads and uploads still require rankedOwner. */
+  get expiredRankedOwner() {
+    return this.expiredOwner;
+  }
+
+  get sessionRevision() {
+    return this.revision;
   }
 
   get rankedNamespace() {
@@ -123,27 +157,49 @@ export class PlayerAccount {
     return this.session !== undefined || this.callbackProfile !== undefined;
   }
 
-  private rememberOwner(owner?: string) {
-    this.owner = owner;
-    try {
-      if (owner) sessionStorage.setItem(this.ownerKey, owner);
-      else sessionStorage.removeItem(this.ownerKey);
-    } catch { /* The verified owner remains available in this tab. */ }
+  onSessionChanged(listener: (source: 'local' | 'shared') => void): () => void {
+    this.sessionChanged.add(listener);
+    return () => { this.sessionChanged.delete(listener); };
   }
 
-  onSessionEnded(listener: () => void): () => void {
-    this.sessionEnded.add(listener);
-    return () => { this.sessionEnded.delete(listener); };
-  }
-
-  private remember(session?: BrowserSession): void {
+  private applySession(session: BrowserSession | undefined, expiredOwner: string | undefined, source: 'local' | 'shared') {
     const previous = this.session;
+    if (previous?.token === session?.token && previous?.expiresAt === session?.expiresAt
+      && previous?.owner === session?.owner && this.expiredOwner === expiredOwner) return;
     this.session = session;
+    this.expiredOwner = expiredOwner;
+    this.revision++;
+    this.scheduleExpiry();
+    for (const listener of this.sessionChanged) listener(source);
+  }
+
+  private scheduleExpiry() {
+    clearTimeout(this.expiryTimer);
+    if (!this.session) return;
+    const delay = Math.min(2 ** 31 - 1, Math.max(0, this.session.expiresAt - Date.now()));
+    this.expiryTimer = setTimeout(() => {
+      if (!this.expire()) this.scheduleExpiry();
+    }, delay);
+  }
+
+  private syncSession() {
+    let stored: string | null;
+    try { stored = localStorage.getItem(this.sessionKey); }
+    catch { return; }
+    if (stored === this.storedSession) return;
+    this.storedSession = stored;
+    const { session, expiredOwner } = parseStoredSession(stored);
+    this.applySession(session, expiredOwner, 'shared');
+  }
+
+  private remember(session?: BrowserSession, expiredOwner?: string): void {
+    // Keep a signed-out marker so an unopened legacy tab cannot restore a revoked session.
+    const stored = JSON.stringify(session || expiredOwner ? { ...session, expiredOwner } : null);
     try {
-      if (session) sessionStorage.setItem(this.sessionKey, JSON.stringify(session));
-      else sessionStorage.removeItem(this.sessionKey);
-    } catch { /* The active page can hold the session without tab storage. */ }
-    if (previous && !session) for (const listener of this.sessionEnded) listener();
+      localStorage.setItem(this.sessionKey, stored);
+      this.storedSession = stored;
+    } catch { /* The active page can hold the session when browser storage is unavailable. */ }
+    this.applySession(session, expiredOwner, 'local');
   }
 
   private provider(path: string | URL, body?: unknown, token?: string): Promise<Response> {
@@ -155,6 +211,7 @@ export class PlayerAccount {
   }
 
   async sendLink(email: string): Promise<void> {
+    this.expire();
     if (this.canConnect) throw new AccountError('alreadySignedIn');
     let stored: string;
     let previous: string | null;
@@ -185,6 +242,7 @@ export class PlayerAccount {
   }
 
   finishLink(callback: AccountCallback): Promise<PlayerProfile> {
+    this.expire();
     if (this.canConnect) return Promise.reject(new AccountError('alreadySignedIn'));
     this.callbackProfile = this.exchangeLink(callback).finally(() => { this.callbackProfile = undefined; });
     return this.callbackProfile;
@@ -210,49 +268,54 @@ export class PlayerAccount {
     const data = await response.json();
     if (typeof data?.access_token !== 'string' || data.access_token.length > 8192 || !tokenPattern.test(data.access_token)
       || !Number.isSafeInteger(data.expires_in) || data.expires_in <= 0) throw new AccountError('unavailable');
-    // Keep only the short-lived access token in this tab. The provider's refresh token is never stored.
-    this.rememberOwner();
-    this.remember({ token: data.access_token, expiresAt: Date.now() + data.expires_in * 1000 });
+    this.expire();
+    if (this.session) throw new AccountError('alreadySignedIn');
+    // Share only the short-lived access token. The provider's refresh token is never stored.
+    this.remember({ token: data.access_token, expiresAt: Date.now() + data.expires_in * 1000 }, this.expiredOwner);
     return this.requestProfile('session', 'POST');
   }
 
-  expire(): boolean {
+  private expire(): boolean {
+    this.syncSession();
     if (!this.session || this.session.expiresAt > Date.now()) return false;
-    this.remember();
+    this.remember(undefined, this.session.owner ?? this.expiredOwner);
     return true;
   }
 
-  private async request(path: string, method: string, body?: object | string): Promise<unknown> {
+  private async request(path: string, method: string, body?: object | string, target?: { owner?: string; revision?: number }): Promise<unknown> {
     this.expire();
     const session = this.session;
-    if (!session) throw new AccountError('sessionEnded');
+    const matchesTarget = () => (target?.owner === undefined || target.owner === this.session?.owner)
+      && (target?.revision === undefined || target.revision === this.revision);
+    if (!session || !matchesTarget()) throw new AccountError('sessionEnded');
+    const sessionIsCurrent = () => !this.expire() && this.session?.token === session.token && matchesTarget();
     const headers: Record<string, string> = { Authorization: `Bearer ${session.token}` };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const response = await accountFetch(`${this.config.api}/leaderboard/account/${path}`,
       { method, headers, body: typeof body === 'string' || body === undefined ? body : JSON.stringify(body) });
-    if (this.session?.token !== session.token || this.expire()) throw new AccountError('sessionEnded');
+    if (!sessionIsCurrent()) throw new AccountError('sessionEnded');
     if (response.status === 401) {
-      this.remember();
+      this.remember(undefined, session.owner ?? this.expiredOwner);
       throw new AccountError('sessionEnded');
     }
     const data = await response.json().catch(() => undefined);
-    if (this.session?.token !== session.token || this.expire()) throw new AccountError('sessionEnded');
-    if (response.status === 410 && data?.error === 'accountDeleted') {
-      this.rememberOwner();
-      this.remember();
-    }
+    if (!sessionIsCurrent()) throw new AccountError('sessionEnded');
+    if ((response.status === 410 && data?.error === 'accountDeleted')
+      || (response.ok && path === 'profile' && method === 'DELETE')) this.remember();
     if (!response.ok) throw new AccountError(typeof data?.error === 'string' ? data.error : 'unavailable');
     return data;
   }
 
-  private async requestProfile(path: string, method: string, alias?: string): Promise<PlayerProfile> {
+  private async requestProfile(path: string, method: string, alias?: string, revision?: number): Promise<PlayerProfile> {
+    this.expire();
     const token = this.session?.token;
-    const data = await this.request(path, method, alias === undefined ? undefined : { alias }) as Partial<PlayerProfile> | undefined;
-    if (!this.session || this.session.token !== token) throw new AccountError('sessionEnded');
+    const data = await this.request(path, method, alias === undefined ? undefined : { alias }, { revision }) as Partial<PlayerProfile> | undefined;
+    if (this.expire() || !this.session || this.session.token !== token
+      || (revision !== undefined && revision !== this.revision)) throw new AccountError('sessionEnded');
     if (typeof data?.id !== 'string' || !rankedIdPattern.test(data.id) || !(data.alias === null || typeof data.alias === 'string')) {
       throw new AccountError('unavailable');
     }
-    this.rememberOwner(data.id);
+    if (this.session.owner !== data.id) this.remember({ ...this.session, owner: data.id });
     return { id: data.id, alias: data.alias };
   }
 
@@ -269,8 +332,7 @@ export class PlayerAccount {
   }
 
   async startRankedDungeon(owner: string, startKey: string, mode: 'start' | 'recover' = 'start') {
-    if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
-    const data = await this.request(mode === 'recover' ? 'attempts/recover' : 'attempts', 'POST', { startKey });
+    const data = await this.request(mode === 'recover' ? 'attempts/recover' : 'attempts', 'POST', { startKey }, { owner });
     if (!isRankedDungeonAdmission(data, owner)) {
       if (isPlainRecord(data) && data.playerId === owner && ['abandoned', 'replaced', 'finished'].includes(String(data.status)))
         throw new AccountError('rankedAttemptClosed');
@@ -280,14 +342,11 @@ export class PlayerAccount {
   }
 
   async retireRankedDungeon(owner: string, runId: string, status: 'abandoned' | 'replaced') {
-    if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
-    await this.request(`attempts/${runId}`, 'PATCH', { status });
+    await this.request(`attempts/${runId}`, 'PATCH', { status }, { owner });
   }
 
   async rankedDungeonFinish(owner: string, runId: string, replay?: string): Promise<RankedFinishReceipt> {
-    if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
-    const data = await this.request(`attempts/${runId}/finish`, replay === undefined ? 'GET' : 'POST', replay);
-    if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
+    const data = await this.request(`attempts/${runId}/finish`, replay === undefined ? 'GET' : 'POST', replay, { owner });
     if (isPlainRecord(data) && data.runId === runId) {
       if (data.status === 'pending' || data.status === 'verified') return { runId, status: data.status };
       const reason = rankedFinishRejections.find(reason => reason === data.reason);
@@ -297,32 +356,28 @@ export class PlayerAccount {
   }
 
   async personalDungeonRecords(owner: string) {
-    if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
-    const data = await this.request('records', 'GET');
-    if (this.rankedOwner !== owner) throw new AccountError('sessionEnded');
+    const data = await this.request('records', 'GET', undefined, { owner });
     if (!isPersonalDungeonRecords(data)) throw new AccountError('unavailable');
     return data;
   }
 
-  async deleteProfile(): Promise<void> {
-    await this.request('profile', 'DELETE');
-    this.rememberOwner();
-    this.remember();
+  async deleteProfile(revision: number): Promise<void> {
+    await this.request('profile', 'DELETE', undefined, { revision });
   }
 
   profile(): Promise<PlayerProfile> {
     return this.callbackProfile ?? this.requestProfile('session', 'POST');
   }
 
-  saveAlias(alias: string): Promise<PlayerProfile> {
-    return this.requestProfile('profile', 'PATCH', alias);
+  saveAlias(alias: string, revision: number): Promise<PlayerProfile> {
+    return this.requestProfile('profile', 'PATCH', alias, revision);
   }
 
-  async signOut(): Promise<boolean> {
+  async signOut(revision: number): Promise<boolean> {
+    this.expire();
     const session = this.session;
-    this.rememberOwner();
+    if (!session || revision !== this.revision) throw new AccountError('sessionEnded');
     this.remember();
-    if (!session) return true;
     // Revoke on the API while the provider still recognizes the current session.
     const revoke = await accountFetch(`${this.config.api}/leaderboard/account/session`,
       { method: 'DELETE', headers: { Authorization: `Bearer ${session.token}` } }).catch(() => undefined);

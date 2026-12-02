@@ -63,10 +63,17 @@ export class RankedDungeonCapture {
   private publishing?: Promise<void>;
   private notice = '';
 
-  constructor(private readonly account: Pick<PlayerAccount, 'rankedOwner' | 'rankedNamespace' | 'retireRankedDungeon' | 'rankedDungeonFinish' | 'canConnect'>, private readonly storage: () => Storage = () => localStorage) {}
+  constructor(private readonly account: Pick<PlayerAccount, 'rankedOwner' | 'rankedNamespace' | 'retireRankedDungeon' | 'rankedDungeonFinish' | 'canConnect'> & { readonly expiredRankedOwner?: string }, private readonly storage: () => Storage = () => localStorage) {}
 
   get status() { return this.active ? 'Ranked dungeon. Replay inputs are being saved on this device.' : this.notice; }
   get isActive() { return this.active !== undefined; }
+
+  private get captureOwner() { return this.account.rankedOwner ?? this.account.expiredRankedOwner; }
+
+  accountChanged() {
+    if (this.active && this.active.journal.admission.playerId !== this.captureOwner) this.active = undefined;
+    this.notice = '';
+  }
 
   private ownerPrefix(owner: string) { return `${this.account.rankedNamespace}:ranked:v1:${owner}:`; }
   private key(owner: string, runId: string) { return this.ownerPrefix(owner) + runId; }
@@ -101,7 +108,7 @@ export class RankedDungeonCapture {
   attach(state: DungeonState, backup = false, recordReload = true) {
     this.active = undefined;
     this.notice = '';
-    const owner = this.account.rankedOwner;
+    const owner = this.captureOwner;
     if (!owner) return;
     try {
       const saved = this.read(owner, state.id);
@@ -109,6 +116,7 @@ export class RankedDungeonCapture {
         || saved.journal.admission.ruleset.encounterPolicy !== state.encounterPolicy) return;
       const current = digest(state);
       if (saved.journal.finish) {
+        if (owner !== this.account.rankedOwner) return;
         this.notice = state.phase === 'defeat' && saved.journal.head.digest === current ? rankedFinishMessage(saved.journal.finish)
           : 'This ranked attempt already ended. Play continues locally.';
         return;
@@ -153,7 +161,7 @@ export class RankedDungeonCapture {
   /** Freeze the original decisions while the terminal save is still waiting for its lock. */
   defeatEvidence(state: DungeonState): DefeatEvidence | undefined {
     const active = this.active;
-    if (!active || state.phase !== 'defeat' || active.journal.admission.playerId !== this.account.rankedOwner) return;
+    if (!active || state.phase !== 'defeat' || active.journal.admission.playerId !== this.captureOwner) return;
     if (active.defeat) return active.defeat;
     const { text, journal, pending } = active;
     const through = journal.head.through + pending.length;
@@ -186,8 +194,11 @@ export class RankedDungeonCapture {
     const active = this.active;
     if (!active) return write() ? 'saved' : 'saveFailed';
     try {
-      if (this.account.rankedOwner !== active.journal.admission.playerId || this.storage().getItem(active.key) !== active.text)
-        return 'captureFailed';
+      if (this.captureOwner !== active.journal.admission.playerId) {
+        this.accountChanged();
+        return write() ? 'saved' : 'saveFailed';
+      }
+      if (this.storage().getItem(active.key) !== active.text) return 'captureFailed';
       const { journal, pending } = active;
       const nextDigest = digest(state);
       if (state.phase !== 'defeat' && !pending.length && nextDigest === journal.head.digest) return write() ? 'saved' : 'saveFailed';
@@ -201,7 +212,7 @@ export class RankedDungeonCapture {
         this.storage().setItem(active.key, JSON.stringify({ admission: journal.admission,
           head, chunks: [], finish } satisfies Journal));
         this.active = undefined;
-        this.notice = rankedFinishMessage(finish);
+        this.notice = this.account.rankedOwner === journal.admission.playerId ? rankedFinishMessage(finish) : '';
         void this.flushFinishes();
         return write() ? 'saved' : 'saveFailed';
       }
@@ -254,7 +265,7 @@ export class RankedDungeonCapture {
   }
 
   owns(state: DungeonState) {
-    const owner = this.account.rankedOwner;
+    const owner = this.captureOwner;
     if (!owner) return false;
     try {
       const saved = this.read(owner, state.id);
@@ -263,7 +274,7 @@ export class RankedDungeonCapture {
   }
 
   stageReplacement(state: DungeonState, replacement: string) {
-    const owner = this.account.rankedOwner;
+    const owner = this.captureOwner;
     if (!owner) return true;
     try {
       const saved = this.read(owner, state.id);
@@ -275,7 +286,7 @@ export class RankedDungeonCapture {
   /** Owners alone can retire their capture. Keep the retirement durable until the API acknowledges it. */
   retire(state: DungeonState, status: Retirement) {
     if (state.phase === 'defeat') return true;
-    const owner = this.account.rankedOwner;
+    const owner = this.captureOwner;
     if (!owner) return false;
     try {
       const saved = this.read(owner, state.id);

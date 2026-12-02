@@ -4,10 +4,8 @@ name: Auto-merge low-risk PRs
 # Risk labels are presentation; a trusted, exact-head assessment is mandatory.
 on:
   workflow_run:
-    workflows: ["PR verification"]
+    workflows: ["PR verification", "Auto-merge PR events"]
     types: [completed]
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled]
   issue_comment:
     types: [created, edited, deleted]
 
@@ -27,7 +25,8 @@ concurrency:
 jobs:
   merge:
     if: >-
-      github.event_name != 'issue_comment' || github.event.issue.pull_request
+      (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -110,30 +109,36 @@ jobs:
               }
               return [...latest.values()].includes('CHANGES_REQUESTED');
             };
+            const triggerRun = context.payload.workflow_run;
             let numbers;
+            let reconcileRisk = false;
             if (context.eventName === 'workflow_run') {
-              const run = context.payload.workflow_run;
-              if (run.event !== 'pull_request') return;
-              numbers = (await page(github.rest.repos.listPullRequestsAssociatedWithCommit, {commit_sha: run.head_sha}))
-                .filter(pr => pr.state === 'open' && pr.head.sha === run.head_sha).map(pr => pr.number);
+              if (triggerRun.event !== 'pull_request' || !triggerRun.head_sha || !triggerRun.head_branch) return;
+              // A PR event run is only a signal. It supplies neither an assessment
+              // nor verification, and the gate never reads its artifacts or code.
+              reconcileRisk = triggerRun.path === '.github/workflows/auto-merge-pr-events.yml';
+              if (!reconcileRisk && triggerRun.path !== '.github/workflows/pr-verification.yml') return;
+              // Commit association can omit open PRs when their head is already on main.
+              const candidates = triggerRun.pull_requests?.length ? triggerRun.pull_requests :
+                await page(github.rest.pulls.list, {state: 'open', head: `${repo.owner}:${triggerRun.head_branch}`});
+              numbers = candidates.map(pr => pr.number);
             } else {
-              numbers = [context.payload.pull_request?.number ?? context.payload.issue?.number];
+              numbers = [context.payload.issue.number];
             }
+            const mergeFailures = [];
             for (const number of numbers) {
               let pr = await getPR(number);
               if (pr.state !== 'open' || pr.merged || pr.head.repo?.full_name !== fullName) continue;
+              if (triggerRun && (pr.head.sha !== triggerRun.head_sha || pr.head.ref !== triggerRun.head_branch)) continue;
               // Leave draft-only PRs untouched; a previously assessed draft must lose
               // its old eligibility but is never reassessed or merged here.
               if (pr.draft && !pr.labels.some(l => riskLabels.includes(l.name))) continue;
               const sha = pr.head.sha;
               const baseRef = pr.base.ref;
               let record = await assessment(number);
-              // Ignore event snapshot SHA: rapid pushes/out-of-order synchronize deliveries
-              // must invalidate the live head. Pending blocks eligibility without destroying
-              // the assessor's level label or its trusted actor provenance.
-              if (context.eventName === 'pull_request_target' &&
-                  ['opened', 'reopened', 'synchronize', 'ready_for_review', 'converted_to_draft'].includes(context.payload.action) &&
-                  (!record || record.sha !== sha || pr.draft)) {
+              // The relay carries no PR action. Reconcile the live draft and head state
+              // on every PR event while preserving the assessor's level and provenance.
+              if (reconcileRisk && (!record || record.sha !== sha || pr.draft)) {
                 // Refresh before writes to avoid clearing an assessment already published.
                 const fresh = await getPR(number);
                 const freshRecord = await assessment(number);
@@ -199,7 +204,13 @@ jobs:
               pr = await getPR(number);
               if (!eligiblePR(pr) || pr.head.sha !== sha || pr.base.ref !== baseRef || !hasOnlyLow(pr) ||
                   !await trusted(pr.user.login) || !await trusted(appliedBy)) continue;
-              const {data} = await github.rest.pulls.merge({...repo, pull_number: number, sha, merge_method: 'merge'});
-              if (!data.merged) throw new Error(`PR #${number} was not merged: ${data.message}`);
+              try {
+                const {data} = await github.rest.pulls.merge({...repo, pull_number: number, sha, merge_method: 'merge'});
+                if (!data.merged) throw new Error(data.message);
+              } catch (error) {
+                mergeFailures.push(`Failed to merge PR #${number}: ${error.message}`);
+                continue;
+              }
               core.info(`Merged PR #${number} at assessed head ${sha} (verification ${run}).`);
             }
+            if (mergeFailures.length) throw new Error(mergeFailures.join('\n'));

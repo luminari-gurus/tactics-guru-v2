@@ -120,6 +120,10 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   if (rankedCapture) {
     retryRankedRetirements();
     window.addEventListener('online', retryRankedRetirements);
+    account?.onSessionChanged(() => {
+      retryRankedRetirements();
+      void retryFinishes?.();
+    });
   }
   function showRecords(callback?: AccountCallback) {
     show('Hall of Records', () => {

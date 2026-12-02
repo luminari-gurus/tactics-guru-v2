@@ -55,26 +55,24 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   let profile: PlayerProfile | undefined;
   let emailSent = false;
   let needsNewLink = false;
-  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let sharedChange = false;
 
-  function expire() {
-    client.expire();
-  }
-
-  const unsubscribe = client.onSessionEnded(() => {
-    profile = undefined;
-    onProfile?.();
-    if (!busy && live) {
+  function showCurrentSession() {
+    if (client.expiresAt !== undefined) void update(refreshProfile, 'Connecting to your account…');
+    else {
       status.textContent = messages.sessionEnded;
       render();
     }
-  });
-
-  function scheduleExpiry() {
-    clearTimeout(expiryTimer);
-    const expiresAt = client.expiresAt;
-    if (expiresAt !== undefined) expiryTimer = setTimeout(expire, Math.min(2 ** 31 - 1, Math.max(0, expiresAt - Date.now())));
   }
+
+  const unsubscribe = client.onSessionChanged(source => {
+    profile = undefined;
+    emailSent = needsNewLink = false;
+    controls.replaceChildren();
+    onProfile?.();
+    if (!busy) showCurrentSession();
+    else if (source === 'shared') sharedChange = true;
+  });
 
   async function update(action: () => Promise<string>, working: string) {
     if (busy || !live) return;
@@ -97,8 +95,12 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     if (!live) return;
     if (client.expiresAt === undefined) profile = undefined;
     busy = false;
+    if (sharedChange) {
+      sharedChange = false;
+      showCurrentSession();
+      return;
+    }
     render();
-    scheduleExpiry();
     if (focused && (document.activeElement === document.body || controls.contains(document.activeElement))) status.focus();
   }
 
@@ -113,6 +115,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     const previousAlias = controls.querySelector<HTMLInputElement>('input[name=alias]')?.value;
     controls.replaceChildren();
     if (client.expiresAt !== undefined) {
+      const revision = client.sessionRevision;
       if (profile) {
         if (profile.alias) controls.append(element('p', `Signed in as ${profile.alias}.`));
         controls.append(element('p', `Leaderboard player ID: ${profile.id}`));
@@ -127,7 +130,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
         form.onsubmit = event => {
           event.preventDefault();
           void update(async () => {
-            profile = await client.saveAlias(alias.value);
+            profile = await client.saveAlias(alias.value, revision);
             alias.value = profile.alias ?? '';
             return `Public alias saved as ${profile.alias}.`;
           }, 'Saving public alias…');
@@ -141,7 +144,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
           confirmation.setAttribute('aria-label', 'Confirm leaderboard profile deletion');
           const confirm = button('Confirm profile deletion');
           confirm.onclick = () => { void update(async () => {
-            await client.deleteProfile();
+            await client.deleteProfile(revision);
             emailSent = false;
             return 'Leaderboard profile deleted.';
           }, 'Deleting leaderboard profile…'); };
@@ -162,11 +165,11 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
         void update(async () => {
           profile = undefined;
           emailSent = false;
-          const signOut = client.signOut();
+          const signOut = client.signOut(revision);
           controls.replaceChildren();
           const confirmed = await signOut;
           return confirmed ? 'Signed out. Enter an email address to sign in again.'
-            : 'Signed out in this tab. The server could not confirm sign-out.';
+            : 'Signed out in this browser. The server could not confirm sign-out.';
         }, 'Signing out…');
       };
       controls.append(signOut);
@@ -199,12 +202,6 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   }
 
   render();
-  window.addEventListener('pageshow', expire);
-  window.addEventListener('focus', expire);
-  if (account.expire()) {
-    status.textContent = messages.sessionEnded;
-    render();
-  }
   if (callback && (callback.code || !account.canConnect)) {
     void update(async () => {
       profile = await account.finishLink(callback);
@@ -220,9 +217,6 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   }
   return () => {
     live = false;
-    clearTimeout(expiryTimer);
     unsubscribe();
-    window.removeEventListener('pageshow', expire);
-    window.removeEventListener('focus', expire);
   };
 }
