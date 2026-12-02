@@ -120,6 +120,10 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   if (rankedCapture) {
     retryRankedRetirements();
     window.addEventListener('online', retryRankedRetirements);
+    account?.onSessionChanged(() => {
+      retryRankedRetirements();
+      void retryFinishes?.();
+    });
   }
   function showRecords(callback?: AccountCallback) {
     show('Hall of Records', () => {
@@ -269,7 +273,16 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
           const ranked = element('button', 'Ranked dungeon');
           ranked.type = 'button';
           ranked.hidden = true;
-          void leaderboardEnabled(account).then(enabled => { ranked.hidden = !enabled; });
+          let eligibilityRequest = 0;
+          const refreshEligibility = () => {
+            const request = ++eligibilityRequest;
+            ranked.hidden = true;
+            void leaderboardEnabled(account).then(enabled => {
+              if (request === eligibilityRequest) ranked.hidden = !enabled;
+            });
+          };
+          disposeContent = account.onSessionChanged(refreshEligibility);
+          refreshEligibility();
           ranked.onclick = showRanked;
           body.append(ranked);
         }
