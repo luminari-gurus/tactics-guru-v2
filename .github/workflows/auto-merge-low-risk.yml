@@ -109,24 +109,26 @@ jobs:
               }
               return [...latest.values()].includes('CHANGES_REQUESTED');
             };
+            const triggerRun = context.payload.workflow_run;
             let numbers;
             let reconcileRisk = false;
             if (context.eventName === 'workflow_run') {
-              const run = context.payload.workflow_run;
-              if (run.event !== 'pull_request') return;
+              if (triggerRun.event !== 'pull_request' || !triggerRun.head_sha || !triggerRun.head_branch) return;
               // A PR event run is only a signal. It supplies neither an assessment
               // nor verification, and the gate never reads its artifacts or code.
-              reconcileRisk = run.path === '.github/workflows/auto-merge-pr-events.yml';
-              if (!reconcileRisk && run.path !== '.github/workflows/pr-verification.yml') return;
-              numbers = (await page(github.rest.repos.listPullRequestsAssociatedWithCommit, {commit_sha: run.head_sha}))
-                .filter(pr => pr.state === 'open' && pr.head.sha === run.head_sha && pr.head.ref === run.head_branch)
-                .map(pr => pr.number);
+              reconcileRisk = triggerRun.path === '.github/workflows/auto-merge-pr-events.yml';
+              if (!reconcileRisk && triggerRun.path !== '.github/workflows/pr-verification.yml') return;
+              // Commit association can omit open PRs when their head is already on main.
+              const candidates = triggerRun.pull_requests?.length ? triggerRun.pull_requests :
+                await page(github.rest.pulls.list, {state: 'open', head: `${repo.owner}:${triggerRun.head_branch}`});
+              numbers = candidates.map(pr => pr.number);
             } else {
               numbers = [context.payload.issue.number];
             }
             for (const number of numbers) {
               let pr = await getPR(number);
               if (pr.state !== 'open' || pr.merged || pr.head.repo?.full_name !== fullName) continue;
+              if (triggerRun && (pr.head.sha !== triggerRun.head_sha || pr.head.ref !== triggerRun.head_branch)) continue;
               // Leave draft-only PRs untouched; a previously assessed draft must lose
               // its old eligibility but is never reassessed or merged here.
               if (pr.draft && !pr.labels.some(l => riskLabels.includes(l.name))) continue;

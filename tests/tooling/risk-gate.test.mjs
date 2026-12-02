@@ -35,11 +35,15 @@ function fixture() {
   };
   const github = {rest: {
     repos: {
-      getCollaboratorPermissionLevel: api('permission', a => ({role_name: s.roles[a.username] ?? 'read'})),
-      listPullRequestsAssociatedWithCommit: api('associated', () => [s.pr])
+      getCollaboratorPermissionLevel: api('permission', a => ({role_name: s.roles[a.username] ?? 'read'}))
     },
     pulls: {
       get: api('pr', () => s.pr), listReviews: api('reviews', () => s.reviews),
+      list: api('listPRs', a => {
+        assert.equal(a.state, 'open');
+        assert.equal(a.head, `luminari-gurus:${s.context.payload.workflow_run.head_branch}`);
+        return [s.pr];
+      }),
       merge: api('merge', a => {
         if (a.sha !== s.pr.head.sha) throw Object.assign(new Error('Head changed'), {status: 409});
         s.merges.push(a); return {merged: true};
@@ -62,7 +66,10 @@ function fixture() {
   s.go = () => execute(github, s.context, {info() {}});
   s.workflow = (path = '.github/workflows/pr-verification.yml', sha = s.pr.head.sha) => {
     s.context.eventName = 'workflow_run';
-    s.context.payload = {workflow_run: {head_sha: sha, head_branch: s.pr.head.ref, event: 'pull_request', path}};
+    s.context.payload = {workflow_run: {
+      head_sha: sha, head_branch: s.pr.head.ref, event: 'pull_request', path,
+      pull_requests: [{number: s.pr.number}]
+    }};
   };
   s.relay = sha => s.workflow(relayPath, sha);
   s.comment = () => {s.context.eventName = 'issue_comment'; s.context.payload = {action: 'edited', issue: {number: 7, pull_request: {}}};};
@@ -112,7 +119,7 @@ test('synchronize adds an eligibility barrier without deleting level provenance 
 });
 test('rapid pushes ignore superseded relay runs and invalidate the current head', async () => {
   const s = fixture(); s.pr.head.sha = C; s.relay(B); await s.go();
-  assert.equal(s.calls.some(c => ['pr', 'add', 'merge'].includes(c.name)), false);
+  assert.deepEqual(s.calls.map(c => c.name), ['pr']);
   s.relay(); await s.go(); assert.equal(s.merges.length, 0); assert.ok(s.pr.labels.some(l => l.name === 'risk:pending'));
   s.comments[0].body = body(B); s.comment(); await s.go(); assert.equal(s.merges.length, 0);
 });
@@ -144,7 +151,21 @@ test('an upstream run from another workflow file is ignored', async () => {
 });
 test('a relay does not re-evaluate a PR on a different branch sharing its commit', async () => {
   const s = fixture(); s.pr.head.ref = 'other';
-  await s.go(); assert.deepEqual(s.calls.map(call => call.name), ['associated']);
+  await s.go(); assert.deepEqual(s.calls.map(call => call.name), ['pr']);
+});
+test('a relay uses PR numbers from the run even when the head is already on main', async () => {
+  const s = fixture();
+  s.pr.base.ref = 'release';
+  s.runs[0].pull_requests[0].base.ref = 'release';
+  s.hooks.listPRs = () => { throw new Error('Unexpected fallback lookup'); };
+  await s.go();
+  assert.equal(s.merges[0].pull_number, 7);
+});
+test('a relay without PR metadata falls back to open PRs on the source branch', async () => {
+  const s = fixture(); s.context.payload.workflow_run.pull_requests = [];
+  await s.go();
+  assert.deepEqual(s.calls.slice(0, 2).map(call => call.name), ['listPRs', 'pr']);
+  assert.equal(s.merges[0].pull_number, 7);
 });
 for (const [name, hook, change] of [
   ['base change', 'pr', s => s.pr.base.ref = 'other'],
