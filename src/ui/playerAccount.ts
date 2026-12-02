@@ -1,4 +1,4 @@
-import type { AccountCallback } from '../accounts/links';
+import { isAllowedAuthRedirectOrigin, type AccountCallback } from '../accounts/links';
 import { AccountError, type PlayerAccount, type PlayerProfile } from '../accounts/playerAccount';
 
 const messages: Record<string, string> = {
@@ -45,6 +45,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   }
 
   const client = account;
+  const canRequestLink = isAllowedAuthRedirectOrigin(location.origin);
   const status = element('p');
   status.setAttribute('role', 'status');
   status.tabIndex = -1;
@@ -165,11 +166,16 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
           const signOut = client.signOut();
           controls.replaceChildren();
           const confirmed = await signOut;
-          return confirmed ? 'Signed out. Enter an email address to sign in again.'
-            : 'Signed out in this tab. The server could not confirm sign-out.';
+          if (!confirmed) return 'Signed out in this tab. The server could not confirm sign-out.';
+          return canRequestLink ? 'Signed out. Enter an email address to sign in again.' : 'Signed out.';
         }, 'Signing out…');
       };
       controls.append(signOut);
+      return;
+    }
+
+    if (!canRequestLink) {
+      controls.append(element('p', 'Leaderboard sign-in is unavailable on this site.'));
       return;
     }
 
