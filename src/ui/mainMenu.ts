@@ -75,13 +75,20 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
     heading.textContent = label; body.replaceChildren(); fill();
     if (dialog.open) close.focus(); else dialog.showModal();
   }
-  // Match native dialog focus behavior on WebKit's button-skipping Tab policy.
+  // Keep keyboard focus in the active dialog, including when WebKit skips buttons.
   dialog.addEventListener('keydown', event => {
-    if (event.key !== 'Tab' || (event.target as HTMLElement).closest('dialog') !== dialog) return;
-    const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), a[href], input, select, summary')]
-      .filter(node => node.checkVisibility());
+    if (event.key !== 'Tab') return;
+    const activeDialog = (event.target as HTMLElement).closest('dialog[open]');
+    if (!activeDialog) return;
+    const controls = [...activeDialog.querySelectorAll<HTMLElement>('button, a[href], input, select, summary')]
+      .filter(node => node.closest('dialog') === activeDialog && node.tabIndex >= 0
+        && !node.matches(':disabled') && node.checkVisibility());
+    if (!controls.length) return;
     const index = controls.indexOf(document.activeElement as HTMLElement);
-    event.preventDefault(); controls[(index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length]?.focus();
+    const next = index < 0 ? (event.shiftKey ? controls.length - 1 : 0)
+      : (index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;
+    event.preventDefault();
+    controls[next].focus();
   });
   const buttons = new Map<string, HTMLButtonElement>();
   function refresh() {
@@ -183,8 +190,13 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
       select(callback ? 1 : 0);
       const recoverRanked = element('button', 'Recover ranked start');
       recoverRanked.type = 'button';
-      recoverRanked.hidden = true;
       recoverRanked.onclick = () => location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'ranked-recovery'));
+      const refreshRankedRecovery = () => {
+        const owner = account?.rankedOwner;
+        recoverRanked.hidden = !owner || (account.expiresAt ?? 0) <= Date.now() || !account.pendingRankedStart(owner);
+      };
+      const unsubscribeRankedRecovery = account?.onSessionChanged(refreshRankedRecovery);
+      refreshRankedRecovery();
       let evaluatedOwner: string | undefined;
       let flagRequest = 0;
       let currentProfile: PlayerProfile | undefined;
@@ -222,7 +234,6 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
             standings?.setVisible(globalSelected && eligible);
           });
         } else if (eligible) standings?.updateProfile(profile);
-        recoverRanked.hidden = !profile || !account?.pendingRankedStart(profile.id);
         refreshFinishes();
         if (profile) retryRankedRetirements();
         void retryFinishes?.();
@@ -233,6 +244,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
       disposeContent = () => {
         flagRequest++;
         finishReceipts = undefined;
+        unsubscribeRankedRecovery?.();
         disposeRecords();
         disposeAccount();
         standings?.dispose();
