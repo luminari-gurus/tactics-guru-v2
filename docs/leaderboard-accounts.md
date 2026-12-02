@@ -81,8 +81,8 @@ Use **New Game** to start a dungeon. Signed-out players start a local dungeon.
 Signed-in players with leaderboard access start a ranked dungeon after confirming
 any save replacement. New Game prompts for a public alias when needed. If
 ranked play is unavailable, players can retry, cancel or explicitly start a
-local dungeon. The API issues a random seed and the current ruleset, and its attempt ID becomes
-the ordinary production dungeon ID. The start request key is scoped to the
+local dungeon. The API issues a random seed and the current ruleset, and its
+attempt ID becomes the ordinary production dungeon ID. The start request key is scoped to the
 owner and tab. Retry uses that key until the dungeon has been installed on the
 device. The choice to begin a local dungeon after a failed request leaves an
 unacknowledged start key available for a subsequent ranked retry. If the attempt’s

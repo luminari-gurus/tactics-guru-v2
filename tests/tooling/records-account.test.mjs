@@ -288,6 +288,8 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     await page.reload();
     await openRecords(page, false);
     await expect(finishes).toContainText('Ranked finish pending upload');
+    await expect(page.getByRole('region', { name: 'Device records' }).getByRole('article')
+      .filter({ hasText: 'Journey ' + started.id })).toHaveCount(1);
     assert.deepEqual(await journal(started.id), terminal);
 
     // The backend commits the first POST even though the browser loses its response.
@@ -593,8 +595,8 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     try {
       if (touch) await openGlobal(returning, touch);
       else {
-        const deviceTab = returning.getByRole('tab', { name: 'Local' });
-        await deviceTab.focus();
+        const localTab = returning.getByRole('tab', { name: 'Local' });
+        await localTab.focus();
         await returning.keyboard.press('ArrowRight');
         await expect(returning.getByRole('tab', { name: 'Global' })).toBeFocused();
         await expect(returning.getByRole('tab', { name: 'Global' })).toHaveAttribute('aria-selected', 'true');

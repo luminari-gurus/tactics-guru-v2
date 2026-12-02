@@ -257,6 +257,8 @@ function startFailure(review: DungeonReview, mode: 'ranked' | 'recover', error: 
   leaderboardAccessUnknown: 'Could not check leaderboard access. Check your connection and retry.',
   rankedStartNotFound: 'No issued ranked attempt was found for this request.',
   admissionsClosed: 'The leaderboard is closed to new ranked attempts for this account.',
+  publicLeaderboardClosed: 'The leaderboard is temporarily closed.',
+  rankedAdmissionUnavailable: 'This game version could not use the issued ranked attempt. Refresh the game and retry.',
   noOpenRuleset: 'The leaderboard is closed to new ranked attempts.',
   storageUnavailable: 'This browser could not save the ranked dungeon.',
   attemptExpired: 'The previous ranked attempt’s finish window expired. Retry to request a new one.',
