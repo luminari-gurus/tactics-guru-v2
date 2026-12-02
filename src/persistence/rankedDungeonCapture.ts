@@ -68,6 +68,11 @@ export class RankedDungeonCapture {
   get status() { return this.active ? 'Ranked dungeon. Replay inputs are being saved on this device.' : this.notice; }
   get isActive() { return this.active !== undefined; }
 
+  accountChanged() {
+    if (this.active && this.active.journal.admission.playerId !== this.account.rankedOwner) this.active = undefined;
+    this.notice = '';
+  }
+
   private ownerPrefix(owner: string) { return `${this.account.rankedNamespace}:ranked:v1:${owner}:`; }
   private key(owner: string, runId: string) { return this.ownerPrefix(owner) + runId; }
 
@@ -186,8 +191,11 @@ export class RankedDungeonCapture {
     const active = this.active;
     if (!active) return write() ? 'saved' : 'saveFailed';
     try {
-      if (this.account.rankedOwner !== active.journal.admission.playerId || this.storage().getItem(active.key) !== active.text)
-        return 'captureFailed';
+      if (this.account.rankedOwner !== active.journal.admission.playerId) {
+        this.accountChanged();
+        return write() ? 'saved' : 'saveFailed';
+      }
+      if (this.storage().getItem(active.key) !== active.text) return 'captureFailed';
       const { journal, pending } = active;
       const nextDigest = digest(state);
       if (state.phase !== 'defeat' && !pending.length && nextDigest === journal.head.digest) return write() ? 'saved' : 'saveFailed';

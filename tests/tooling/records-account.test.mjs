@@ -203,6 +203,12 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await openRecords(page, false);
     await expect(page.getByRole('button', { name: 'Ranked dungeon', exact: true })).toHaveCount(0);
+    const unrelatedTab = await page.context().newPage();
+    await unrelatedTab.goto(home);
+    await openRecords(unrelatedTab, false);
+    await expect(account(unrelatedTab)).toContainText(owner);
+    await expect(unrelatedTab.getByRole('button', { name: 'Recover ranked start', exact: true })).toHaveCount(0);
+    await unrelatedTab.close();
     await page.getByRole('button', { name: 'Recover ranked start', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Recover ranked start?' })).toBeVisible();
     const recovered = page.waitForResponse(response => response.url() === collection + '/recover' && response.request().method() === 'POST');
@@ -232,7 +238,7 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
 
     const apiRequests = [];
     const disconnect = route => { apiRequests.push(route.request().url()); return route.abort('internetdisconnected'); };
-    await page.route(`${api}/**`, disconnect);
+    await page.context().route(`${api}/**`, disconnect);
     await page.reload();
     await expect(game).toHaveAttribute('data-phase', 'player', { timeout: 20_000 });
     await settledDungeonSnapshot(page);
@@ -296,27 +302,14 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await expect.poll(() => acknowledged?.runId, { timeout: 20_000 }).toBe(started.id);
     assert.equal((await journal(started.id)).finish.replay, replay);
-    await page.unroute(`${api}/**`, disconnect);
-    // A second tab has an authenticated session for the same owner and shares the outbox.
+    await page.context().unroute(`${api}/**`, disconnect);
+    // An independently opened tab reads the same session and owner-scoped outbox.
     const tab = await page.context().newPage();
-    const session = await page.evaluate(() => Object.entries(sessionStorage).filter(([key]) => key.includes(':account:')));
-    await tab.addInitScript(data => { for (const [key, value] of data) sessionStorage.setItem(key, value); }, session);
     await tab.goto(home);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await openRecords(tab, false);
     await expect(tab.getByRole('status', { name: 'Ranked dungeon finishes' })).toContainText('Ranked finish verified', { timeout: 20_000 });
     await expect(finishes).toContainText('Ranked finish verified', { timeout: 20_000 });
-    const beforeExpiry = await journal(started.id);
-    await tab.evaluate(() => {
-      // Playwright's clock affects every page in the context. Expire only this tab.
-      const expiredTime = Date.now() + 2 * 60 * 60 * 1000;
-      Date.now = () => expiredTime;
-      window.dispatchEvent(new Event('focus'));
-    });
-    await expect(account(tab).getByRole('status')).toContainText('Your session has ended.');
-    await expect(tab.locator('[aria-label="Ranked dungeon finishes"]')).toHaveText('');
-    await expect(tab.locator('[aria-label="Ranked dungeon finishes"]')).toBeHidden();
-    assert.deepEqual(await journal(started.id), beforeExpiry);
     await tab.close();
     const verifiedJournal = await journal(started.id);
     assert.equal(verifiedJournal.finish.replay, undefined);
@@ -329,13 +322,13 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     await page.getByRole('button', { name: 'Begin ranked dungeon' }).click();
     await expect(page.locator('#dungeon-map')).toBeVisible();
     const abandoned = await dungeonSnapshot(page);
-    await page.route(`${api}/**`, disconnect);
+    await page.context().route(`${api}/**`, disconnect);
     await page.getByRole('button', { name: 'Save recovery', exact: true }).click();
     await page.getByRole('button', { name: 'Abandon ranked attempt', exact: true }).click();
     await page.getByRole('button', { name: 'Abandon and play locally' }).click();
     await expect.poll(() => journal(abandoned.id)).toMatchObject({ retired: 'abandoned' });
     assert.equal((await getAttempt(abandoned.id)).status, 'open');
-    await page.unroute(`${api}/**`, disconnect);
+    await page.context().unroute(`${api}/**`, disconnect);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await expect.poll(async () => (await getAttempt(abandoned.id)).status).toBe('abandoned');
 
@@ -487,6 +480,11 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     const callbackUrl = await (await foreign).headerValue('location');
     await expect(b).toHaveURL(home);
     await expect(account(b).getByRole('status')).toContainText('same browser');
+    const observing = await first.newPage();
+    await observing.goto(home);
+    await openRecords(observing, touch);
+    await expect(account(observing).getByLabel('Email address')).toBeVisible();
+
     const returning = await first.newPage();
     auth.flags.userOffline = true;
     await returning.goto(callbackUrl);
@@ -507,6 +505,15 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await account(returning).getByLabel('Public alias').fill(alias);
     await account(returning).getByRole('button', { name: 'Save alias' }).click();
     await expect(account(returning)).toContainText(`Signed in as ${alias}.`);
+    await expect(account(a)).toContainText(firstProfile.id);
+    await expect(account(observing)).toContainText(firstProfile.id);
+    await expect(account(b).getByLabel('Email address')).toBeVisible();
+    const freshTab = await first.newPage();
+    await freshTab.goto(home);
+    await openRecords(freshTab, touch);
+    await expect(account(freshTab)).toContainText(`Signed in as ${alias}.`);
+    await freshTab.close();
+    await observing.close();
     assert.equal(await returning.evaluate(email => JSON.stringify({ ...localStorage, ...sessionStorage }).includes(email), mailA), false);
     assert.equal(await returning.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }).includes('fixture-refresh-token')), false);
 
@@ -602,11 +609,22 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     const readAttempt = authorization => fetch(`${api}/leaderboard/account/attempts/${attempt.runId}`, { headers: { authorization } });
     assert.equal((await readAttempt(firstToken)).status, 200);
 
+    await activateButton(a.getByRole('button', { name: 'Close', exact: true }), touch);
+    await openRecords(a, touch);
+    await openGlobal(a, touch);
+    await expect(recordsPanel(a)).toContainText('Your rank on the current board');
+    if (captured) await expect(a.getByRole('status', { name: 'Ranked dungeon finishes' })).toContainText('Ranked finish verified');
+
     const signOut = account(returning).getByRole('button', { name: 'Sign out', exact: true });
     if (touch) await signOut.tap(); else await signOut.click();
     await expect(account(returning).getByRole('status')).toContainText('Signed out. Enter an email');
     await expect(account(returning)).not.toContainText(alias);
     await expect(returning.getByRole('tab', { name: 'Global' })).toHaveCount(0);
+    await expect(account(a).getByRole('status')).toContainText('Your session has ended.');
+    await expect(a.getByRole('tab', { name: 'Global' })).toHaveCount(0);
+    await expect(a.locator('#records-view-global').getByText('Your rank on the current board')).toHaveCount(0);
+    await expect(a.locator('[aria-label="Ranked dungeon finishes"]')).toHaveText('');
+    await expect(account(b)).toContainText(`Signed in as ${alias}.`);
     assert.equal((await readAttempt(firstToken)).status, 401);
     assert.equal((await readAttempt(await secondProfileResp.request().headerValue('authorization'))).status, 200);
     await send(returning, mailB, touch);
@@ -614,7 +632,11 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     const different = profileRequest(returning);
     await returning.goto(auth.mailUrl(mailB));
     const switched = await different;
-    assert.notEqual((await switched.json()).id, firstProfile.id);
+    const switchedId = (await switched.json()).id;
+    assert.notEqual(switchedId, firstProfile.id);
+    await expect(account(a)).toContainText(switchedId);
+    await expect(account(a)).not.toContainText(firstProfile.id);
+    await expect(a.getByRole('tab', { name: 'Global' })).toHaveCount(0);
     if (captured) {
       assert.deepEqual(await captured.readJournal(), captured.retained);
       await expect(returning.getByRole('status', { name: 'Ranked dungeon finishes' })).toBeHidden();
@@ -644,6 +666,19 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(account(returning).getByRole('status')).toContainText('Choose a public alias');
     await returning.clock.fastForward(20_000);
     await expect(account(returning).getByRole('status')).toContainText('Your session has ended.');
+    await expect(account(a).getByRole('status')).toContainText('Your session has ended.');
+    await expect(account(b)).toContainText(`Signed in as ${alias}.`);
+
+    const disposableEmail = name.replaceAll(' ', '-').toLowerCase() + '-delete@example.invalid';
+    await send(returning, disposableEmail, touch);
+    await expect(account(returning).getByRole('status')).toContainText('Check your email.');
+    await returning.goto(auth.mailUrl(disposableEmail));
+    await expect(account(a).getByRole('button', { name: 'Delete leaderboard profile' })).toBeVisible();
+    await activateButton(account(returning).getByRole('button', { name: 'Delete leaderboard profile' }), touch);
+    await activateButton(account(returning).getByRole('button', { name: 'Confirm profile deletion' }), touch);
+    await expect(account(returning).getByRole('status')).toContainText('Leaderboard profile deleted.');
+    await expect(account(a).getByRole('status')).toContainText('Your session has ended.');
+    await expect(account(b)).toContainText(`Signed in as ${alias}.`);
 
     // Guest boot and New Game never depend on the enabled provider or API.
     const external = [];

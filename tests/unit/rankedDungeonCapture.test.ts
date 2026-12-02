@@ -63,6 +63,8 @@ test('recovers an interrupted save without creating a ranked fork or mixing acco
   expect(differentOwner.isActive).toBe(false);
   expect(differentOwner.owns(accepted)).toBe(false);
   expect(differentOwner.retire(accepted, 'abandoned')).toBe(false);
+  expect(recovering.save(accepted, () => true)).toBe('saved');
+  expect(recovering.isActive).toBe(false);
   expect(entries.get(key)).toBe(confirmed);
 });
 

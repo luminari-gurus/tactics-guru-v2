@@ -39,10 +39,14 @@ Players request a link for registration, sign-in and account recovery alike.
 The newest link should be opened in the browser where it was requested. The app
 stores the temporary PKCE verifier without the email address and strips the
 callback from browser history before exchanging the code. An access token
-lasts until its provider expiry in the tab where sign-in completed, including
-reloads. Request another link to renew the session. Sign-out revokes the
-current session with the leaderboard API and requests local-scope Supabase
-sign-out. It clears the tab immediately even if the network is unavailable.
+lasts until its provider expiry and is shared across game tabs in the same
+browser profile, including reloads and newly opened tabs. Storage is scoped
+to the game origin and base path, the identity provider, and the leaderboard
+API. Request another link to renew the session. Sign-out clears the session
+across those tabs immediately, even if the network is unavailable. It also
+requests revocation from the leaderboard API and local-scope Supabase sign-out.
+If a session ends during a ranked dungeon, play can continue locally and saved
+replay evidence stays with the original account.
 
 The Hall of Records keeps device-local run history separate from leaderboard
 profiles. The **Global** tab shows the current ruleset, public standings and
