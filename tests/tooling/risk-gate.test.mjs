@@ -8,23 +8,25 @@ function workflowFixture(text) {
   return {yaml, script};
 }
 const {yaml, script} = workflowFixture(readFileSync(new URL('../../.github/workflows/auto-merge-low-risk.yml', import.meta.url), 'utf8'));
+const relayYaml = readFileSync(new URL('../../.github/workflows/auto-merge-pr-events.yml', import.meta.url), 'utf8');
 const execute = new (Object.getPrototypeOf(async function () {}).constructor)('github', 'context', 'core', script);
 const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
 const repository = 'luminari-gurus/tactics-guru-v2';
+const relayPath = '.github/workflows/auto-merge-pr-events.yml';
 const body = (sha = A, level = 'low') => `<!-- tactics-guru-pr-risk -->\n<!-- tactics-guru-pr-risk:v1 head=${sha} level=${level} -->\nRisk: ${level}\nEvidence: tests passed.\n`;
 test('workflow fixture extracts identical gate code from LF and CRLF', () => {
   assert.deepEqual(workflowFixture(yaml), workflowFixture(yaml.replaceAll('\n', '\r\n')));
 });
 function fixture() {
   const s = {
-    pr: {number: 7, base: {ref: 'main'}, state: 'open', merged: false, draft: false, head: {sha: A, repo: {full_name: repository}}, user: {login: 'author'}, labels: [{name: 'risk:low'}, {name: 'bug'}]},
+    pr: {number: 7, base: {ref: 'main'}, state: 'open', merged: false, draft: false, head: {ref: 'feature', sha: A, repo: {full_name: repository}}, user: {login: 'author'}, labels: [{name: 'risk:low'}, {name: 'bug'}]},
     comments: [{id: 9, node_id: 'COMMENT_9', user: {login: 'assessor'}, updated_at: '2026-11-05T12:00:00Z', body: body()}],
     events: [{id: 10, event: 'labeled', label: {name: 'risk:low'}, actor: {login: 'labeler'}}],
     roles: {author: 'maintain', assessor: 'admin', labeler: 'maintain'},
     runs: [{id: 11, head_sha: A, event: 'pull_request', status: 'completed', conclusion: 'success', run_number: 1, run_attempt: 1, pull_requests: [{number: 7, base: {ref: 'main'}}]}],
     jobs: [{name: 'verify', status: 'completed', conclusion: 'success'}], reviews: [],
     merges: [], calls: [], hooks: {}, editor: null, lastEditedAt: null,
-    context: {eventName: 'pull_request_target', repo: {owner: 'luminari-gurus', repo: 'tactics-guru-v2'}, payload: {action: 'labeled', pull_request: {number: 7}}}
+    context: {repo: {owner: 'luminari-gurus', repo: 'tactics-guru-v2'}}
   };
   const api = (name, fn) => async args => {
     s.calls.push({name, args});
@@ -33,11 +35,15 @@ function fixture() {
   };
   const github = {rest: {
     repos: {
-      getCollaboratorPermissionLevel: api('permission', a => ({role_name: s.roles[a.username] ?? 'read'})),
-      listPullRequestsAssociatedWithCommit: api('associated', () => [s.pr])
+      getCollaboratorPermissionLevel: api('permission', a => ({role_name: s.roles[a.username] ?? 'read'}))
     },
     pulls: {
       get: api('pr', () => s.pr), listReviews: api('reviews', () => s.reviews),
+      list: api('listPRs', a => {
+        assert.equal(a.state, 'open');
+        assert.equal(a.head, `luminari-gurus:${s.context.payload.workflow_run.head_branch}`);
+        return [s.pr];
+      }),
       merge: api('merge', a => {
         if (a.sha !== s.pr.head.sha) throw Object.assign(new Error('Head changed'), {status: 409});
         s.merges.push(a); return {merged: true};
@@ -58,9 +64,16 @@ function fixture() {
     return {node: c ? {body: c.body, author: c.user, editor: s.editor ? {login: s.editor} : null, lastEditedAt: s.lastEditedAt, updatedAt: c.updated_at} : null};
   }, paginate: async (method, args) => {assert.equal(args.per_page, 100); return (await method(args)).data;}};
   s.go = () => execute(github, s.context, {info() {}});
-  s.sync = () => {s.context.payload.action = 'synchronize';};
-  s.workflow = () => {s.context.eventName = 'workflow_run'; s.context.payload = {workflow_run: {head_sha: s.pr.head.sha, event: 'pull_request'}};};
+  s.workflow = (path = '.github/workflows/pr-verification.yml', sha = s.pr.head.sha) => {
+    s.context.eventName = 'workflow_run';
+    s.context.payload = {workflow_run: {
+      head_sha: sha, head_branch: s.pr.head.ref, event: 'pull_request', path,
+      pull_requests: [{number: s.pr.number}]
+    }};
+  };
+  s.relay = sha => s.workflow(relayPath, sha);
   s.comment = () => {s.context.eventName = 'issue_comment'; s.context.payload = {action: 'edited', issue: {number: 7, pull_request: {}}};};
+  s.relay();
   return s;
 }
 
@@ -102,17 +115,19 @@ test('reviews are reduced globally, not page-by-page; later approval clears requ
   const s = fixture(); s.reviews = [{id: 2, user: {login: 'r'}, state: 'APPROVED'}, {id: 1, user: {login: 'r'}, state: 'CHANGES_REQUESTED'}, {id: 3, user: {login: 'r'}, state: 'COMMENTED'}]; await s.go(); assert.equal(s.merges.length, 1);
 });
 test('synchronize adds an eligibility barrier without deleting level provenance or unrelated labels', async () => {
-  const s = fixture(); s.sync(); s.pr.head.sha = B; s.pr.labels.push({name: 'risk:high'}); await s.go(); assert.deepEqual(s.pr.labels.map(l => l.name).sort(), ['bug', 'risk:high', 'risk:low', 'risk:pending']); assert.equal(s.merges.length, 0);
+  const s = fixture(); s.pr.head.sha = B; s.relay(); s.pr.labels.push({name: 'risk:high'}); await s.go(); assert.deepEqual(s.pr.labels.map(l => l.name).sort(), ['bug', 'risk:high', 'risk:low', 'risk:pending']); assert.equal(s.merges.length, 0);
 });
-test('rapid pushes and out-of-order sync use current head, not payload', async () => {
-  const s = fixture(); s.sync(); s.context.payload.pull_request.head = {sha: B}; s.pr.head.sha = C; await s.go(); assert.equal(s.merges.length, 0); assert.ok(s.pr.labels.some(l => l.name === 'risk:pending'));
+test('rapid pushes ignore superseded relay runs and invalidate the current head', async () => {
+  const s = fixture(); s.pr.head.sha = C; s.relay(B); await s.go();
+  assert.deepEqual(s.calls.map(c => c.name), ['pr']);
+  s.relay(); await s.go(); assert.equal(s.merges.length, 0); assert.ok(s.pr.labels.some(l => l.name === 'risk:pending'));
   s.comments[0].body = body(B); s.comment(); await s.go(); assert.equal(s.merges.length, 0);
 });
-test('late sync does not invalidate newer current-head assessment', async () => {
-  const s = fixture(); s.sync(); s.context.payload.pull_request.head = {sha: B}; await s.go(); assert.equal(s.merges.length, 1); assert.equal(s.calls.filter(c => c.name === 'add').length, 0);
+test('a relay processed after assessment does not invalidate the current head', async () => {
+  const s = fixture(); await s.go(); assert.equal(s.merges.length, 1); assert.equal(s.calls.filter(c => c.name === 'add').length, 0);
 });
 test('draft conversion invalidates even a current assessment', async () => {
-  const s = fixture(); s.pr.draft = true; s.context.payload.action = 'converted_to_draft'; await s.go(); assert.equal(s.merges.length, 0); assert.ok(s.pr.labels.some(l => l.name === 'risk:pending'));
+  const s = fixture(); s.pr.draft = true; await s.go(); assert.equal(s.merges.length, 0); assert.ok(s.pr.labels.some(l => l.name === 'risk:pending'));
 });
 test('CI-before-assessment: comment event merges once evidence and labels are complete', async () => {
   const s = fixture(); s.comments = []; s.workflow(); await s.go(); assert.equal(s.merges.length, 0);
@@ -124,7 +139,48 @@ test('assessment-before-CI: completed workflow event rechecks current evidence',
 });
 test('pending removal re-evaluates even when low label already existed', async () => {
   const s = fixture(); s.pr.labels.push({name: 'risk:pending'}); s.comment(); await s.go(); assert.equal(s.merges.length, 0);
-  s.pr.labels = s.pr.labels.filter(l => l.name !== 'risk:pending'); s.context.eventName = 'pull_request_target'; s.context.payload = {action: 'unlabeled', pull_request: {number: 7}}; await s.go(); assert.equal(s.merges.length, 1);
+  s.pr.labels = s.pr.labels.filter(l => l.name !== 'risk:pending'); s.relay(); await s.go(); assert.equal(s.merges.length, 1);
+});
+test('a manually dispatched upstream run is ignored', async () => {
+  const s = fixture(); s.context.payload.workflow_run.event = 'workflow_dispatch';
+  await s.go(); assert.deepEqual(s.calls, []);
+});
+test('an upstream run from another workflow file is ignored', async () => {
+  const s = fixture(); s.workflow('.github/workflows/other.yml');
+  await s.go(); assert.deepEqual(s.calls, []);
+});
+test('a relay does not re-evaluate a PR on a different branch sharing its commit', async () => {
+  const s = fixture(); s.pr.head.ref = 'other';
+  await s.go(); assert.deepEqual(s.calls.map(call => call.name), ['pr']);
+});
+test('a relay uses PR numbers from the run even when the head is already on main', async () => {
+  const s = fixture();
+  s.pr.base.ref = 'release';
+  s.runs[0].pull_requests[0].base.ref = 'release';
+  s.hooks.listPRs = () => { throw new Error('Unexpected fallback lookup'); };
+  await s.go();
+  assert.equal(s.merges[0].pull_number, 7);
+});
+test('a relay without PR metadata falls back to open PRs on the source branch', async () => {
+  const s = fixture(); s.context.payload.workflow_run.pull_requests = [];
+  await s.go();
+  assert.deepEqual(s.calls.slice(0, 2).map(call => call.name), ['listPRs', 'pr']);
+  assert.equal(s.merges[0].pull_number, 7);
+});
+test('a rejected merge does not stop the relay from evaluating another PR on the same branch', async () => {
+  const s = fixture();
+  s.context.payload.workflow_run.pull_requests = [{number: 7}, {number: 8}];
+  s.runs.push({...s.runs[0], id: 12, pull_requests: [{number: 8, base: {ref: 'release'}}]});
+  s.hooks.pr = ({pull_number}) => {
+    s.pr.number = pull_number;
+    s.pr.base.ref = pull_number === 7 ? 'main' : 'release';
+  };
+  s.hooks.merge = ({pull_number}) => {
+    if (pull_number === 7) throw Object.assign(new Error('Branch protection blocks merge'), {status: 405});
+  };
+
+  await assert.rejects(s.go(), /Branch protection blocks merge/);
+  assert.deepEqual(s.merges.map(merge => merge.pull_number), [8]);
 });
 for (const [name, hook, change] of [
   ['base change', 'pr', s => s.pr.base.ref = 'other'],
@@ -143,8 +199,13 @@ test('unexpected API error fails closed', async () => {
   const s = fixture(); s.hooks.permission = () => {throw Object.assign(new Error('rate limit'), {status: 403});}; await assert.rejects(s.go(), /rate limit/); assert.equal(s.merges.length, 0);
 });
 test('workflow never executes untrusted code and all event families share a lock', () => {
-  assert.doesNotMatch(yaml, /actions\/checkout|eval\(|child_process|spawn\(/);
-  assert.match(yaml, /types: \[opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled\]/);
+  assert.doesNotMatch(yaml, /pull_request_target|actions\/checkout|downloadArtifact|eval\(|child_process|spawn\(/);
+  assert.match(yaml, /workflow_run:\n    workflows: \["PR verification", "Auto-merge PR events"\]\n    types: \[completed\]/);
+  assert.match(yaml, /github.event.workflow_run.head_repository.full_name == github.repository/);
+  assert.match(relayYaml, /pull_request:\n    types: \[opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled\]/);
+  assert.match(relayYaml, /^permissions: \{\}$/m);
+  assert.match(relayYaml, /github.event.pull_request.head.repo.full_name == github.repository/);
+  assert.doesNotMatch(relayYaml, /uses:|secrets\.|run: (?!'true'$)/m);
   assert.match(yaml, /issue_comment:\n    types: \[created, edited, deleted\]/);
   assert.match(yaml, /group: auto-merge-low-risk-\$\{\{ github.repository \}\}/);
   assert.match(yaml, /cancel-in-progress: false/);
@@ -152,14 +213,14 @@ test('workflow never executes untrusted code and all event families share a lock
 
 test('queue retains pending events across PRs', () => {assert.match(yaml, /queue: max/);});
 
-test('draft-only PR is ignored without labels or comments', async () => {const s = fixture(); s.pr.draft = true; s.pr.labels = [{name: 'bug'}]; s.comments = []; s.context.payload.action = 'opened'; await s.go(); assert.equal(s.calls.some(c => ['add', 'remove', 'merge'].includes(c.name)), false);});
+test('draft-only PR is ignored without labels or comments', async () => {const s = fixture(); s.pr.draft = true; s.pr.labels = [{name: 'bug'}]; s.comments = []; await s.go(); assert.equal(s.calls.some(c => ['add', 'remove', 'merge'].includes(c.name)), false);});
 
-test('creates pending label when absent', async () => {const s = fixture(); s.sync(); s.pr.head.sha = B; s.hooks.getLabel = (_, n) => {if (n === 1) throw Object.assign(new Error('missing'), {status: 404});}; await s.go(); assert.equal(s.calls.filter(c => c.name === 'createLabel').length, 1); assert.equal(s.merges.length, 0);});
+test('creates pending label when absent', async () => {const s = fixture(); s.pr.head.sha = B; s.relay(); s.hooks.getLabel = (_, n) => {if (n === 1) throw Object.assign(new Error('missing'), {status: 404});}; await s.go(); assert.equal(s.calls.filter(c => c.name === 'createLabel').length, 1); assert.equal(s.merges.length, 0);});
 
 // Simulates the external assessor's ordered publication, including its final read.
 function racingAssessment(level = 'low') {
   const s = fixture();
-  s.sync(); s.pr.head.sha = B; s.runs[0].head_sha = B;
+  s.pr.head.sha = B; s.relay(); s.runs[0].head_sha = B;
   s.publish = () => {
     s.comments[0].body = body(B, level);
     s.comments[0].updated_at = '2026-11-05T13:00:00Z';
