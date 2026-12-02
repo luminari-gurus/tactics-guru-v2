@@ -153,6 +153,57 @@ async function startNewDungeon(page, touch = false) {
   if (hasSave) await activateButton(page.getByRole('button', { name: 'Start new dungeon', exact: true }), touch);
 }
 
+async function cancelPendingAliasStart(page, api, alias) {
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.locator('#dungeon-map')).toBeVisible();
+  const snapshot = page.locator('#game');
+  const previousId = JSON.parse(await snapshot.getAttribute('data-dungeon-snapshot')).id;
+  await page.getByRole('button', { name: 'Start new dungeon', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Start new dungeon', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Choose a public alias' });
+  const profileUrl = api + '/leaderboard/account/profile';
+
+  // Wait until the browser has processed the response before checking for a resumed start.
+  await page.evaluate(({ profileUrl, alias }) => {
+    const readJson = Response.prototype.json;
+    Response.prototype.json = async function () {
+      const body = await readJson.call(this);
+      if (this.url === profileUrl && body.alias === alias) {
+        setTimeout(() => { document.documentElement.dataset.aliasResponseHandled = ''; }, 0);
+      }
+      return body;
+    };
+  }, { profileUrl, alias });
+
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  await page.route(profileUrl, async route => {
+    await delayed;
+    await route.continue();
+  }, { times: 1 });
+  const pendingAlias = page.waitForRequest(request => request.url() === profileUrl && request.method() === 'PATCH');
+  const attempts = [];
+  const recordAttempt = request => {
+    if (request.url() === api + '/leaderboard/account/attempts' && request.method() === 'POST') attempts.push(request);
+  };
+  page.on('request', recordAttempt);
+  try {
+    await dialog.getByLabel('Public alias').fill(alias);
+    await dialog.getByRole('button', { name: 'Save alias and start' }).click();
+    await pendingAlias;
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    release();
+    await expect(page.locator('html[data-alias-response-handled]')).toHaveCount(1);
+    await expect(page.locator('#battle-dialog')).toBeHidden();
+    await expect(page.locator('#dungeon-map')).toBeVisible();
+    assert.equal(JSON.parse(await snapshot.getAttribute('data-dungeon-snapshot')).id, previousId);
+    assert.equal(attempts.length, 0);
+  } finally {
+    release();
+    page.off('request', recordAttempt);
+  }
+}
+
 async function send(page, email, touch) {
   const panel = account(page);
   await panel.getByLabel('Email address').fill(email);
@@ -554,13 +605,19 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(account(returning).getByRole('status')).toContainText('Choose a public alias');
     testerId = firstProfile.id;
     await activateButton(returning.getByRole('button', { name: 'Close', exact: true }), touch);
-    await startNewDungeon(returning, touch);
-    const aliasDialog = returning.getByRole('dialog', { name: 'Choose a public alias' });
-    await aliasDialog.getByLabel('Public alias').fill('Tactics-Guru');
-    await activateButton(aliasDialog.getByRole('button', { name: 'Save alias and start' }), touch);
-    await expect(aliasDialog.getByRole('status')).toContainText('reserved');
-    await aliasDialog.getByLabel('Public alias').fill(alias);
-    await activateButton(aliasDialog.getByRole('button', { name: 'Save alias and start' }), touch);
+    if (isChromium) {
+      await cancelPendingAliasStart(returning, api, alias);
+      await returning.goto(home);
+      await startNewDungeon(returning);
+    } else {
+      await startNewDungeon(returning, touch);
+      const aliasDialog = returning.getByRole('dialog', { name: 'Choose a public alias' });
+      await aliasDialog.getByLabel('Public alias').fill('Tactics-Guru');
+      await activateButton(aliasDialog.getByRole('button', { name: 'Save alias and start' }), touch);
+      await expect(aliasDialog.getByRole('status')).toContainText('reserved');
+      await aliasDialog.getByLabel('Public alias').fill(alias);
+      await activateButton(aliasDialog.getByRole('button', { name: 'Save alias and start' }), touch);
+    }
     await expect(returning.locator('#dungeon-map')).toBeVisible();
     await returning.goto(home);
     await openRecords(returning, touch);

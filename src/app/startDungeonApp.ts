@@ -292,6 +292,7 @@ function chooseRankedAlias(client: PlayerAccount, review: DungeonReview, choices
  status.setAttribute('role', 'status');
  form.append(el('p', 'Choose a public alias to appear in Global records. A local dungeon counts only in Local records.'),
   label, submit, status);
+ const active = () => live && dialogs.open && form.isConnected;
  form.onsubmit = async event => {
   event.preventDefault();
   if (submit.disabled) return;
@@ -299,9 +300,9 @@ function chooseRankedAlias(client: PlayerAccount, review: DungeonReview, choices
   status.textContent = 'Saving public alias…';
   try {
    await client.saveAlias(alias.value.trim());
-   if (live && form.isConnected) retryStart(review, 'ranked');
+   if (active()) retryStart(review, 'ranked');
   } catch (error) {
-   if (live && form.isConnected) {
+   if (active()) {
     const code = error instanceof AccountError ? error.code : '';
     if (code === 'sessionEnded' || code === 'accountDeleted') {
      startFailure(review, 'ranked', error);
