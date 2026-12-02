@@ -167,6 +167,21 @@ test('a relay without PR metadata falls back to open PRs on the source branch', 
   assert.deepEqual(s.calls.slice(0, 2).map(call => call.name), ['listPRs', 'pr']);
   assert.equal(s.merges[0].pull_number, 7);
 });
+test('a rejected merge does not stop the relay from evaluating another PR on the same branch', async () => {
+  const s = fixture();
+  s.context.payload.workflow_run.pull_requests = [{number: 7}, {number: 8}];
+  s.runs.push({...s.runs[0], id: 12, pull_requests: [{number: 8, base: {ref: 'release'}}]});
+  s.hooks.pr = ({pull_number}) => {
+    s.pr.number = pull_number;
+    s.pr.base.ref = pull_number === 7 ? 'main' : 'release';
+  };
+  s.hooks.merge = ({pull_number}) => {
+    if (pull_number === 7) throw Object.assign(new Error('Branch protection blocks merge'), {status: 405});
+  };
+
+  await assert.rejects(s.go(), /Branch protection blocks merge/);
+  assert.deepEqual(s.merges.map(merge => merge.pull_number), [8]);
+});
 for (const [name, hook, change] of [
   ['base change', 'pr', s => s.pr.base.ref = 'other'],
   ['head push', 'pr', s => s.pr.head.sha = B], ['draft conversion', 'pr', s => s.pr.draft = true],

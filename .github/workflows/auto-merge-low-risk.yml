@@ -125,6 +125,7 @@ jobs:
             } else {
               numbers = [context.payload.issue.number];
             }
+            const mergeFailures = [];
             for (const number of numbers) {
               let pr = await getPR(number);
               if (pr.state !== 'open' || pr.merged || pr.head.repo?.full_name !== fullName) continue;
@@ -203,7 +204,13 @@ jobs:
               pr = await getPR(number);
               if (!eligiblePR(pr) || pr.head.sha !== sha || pr.base.ref !== baseRef || !hasOnlyLow(pr) ||
                   !await trusted(pr.user.login) || !await trusted(appliedBy)) continue;
-              const {data} = await github.rest.pulls.merge({...repo, pull_number: number, sha, merge_method: 'merge'});
-              if (!data.merged) throw new Error(`PR #${number} was not merged: ${data.message}`);
+              try {
+                const {data} = await github.rest.pulls.merge({...repo, pull_number: number, sha, merge_method: 'merge'});
+                if (!data.merged) throw new Error(data.message);
+              } catch (error) {
+                mergeFailures.push(`Failed to merge PR #${number}: ${error.message}`);
+                continue;
+              }
               core.info(`Merged PR #${number} at assessed head ${sha} (verification ${run}).`);
             }
+            if (mergeFailures.length) throw new Error(mergeFailures.join('\n'));

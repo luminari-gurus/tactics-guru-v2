@@ -38,15 +38,17 @@ human comment or remove unrelated labels. Drafts are not assessed.
 
 ## Gate behavior
 
-- API-only `pull_request_target`; no checkout or execution of PR contents.
-- Open/reopen, synchronize and ready-for-review events add `risk:pending` when
-  there is no valid current-head record. This blocks eligibility while preserving
-  existing level labels and their trusted actor provenance. Only the assessor
-  replaces level labels. Draft-only PRs remain untouched; converting a previously
-  assessed PR to draft adds pending and never clears it in the gate.
-- A delayed synchronize event reads live state. If the assessor completes between
-  the gate's final pre-write read and its pending write, the gate re-reads and
-  reconciles its own pending write before exiting. It clears pending only for an
+- A permissionless `pull_request` workflow signals the API-only merge gate on the
+  default branch. The gate reads workflow-run metadata and live PR state through
+  GitHub's API.
+- On relay completion, add `risk:pending` when there is no valid current-head
+  record. This blocks eligibility while preserving existing level labels and
+  their trusted actor provenance. Only the assessor replaces level labels.
+  A draft with an existing risk label also gets pending.
+- A relay for a superseded head is ignored. A relay for the current head reads
+  live state. If the assessor completes between the gate's final pre-write read
+  and its pending write, the gate re-reads and reconciles its own pending write
+  before exiting. It clears pending only for an
   unchanged trusted exact-head record, a matching sole level label (no unknown
   risk labels), and a trusted latest actor for that level. It never recreates a
   level label as the Actions bot or relaxes labeler trust.
@@ -69,8 +71,12 @@ human comment or remove unrelated labels. Drafts are not assessed.
 - Recheck assessment, label actor, CI, reviews, PR state/head/base and labels
   immediately before merging. Merge uses the API's `sha` precondition, so a push
   after the final read cannot merge an unassessed commit. No auto-merge is queued.
-- Label add/remove, assessment comment create/edit/delete, and CI completion all
-  re-evaluate live evidence, handling either CI/assessment completion order.
+- Label add/remove signals arrive via the relay. Assessment comment
+  create/edit/delete and CI completion signal the gate directly. Each path
+  re-evaluates live evidence, handling either CI/assessment completion order.
+  GitHub skips the relay while a PR has merge conflicts.
+- If a relay matches multiple PRs, a rejected merge is reported after the gate
+  checks the remaining candidates.
 - All event families use the same repository concurrency group with `queue: max`
   and no running cancellation, rather than separate PR-number/SHA groups.
 
