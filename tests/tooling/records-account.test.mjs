@@ -788,6 +788,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(account(returning).getByRole('status')).toContainText('Check your email.');
     await returning.goto(auth.mailUrl('expires@example.invalid'));
     await expect(account(returning).getByRole('status')).toContainText('Choose a public alias');
+    await expect(account(a).getByLabel('Public alias')).toBeVisible();
     await returning.clock.fastForward(20_000);
     await expect(account(returning).getByRole('status')).toContainText('Your session has ended.');
     await expect(account(a).getByRole('status')).toContainText('Your session has ended.');
