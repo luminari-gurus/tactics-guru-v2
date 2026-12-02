@@ -19,7 +19,20 @@ application home URL followed by `?account=verify` as a redirect URL, including
 any application base path and trailing slash. Keep the provider's
 `{{ .ConfirmationURL }}` in the confirmation and magic link templates so the
 provider verifies the email link and redirects with a PKCE authorization code.
-Test both first-time and returning links after configuring email delivery.
+For the standard Cloudflare Pages hosts, configure these exact redirect URLs in
+the Supabase project each build uses:
+
+- Production: `https://tactics-guru-v2.pages.dev/?account=verify`
+- Stable staging preview: `https://leaderboard-staging.tactics-guru-v2.pages.dev/?account=verify`
+
+Set the Supabase Site URL to the canonical URL for that project. If both builds
+share a Supabase project, add both redirect URLs there. A fallback
+to the Site URL can drop the callback marker and land on the wrong host if
+the requested redirect is missing from the allowlist. If that happens, the
+game clears the code and offers a new link. After configuring email delivery,
+verify the SMTP sender name for each environment and open both first-time and
+returning links on the same origin that requested them. Check that first-time
+sign-in reaches the public alias prompt.
 
 Players request a link for registration, sign-in and account recovery alike.
 The newest link should be opened in the browser where it was requested. The app

@@ -54,6 +54,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   let busy = false;
   let profile: PlayerProfile | undefined;
   let emailSent = false;
+  let needsNewLink = false;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 
   function expire() {
@@ -87,8 +88,11 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
       const message = await action();
       if (live) status.textContent = message;
     } catch (error) {
-      if (live) status.textContent = (error instanceof AccountError ? messages[error.code] : undefined)
-        ?? 'Leaderboard sign-in is temporarily unavailable. Try again.';
+      if (live) {
+        const code = error instanceof AccountError ? error.code : undefined;
+        needsNewLink ||= code === 'invalidLink' || code === 'missingLink';
+        status.textContent = (code ? messages[code] : undefined) ?? 'Leaderboard sign-in is temporarily unavailable. Try again.';
+      }
     }
     if (!live) return;
     if (client.expiresAt === undefined) profile = undefined;
@@ -177,13 +181,17 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     email.maxLength = 254;
     email.required = true;
     email.value = previousEmail;
-    const send = button(emailSent ? 'Resend sign-in link' : 'Send sign-in link', 'submit');
+    let sendLabel = 'Send sign-in link';
+    if (emailSent) sendLabel = 'Resend sign-in link';
+    else if (needsNewLink) sendLabel = 'Send a new link';
+    const send = button(sendLabel, 'submit');
     form.append(field('Email address', email), send);
     form.onsubmit = event => {
       event.preventDefault();
       void update(async () => {
         await client.sendLink(email.value.trim());
         emailSent = true;
+        needsNewLink = false;
         return 'Check your email. Open the newest link in this browser to finish signing in.';
       }, 'Requesting a sign-in link…');
     };

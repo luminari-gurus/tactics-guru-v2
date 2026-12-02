@@ -15,11 +15,14 @@ export interface AccountCallback {
 
 export function consumeAccountCallback(): AccountCallback | null {
   const url = new URL(location.href);
-  if (url.pathname !== accountReturnUrl().pathname || url.searchParams.get(callbackParameter) !== callbackValue) return null;
+  if (url.pathname !== accountReturnUrl().pathname) return null;
+  const marked = url.searchParams.get(callbackParameter) === callbackValue;
   const codes = url.searchParams.getAll('code');
+  // The provider's Site URL fallback can carry a code without our callback marker.
+  if (!marked && codes.length === 0) return null;
   const code = codes.length === 1 && /^[\w-]{1,256}$/.test(codes[0]) ? codes[0] : null;
   const failed = ['error', 'error_code', 'error_description'].some(key => url.searchParams.has(key));
   // Strip the whole callback before mounting UI, including any unexpected provider fields.
   history.replaceState(history.state, '', url.pathname);
-  return { code: failed || url.hash ? null : code };
+  return { code: marked && !failed && !url.hash ? code : null };
 }
