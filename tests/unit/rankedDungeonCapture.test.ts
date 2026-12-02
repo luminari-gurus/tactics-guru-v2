@@ -87,6 +87,59 @@ function setupOutbox() {
   return { playerId, first, admission, capture, journal, storage };
 }
 
+test('keeps recording through token expiry and uploads only after the original player signs back in', async () => {
+  const { playerId, first, capture, journal } = setupOutbox();
+  const start = freshDungeon(first.runId, first.seed, rankedDungeonV1.encounterPolicy, true);
+  const rankedDungeonFinish = async (owner: string, runId: string): Promise<RankedFinishReceipt> => {
+    expect(owner).toBe(playerId);
+    uploads++;
+    return { runId, status: 'verified' };
+  };
+  const account = {
+    rankedOwner: playerId as string | undefined, expiredRankedOwner: undefined as string | undefined,
+    rankedNamespace: 'fixture', canConnect: true, async retireRankedDungeon() {}, rankedDungeonFinish,
+  };
+  let uploads = 0;
+  const playing = capture(account);
+  expect(playing.begin(first, start)).toBe(true);
+  playing.attach(start);
+
+  account.expiredRankedOwner = playerId;
+  account.rankedOwner = undefined;
+  account.canConnect = false;
+  playing.accountChanged();
+  expect(playing.isActive).toBe(true);
+
+  const floor = start.floors[0];
+  const map = floorMap(floor.descriptor);
+  const destination = neighbors(floor.position, map.width, map.height).find(index => !!map.cells[index])!;
+  const moved = stepDungeon(start, { id: start.id, revision: start.revision, depth: 1, destination });
+  if (!moved.ok) throw new Error(moved.reason);
+  playing.record({ type: 'walk', destination });
+  expect(playing.save(moved.state, () => true)).toBe('saved');
+  expect(journal(first.runId).head.through).toBe(1);
+
+  const reloaded = capture(account);
+  reloaded.attach(moved.state);
+  expect(reloaded.isActive).toBe(true);
+  expect(reloaded.save({ ...moved.state, phase: 'defeat' }, () => true)).toBe('saved');
+  expect(journal(first.runId).finish.status).toBe('pending');
+  expect(reloaded.status).toBe('');
+  expect(reloaded.finishStatuses()).toEqual([]);
+  await reloaded.flushFinishes();
+  expect(uploads).toBe(0);
+
+  account.expiredRankedOwner = undefined;
+  account.canConnect = true;
+  account.rankedOwner = 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  await reloaded.flushFinishes();
+  expect(uploads).toBe(0);
+  account.rankedOwner = playerId;
+  await reloaded.flushFinishes();
+  expect(uploads).toBe(1);
+  expect(reloaded.finishStatuses()[0].finish.status).toBe('verified');
+});
+
 test('retains frozen evidence through a failed primary write and retries only with the same account', async () => {
   const { playerId, first, capture, journal } = setupOutbox();
   const start = freshDungeon(first.runId, first.seed, rankedDungeonV1.encounterPolicy, true);

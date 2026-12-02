@@ -45,8 +45,10 @@ to the game origin and base path, the identity provider, and the leaderboard
 API. Request another link to renew the session. Sign-out clears the session
 across those tabs immediately, even if the network is unavailable. It also
 requests revocation from the leaderboard API and local-scope Supabase sign-out.
-If a session ends during a ranked dungeon, play can continue locally and saved
-replay evidence stays with the original account.
+If the token expires during a ranked dungeon, replay recording can continue
+offline. Sign back in as the same player to see receipts and submit saved
+evidence. Signing out or switching accounts keeps saved evidence with the
+original player and lets the dungeon continue locally.
 
 The Hall of Records keeps device-local run history separate from leaderboard
 profiles. The **Global** tab shows the current ruleset, public standings and

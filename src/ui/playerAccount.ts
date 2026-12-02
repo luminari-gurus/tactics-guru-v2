@@ -115,6 +115,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     const previousAlias = controls.querySelector<HTMLInputElement>('input[name=alias]')?.value;
     controls.replaceChildren();
     if (client.expiresAt !== undefined) {
+      const revision = client.sessionRevision;
       if (profile) {
         if (profile.alias) controls.append(element('p', `Signed in as ${profile.alias}.`));
         controls.append(element('p', `Leaderboard player ID: ${profile.id}`));
@@ -129,7 +130,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
         form.onsubmit = event => {
           event.preventDefault();
           void update(async () => {
-            profile = await client.saveAlias(alias.value);
+            profile = await client.saveAlias(alias.value, revision);
             alias.value = profile.alias ?? '';
             return `Public alias saved as ${profile.alias}.`;
           }, 'Saving public alias…');
@@ -143,7 +144,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
           confirmation.setAttribute('aria-label', 'Confirm leaderboard profile deletion');
           const confirm = button('Confirm profile deletion');
           confirm.onclick = () => { void update(async () => {
-            await client.deleteProfile();
+            await client.deleteProfile(revision);
             emailSent = false;
             return 'Leaderboard profile deleted.';
           }, 'Deleting leaderboard profile…'); };
@@ -164,7 +165,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
         void update(async () => {
           profile = undefined;
           emailSent = false;
-          const signOut = client.signOut();
+          const signOut = client.signOut(revision);
           controls.replaceChildren();
           const confirmed = await signOut;
           return confirmed ? 'Signed out. Enter an email address to sign in again.'
