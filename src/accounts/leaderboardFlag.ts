@@ -6,22 +6,28 @@ const flag = 'global-leaderboard';
 type Account = Pick<PlayerAccount, 'rankedOwner' | 'expiresAt'>;
 
 /** Re-evaluate for each entry; a late response must still belong to this session. */
-export async function leaderboardEnabled(account?: Account): Promise<boolean> {
+export async function leaderboardAccess(account?: Account): Promise<'enabled' | 'disabled' | 'unavailable'> {
   const owner = account?.rankedOwner;
   const expiresAt = account?.expiresAt;
-  if (!owner || !expiresAt || expiresAt <= Date.now()) return false;
+  if (!expiresAt || expiresAt <= Date.now()) return 'disabled';
   const env = import.meta.env;
   try {
-    if (!browserCollectionAllowed(env)) return false;
+    if (!browserCollectionAllowed(env)) return 'disabled';
+    if (!owner) return 'unavailable';
     const response = await fetch(env.VITE_POSTHOG_HOST + '/flags/?v=2', {
       method: 'POST', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
       signal: AbortSignal.timeout(3000), headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: env.VITE_POSTHOG_KEY, distinct_id: owner, flag_keys_to_evaluate: [flag] }),
     });
-    if (!response.ok) return false;
+    if (!response.ok) return 'unavailable';
     const data = await response.json();
     const result = data?.flags?.[flag];
-    return result?.enabled === true && !result.variant && !result.failed && !data.errorsWhileComputingFlags
-      && account?.rankedOwner === owner && account.expiresAt === expiresAt && expiresAt > Date.now() && browserCollectionAllowed(env);
-  } catch { return false; }
+    if (data?.errorsWhileComputingFlags || result?.failed || !data?.flags ||
+      account?.rankedOwner !== owner || account.expiresAt !== expiresAt || expiresAt <= Date.now()) return 'unavailable';
+    return result?.enabled === true && !result.variant && browserCollectionAllowed(env) ? 'enabled' : 'disabled';
+  } catch { return 'unavailable'; }
+}
+
+export async function leaderboardEnabled(account?: Account): Promise<boolean> {
+  return await leaderboardAccess(account) === 'enabled';
 }

@@ -23,14 +23,14 @@ export class BattleDialogs {
     this.element.addEventListener('cancel',e=>{e.preventDefault();if(this.cancel)this.close(this.cancel);},{signal});
     this.element.addEventListener('keydown',e=>{
       if(e.key!=='Tab')return;
-      const buttons=[...this.element.querySelectorAll<HTMLButtonElement>('button:not(:disabled):not([hidden])')];
-      if(!buttons.length){e.preventDefault();return;}
+      const controls=[...this.element.querySelectorAll<HTMLElement>('button:not(:disabled):not([hidden]), input:not(:disabled):not([hidden])')];
+      if(!controls.length){e.preventDefault();return;}
       // WebKit's native Tab policy can skip buttons and leave the document.
       // Own the complete cycle, including focus initially on the dialog itself.
-      const current=buttons.findIndex(button=>button===document.activeElement);
-      const next=current<0?(e.shiftKey?buttons.length-1:0)
-        :(current+(e.shiftKey?-1:1)+buttons.length)%buttons.length;
-      e.preventDefault();buttons[next].focus();
+      const current=controls.findIndex(control=>control===document.activeElement);
+      const next=current<0?(e.shiftKey?controls.length-1:0)
+        :(current+(e.shiftKey?-1:1)+controls.length)%controls.length;
+      e.preventDefault();controls[next].focus();
     },{signal});
   }
   get open(){return this.element.open;}
