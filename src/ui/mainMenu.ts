@@ -1,4 +1,4 @@
-import { leaderboardEnabled } from '../accounts/leaderboardFlag';
+import { leaderboardAccess, leaderboardConfiguredForBrowser } from '../accounts/leaderboardFlag';
 import { inspectMenuSave } from '../app/menuSaves';
 import { RunHistory } from '../app/RunHistory';
 import { readRunRecord, type RunRecord } from '../domain/runRecords';
@@ -12,7 +12,7 @@ import { mountClassGuidancePreferences } from './classGuidancePreferences';
 import { mountCombatPacePreference } from './combatPacePreference';
 import type { AccountCallback } from '../accounts/links';
 import { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
-import { createDungeonStandingsReader, createPlayerAccount } from '../accounts/playerAccount';
+import { createDungeonStandingsReader, createPlayerAccount, type PlayerProfile } from '../accounts/playerAccount';
 import { mountPlayerAccount } from './playerAccount';
 import { showRankedFinishReceipts, watchRankedFinishes } from './rankedFinishes';
 import { mountDungeonStandings } from './dungeonStandings';
@@ -77,7 +77,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   }
   // Match native dialog focus behavior on WebKit's button-skipping Tab policy.
   dialog.addEventListener('keydown', event => {
-    if (event.key !== 'Tab') return;
+    if (event.key !== 'Tab' || (event.target as HTMLElement).closest('dialog') !== dialog) return;
     const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), a[href], input, select, summary')]
       .filter(node => node.checkVisibility());
     const index = controls.indexOf(document.activeElement as HTMLElement);
@@ -131,86 +131,104 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
       device.setAttribute('aria-label', 'Device records');
       const local = element('div');
       const global = element('section');
-      const standings = readBoard && mountDungeonStandings(global, readBoard, account);
+      const accountHeader = element('div');
+      const accessStatus = element('p');
+      accessStatus.setAttribute('role', 'status');
+      const rankings = element('div');
+      rankings.hidden = true;
+      global.append(accessStatus, accountHeader, rankings);
+      const standings = readBoard && mountDungeonStandings(rankings, readBoard, account);
       const tabs = element('div');
-      tabs.hidden = true;
-      let resetView = () => {};
-      if (standings) {
-        tabs.className = 'records-tabs';
-        tabs.setAttribute('role', 'tablist');
-        tabs.setAttribute('aria-label', 'Records views');
-        const views = [
-          { tab: element('button', 'Local'), panel: local, id: 'local' },
-          { tab: element('button', 'Global'), panel: global, id: 'global' },
-        ];
-        const select = (selected: number) => {
-          views.forEach(({ tab, panel }, index) => {
-            const active = index === selected;
-            tab.tabIndex = active ? 0 : -1;
-            tab.setAttribute('aria-selected', String(active));
-            panel.hidden = !active;
-          });
-          standings.setVisible(selected === 1);
-        };
-        views.forEach(({ tab, panel, id }, index) => {
-          tab.type = 'button';
-          tab.id = `records-tab-${id}`;
-          tab.setAttribute('role', 'tab');
-          tab.setAttribute('aria-controls', `records-view-${id}`);
-          panel.id = `records-view-${id}`;
-          panel.setAttribute('role', 'tabpanel');
-          panel.setAttribute('aria-labelledby', tab.id);
-          tab.onclick = () => select(index);
-          tab.onkeydown = event => {
-            if (event.key === 'Home' || event.key === 'End' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-              event.preventDefault();
-              const target = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : 1 - index;
-              select(target);
-              views[target].tab.focus();
-            }
-          };
-          tabs.append(tab);
+      let eligible = false;
+      let globalSelected = false;
+      tabs.className = 'records-tabs';
+      tabs.setAttribute('role', 'tablist');
+      tabs.setAttribute('aria-label', 'Records views');
+      const views = [
+        { tab: element('button', 'Local'), panel: local, id: 'local' },
+        { tab: element('button', 'Global'), panel: global, id: 'global' },
+      ];
+      const select = (selected: number) => {
+        views.forEach(({ tab, panel }, index) => {
+          const active = index === selected;
+          tab.tabIndex = active ? 0 : -1;
+          tab.setAttribute('aria-selected', String(active));
+          panel.hidden = !active;
         });
-        resetView = () => select(0);
-        select(0);
-        body.append(tabs);
-        device.append(element('h3', 'Device records'));
-        local.append(device);
-      }
+        globalSelected = selected === 1;
+        standings?.setVisible(globalSelected && eligible);
+      };
+      views.forEach(({ tab, panel, id }, index) => {
+        tab.type = 'button';
+        tab.id = `records-tab-${id}`;
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-controls', `records-view-${id}`);
+        panel.id = `records-view-${id}`;
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', tab.id);
+        tab.onclick = () => select(index);
+        tab.onkeydown = event => {
+          if (event.key === 'Home' || event.key === 'End' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            event.preventDefault();
+            const target = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : 1 - index;
+            select(target);
+            views[target].tab.focus();
+          }
+        };
+        tabs.append(tab);
+      });
+      body.append(tabs, local, global);
+      device.append(element('h3', 'Device records'));
+      local.append(device);
+      select(callback ? 1 : 0);
       const recoverRanked = element('button', 'Recover ranked start');
       recoverRanked.type = 'button';
       recoverRanked.hidden = true;
       recoverRanked.onclick = () => location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'ranked-recovery'));
       let evaluatedOwner: string | undefined;
       let flagRequest = 0;
-      const disposeAccount = mountPlayerAccount(body, account, callback, profile => {
-        if (profile?.id !== evaluatedOwner) {
-          evaluatedOwner = profile?.id;
-          const request = ++flagRequest;
-          resetView();
-          tabs.hidden = true;
-          if (profile) void leaderboardEnabled(account).then(enabled => {
-            if (request === flagRequest) tabs.hidden = !enabled;
-          });
-        }
-        recoverRanked.hidden = !profile || !account?.pendingRankedStart(profile.id);
-        standings?.updateProfile(profile);
-        if (profile) retryRankedRetirements();
-        void retryFinishes?.();
-      });
+      let currentProfile: PlayerProfile | undefined;
+      local.append(recoverRanked);
       if (account) {
-        body.append(recoverRanked);
         finishReceipts = element('div');
         finishReceipts.setAttribute('role', 'status');
         finishReceipts.setAttribute('aria-label', 'Ranked dungeon finishes');
         finishReceipts.style.whiteSpace = 'pre-line';
-        body.append(finishReceipts);
+        local.append(finishReceipts);
         refreshFinishes();
       }
+      const configured = leaderboardConfiguredForBrowser();
+      const disposeAccount = mountPlayerAccount(accountHeader, configured || callback ? account : undefined, callback, profile => {
+        currentProfile = profile;
+        if (profile?.id !== evaluatedOwner) {
+          evaluatedOwner = profile?.id;
+          const request = ++flagRequest;
+          eligible = false;
+          rankings.hidden = true;
+          standings?.setVisible(false);
+          standings?.updateProfile();
+          finishReceipts?.replaceChildren();
+          accountHeader.hidden = !!profile;
+          accessStatus.textContent = profile ? 'Checking leaderboard access…' : '';
+          if (profile) void leaderboardAccess(account).then(access => {
+            if (request !== flagRequest) return;
+            eligible = access === 'enabled';
+            accountHeader.hidden = !eligible;
+            accessStatus.textContent = eligible ? '' : access === 'disabled'
+              ? 'Global leaderboards are unavailable for this player.'
+              : 'Could not check leaderboard access. Reopen the Hall of Records to retry.';
+            rankings.hidden = !eligible;
+            standings?.updateProfile(eligible ? currentProfile : undefined);
+            standings?.setVisible(globalSelected && eligible);
+          });
+        } else if (eligible) standings?.updateProfile(profile);
+        recoverRanked.hidden = !profile || !account?.pendingRankedStart(profile.id);
+        refreshFinishes();
+        if (profile) retryRankedRetirements();
+        void retryFinishes?.();
+      });
       const history = element('div');
       device.append(history);
-      body.append(standings ? local : device);
-      if (standings) body.append(global);
       const disposeRecords = mountRunRecords(history, runHistory.store, runHistory.whenIdle());
       disposeContent = () => {
         flagRequest++;
@@ -256,7 +274,8 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
       const disposePace = mountCombatPacePreference(body);
       mountAutoCollectLootPreference(body);
       const disposeGuidance = mountClassGuidancePreferences(body);
-      disposeContent = () => { disposePace(); disposeGuidance(); };
+      const disposeAccount = account?.canConnect ? mountPlayerAccount(body, account, undefined, undefined, true) : undefined;
+      disposeContent = () => { disposePace(); disposeGuidance(); disposeAccount?.(); };
       mountTelemetryPreferences(body);
     }),
   };

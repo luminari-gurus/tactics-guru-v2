@@ -122,6 +122,7 @@ export class LeaderboardStore {
   }
 
   private scrubPlayer(playerId: string, marker: PlayerDeletion): void {
+    this.db.prepare('UPDATE ranked_attempts SET run_alias = NULL WHERE player_id = ?').run(playerId);
     this.db.prepare(`UPDATE player_profiles SET deleted_at = ?, issuer = ?, subject = ?, alias = NULL, alias_key = NULL
       WHERE id = ?`).run(marker.deletedAt, deletedIssuer, marker.digest, playerId);
     this.db.prepare(`UPDATE ranked_attempts SET status = 'abandoned'
@@ -217,8 +218,9 @@ export class LeaderboardStore {
       const now = clock();
       const ruleset = this.db.prepare('SELECT id FROM rulesets WHERE opens_at <= ? AND ? < closes_at').get(now, now);
       if (!ruleset) return undefined;
-      this.db.prepare(`INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at)
-        VALUES (?, ?, ?, ?, ?, 'open', ?)`).run(randomUUID(), playerId, startKey, ruleset.id as string, randomInt(2 ** 32), now);
+      this.db.prepare(`INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at, run_alias)
+        VALUES (?, ?, ?, ?, ?, 'open', ?, (SELECT alias FROM player_profiles WHERE id = ?))`)
+        .run(randomUUID(), playerId, startKey, ruleset.id as string, randomInt(2 ** 32), now, playerId);
       return this.getAttemptByStartKey(playerId, startKey)!;
     });
   }

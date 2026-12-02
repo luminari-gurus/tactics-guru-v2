@@ -90,6 +90,9 @@ export const leaderboardMigrations = [
   ) STRICT;
   INSERT INTO deleted_player_identities (digest, deleted_at)
     SELECT subject, deleted_at FROM player_profiles WHERE issuer = 'deleted' AND deleted_at IS NOT NULL;`,
+  `ALTER TABLE ranked_attempts ADD COLUMN run_alias TEXT;
+  UPDATE ranked_attempts SET run_alias = (SELECT alias FROM player_profiles
+    WHERE id = ranked_attempts.player_id AND deleted_at IS NULL);`,
 ] as const;
 
 export function transaction<T>(db: DatabaseSync, callback: () => T): T {

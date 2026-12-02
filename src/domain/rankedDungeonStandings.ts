@@ -21,6 +21,7 @@ export interface DungeonStandings {
 }
 
 interface FinishIdentity {
+  readonly alias?: string | null;
   readonly runId: string;
   readonly rulesetId: string;
   readonly receivedAt: number;
@@ -60,6 +61,7 @@ function isStanding(value: unknown): value is DungeonStanding {
 
 function isRecentFinish(value: unknown): value is RecentRankedFinish {
   if (!isPlainRecord(value) || typeof value.runId !== 'string' || !rankedIdPattern.test(value.runId)
+    || !(value.alias === undefined || value.alias === null || typeof value.alias === 'string')
     || typeof value.rulesetId !== 'string' || !nonnegativeInteger(value.receivedAt) || value.receivedAt > 8.64e15) return false;
   switch (value.status) {
     case 'pending': return true;

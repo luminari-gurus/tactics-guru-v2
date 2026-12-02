@@ -609,7 +609,7 @@ test('main menu: five-stat records and retained personal bests stay keyboard and
   await expect(dialog).toContainText('Historical best coverage is limited');
   await page.screenshot({path:info.outputPath('records-recent.png'),fullPage:true});
   const bests=dialog.locator('.run-personal-bests > summary');
-  if(isMobile)await bests.tap();else{await dialog.getByRole('button',{name:'Close',exact:true}).focus();await page.keyboard.press('Tab');await expect(bests).toBeFocused();await page.keyboard.press('Enter');}
+  if(isMobile)await bests.tap();else{await dialog.getByRole('button',{name:'Close',exact:true}).focus();await page.keyboard.press('Tab');await expect(dialog.getByRole('tab',{name:'Local'})).toBeFocused();await page.keyboard.press('Tab');await expect(bests).toBeFocused();await page.keyboard.press('Enter');}
   await expect(dialog.getByRole('heading',{name:'Three-encounter run',exact:true,level:3})).toBeVisible();
   const winner=dialog.locator('[data-best=run-enemiesKilled]');await expect(winner.locator('summary')).toHaveText('Most enemies killed: 900');
   if(isMobile)await winner.locator('summary').tap();else{await page.keyboard.press('Tab');await expect(winner.locator('summary')).toBeFocused();await page.keyboard.press('Enter');}

@@ -5,6 +5,11 @@ const flag = 'global-leaderboard';
 
 type Account = Pick<PlayerAccount, 'rankedOwner' | 'expiresAt'>;
 
+export function leaderboardConfiguredForBrowser(): boolean {
+  try { return browserCollectionAllowed(import.meta.env); }
+  catch { return false; }
+}
+
 /** Re-evaluate for each entry; a late response must still belong to this session. */
 export async function leaderboardAccess(account?: Account): Promise<'enabled' | 'disabled' | 'unavailable'> {
   const owner = account?.rankedOwner;
@@ -12,7 +17,7 @@ export async function leaderboardAccess(account?: Account): Promise<'enabled' | 
   if (!expiresAt || expiresAt <= Date.now()) return 'disabled';
   const env = import.meta.env;
   try {
-    if (!browserCollectionAllowed(env)) return 'disabled';
+    if (!leaderboardConfiguredForBrowser()) return 'disabled';
     if (!owner) return 'unavailable';
     const response = await fetch(env.VITE_POSTHOG_HOST + '/flags/?v=2', {
       method: 'POST', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',

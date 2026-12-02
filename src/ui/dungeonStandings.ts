@@ -73,7 +73,7 @@ function renderPersonal(container: HTMLElement, records: PersonalDungeonRecords)
     const date = new Date(finish.receivedAt);
     const time = element('time', date.toLocaleString());
     time.dateTime = date.toISOString();
-    item.append(time, element('p', `${finishText(finish)} · ${finish.rulesetId}`));
+    item.append(time, element('p', `${finish.alias ? finish.alias + ' · ' : ''}${finishText(finish)} · ${finish.rulesetId}`));
     list.append(item);
   }
   container.append(list);

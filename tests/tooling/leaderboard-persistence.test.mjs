@@ -64,8 +64,8 @@ test('clean install pins identity, enforces owner and start key, rolls over, and
   const sql = new DatabaseSync(database);
   try {
     assert.equal(sql.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
-    assert.equal(sql.prepare('PRAGMA user_version').get().user_version, 7);
-    const insert = sql.prepare("INSERT INTO ranked_attempts VALUES (?, ?, 'click', ?, 8, 'open', 200)");
+    assert.equal(sql.prepare('PRAGMA user_version').get().user_version, leaderboardMigrations.length);
+    const insert = sql.prepare("INSERT INTO ranked_attempts VALUES (?, ?, 'click', ?, 8, 'open', 200, NULL)");
     assert.throws(() => insert.run('duplicate', ada, board.id), /UNIQUE/);
     assert.throws(() => insert.run('unowned', 'missing', board.id), /FOREIGN KEY/);
     assert.throws(() => sql.exec('UPDATE ranked_attempts SET seed = 0'), /immutable/);
@@ -96,6 +96,7 @@ test('upgrades schema 5 with verified results and rejects opening a future schem
   const upgraded = new LeaderboardStore(database);
   assert.equal(upgraded.ensurePlayer('issuer', 'subject'), 'prior-owner');
   assert.equal(upgraded.getPlayer('issuer', 'subject').alias, 'Test');
+  assert.equal(upgraded.standings.personal('prior-owner', 130).recent[0].alias, 'Test');
   assert.equal(upgraded.getAttempt('prior-owner', 'prior-run').seed, 42);
   assert.deepEqual(upgraded.finishes.receipt('prior-owner', 'prior-run'), { runId: 'prior-run', status: 'verified' });
   assert.deepEqual(upgraded.standings.personal('prior-owner', 130).recent[0].score, { floorsCleared: 1, battlesWon: 3 });
@@ -188,7 +189,18 @@ test('standings and personal rank agree on shared ranks, equal bests, limits and
   assert.equal(store.standings.publicBoard(now).rows[0].alias, 'Deep Delver');
   assert.equal(store.setDisqualified(earlyAda, false), true);
   assert.equal(store.standings.publicBoard(now).rows[0].alias, 'Dawn Blade');
+  store.setAlias(ada, 'Bravo', 'bravo');
+  const worse = finish(ada, 300, 1, 1);
+  assert.equal(store.standings.personal(ada, now).best.alias, 'Dawn Blade');
+  assert.equal(store.standings.personal(ada, now).recent.find(row => row.runId === worse).alias, 'Bravo');
+  assert.equal(store.standings.publicBoard(now).rows[0].alias, 'Dawn Blade');
+  const newBest = finish(ada, 301, 3, 1);
+  assert.equal(store.standings.publicBoard(now).rows[0].alias, 'Bravo');
+  assert.ok(!store.standings.publicBoard(now).rows.some(row => row.alias === 'Dawn Blade'));
+  store.setDisqualified(newBest, true);
+  assert.equal(store.standings.publicBoard(now).rows[0].alias, 'Dawn Blade');
   assert.ok(store.deletePlayer(ada));
+  assert.ok(store.standings.personal(ada, now).recent.every(finish => finish.alias === null));
   assert.equal(store.ensurePlayer(issuer, 'Dawn Blade'), undefined);
   assert.equal(store.getPlayer(issuer, 'Dawn Blade'), undefined);
   assert.equal(store.standings.publicBoard(now).rows[0].alias, 'Deep Delver');
@@ -718,10 +730,10 @@ test('durable finish queue commits verified results during gate changes and pres
   const sql = new DatabaseSync(filename);
   t.after(() => sql.close());
   for (const id of [runId, abandoned, replaced, invalid]) {
-    sql.prepare(`INSERT INTO ranked_attempts VALUES (?, ?, ?, ?, ?, 'open', ?)`).run(id, player, id, input.rulesetId, input.seed, now);
+    sql.prepare(`INSERT INTO ranked_attempts VALUES (?, ?, ?, ?, ?, 'open', ?, 'Dawn Blade')`).run(id, player, id, input.rulesetId, input.seed, now);
   }
   let api = await launch({ LEADERBOARD_ADMISSIONS: 'pilot', LEADERBOARD_PILOT_PLAYER_IDS: player });
-  sql.prepare(`INSERT INTO ranked_attempts VALUES (?, ?, ?, ?, ?, 'open', ?)`)
+  sql.prepare(`INSERT INTO ranked_attempts VALUES (?, ?, ?, ?, ?, 'open', ?, 'Dusk Blade')`)
     .run(inFlight, bystander, inFlight, input.rulesetId, input.seed, now);
   const replayFor = id => JSON.stringify(input).replaceAll(input.runId, id);
   const body = replayFor(runId);

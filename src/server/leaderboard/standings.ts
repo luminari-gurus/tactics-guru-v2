@@ -12,12 +12,13 @@ import { rankedDungeonV1 } from '../../domain/rankedDungeonVersions.ts';
 const scoreOrder = 'floors_cleared DESC, battles_won DESC';
 const displayOrder = scoreOrder + ', accepted_at, run_id';
 const ranked = `WITH eligible AS (
-  SELECT result.run_id, result.player_id, result.floors_cleared, result.battles_won, result.accepted_at, profile.alias,
-    ROW_NUMBER() OVER (PARTITION BY result.player_id ORDER BY ${displayOrder}) AS player_best
+  SELECT result.run_id, result.player_id, result.floors_cleared, result.battles_won, result.accepted_at, attempt.run_alias AS alias,
+    ROW_NUMBER() OVER (PARTITION BY result.player_id ORDER BY ${scoreOrder}, accepted_at, result.run_id) AS player_best
   FROM ranked_results result
+  JOIN ranked_attempts attempt USING (run_id)
   JOIN player_profiles profile ON profile.id = result.player_id
   LEFT JOIN ranked_disqualifications disqualified USING (run_id)
-  WHERE result.ruleset_id = ? AND profile.alias IS NOT NULL AND profile.deleted_at IS NULL
+  WHERE result.ruleset_id = ? AND attempt.run_alias IS NOT NULL AND profile.deleted_at IS NULL
     AND disqualified.run_id IS NULL
 ), ranked AS (
   SELECT *, RANK() OVER (ORDER BY ${scoreOrder}) AS rank FROM eligible WHERE player_best = 1
@@ -26,6 +27,7 @@ const publicFields = 'alias, rank, floors_cleared AS floorsCleared, battles_won 
 
 type RecentRow = {
   runId: string;
+  alias: string | null;
   rulesetId: string;
   receivedAt: number;
   status: RecentRankedFinish['status'];
@@ -60,7 +62,7 @@ export class RankedStandings {
     const ruleset = this.currentRuleset(now);
     const best = ruleset ? this.db.prepare(`${ranked} SELECT ${publicFields} FROM ranked WHERE player_id = ?`)
       .get(ruleset.id, playerId) as DungeonStanding | undefined : undefined;
-    const rows = this.db.prepare(`SELECT a.run_id AS runId, a.ruleset_id AS rulesetId, job.received_at AS receivedAt,
+    const rows = this.db.prepare(`SELECT a.run_id AS runId, a.ruleset_id AS rulesetId, a.run_alias AS alias, job.received_at AS receivedAt,
       CASE WHEN disqualified.run_id IS NULL THEN job.status ELSE 'disqualified' END AS status, job.reason,
       result.floors_cleared AS floorsCleared, result.battles_won AS battlesWon
       FROM ranked_attempts a JOIN ranked_finish_jobs job USING (run_id)
@@ -68,8 +70,8 @@ export class RankedStandings {
       LEFT JOIN ranked_disqualifications disqualified USING (run_id)
       WHERE a.player_id = ? ORDER BY job.received_at DESC, a.run_id LIMIT ?`)
       .all(playerId, recentRankedFinishesLimit) as unknown as RecentRow[];
-    const recent: RecentRankedFinish[] = rows.map(({ runId, rulesetId, receivedAt, status, reason, ...score }) => {
-      const identity = { runId, rulesetId, receivedAt };
+    const recent: RecentRankedFinish[] = rows.map(({ runId, rulesetId, receivedAt, alias, status, reason, ...score }) => {
+      const identity = { runId, rulesetId, receivedAt, alias };
       if (status === 'pending') return { ...identity, status };
       if (status === 'rejected') return { ...identity, status, reason: reason! };
       return { ...identity, status, score };
