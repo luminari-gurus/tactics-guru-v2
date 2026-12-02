@@ -10,30 +10,49 @@ require the following public values at web build time.
 | `VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY` | The project's public `sb_publishable_` key. |
 
 Configure the API with the corresponding `LEADERBOARD_SUPABASE_URL` and
-`LEADERBOARD_SUPABASE_PUBLISHABLE_KEY`. Add the exact web origin to
-`LEADERBOARD_ALLOWED_ORIGINS`. Keep service-role credentials and other
-secrets out of the browser environment.
+`LEADERBOARD_SUPABASE_PUBLISHABLE_KEY`. Add every Pages origin that actually
+calls that API to `LEADERBOARD_ALLOWED_ORIGINS`. When production Pages
+(`https://tactics-guru-v2.pages.dev`) and the stable staging preview
+(`https://leaderboard-staging.tactics-guru-v2.pages.dev`) share an API, list
+both. Keep service-role credentials and other secrets out of the browser
+environment.
+
+The browser builds `redirect_to` from `window.location.origin` plus the
+application home path and `?account=verify`. It sends that URL only when the
+origin is allowlisted: `https://tactics-guru-v2.pages.dev`,
+`https://leaderboard-staging.tactics-guru-v2.pages.dev`, or HTTP loopback
+(`127.0.0.1`, `localhost`, `[::1]`). Other Cloudflare Pages previews stay
+guest-only. Do not hardcode the staging host as the callback.
 
 In Supabase, enable email sign-in and email confirmation. Allow the exact
 application home URL followed by `?account=verify` as a redirect URL, including
 any application base path and trailing slash. Keep the provider's
 `{{ .ConfirmationURL }}` in the confirmation and magic link templates so the
 provider verifies the email link and redirects with a PKCE authorization code.
-For the standard Cloudflare Pages hosts, configure these exact redirect URLs in
-the Supabase project each build uses:
+`supabase/config.toml` records the intended Site URL and Additional Redirect
+URLs. Hosted Auth, SMTP sender name, Cloudflare Pages build variables, and VPS
+`LEADERBOARD_ALLOWED_ORIGINS` are dashboard or host files; this repository has
+no Wrangler, Pages Functions, or CSP redirect allowlist. For the standard
+Cloudflare Pages hosts, configure these exact redirect URLs in the Supabase
+project each build uses:
 
 - Production: `https://tactics-guru-v2.pages.dev/?account=verify`
 - Stable staging preview: `https://leaderboard-staging.tactics-guru-v2.pages.dev/?account=verify`
+- Local Vite: `http://127.0.0.1:5173/?account=verify` and `http://localhost:5173/?account=verify`
 
-Set the Supabase Site URL to the canonical URL for that project. If both builds
-share a Supabase project, add both redirect URLs there. A fallback
-to the Site URL can drop the callback marker and land on the wrong host if
-the requested redirect is missing from the allowlist. If that happens, the
-game clears the code and offers signed-out players a new link. Players already
-signed in on the fallback host see their current profile. After configuring
-email delivery, verify the SMTP sender name for each environment. Open both
-first-time and returning links on the same origin that requested them. Check
-that first-time sign-in reaches the public alias prompt.
+If production and staging share one Supabase project, set **Site URL** to
+`https://tactics-guru-v2.pages.dev` and put both Pages callback URLs (plus
+loopback for local work) in **Additional Redirect URLs**. A rejected
+`redirect_to` falls back to Site URL without `?account=verify` and can land on
+the wrong host. The game then clears the code and offers signed-out players a
+new link. Players already signed in on the fallback host see their current
+profile.
+
+SMTP sender name is not set in this repository. In the Auth provider dashboard,
+production mail should use sender name `Tactics Guru`; keep `Tactics Guru Staging`
+on a staging-only project. After configuring email delivery, open both first-time
+and returning links on the same origin that requested them. Check that first-time
+sign-in reaches the public alias prompt.
 
 Players request a link for registration, sign-in and account recovery alike.
 The newest link should be opened in the browser where it was requested. The app

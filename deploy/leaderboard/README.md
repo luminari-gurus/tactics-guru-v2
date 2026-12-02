@@ -126,14 +126,18 @@ after changing those values. Builds without account settings retain guest play.
 
 Set `LEADERBOARD_ALLOWED_ORIGINS` on each API to comma-separated literal
 origins, with scheme and host and port where applicable. Omit paths and trailing
-slashes. Production should list only exact production Pages/custom-domain
-origins. Staging can list an approved stable branch alias, such as
+slashes. List every Pages origin that actually calls that API. Production Pages
+is `https://tactics-guru-v2.pages.dev`. The approved stable branch alias is
 `https://leaderboard-staging.tactics-guru-v2.pages.dev` for a branch named
-`leaderboard-staging`. Leave all other previews guest-only. Server-side CORS
-emits `Vary: Origin` and echoes a permitted origin. The public health route
-supports GET and a 204 preflight for GET without non-simple request headers.
-Check the authenticated route preflights in each environment. CORS applies to browser access,
-while authenticated routes must verify session and ownership server-side.
+`leaderboard-staging`. When one API serves both hosts, list both. Leave all
+other previews guest-only. Auth email callbacks are a separate allowlist in
+[Records account configuration](../../docs/leaderboard-accounts.md); the
+browser sends `redirect_to` from the requesting origin, not a hardcoded
+staging host. Server-side CORS emits `Vary: Origin` and echoes a permitted
+origin. The public health route supports GET and a 204 preflight for GET
+without non-simple request headers. Check the authenticated route preflights
+in each environment. CORS applies to browser access, while authenticated
+routes must verify session and ownership server-side.
 
 ```sh
 api=https://leaderboard-api-staging.example.com/leaderboard
@@ -141,12 +145,15 @@ origin=https://leaderboard-staging.tactics-guru-v2.pages.dev
 curl -si -H "Origin: $origin" "$api/healthz"
 curl -si -X OPTIONS -H "Origin: $origin" -H 'Access-Control-Request-Method: GET' "$api/healthz"
 curl -si -H 'Origin: https://tactics-guru-v2.pages.dev' "$api/healthz"
+curl -si -H 'Origin: https://unapproved-preview.tactics-guru-v2.pages.dev' "$api/healthz"
 ```
 
-Expect 200 with the matching allow-origin header, 204 with that header and
-`Access-Control-Allow-Methods: GET`, then 403. The API origin, provider origin
-and publishable key are public build configuration. Keep database paths,
-fixture and worker credentials, and identity provider secrets server-side.
+Expect 200 with the matching allow-origin header, 204 with that header,
+`Access-Control-Allow-Methods: GET`, 200 when production Pages is also
+allowlisted on this API, then 403 for any other preview. The API origin,
+provider origin and publishable key are public build configuration. Keep
+database paths, fixture and worker credentials, and identity provider secrets
+server-side.
 The guest game and its local saves work with the leaderboard API disabled.
 The game assets still need to be reachable from the static site or otherwise
 available to the browser. An unsuccessful ranked start offers local play.

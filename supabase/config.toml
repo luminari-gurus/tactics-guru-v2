@@ -1,0 +1,14 @@
+# Intended Auth redirect URLs. Hosted Supabase does not read this file; apply
+# the same Site URL and Additional Redirect URLs in the project dashboard.
+# SMTP sender name is also dashboard-only (production: "Tactics Guru").
+
+[auth]
+enabled = true
+site_url = "https://tactics-guru-v2.pages.dev"
+additional_redirect_urls = [
+  "https://tactics-guru-v2.pages.dev/?account=verify",
+  "https://leaderboard-staging.tactics-guru-v2.pages.dev/?account=verify",
+  "http://127.0.0.1:5173/?account=verify",
+  "http://localhost:5173/?account=verify",
+  "http://[::1]:5173/?account=verify",
+]

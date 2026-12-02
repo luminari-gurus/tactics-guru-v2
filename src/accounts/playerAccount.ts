@@ -2,7 +2,7 @@ import { isRankedDungeonAdmission, rankedIdPattern } from '../domain/rankedDunge
 import { rankedFinishRejections, type RankedFinishReceipt } from '../domain/rankedDungeonFinish';
 import { isDungeonStandings, isPersonalDungeonRecords } from '../domain/rankedDungeonStandings';
 import { isPlainRecord } from '../domain/validation';
-import { accountReturnUrl, type AccountCallback } from './links';
+import { accountReturnUrl, allowedAccountReturnUrl, type AccountCallback } from './links';
 
 export interface PlayerProfile {
   readonly id: string;
@@ -156,6 +156,8 @@ export class PlayerAccount {
 
   async sendLink(email: string): Promise<void> {
     if (this.canConnect) throw new AccountError('alreadySignedIn');
+    const redirect = allowedAccountReturnUrl();
+    if (!redirect) throw new AccountError('sendFailed');
     let stored: string;
     let previous: string | null;
     let challenge: string;
@@ -170,7 +172,7 @@ export class PlayerAccount {
     }
     try {
       const url = new URL(`${this.config.provider}/auth/v1/otp`);
-      url.searchParams.set('redirect_to', accountReturnUrl().href);
+      url.searchParams.set('redirect_to', redirect.href);
       const response = await this.provider(url, { email, create_user: true, code_challenge: challenge, code_challenge_method: 's256' });
       if (!response.ok) throw new AccountError(response.status === 429 ? 'rateLimit' : 'sendFailed');
     } catch (error) {
