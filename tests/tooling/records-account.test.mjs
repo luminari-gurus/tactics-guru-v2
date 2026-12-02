@@ -511,6 +511,16 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     assert.equal(await returning.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }).includes('fixture-refresh-token')), false);
 
     await expect(account(returning)).toContainText(firstProfile.id);
+    returning.on('request', recordExchange);
+    await returning.goto(home + '?code=' + randomUUID());
+    await expect(returning).toHaveURL(home);
+    await expect(account(returning).getByRole('status')).toContainText('You’re still signed in.');
+    await expect(account(returning)).toContainText(`Signed in as ${alias}.`);
+    await expect(account(returning)).toContainText(firstProfile.id);
+    await expect(account(returning).getByRole('button', { name: 'Retry account connection' })).toHaveCount(0);
+    returning.off('request', recordExchange);
+    assert.equal(exchanges.length, 0);
+
     testerId = firstProfile.id;
     flagUnavailable = true;
     await returning.goto(home + '?game=dungeon&entry=ranked');

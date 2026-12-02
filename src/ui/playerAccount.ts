@@ -205,13 +205,18 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     status.textContent = messages.sessionEnded;
     render();
   }
-  if (callback) {
+  if (callback && (callback.code || !account.canConnect)) {
     void update(async () => {
       profile = await account.finishLink(callback);
       return profile.alias ? '' : 'Choose a public alias for your leaderboard profile.';
     }, 'Verifying your sign-in link…');
   } else if (account.canConnect) {
-    void update(refreshProfile, 'Connecting to your account…');
+    void update(async () => {
+      const message = await refreshProfile();
+      return callback
+        ? ['This sign-in link can’t be used. You’re still signed in.', message].filter(Boolean).join(' ')
+        : message;
+    }, 'Connecting to your account…');
   }
   return () => {
     live = false;

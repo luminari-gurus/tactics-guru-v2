@@ -29,10 +29,11 @@ Set the Supabase Site URL to the canonical URL for that project. If both builds
 share a Supabase project, add both redirect URLs there. A fallback
 to the Site URL can drop the callback marker and land on the wrong host if
 the requested redirect is missing from the allowlist. If that happens, the
-game clears the code and offers a new link. After configuring email delivery,
-verify the SMTP sender name for each environment and open both first-time and
-returning links on the same origin that requested them. Check that first-time
-sign-in reaches the public alias prompt.
+game clears the code and offers signed-out players a new link. Players already
+signed in on the fallback host see their current profile. After configuring
+email delivery, verify the SMTP sender name for each environment. Open both
+first-time and returning links on the same origin that requested them. Check
+that first-time sign-in reaches the public alias prompt.
 
 Players request a link for registration, sign-in and account recovery alike.
 The newest link should be opened in the browser where it was requested. The app
