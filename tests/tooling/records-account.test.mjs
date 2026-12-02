@@ -751,6 +751,23 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
       await refresh.click();
       await expect(panel).not.toContainText('Standings may be stale.');
 
+      // The actual verified dungeon stays attributed to its run alias even after a fresh read.
+      const renamed = alias + ' Next';
+      await edit.click();
+      await rename.getByLabel('Public alias').fill(renamed);
+      await rename.getByRole('button', { name: 'Save alias' }).click();
+      await expect(account(returning).getByText(renamed, { exact: true })).toBeVisible();
+      await returning.reload();
+      await openRecords(returning, touch);
+      await openGlobal(returning, touch);
+      await expect(account(returning).getByText(renamed, { exact: true })).toBeVisible();
+      await expect(panel.getByRole('rowheader', { name: alias, exact: true })).toHaveCount(1);
+      await expect(panel.getByRole('listitem').filter({ hasText: alias + ' · Verified' }).first()).toBeVisible();
+      await edit.click();
+      await rename.getByLabel('Public alias').fill(alias);
+      await rename.getByRole('button', { name: 'Save alias' }).click();
+      await expect(account(returning).getByText(alias, { exact: true })).toBeVisible();
+
       await openGlobal(b, touch);
       const otherBrowser = recordsPanel(b);
       await expect(otherBrowser).toContainText('Rank 1 ·');
