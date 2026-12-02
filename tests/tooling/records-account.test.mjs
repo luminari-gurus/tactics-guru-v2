@@ -150,7 +150,7 @@ async function openRecords(page, touch) {
 async function send(page, email, touch) {
   const panel = account(page);
   await panel.getByLabel('Email address').fill(email);
-  const button = panel.getByRole('button', { name: /send sign-in link/i });
+  const button = panel.getByRole('button', { name: /^(?:Send sign-in link|Resend sign-in link|Send a new link)$/ });
   if (touch) await button.tap(); else await panel.getByLabel('Email address').press('Enter');
 }
 
@@ -450,6 +450,20 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await send(a, mailA, touch);
     await expect(account(a).getByRole('status')).toHaveText('Please wait before requesting another link.');
     auth.flags.rateLimited = false;
+    await send(a, mailA, touch);
+    await expect(account(a).getByRole('status')).toContainText('Check your email.');
+    // A provider fallback drops the marker even when this browser has a verifier.
+    const exchanges = [];
+    const recordExchange = request => {
+      if (request.url() === auth.origin + '/auth/v1/token?grant_type=pkce') exchanges.push(request);
+    };
+    a.on('request', recordExchange);
+    await a.goto(home + '?code=' + randomUUID());
+    await expect(a).toHaveURL(home);
+    await expect(account(a).getByRole('status')).toContainText('expired or can’t be used');
+    await expect(account(a).getByRole('button', { name: 'Send a new link' })).toBeEnabled();
+    a.off('request', recordExchange);
+    assert.equal(exchanges.length, 0);
     await send(a, mailA, touch);
     await expect(account(a).getByRole('status')).toContainText('Check your email.');
     auth.messages.get(mailA).expired = true;
