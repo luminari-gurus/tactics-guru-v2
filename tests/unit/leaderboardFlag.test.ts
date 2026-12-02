@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { leaderboardEnabled } from '../../src/accounts/leaderboardFlag';
+import { leaderboardAccess, leaderboardEnabled } from '../../src/accounts/leaderboardFlag';
 
 describe('global leaderboard tester flag', () => {
   const request = vi.fn<typeof fetch>();
@@ -36,6 +36,15 @@ describe('global leaderboard tester flag', () => {
       .mockResolvedValueOnce(Response.json({ errorsWhileComputingFlags: true, flags: { 'global-leaderboard': { enabled: true } } }))
       .mockRejectedValueOnce(new Error('offline'));
     for (let i = 0; i < 4; i++) expect(await leaderboardEnabled(session())).toBe(false);
+  });
+
+  it('distinguishes an explicitly disabled rollout from an unavailable access check', async () => {
+    request.mockResolvedValueOnce(response(false))
+      .mockResolvedValueOnce(Response.json({ errorsWhileComputingFlags: true, flags: {} }))
+      .mockRejectedValueOnce(new Error('offline'));
+    expect(await leaderboardAccess(session())).toBe('disabled');
+    expect(await leaderboardAccess(session())).toBe('unavailable');
+    expect(await leaderboardAccess(session())).toBe('unavailable');
   });
 
   it('discards a positive result after the account changes', async () => {

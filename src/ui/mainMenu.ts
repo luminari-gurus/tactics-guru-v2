@@ -136,7 +136,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
         tabs.setAttribute('role', 'tablist');
         tabs.setAttribute('aria-label', 'Records views');
         const views = [
-          { tab: element('button', 'Device'), panel: local, id: 'device' },
+          { tab: element('button', 'Local'), panel: local, id: 'local' },
           { tab: element('button', 'Global'), panel: global, id: 'global' },
         ];
         const select = (selected: number) => {
@@ -173,8 +173,6 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
         device.append(element('h3', 'Device records'));
         local.append(device);
       }
-      const rankedButton = element('button', 'Ranked dungeon');
-      rankedButton.hidden = true;
       const recoverRanked = element('button', 'Recover ranked start');
       recoverRanked.type = 'button';
       recoverRanked.hidden = true;
@@ -186,9 +184,9 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
           evaluatedOwner = profile?.id;
           const request = ++flagRequest;
           resetView();
-          tabs.hidden = rankedButton.hidden = true;
+          tabs.hidden = true;
           if (profile) void leaderboardEnabled(account).then(enabled => {
-            if (request === flagRequest) tabs.hidden = rankedButton.hidden = !enabled;
+            if (request === flagRequest) tabs.hidden = !enabled;
           });
         }
         recoverRanked.hidden = !profile || !account?.pendingRankedStart(profile.id);
@@ -197,9 +195,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
         void retryFinishes?.();
       });
       if (account) {
-        rankedButton.type = 'button';
-        rankedButton.onclick = showRanked;
-        body.append(rankedButton, recoverRanked);
+        body.append(recoverRanked);
         finishReceipts = element('div');
         finishReceipts.setAttribute('role', 'status');
         finishReceipts.setAttribute('aria-label', 'Ranked dungeon finishes');
@@ -221,25 +217,6 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
       };
     });
   }
-  function showRanked() {
-    show('Ranked dungeon', () => {
-      body.append(element('p', 'Sign in and choose a public alias to start a ranked journey.'));
-      const next = element('button', 'Review ranked start');
-      next.type = 'button';
-      next.disabled = true;
-      next.onclick = () => location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'ranked'));
-      let request = 0;
-      const dispose = mountPlayerAccount(body, account, undefined, profile => {
-        const generation = ++request;
-        next.disabled = true;
-        if (profile?.alias) void leaderboardEnabled(account).then(enabled => {
-          if (generation === request) next.disabled = !enabled;
-        });
-      });
-      disposeContent = () => { request++; dispose(); };
-      body.append(next);
-    });
-  }
   const actionsMenu: Record<string, () => void> = {
     continue: () => {
       if (refresh().resumable) location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'continue'));
@@ -247,13 +224,13 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
     new: () => {
       const review = createDungeonStorage().inspect();
       const saved = resumableDungeonSlot(review) !== null;
-      if (!saved && !account?.canConnect) {
+      if (!saved) {
         try { sessionStorage.removeItem('tactics-guru:menu-new-dungeon-review'); } catch { /* The destination rechecks storage. */ }
         location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'new'));
         return;
       }
       show('Start new dungeon?', () => {
-        if (saved) body.append(element('p', 'End this unfinished journey and replace this device’s dungeon save? Replacing an unfinished ranked attempt on your account closes it without a score. Export saved progress first if needed.'));
+        body.append(element('p', 'End this unfinished journey and replace this device’s dungeon save? Replacing an unfinished ranked attempt on your account closes it without a score. Export saved progress first if needed.'));
         const confirm = element('button', 'Start new dungeon'); confirm.type = 'button';
         confirm.onclick = () => {
           try {
@@ -265,14 +242,6 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
           location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'new'));
         };
         body.append(confirm);
-        if (account) {
-          const ranked = element('button', 'Ranked dungeon');
-          ranked.type = 'button';
-          ranked.hidden = true;
-          void leaderboardEnabled(account).then(enabled => { ranked.hidden = !enabled; });
-          ranked.onclick = showRanked;
-          body.append(ranked);
-        }
       });
     },
     records: () => showRecords(),
