@@ -1,0 +1,16 @@
+name: Auto-merge PR events
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      # The downstream workflow uses GitHub's run metadata and reads live PR state.
+      - run: 'true'
