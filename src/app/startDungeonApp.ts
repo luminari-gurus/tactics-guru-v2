@@ -246,6 +246,7 @@ function cancelNew() {
  else { render(); screen.querySelector<HTMLElement>('h1')?.focus(); }
 }
 type RankedEntry = 'start' | 'recover';
+type RankedReview = { mode: RankedEntry; owner?: string };
 function reviewRanked(review: ReturnType<DungeonSession['inspect']>, mode: RankedEntry = 'start') {
  const recovering = mode === 'recover';
  const owner = account?.rankedOwner;
@@ -256,7 +257,7 @@ function reviewRanked(review: ReturnType<DungeonSession['inspect']>, mode: Ranke
    { id: 'dungeon-cancel-ranked', label: 'Cancel', run: cancelNew },
   ], cancelNew);
 }
-function rankedStartFailure(review: ReturnType<DungeonSession['inspect']>, mode: RankedEntry, error: unknown) {
+function rankedStartFailure(review: ReturnType<DungeonSession['inspect']>, rankedReview: RankedReview, error: unknown) {
  const messages: Record<string, string> = {
   aliasRequired: 'Choose a public alias in the Hall of Records before starting ranked play.',
   sessionEnded: 'Sign in through the Hall of Records before starting ranked play.',
@@ -276,8 +277,8 @@ function rankedStartFailure(review: ReturnType<DungeonSession['inspect']>, mode:
   messages[code] ?? 'The leaderboard could not start your ranked dungeon. You can retry or start a local dungeon.', [
    { id: 'dungeon-retry-ranked', label: 'Retry ranked start', run: () => {
     const current = session.inspect();
-    if (reviewed(current)) void replace(current, mode);
-    else reviewRanked(current, mode);
+    if (reviewed(current) && account?.rankedOwner === rankedReview.owner) void replace(current, rankedReview);
+    else reviewRanked(current, rankedReview.mode);
    }, keepOpen: true },
    { id: 'dungeon-start-local', label: 'Start local dungeon', run: () => {
     const current = session.inspect();
@@ -290,7 +291,7 @@ function rankedStartFailure(review: ReturnType<DungeonSession['inspect']>, mode:
    { id: 'dungeon-cancel-ranked-failure', label: 'Cancel', run: cancelNew },
   ], cancelNew);
 }
-async function replace(review: ReturnType<DungeonSession['inspect']>, rankedReview?: { mode: RankedEntry; owner?: string }) {
+async function replace(review: ReturnType<DungeonSession['inspect']>, rankedReview?: RankedReview) {
  const requestRanked = rankedReview?.mode;
  cancelAutomaticStep();
  if (!live || replacing) return;
@@ -300,10 +301,10 @@ async function replace(review: ReturnType<DungeonSession['inspect']>, rankedRevi
  try {
   let pendingStartStorageKey: string | undefined;
   let admission;
-  if (requestRanked) {
+  if (rankedReview) {
    if (!account?.canConnect) throw new AccountError('sessionEnded');
    const profile = await account.profile();
-   if (profile.id !== rankedReview?.owner) throw new AccountError('sessionEnded');
+   if (profile.id !== rankedReview.owner) throw new AccountError('sessionEnded');
    const mode = requestRanked === 'start' && await leaderboardEnabled(account) ? 'start' : 'recover';
    if (!live) return;
    const pending = account.pendingRankedStart(profile.id);
@@ -336,7 +337,7 @@ async function replace(review: ReturnType<DungeonSession['inspect']>, rankedRevi
   replacing = false;
   if (!live) return;
   if (!accepted) {
-   if (requestRanked) rankedStartFailure(review, requestRanked, new AccountError('storageUnavailable'));
+   if (rankedReview) rankedStartFailure(review, rankedReview, new AccountError('storageUnavailable'));
    else { render(); recovery(); }
    return;
   }
@@ -350,7 +351,7 @@ async function replace(review: ReturnType<DungeonSession['inspect']>, rankedRevi
   if (session.hasUnsavedProgress) recovery();
  } catch (error) {
   replacing = false;
-  if (live && requestRanked) rankedStartFailure(review, requestRanked, error);
+  if (live && rankedReview) rankedStartFailure(review, rankedReview, error);
   else if (live) recovery();
  } finally { replacing = false; }
 }
