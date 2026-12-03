@@ -64,6 +64,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   const dialog = element('dialog'); dialog.className = 'menu-dialog'; dialog.setAttribute('aria-labelledby', 'menu-dialog-title');
   const heading = element('h2'); heading.id = 'menu-dialog-title';
   const body = element('div'); const close = element('button', 'Close'); close.type = 'button';
+  body.className = 'menu-dialog-body';
   dialog.append(heading, body, close);
   let invoker: HTMLElement | null = null;
   let disposeContent = () => {};
@@ -72,6 +73,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   function show(label: string, fill: () => void) {
     disposeContent(); disposeContent = () => {};
     if (!dialog.open) invoker = document.activeElement as HTMLElement;
+    dialog.classList.remove('records-dialog');
     heading.textContent = label; body.replaceChildren(); fill();
     if (dialog.open) close.focus(); else dialog.showModal();
   }
@@ -134,6 +136,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   }
   function showRecords(callback?: AccountCallback) {
     show('Hall of Records', () => {
+      dialog.classList.add('records-dialog');
       const device = element('section');
       device.setAttribute('aria-label', 'Device records');
       const local = element('div');
