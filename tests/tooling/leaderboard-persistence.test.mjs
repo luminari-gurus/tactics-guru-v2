@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { rankDungeonResults } from '../../src/domain/rankedDungeon.ts';
 import { dungeonStandingsLimit, recentRankedFinishesLimit } from '../../src/domain/rankedDungeonStandings.ts';
-import { rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions.ts';
+import { rankedDungeonV1, rankedDungeonV2 } from '../../src/domain/rankedDungeonVersions.ts';
 import { leaderboardMigrations } from '../../src/server/leaderboard/migrations.ts';
 import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
 
@@ -49,7 +49,7 @@ test('clean install pins identity, enforces owner and start key, rolls over, and
   assert.equal(initial.canFinish(ada, first.runId, 249), true);
   assert.equal(initial.canFinish(ada, first.runId, 250), false);
   assert.equal(initial.canFinish(bryn, first.runId, 200), false);
-  const nextBoard = { ...board, id: 'synthetic-next', opensAt: 200, closesAt: 300, finishBy: 330 };
+  const nextBoard = { ...rankedDungeonV2, opensAt: 200, closesAt: 300, finishBy: 330 };
   initial.publishRuleset(nextBoard);
   assert.deepEqual(initial.startAttempt(ada, 'click', () => 200), first);
   assert.deepEqual(initial.startAttempt(ada, 'new', () => 200).ruleset, nextBoard);
@@ -706,7 +706,12 @@ test('bundled replay-worker command handles one bounded job without a database',
   assert.ok(result.checkpoint);
 });
 
-test('durable finish queue commits verified results during gate changes and preserves them through restore', { timeout: 65_000 }, async t => {
+for (const [pin, fixtureName] of [[rankedDungeonV1, 'ranked-dungeon-v1'], [rankedDungeonV2, 'ranked-dungeon-v2-vault']]) {
+  test(`durable finish queue commits ${pin.id} results during gate changes and preserves them through restore`,
+    { timeout: 65_000 }, t => verifyDurableFinishes(t, pin, fixtureName));
+}
+
+async function verifyDurableFinishes(t, pin, fixtureName) {
   const directory = await temporary(t);
   const filename = join(directory, 'finishes.sqlite');
   const keyPath = join(directory, 'provider.key');
@@ -728,7 +733,7 @@ test('durable finish queue commits verified results during gate changes and pres
     NODE_EXTRA_CA_CERTS: certPath, LEADERBOARD_WORKER_TOKEN_FILE: tokenFile,
     LEADERBOARD_MODE: 'staging', LEADERBOARD_STAGING_TOKEN_FILE: tokenFile };
   const launch = async overrides => { const current = await startApi({ ...env, ...overrides }); t.after(current.stop); return current; };
-  const fixture = JSON.parse(await readFile(new URL('../fixtures/replays/ranked-dungeon-v1.json', import.meta.url), 'utf8'));
+  const fixture = JSON.parse(await readFile(new URL(`../fixtures/replays/${fixtureName}.json`, import.meta.url), 'utf8'));
   const { expected, ...input } = fixture;
   const runId = randomUUID(), inFlight = randomUUID(), abandoned = randomUUID(), replaced = randomUUID(), invalid = randomUUID();
   const now = Date.now();
@@ -737,10 +742,14 @@ test('durable finish queue commits verified results during gate changes and pres
   const bystander = store.ensurePlayer(provider.issuer, other);
   store.setAlias(player, 'Dawn Blade', 'dawn blade');
   store.setAlias(bystander, 'Dusk Blade', 'dusk blade');
-  store.publishRuleset({ ...rankedDungeonV1, id: 'previous-board', opensAt: now - 30_000, closesAt: now - 1000, finishBy: now });
-  store.publishRuleset({ ...rankedDungeonV1, opensAt: now - 1000, closesAt: now + 120_000, finishBy: now + 180_000 });
+  store.publishRuleset({ ...rankedDungeonV1, id: pin === rankedDungeonV1 ? 'previous-board' : rankedDungeonV1.id, opensAt: now - 30_000, closesAt: Math.floor((now - 1000) / 1000) * 1000, finishBy: now });
+  const utc = time => new Date(time).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const boardEnv = { ...env, LEADERBOARD_BOARD_RULESET: pin.id,
+    LEADERBOARD_BOARD_OPENS_AT: utc(now - 1000), LEADERBOARD_BOARD_CLOSES_AT: utc(now + 120_000),
+    LEADERBOARD_BOARD_FINISH_BY: utc(now + 180_000) };
   store.publishRuleset({ ...rankedDungeonV1, id: 'future-board', opensAt: now + 120_000, closesAt: now + 240_000, finishBy: now + 300_000 });
   store.close();
+  await command(process.execPath, [entry, 'migrate'], { env: boardEnv });
   const sql = new DatabaseSync(filename);
   t.after(() => sql.close());
   for (const id of [runId, abandoned, replaced, invalid]) {
@@ -770,6 +779,8 @@ test('durable finish queue commits verified results during gate changes and pres
   assert.deepEqual(await read(await api.fetch(publicPath), 503), { error: 'publicLeaderboardClosed' });
   const admitted = await read(await start('pilot-key'), 200);
   assert.equal(admitted.playerId, player);
+  assert.equal(admitted.rulesetId, pin.id);
+  assert.equal(admitted.ruleset.encounterPolicy, pin.encounterPolicy);
   assert.deepEqual(await read(await start('pilot-key', otherToken), 409), { error: 'admissionsClosed' });
   assert.equal((await request('/internal/replay/claim', 'POST')).status, 404);
   assert.equal((await status(runId, provider.token(other))).status, 404);
@@ -787,12 +798,13 @@ test('durable finish queue commits verified results during gate changes and pres
     JSON.stringify({ startKey: 'pilot-key' })), 200), admitted);
   assert.deepEqual(await read(await start('new-key'), 409), { error: 'admissionsClosed' });
   const publicEmpty = await read(await api.fetch(publicPath), 200);
+  const previousBoardId = pin === rankedDungeonV1 ? 'previous-board' : rankedDungeonV1.id;
   assert.deepEqual(publicEmpty, {
-    rulesets: [rankedDungeonV1.id, 'previous-board'],
-    ruleset: { id: rankedDungeonV1.id, scoringVersion: rankedDungeonV1.scoringVersion }, rows: [],
+    rulesets: [pin.id, previousBoardId],
+    ruleset: { id: pin.id, scoringVersion: pin.scoringVersion }, rows: [],
   });
-  const previous = await read(await api.fetch(publicPath + '?ruleset=previous-board'), 200);
-  assert.equal(previous.ruleset.id, 'previous-board');
+  const previous = await read(await api.fetch(publicPath + '?ruleset=' + previousBoardId), 200);
+  assert.equal(previous.ruleset.id, previousBoardId);
   assert.deepEqual(await read(await api.fetch(publicPath + '?ruleset=future-board'), 404), { error: 'rulesetNotFound' });
   assert.deepEqual((await read(await request(ownedPath, 'GET'), 200)).recent.map(item => item.status), ['pending']);
   assert.deepEqual((await read(await request(ownedPath, 'GET', otherToken), 200)).recent, []);
@@ -906,6 +918,7 @@ test('durable finish queue commits verified results during gate changes and pres
     { rank: 1, alias: 'Dawn Blade', ...expected.score },
     { rank: 1, alias: 'Dusk Blade', ...expected.score },
   ]);
+  assert.deepEqual(await read(await api.fetch(publicPath + '?ruleset=' + previousBoardId), 200), previous);
   const personal = await read(await request(ownedPath, 'GET'), 200);
   assert.deepEqual(personal.best, board.rows[0]);
   assert.deepEqual(personal.recent.find(finish => finish.runId === runId).score, expected.score);
@@ -973,7 +986,7 @@ test('durable finish queue commits verified results during gate changes and pres
   assert.throws(() => evidence.exec('DELETE FROM ranked_results'), /immutable/);
   assert.deepEqual({ ...evidence.prepare(`SELECT a.status AS attempt, j.replay, j.checkpoint FROM ranked_attempts a
     JOIN ranked_finish_jobs j USING(run_id) WHERE a.run_id = ?`).get(runId) }, { attempt: 'finished', replay: null, checkpoint: null });
-});
+}
 
 test('retirement and evidence expiry discard pending work, including claimed revisions', async t => {
   const filename = join(await temporary(t), 'retirement.sqlite');

@@ -2,14 +2,14 @@ import type { Presentation } from '../../../src/app/BattleSession';
 import { DungeonSession } from '../../../src/app/DungeonSession';
 import { hashJson } from '../../../src/domain/contentIdentity';
 import { dungeonBoundary, freshDungeon } from '../../../src/domain/dungeon';
-import { ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY } from '../../../src/domain/dungeonEncounters';
+import type { DungeonEncounterPolicy } from '../../../src/domain/dungeonEncounters';
 import { utf8Bytes } from '../../../src/domain/dungeonSaveEnvelope';
-import { verifyRankedDungeonReplay } from '../../../src/domain/rankedDungeonReplay';
+import { verifyRankedDungeonReplay, type RankedDungeonReplay } from '../../../src/domain/rankedDungeonReplay';
 import { dungeonProgressStats } from '../../../src/domain/runStats';
 import { createDungeonStorage, serializeBrowserDungeonWrite } from '../../../src/persistence/dungeonStorage';
-import { rankedDungeonFixture as fixture, rankedDungeonFixtureAttempt as attempt } from './rankedDungeonFixture';
+import type { RankedDungeonAttempt } from '../../../src/domain/rankedDungeon';
 
-export function verifyInBrowser() {
+export function verifyInBrowser(fixture: RankedDungeonReplay, attempt: RankedDungeonAttempt) {
   return verifyRankedDungeonReplay(JSON.stringify(fixture), attempt, attempt.playerId);
 }
 
@@ -18,9 +18,10 @@ function requireAccepted<T>(value: T, message: string): asserts value is NonNull
 }
 
 /** Drive the production owners with real browser storage, stopping at the fixture reload marker. */
-export async function playInBrowser(stage: 'beforeReload' | 'afterReload' | 'uninterrupted') {
+export async function playInBrowser(fixture: RankedDungeonReplay & { encounterPolicy: DungeonEncounterPolicy },
+  stage: 'beforeReload' | 'afterReload' | 'uninterrupted') {
   const storage = createDungeonStorage();
-  const start = freshDungeon(fixture.runId, fixture.seed, ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY, true);
+  const start = freshDungeon(fixture.runId, fixture.seed, fixture.encounterPolicy, true);
   const session = new DungeonSession(start, storage, null, () => 0, serializeBrowserDungeonWrite);
   const battles = [];
   let firstGroup = 0, firstDecision = 0;

@@ -9,10 +9,12 @@ import { dungeonProgressStats } from '../../src/domain/runStats';
 import type { ReplayCommand } from '../../src/domain/types';
 import type { RankedDungeonAdmission, RankedDungeonInput } from '../../src/domain/rankedDungeonAdmission';
 import { verifyRankedDungeonReplay, type RankedDungeonReplayInput } from '../../src/domain/rankedDungeonReplay';
-import { rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions';
+import { rankedDungeonRuleset, rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions';
 import { RankedDungeonCapture } from '../../src/persistence/rankedDungeonCapture';
 import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
 import fixtureJson from '../fixtures/replays/ranked-dungeon-v1.json';
+import skipVaultFixture from '../fixtures/replays/ranked-dungeon-v2-skip.json';
+import clearVaultFixture from '../fixtures/replays/ranked-dungeon-v2-vault.json';
 
 type WithoutBoundary<T> = T extends unknown ? Omit<T, keyof ReturnType<typeof dungeonBoundary>> : never;
 type FixtureInput =
@@ -42,15 +44,24 @@ function advanceEnemies(battle: BattleSession) {
   }
 }
 
-it.each(['saved defeat', 'blocked defeat then reload', 'legacy reload marker'])('replays the pinned two-floor dungeon with %s', async mode => {
+it.each([
+  ['saved defeat', fixtureJson],
+  ['blocked defeat then reload', fixtureJson],
+  ['legacy reload marker', fixtureJson],
+  ['v2 vault skipped', skipVaultFixture],
+  ['v2 vault completed', clearVaultFixture],
+] as const)('replays the pinned two-floor dungeon with %s', async (mode, source) => {
   const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
-  const fixture = JSON.parse(JSON.stringify(fixtureJson).replaceAll(fixtureJson.runId, runId)) as Fixture;
+  const fixture = JSON.parse(JSON.stringify(source).replaceAll(source.runId, runId)) as Fixture;
   expect(fixture.version).toBe(1);
-  expect(fixture.encounterPolicy).toBe(ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY);
+  const pin = rankedDungeonRuleset(fixture.rulesetId);
+  assert(pin);
+  const original = pin.id === rankedDungeonV1.id;
+  if (original) expect(fixture.encounterPolicy).toBe(ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY);
   const ruleset: RankedDungeonRuleset = { id: fixture.rulesetId, encounterPolicy: fixture.encounterPolicy };
   const playerId = 'aaabaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const attempt: RankedDungeonAdmission = {
-    createdAt: 1, ruleset: { ...rankedDungeonV1, opensAt: 0, closesAt: 2, finishBy: 3 },
+    createdAt: 1, ruleset: { ...pin, opensAt: 0, closesAt: 2, finishBy: 3 },
     playerId, runId: fixture.runId, rulesetId: fixture.rulesetId, seed: fixture.seed, status: 'open',
   };
   const start = freshDungeon(fixture.runId, fixture.seed, fixture.encounterPolicy, true);
@@ -62,7 +73,7 @@ it.each(['saved defeat', 'blocked defeat then reload', 'legacy reload marker'])(
   };
   const account = { rankedOwner: playerId, rankedNamespace: 'fixture', canConnect: false, async retireRankedDungeon() {},
     async rankedDungeonFinish() { throw Error('offline'); } };
-  const recoverDefeat = mode !== 'saved defeat';
+  const recoverDefeat = mode === 'blocked defeat then reload' || mode === 'legacy reload marker';
   let blockWrites = false;
   const owner = () => new DungeonSession(freshDungeon('local', 0), createDungeonStorage(() => storage), null,
     () => 0, (write, unavailable) => {
@@ -71,6 +82,7 @@ it.each(['saved defeat', 'blocked defeat then reload', 'legacy reload marker'])(
     }, new RankedDungeonCapture(account, () => storage as Storage));
   let session = owner();
   assert(await session.replace(session.inspect(), start.id, start.seed, attempt));
+  expect(session.snapshot).toEqual(start);
   const battles = [], travel = [];
   const expectedInputs: RankedDungeonInput[] = [];
   let undos = 0, reloads = 0;
@@ -91,7 +103,7 @@ it.each(['saved defeat', 'blocked defeat then reload', 'legacy reload marker'])(
       let battle = await session.startEncounter();
       assert(battle && !battle.resumed);
       if (recoverDefeat && index === fixture.inputs.length - 1) blockWrites = true;
-        for (const [decisionIndex, decision] of input.decisions.entries()) {
+      for (const [decisionIndex, decision] of input.decisions.entries()) {
         advanceEnemies(battle);
         const boundary = `Input ${index}, combat decision ${decisionIndex}`;
         assert(battle.phase === 'player', boundary);
@@ -131,13 +143,13 @@ it.each(['saved defeat', 'blocked defeat then reload', 'legacy reload marker'])(
     }
     if (index < fixture.inputs.length - 1) expect(scoreRankedDungeon(session.snapshot, attempt, playerId, ruleset)).toBeNull();
   }
-  expect(undos).toBe(1);
+  expect(undos).toBe(original ? 1 : 0);
   expect(reloads).toBe(1);
-  expect(travel).toEqual([
+  expect(travel).toEqual(original ? [
     { from: 1, to: 2, floorsCleared: 1, battlesWon: 3 },
     { from: 2, to: 1, floorsCleared: 1, battlesWon: 3 },
     { from: 1, to: 2, floorsCleared: 1, battlesWon: 3 },
-  ]);
+  ] : [{ from: 1, to: 2, ...fixture.expected.score }]);
   expect(battles).toEqual(fixture.expected.battles);
   const terminal = session.snapshot;
   expect(terminal).toMatchObject({ phase: fixture.expected.outcome, depth: fixture.expected.depth });
@@ -189,5 +201,8 @@ it.each(['saved defeat', 'blocked defeat then reload', 'legacy reload marker'])(
   })).toEqual(expectedInputs);
   const result = verifyRankedDungeonReplay(journal.finish.replay, attempt, playerId);
   expect(result).toMatchObject({ ok: true, score: fixture.expected.score });
+  const differentRuleset = original ? 'ranked-dungeon-v2' : rankedDungeonV1.id;
+  expect(verifyRankedDungeonReplay(journal.finish.replay, { ...attempt, rulesetId: differentRuleset }, playerId))
+    .toMatchObject({ ok: false, reason: 'attemptMismatch' });
   session.dispose();
 }, 60_000);
