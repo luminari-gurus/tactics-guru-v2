@@ -1033,7 +1033,8 @@ test('optional vault contact can be declined and resumes the selected battle aft
  const origin = neighbors(target, geometry.width, geometry.height).find(cell => geometry.cells[cell]);
  if (origin === undefined) throw Error('No walkable vault approach');
  await openSavedDungeon(page, atCell(fresh, origin));
- await expect(page.locator('#dungeon-encounter-progress')).toContainText('0 / 3 cleared · Optional vault available');
+ await expect(page.locator('#dungeon-encounter-progress')).toContainText('0 / 3 cleared');
+ await expect(page.locator('#dungeon-vault-progress')).toHaveText('Optional vault available');
  await expect(page.locator('#dungeon-stair-descend')).toContainText('clear 3 more encounters');
  const tile = page.locator(`#dungeon-map [data-cell="${target}"]`);
  const enter = async () => isMobile ? tile.tap() : tile.click();

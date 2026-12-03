@@ -14,6 +14,7 @@ import fighterSheet from './dungeonPortraits/fighter.webp?url';
 import rangerSheet from './dungeonPortraits/ranger.webp?url';
 import mageSheet from './dungeonPortraits/mage.webp?url';
 import { dungeonSaveFeedback } from './dungeonSaveFeedback';
+import { VAULT_DUNGEON_SLOT } from '../domain/dungeonEncounters';
 import { dungeonEncountersRemaining } from '../domain/runStats';
 import './dungeon.css';
 export const dungeonElement = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '') => { const n = document.createElement(tag); n.textContent = text; return n; };
@@ -91,15 +92,18 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   const progress=previousProgress??el('ul');
   if(!previousProgress){
     progress.id='dungeon-progress';progress.setAttribute('aria-label','Floor progress');
-    for(const id of ['dungeon-encounter-progress','dungeon-stair-descend','dungeon-stair-ascend']){const item=el('li');item.id=id;progress.append(item);}
+    for(const id of ['dungeon-encounter-progress','dungeon-vault-progress','dungeon-stair-descend','dungeon-stair-ascend']){const item=el('li');item.id=id;progress.append(item);}
   }
   if(progress.previousElementSibling!==title)title.after(progress);
   // Update rows in place so ordinary movement keeps the header mounted.
   const progressRow=(id:string,text:string)=>{const item=progress.querySelector<HTMLElement>(`#${id}`)!;if(item.textContent!==text)item.textContent=text;};
   const remaining = dungeonEncountersRemaining(floor);
-  const optionalVault = floor.descriptor.encounters.length === 4;
-  progressRow('dungeon-encounter-progress', `Encounters: ${3 - remaining} / 3 cleared` +
-    (optionalVault ? ` · Optional vault ${clearedDungeonSlots(floor).includes(3) ? 'cleared' : 'available'}` : ''));
+  const optionalVault = floor.descriptor.encounters[VAULT_DUNGEON_SLOT] !== undefined;
+  progressRow('dungeon-encounter-progress', `Encounters: ${3 - remaining} / 3 cleared`);
+  progress.querySelector<HTMLElement>('#dungeon-vault-progress')!.hidden = !optionalVault;
+  if (optionalVault) {
+    progressRow('dungeon-vault-progress', `Optional vault ${clearedDungeonSlots(floor).includes(VAULT_DUNGEON_SLOT) ? 'cleared' : 'available'}`);
+  }
   for (const direction of ['descend', 'ascend'] as const) {
     progressRow(`dungeon-stair-${direction}`, dungeonStairLabel(s, direction));
   }
