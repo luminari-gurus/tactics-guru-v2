@@ -1,5 +1,5 @@
 import type { RankedDungeonAttempt } from './rankedDungeon';
-import { rankedDungeonV1 } from './rankedDungeonVersions.ts';
+import { rankedDungeonRuleset } from './rankedDungeonVersions.ts';
 import type { RankedDungeonReplayInput } from './rankedDungeonReplay';
 import { isPlainRecord } from './validation.ts';
 
@@ -7,7 +7,7 @@ export interface RankedDungeonAdmission extends RankedDungeonAttempt {
   readonly createdAt: number;
   readonly ruleset: Readonly<{
     id: string;
-    encounterPolicy: string;
+    encounterPolicy: NonNullable<ReturnType<typeof rankedDungeonRuleset>>['encounterPolicy'];
     replayVersion: number;
     rulesVersion: number;
     rngVersion: number;
@@ -33,10 +33,11 @@ export const rankedIdPattern = /^[a-f0-9-]{36}$/;
 export function isRankedDungeonAdmission(data: unknown, owner: string): data is RankedDungeonAdmission {
   if (!isPlainRecord(data) || !isPlainRecord(data.ruleset)) return false;
   const pins = data.ruleset;
-  return data.playerId === owner && typeof data.runId === 'string'
+  const ruleset = rankedDungeonRuleset(data.rulesetId);
+  return !!ruleset && data.playerId === owner && typeof data.runId === 'string'
     && rankedIdPattern.test(data.runId) && typeof data.seed === 'number'
     && Number.isInteger(data.seed) && data.seed >= 0 && data.seed < 2 ** 32
-    && data.rulesetId === rankedDungeonV1.id && data.status === 'open' && Number.isSafeInteger(data.createdAt)
-    && Object.entries(rankedDungeonV1).every(([key, value]) => pins[key] === value)
+    && data.status === 'open' && Number.isSafeInteger(data.createdAt)
+    && Object.entries(ruleset).every(([key, value]) => pins[key] === value)
     && ['opensAt', 'closesAt', 'finishBy'].every(key => Number.isSafeInteger(pins[key]));
 }

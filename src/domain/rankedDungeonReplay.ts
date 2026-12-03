@@ -9,16 +9,13 @@ import { decodeDungeon, encodeDungeon, utf8Bytes } from './dungeonSaveEnvelope';
 import { undoRecordedMove } from './movementUndo';
 import { scoreRankedDungeon, type RankedDungeonAttempt, type RankedDungeonScore } from './rankedDungeon';
 import { rankedFloorLimit, rankedReloadLimit } from './rankedDungeonAdmission';
-import { rankedDungeonV1 as ruleset } from './rankedDungeonVersions';
+import { rankedDungeonRuleset } from './rankedDungeonVersions';
 import { acceptBattleStats, dungeonProgressStats } from './runStats';
 import { dispatch } from './turns';
 import type { BattleState, Command, ReplayCommand } from './types';
 import { hasShape, isDenseArray, isPlainRecord } from './validation';
 
-// A changed rules/content build needs a new entry before it can verify ranked runs.
-const supportedVersions = {
-  rules: ruleset.rulesVersion, rng: ruleset.rngVersion, content: ruleset.contentVersion,
-} as const;
+// Both policies use the same combat rules, RNG and content build.
 const builtVersions = {
   rules: RULES_VERSION, rng: RNG_VERSION, content: hashJson({ dungeonIdentity, progression: HERO_PROGRESSION }),
 };
@@ -66,7 +63,10 @@ const fail = (reason: Failure['reason'], inputIndex?: number, decisionIndex?: nu
 
 type PreviousMove = { before: BattleState; move: Extract<Command, { type: 'move' }> };
 
-type PreparedReplay = { readonly inputs: readonly RankedDungeonReplayInput[] };
+type PreparedReplay = {
+  readonly ruleset: NonNullable<ReturnType<typeof rankedDungeonRuleset>>;
+  readonly inputs: readonly RankedDungeonReplayInput[];
+};
 type BattleProgress = {
   previousMove: PreviousMove | null;
   undoUsed: boolean;
@@ -100,9 +100,11 @@ export function prepareRankedDungeonReplay(text: string, attempt: RankedDungeonA
   try { input = JSON.parse(text); } catch { return fail('invalidReplay'); }
   if (!hasShape(input, ['version', 'versions', 'rulesetId', 'encounterPolicy', 'runId', 'seed', 'inputs'])) return fail('invalidReplay');
   const versions = input.versions;
-  if (input.version !== ruleset.replayVersion || input.rulesetId !== ruleset.id || input.encounterPolicy !== ruleset.encounterPolicy ||
-    !hasShape(versions, ['rules', 'rng', 'content']) ||
-    Object.entries(supportedVersions).some(([key, value]) =>
+  const ruleset = rankedDungeonRuleset(input.rulesetId);
+  if (!ruleset || input.version !== ruleset.replayVersion || input.encounterPolicy !== ruleset.encounterPolicy ||
+    !hasShape(versions, ['rules', 'rng', 'content'])) return fail('unsupportedVersion');
+  const supportedVersions = { rules: ruleset.rulesVersion, rng: ruleset.rngVersion, content: ruleset.contentVersion };
+  if (Object.entries(supportedVersions).some(([key, value]) =>
       versions[key] !== value || builtVersions[key as keyof typeof builtVersions] !== value)) return fail('unsupportedVersion');
   if (!playerId || attempt.playerId !== playerId || attempt.status !== 'open' || attempt.rulesetId !== ruleset.id ||
     input.runId !== attempt.runId || input.seed !== attempt.seed || !/^[A-Za-z0-9-]{1,64}$/.test(attempt.runId) ||
@@ -124,7 +126,7 @@ export function prepareRankedDungeonReplay(text: string, attempt: RankedDungeonA
     if (count > limit.inputs) return fail('resourceLimit', index);
   }
   // Group framing is validated here. The domain still checks every individual action.
-  return { ok: true, replay: { inputs: input.inputs as unknown as RankedDungeonReplayInput[] } };
+  return { ok: true, replay: { ruleset, inputs: input.inputs as unknown as RankedDungeonReplayInput[] } };
 }
 
 function finishGroup(progress: RankedDungeonReplayProgress) {
@@ -223,6 +225,7 @@ export function verifyRankedDungeonReplaySlice(
   continuation?: RankedDungeonReplayProgress,
 ): ReplaySlice {
   if (maxWork !== Infinity && (!Number.isSafeInteger(maxWork) || maxWork < 1)) throw new RangeError('Invalid replay work budget');
+  const { ruleset } = replay;
   const progress: RankedDungeonReplayProgress = continuation ?? {
     dungeon: freshDungeon(attempt.runId, attempt.seed, ruleset.encounterPolicy, true),
     inputIndex: 0, decisionIndex: 0, battle: null, commands: 0, battles: [], reloads: [],

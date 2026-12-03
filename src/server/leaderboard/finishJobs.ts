@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { rankedFloorLimit } from '../../domain/rankedDungeonAdmission.ts';
+import { rankedDungeonV2 } from '../../domain/rankedDungeonVersions.ts';
 import type { RankedDungeonScore } from '../../domain/rankedDungeon';
 import type { RankedFinishReceipt, RankedFinishRejection } from '../../domain/rankedDungeonFinish';
 import { transaction } from './migrations.ts';
@@ -101,9 +103,16 @@ export class RankedFinishJobs {
     });
   }
 
-  complete(lease: FinishLease, output: FinishOutput, now = Date.now()): boolean {
+  complete(lease: FinishLease, output: FinishOutput, now = Date.now()): boolean | 'invalidScore' {
     return transaction(this.db, () => {
       this.expire(now);
+      if (output.status === 'verified') {
+        const board = this.db.prepare(`SELECT r.encounter_policy AS encounterPolicy
+          FROM ranked_attempts a JOIN rulesets r ON r.id = a.ruleset_id WHERE a.run_id = ?`).get(lease.runId);
+        if (!board) return false;
+        const encountersPerFloor = board.encounterPolicy === rankedDungeonV2.encounterPolicy ? 4 : 3;
+        if (output.score.battlesWon > rankedFloorLimit * encountersPerFloor) return 'invalidScore';
+      }
       const next = this.db.prepare(`UPDATE ranked_finish_jobs SET status = ?, reason = ?, checkpoint = ?,
         replay = CASE WHEN ? = 'pending' THEN replay ELSE NULL END,
         revision = revision + 1, lease_id = NULL, lease_until = NULL

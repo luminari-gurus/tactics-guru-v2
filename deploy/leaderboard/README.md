@@ -249,15 +249,31 @@ to preserve deletion and sign-out behavior when recovering an older database.
 
 ## Board rollover and finish grace
 
-Server timestamps use UTC. The API can publish the shipped `ranked-dungeon-v1`
-identity using all three configured board timestamps in `YYYY-MM-DDTHH:mm:ssZ`.
-The ruleset pins content hash, rules version, RNG version, encounter policy,
-replay format and scoring order (floors cleared, then battles won). Existing
-boards reject edits. Publish a new ruleset ID and a compatible verifier build
-for a new board, with a nonoverlapping start window. Keep prior verifier support
-available until all timely work for that board is complete. The staging example
-uses seven days of finish grace. Choose the actual production dates and grace
-period before first publishing that board.
+Server timestamps use UTC. Set `LEADERBOARD_BOARD_RULESET=ranked-dungeon-v2`
+and all three `LEADERBOARD_BOARD_*` timestamps in `YYYY-MM-DDTHH:mm:ssZ` to
+publish the v2 board. The default ruleset is `ranked-dungeon-v1`, for
+deployments that still publish the original board. v2 pins encounter policy
+`dungeon-encounters-v7` and shares v1's combat rules, content, RNG, replay
+format and scoring order (floors cleared, then battles won).
+
+1. Deploy the dual-ruleset replay worker and API before opening v2. Keep
+   the original board dates during this deployment. Deploy the compatible
+   web client before issuing v2 starts. Reload older tabs before starting
+   a new ranked dungeon.
+2. Publish v2 with an opening time at or after v1's close. Published pins
+   and timestamps are immutable. Preserve v1 through its finish grace and
+   keep the dual-ruleset worker available for queued work. Test both
+   versions with fixture attempts and scores in a disposable database.
+3. If rollout needs to pause, set `LEADERBOARD_ADMISSIONS=closed`. Keep the
+   compatible API and worker running so issued attempts and queued finishes
+   can complete. Reopen admissions after fixing the issue. Changing the
+   publication setting cannot unpublish a board or repin an existing
+   attempt. Keep both board records and their results.
+
+The public and personal rankings compare results within a ruleset ID. The
+public board defaults to the most recently opened board and allows selecting
+v1 after v2 opens. Existing saves, recovered start keys, finishes and queued
+checkpoints keep their original pins.
 
 | Server time | Rule |
 | --- | --- |

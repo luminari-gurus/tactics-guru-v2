@@ -10,8 +10,7 @@ import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, ty
 import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
 import { dungeonContent } from '../content/dungeon';
-import { rankedDungeonV1 } from '../domain/rankedDungeonVersions';
-import type { RankedDungeonAdmission, RankedDungeonInput } from '../domain/rankedDungeonAdmission';
+import { isRankedDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { autoCollectDungeon, victoryAutoCollectIntent, type DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
 
@@ -545,7 +544,11 @@ export class DungeonSession {
   }
   private replaceNow(review: DungeonInspection, id: string, seed: number, old: DungeonState | null, admission?: RankedDungeonAdmission) {
     if (!this.storage || this.disposed || review !== this.review || id === this.current.id || (!admission && seed === this.current.seed)) return false;
-    const next = admission ? freshDungeon(id, seed, rankedDungeonV1.encounterPolicy, true) : freshLocalDungeon(id, seed);
+    if (admission && !isRankedDungeonAdmission(admission, admission.playerId)) {
+      this.report('The ranked admission has an unsupported ruleset.');
+      return false;
+    }
+    const next = admission ? freshDungeon(id, seed, admission.ruleset.encounterPolicy, true) : freshLocalDungeon(id, seed);
     if (admission && !this.ranked?.begin(admission, next)) {
       this.report('Ranked replay storage is unavailable.');
       return false;

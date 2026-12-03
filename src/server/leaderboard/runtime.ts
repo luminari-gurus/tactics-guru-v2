@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { rankedIdPattern } from '../../domain/rankedDungeonAdmission';
 import { isPlainRecord } from '../../domain/validation';
-import { rankedDungeonV1 } from '../../domain/rankedDungeonVersions';
+import { rankedDungeonRuleset, rankedDungeonV1 } from '../../domain/rankedDungeonVersions';
 import { createLeaderboardApi } from './api';
 import { backupLeaderboard } from './backup';
 import { isProviderSession, supabaseSessionVerifier } from './session';
@@ -107,7 +107,9 @@ export async function runLeaderboard(command: string, destination?: string): Pro
   try {
     const { LEADERBOARD_BOARD_OPENS_AT: opens, LEADERBOARD_BOARD_CLOSES_AT: closes, LEADERBOARD_BOARD_FINISH_BY: finish } = env;
     if (opens || closes || finish) {
-      store.publishRuleset({ ...rankedDungeonV1, opensAt: readUtcTime('LEADERBOARD_BOARD_OPENS_AT', opens),
+      const ruleset = rankedDungeonRuleset(env.LEADERBOARD_BOARD_RULESET || rankedDungeonV1.id);
+      if (!ruleset) throw new Error('Unknown LEADERBOARD_BOARD_RULESET');
+      store.publishRuleset({ ...ruleset, opensAt: readUtcTime('LEADERBOARD_BOARD_OPENS_AT', opens),
         closesAt: readUtcTime('LEADERBOARD_BOARD_CLOSES_AT', closes), finishBy: readUtcTime('LEADERBOARD_BOARD_FINISH_BY', finish) });
     }
     if (command === 'migrate') {
