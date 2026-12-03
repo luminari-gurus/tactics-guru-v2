@@ -21,6 +21,37 @@ const test = base.extend<{ applicationLoadDiagnostics: ApplicationLoadDiagnostic
 });
 const keys={battle:BATTLE_STORAGE_KEYS,run:RUN_STORAGE_KEYS,dungeon:DUNGEON_KEYS};
 
+test('main menu: Records scrolls as one dialog in a short viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 422, height: 195 });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Hall of Records', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Hall of Records', exact: true });
+  const local = dialog.getByRole('tab', { name: 'Local', exact: true });
+  const global = dialog.getByRole('tab', { name: 'Global', exact: true });
+  await local.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(global).toBeFocused();
+
+  const panel = dialog.getByRole('tabpanel', { name: 'Global', exact: true });
+  const close = dialog.getByRole('button', { name: 'Close', exact: true });
+  const panelBounds = (await panel.boundingBox())!;
+  const tabsBounds = (await dialog.getByRole('tablist').boundingBox())!;
+  const closeBounds = (await close.boundingBox())!;
+  expect(panelBounds.y).toBeGreaterThanOrEqual(tabsBounds.y + tabsBounds.height);
+  expect(closeBounds.y).toBeGreaterThanOrEqual(panelBounds.y + panelBounds.height);
+  expect(await panel.evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
+
+  const content = panel.getByText(/Global leaderboards are unavailable for this player\.|Email address/);
+  await content.scrollIntoViewIfNeeded();
+  await expect(content).toBeInViewport();
+  await global.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(local).toBeFocused();
+  await expect(dialog.getByRole('tabpanel', { name: 'Local', exact: true })).toBeVisible();
+  await close.click();
+  await expect(dialog).toBeHidden();
+});
+
 test('main menu: an unsaved defeat retries history after reload without replaying the summary', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page }) => {
   const lockOwner = await page.context().newPage();
   try {
