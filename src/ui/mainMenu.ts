@@ -214,6 +214,11 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
         refreshFinishes();
       }
       const configured = leaderboardConfiguredForBrowser();
+      // A restored, verified owner lets the independent flag request overlap
+      // profile loading. Never expose rankings until the profile also succeeds.
+      const restoredOwner = account?.rankedOwner;
+      const restoredRevision = account?.sessionRevision;
+      let earlyAccess = configured && restoredOwner ? leaderboardAccess(account) : undefined;
       const disposeAccount = mountPlayerAccount(accountHeader, configured || callback ? account : undefined, callback, profile => {
         currentProfile = profile;
         if (profile?.id !== evaluatedOwner) {
@@ -226,7 +231,10 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
           finishReceipts?.replaceChildren();
           accountHeader.hidden = !!profile;
           accessStatus.textContent = profile ? 'Checking leaderboard access…' : '';
-          if (profile) void leaderboardAccess(account).then(access => {
+          const accessCheck = profile && earlyAccess && profile.id === restoredOwner
+            && account?.sessionRevision === restoredRevision ? earlyAccess : undefined;
+          earlyAccess = undefined;
+          if (profile) void (accessCheck ?? leaderboardAccess(account)).then(access => {
             if (request !== flagRequest) return;
             eligible = access === 'enabled';
             accountHeader.hidden = !eligible;

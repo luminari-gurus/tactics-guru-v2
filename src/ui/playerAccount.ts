@@ -57,9 +57,21 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   let emailSent = false;
   let needsNewLink = false;
   let sharedChange = false;
+  let connectionFailed = false;
+  const subscriptions = new AbortController();
+
+  window.addEventListener('online', () => {
+    if (busy || !connectionFailed) return;
+    if (client.sessionUnavailable) void update(async () => {
+      await client.recheckSession();
+      return client.canConnect ? refreshProfile() : '';
+    }, 'Checking account storage…');
+    else showCurrentSession();
+  }, { signal: subscriptions.signal });
 
   function showCurrentSession() {
     if (client.sessionUnavailable) {
+      connectionFailed = true;
       status.textContent = messages.sessionStorageUnavailable;
       render();
     } else if (client.canConnect) void update(refreshProfile, 'Connecting to your account…');
@@ -71,6 +83,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
 
   const unsubscribe = client.onSessionChanged(source => {
     profile = undefined;
+    connectionFailed = false;
     emailSent = needsNewLink = false;
     controls.replaceChildren();
     onProfile?.();
@@ -82,7 +95,10 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     if (busy || !live) return;
     const focused = controls.contains(document.activeElement);
     busy = true;
+    connectionFailed = false;
     status.textContent = working;
+    // A retry is not available while its replacement request is in flight.
+    controls.querySelector('[data-account-retry]')?.remove();
     for (const control of controls.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) {
       control.disabled = true;
     }
@@ -92,8 +108,11 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     } catch (error) {
       if (live) {
         const code = error instanceof AccountError ? error.code : undefined;
+        connectionFailed = client.canConnect && !profile || client.sessionUnavailable;
         needsNewLink ||= code === 'invalidLink' || code === 'missingLink';
-        status.textContent = (code ? messages[code] : undefined) ?? 'Leaderboard sign-in is temporarily unavailable. Try again.';
+        status.textContent = !navigator.onLine && connectionFailed
+          ? 'You’re offline. Account connection will retry when you reconnect.'
+          : (code ? messages[code] : undefined) ?? 'Leaderboard sign-in is temporarily unavailable. Try again.';
       }
     }
     if (!live) return;
@@ -101,6 +120,8 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     busy = false;
     if (sharedChange) {
       sharedChange = false;
+      profile = undefined;
+      connectionFailed = false;
       showCurrentSession();
       return;
     }
@@ -163,6 +184,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     controls.replaceChildren();
     if (client.sessionUnavailable) {
       const retry = button('Retry account connection');
+      retry.dataset.accountRetry = '';
       retry.onclick = () => { void update(async () => {
         await client.recheckSession();
         return client.canConnect ? refreshProfile() : '';
@@ -221,8 +243,9 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
           confirm.focus();
         };
         controls.append(deletion);
-      } else {
+      } else if (connectionFailed && !busy) {
         const retry = button('Retry account connection');
+        retry.dataset.accountRetry = '';
         retry.onclick = () => { void update(refreshProfile, 'Connecting to your account…'); };
         controls.append(retry);
       }
@@ -285,6 +308,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   }
   return () => {
     live = false;
+    subscriptions.abort();
     unsubscribe();
   };
 }

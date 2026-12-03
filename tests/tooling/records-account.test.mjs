@@ -455,6 +455,7 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     }
     await expect.poll(async () => (await getAttempt(secondFinish.id)).status, { timeout: 20_000 }).toBe('finished');
     await openGlobal(page, false);
+    await expect(account(page).getByRole('button', { name: 'Retry account connection' })).toHaveCount(0);
     await expect(recordsPanel(page).locator('tbody tr')).toHaveCount(1);
     await page.getByRole('button', { name: 'Close', exact: true }).click();
 
@@ -806,9 +807,42 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(account(b).getByLabel('Email address')).toBeVisible();
     const freshTab = await first.newPage();
     await freshTab.goto(home);
+    const sessionUrl = api + '/leaderboard/account/session';
+    let releaseProfile;
+    const profileGate = new Promise(resolve => { releaseProfile = resolve; });
+    const delayedProfile = freshTab.waitForRequest(request => request.url() === sessionUrl && request.method() === 'POST');
+    await freshTab.route(sessionUrl, async route => {
+      await profileGate;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await openRecords(freshTab, touch);
+      await openGlobal(freshTab, touch);
+      await delayedProfile;
+      await expect(account(freshTab).getByRole('status')).toContainText('Connecting to your account');
+      await expect(account(freshTab).getByRole('button', { name: 'Retry account connection' })).toHaveCount(0);
+    } finally { releaseProfile(); }
+    await expect(account(freshTab)).toContainText(alias);
+
+    // A failed request is retryable, but the replacement request is not.
+    await activateButton(freshTab.getByRole('button', { name: 'Close', exact: true }), touch);
+    await freshTab.route(sessionUrl, route => route.abort('timedout'), { times: 1 });
     await openRecords(freshTab, touch);
     await openGlobal(freshTab, touch);
+    const retry = account(freshTab).getByRole('button', { name: 'Retry account connection' });
+    await expect(retry).toBeEnabled();
+    await activateButton(retry, touch);
     await expect(account(freshTab)).toContainText(alias);
+    await expect(retry).toHaveCount(0);
+
+    await activateButton(freshTab.getByRole('button', { name: 'Close', exact: true }), touch);
+    await freshTab.route(sessionUrl, route => route.abort('internetdisconnected'), { times: 1 });
+    await openRecords(freshTab, touch);
+    await openGlobal(freshTab, touch);
+    await expect(retry).toBeEnabled();
+    await freshTab.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(account(freshTab)).toContainText(alias);
+    await expect(retry).toHaveCount(0);
     await freshTab.close();
     await observing.close();
     assert.equal(await returning.evaluate(email => JSON.stringify({ ...localStorage, ...sessionStorage }).includes(email), mailA), false);

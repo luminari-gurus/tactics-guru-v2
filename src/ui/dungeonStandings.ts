@@ -214,7 +214,11 @@ export function mountDungeonStandings(
   };
   window.addEventListener('pagehide', clearOnPageHide, { signal: subscriptions.signal });
   return {
-    setVisible(value: boolean) { visible = value; if (visible) refresh(); },
+    setVisible(value: boolean) {
+      if (visible === value) return;
+      visible = value;
+      if (visible) refresh();
+    },
     updateProfile,
     dispose: () => subscriptions.abort(),
   };
