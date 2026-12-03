@@ -24,7 +24,8 @@ export const FULL_BIOME_ENCOUNTER_POLICY = 'dungeon-encounters-v3';
 export const GRASSLAND_DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v4';
 export const FOREST_DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v5';
 export const ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v6';
-export const CURRENT_DUNGEON_ENCOUNTER_POLICY = ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY;
+export const OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v7';
+export const CURRENT_DUNGEON_ENCOUNTER_POLICY = OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY;
 export const ENEMY_SCALING_POLICY = 'enemy-depth-v1';
 export const LEGACY_ENCOUNTER_POLICY = 'legacy-fixed-v1';
 export const PARTY_SCALING_POLICY = 'enemy-party-v1';
@@ -52,6 +53,11 @@ const expandedPolicies = {
     selectionStream: FULL_BIOME_ENCOUNTER_POLICY, requiresEndlessScaling: true,
   },
   [ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY]: {
+    biomes: BIOMES, catalog: allProceduralDungeonEncounterCatalog,
+    identity: allProceduralDungeonEncounterIdentity, content: fullBiomeDungeonBattleCatalog,
+    selectionStream: FULL_BIOME_ENCOUNTER_POLICY, requiresEndlessScaling: true,
+  },
+  [OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY]: {
     biomes: BIOMES, catalog: allProceduralDungeonEncounterCatalog,
     identity: allProceduralDungeonEncounterIdentity, content: fullBiomeDungeonBattleCatalog,
     selectionStream: FULL_BIOME_ENCOUNTER_POLICY, requiresEndlessScaling: true,

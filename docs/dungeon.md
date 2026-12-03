@@ -74,6 +74,28 @@ Exploration uses a single cardinal step per arrow or WASD press while exploratio
 
 Each initial/accepted position reveals a Manhattan-radius-two diamond, including through walls; this is awareness, not combat LOS. Revealed/visited cell indices are bounded, sorted and unique. Visible uncleared encounters use `N` (Normal), `E` (Elite), `V` (Vault) or `G` (Guardian). Adjacent encounters also show a direction and short roster name. Cleared encounters retain `✓` and remaining loot uses `◆`. A small loot overlay remains visible when the party, a live encounter or a stair shares that cell. The same full tile is the interaction target. Visible text identifies pile contents, including beneath the party, without requiring hover. Upstairs markers appear only on floors 2 and above. Downstairs markers appear after the floor’s final encounter is cleared, independently of uncollected ground loot. A legacy pending choice retains its original restriction until resolved once. Both stairs still require discovery: unlocking descent does not reveal its cell. These presentation rules are derived again on reload and return travel; travel validation remains unchanged. Completion derives from the existing encounter boundary. Exploration POIs are seeded without replacement from legal cells excluding both stairs, with stable enemy-1/2/3 IDs and slots. Their exploration-v1 seed is independent of terrain, battle, reward and encounter-selection streams. On a newly descended floor, if a marker would occupy a cardinal neighbor of the arrival stair, placement is redrawn deterministically with all those neighbors reserved. Adjusted positions are stored in the movable exploration format so the party can step off the landing before engaging. Reused guardian rosters and existing rewards do not imply new named-boss abilities or vault loot.
 
+Fresh local journeys using `dungeon-encounters-v7` use safe placement on the
+first floor and every newly generated floor. All hostile markers start outside a
+Manhattan radius of three from arrival. A player step and a wandering enemy step
+can close that distance by two tiles, leaving at least two tiles of separation.
+Chasing and blocking profiles can detect farther away, so they hold on the first
+accepted exploration step. The saved movement counter resumes normal pursuit on
+the next step, including after reload. A deliberate step onto an enemy still
+uses the ordinary encounter confirmation.
+
+The guardian starts at the legal tile with the longest shortest walkable route
+from arrival, with ties settled by row-major tile order. Both stairs and the
+spawn buffer are reserved. Even the smallest valid geometry has enough connected
+tiles for this buffer after excluding both stairs, including the generator's
+bounded fallback. Other encounter placements draw from the remaining tiles
+using the independent `dungeon-spawn-v1` stream.
+
+The encounter policy in each save pins its exploration behavior. Existing
+compatible saves and ranked-dungeon-v1 attempts keep their original placement
+and pursuit rules. Older builds cannot admit v7 journeys. A ranked rollout
+requires a separate ranked ruleset that pins v7, with replay support for both
+boards during the transition.
+
 Simple/Legacy 8-bit art is view-local. Art changes, delayed/failed image loading and rotation preserve authoritative state and RNG; unavailable artwork uses Simple fallback. `/map` retains its independent generator/biome/art inspection controls. Dungeon discovery never grants scouting, trap or cache rewards (#175).
 
 `dungeon-seeds-v1` hashes the run seed, positive safe-integer depth, purpose and encounter slot. Floor, battle and reward purposes are separate. No mutable battle RNG is consumed by floor generation, rendering, travel or previews. Floor descriptors retain template/generator/biome versions and the map hash. Battle descriptors retain their own source identity/hash. Changes to rules, RNG, catalog or templates invalidate compatibility rather than silently rerolling saved progress.

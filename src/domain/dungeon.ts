@@ -2,6 +2,7 @@ import { generatedBattlefieldMapId } from '../content/battlefieldTypes';
 import { awardHero, progressHero, readProgressHero } from './progression';
 import { HERO_PROGRESSION } from '../content/progression';
 import { freshArrivalExploration, freshExploration, readExploration, movableExploration, visit, poiCell, neighbors, type Exploration } from './exploration';
+import { freshSafeExploration } from './dungeonSpawn';
 import { HERO_IDS } from '../content/constants';
 import { dungeonContent, DUNGEON_TEMPLATE } from '../content/dungeon';
 import type { ContentCatalog } from '../content/types';
@@ -18,7 +19,7 @@ import { resolveBattlefield, sameBattlefield, layoutSeed, type BattlefieldDescri
 import { createBattle } from './turns';
 import { hasHealGoblinCap, readBattleState } from './battle';
 import type { BattleState } from './types';
-import { CURRENT_DUNGEON_ENCOUNTER_POLICY, DUNGEON_ENCOUNTER_POLICY, isSeededEncounterPolicy, LEGACY_ENCOUNTER_POLICY, dungeonBiome, legacyDungeonEncounter, selectDungeonEncounter, readDungeonEncounterSelection,
+import { CURRENT_DUNGEON_ENCOUNTER_POLICY, DUNGEON_ENCOUNTER_POLICY, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, isSeededEncounterPolicy, LEGACY_ENCOUNTER_POLICY, dungeonBiome, legacyDungeonEncounter, selectDungeonEncounter, readDungeonEncounterSelection,
   encounterBattleCatalog, projectDungeonEnemies, type EncounterSelection, type DungeonEncounterPolicy } from './dungeonEncounters';
 import { readBattlefieldDescriptor } from './battlefield';
 import { encounterHpLimit } from './effects';
@@ -162,7 +163,8 @@ export function freshDungeon(id: string, seed: number, encounterPolicy: DungeonE
   if (!/^[A-Za-z0-9-]{1,64}$/.test(id) || !seedOk(seed)) throw new RangeError('Invalid dungeon identity');
   if (encounterPolicy !== LEGACY_ENCOUNTER_POLICY && !isSeededEncounterPolicy(encounterPolicy)) throw new RangeError('Invalid encounter policy');
   const descriptor = floorDescriptor(seed, 1, undefined, encounterPolicy);
-  return { id, seed, encounterPolicy, revision: 0, depth: 1, floors: [{ descriptor, position: descriptor.upstairs, completed: 0, exploration: freshExploration(descriptor.seed, descriptor.upstairs, floorMap(descriptor)) }],
+  const explore = encounterPolicy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY ? freshSafeExploration : freshExploration;
+  return { id, seed, encounterPolicy, revision: 0, depth: 1, floors: [{ descriptor, position: descriptor.upstairs, completed: 0, exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor)) }],
     party: HERO_IDS.map(heroId => progressHero(heroId, 0, dungeonContent.catalog.heroes[heroId].stats.maxHp, dungeonContent.catalog)),
     ownership: emptyItemOwnership(), phase: 'ready', offer: null, activeBattle: null, battlefield: null,
     ...(tracking ? { stats: freshRunStats() } : {}) };
@@ -441,7 +443,8 @@ export function travelDungeon(s: DungeonState, direction: 'ascend' | 'descend', 
   floors[s.depth - 1] = { ...current, position: direction === 'descend' ? current.descriptor.downstairs : current.descriptor.upstairs };
   if (depth > floors.length) {
     const descriptor = floorDescriptor(s.seed, depth, undefined, s.encounterPolicy);
-    floors = [...floors, { descriptor, position: descriptor.upstairs, completed: 0, exploration: freshArrivalExploration(descriptor.seed, descriptor.upstairs, floorMap(descriptor)) }];
+    const explore = s.encounterPolicy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY ? freshSafeExploration : freshArrivalExploration;
+    floors = [...floors, { descriptor, position: descriptor.upstairs, completed: 0, exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor)) }];
   }
   return advance(s, { depth, floors });
 }
@@ -575,7 +578,13 @@ function moveDungeonEnemies(s: DungeonState, previousPlayer: number): DungeonSta
   // same-speed wanderer/pursuer can step diagonally away on every approach.
   // Reserve held cells as well: inactive markers are ignored by stepMovement's
   // occupancy check (normally they represent cleared encounters).
-  const held = exploration.pois.filter(p => !cleared.includes(p.encounterSlot) && neighbors(f.position, map.width, map.height).includes(poiCell(p, map.width)));
+  // Chasers can detect beyond the physical buffer. Pause pursuit during the
+  // first accepted step on a fresh floor; the persisted cadence expires it.
+  const firstSafeStep = s.encounterPolicy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY && exploration.movement!.step === 0;
+  const adjacent = neighbors(f.position, map.width, map.height);
+  const held = exploration.pois.filter(p => !cleared.includes(p.encounterSlot) &&
+    (adjacent.includes(poiCell(p, map.width)) ||
+      firstSafeStep && DEFAULT_BEHAVIORS.some(behavior => behavior.id === p.id && behavior.kind !== 'passive')));
   const stationary = [...cleared, ...held.map(p => p.encounterSlot)];
   const moved = stepMovement({world:{map,placementVersion:'markers-v1',markers:[player,...exploration.pois]},behaviors:DEFAULT_BEHAVIORS,
     rng:exploration.movement!.rng,step:exploration.movement!.step}, stationary.map(i=>`enemy-${i+1}` as 'enemy-1'|'enemy-2'|'enemy-3'),
