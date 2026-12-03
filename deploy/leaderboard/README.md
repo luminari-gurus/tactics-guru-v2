@@ -193,6 +193,14 @@ Each private response uses `Cache-Control: no-store`. Browser callers send the
 provider token in `Authorization: Bearer …` and use an allowed frontend origin.
 [Supabase Auth user lookup](https://supabase.com/docs/reference/javascript/auth-getuser)
 
+Keep Auth's access-token lifetime at its short default of one hour. Set the
+Supabase Auth **Inactivity timeout** to 30 days in each leaderboard project
+where the provider plan supports it. The browser also enforces that window
+locally and refreshes on app visits. The provider setting enforces the deadline
+for refresh grants at Supabase itself. Use separate Supabase projects for
+staging and production.
+[Supabase session settings](https://supabase.com/docs/guides/auth/sessions)
+
 | Route under `/leaderboard/account` | Result |
 | --- | --- |
 | `POST /session` | Create or return the caller's `{ id, alias }` profile. A new profile has `alias: null`. |

@@ -35,7 +35,25 @@ async function provider(t, directory) {
   const codes = new Map();
   const users = new Map();
   const sessions = new Map();
+  const refreshTokens = new Map();
+  const refreshes = [];
   const flags = { rateLimited: false, userOffline: false, logoutOffline: false };
+
+  function issue(response, email, sessionId = randomUUID()) {
+    if (!users.has(email)) users.set(email, randomUUID());
+    const subject = users.get(email);
+    const expiresIn = 3600;
+    const claims = { iss: origin + '/auth/v1', sub: subject, exp: Math.floor(Date.now() / 1000) + expiresIn,
+      aud: 'authenticated', role: 'authenticated', session_id: sessionId, jti: randomUUID() };
+    const encode = data => Buffer.from(JSON.stringify(data)).toString('base64url');
+    const unsigned = `${encode({ alg: 'HS256' })}.${encode(claims)}`;
+    const token = `${unsigned}.${createHmac('sha256', secret).update(unsigned).digest('base64url')}`;
+    const refreshToken = randomUUID();
+    sessions.set(token, { id: subject, email, email_confirmed_at: new Date().toISOString(), sessionId });
+    refreshTokens.set(refreshToken, { email, sessionId });
+    return json(response, 200, { access_token: token, expires_in: expiresIn, refresh_token: refreshToken });
+  }
+
   const server = createServer({ cert: await readFile(certFile), key: await readFile(keyFile) }, async (request, response) => {
     response.setHeader('Access-Control-Allow-Origin', webOrigin);
     response.setHeader('Access-Control-Allow-Headers', 'apikey, authorization, content-type');
@@ -73,16 +91,16 @@ async function provider(t, directory) {
       const challenge = createHash('sha256').update(body.code_verifier).digest('base64url');
       if (!mail || challenge !== mail.challenge) return json(response, 400, {});
       codes.delete(body.auth_code);
-      if (!users.has(mail.email)) users.set(mail.email, randomUUID());
-      const subject = users.get(mail.email);
-      const expiresIn = mail.email === 'expires@example.invalid' ? 15 : 3600;
-      const claims = { iss: origin + '/auth/v1', sub: subject, exp: Math.floor(Date.now() / 1000) + expiresIn,
-        aud: 'authenticated', role: 'authenticated', session_id: randomUUID() };
-      const encode = data => Buffer.from(JSON.stringify(data)).toString('base64url');
-      const unsigned = `${encode({ alg: 'HS256' })}.${encode(claims)}`;
-      const token = `${unsigned}.${createHmac('sha256', secret).update(unsigned).digest('base64url')}`;
-      sessions.set(token, { id: subject, email: mail.email, email_confirmed_at: new Date().toISOString() });
-      return json(response, 200, { access_token: token, expires_in: expiresIn, refresh_token: 'fixture-refresh-token' });
+      return issue(response, mail.email);
+    }
+    if (request.method === 'POST' && url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'refresh_token') {
+      const { refresh_token: token } = JSON.parse(await fromStream(request));
+      refreshes.push(token);
+      await flags.refreshGate;
+      const existing = refreshTokens.get(token);
+      if (!existing) return json(response, 400, { error_code: 'refresh_token_not_found' });
+      refreshTokens.delete(token);
+      return issue(response, existing.email, existing.sessionId);
     }
     const token = request.headers.authorization?.replace(/^Bearer /, '');
     if (request.method === 'GET' && url.pathname === '/auth/v1/user') {
@@ -92,7 +110,11 @@ async function provider(t, directory) {
     }
     if (request.method === 'POST' && url.pathname === '/auth/v1/logout' && url.searchParams.get('scope') === 'local') {
       if (flags.logoutOffline) return json(response, 503, {});
-      return response.writeHead(sessions.delete(token) ? 204 : 401).end();
+      const session = sessions.get(token);
+      if (!session) return response.writeHead(401).end();
+      for (const [access, user] of sessions) if (user.sessionId === session.sessionId) sessions.delete(access);
+      for (const [refresh, user] of refreshTokens) if (user.sessionId === session.sessionId) refreshTokens.delete(refresh);
+      return response.writeHead(204).end();
     }
     json(response, 404, {});
   });
@@ -100,7 +122,7 @@ async function provider(t, directory) {
   await once(server, 'listening');
   const origin = `https://127.0.0.1:${server.address().port}`;
   t.after(() => new Promise(resolve => server.close(resolve)));
-  return { origin, certFile, flags, messages, users, sessions,
+  return { origin, certFile, flags, messages, users, sessions, refreshTokens, refreshes,
     mailUrl: email => `${origin}/mail?id=${messages.get(email).id}` };
 }
 
@@ -511,12 +533,75 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
   const web = await preview({ base, configLoader: 'bundle', build: { outDir }, preview: { host: '127.0.0.1', port: 4175, strictPort: true } });
   t.after(() => web.close());
 
-  let publishedRows;
-  for (const [name, engine, descriptor] of [
+  const profiles = [
     ['desktop Chromium', chromium, 'Desktop Chrome'],
     ['portrait touch WebKit', webkit, 'iPhone 13'],
     ['landscape touch WebKit', webkit, 'iPhone 13 landscape'],
-  ]) await t.test(name, async sub => {
+  ];
+
+  for (const [name, engine, descriptor] of profiles) await t.test(`session renewal on ${name}`, async sub => {
+    const { defaultBrowserType: _, screen: __, ...device } = devices[descriptor];
+    const touch = !!device.hasTouch;
+    const browser = await engine.launch(engine === chromium
+      ? { channel: 'chromium', executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE }
+      : { executablePath: process.env.PLAYWRIGHT_WEBKIT_EXECUTABLE });
+    sub.after(() => browser.close());
+    const context = await browser.newContext({ ...device, ignoreHTTPSErrors: true });
+    const returning = await context.newPage();
+    // This account needs no feature-flag access to use the Settings sign-out control.
+    await context.route('https://us.i.posthog.com/flags/?v=2', route => route.fulfill({ json: { flags: {} } }));
+    const email = `renew-${name.replaceAll(' ', '-').toLowerCase()}@example.invalid`;
+    await returning.goto(home);
+    await openRecords(returning, touch);
+    await openGlobal(returning, touch);
+    await send(returning, email, touch);
+    await expect(account(returning).getByRole('status')).toContainText('Check your email.');
+    await returning.goto(auth.mailUrl(email));
+    await expect(recordsPanel(returning)).toContainText('unavailable for this player');
+
+    const stored = () => returning.evaluate(() => {
+      const key = Object.keys(localStorage).find(key => key.startsWith('tactics-guru:account:') && key.endsWith(':session'));
+      return { key, ...JSON.parse(localStorage.getItem(key)) };
+    });
+    const day = 86_400_000;
+    const beforeRenewal = await stored();
+    const setSessionTimes = (expiresIn, renewIn) => returning.evaluate(({ key, expiresIn, renewIn }) => {
+      const session = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...session, expiresAt: Date.now() + expiresIn,
+        renewal: { ...session.renewal, until: Date.now() + renewIn } }));
+    }, { key: beforeRenewal.key, expiresIn, renewIn });
+    await setSessionTimes(-1000, day);
+    const gate = Promise.withResolvers();
+    auth.flags.refreshGate = gate.promise;
+    const simultaneous = await context.newPage();
+    const refreshUrl = auth.origin + '/auth/v1/token?grant_type=refresh_token';
+    try {
+      await Promise.all([returning.waitForRequest(refreshUrl), returning.reload()]);
+      await simultaneous.goto(home);
+      await expect(simultaneous.getByRole('button', { name: 'New Game', exact: true })).toBeVisible();
+    } finally {
+      gate.resolve();
+      delete auth.flags.refreshGate;
+    }
+    await expect.poll(async () => (await stored()).renewal?.token).not.toBe(beforeRenewal.renewal.token);
+    assert.ok((await stored()).renewal.until > Date.now() + 29 * day);
+    assert.equal(auth.refreshes.filter(token => token === beforeRenewal.renewal.token).length, 1);
+    for (const tab of [returning, simultaneous]) {
+      await activateButton(tab.getByRole('button', { name: 'Settings', exact: true }), touch);
+      await expect(account(tab).getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+    }
+    const afterRenewal = await stored();
+    await setSessionTimes(-1000, -1000);
+    await returning.reload();
+    await openRecords(returning, touch);
+    await openGlobal(returning, touch);
+    await expect(account(returning).getByLabel('Email address')).toBeVisible();
+    await expect(account(simultaneous).getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+    assert.equal(auth.refreshes.includes(afterRenewal.renewal.token), false);
+  });
+
+  let publishedRows;
+  for (const [name, engine, descriptor] of profiles) await t.test(name, async sub => {
     const isChromium = engine === chromium;
     const { defaultBrowserType: _, screen: __, ...device } = devices[descriptor];
     const touch = !!device.hasTouch;
@@ -666,7 +751,11 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await freshTab.close();
     await observing.close();
     assert.equal(await returning.evaluate(email => JSON.stringify({ ...localStorage, ...sessionStorage }).includes(email), mailA), false);
-    assert.equal(await returning.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }).includes('fixture-refresh-token')), false);
+    const storedAccount = () => returning.evaluate(() => {
+      const key = Object.keys(localStorage).find(key => key.startsWith('tactics-guru:account:') && key.endsWith(':session'));
+      return { key, ...JSON.parse(localStorage.getItem(key)) };
+    });
+    assert.equal(auth.refreshTokens.get((await storedAccount()).renewal.token)?.email, mailA);
 
     await expect(account(returning)).not.toContainText(firstProfile.id);
     returning.on('request', recordExchange);
@@ -878,17 +967,6 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(account(returning).getByRole('status')).toContainText('server could not confirm sign-out');
     auth.flags.logoutOffline = false;
     await showRecordsFromSettings(returning, touch);
-    await returning.clock.install();
-    await send(returning, 'expires@example.invalid', touch);
-    await expect(account(returning).getByRole('status')).toContainText('Check your email.');
-    await returning.goto(auth.mailUrl('expires@example.invalid'));
-    await expect(recordsPanel(returning)).toContainText('unavailable for this player');
-    await expect(recordsPanel(a)).toContainText('unavailable for this player');
-    await returning.clock.fastForward(20_000);
-    await expect(account(returning).getByRole('status')).toContainText('Your session has ended.');
-    await expect(account(a).getByRole('status')).toContainText('Your session has ended.');
-    await expect(account(b)).toContainText(alias);
-
     const disposableEmail = name.replaceAll(' ', '-').toLowerCase() + '-delete@example.invalid';
     await send(returning, disposableEmail, touch);
     await expect(account(returning).getByRole('status')).toContainText('Check your email.');

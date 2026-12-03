@@ -4,6 +4,9 @@ import { PlayerAccount } from '../../src/accounts/playerAccount';
 const config = { api: 'https://api.example.com', provider: 'https://auth.example.com', key: 'sb_publishable_fixture' };
 const originalOwner = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const nextOwner = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const login = 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const day = 86_400_000;
+const refreshUrl = `${config.provider}/auth/v1/token?grant_type=refresh_token`;
 
 function storage() {
   const entries = new Map<string, string>();
@@ -15,9 +18,18 @@ function storage() {
 }
 
 const fetchAccount = vi.fn<typeof fetch>();
+const requestsTo = (url: string) => fetchAccount.mock.calls.filter(([input]) => String(input) === url);
 
 beforeEach(() => {
   vi.useFakeTimers();
+  const locks = new Map<string, Promise<unknown>>();
+  vi.stubGlobal('navigator', { onLine: true, locks: {
+    request<T>(name: string, callback: () => T) {
+      const next = (locks.get(name) ?? Promise.resolve()).then(callback);
+      locks.set(name, next.catch(() => undefined));
+      return next;
+    },
+  } });
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('location', { origin: 'https://game.example.com' });
   vi.stubGlobal('localStorage', storage());
@@ -67,4 +79,109 @@ test('shares the expired capture owner without authorizing private reads', async
   }
   expect(fetchAccount).not.toHaveBeenCalled();
   expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ expiredOwner: originalOwner });
+});
+
+function jwt(signature: string, subject = originalOwner) {
+  const claims = { iss: `${config.provider}/auth/v1`, sub: subject, session_id: login };
+  return `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.${signature}`;
+}
+
+function seedRenewable(age: number, accessLifetime = -1000) {
+  const key = new PlayerAccount(config).rankedNamespace;
+  localStorage.setItem(key, JSON.stringify({ owner: originalOwner, token: jwt('initial'),
+    expiresAt: Date.now() + accessLifetime, renewal: { id: login, token: 'initial-refresh', until: Date.now() + 30 * day - age } }));
+  return key;
+}
+
+function rotation(subject?: string) {
+  return Response.json({ access_token: jwt('rotated', subject), refresh_token: 'rotated-refresh', expires_in: 3600 });
+}
+
+test('renews expired access on app visits and shares a single rotation across concurrent tabs', async () => {
+  const key = seedRenewable(29 * day);
+  fetchAccount.mockImplementation(async input => String(input) === refreshUrl ? rotation() : Response.json({ id: originalOwner, alias: 'Original' }));
+  const first = new PlayerAccount(config);
+  const second = new PlayerAccount(config);
+  expect(first.expiredRankedOwner).toBe(originalOwner);
+  await vi.advanceTimersByTimeAsync(0);
+  window.dispatchEvent(Object.assign(new Event('storage'), { key }));
+  expect(first.rankedOwner).toBe(originalOwner);
+  expect(second.rankedOwner).toBe(originalOwner);
+  expect(requestsTo(refreshUrl)).toHaveLength(1);
+  expect(JSON.parse(requestsTo(refreshUrl)[0][1]?.body as string)).toEqual({ refresh_token: 'initial-refresh' });
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ token: jwt('rotated'),
+    expiresAt: Date.now() + 3_600_000, renewal: { token: 'rotated-refresh', until: Date.now() + 30 * day } });
+});
+
+test('does not contact the provider at the 30-day inactivity boundary', async () => {
+  const key = seedRenewable(30 * day, 1000);
+  const account = new PlayerAccount(config);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(account.canConnect).toBe(false);
+  expect(account.expiredRankedOwner).toBe(originalOwner);
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ expiredOwner: originalOwner });
+  expect(fetchAccount).not.toHaveBeenCalled();
+});
+
+test('an offline visit and temporary refresh failure preserve the same credentials until reconnect', async () => {
+  const key = seedRenewable(5 * day);
+  const before = localStorage.getItem(key);
+  vi.stubGlobal('navigator', { ...navigator, onLine: false });
+  const account = new PlayerAccount(config);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchAccount).not.toHaveBeenCalled();
+  expect(account.rankedOwner).toBeUndefined();
+  expect(account.expiredRankedOwner).toBe(originalOwner);
+  vi.stubGlobal('navigator', { ...navigator, onLine: true });
+  fetchAccount.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  window.dispatchEvent(new Event('online'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(localStorage.getItem(key)).toBe(before);
+  expect(account.canConnect).toBe(true);
+
+  fetchAccount.mockResolvedValueOnce(rotation()).mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  window.dispatchEvent(new Event('online'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(account.rankedOwner).toBe(originalOwner);
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ renewal: { token: 'rotated-refresh' } });
+});
+
+test.each(['signed out', 'switched accounts'])('discards a refresh result after another tab has %s', async action => {
+  const key = seedRenewable(5 * day, 60_000);
+  let finishRefresh!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finishRefresh = resolve; });
+  fetchAccount.mockImplementation(async input => String(input) === refreshUrl ? pending : new Response(null, { status: 204 }));
+  const returning = new PlayerAccount(config);
+  const settings = new PlayerAccount(config);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(requestsTo(refreshUrl)).toHaveLength(1);
+  await settings.signOut(settings.sessionRevision);
+  if (action === 'switched accounts') seedSession(key, nextOwner, 'next.fixture.token');
+  const afterSignOut = localStorage.getItem(key);
+  finishRefresh(rotation());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(localStorage.getItem(key)).toBe(afterSignOut);
+  expect(returning.rankedOwner).toBe(action === 'switched accounts' ? nextOwner : undefined);
+  expect(requestsTo(refreshUrl)).toHaveLength(1);
+});
+
+test.each(['provider revocation', 'leaderboard revocation', 'different provider identity'])('%s requires a new email link', async reason => {
+  const key = seedRenewable(day);
+  fetchAccount.mockResolvedValueOnce(reason === 'provider revocation'
+    ? Response.json({ error_code: 'refresh_token_not_found' }, { status: 400 })
+    : rotation(reason === 'different provider identity' ? nextOwner : originalOwner));
+  if (reason === 'leaderboard revocation') fetchAccount.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const account = new PlayerAccount(config);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(account.canConnect).toBe(false);
+  expect(account.expiredRankedOwner).toBe(originalOwner);
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ expiredOwner: originalOwner });
+});
+
+test('a different leaderboard environment does not read or renew the session', async () => {
+  seedRenewable(day);
+  const staging = new PlayerAccount({ ...config, api: 'https://staging.example.com' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(staging.canConnect).toBe(false);
+  expect(fetchAccount).not.toHaveBeenCalled();
 });

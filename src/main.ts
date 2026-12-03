@@ -9,6 +9,10 @@ import { reportApplicationLoadFailure } from './diagnostics/applicationLoadFailu
 const { route } = appEntry;
 // Menu, dungeon and the /qbert prototype have no approved collection taxonomy.
 if (route !== 'menu' && route !== 'dungeon' && route !== 'qbert') startTelemetry();
+// Direct links to the other gameplay modes bypass the menu and Dungeon account clients.
+if ((route === 'battle' || route === 'run') && import.meta.env.VITE_LEADERBOARD_API_ORIGIN) {
+  void import('./accounts/playerAccount').then(({ createPlayerAccount }) => createPlayerAccount()).catch(() => {});
+}
 try {
   if (route === 'menu') {
     const accountCallback = consumeAccountCallback();

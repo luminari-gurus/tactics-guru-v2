@@ -58,7 +58,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   let sharedChange = false;
 
   function showCurrentSession() {
-    if (client.expiresAt !== undefined) void update(refreshProfile, 'Connecting to your account…');
+    if (client.canConnect) void update(refreshProfile, 'Connecting to your account…');
     else {
       status.textContent = messages.sessionEnded;
       render();
@@ -157,7 +157,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     const previousEmail = controls.querySelector<HTMLInputElement>('input[type=email]')?.value ?? '';
     const previousAlias = controls.querySelector<HTMLInputElement>('input[name=alias]')?.value;
     controls.replaceChildren();
-    if (client.expiresAt !== undefined) {
+    if (client.canConnect) {
       const revision = client.sessionRevision;
       if (profile) {
         if (!manage) {
