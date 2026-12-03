@@ -134,6 +134,34 @@ function evidence(state:DungeonState=session.snapshot){
 }
 function stop(){cancelAutomaticStep();clearBattleLogExport();defeatScreen=null;defeatRankedStatus=undefined;loadGeneration++;deferredStart=null;loading=false;loadError=false;playing=false;host=null;engine?.scene.stop('battle');engine?.pause();controls.hidden=true;container.style.visibility='hidden';playtime?.sync();}
 const goToMenu = () => location.replace(routeHref('menu', import.meta.env.BASE_URL));
+let endingRun=false;
+function requestEndRun(){
+ if(!live||startup||replacing||loading||endingRun||dialogs.open||session.phase==='defeat'||
+  (playing ? host?.session.state.outcome!=='ongoing' : submittingStep))return;
+ const invoker=document.activeElement as HTMLElement|null;
+ const cancel=()=>{};
+ const confirm=async()=>{
+  if(endingRun)return;
+  endingRun=true;
+  dialogs.showChoices('Ending dungeon','Ending your journey on this device…',[],null,{focusTitle:true});
+  try {
+   await session.flushPlaytime();
+   if(!live)return;
+   if(await session.endRun()){
+    if(!live)return;
+    clearPendingDefeat();stop();goToMenu();return;
+   }
+   if(live)dialogs.showChoices('Could not end dungeon',session.status,[
+    {id:'dungeon-end-close',label:'Close',run:cancel},
+   ],cancel,{focusTitle:true,returnFocus:()=>invoker});
+  }finally{endingRun=false;}
+ };
+ dialogs.showChoices('End Run?', 'Permanently end this dungeon? It will no longer be resumable. Ranked attempts are abandoned without a leaderboard score.',[
+  {id:'dungeon-cancel-end',label:'Cancel',run:cancel},
+  {id:'dungeon-confirm-end',label:'End Run',keepOpen:true,run:()=>void confirm()},
+ ],cancel,{focusTitle:true,returnFocus:()=>invoker});
+}
+
 const explorationTools = el('div');
 const lastBattleExport = el('button','Export last battle log');
 lastBattleExport.type='button';
@@ -193,7 +221,7 @@ function render(){
   // Recovery and replacement confirmation can open before a run is selected.
   screen.replaceChildren();
  }else {
-  renderDungeon(screen,state,session,dialogs,{start,recover:storage?recovery:undefined,restart:requestNew},cache,mapView,explorationTools);
+  renderDungeon(screen,state,session,dialogs,{start,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined},cache,mapView,explorationTools);
   if(loadError){
    const error=el('p',storage?'Could not load the encounter. Reload the page to try again, or open Save recovery.':'Could not load the encounter. Reload the page to try again, or start a new dungeon.');
    error.id='dungeon-load-error';error.tabIndex=-1;error.setAttribute('role','alert');
@@ -593,7 +621,7 @@ async function start(){
     const state=session.snapshot,title=`Dungeon · Floor ${state.depth} · ${dungeonBiomeLabel(state)} · ${dungeonEncounterLabel(state,state.floors[state.depth-1].exploration.active ?? state.floors[state.depth-1].completed)}`;
     document.querySelector<HTMLElement>('#battle-heading h1')!.textContent=title;
     document.querySelector<HTMLElement>('#board-caption')!.textContent='Tap to select · Drag to pan · Wheel/pinch to zoom · Arrows and Enter to select';
-    restart.textContent='Start new dungeon';persistence.hidden=false;persistence.replaceChildren(...(storage?[button('Save recovery',recovery)]:[]),el('span',session.status), returnLink());
+    restart.textContent='Start new dungeon';persistence.hidden=false;persistence.replaceChildren(...(storage?[button('Save recovery',recovery),button('End Run',requestEndRun)]:[]),el('span',session.status), returnLink());
     host={catalog:battle.catalog,session:battle,dialogs,sound,showOutcomeCutscenes:true,rememberDefeat,guidance:guidanceForRun(state.id),modalTransition:()=>{},ended:exportBattleLog=>{
      if(!live||!playing||generation!==loadGeneration)return;
      // This callback follows encounter-return presentation (including #397's
@@ -653,6 +681,7 @@ if(!storage){
  const entryIntent=consumeEntryIntent();
  const review=session.inspect();
  void session.history?.reconcileDungeonDefeat(review);
+ session.history?.reconcileDungeonEnds();
  if (entryIntent === 'ranked-recovery') {
   void prepareRankedRecovery();
  } else if(entryIntent==='new'){

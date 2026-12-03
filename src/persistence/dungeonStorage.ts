@@ -4,6 +4,8 @@ import { hobgoblinEncounterIdentity } from '../content/dungeonEncounters';
 import { hashJson } from '../domain/contentIdentity';
 import { preserveDungeonReplacement } from './dungeonReplacementReceipt';
 import type { RunStorageProvider } from './runStorage';
+import { dungeonEndKey, isDungeonEnded } from './dungeonEndReceipt';
+import type { RunRecord } from '../domain/runRecords';
 export const DUNGEON_KEYS = { primary: 'tactics-guru:phaser:dungeon:primary:v1', backup: 'tactics-guru:phaser:dungeon:backup:v1' } as const;
 export const DUNGEON_BACKUP_CHECKPOINT_KEY = 'tactics-guru:phaser:dungeon:backup-sight:v1';
 export const DUNGEON_RECENT_BACKUP_KEY = 'tactics-guru:phaser:dungeon:backup-recent:v1';
@@ -81,6 +83,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
         if (text === null) return { status: 'missing', text };
         const result = read(text);
         if (!result.ok) return { status: 'invalid', text, reason: result.reason };
+        if (isDungeonEnded(storage, result.state.id)) return { status: 'missing', text: null };
         if (key === 'backup') {
           const record = storage.getItem(DUNGEON_BACKUP_CHECKPOINT_KEY);
           if (record !== null && record.length <= 2 * DUNGEON_SAVE_MAX_BYTES) {
@@ -127,6 +130,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     const encoded = encodeDungeonWithState(state); if (!encoded.ok) return encoded;
     try {
       const storage = provider(); if (!storage) return { ok: false, reason: 'unavailable' };
+      if (isDungeonEnded(storage, state.id)) return { ok: false, reason: 'this dungeon has ended' };
       const old = inspectSlots();
       if (Object.values(old).some(s => s.status === 'unavailable')) return { ok: false, reason: 'unavailable' };
       if (Object.values(old).some(s => s.status === 'invalid')) return { ok: false, reason: 'recoveryRequired' };
@@ -308,6 +312,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     try {
       const storage = provider();
       if (!storage) return { ok: false, reason: 'unavailable' };
+      if (isDungeonEnded(storage, state.id)) return { ok: false, reason: 'this dungeon has ended' };
       if (review.primary.status === 'valid') preserveDungeonReplacement(storage, review.primary.state.id);
       if (prepare && !prepare()) return { ok: false, reason: 'could not prepare to close the previous ranked attempt' };
       const first = review.primary.status === 'valid' ? DUNGEON_KEYS.backup : DUNGEON_KEYS.primary;
@@ -380,12 +385,60 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     if (equal) uncertain = false;
     return equal;
   }
+  /** Called under the existing dungeon writer lock. The receipt is the commit point;
+   * both slots and every future writer must honor it even if cleanup is interrupted. */
+  function end(state: DungeonState, expectedPrimary: string | null | undefined, expectedBackup: Slot | undefined,
+    record: RunRecord | null): DungeonWrite {
+    try {
+      const storage = provider();
+      if (!storage) return { ok: false, reason: 'unavailable' };
+      if (isDungeonEnded(storage, state.id)) return { ok: false, reason: 'this dungeon has already ended' };
+      const review = inspect();
+      if ([review.primary, review.backup].some(slot => slot.status === 'unavailable')) return { ok: false, reason: 'unavailable' };
+      if (expectedPrimary !== undefined && review.primary.text !== expectedPrimary ||
+          expectedBackup && !sameSlot(review.backup, expectedBackup) ||
+          expectedPrimary === undefined && [review.primary, review.backup].some(slot => slot.status === 'valid' && slot.state.id === state.id) ||
+          hasSavedDungeonDefeat(review, state.id)) return { ok: false, reason: 'changed' };
+      if (review.primary.status === 'valid' && review.primary.state.id === state.id)
+        preserveDungeonReplacement(storage, state.id);
+      const key = dungeonEndKey(state.id), receipt = record ? JSON.stringify(record) : '1';
+      storage.setItem(key, receipt);
+      if (storage.getItem(key) !== receipt) return { ok: false, reason: 'uncertainWrite' };
+      // Cleanup is optional after the receipt commits. Never remove an unrelated run.
+      try { for (const slot of ['backup', 'primary'] as const) {
+        const raw = storage.getItem(DUNGEON_KEYS[slot]);
+        if (raw === null) continue;
+        const decoded = read(raw);
+        if (decoded.ok && decoded.state.id === state.id) {
+          try {
+            storage.removeItem(DUNGEON_KEYS[slot]);
+            if (slot === 'backup') {
+              storage.removeItem(DUNGEON_BACKUP_CHECKPOINT_KEY);
+              storage.removeItem(DUNGEON_RECENT_BACKUP_KEY);
+            }
+          } catch { /* The receipt still prevents resumption. */ }
+        }
+      } } catch { /* The receipt is already committed. */ }
+      return { ok: true };
+    } catch (e) { return { ok: false, reason: error(e) }; }
+  }
+  function ended(id: string) {
+    try { const storage = provider(); return !!storage && isDungeonEnded(storage, id); }
+    catch { return false; }
+  }
+  function acknowledgeEndRecord(record: RunRecord) {
+    try {
+      const storage = provider(), key = dungeonEndKey(record.id);
+      if (storage?.getItem(key) === JSON.stringify(record)) storage.setItem(key, '1');
+    } catch { /* Retry from the menu; the receipt remains durable. */ }
+  }
+
   function matchesRankedPrimary(primary: string | null | undefined) {
     try { return primary !== undefined && provider()?.getItem(DUNGEON_KEYS.primary) === primary; }
     catch { return false; }
   }
 
-  return { inspect, save, replace, remove, acknowledge, matchesRankedPrimary, clockCheckpoint, clearClockCheckpoint, lastSavedText: () => lastWritten };
+  return { inspect, save, replace, remove, end, ended, acknowledgeEndRecord, acknowledge, matchesRankedPrimary, clockCheckpoint, clearClockCheckpoint, lastSavedText: () => lastWritten };
 }
 
 // Keep requests from one document in order. A second document must not join the

@@ -1,4 +1,5 @@
-import type { DungeonInspection } from '../persistence/dungeonStorage';
+import { createDungeonStorage, type DungeonInspection } from '../persistence/dungeonStorage';
+import { pendingDungeonEndRecords } from '../persistence/dungeonEndReceipt';
 import { appendRunRecord, dungeonRunRecord, isRecorded, sealedRecordIds, sealedRecordReceipt,
   type PendingRecordReceipt, type RecordMode, type RunRecord, type RunRecords } from '../domain/runRecords';
 import { createRunRecordsStorage, type RecordsWrite, type RunRecordsStorage } from '../persistence/runRecordsStorage';
@@ -25,6 +26,17 @@ export class RunHistory {
     if (record && record.mode === this.mode) return this.commit(history => appendRunRecord(history, record));
     return Promise.resolve<RecordsWrite>({ ok: true });
   }
+  /** The end commit survives navigation or interruption before history publication. */
+  reconcileDungeonEnds() {
+    if (this.mode !== 'dungeon') return;
+    try {
+      const storage = createDungeonStorage();
+      for (const record of pendingDungeonEndRecords(localStorage)) void this.record(record).then(result => {
+        if (result.ok) storage.acknowledgeEndRecord(record);
+      });
+    } catch { /* History remains recoverable on a subsequent visit. */ }
+  }
+
   reconcileDungeonDefeat(review: DungeonInspection) {
     const selected = review.primary.status === 'valid' ? review.primary : review.backup;
     if (this.mode !== 'dungeon' || selected.status !== 'valid') return;

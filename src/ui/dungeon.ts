@@ -40,7 +40,7 @@ function portrait(name: string, src: string | undefined, size: number) {
 }
 
 export function renderDungeon(root: HTMLElement, s: DungeonState, session: DungeonSession, dialogs: BattleDialogs,
-  actions: { start: () => void; recover?: () => void; restart: () => void }, cache: FloorCache, mapView: DungeonMap, tools: HTMLElement) {
+  actions: { start: () => void; recover?: () => void; restart: () => void; end?: () => void }, cache: FloorCache, mapView: DungeonMap, tools: HTMLElement) {
   const active = root.contains(document.activeElement) ? document.activeElement : null;
   const focusId = active?.id;
   const el = dungeonElement, floor = currentFloor(s);
@@ -272,6 +272,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     after.append(travel);
     if(actions.recover)after.append(button('Save recovery',actions.recover,false,'dungeon-recovery'));
     after.append(button('Start new dungeon',actions.restart,false,'dungeon-restart'));
+    if(actions.end)after.append(button('End Run',actions.end,false,'dungeon-end-run'));
     const nav=el('nav');for(const [path,label] of [['run','Three-battle scenario'],['battle','Single battle'],['map','Map prototype']]){const a=el('a',label);a.href=`${import.meta.env.BASE_URL}${path}`;a.id=`dungeon-link-${path}`;nav.append(a);}after.append(nav);
   }
   mapView.fitPendingViewport();

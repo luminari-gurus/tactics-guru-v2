@@ -35,6 +35,7 @@ export class DungeonSession {
   private current: DungeonState;
   private battle: BattleSession | null = null;
   private disposed = false;
+  private ended = false;
   private review: DungeonInspection | null = null;
   private unsaved = false;
   private progressSaved = false;
@@ -81,12 +82,13 @@ export class DungeonSession {
   get spatialBoundary() { const {id,depth,revision}=this.current; return {id,depth,revision}; }
   get phase() { return this.current.phase; }
   /** Durable progress is independent of transient command/recovery feedback. */
-  get hasUnsavedProgress() { return this.storage !== null && (this.unsaved || !this.progressSaved); }
+  get hasUnsavedProgress() { return !this.ended && this.storage !== null && (this.unsaved || !this.progressSaved); }
   /** Saving mode stays enabled while ordinary writes are pending or need recovery. */
-  get savesProgress() { return this.storage !== null && !this.unsaved; }
+  get savesProgress() { return !this.ended && this.storage !== null && !this.unsaved; }
   private write(state: DungeonState) {
     if (!this.storage) throw Error('Testing dungeons have no save storage');
     const storage = this.storage;
+    if (storage.ended(state.id)) return { ok: false as const, reason: 'this dungeon has ended' };
     let result: ReturnType<typeof storage.save> = { ok: false, reason: 'ranked replay could not be saved' };
     const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup)).ok;
     if (this.ranked) this.ranked.save(state, write, () => storage.matchesRankedPrimary(this.expectedPrimary));
@@ -115,7 +117,7 @@ export class DungeonSession {
     if (this.history) this.history.onChange = null;
   }
   private capturePlaytime(active?: boolean) {
-    if (!this.started || !this.playtime) return false;
+    if (this.ended || !this.started || !this.playtime) return false;
     const elapsed = this.playtime.sample(active);
     if (!elapsed) return false;
     const before = this.current, stats = before.stats ?? freshRunStats('since-upgrade');
@@ -158,8 +160,12 @@ export class DungeonSession {
     });
     this.pendingWrite = pending; return pending;
   }
-  private recordEnding() { if (!this.disposed && this.history) void this.history.record(dungeonRunRecord(this.current, this.history.now())); }
+  private recordEnding() {
+    if (!this.disposed && !this.ended && !this.storage?.ended(this.current.id) && this.history)
+      void this.history.record(dungeonRunRecord(this.current, this.history.now()));
+  }
   save(quiet = false, feedback = '') {
+    if (this.ended) return Promise.resolve(false);
     // A newer save of the same lineage settles its pending predecessor's status and feedback.
     const previous = this.queuedSave;
     const request = { snapshot: this.current, quiet: quiet && (previous?.quiet ?? true),
@@ -193,6 +199,38 @@ export class DungeonSession {
     return result.ok;
   }
   ownsRanked(state: DungeonState) { return this.ranked?.owns(state) ?? false; }
+  /** End the journey, unlike abandoning only its ranked eligibility. */
+  endRun() {
+    const id = this.current.id;
+    return this.mutate(() => {
+      if (this.ended || this.disposed || !this.started || this.current.id !== id || this.current.phase === 'defeat') return false;
+      const storage = this.storage;
+      if (this.ranked && !this.ranked.canEnd(this.current)) {
+        this.report('End Run refused: the ranked attempt already finished or could not be checked. Review saved progress.');
+        return false;
+      }
+      const record = this.history ? dungeonRunRecord(this.current, this.history.now(), true) : null;
+      const owned = this.ranked?.owns(this.current);
+      const result = storage?.end(this.current, this.expectedPrimary, this.expectedBackup, record);
+      if (result && !result.ok) {
+        this.report(`End Run refused: ${result.reason}. Current progress retained. Review saved progress before retrying.`);
+        return false;
+      }
+      this.ended = true;
+      this.queuedSave = null;
+      this.progressSaved = true;
+      storage?.clearClockCheckpoint();
+      if (owned) this.ranked?.retire(this.current, 'abandoned');
+      // The end receipt also lets the outbox recover a failed/offline retirement.
+      void this.ranked?.flushRetirements();
+      if (record && this.history) void this.history.record(record).then(saved => {
+        if (saved.ok) storage?.acknowledgeEndRecord(record);
+      });
+      this.dispose();
+      return true;
+    }, false, true, { reportUnavailable: () => this.report('End Run refused: exclusive save access unavailable. Try again after the other tab finishes saving.') });
+  }
+
   abandonRanked() {
     return this.mutate(() => {
       if (this.current.phase === 'defeat' || !this.ranked?.retire(this.current, 'abandoned')) return false;
