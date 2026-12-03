@@ -3,7 +3,7 @@ import { browserCollectionAllowed } from '../telemetry/browser';
 
 const flag = 'global-leaderboard';
 
-type Account = Pick<PlayerAccount, 'rankedOwner' | 'expiresAt'>;
+type Account = Pick<PlayerAccount, 'rankedOwner' | 'expiresAt' | 'sessionRevision'>;
 
 export function leaderboardConfiguredForBrowser(): boolean {
   try { return browserCollectionAllowed(import.meta.env); }
@@ -13,6 +13,7 @@ export function leaderboardConfiguredForBrowser(): boolean {
 /** Re-evaluate for each entry; a late response must still belong to this session. */
 export async function leaderboardAccess(account?: Account): Promise<'enabled' | 'disabled' | 'unavailable'> {
   const owner = account?.rankedOwner;
+  const revision = account?.sessionRevision;
   const expiresAt = account?.expiresAt;
   if (!expiresAt || expiresAt <= Date.now()) return 'disabled';
   const env = import.meta.env;
@@ -27,8 +28,9 @@ export async function leaderboardAccess(account?: Account): Promise<'enabled' | 
     if (!response.ok) return 'unavailable';
     const data = await response.json();
     const result = data?.flags?.[flag];
-    if (data?.errorsWhileComputingFlags || result?.failed || !data?.flags ||
-      account?.rankedOwner !== owner || account.expiresAt !== expiresAt || expiresAt <= Date.now()) return 'unavailable';
+    if (data?.errorsWhileComputingFlags || result?.failed || !data?.flags
+      || account?.rankedOwner !== owner || account.sessionRevision !== revision
+      || (account.expiresAt ?? 0) <= Date.now()) return 'unavailable';
     return result?.enabled === true && !result.variant && browserCollectionAllowed(env) ? 'enabled' : 'disabled';
   } catch { return 'unavailable'; }
 }
