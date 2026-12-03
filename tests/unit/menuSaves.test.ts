@@ -3,6 +3,7 @@ import { inspectMenuSave } from '../../src/app/menuSaves';
 import { BATTLE_STORAGE_KEYS } from '../../src/persistence/battleStorage';
 import { RUN_STORAGE_KEYS } from '../../src/persistence/runStorage';
 import { createDungeonStorage, resumableDungeonSlot, DUNGEON_KEYS, DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_RECENT_BACKUP_KEY } from '../../src/persistence/dungeonStorage';
+import { dungeonEndKey } from '../../src/persistence/dungeonEndReceipt';
 import { menuFixture } from '../helpers/menuFixtures';
 
 it.each([false, true])('inspects only dungeon slots with legacy saves present (dungeon backup present: %s)', hasBackup => {
@@ -20,11 +21,25 @@ it.each([false, true])('inspects only dungeon slots with legacy saves present (d
     expect(inspectMenuSave(() => ({ getItem, setItem, removeItem }))).toMatchObject({
       primary: 'missing', backup: hasBackup ? 'valid' : 'missing', resumable: hasBackup, fromBackup: hasBackup, needsRecovery: false,
     });
-    const backupKeys = hasBackup ? [DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_RECENT_BACKUP_KEY] : [];
+    const backupKeys = hasBackup ? [dungeonEndKey('menu-test'), DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_RECENT_BACKUP_KEY] : [];
     expect(getItem.mock.calls.flat()).toEqual([...Object.values(DUNGEON_KEYS), ...backupKeys]);
     expect(setItem).not.toHaveBeenCalled();
     expect(removeItem).not.toHaveBeenCalled();
   } finally { random.mockRestore(); }
+});
+
+it('hides an ended dungeon even if both save slots still contain it', () => {
+  const text = menuFixture('dungeon');
+  const data = new Map([
+    [DUNGEON_KEYS.primary, text],
+    [DUNGEON_KEYS.backup, text],
+    [dungeonEndKey('menu-test'), '1'],
+  ]);
+  expect(inspectMenuSave(() => ({
+    getItem: key => data.get(key) ?? null,
+    setItem() { throw Error('unexpected write'); },
+    removeItem() { throw Error('unexpected removal'); },
+  }))).toMatchObject({ primary: 'missing', backup: 'missing', resumable: false, needsRecovery: false });
 });
 
 it('preserves eligibility and warnings for all dungeon slot combinations', () => {
@@ -33,6 +48,7 @@ it('preserves eligibility and warnings for all dungeon slot combinations', () =>
   for (const primary of states) for (const backup of states) {
     const provider = () => ({
       getItem(key: string) {
+        if (key !== DUNGEON_KEYS.primary && key !== DUNGEON_KEYS.backup) return null;
         const status = key === DUNGEON_KEYS.primary ? primary : backup;
         if (status === 'unavailable') throw Error('denied');
         return status === 'missing' ? null : status === 'valid' ? text : 'invalid';
