@@ -1,11 +1,11 @@
 import { assert, expect, it } from 'vitest';
 import {
-  currentFloor, floorDescriptor, floorMap, freshDungeon, freshLocalDungeon, stepDungeon, travelDungeon, type DungeonState,
+  currentFloor, floorDescriptor, floorMap, freshDungeon, freshLocalDungeon, readDungeon, stepDungeon, travelDungeon, type DungeonState,
 } from '../../src/domain/dungeon';
 import { ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { DUNGEON_SPAWN_BUFFER, freshSafeExploration } from '../../src/domain/dungeonSpawn';
-import { encounterPois, neighbors, poiCell } from '../../src/domain/exploration';
+import { encounterPois, freshExploration, neighbors, poiCell } from '../../src/domain/exploration';
 import { BIOMES } from '../../src/map/biomes';
 import { generateMap, sizedLayoutOrFallback, type GeneratedMap, type MapCell } from '../../src/map/generate';
 import { rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions';
@@ -163,4 +163,12 @@ it('keeps ranked v1 and existing compatible saves on the original placement and 
   assert(nearby !== undefined);
   const before = atCell(previous, floor.position);
   expect(step(restore(before), nearby)).toEqual(step(before, nearby));
+});
+
+it('rejects an original fixed-placement exploration payload under the new policy', () => {
+  const state = freshLocalDungeon('wrong-spawn-rules', 44);
+  const floor = currentFloor(state), map = floorMap(floor.descriptor);
+  expect(floor.descriptor.encounters).toHaveLength(3);
+  const legacy = freshExploration(floor.descriptor.seed, floor.position, map);
+  expect(readDungeon({ ...state, floors: [{ ...floor, exploration: legacy }] })).toEqual({ ok: false, reason: 'invalidExploration' });
 });
