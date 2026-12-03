@@ -234,8 +234,17 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
           const accessCheck = profile && earlyAccess && profile.id === restoredOwner
             && account?.sessionRevision === restoredRevision ? earlyAccess : undefined;
           earlyAccess = undefined;
-          if (profile) void (accessCheck ?? leaderboardAccess(account)).then(access => {
-            if (request !== flagRequest) return;
+          const profileRevision = account?.sessionRevision;
+          if (profile) void (async () => {
+            const access = await (accessCheck ?? leaderboardAccess(account));
+            if (accessCheck && access === 'unavailable' && request === flagRequest
+              && account?.rankedOwner === profile.id && account.sessionRevision === profileRevision) {
+              return leaderboardAccess(account);
+            }
+            return access;
+          })().then(access => {
+            if (request !== flagRequest || account?.rankedOwner !== profile.id
+              || account?.sessionRevision !== profileRevision) return;
             eligible = access === 'enabled';
             accountHeader.hidden = !eligible;
             accessStatus.textContent = eligible ? '' : access === 'disabled'

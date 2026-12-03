@@ -60,13 +60,23 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   let connectionFailed = false;
   const subscriptions = new AbortController();
 
-  window.addEventListener('online', () => {
-    if (busy || !connectionFailed) return;
+  let reconnectPending = false;
+
+  function recoverConnection() {
+    if (!live || busy || (!connectionFailed && !client.sessionUnavailable)) return;
     if (client.sessionUnavailable) void update(async () => {
       await client.recheckSession();
       return client.canConnect ? refreshProfile() : '';
     }, 'Checking account storage…');
-    else showCurrentSession();
+    else if (client.canConnect) showCurrentSession();
+  }
+
+  window.addEventListener('online', () => {
+    if (busy) {
+      reconnectPending = true;
+      return;
+    }
+    recoverConnection();
   }, { signal: subscriptions.signal });
 
   function showCurrentSession() {
@@ -84,6 +94,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   const unsubscribe = client.onSessionChanged(source => {
     profile = undefined;
     connectionFailed = false;
+    reconnectPending = false;
     emailSent = needsNewLink = false;
     controls.replaceChildren();
     onProfile?.();
@@ -118,6 +129,8 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     if (!live) return;
     if (client.expiresAt === undefined) profile = undefined;
     busy = false;
+    const reconnect = reconnectPending;
+    reconnectPending = false;
     if (sharedChange) {
       sharedChange = false;
       profile = undefined;
@@ -126,6 +139,10 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
       return;
     }
     render();
+    if (reconnect && navigator.onLine && (connectionFailed || client.sessionUnavailable)) {
+      recoverConnection();
+      return;
+    }
     if (focused && (document.activeElement === document.body || controls.contains(document.activeElement))) status.focus();
   }
 
@@ -183,6 +200,8 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     const previousAlias = controls.querySelector<HTMLInputElement>('input[name=alias]')?.value;
     controls.replaceChildren();
     if (client.sessionUnavailable) {
+      connectionFailed = true;
+      if (busy) return;
       const retry = button('Retry account connection');
       retry.dataset.accountRetry = '';
       retry.onclick = () => { void update(async () => {
