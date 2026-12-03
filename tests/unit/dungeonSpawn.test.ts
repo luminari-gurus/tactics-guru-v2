@@ -1,13 +1,14 @@
-import { assert, expect, it } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import {
-  currentFloor, floorDescriptor, floorMap, freshDungeon, freshLocalDungeon, readDungeon, stepDungeon, travelDungeon, type DungeonState,
+  currentFloor, dungeonSeed, floorDescriptor, floorMap, FloorCache, freshDungeon, freshLocalDungeon, readDungeon, stepDungeon, travelDungeon, type DungeonState,
 } from '../../src/domain/dungeon';
-import { ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
+import { ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY, hasOptionalVault, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { DUNGEON_SPAWN_BUFFER, freshSafeExploration } from '../../src/domain/dungeonSpawn';
 import { encounterPois, freshExploration, neighbors, poiCell } from '../../src/domain/exploration';
 import { BIOMES } from '../../src/map/biomes';
 import { generateMap, sizedLayoutOrFallback, type GeneratedMap, type MapCell } from '../../src/map/generate';
+import * as mapGeneration from '../../src/map/generate';
 import { rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions';
 import { atCell, atDownstairs } from '../helpers/dungeonFixtures';
 
@@ -112,6 +113,36 @@ it('places reachable encounters across every current biome and playable floor pr
   }
   expect(biomes).toEqual(new Set(BIOMES.map(biome => biome.version)));
   expect(profiles).toEqual(new Set(['rooms-v1', 'arena-v1', 'sector-graph-v1']));
+});
+
+it('uses deterministic fallback geometry when a vault cannot fit without blocking the floor', () => {
+  const seed = Array.from({ length: 16 }, (_, index) => 10_000 + index)
+    .find(candidate => hasOptionalVault(candidate, 1, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY));
+  assert(seed !== undefined);
+  const floorSeed = dungeonSeed(seed, 1, 'floor');
+  const cells = Array<MapCell>(400).fill(0);
+  for (const row of [1, 3, 5, 7, 9]) cells.fill(1, row * 20 + 1, row * 20 + 19);
+  for (const connector of [58, 81, 138, 161]) cells[connector] = 1;
+  const corridor = { ...generateMap(floorSeed), cells, fallback: false };
+  expect(sizedLayoutOrFallback(cells, 20, false)).toEqual({ cells, fallback: false });
+  assertPlacement(corridor);
+
+  const generate = vi.spyOn(mapGeneration, 'generateFrozenMap').mockReturnValue(corridor);
+  try {
+    const state = freshLocalDungeon('vault-corridor-fallback', seed);
+    const descriptor = currentFloor(state).descriptor;
+    const cache = new FloorCache();
+    const map = floorMap(descriptor, cache);
+    expect(map.fallback).toBe(true);
+    expect(floorMap(descriptor, new FloorCache())).toEqual(map);
+    assertPlacement(map, floorSeed, 4);
+    assertSafeFirstStep(state);
+
+    const previous = floorDescriptor(seed, 1, cache, ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY);
+    expect(floorMap(previous, cache)).toEqual(corridor);
+  } finally {
+    generate.mockRestore();
+  }
 });
 
 it.each([0, 1, 19, 0xffffffff])('retains a safe first step on first and newly descended floors for seed %i', seed => {

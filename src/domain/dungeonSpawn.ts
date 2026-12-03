@@ -1,4 +1,4 @@
-import { encounterCandidates, type GeneratedMap } from '../map/generate';
+import { encounterCandidates, sizedFallbackCells, type GeneratedMap } from '../map/generate';
 import { hashJson } from './contentIdentity';
 import { VAULT_DUNGEON_SLOT } from './dungeonEncounters';
 import { movableExploration, neighbors, visit, EXPLORATION_VERSION, type EncounterPoi, type Exploration } from './exploration';
@@ -60,8 +60,7 @@ function articulationTiles(map: GeneratedMap, spawn: number): Uint8Array {
   return blockers;
 }
 
-/** Save validation can reuse placements on the same immutable floor geometry. */
-export function safeEncounterPois(seed: number, spawn: number, map: GeneratedMap, encounterCount: number): readonly EncounterPoi[] {
+function trySafeEncounterPois(seed: number, spawn: number, map: GeneratedMap, encounterCount: number): readonly EncounterPoi[] | null {
   const cached = fixedSpawns.get(map);
   if (cached?.seed === seed && cached.spawn === spawn && cached.encounterCount === encounterCount) return cached.pois;
   const { width } = map;
@@ -72,7 +71,7 @@ export function safeEncounterPois(seed: number, spawn: number, map: GeneratedMap
     Math.abs(cell % width - sx) + Math.abs(Math.floor(cell / width) - sy) > DUNGEON_SPAWN_BUFFER);
   // Valid layouts have at least 60 connected tiles. Reserving a radius-three
   // diamond (at most 25) and two stair cells always leaves room for encounters.
-  if (candidates.length < encounterCount) throw Error('Insufficient safe encounter cells');
+  if (candidates.length < encounterCount) return null;
   // Candidates are row-major. Equal path lengths keep the first tile.
   let guardian = candidates[0];
   for (const cell of candidates) if (distance[cell] > distance[guardian]) guardian = cell;
@@ -82,7 +81,7 @@ export function safeEncounterPois(seed: number, spawn: number, map: GeneratedMap
   if (encounterCount > VAULT_DUNGEON_SLOT) {
     const blockers = articulationTiles(map, spawn);
     const bypassable = available.filter(cell => !blockers[cell]);
-    if (!bypassable.length) throw Error('Insufficient safe vault cells');
+    if (!bypassable.length) return null;
     const draw = nextUint32(rng);
     rng = draw.rng;
     vault = bypassable[draw.value % bypassable.length];
@@ -106,6 +105,20 @@ export function safeEncounterPois(seed: number, spawn: number, map: GeneratedMap
   if (Object.isFrozen(map) && Object.isFrozen(map.cells)) {
     fixedSpawns.set(map, { seed, spawn, encounterCount, pois: Object.freeze(pois) });
   }
+  return pois;
+}
+
+/** Use the existing rectangular fallback when a stationary vault would cut off the floor. */
+export function vaultFloorGeometry(map: GeneratedMap): GeneratedMap {
+  if (trySafeEncounterPois(map.seed, map.cells.indexOf(1), map, VAULT_DUNGEON_SLOT + 1)) return map;
+  const cells = Object.freeze(sizedFallbackCells(map.width, map.height, map.type === 'arena'));
+  return Object.freeze({ ...map, cells, fallback: true });
+}
+
+/** Save validation can reuse placements on the same immutable floor geometry. */
+export function safeEncounterPois(seed: number, spawn: number, map: GeneratedMap, encounterCount: number): readonly EncounterPoi[] {
+  const pois = trySafeEncounterPois(seed, spawn, map, encounterCount);
+  if (!pois) throw Error('Insufficient safe encounter cells');
   return pois;
 }
 

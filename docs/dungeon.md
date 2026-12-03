@@ -91,7 +91,9 @@ spawn buffer are reserved. Even the smallest valid geometry has enough connected
 tiles for this buffer after excluding both stairs, including the generator's
 bounded fallback. Other encounter placements draw from the remaining tiles
 using the independent `dungeon-spawn-v1` stream. Optional vault placement keeps
-all other walkable tiles connected even while the vault occupies its tile.
+all other walkable tiles connected even while the vault occupies its tile. If
+the generated layout has no such tile outside the spawn buffer, the floor uses
+the rectangular fallback and recalculates its stairs and encounter positions.
 
 The encounter policy in each save pins its exploration behavior. Existing
 compatible saves and ranked-dungeon-v1 attempts keep their original placement

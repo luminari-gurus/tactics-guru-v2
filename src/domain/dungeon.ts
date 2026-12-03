@@ -2,7 +2,7 @@ import { generatedBattlefieldMapId } from '../content/battlefieldTypes';
 import { awardHero, progressHero, readProgressHero } from './progression';
 import { HERO_PROGRESSION } from '../content/progression';
 import { freshArrivalExploration, freshExploration, readExploration, movableExploration, visit, poiCell, neighbors, type Exploration } from './exploration';
-import { freshSafeExploration, safeEncounterPois } from './dungeonSpawn';
+import { freshSafeExploration, safeEncounterPois, vaultFloorGeometry } from './dungeonSpawn';
 import { HERO_IDS } from '../content/constants';
 import { dungeonContent, DUNGEON_TEMPLATE } from '../content/dungeon';
 import type { ContentCatalog } from '../content/types';
@@ -114,11 +114,12 @@ export class FloorCache {
   private maps = new Map<string, GeneratedMap>();
   constructor(private readonly capacity = 3) {}
   get size() { return this.maps.size; }
-  resolve(seed: number, generator: FloorDescriptor['generator'] = 'rooms-v1', size = 20, height = size): GeneratedMap {
-    const key = `${seed}:${generator}:${size}:${height}`;
+  resolve(seed: number, generator: FloorDescriptor['generator'] = 'rooms-v1', size = 20, height = size, hasVault = false): GeneratedMap {
+    const key = `${seed}:${generator}:${size}:${height}:${hasVault}`;
     let map = this.maps.get(key);
     if (!map) {
       map = generateFrozenMap(seed, generator === 'rooms-v1' ? 'rooms' : generator === 'arena-v1' ? 'arena' : 'sector-graph', size, height);
+      if (hasVault) map = vaultFloorGeometry(map);
       floorGeometryFacts.set(map, {});
     }
     this.maps.delete(key); this.maps.set(key, map);
@@ -130,13 +131,15 @@ export const floorSize = (depth: number) => 20 + 4 * Math.min(depth - 1, 4);
 // Square floors reach the viewport width at depth five; subsequent floors extend vertically.
 const extraFloorHeight = (depth: number) => depth > 5 ? floorSize(depth) + depth - 5 : undefined;
 const sharedFloorCache = new FloorCache(256);
-export const floorMap = (descriptor: FloorDescriptor, cache = sharedFloorCache) => cache.resolve(descriptor.seed, descriptor.generator, descriptor.size ?? 20, descriptor.height);
+export const floorMap = (descriptor: FloorDescriptor, cache = sharedFloorCache) => cache.resolve(
+  descriptor.seed, descriptor.generator, descriptor.size ?? 20, descriptor.height, descriptor.encounters.length > VAULT_DUNGEON_SLOT,
+);
 /** Prior saves contain no per-slot geometry. Keep their fixed facts cheap until battle entry. */
 function legacyEncounterPlans(depth: number): FloorDescriptor['encounters'] {
   return [0,1,2].map(slot=>({selection:legacyDungeonEncounter(depth,slot),battlefield:null}));
 }
-function floorGeometry(seed: number, depth: number, biome: FloorDescriptor['biome'], cache = sharedFloorCache, generator: FloorDescriptor['generator'] = depth === 1 ? 'rooms-v1' : dungeonSeed(seed, depth, 'floor') % 4 === 0 ? 'arena-v1' : 'sector-graph-v1', height?: number): Omit<FloorDescriptor, 'encounters'> {
-  const floorSeed = dungeonSeed(seed, depth, 'floor'), size = generator === 'rooms-v1' ? 20 : floorSize(depth), map = cache.resolve(floorSeed, generator, size, height);
+function floorGeometry(seed: number, depth: number, biome: FloorDescriptor['biome'], hasVault: boolean, cache = sharedFloorCache, generator: FloorDescriptor['generator'] = depth === 1 ? 'rooms-v1' : dungeonSeed(seed, depth, 'floor') % 4 === 0 ? 'arena-v1' : 'sector-graph-v1', height?: number): Omit<FloorDescriptor, 'encounters'> {
+  const floorSeed = dungeonSeed(seed, depth, 'floor'), size = generator === 'rooms-v1' ? 20 : floorSize(depth), map = cache.resolve(floorSeed, generator, size, height, hasVault);
   const cached = floorGeometryFacts.get(map);
   const facts = cached?.value ?? { mapHash: hashJson(map), upstairs: map.cells.indexOf(1), downstairs: map.cells.lastIndexOf(1) };
   if (cached) cached.value = facts;
@@ -145,7 +148,8 @@ function floorGeometry(seed: number, depth: number, biome: FloorDescriptor['biom
 }
 export function floorDescriptor(seed: number, depth: number, cache = new FloorCache(), policy: DungeonEncounterPolicy = DUNGEON_ENCOUNTER_POLICY): FloorDescriptor {
   const legacy = policy === LEGACY_ENCOUNTER_POLICY;
-  const slots = hasOptionalVault(seed, depth, policy) ? [0, 1, 2, VAULT_DUNGEON_SLOT] : [0, 1, 2];
+  const hasVault = hasOptionalVault(seed, depth, policy);
+  const slots = hasVault ? [0, 1, 2, VAULT_DUNGEON_SLOT] : [0, 1, 2];
   const encounters = legacy ? legacyEncounterPlans(depth) : slots.map(slot => {
     const selection = selectDungeonEncounter(seed, depth, slot, policy);
     const resolved = resolveBattlefield(selection.encounter, dungeonSeed(seed, depth, 'battle', slot), encounterBattleCatalog(selection));
@@ -153,7 +157,7 @@ export function floorDescriptor(seed: number, depth: number, cache = new FloorCa
     rememberAdmission(admissionKey(dungeonSeed(seed, depth, 'battle', slot), selection, resolved.descriptor));
     return { selection, battlefield: resolved.descriptor };
   });
-  return { ...floorGeometry(seed, depth, legacy ? 'grassland-v1' : `${dungeonBiome(seed, depth, policy)}-v1`, cache, undefined, extraFloorHeight(depth)), encounters };
+  return { ...floorGeometry(seed, depth, legacy ? 'grassland-v1' : `${dungeonBiome(seed, depth, policy)}-v1`, hasVault, cache, undefined, extraFloorHeight(depth)), encounters };
 }
 /** Injectable uint32 draw so app entropy and tests share the same previous-seed collision rule. */
 export function newDungeonSeed(draw: () => number, previous?: number): number {
@@ -275,7 +279,8 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
       floors.push(floor);
       continue;
     }
-    const count = hasOptionalVault(input.seed, i + 1, policy) ? 4 : 3;
+    const hasVault = hasOptionalVault(input.seed, i + 1, policy);
+    const count = hasVault ? 4 : 3;
     const looted = f !== null && typeof f === 'object' && Object.hasOwn(f, 'loot');
     if (!hasShape(f, ['descriptor','position','completed','exploration', ...(looted ? ['loot'] : [])]) || !hasShape(f.descriptor, f.descriptor && typeof f.descriptor === 'object' && 'size' in f.descriptor ? ['depth','seed','template','generator','size', ...('height' in f.descriptor ? ['height'] : []),'biome','mapHash','upstairs','downstairs','encounters'] : ['depth','seed','template','generator','biome','mapHash','upstairs','downstairs','encounters']) ||
       !safeCount(f.completed) || f.completed > count || !safeCount(f.position) ||
@@ -330,7 +335,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
       descriptor = { ...f.descriptor, encounters } as unknown as FloorDescriptor;
       if (i + 1 === input.depth) {
         const { encounters, ...geometry } = descriptor;
-        if (canonical(geometry) !== canonical(floorGeometry(input.seed, input.depth, descriptor.biome, undefined, descriptor.generator, geometry.height))) return fail('invalidFloor');
+        if (canonical(geometry) !== canonical(floorGeometry(input.seed, input.depth, descriptor.biome, hasVault, undefined, descriptor.generator, geometry.height))) return fail('invalidFloor');
       }
       freezeDungeonParts(descriptor);
       rememberCanonicalEncoding(descriptor);
@@ -338,7 +343,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
     }
     if (policy !== LEGACY_ENCOUNTER_POLICY && i > 0 && descriptor.biome === floors[i - 1].descriptor.biome) return fail('invalidBiomeProgression');
     const map = floorMap(descriptor);
-    const fixedPois = count === 4 ? safeEncounterPois(descriptor.seed, descriptor.upstairs, map, count) : undefined;
+    const fixedPois = hasVault ? safeEncounterPois(descriptor.seed, descriptor.upstairs, map, count) : undefined;
     const exploration = readExploration(f.exploration, descriptor.seed, f.position, map, count, fixedPois);
     if (!exploration || (exploration.version === 'exploration-v2'
       ? exploration.cleared!.length !== f.completed
