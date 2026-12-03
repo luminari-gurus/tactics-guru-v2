@@ -28,8 +28,8 @@ const GROUND_LOOT_IDENTITY = hashJson({ dungeonIdentity, progression: HERO_PROGR
 const VICTORY_RECOVERY_IDENTITY = hashJson({ dungeon: GROUND_LOOT_IDENTITY, victoryRecovery: DUNGEON_VICTORY_RECOVERY });
 
 export function requiresFinalRewardSupport(state: DungeonState): boolean {
-  return (state.phase === 'reward' && state.floors[state.depth - 1].completed === 3) ||
-    state.ownership.equipment.some(({ instanceId }) => /:reward:2:option:[01]$/.test(instanceId));
+  return (state.phase === 'reward' && state.floors[state.depth - 1].completed >= 3) ||
+    state.ownership.equipment.some(({ instanceId }) => /:reward:[23]:option:[01]$/.test(instanceId));
 }
 /** No DOM dependency in the authoritative save reader. Lone surrogates count as replacement characters. */
 export function utf8Bytes(text: string) {

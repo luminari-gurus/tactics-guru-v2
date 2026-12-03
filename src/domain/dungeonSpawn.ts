@@ -1,5 +1,6 @@
 import { encounterCandidates, type GeneratedMap } from '../map/generate';
 import { hashJson } from './contentIdentity';
+import { VAULT_DUNGEON_SLOT } from './dungeonEncounters';
 import { movableExploration, neighbors, visit, EXPLORATION_VERSION, type EncounterPoi, type Exploration } from './exploration';
 import { nextUint32, seedRng } from './rng';
 
@@ -7,6 +8,9 @@ import { nextUint32, seedRng } from './rng';
 // Leave at least two tiles between them after both have moved.
 export const DUNGEON_SPAWN_BUFFER = 3;
 const GUARDIAN_SLOT = 2;
+const fixedSpawns = new WeakMap<GeneratedMap, {
+  seed: number; spawn: number; encounterCount: number; pois: readonly EncounterPoi[];
+}>();
 
 function pathDistances(map: GeneratedMap, spawn: number): Int32Array {
   const distance = new Int32Array(map.cells.length).fill(-1);
@@ -23,7 +27,43 @@ function pathDistances(map: GeneratedMap, spawn: number): Int32Array {
   return distance;
 }
 
-export function freshSafeExploration(seed: number, spawn: number, map: GeneratedMap, encounterCount = 3): Exploration {
+/** A vault may occupy a tile only if its removal leaves the rest of the floor connected. */
+function articulationTiles(map: GeneratedMap, spawn: number): Uint8Array {
+  const blockers = new Uint8Array(map.cells.length);
+  const edgesSeen = new Uint8Array(map.cells.length);
+  const entered = new Uint32Array(map.cells.length);
+  const reachableAncestor = new Uint32Array(map.cells.length);
+  const stack = [spawn];
+  // encounterCandidates already checked the wall border, so these offsets cannot wrap.
+  const offsets = [-map.width, 1, map.width, -1];
+  let time = 1;
+  entered[spawn] = reachableAncestor[spawn] = time;
+  while (stack.length) {
+    const cell = stack[stack.length - 1];
+    const parent = stack[stack.length - 2];
+    if (edgesSeen[cell] === offsets.length) {
+      stack.pop();
+      if (parent === undefined) break; // The root is reserved for arrival.
+      if (reachableAncestor[cell] >= entered[parent]) blockers[parent] = 1;
+      reachableAncestor[parent] = Math.min(reachableAncestor[parent], reachableAncestor[cell]);
+      continue;
+    }
+    const next = cell + offsets[edgesSeen[cell]++];
+    if (next === parent || map.cells[next] !== 1) continue;
+    if (entered[next]) {
+      reachableAncestor[cell] = Math.min(reachableAncestor[cell], entered[next]);
+      continue;
+    }
+    entered[next] = reachableAncestor[next] = ++time;
+    stack.push(next);
+  }
+  return blockers;
+}
+
+/** Save validation can reuse placements on the same immutable floor geometry. */
+export function safeEncounterPois(seed: number, spawn: number, map: GeneratedMap, encounterCount: number): readonly EncounterPoi[] {
+  const cached = fixedSpawns.get(map);
+  if (cached?.seed === seed && cached.spawn === spawn && cached.encounterCount === encounterCount) return cached.pois;
   const { width } = map;
   const sx = spawn % width, sy = Math.floor(spawn / width);
   const open = encounterCandidates(map);
@@ -36,21 +76,41 @@ export function freshSafeExploration(seed: number, spawn: number, map: Generated
   // Candidates are row-major. Equal path lengths keep the first tile.
   let guardian = candidates[0];
   for (const cell of candidates) if (distance[cell] > distance[guardian]) guardian = cell;
-  const available = candidates.filter(cell => cell !== guardian);
+  let available = candidates.filter(cell => cell !== guardian);
   let rng = seedRng(Number.parseInt(hashJson({ seed, policy: 'dungeon-spawn-v1' }).slice(-8), 16));
+  let vault: number | undefined;
+  if (encounterCount > VAULT_DUNGEON_SLOT) {
+    const blockers = articulationTiles(map, spawn);
+    const bypassable = available.filter(cell => !blockers[cell]);
+    if (!bypassable.length) throw Error('Insufficient safe vault cells');
+    const draw = nextUint32(rng);
+    rng = draw.rng;
+    vault = bypassable[draw.value % bypassable.length];
+    available = available.filter(cell => cell !== vault);
+  }
   let drawn = 0;
   const pois = Array.from({ length: encounterCount }, (_, encounterSlot): EncounterPoi => {
     let cell = guardian;
-    if (encounterSlot !== GUARDIAN_SLOT) {
+    if (encounterSlot === VAULT_DUNGEON_SLOT) {
+      cell = vault!;
+    } else if (encounterSlot !== GUARDIAN_SLOT) {
       const draw = nextUint32(rng);
       rng = draw.rng;
       const chosen = drawn + draw.value % (available.length - drawn);
       [available[drawn], available[chosen]] = [available[chosen], available[drawn]];
       cell = available[drawn++];
     }
-    return { id: `enemy-${encounterSlot + 1}` as EncounterPoi['id'], kind: 'enemy',
-      x: cell % width, y: Math.floor(cell / width), encounterSlot };
+    return Object.freeze({ id: `enemy-${encounterSlot + 1}` as EncounterPoi['id'], kind: 'enemy',
+      x: cell % width, y: Math.floor(cell / width), encounterSlot });
   });
+  if (Object.isFrozen(map) && Object.isFrozen(map.cells)) {
+    fixedSpawns.set(map, { seed, spawn, encounterCount, pois: Object.freeze(pois) });
+  }
+  return pois;
+}
+
+export function freshSafeExploration(seed: number, spawn: number, map: GeneratedMap, encounterCount: number): Exploration {
+  const pois = safeEncounterPois(seed, spawn, map, encounterCount).map(poi => ({ ...poi }));
   return movableExploration(visit({ version: EXPLORATION_VERSION, pois, revealed: [], visited: [] }, spawn, map),
     seed, 0, 'ready');
 }

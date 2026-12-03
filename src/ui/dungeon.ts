@@ -14,6 +14,7 @@ import fighterSheet from './dungeonPortraits/fighter.webp?url';
 import rangerSheet from './dungeonPortraits/ranger.webp?url';
 import mageSheet from './dungeonPortraits/mage.webp?url';
 import { dungeonSaveFeedback } from './dungeonSaveFeedback';
+import { dungeonEncountersRemaining } from '../domain/runStats';
 import './dungeon.css';
 export const dungeonElement = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '') => { const n = document.createElement(tag); n.textContent = text; return n; };
 
@@ -95,8 +96,10 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   if(progress.previousElementSibling!==title)title.after(progress);
   // Update rows in place so ordinary movement keeps the header mounted.
   const progressRow=(id:string,text:string)=>{const item=progress.querySelector<HTMLElement>(`#${id}`)!;if(item.textContent!==text)item.textContent=text;};
-  const total = floor.descriptor.encounters.length;
-  progressRow('dungeon-encounter-progress', `Encounters: ${floor.completed} / ${total} cleared`);
+  const remaining = dungeonEncountersRemaining(floor);
+  const optionalVault = floor.descriptor.encounters.length === 4;
+  progressRow('dungeon-encounter-progress', `Encounters: ${3 - remaining} / 3 cleared` +
+    (optionalVault ? ` · Optional vault ${clearedDungeonSlots(floor).includes(3) ? 'cleared' : 'available'}` : ''));
   for (const direction of ['descend', 'ascend'] as const) {
     progressRow(`dungeon-stair-${direction}`, dungeonStairLabel(s, direction));
   }
@@ -126,7 +129,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   ]);
 
   mapView.render(s,floorMap(floor.descriptor, cache),session.lootStatus);
-  const canEnter=s.phase==='ready'&&floor.completed<3&&floor.exploration.pois.some(p=>!clearedDungeonSlots(floor).includes(p.encounterSlot)&&floor.position===poiCell(p, floor.descriptor.size ?? 20));
+  const canEnter=s.phase==='ready'&&floor.exploration.pois.some(p=>!clearedDungeonSlots(floor).includes(p.encounterSlot)&&floor.position===poiCell(p, floor.descriptor.size ?? 20));
   if(canEnter)sidebar.prepend(button('Enter encounter',actions.start,false,'dungeon-start-encounter'));
   const { catalog, items } = dungeonContent;
   if(!keepParty){
@@ -207,7 +210,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   const reuseInventory = emptyInventory && previousInventory?.dataset.empty === 'true';
   const inventory = reuseInventory ? previousInventory : disclosure('dungeon-inventory','Owned items');
   if(s.offer){const rewards=el('section');rewards.setAttribute('aria-label','Rewards');rewards.append(el('h2','Saved reward choice'));
-    const nextStep = floor.completed === 3 ? 'unlock descent' : 'prepare the next encounter';
+    const nextStep = remaining === 0 ? 'unlock descent' : 'prepare the next encounter';
     for(const o of s.offer.options){const command:DungeonItemCommand={...dungeonBoundary(s),type:'claimReward',offerId:s.offer.id,itemId:o.itemId};rewards.append(button(`Claim ${dungeonContent.items[o.itemId].label}`,()=>review(`Claim ${dungeonContent.items[o.itemId].label} and ${nextStep}?`,command)));}
     const decline:DungeonItemCommand={...dungeonBoundary(s),type:'declineReward',offerId:s.offer.id};
     rewards.append(button('Decline reward',()=>review('Continue without claiming either reward?',decline)));

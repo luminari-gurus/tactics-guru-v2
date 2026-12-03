@@ -1,4 +1,4 @@
-import { DUNGEON_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY, type EncounterSelection } from '../domain/dungeonEncounters';
+import { DUNGEON_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY, VAULT_DUNGEON_SLOT, type EncounterSelection } from '../domain/dungeonEncounters';
 import type { DungeonFloor, DungeonState, ExplorationCommand } from '../domain/dungeon';
 import { currentFloor, clearedDungeonSlots, dungeonContactAt, dungeonStairStatus } from '../domain/dungeon';
 import { dungeonContent } from '../content/dungeon';
@@ -18,12 +18,14 @@ const rosterName = (id: string) => id.replace(/_boss$/, '').replaceAll('_', ' ')
 export function dungeonContactLabel(floor: DungeonFloor, slot: number): string {
   const { kind, encounter } = floor.descriptor.encounters[slot].selection;
   const lead = encounter.roster.find(spawn => spawn.side === 'enemies');
-  return lead ? `${encounterKinds[kind]} · ${rosterName(lead.unitId)}` : encounterKinds[kind];
+  const label = slot === VAULT_DUNGEON_SLOT ? 'Optional vault' : encounterKinds[kind];
+  return lead ? `${label} · ${rosterName(lead.unitId)}` : label;
 }
 
 export function dungeonEncounterLabel(s: DungeonState, slot: number): string {
   const selection = currentFloor(s).descriptor.encounters[slot].selection;
   const { kind } = selection;
+  if (slot === VAULT_DUNGEON_SLOT) return 'Optional vault';
   if (kind !== 'boss') return `${encounterKinds[kind]} encounter ${slot + 1}`;
   const leader = selection.encounter.roster.find(spawn => spawn.side === 'enemies');
   if (selection.policy === LEGACY_ENCOUNTER_POLICY || selection.policy === DUNGEON_ENCOUNTER_POLICY || !leader || leader.unitId.startsWith('goblin_')) return 'Guardian · Goblins';

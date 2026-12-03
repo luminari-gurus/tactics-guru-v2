@@ -14,6 +14,16 @@ import { atCell, atDownstairs } from '../helpers/dungeonFixtures';
 const manhattan = (a: number, b: number, width: number) =>
   Math.abs(a % width - b % width) + Math.abs(Math.floor(a / width) - Math.floor(b / width));
 
+function walkableDistances(map: GeneratedMap, spawn: number, blocked?: number): Map<number, number> {
+  const path = new Map([[spawn, 0]]);
+  for (const [tile, distance] of path) {
+    for (const next of neighbors(tile, map.width, map.height)) {
+      if (next !== blocked && map.cells[next] && !path.has(next)) path.set(next, distance + 1);
+    }
+  }
+  return path;
+}
+
 function assertPlacement(map: GeneratedMap, seed = map.seed, encounterCount = 3) {
   const spawn = map.cells.indexOf(1), exit = map.cells.lastIndexOf(1);
   const exploration = freshSafeExploration(seed, spawn, map, encounterCount);
@@ -21,12 +31,7 @@ function assertPlacement(map: GeneratedMap, seed = map.seed, encounterCount = 3)
   const positions = exploration.pois.map(poi => poiCell(poi, map.width));
   expect(new Set(positions).size).toBe(encounterCount);
 
-  const path = new Map([[spawn, 0]]);
-  for (const [tile, distance] of path) {
-    for (const next of neighbors(tile, map.width, map.height)) {
-      if (map.cells[next] && !path.has(next)) path.set(next, distance + 1);
-    }
-  }
+  const path = walkableDistances(map, spawn);
   for (const position of positions) {
     expect(path.has(position)).toBe(true);
     expect(position).not.toBe(exit);
@@ -37,6 +42,9 @@ function assertPlacement(map: GeneratedMap, seed = map.seed, encounterCount = 3)
     manhattan(tile, spawn, map.width) > DUNGEON_SPAWN_BUFFER)
     .sort(([a, da], [b, db]) => db - da || a - b);
   expect(positions[2]).toBe(ranked[0][0]);
+  if (encounterCount === 4) {
+    expect(walkableDistances(map, spawn, positions[3]).size).toBe(path.size - 1);
+  }
   return positions[2];
 }
 
@@ -79,6 +87,9 @@ it('maximizes traversable guardian distance with a deterministic row-major tie-b
   for (const row of [1, 3, 5, 7]) cells.fill(1, row * 20 + 1, row * 20 + 19);
   for (const cell of [58, 81, 138]) cells[cell] = 1;
   const winding: GeneratedMap = { ...generateMap(0), cells };
+  expect(assertPlacement(winding)).toBe(141);
+  // A second connector creates a loop where the vault can sit off the critical route.
+  cells[137] = 1;
   expect(assertPlacement(winding, 0, 4)).toBe(141);
 
   const candidate = Array<MapCell>(400).fill(0);
@@ -96,7 +107,7 @@ it('places reachable encounters across every current biome and playable floor pr
       const map = floorMap(floor);
       biomes.add(floor.biome);
       profiles.add(floor.generator);
-      assertPlacement(map, floor.seed);
+      assertPlacement(map, floor.seed, floor.encounters.length);
     }
   }
   expect(biomes).toEqual(new Set(BIOMES.map(biome => biome.version)));

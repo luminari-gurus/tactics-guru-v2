@@ -2,7 +2,7 @@ import { generatedBattlefieldMapId } from '../content/battlefieldTypes';
 import { awardHero, progressHero, readProgressHero } from './progression';
 import { HERO_PROGRESSION } from '../content/progression';
 import { freshArrivalExploration, freshExploration, readExploration, movableExploration, visit, poiCell, neighbors, type Exploration } from './exploration';
-import { freshSafeExploration } from './dungeonSpawn';
+import { freshSafeExploration, safeEncounterPois } from './dungeonSpawn';
 import { HERO_IDS } from '../content/constants';
 import { dungeonContent, DUNGEON_TEMPLATE } from '../content/dungeon';
 import type { ContentCatalog } from '../content/types';
@@ -19,12 +19,12 @@ import { resolveBattlefield, sameBattlefield, layoutSeed, type BattlefieldDescri
 import { createBattle } from './turns';
 import { hasHealGoblinCap, readBattleState } from './battle';
 import type { BattleState } from './types';
-import { CURRENT_DUNGEON_ENCOUNTER_POLICY, DUNGEON_ENCOUNTER_POLICY, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, isSeededEncounterPolicy, LEGACY_ENCOUNTER_POLICY, dungeonBiome, legacyDungeonEncounter, selectDungeonEncounter, readDungeonEncounterSelection,
+import { CURRENT_DUNGEON_ENCOUNTER_POLICY, DUNGEON_ENCOUNTER_POLICY, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, isSeededEncounterPolicy, LEGACY_ENCOUNTER_POLICY, dungeonBiome, hasOptionalVault, legacyDungeonEncounter, selectDungeonEncounter, readDungeonEncounterSelection, VAULT_DUNGEON_SLOT,
   encounterBattleCatalog, projectDungeonEnemies, type EncounterSelection, type DungeonEncounterPolicy } from './dungeonEncounters';
 import { readBattlefieldDescriptor } from './battlefield';
 import { encounterHpLimit } from './effects';
 import { draughtHealing, enterWithDraughts, matchesDraughtStock } from './draughts';
-import { boundedStat, freshRunStats, readRunStats, type RunStats } from './runStats';
+import { boundedStat, dungeonEncountersRemaining, freshRunStats, readRunStats, type RunStats } from './runStats';
 import { nextUint32, seedRng } from './rng';
 import { HEAL_GOBLIN_CAST_LIMIT, UINT32_RANGE } from './constants';
 
@@ -70,7 +70,7 @@ export function dungeonStairStatus(s: DungeonState, direction: 'ascend' | 'desce
   if (direction === 'ascend' && s.depth === 1) return 'floorOne';
   if (s.phase !== 'ready') return s.phase;
   const floor = currentFloor(s);
-  return direction === 'descend' && floor.completed !== floor.descriptor.encounters.length ? 'encounters' : 'available';
+  return direction === 'descend' && dungeonEncountersRemaining(floor) > 0 ? 'encounters' : 'available';
 }
 export const clearedDungeonSlots = (f: DungeonFloor): readonly number[] =>
   f.exploration.version === 'exploration-v2' ? f.exploration.cleared! : Array.from({length:f.completed},(_,i)=>i);
@@ -81,7 +81,7 @@ export function dungeonContactAt(floor: DungeonFloor, destination: number, width
 const activeDungeonSlot = (s: DungeonState): number => currentFloor(s).exploration.version === 'exploration-v2'
   ? currentFloor(s).exploration.active ?? currentFloor(s).completed : currentFloor(s).completed;
 export function dungeonSeed(seed: number, depth: number, purpose: 'floor' | 'battle' | 'reward', slot = 0): number {
-  if (!seedOk(seed) || !safeCount(depth, 1) || !safeCount(slot) || slot > 2) throw new RangeError('Invalid dungeon seed inputs');
+  if (!seedOk(seed) || !safeCount(depth, 1) || !safeCount(slot) || slot > VAULT_DUNGEON_SLOT) throw new RangeError('Invalid dungeon seed inputs');
   return Number.parseInt(hashJson({ seed, depth, purpose, slot, policy: 'dungeon-seeds-v1' }).slice(-8), 16);
 }
 // Saved movement validates the whole snapshot repeatedly. Cache only normalized,
@@ -145,7 +145,8 @@ function floorGeometry(seed: number, depth: number, biome: FloorDescriptor['biom
 }
 export function floorDescriptor(seed: number, depth: number, cache = new FloorCache(), policy: DungeonEncounterPolicy = DUNGEON_ENCOUNTER_POLICY): FloorDescriptor {
   const legacy = policy === LEGACY_ENCOUNTER_POLICY;
-  const encounters = legacy ? legacyEncounterPlans(depth) : [0, 1, 2].map(slot => {
+  const slots = hasOptionalVault(seed, depth, policy) ? [0, 1, 2, VAULT_DUNGEON_SLOT] : [0, 1, 2];
+  const encounters = legacy ? legacyEncounterPlans(depth) : slots.map(slot => {
     const selection = selectDungeonEncounter(seed, depth, slot, policy);
     const resolved = resolveBattlefield(selection.encounter, dungeonSeed(seed, depth, 'battle', slot), encounterBattleCatalog(selection));
     if (!resolved.ok) throw Error(`Invalid dungeon encounter pairing ${selection.mapId}: ${resolved.errors.map(error => error.detail).join('; ')}`);
@@ -164,7 +165,7 @@ export function freshDungeon(id: string, seed: number, encounterPolicy: DungeonE
   if (encounterPolicy !== LEGACY_ENCOUNTER_POLICY && !isSeededEncounterPolicy(encounterPolicy)) throw new RangeError('Invalid encounter policy');
   const descriptor = floorDescriptor(seed, 1, undefined, encounterPolicy);
   const explore = encounterPolicy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY ? freshSafeExploration : freshExploration;
-  return { id, seed, encounterPolicy, revision: 0, depth: 1, floors: [{ descriptor, position: descriptor.upstairs, completed: 0, exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor)) }],
+  return { id, seed, encounterPolicy, revision: 0, depth: 1, floors: [{ descriptor, position: descriptor.upstairs, completed: 0, exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor), descriptor.encounters.length) }],
     party: HERO_IDS.map(heroId => progressHero(heroId, 0, dungeonContent.catalog.heroes[heroId].stats.maxHp, dungeonContent.catalog)),
     ownership: emptyItemOwnership(), phase: 'ready', offer: null, activeBattle: null, battlefield: null,
     ...(tracking ? { stats: freshRunStats() } : {}) };
@@ -222,8 +223,8 @@ export function dungeonBattle(s: DungeonState) {
 }
 function buildDungeonBattle(s: DungeonState, cappedHealing: boolean) {
   const slot = activeDungeonSlot(s);
-  if (slot >= 3) return null;
   const plan = currentFloor(s).descriptor.encounters[slot];
+  if (!plan) return null;
   const living = new Set(s.party.filter(h => h.hp > 0).map(h => h.heroId));
   const partyStrength = s.party.reduce((total, hero) => total + (hero.hp > 0 ? (1 + hero.hp / hero.maxHp) / 2 : 0), 0);
   const authored = plan.selection.policy === LEGACY_ENCOUNTER_POLICY ? dungeonContent.catalog : encounterBattleCatalog(plan.selection);
@@ -269,18 +270,18 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
     if (floorContext?.id === input.id && floorContext.seed === input.seed && floorContext.policy === policy &&
         floorContext.current === current) {
       const floor = f as DungeonFloor;
-      if (floor.descriptor.depth !== i + 1 || i < input.floors.length - 1 && floor.completed !== 3) return fail('invalidFloor');
+      if (floor.descriptor.depth !== i + 1 || i < input.floors.length - 1 && dungeonEncountersRemaining(floor) > 0) return fail('invalidFloor');
       if (policy !== LEGACY_ENCOUNTER_POLICY && i > 0 && floor.descriptor.biome === floors[i - 1].descriptor.biome) return fail('invalidBiomeProgression');
       floors.push(floor);
       continue;
     }
+    const count = hasOptionalVault(input.seed, i + 1, policy) ? 4 : 3;
     const looted = f !== null && typeof f === 'object' && Object.hasOwn(f, 'loot');
     if (!hasShape(f, ['descriptor','position','completed','exploration', ...(looted ? ['loot'] : [])]) || !hasShape(f.descriptor, f.descriptor && typeof f.descriptor === 'object' && 'size' in f.descriptor ? ['depth','seed','template','generator','size', ...('height' in f.descriptor ? ['height'] : []),'biome','mapHash','upstairs','downstairs','encounters'] : ['depth','seed','template','generator','biome','mapHash','upstairs','downstairs','encounters']) ||
-      !safeCount(f.completed) || f.completed > 3 || !safeCount(f.position) ||
+      !safeCount(f.completed) || f.completed > count || !safeCount(f.position) ||
       f.descriptor.depth !== i + 1 || f.descriptor.template !== DUNGEON_TEMPLATE ||
       !(f.descriptor.generator === 'rooms-v1' && f.descriptor.size === undefined || (f.descriptor.generator === 'sector-graph-v1' || f.descriptor.generator === 'arena-v1') && f.descriptor.size === floorSize(i + 1) && (f.descriptor.height === undefined || f.descriptor.height === extraFloorHeight(i + 1))) || typeof f.descriptor.mapHash !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(f.descriptor.mapHash) ||
-      !safeCount(f.descriptor.upstairs) || !safeCount(f.descriptor.downstairs) || f.descriptor.upstairs >= f.descriptor.downstairs ||
-      (i < input.floors.length - 1 && f.completed !== 3)) return fail('invalidFloor');
+      !safeCount(f.descriptor.upstairs) || !safeCount(f.descriptor.downstairs) || f.descriptor.upstairs >= f.descriptor.downstairs) return fail('invalidFloor');
     const cached = checkedDescriptors.get(f.descriptor as unknown as FloorDescriptor);
     if (cached?.seed !== input.seed && f.descriptor.seed !== dungeonSeed(input.seed, i + 1, 'floor')) return fail('invalidFloor');
     const width = Number(f.descriptor.size ?? 20);
@@ -294,7 +295,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
     if (cached?.seed === input.seed && cached.policy === policy && (cached.current || i + 1 !== input.depth)) {
       descriptor = f.descriptor as unknown as FloorDescriptor;
     } else {
-      if (!isDenseArray(f.descriptor.encounters, 3) || f.descriptor.encounters.length !== 3) return fail('invalidSelection');
+      if (!isDenseArray(f.descriptor.encounters, count) || f.descriptor.encounters.length !== count) return fail('invalidSelection');
       const encounters: FloorDescriptor['encounters'][number][] = [];
       for (const [slot, plan] of f.descriptor.encounters.entries()) {
         if (!hasShape(plan, ['selection', 'battlefield'])) return fail('invalidSelection');
@@ -336,17 +337,20 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
       checkedDescriptors.set(descriptor, { seed: input.seed, policy, current: i + 1 === input.depth });
     }
     if (policy !== LEGACY_ENCOUNTER_POLICY && i > 0 && descriptor.biome === floors[i - 1].descriptor.biome) return fail('invalidBiomeProgression');
-    const exploration = readExploration(f.exploration, descriptor.seed, f.position, floorMap(descriptor));
-    if (!exploration || exploration.version === 'exploration-v2' && exploration.cleared!.length !== f.completed) return fail('invalidExploration');
+    const map = floorMap(descriptor);
+    const fixedPois = count === 4 ? safeEncounterPois(descriptor.seed, descriptor.upstairs, map, count) : undefined;
+    const exploration = readExploration(f.exploration, descriptor.seed, f.position, map, count, fixedPois);
+    if (!exploration || (exploration.version === 'exploration-v2'
+      ? exploration.cleared!.length !== f.completed
+      : policy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY)) return fail('invalidExploration');
     if (exploration.version === 'exploration-v2' && i + 1 !== input.depth && exploration.active !== null) return fail('invalidExploration');
     let loot: DungeonLoot[] | undefined;
     if (looted) {
-      if (!isDenseArray(f.loot, 3) || exploration.version !== 'exploration-v2') return fail('invalidLoot');
+      if (!isDenseArray(f.loot, count) || exploration.version !== 'exploration-v2') return fail('invalidLoot');
       loot = [];
-      const map = floorMap(descriptor);
       for (const record of f.loot) {
         if (!hasShape(record, ['id','slot','rewardIndex','cell','itemId','quantity','remaining']) ||
-            !safeCount(record.slot) || record.slot > 2 || !exploration.cleared!.includes(record.slot) ||
+            !safeCount(record.slot) || !exploration.cleared!.includes(record.slot) ||
             !safeCount(record.rewardIndex) || record.rewardIndex >= f.completed ||
             loot.some(previous => previous.slot === record.slot || previous.rewardIndex >= (record.rewardIndex as number)) ||
             !safeCount(record.cell) || !map.cells[record.cell] || record.cell !== poiCell(exploration.pois[record.slot], map.width) ||
@@ -357,6 +361,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
       }
     }
     const floor = { descriptor, position: f.position, completed: f.completed, exploration, ...(loot ? { loot } : {}) } as DungeonFloor;
+    if (i < input.floors.length - 1 && dungeonEncountersRemaining(floor) > 0) return fail('invalidFloor');
     if (items === dungeonContent.items) {
       freezeDungeonParts(floor);
       rememberCanonicalEncoding(floor);
@@ -372,12 +377,12 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
     party.push(checked);
   }
   const owned = readItemOwnership(input.ownership, input.id, items, id => {
-    const ground = new RegExp(`^${input.id}:floor:([1-9][0-9]*):reward:([0-2]):loot$`).exec(id);
+    const ground = new RegExp(`^${input.id}:floor:([1-9][0-9]*):reward:[0-3]:loot$`).exec(id);
     if (ground) {
       const record = floors[Number(ground[1]) - 1]?.loot?.find(loot => loot.id === id);
       return record?.remaining === 0;
     }
-    const m = new RegExp(`^${input.id}:floor:([1-9][0-9]*):reward:([0-2]):option:[01]$`).exec(id);
+    const m = new RegExp(`^${input.id}:floor:([1-9][0-9]*):reward:([0-3]):option:[01]$`).exec(id);
     if (!m || !safeCount(Number(m[1]), 1) || Number(m[1]) > floors.length) return false;
     const floor = floors[Number(m[1]) - 1];
     return floor.completed > Number(m[2]) && !floor.loot?.some(loot => loot.rewardIndex === Number(m[2])) &&
@@ -385,14 +390,14 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
   });
   if (!owned.ok) return owned;
   for (const equipment of owned.ownership.equipment) {
-    const source = new RegExp(`^${input.id}:floor:([1-9][0-9]*):reward:[0-2]:loot$`).exec(equipment.instanceId);
+    const source = new RegExp(`^${input.id}:floor:([1-9][0-9]*):reward:[0-3]:loot$`).exec(equipment.instanceId);
     const ground = source && floors[Number(source[1]) - 1]?.loot?.find(loot => loot.id === equipment.instanceId);
     if (ground && ground.itemId !== equipment.itemId) return fail('invalidOwnership');
   }
   if (!['ready','battle','reward','defeat'].includes(input.phase as string)) return fail('invalidPhase');
   const state = { ...input, ...(stats ? { stats } : {}), encounterPolicy: policy, floors, party, ownership: owned.ownership } as unknown as DungeonState;
   const slot = dungeonSlot(state), alive = party.some(h => h.hp > 0);
-  if ((state.phase === 'defeat') === alive || state.phase === 'battle' && slot === 3 ||
+  if ((state.phase === 'defeat') === alive || state.phase === 'battle' && slot === currentFloor(state).descriptor.encounters.length ||
     state.phase === 'reward' && (slot < 1 || currentFloor(state).loot?.some(loot => loot.rewardIndex === slot - 1)) ||
     state.phase !== 'reward' && state.offer !== null) return fail('invalidPhase');
   const offer = state.phase === 'reward' ? readRewardOffer(state.offer, dungeonRewardBoundary(state), items) : null;
@@ -444,7 +449,7 @@ export function travelDungeon(s: DungeonState, direction: 'ascend' | 'descend', 
   if (depth > floors.length) {
     const descriptor = floorDescriptor(s.seed, depth, undefined, s.encounterPolicy);
     const explore = s.encounterPolicy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY ? freshSafeExploration : freshArrivalExploration;
-    floors = [...floors, { descriptor, position: descriptor.upstairs, completed: 0, exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor)) }];
+    floors = [...floors, { descriptor, position: descriptor.upstairs, completed: 0, exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor), descriptor.encounters.length) }];
   }
   return advance(s, { depth, floors });
 }
@@ -570,7 +575,7 @@ export function stepDungeon(s: DungeonState, command: ExplorationCommand): Dunge
 /** Advance active enemies as part of an accepted player step. */
 function moveDungeonEnemies(s: DungeonState, previousPlayer: number): DungeonState {
   const f = currentFloor(s), cleared = clearedDungeonSlots(f);
-  if (cleared.length === 3) return s;
+  if (dungeonEncountersRemaining(f) === 0) return s;
   const exploration = movableExploration(f.exploration, f.descriptor.seed, f.completed, s.phase);
   const map = applyBiome(floorMap(f.descriptor), BIOMES.find(biome => biome.version === f.descriptor.biome)!.id);
   const player = {id:'player' as const,kind:'player' as const,x:f.position % map.width,y:Math.floor(f.position / map.width)};
@@ -585,10 +590,12 @@ function moveDungeonEnemies(s: DungeonState, previousPlayer: number): DungeonSta
   const held = exploration.pois.filter(p => !cleared.includes(p.encounterSlot) &&
     (adjacent.includes(poiCell(p, map.width)) ||
       firstSafeStep && DEFAULT_BEHAVIORS.some(behavior => behavior.id === p.id && behavior.kind !== 'passive')));
-  const stationary = [...cleared, ...held.map(p => p.encounterSlot)];
+  // The overworld only steps its three roaming IDs. A live vault still
+  // occupies its cell, while a cleared vault leaves the tile traversable.
+  const stationary = exploration.pois.filter(p => cleared.includes(p.encounterSlot) || held.includes(p)).map(p => p.id);
   const moved = stepMovement({world:{map,placementVersion:'markers-v1',markers:[player,...exploration.pois]},behaviors:DEFAULT_BEHAVIORS,
-    rng:exploration.movement!.rng,step:exploration.movement!.step}, stationary.map(i=>`enemy-${i+1}` as 'enemy-1'|'enemy-2'|'enemy-3'),
-    [...held.map(p => poiCell(p, map.width)), ...(s.depth > 1 ? [f.descriptor.upstairs] : []), ...(f.completed === 3 ? [f.descriptor.downstairs] : [])], previousPlayer);
+    rng:exploration.movement!.rng,step:exploration.movement!.step}, stationary,
+    [...held.map(p => poiCell(p, map.width)), ...(s.depth > 1 ? [f.descriptor.upstairs] : [])], previousPlayer);
   const pois = exploration.pois.map((p,i)=>({...p,x:moved.world.markers[i+1].x,y:moved.world.markers[i+1].y}));
   const floors = [...s.floors];
   floors[s.depth-1] = {...f,exploration:{...exploration,pois,movement:{rng:moved.rng,step:moved.step}}};

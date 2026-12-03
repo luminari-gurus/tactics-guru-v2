@@ -7,7 +7,8 @@ import { gzipSync } from 'node:zlib';
 import { DUNGEON_OUTCOME_TIMEOUT_MS, confirmDungeonContact, openSavedDungeon, openDungeonWithStorage, dungeonSnapshot, acceptedDungeonSnapshot, expectSameProgress, walkDungeon, expectDungeonResumed, openDungeonInventory } from './helpers/dungeonTraversal';
 import { currentSight, neighbors, poiCell } from '../src/domain/exploration';
 import { generateMap } from '../src/map/generate';
-import { freshDungeon, floorDescriptor, floorMap, readDungeon, dungeonSeed, type DungeonState } from '../src/domain/dungeon';
+import { currentFloor, freshDungeon, freshLocalDungeon, floorDescriptor, floorMap, readDungeon, dungeonSeed, type DungeonState } from '../src/domain/dungeon';
+import { VAULT_DUNGEON_SLOT } from '../src/domain/dungeonEncounters';
 import { dungeonContent, legacyDungeonIdentity } from '../src/content/dungeon';
 import { canonical, hashJson } from '../src/domain/contentIdentity';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
@@ -1022,6 +1023,35 @@ test('encounter confirmation keeps the selected slot through cancellation and sa
  expect(entered.floors[0].exploration.movement).toEqual(before.floors[0].exploration.movement);
  expect(entered.floors[0].exploration.pois).toEqual(before.floors[0].exploration.pois);
  await expect(page.locator('#battle-heading h1')).toContainText('Guardian');
+});
+
+test('optional vault contact can be declined and resumes the selected battle after reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile})=>{
+ const fresh = [0, 1, 2, 3, 4, 5].map(seed => freshLocalDungeon('optional-vault-browser', seed))
+  .find(state => currentFloor(state).descriptor.encounters.length === 4);
+ if (!fresh) throw Error('No optional vault fixture');
+ const floor = currentFloor(fresh), geometry = floorMap(floor.descriptor), target = poiCell(floor.exploration.pois[VAULT_DUNGEON_SLOT], geometry.width);
+ const origin = neighbors(target, geometry.width, geometry.height).find(cell => geometry.cells[cell]);
+ if (origin === undefined) throw Error('No walkable vault approach');
+ await openSavedDungeon(page, atCell(fresh, origin));
+ await expect(page.locator('#dungeon-encounter-progress')).toContainText('0 / 3 cleared · Optional vault available');
+ await expect(page.locator('#dungeon-stair-descend')).toContainText('clear 3 more encounters');
+ const tile = page.locator(`#dungeon-map [data-cell="${target}"]`);
+ const enter = async () => isMobile ? tile.tap() : tile.click();
+ const dialog = page.getByRole('dialog', { name: 'Enter encounter?' });
+ await enter();
+ await expect(dialog.locator('#battle-dialog-message')).toContainText('Optional vault');
+ const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
+ if (isMobile) await cancel.tap(); else await cancel.click();
+ await expect(dialog).toBeHidden();
+ expect((await dungeonSnapshot(page)).phase).toBe('ready');
+ await enter();
+ await confirmDungeonContact(page, isMobile);
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ expect((await dungeonSnapshot(page)).encounterEntry).toEqual({ origin, contact: target, slot: VAULT_DUNGEON_SLOT });
+ await page.reload();
+ await expectDungeonResumed(page);
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ expect((await dungeonSnapshot(page)).encounterEntry).toEqual({ origin, contact: target, slot: VAULT_DUNGEON_SLOT });
 });
 
 test('closing on the guardian first holds contact and resumes its battle', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile})=>{

@@ -6,7 +6,7 @@ export const PLACEMENT_VERSION = 'markers-v1';
 const MARKER_IDS = ['player', 'enemy-1', 'enemy-2', 'enemy-3'] as const;
 
 export interface OverworldMarker {
-  readonly id: typeof MARKER_IDS[number];
+  readonly id: typeof MARKER_IDS[number] | 'enemy-4';
   readonly kind: 'player' | 'enemy';
   readonly x: number;
   readonly y: number;
