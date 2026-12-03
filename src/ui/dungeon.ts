@@ -79,7 +79,16 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   const previousProgress=header.querySelector<HTMLUListElement>(':scope > #dungeon-progress');
   for(const child of [...header.children])if(child!==title&&child!==status&&child!==previousProgress)child.remove();
   const statusText=session.explorationStatus,quietSave=routineSaveStatuses.has(statusText);
-  status.classList.toggle('dungeon-status-quiet',quietSave||!statusText);
+  const rankedSuffix = '. Ranked dungeon. Replay inputs are being saved on this device.';
+  const rankedSave = statusText.endsWith(rankedSuffix) && routineSaveStatuses.has(statusText.slice(0, -rankedSuffix.length));
+  let rankedNote = mapView.root.querySelector<HTMLElement>(':scope > .dungeon-ranked-save-note');
+  if (!rankedNote) {
+    rankedNote = el('p');rankedNote.className = 'dungeon-ranked-save-note';rankedNote.setAttribute('aria-hidden','true');
+    mapView.root.append(rankedNote);
+  }
+  rankedNote.hidden = !rankedSave;
+  if (rankedSave && rankedNote.textContent !== statusText) rankedNote.textContent = statusText;
+  status.classList.toggle('dungeon-status-quiet',quietSave||rankedSave||!statusText);
   if(status.textContent!==statusText)status.textContent=statusText;
   if(saveNote.hidden===quietSave)saveNote.hidden=!quietSave;
   if(quietSave&&saveNote.textContent!==statusText)saveNote.textContent=statusText;
