@@ -570,10 +570,17 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
       localStorage.setItem(key, JSON.stringify({ ...session, expiresAt: Date.now() + expiresIn,
         renewal: { ...session.renewal, until: Date.now() + renewIn } }));
     }, { key: beforeRenewal.key, expiresIn, renewIn });
-    await setSessionTimes(-1000, day);
+    const simultaneous = await context.newPage();
+    await returning.addInitScript(({ key, day }) => {
+      const visit = 'records-fixture:aged-session';
+      if (sessionStorage.getItem(visit)) return;
+      sessionStorage.setItem(visit, '1');
+      const session = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...session, expiresAt: Date.now() - 1000,
+        renewal: { ...session.renewal, until: Date.now() + day } }));
+    }, { key: beforeRenewal.key, day });
     const gate = Promise.withResolvers();
     auth.flags.refreshGate = gate.promise;
-    const simultaneous = await context.newPage();
     const refreshUrl = auth.origin + '/auth/v1/token?grant_type=refresh_token';
     try {
       await Promise.all([returning.waitForRequest(refreshUrl), returning.reload()]);

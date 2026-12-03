@@ -3,7 +3,7 @@ import { leaderboardAccess, leaderboardEnabled } from '../../src/accounts/leader
 
 describe('global leaderboard tester flag', () => {
   const request = vi.fn<typeof fetch>();
-  const session = () => ({ rankedOwner: 'tester-profile', expiresAt: Date.now() + 60_000 });
+  const session = () => ({ rankedOwner: 'tester-profile', expiresAt: Date.now() + 60_000, sessionRevision: 1 });
   const response = (enabled: boolean) => Response.json({ flags: { 'global-leaderboard': { enabled } } });
 
   beforeEach(() => {
@@ -53,6 +53,19 @@ describe('global leaderboard tester flag', () => {
       account.rankedOwner = 'another-profile';
       return response(true);
     });
+    expect(await leaderboardEnabled(account)).toBe(false);
+  });
+
+  it('keeps a result through rotation but discards it after signing in again', async () => {
+    const account = session();
+    request.mockImplementationOnce(async () => {
+      account.expiresAt += 60_000;
+      return response(true);
+    }).mockImplementationOnce(async () => {
+      account.sessionRevision++;
+      return response(true);
+    });
+    expect(await leaderboardEnabled(account)).toBe(true);
     expect(await leaderboardEnabled(account)).toBe(false);
   });
 
