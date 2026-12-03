@@ -30,3 +30,22 @@ for (const battle of [false, true]) test(`End Run: cancel and confirm from ${bat
  await page.goto('./?game=dungeon');
  await expect(page.locator('#main-menu')).toBeVisible();
 });
+
+test('End Run returns to the menu after playing unsaved with storage denied', {
+ tag: '@desktop-chromium-portrait-webkit',
+}, async ({ page, isMobile }) => {
+ await page.addInitScript(() => {
+  Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError'); } });
+  Object.defineProperty(navigator, 'locks', { value: undefined });
+ });
+ const activate = async (button: ReturnType<typeof page.getByRole>) => {
+  if (isMobile) await button.tap(); else await button.click();
+ };
+ await page.goto('./?game=dungeon&entry=recovery');
+ await activate(page.getByRole('button', { name: 'Play unsaved dungeon', exact: true }));
+ await activate(page.getByRole('button', { name: 'End Run', exact: true }));
+ const dialog = page.getByRole('dialog', { name: 'End Run?' });
+ await activate(dialog.getByRole('button', { name: 'End Run', exact: true }));
+ await expect(page.locator('#main-menu')).toBeVisible();
+ await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeDisabled();
+});

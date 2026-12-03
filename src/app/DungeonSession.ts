@@ -202,15 +202,19 @@ export class DungeonSession {
   /** End the journey, unlike abandoning only its ranked eligibility. */
   endRun() {
     const id = this.current.id;
+    // Startup can opt into play with no storage or writer lock. A save recovery
+    // attempt sets an expected boundary, so it must still use the durable path.
+    const localOnly = this.unsaved && this.expectedPrimary === undefined;
     return this.mutate(() => {
       if (this.ended || this.disposed || !this.started || this.current.id !== id || this.current.phase === 'defeat') return false;
-      const storage = this.storage;
-      if (this.ranked && !this.ranked.canEnd(this.current)) {
+      const storage = localOnly ? null : this.storage;
+      const ranked = localOnly ? undefined : this.ranked;
+      if (ranked && !ranked.canEnd(this.current)) {
         this.report('End Run refused: the ranked attempt already finished or could not be checked. Review saved progress.');
         return false;
       }
       const record = this.history ? dungeonRunRecord(this.current, this.history.now(), true) : null;
-      const owned = this.ranked?.owns(this.current);
+      const owned = ranked?.owns(this.current);
       const result = storage?.end(this.current, this.expectedPrimary, this.expectedBackup, record);
       if (result && !result.ok) {
         this.report(`End Run refused: ${result.reason}. Current progress retained. Review saved progress before retrying.`);
@@ -220,15 +224,15 @@ export class DungeonSession {
       this.queuedSave = null;
       this.progressSaved = true;
       storage?.clearClockCheckpoint();
-      if (owned) this.ranked?.retire(this.current, 'abandoned');
+      if (owned) ranked?.retire(this.current, 'abandoned');
       // The end receipt also lets the outbox recover a failed/offline retirement.
-      void this.ranked?.flushRetirements();
+      void ranked?.flushRetirements();
       if (record && this.history) void this.history.record(record).then(saved => {
         if (saved.ok) storage?.acknowledgeEndRecord(record);
       });
       this.dispose();
       return true;
-    }, false, true, { reportUnavailable: () => this.report('End Run refused: exclusive save access unavailable. Try again after the other tab finishes saving.') });
+    }, false, !localOnly, { reportUnavailable: () => this.report('End Run refused: exclusive save access unavailable. Try again after the other tab finishes saving.') });
   }
 
   abandonRanked() {

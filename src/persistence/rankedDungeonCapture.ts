@@ -418,9 +418,12 @@ export class RankedDungeonCapture {
         const status = retired ?? (isDungeonEnded(storage, saved.journal.admission.runId) ? 'abandoned'
           : replacement && currentPrimaryId() === replacement ? 'replaced' : undefined);
         if (!status) continue;
-        const retirement = retired ? saved.text : JSON.stringify({ ...saved.journal, ...(status === 'abandoned' ? { chunks: [], previous: undefined } : {}), retired: status });
-        if (!retired) storage.setItem(key, retirement);
-        pending.push({ key, text: retirement, journal: saved.journal, status });
+        const journal: Journal = retired ? saved.journal : {
+          ...saved.journal, ...(status === 'abandoned' ? { chunks: [], previous: undefined } : {}), retired: status,
+        };
+        const text = retired ? saved.text : JSON.stringify(journal);
+        if (!retired) storage.setItem(key, text);
+        pending.push({ key, text, journal, status });
       }
       return pending;
     };

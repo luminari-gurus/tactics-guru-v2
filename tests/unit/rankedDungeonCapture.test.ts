@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { AccountError } from '../../src/accounts/playerAccount';
 import { DungeonSession } from '../../src/app/DungeonSession';
+import { dungeonEndKey } from '../../src/persistence/dungeonEndReceipt';
 import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
 import type { RankedFinishReceipt } from '../../src/domain/rankedDungeonFinish';
 import { freshDungeon, floorMap, stepDungeon } from '../../src/domain/dungeon';
@@ -86,6 +87,35 @@ function setupOutbox() {
   const journal = (runId: string) => JSON.parse(values[`fixture:ranked:v1:${playerId}:${runId}`]);
   return { playerId, first, admission, capture, journal, storage };
 }
+
+test('acknowledges receipt-only abandonment without restoring discarded replay inputs', async () => {
+  const { playerId, first, capture, journal, storage } = setupOutbox();
+  const start = freshDungeon(first.runId, first.seed, rankedDungeonV1.encounterPolicy, true);
+  const floor = start.floors[0], map = floorMap(floor.descriptor);
+  const destination = neighbors(floor.position, map.width, map.height).find(index => !!map.cells[index])!;
+  const next = stepDungeon(start, { id: start.id, revision: 0, depth: 1, destination });
+  if (!next.ok) throw Error(next.reason);
+  const calls: unknown[][] = [];
+  const account = {
+    rankedOwner: playerId, rankedNamespace: 'fixture', canConnect: true,
+    async retireRankedDungeon(...args: unknown[]) { calls.push(args); },
+    async rankedDungeonFinish() { throw Error('unexpected finish'); },
+  };
+  const playing = capture(account);
+  expect(playing.begin(first, start)).toBe(true);
+  playing.attach(start);
+  playing.record({ type: 'walk', destination });
+  expect(playing.save(next.state, () => true)).toBe('saved');
+  expect(journal(first.runId).chunks).toHaveLength(1);
+
+  // Simulate closing the page after the End Run receipt commits, before retirement.
+  storage.setItem(dungeonEndKey(first.runId), '1');
+  const reloaded = capture(account);
+  await reloaded.flushRetirements();
+  await reloaded.flushRetirements();
+  expect(calls).toEqual([[playerId, first.runId, 'abandoned']]);
+  expect(journal(first.runId)).toMatchObject({ retired: 'abandoned', retirementAcknowledged: true, chunks: [] });
+});
 
 test('keeps recording through token expiry and uploads only after the original player signs back in', async () => {
   const { playerId, first, capture, journal } = setupOutbox();

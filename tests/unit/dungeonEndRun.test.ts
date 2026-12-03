@@ -46,6 +46,20 @@ it.each([false, true])('ends the active run (battle=%s), seals history, blocks s
   expect(entries.has(dungeonEndKey(state.id))).toBe(true);
 });
 
+it('ends an unsaved dungeon without accessing storage or acquiring the writer lock', async () => {
+  const state = freshDungeon('unsaved-end-run', 64);
+  const denied = vi.fn(() => { throw new DOMException('denied', 'SecurityError'); });
+  const serialize = vi.fn<NonNullable<ConstructorParameters<typeof DungeonSession>[4]>>(
+    (_task, unavailable) => unavailable());
+  const session = new DungeonSession(state, createDungeonStorage(denied), null, () => 0, serialize);
+  session.playUnsaved();
+
+  expect(await session.endRun()).toBe(true);
+  expect(denied).not.toHaveBeenCalled();
+  expect(serialize).not.toHaveBeenCalled();
+  expect(await session.save()).toBe(false);
+});
+
 it('refuses lock contention without changing the run or recording abandonment', async () => {
   const { state, session, entries, record } = setup(false, (_task, unavailable) => unavailable(true));
   const before = new Map(entries);
