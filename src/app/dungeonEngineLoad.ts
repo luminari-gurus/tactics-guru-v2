@@ -1,20 +1,31 @@
-/** Cache the dungeon engine import so ranked admission can overlap first-encounter load. */
-export function createDungeonEngineLoad<T>(importer: () => Promise<T>) {
+/** Share the cold import; bound the encounter wait, not background warmup. */
+export function createDungeonEngineLoad<T>(importer: () => Promise<T>, timeoutMs = 20_000) {
   let pending: Promise<T> | undefined;
-  const load = () => (pending ??= importer());
-  const forgetFailure = () => { pending = undefined; };
+  const load = () => {
+    if (pending) return pending;
+    const attempt = Promise.resolve().then(importer);
+    pending = attempt;
+    void attempt.catch(() => { if (pending === attempt) pending = undefined; });
+    return attempt;
+  };
+  let starting: Promise<T> | undefined;
   return {
     load,
-    warm() { void load().catch(forgetFailure); },
+    warm() { void load(); },
     start() {
-      return load().catch(() => {
-        forgetFailure();
-        const retry = load();
-        return retry.catch(error => {
-          if (pending === retry) forgetFailure();
-          throw error;
-        });
+      if (starting) return starting;
+      let timer: ReturnType<typeof setTimeout>;
+      const attempts = load().catch(() => load());
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Dungeon engine load timed out')), timeoutMs);
       });
+      // A timed-out import cannot be cancelled. Keep sharing it until it settles;
+      // reload is the recovery path for a persistently stalled browser import.
+      starting = Promise.race([attempts, deadline]).finally(() => {
+        clearTimeout(timer);
+        starting = undefined;
+      });
+      return starting;
     },
   };
 }

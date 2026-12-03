@@ -13,6 +13,7 @@ const messages: Record<string, string> = {
   reservedAlias: 'That public alias is reserved. Choose another.',
   sendFailed: 'The link couldn’t be sent. Check the address and try again.',
   sessionEnded: 'Your session has ended. Request a new link to sign in again.',
+  sessionStorageUnavailable: 'Leaderboard account storage is temporarily unavailable. Retry the connection.',
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
@@ -58,7 +59,10 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   let sharedChange = false;
 
   function showCurrentSession() {
-    if (client.expiresAt !== undefined) void update(refreshProfile, 'Connecting to your account…');
+    if (client.sessionUnavailable) {
+      status.textContent = messages.sessionStorageUnavailable;
+      render();
+    } else if (client.canConnect) void update(refreshProfile, 'Connecting to your account…');
     else {
       status.textContent = messages.sessionEnded;
       render();
@@ -157,7 +161,17 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     const previousEmail = controls.querySelector<HTMLInputElement>('input[type=email]')?.value ?? '';
     const previousAlias = controls.querySelector<HTMLInputElement>('input[name=alias]')?.value;
     controls.replaceChildren();
-    if (client.expiresAt !== undefined) {
+    if (client.sessionUnavailable) {
+      const retry = button('Retry account connection');
+      retry.onclick = () => { void update(async () => {
+        await client.recheckSession();
+        return client.canConnect ? refreshProfile() : '';
+      }, 'Checking account storage…'); };
+      controls.append(retry);
+      if (!busy) status.textContent = messages.sessionStorageUnavailable;
+      return;
+    }
+    if (client.canConnect) {
       const revision = client.sessionRevision;
       if (profile) {
         if (!manage) {

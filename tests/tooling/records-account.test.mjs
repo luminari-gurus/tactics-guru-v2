@@ -35,7 +35,28 @@ async function provider(t, directory) {
   const codes = new Map();
   const users = new Map();
   const sessions = new Map();
+  const refreshTokens = new Map();
+  const refreshParents = new Map();
+  const refreshes = [];
   const flags = { rateLimited: false, userOffline: false, logoutOffline: false };
+
+  function issue(response, email, sessionId = randomUUID(), parent) {
+    if (!users.has(email)) users.set(email, randomUUID());
+    const subject = users.get(email);
+    const expiresIn = 3600;
+    const claims = { iss: origin + '/auth/v1', sub: subject, exp: Math.floor(Date.now() / 1000) + expiresIn,
+      aud: 'authenticated', role: 'authenticated', session_id: sessionId, jti: randomUUID() };
+    const encode = data => Buffer.from(JSON.stringify(data)).toString('base64url');
+    const unsigned = `${encode({ alg: 'HS256' })}.${encode(claims)}`;
+    const token = `${unsigned}.${createHmac('sha256', secret).update(unsigned).digest('base64url')}`;
+    const refreshToken = randomUUID();
+    sessions.set(token, { id: subject, email, email_confirmed_at: new Date().toISOString(), sessionId });
+    const payload = { access_token: token, expires_in: expiresIn, refresh_token: refreshToken };
+    refreshTokens.set(refreshToken, { email, sessionId, payload, parent });
+    if (parent) refreshParents.set(parent, refreshToken);
+    return json(response, 200, payload);
+  }
+
   const server = createServer({ cert: await readFile(certFile), key: await readFile(keyFile) }, async (request, response) => {
     response.setHeader('Access-Control-Allow-Origin', webOrigin);
     response.setHeader('Access-Control-Allow-Headers', 'apikey, authorization, content-type');
@@ -73,16 +94,21 @@ async function provider(t, directory) {
       const challenge = createHash('sha256').update(body.code_verifier).digest('base64url');
       if (!mail || challenge !== mail.challenge) return json(response, 400, {});
       codes.delete(body.auth_code);
-      if (!users.has(mail.email)) users.set(mail.email, randomUUID());
-      const subject = users.get(mail.email);
-      const expiresIn = mail.email === 'expires@example.invalid' ? 15 : 3600;
-      const claims = { iss: origin + '/auth/v1', sub: subject, exp: Math.floor(Date.now() / 1000) + expiresIn,
-        aud: 'authenticated', role: 'authenticated', session_id: randomUUID() };
-      const encode = data => Buffer.from(JSON.stringify(data)).toString('base64url');
-      const unsigned = `${encode({ alg: 'HS256' })}.${encode(claims)}`;
-      const token = `${unsigned}.${createHmac('sha256', secret).update(unsigned).digest('base64url')}`;
-      sessions.set(token, { id: subject, email: mail.email, email_confirmed_at: new Date().toISOString() });
-      return json(response, 200, { access_token: token, expires_in: expiresIn, refresh_token: 'fixture-refresh-token' });
+      return issue(response, mail.email);
+    }
+    if (request.method === 'POST' && url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'refresh_token') {
+      const { refresh_token: token } = JSON.parse(await fromStream(request));
+      refreshes.push(token);
+      await flags.refreshGate;
+      const existing = refreshTokens.get(token);
+      if (!existing) {
+        // Supabase returns the active token if a navigation interrupted its previous delivery.
+        const active = refreshTokens.get(refreshParents.get(token));
+        return active ? json(response, 200, active.payload) : json(response, 400, { error_code: 'refresh_token_not_found' });
+      }
+      refreshTokens.delete(token);
+      if (existing.parent) refreshParents.delete(existing.parent);
+      return issue(response, existing.email, existing.sessionId, token);
     }
     const token = request.headers.authorization?.replace(/^Bearer /, '');
     if (request.method === 'GET' && url.pathname === '/auth/v1/user') {
@@ -92,7 +118,14 @@ async function provider(t, directory) {
     }
     if (request.method === 'POST' && url.pathname === '/auth/v1/logout' && url.searchParams.get('scope') === 'local') {
       if (flags.logoutOffline) return json(response, 503, {});
-      return response.writeHead(sessions.delete(token) ? 204 : 401).end();
+      const session = sessions.get(token);
+      if (!session) return response.writeHead(401).end();
+      for (const [access, user] of sessions) if (user.sessionId === session.sessionId) sessions.delete(access);
+      for (const [refresh, user] of refreshTokens) if (user.sessionId === session.sessionId) {
+        refreshTokens.delete(refresh);
+        refreshParents.delete(user.parent);
+      }
+      return response.writeHead(204).end();
     }
     json(response, 404, {});
   });
@@ -100,7 +133,7 @@ async function provider(t, directory) {
   await once(server, 'listening');
   const origin = `https://127.0.0.1:${server.address().port}`;
   t.after(() => new Promise(resolve => server.close(resolve)));
-  return { origin, certFile, flags, messages, users, sessions,
+  return { origin, certFile, flags, messages, users, sessions, refreshTokens, refreshes,
     mailUrl: email => `${origin}/mail?id=${messages.get(email).id}` };
 }
 
@@ -401,14 +434,35 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     await startNewDungeon(page);
     await expect(page.locator('#dungeon-map')).toBeVisible();
     const unfinished = await dungeonSnapshot(page);
+    let releaseRetirement;
+    const retirementGate = new Promise(resolve => { releaseRetirement = resolve; });
+    let retirementRequests = 0;
+    const retirementUrl = `${collection}/${unfinished.id}`;
+    const stallRetirement = async route => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      retirementRequests++;
+      await retirementGate;
+      await route.continue().catch(() => {});
+    };
+    await page.route(retirementUrl, stallRetirement);
     await page.getByRole('button', { name: 'Start new dungeon', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Start new dungeon', exact: true }).click();
     await expect(page.locator('#dungeon-map')).toBeVisible();
     const secondFinish = await dungeonSnapshot(page);
     assert.notEqual(secondFinish.id, unfinished.id);
     assert.ok((await journal(secondFinish.id))?.admission);
-    await expect.poll(async () => (await getAttempt(unfinished.id)).status).toBe('replaced');
-    await walkDungeon(page);
+    try {
+      await expect.poll(() => retirementRequests).toBeGreaterThan(0);
+      await walkDungeon(page);
+      await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player', { timeout: 20_000 });
+      assert.equal((await dungeonSnapshot(page)).id, secondFinish.id);
+      assert.equal((await getAttempt(unfinished.id)).status, 'open');
+    } finally {
+      releaseRetirement();
+      await page.unroute(retirementUrl, stallRetirement);
+    }
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(async () => (await getAttempt(unfinished.id)).status, { timeout: 20_000 }).toBe('replaced');
     await endInDefeat();
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page).toHaveURL(home);
@@ -511,12 +565,125 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
   const web = await preview({ base, configLoader: 'bundle', build: { outDir }, preview: { host: '127.0.0.1', port: 4175, strictPort: true } });
   t.after(() => web.close());
 
-  let publishedRows;
-  for (const [name, engine, descriptor] of [
+  const profiles = [
     ['desktop Chromium', chromium, 'Desktop Chrome'],
     ['portrait touch WebKit', webkit, 'iPhone 13'],
     ['landscape touch WebKit', webkit, 'iPhone 13 landscape'],
-  ]) await t.test(name, async sub => {
+  ];
+
+  for (const [name, engine, descriptor] of profiles) await t.test(`session renewal on ${name}`, async sub => {
+    const { defaultBrowserType: _, screen: __, ...device } = devices[descriptor];
+    const touch = !!device.hasTouch;
+    const browser = await engine.launch(engine === chromium
+      ? { channel: 'chromium', executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE }
+      : { executablePath: process.env.PLAYWRIGHT_WEBKIT_EXECUTABLE });
+    sub.after(() => browser.close());
+    const context = await browser.newContext({ ...device, ignoreHTTPSErrors: true });
+    const returning = await context.newPage();
+    // This account needs no feature-flag access to use the Settings sign-out control.
+    await context.route('https://us.i.posthog.com/flags/?v=2', route => route.fulfill({ json: { flags: {} } }));
+    const email = `renew-${name.replaceAll(' ', '-').toLowerCase()}@example.invalid`;
+    await returning.goto(home);
+    await openRecords(returning, touch);
+    await openGlobal(returning, touch);
+    await send(returning, email, touch);
+    await expect(account(returning).getByRole('status')).toContainText('Check your email.');
+    await returning.goto(auth.mailUrl(email));
+    await expect(recordsPanel(returning)).toContainText('unavailable for this player');
+
+    const stored = () => returning.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('tactics-guru:accounts', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        const store = db.transaction('sessions', 'readonly').objectStore('sessions');
+        const keys = await new Promise((resolve, reject) => {
+          const request = store.getAllKeys();
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const key = keys.find(key => typeof key === 'string' && key.startsWith('tactics-guru:account:') && key.endsWith(':session'));
+        const value = await new Promise((resolve, reject) => {
+          const request = db.transaction('sessions', 'readonly').objectStore('sessions').get(key);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        return { key, ...JSON.parse(value) };
+      } finally { db.close(); }
+    });
+    const day = 86_400_000;
+    const beforeRenewal = await stored();
+    const simultaneous = await context.newPage();
+    const visit = new Date(beforeRenewal.renewal.until - day);
+    await returning.clock.setFixedTime(visit);
+    await simultaneous.clock.setFixedTime(visit);
+    const gate = Promise.withResolvers();
+    auth.flags.refreshGate = gate.promise;
+    const refreshUrl = auth.origin + '/auth/v1/token?grant_type=refresh_token';
+    try {
+      await Promise.all([returning.waitForRequest(refreshUrl), returning.reload()]);
+      await simultaneous.goto(home);
+      await expect(simultaneous.getByRole('button', { name: 'New Game', exact: true })).toBeVisible();
+    } finally {
+      gate.resolve();
+      delete auth.flags.refreshGate;
+    }
+    await expect.poll(async () => (await stored()).renewal?.token).not.toBe(beforeRenewal.renewal.token);
+    assert.equal((await stored()).renewal.until, visit.getTime() + 30 * day);
+    assert.equal(auth.refreshes.filter(token => token === beforeRenewal.renewal.token).length, 1);
+    for (const tab of [returning, simultaneous]) {
+      await activateButton(tab.getByRole('button', { name: 'Settings', exact: true }), touch);
+      await expect(account(tab).getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+    }
+    const afterRenewal = await stored();
+    await returning.clock.setFixedTime(new Date(afterRenewal.renewal.until));
+    await returning.reload();
+    await openRecords(returning, touch);
+    await openGlobal(returning, touch);
+    await expect(account(returning).getByLabel('Email address')).toBeVisible();
+    await expect(account(simultaneous).getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+    assert.equal(auth.refreshes.includes(afterRenewal.renewal.token), false);
+
+    if (engine === chromium) {
+      await send(returning, email, touch);
+      await expect(account(returning).getByRole('status')).toContainText('Check your email.');
+      await returning.goto(auth.mailUrl(email));
+      await expect(recordsPanel(returning)).toContainText('unavailable for this player');
+      await showSettings(returning, touch);
+      await expect(account(returning).getByRole('button', { name: 'Delete leaderboard profile' })).toBeVisible();
+      const lateTab = await context.newPage();
+      await lateTab.clock.setFixedTime(new Date(afterRenewal.renewal.until));
+      const minted = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      await lateTab.route(refreshUrl, async route => {
+        const response = await route.fetch();
+        minted.resolve(response.status());
+        await release.promise;
+        await route.fulfill({ response });
+      });
+      const lateResponse = lateTab.waitForResponse(refreshUrl);
+      try {
+        await lateTab.goto(home);
+        assert.equal(await minted.promise, 200);
+        await activateButton(account(returning).getByRole('button', { name: 'Sign out', exact: true }), touch);
+        await expect(account(returning).getByRole('status')).toContainText('Signed out.');
+      } finally {
+        release.resolve();
+      }
+      await lateResponse;
+      // Wait for the already-minted response to finish processing before checking storage.
+      await lateTab.evaluate(async key => navigator.locks.request(`${key}:refresh`, () => {}), beforeRenewal.key);
+      assert.deepEqual(await stored(), { key: beforeRenewal.key });
+      await openRecords(lateTab, touch);
+      await openGlobal(lateTab, touch);
+      await expect(account(lateTab).getByLabel('Email address')).toBeVisible();
+    }
+  });
+
+  let publishedRows;
+  for (const [name, engine, descriptor] of profiles) await t.test(name, async sub => {
     const isChromium = engine === chromium;
     const { defaultBrowserType: _, screen: __, ...device } = devices[descriptor];
     const touch = !!device.hasTouch;
@@ -666,7 +833,29 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await freshTab.close();
     await observing.close();
     assert.equal(await returning.evaluate(email => JSON.stringify({ ...localStorage, ...sessionStorage }).includes(email), mailA), false);
-    assert.equal(await returning.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }).includes('fixture-refresh-token')), false);
+    const storedAccount = () => returning.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('tactics-guru:accounts', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        const store = db.transaction('sessions', 'readonly').objectStore('sessions');
+        const keys = await new Promise((resolve, reject) => {
+          const request = store.getAllKeys();
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const key = keys.find(key => typeof key === 'string' && key.startsWith('tactics-guru:account:') && key.endsWith(':session'));
+        const value = await new Promise((resolve, reject) => {
+          const request = db.transaction('sessions', 'readonly').objectStore('sessions').get(key);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        return { key, ...JSON.parse(value) };
+      } finally { db.close(); }
+    });
+    assert.equal(auth.refreshTokens.get((await storedAccount()).renewal.token)?.email, mailA);
 
     await expect(account(returning)).not.toContainText(firstProfile.id);
     returning.on('request', recordExchange);
@@ -878,17 +1067,6 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(account(returning).getByRole('status')).toContainText('server could not confirm sign-out');
     auth.flags.logoutOffline = false;
     await showRecordsFromSettings(returning, touch);
-    await returning.clock.install();
-    await send(returning, 'expires@example.invalid', touch);
-    await expect(account(returning).getByRole('status')).toContainText('Check your email.');
-    await returning.goto(auth.mailUrl('expires@example.invalid'));
-    await expect(recordsPanel(returning)).toContainText('unavailable for this player');
-    await expect(recordsPanel(a)).toContainText('unavailable for this player');
-    await returning.clock.fastForward(20_000);
-    await expect(account(returning).getByRole('status')).toContainText('Your session has ended.');
-    await expect(account(a).getByRole('status')).toContainText('Your session has ended.');
-    await expect(account(b)).toContainText(alias);
-
     const disposableEmail = name.replaceAll(' ', '-').toLowerCase() + '-delete@example.invalid';
     await send(returning, disposableEmail, touch);
     await expect(account(returning).getByRole('status')).toContainText('Check your email.');

@@ -45,3 +45,18 @@ test('a second start failure stays failed after one retry', async () => {
   await expect(engine.start()).rejects.toThrow('offline');
   expect(importer).toHaveBeenCalledTimes(4);
 });
+
+test('a stalled warmup reaches the encounter deadline without duplicating the import', async () => {
+  vi.useFakeTimers();
+  try {
+    const importer = vi.fn(() => new Promise<string>(() => {}));
+    const engine = createDungeonEngineLoad(importer, 100);
+    engine.warm();
+    const first = engine.start();
+    expect(engine.start()).toBe(first);
+    const failure = expect(first).rejects.toThrow('timed out');
+    await vi.advanceTimersByTimeAsync(100);
+    await failure;
+    expect(importer).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});

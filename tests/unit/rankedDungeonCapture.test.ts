@@ -393,6 +393,7 @@ test('a hung retirement upload does not block opening the first encounter', asyn
 
 test('retirement flush skips a held primary lock instead of blocking later writes', async () => {
   const writer = DUNGEON_KEYS.primary + ':writer';
+  let held = true;
   vi.stubGlobal('navigator', {
     locks: {
       request(
@@ -403,21 +404,25 @@ test('retirement flush skips a held primary lock instead of blocking later write
         const options = typeof optionsOrCallback === 'function' ? {} : optionsOrCallback;
         const callback = typeof optionsOrCallback === 'function' ? optionsOrCallback : maybeCallback!;
         if (name === writer) return Promise.resolve(callback({}));
-        if (options.ifAvailable) return Promise.resolve(callback(null));
+        if (options.ifAvailable) return Promise.resolve(callback(held ? null : {}));
         return new Promise(() => { /* A held primary must not stall bookkeeping. */ });
       },
     },
   });
   try {
-    const { capture, start } = rankedFixture();
+    const { calls, capture, start } = rankedFixture();
     const ranked = capture();
     expect(ranked.begin(admission, start)).toBe(true);
     ranked.attach(start);
     expect(ranked.retire(start, 'abandoned')).toBe(true);
     await expect(ranked.flushRetirements()).resolves.toBeUndefined();
+    expect(calls).toEqual([]);
     let settled = false;
     serializeBrowserDungeonWrite(() => { settled = true; }, () => { settled = true; }, { waitForPrimary: false });
     await vi.waitFor(() => expect(settled).toBe(true));
+    held = false;
+    await vi.waitFor(() => expect(calls).toEqual([[admission.playerId, start.id, 'abandoned']]));
+    await ranked.flushRetirements();
   } finally {
     vi.unstubAllGlobals();
   }
