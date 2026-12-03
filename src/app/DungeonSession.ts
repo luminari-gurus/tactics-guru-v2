@@ -527,12 +527,19 @@ export class DungeonSession {
     const selected = review.primary.status === 'valid' ? review.primary.state : review.backup.status === 'valid' ? review.backup.state : null;
     const old = this.started && (!selected || selected.id === this.current.id) ? this.current : selected;
     const recordedAt = this.history?.now();
-    const record = old && recordedAt !== undefined ? dungeonRunRecord(old, recordedAt, true) : null;
-    const other = this.started && old && old.id !== this.current.id && recordedAt !== undefined
+    const record = old && !this.storage.ended(old.id) && recordedAt !== undefined ? dungeonRunRecord(old, recordedAt, true) : null;
+    const other = this.started && old && old.id !== this.current.id && !this.storage.ended(this.current.id) && recordedAt !== undefined
       ? dungeonRunRecord(this.current, recordedAt, true) : null;
     const perform = async () => {
       if (this.current !== expected) { this.report('Reset refused: the dungeon changed while confirming. Review again.'); return false; }
-      return this.mutate(() => this.current === expected && this.replaceNow(review, id, seed, old, admission), false);
+      return this.mutate(() => {
+        // End Run may commit while replacement waits for history or the writer lock.
+        if ([record, other].some(row => row && this.storage?.ended(row.id))) {
+          this.report('Reset refused: a reviewed dungeon has ended. Review saved progress again.');
+          return false;
+        }
+        return this.current === expected && this.replaceNow(review, id, seed, old, admission);
+      }, false);
     };
     return this.history ? this.history.replace(record, id, perform, other) : perform();
   }

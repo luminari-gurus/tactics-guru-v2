@@ -1,5 +1,7 @@
 import { assert, expect, it, vi } from 'vitest';
 import { DungeonSession } from '../../src/app/DungeonSession';
+import { dungeonRunRecord } from '../../src/domain/runRecords';
+import { createRunRecordsStorage, selectedRunRecords } from '../../src/persistence/runRecordsStorage';
 import { RunHistory } from '../../src/app/RunHistory';
 import { freshDungeon, startDungeonBattle } from '../../src/domain/dungeon';
 import { createDungeonStorage, DUNGEON_KEYS, resumableDungeonSlot } from '../../src/persistence/dungeonStorage';
@@ -76,6 +78,25 @@ it('does not end a run after another writer has replaced its save', async () => 
   expect(await session.endRun()).toBe(false);
   expect(entries.has(dungeonEndKey(state.id))).toBe(false);
   expect(storage.inspect().primary).toMatchObject({ status: 'valid', state: { id: next.id } });
+});
+
+it('does not record stale abandonment during replacement before End Run history is reconciled', async () => {
+  const { state, data, entries, session, record } = setup();
+  const store = createRunRecordsStorage(() => data, async action => action());
+  const history = new RunHistory('dungeon', store, () => 999);
+  const stale = new DungeonSession(state, createDungeonStorage(() => data), history, () => 0);
+  assert(stale.continue(stale.inspect()));
+  await history.whenIdle();
+  record.mockImplementationOnce(async () => ({ ok: true as const }));
+  // Leave the authoritative history receipt pending, as after navigation or failed publication.
+  const authoritative = dungeonRunRecord(state, 123, true)!;
+  assert(await session.endRun());
+  data.setItem(dungeonEndKey(state.id), JSON.stringify(authoritative));
+  expect(await stale.replace(stale.inspect(), 'next-after-end', 65)).toBe(true);
+  expect(selectedRunRecords(store.inspect())?.records).toEqual([]);
+  expect(entries.get(dungeonEndKey(state.id))).toBe(JSON.stringify(authoritative));
+  await history.record(authoritative);
+  expect(selectedRunRecords(store.inspect())?.records).toEqual([authoritative]);
 });
 
 const admission: RankedDungeonAdmission = {

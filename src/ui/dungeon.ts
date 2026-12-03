@@ -13,15 +13,11 @@ import { publicAssetUrl } from './publicAssetUrl';
 import fighterSheet from './dungeonPortraits/fighter.webp?url';
 import rangerSheet from './dungeonPortraits/ranger.webp?url';
 import mageSheet from './dungeonPortraits/mage.webp?url';
+import { dungeonSaveFeedback } from './dungeonSaveFeedback';
 import './dungeon.css';
 export const dungeonElement = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '') => { const n = document.createElement(tag); n.textContent = text; return n; };
 
 const sheetPortraits: Record<HeroId, string> = { fighter: fighterSheet, ranger: rangerSheet, mage: mageSheet };
-// Keep recovery and progression feedback prominent beside the map.
-const routineSaveStatuses = new Set([
-  'Saving dungeon…', 'Dungeon saved on this device', 'Exploration saved on this device',
-  'Travel saved on this device', 'Continued saved dungeon',
-]);
 const partyPresentations = new WeakMap<HTMLElement, { key: string; node: HTMLElement }>();
 
 function portrait(name: string, src: string | undefined, size: number) {
@@ -78,8 +74,16 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   }
   const previousProgress=header.querySelector<HTMLUListElement>(':scope > #dungeon-progress');
   for(const child of [...header.children])if(child!==title&&child!==status&&child!==previousProgress)child.remove();
-  const statusText=session.explorationStatus,quietSave=routineSaveStatuses.has(statusText);
-  status.classList.toggle('dungeon-status-quiet',quietSave||!statusText);
+  const statusText=session.explorationStatus,feedback=dungeonSaveFeedback(statusText);
+  const quietSave=feedback==='local',rankedSave=feedback==='ranked';
+  let rankedNote = mapView.root.querySelector<HTMLElement>(':scope > .dungeon-ranked-save-note');
+  if (!rankedNote) {
+    rankedNote = el('p');rankedNote.className = 'dungeon-ranked-save-note';rankedNote.setAttribute('aria-hidden','true');
+    mapView.root.append(rankedNote);
+  }
+  rankedNote.hidden = !rankedSave;
+  if (rankedSave && rankedNote.textContent !== statusText) rankedNote.textContent = statusText;
+  status.classList.toggle('dungeon-status-quiet',quietSave||rankedSave||!statusText);
   if(status.textContent!==statusText)status.textContent=statusText;
   if(saveNote.hidden===quietSave)saveNote.hidden=!quietSave;
   if(quietSave&&saveNote.textContent!==statusText)saveNote.textContent=statusText;
