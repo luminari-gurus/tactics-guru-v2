@@ -3,7 +3,7 @@ import { rankedFinishRejections, type RankedFinishReceipt } from '../domain/rank
 import { isDungeonStandings, isPersonalDungeonRecords } from '../domain/rankedDungeonStandings';
 import { isPlainRecord } from '../domain/validation';
 import { accountReturnUrl, type AccountCallback } from './links';
-import { changeStoredSession } from './sessionStore';
+import { changeStoredSession, SessionStoreUnavailable } from './sessionStore';
 
 export interface PlayerProfile {
   readonly id: string;
@@ -175,7 +175,7 @@ export class PlayerAccount {
     } catch { /* Previous builds used tab storage. */ }
     this.expire();
     window.addEventListener('storage', event => {
-      if (event.key === null || event.key === this.sessionKey) this.expire();
+      if (event.key === null || event.key === this.sessionKey || event.key === `${this.sessionKey}:fallback`) this.expire();
     });
     window.addEventListener('pageshow', event => {
       if (event.persisted) this.visit();
@@ -249,7 +249,7 @@ export class PlayerAccount {
 
   private syncSession() {
     let stored: string | null;
-    try { stored = localStorage.getItem(this.sessionKey); }
+    try { stored = localStorage.getItem(`${this.sessionKey}:fallback`) ?? localStorage.getItem(this.sessionKey); }
     catch { return; }
     if (stored === this.storedSession) return;
     this.storedSession = stored;
@@ -260,32 +260,76 @@ export class PlayerAccount {
   private remember(session?: BrowserSession, expiredOwner?: string): void {
     // Keep a signed-out marker so an unopened legacy tab cannot restore a revoked session.
     const stored = JSON.stringify(session || expiredOwner ? { ...session, expiredOwner } : null);
-    this.sessionWrite?.(stored);
+    if (this.sessionWrite) {
+      this.sessionWrite(stored);
+      return;
+    }
+    this.publishSession(stored);
+  }
+
+  private publishSession(stored: string) {
+    const { session, expiredOwner } = parseStoredSession(stored);
+    let published = false;
     try {
       localStorage.setItem(this.sessionKey, stored);
       this.storedSession = stored;
+      published = true;
     } catch { /* The active page can hold the session when browser storage is unavailable. */ }
     this.applySession(session, expiredOwner, 'local');
+    return published;
   }
 
   // Serialize shared writes separately from the network lock so sign-out and
   // fresh sign-ins can take effect while a refresh request is still in flight.
-  private changeSession<T>(change: () => T): Promise<T> {
+  private changeSession<T>(change: () => T, rotation = false): Promise<T> {
     const update = () => {
       this.expire();
       return change();
     };
     if (!navigator.locks) return Promise.resolve(update());
-    if (typeof indexedDB === 'undefined') return navigator.locks.request(`${this.sessionKey}:write`, update);
-    return changeStoredSession(this.sessionKey, (stored, write) => {
-      this.expire();
-      if (stored !== undefined) {
-        const { session, expiredOwner } = parseStoredSession(stored);
-        this.applySession(session, expiredOwner, 'shared');
+    return navigator.locks.request(`${this.sessionKey}:write`, async () => {
+      if (typeof indexedDB === 'undefined') return update();
+      const fallbackKey = `${this.sessionKey}:fallback`;
+      let pending: string | undefined;
+      let fallback: string | null = null;
+      try { fallback = localStorage.getItem(fallbackKey); }
+      catch { /* The transactional store can still be available. */ }
+      try {
+        const result = await changeStoredSession(this.sessionKey, (stored, write) => {
+          this.expire();
+          const authoritative = fallback ?? stored;
+          if (authoritative !== undefined) {
+            const { session, expiredOwner } = parseStoredSession(authoritative);
+            this.applySession(session, expiredOwner, 'shared');
+          }
+          if (fallback !== null) { write(fallback); pending = fallback; }
+          this.sessionWrite = value => { write(value); pending = value; };
+          try { return change(); }
+          finally { this.sessionWrite = undefined; }
+        });
+        // Never expose a credential or sign-out before the transaction commits.
+        if (pending !== undefined) {
+          const published = this.publishSession(pending);
+          if (fallback !== null && published) {
+            try { localStorage.removeItem(fallbackKey); } catch { /* Retry on the next write. */ }
+          }
+        }
+        return result;
+      } catch (error) {
+        if (!(error instanceof SessionStoreUnavailable) || rotation) throw error;
+        // No transaction ran. Serialize a local fallback under the same write lock.
+        // Disable rotation until a fresh sign-in can use the transactional store.
+        this.expire();
+        const persist = (value: string) => {
+          const { session, expiredOwner } = parseStoredSession(value);
+          const safe = JSON.stringify(session ? { ...session, renewal: undefined } : expiredOwner ? { expiredOwner } : null);
+          localStorage.setItem(fallbackKey, safe);
+          this.publishSession(safe);
+        };
+        this.sessionWrite = persist;
+        try { return change(); }
+        finally { this.sessionWrite = undefined; }
       }
-      this.sessionWrite = write;
-      try { return change(); }
-      finally { this.sessionWrite = undefined; }
     });
   }
 
@@ -308,7 +352,7 @@ export class PlayerAccount {
     this.refreshing = navigator.locks.request(`${this.sessionKey}:refresh`, async () => {
       const matches = () => this.sessionOpen && this.session?.renewal?.id === renewal.id
         && this.session.renewal.until === renewal.until && this.session.renewal.token === renewal.token;
-      const previous = await this.changeSession(() => matches() ? this.session : undefined);
+      const previous = await this.changeSession(() => matches() ? this.session : undefined, true);
       if (!previous) return;
 
       const response = await this.provider('token?grant_type=refresh_token', { refresh_token: renewal.token });
@@ -340,7 +384,7 @@ export class PlayerAccount {
         if (!matches()) return false;
         this.remember({ ...next, owner: this.session?.owner });
         return true;
-      });
+      }, true);
       if (!installed) return;
 
       // The leaderboard can independently revoke a session or delete its profile.
@@ -432,6 +476,14 @@ export class PlayerAccount {
   private expire() {
     this.syncSession();
     this.applySession(this.session, this.expiredOwner, 'local');
+  }
+
+  /** Recover the current login without silently switching to a different account. */
+  async recoverAccess(): Promise<void> {
+    this.expire();
+    const id = loginId(this.session);
+    await this.requireAccess();
+    if (!id || loginId(this.session) !== id) throw new AccountError('sessionEnded');
   }
 
   private async requireAccess() {

@@ -1,3 +1,5 @@
+export class SessionStoreUnavailable extends Error {}
+
 const storeName = 'sessions';
 let database: Promise<IDBDatabase> | undefined;
 
@@ -20,7 +22,7 @@ export async function changeStoredSession<T>(
   key: string,
   change: (stored: string | undefined, write: (value: string) => void) => T,
 ): Promise<T> {
-  const db = await openStore();
+  const db = await openStore().catch(() => { throw new SessionStoreUnavailable(); });
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(storeName, 'readwrite');
     const store = transaction.objectStore(storeName);

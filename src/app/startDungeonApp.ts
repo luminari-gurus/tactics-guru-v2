@@ -359,16 +359,21 @@ async function replace(review: DungeonReview, request: StartRequest = 'new') {
  cancelAutomaticStep();
  if (!live || replacing) return;
  replacing = true; render();
- const signedIn = account?.expiresAt !== undefined && account.expiresAt > Date.now();
  let rankedRequest = typeof request === 'string' ? undefined : request;
- if (request === 'new' && signedIn && account) rankedRequest = rankedStart(account, 'ranked');
+ if (request === 'new' && account?.canConnect) rankedRequest = rankedStart(account, 'ranked');
  dialogs.showChoices('Preparing new dungeon', rankedRequest?.mode === 'recover' ? 'Looking for your issued ranked attempt.'
   : 'Preparing your next journey.', []);
  try {
   let pendingStartStorageKey: string | undefined;
   let admission: RankedDungeonAdmission | undefined;
   if (rankedRequest) {
-   if (!signedIn || !account || account.sessionRevision !== rankedRequest.revision) throw new AccountError('sessionEnded');
+   if (!account || account.sessionRevision !== rankedRequest.revision) throw new AccountError('sessionEnded');
+   if (account.expiresAt === undefined || account.expiresAt <= Date.now()) {
+    await account.recoverAccess();
+    if (!live) return;
+    if (rankedRequest.owner && rankedRequest.owner !== account.rankedOwner) throw new AccountError('sessionEnded');
+    rankedRequest = rankedStart(account, rankedRequest.mode);
+   }
    const profile = rankedRequest.owner ? undefined : await account.profile();
    // Verifying a previously unknown owner updates the session revision.
    if (profile) rankedRequest = rankedStart(account, rankedRequest.mode);
@@ -643,7 +648,7 @@ if(!storage){
    if(text)approved=JSON.parse(text);
   } catch { /* Inspect the current saves when the menu handoff is unavailable. */ }
   const action=newDungeonEntryAction(review,approved);
-  const signedIn = account?.expiresAt !== undefined && account.expiresAt > Date.now();
+  const signedIn = account?.canConnect === true;
   if(action==='confirm'||action==='unsaved'&&signedIn)void requestNew();
   else void replace(review);
  }else if(entryIntent==='recovery')void recovery();

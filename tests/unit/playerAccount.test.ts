@@ -185,3 +185,22 @@ test('a different leaderboard environment does not read or renew the session', a
   expect(staging.canConnect).toBe(false);
   expect(fetchAccount).not.toHaveBeenCalled();
 });
+
+test('recoverAccess waits for delayed rotation instead of treating the login as signed out', async () => {
+  seedRenewable(day);
+  let finish!: (response: Response) => void;
+  const delayed = new Promise<Response>(resolve => { finish = resolve; });
+  fetchAccount.mockImplementation(async input => String(input) === refreshUrl ? delayed : Response.json({ id: originalOwner, alias: 'Original' }));
+  const account = new PlayerAccount(config);
+  const recovery = account.recoverAccess();
+  let completed = false;
+  void recovery.then(() => { completed = true; });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(account.canConnect).toBe(true);
+  expect(account.expiresAt).toBeUndefined();
+  expect(completed).toBe(false);
+  finish(rotation());
+  await recovery;
+  expect(account.rankedOwner).toBe(originalOwner);
+  expect(requestsTo(refreshUrl)).toHaveLength(1);
+});
