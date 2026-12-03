@@ -1,6 +1,6 @@
 import type { BattleEvent, BattleState } from './types';
 import type { RunState } from './run';
-import type { DungeonState } from './dungeon';
+import type { DungeonFloor, DungeonState } from './dungeon';
 import { hasShape, isPlainRecord } from './validation.ts';
 
 /** Store only facts that validated journey progress cannot reconstruct.
@@ -32,7 +32,7 @@ export function readRunStats(input: unknown): RunStats | null {
     !statCount(input.enemiesKilled) || !statCount(input.movesTaken) || !statCount(input.activeMs)) return null;
   const boundary = input.boundary;
   if (boundary !== null && (!hasShape(boundary, ['battle', 'command']) ||
-    !statCount(boundary.battle) || boundary.battle > 8192 * 3 || !statCount(boundary.command))) return null;
+    !statCount(boundary.battle) || boundary.battle > 8192 * 4 || !statCount(boundary.command))) return null;
   return { ...input, version: 2, timeCoverage: counterOnly ? 'since-upgrade' : input.timeCoverage,
     boundary: boundary === null ? null : { ...boundary } } as unknown as RunStats;
 }
@@ -47,7 +47,7 @@ export interface AcceptedBattle {
  * A constant-size receipt rejects duplicate and out-of-order delivery. */
 export function acceptBattleStats(stats: RunStats, battle: number, accepted: AcceptedBattle): RunStats {
   const { before, after, events } = accepted, previous = stats.boundary;
-  if (!statCount(battle) || battle > 8192 * 3 || before.outcome !== 'ongoing' ||
+  if (!statCount(battle) || battle > 8192 * 4 || before.outcome !== 'ongoing' ||
     after.commandCount !== before.commandCount + 1 || before.seed !== after.seed || before.mapId !== after.mapId ||
     previous && (battle < previous.battle || battle === previous.battle && before.commandCount !== previous.command)) return stats;
   const kills = new Set<number>();
@@ -63,7 +63,11 @@ export function acceptBattleStats(stats: RunStats, battle: number, accepted: Acc
 
 export const authoredWins = (run: RunState) => run.phase === 'victory' ? run.encounters.length :
   run.encounterIndex + (run.phase === 'reward' ? 1 : 0);
+/** The first three slots are required in every persisted encounter policy. */
+export function dungeonEncountersRemaining(floor: DungeonFloor): number {
+  return 3 - floor.completed + (floor.exploration.cleared?.includes(3) ? 1 : 0);
+}
 export const dungeonProgressStats = (state: DungeonState) => ({
   battlesWon: state.floors.reduce((sum, floor) => sum + floor.completed, 0),
-  floorsCleared: state.floors.filter(floor => floor.completed === 3).length,
+  floorsCleared: state.floors.filter(floor => dungeonEncountersRemaining(floor) === 0).length,
 });

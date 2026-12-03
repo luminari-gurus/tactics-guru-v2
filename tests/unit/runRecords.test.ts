@@ -117,7 +117,9 @@ it('validates bounded counters, applicable fields, IDs and recording time', () =
     { outcome: 'win' }, { outcome: 'victory' }, { extra: true }]) expect(readRunRecord({ ...valid, ...patch })).toBeNull();
   const dungeon = { ...valid, mode: 'dungeon', floorsCleared: 1, deepestFloor: 2, battlesWon: 3 };
   expect(readRunRecord(dungeon)).toEqual(dungeon);
-  for (const patch of [{ deepestFloor: 0 }, { deepestFloor: 8193 }, { floorsCleared: 3 }, { battlesWon: 2 }, { battlesWon: 7 },
+  const withVaults = { ...dungeon, battlesWon: 7 };
+  expect(readRunRecord(withVaults)).toEqual(withVaults);
+  for (const patch of [{ deepestFloor: 0 }, { deepestFloor: 8193 }, { floorsCleared: 3 }, { battlesWon: 2 }, { battlesWon: 8 },
     { outcome: 'victory' }]) expect(readRunRecord({ ...dungeon, ...patch })).toBeNull();
 });
 

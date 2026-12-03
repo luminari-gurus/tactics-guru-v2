@@ -1,4 +1,5 @@
 import { currentFloor, dungeonStairStatus, type DungeonState } from '../domain/dungeon';
+import { dungeonEncountersRemaining } from '../domain/runStats';
 
 export function dungeonStairLabel(s: DungeonState, direction: 'ascend' | 'descend'): string {
   const floor = currentFloor(s);
@@ -11,7 +12,7 @@ export function dungeonStairLabel(s: DungeonState, direction: 'ascend' | 'descen
       detail += ` · Step off the ${stair.toLowerCase()} and back onto it to ${direction}.`;
     } else if (direction === 'descend') detail += ' · walk onto the stairs';
   } else if (availability === 'encounters') {
-    const remaining = floor.descriptor.encounters.length - floor.completed;
+    const remaining = dungeonEncountersRemaining(floor);
     detail = `locked · clear ${remaining} more encounter${remaining === 1 ? '' : 's'}`;
   } else detail = {
     floorOne: 'unavailable on floor 1', reward: 'locked · resolve reward',

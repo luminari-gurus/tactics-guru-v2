@@ -32,6 +32,10 @@ const fixedSeedTest = test.extend({ pinDungeonSeed: 28 });
 // Fresh saved runs avoid the initial dormant seed. Seed 22 clears generated Wetlands with the Fighter policy.
 const savedWetlandsSeed = 22;
 const savedWetlandsTest = test.extend({ pinDungeonSeed: savedWetlandsSeed - 1 });
+// Safe placement changes encounter order. This Wetlands seed lets the existing
+// Fighter policy clear all three required encounters in order.
+const savedFirstFloorSeed = 44;
+const savedFirstFloorTest = test.extend({ pinDungeonSeed: savedFirstFloorSeed - 1 });
 async function snapshot(page:Page):Promise<DungeonState>{return JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);}
 const boardReport=async(page:Page)=>JSON.parse((await page.locator('#game').getAttribute('data-battle-report'))!);
 /** Observe the actual winning boundary before the natural timer, without holding or replacing it. */
@@ -311,7 +315,7 @@ for(const {saved,autoCollect,title} of [
  {saved:false,autoCollect:false,title:'testing dungeon legally clears a floor, descends and backtracks without accessing saves'},
  {saved:true,autoCollect:false,title:'saved menu dungeon keeps proof tools hidden across legal encounters'},
  {saved:true,autoCollect:true,title:'saved menu dungeon auto-collects loot across a complete first floor'},
-])(saved?savedWetlandsTest:fixedSeedTest)(title, { tag: '@full-first-floor' }, async({page,isMobile})=>{
+])(saved?savedFirstFloorTest:fixedSeedTest)(title, { tag: '@full-first-floor' }, async({page,isMobile})=>{
  test.setTimeout(300000); // Three complete battles plus normal exploration and stair input.
  const activateWithKeyboard = async (control: Locator) => {
   await expect(control).toBeVisible();
@@ -343,7 +347,7 @@ for(const {saved,autoCollect,title} of [
  }
  else await page.goto('./dungeon');
  await expect(page.locator('#dungeon-map')).toBeVisible();
- expect((await snapshot(page)).seed).toBe(saved ? savedWetlandsSeed : 28);
+ expect((await snapshot(page)).seed).toBe(saved ? savedFirstFloorSeed : 28);
  expect((await snapshot(page)).stats).toEqual(saved?expect.objectContaining({coverage:'whole-run',movesTaken:0,enemiesKilled:0}):undefined);
  let expectedKills=0;
  for(let slot=0;slot<3;slot++){

@@ -244,8 +244,12 @@ function generateSized(seed: number, type: 'sector-graph' | 'arena', size: numbe
 export function sizedLayoutOrFallback(candidate: readonly MapCell[], size: number, allowOpen: boolean, height = size): { cells: readonly MapCell[]; fallback: boolean } {
   if (!Number.isInteger(size) || size < 20 || size > 36 || !Number.isInteger(height) || height < size || height > MAX_MAP_HEIGHT) throw new RangeError('Invalid map size');
   if (validMapCells(candidate, size, height, allowOpen)) return {cells: candidate, fallback: false};
+  return {cells: sizedFallbackCells(size, height, allowOpen), fallback: true};
+}
+
+export function sizedFallbackCells(size: number, height: number, allowOpen: boolean): MapCell[] {
   const cells: MapCell[] = Array<MapCell>(size * height).fill(0);
   for (let y = 1; y < 9; y++) for (let x = 1; x < 11; x++) cells[y * size + x] = 1;
   if (!validMapCells(cells, size, height, allowOpen)) throw new Error('Invalid map fallback');
-  return {cells, fallback: true};
+  return cells;
 }

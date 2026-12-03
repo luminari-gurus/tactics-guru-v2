@@ -24,12 +24,18 @@ export const FULL_BIOME_ENCOUNTER_POLICY = 'dungeon-encounters-v3';
 export const GRASSLAND_DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v4';
 export const FOREST_DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v5';
 export const ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v6';
-export const CURRENT_DUNGEON_ENCOUNTER_POLICY = ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY;
+export const OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v7';
+export const CURRENT_DUNGEON_ENCOUNTER_POLICY = OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY;
 export const ENEMY_SCALING_POLICY = 'enemy-depth-v1';
 export const LEGACY_ENCOUNTER_POLICY = 'legacy-fixed-v1';
 export const PARTY_SCALING_POLICY = 'enemy-party-v1';
 export const ENDLESS_SCALING_POLICY = 'enemy-party-v2';
 type ScalingPolicy = typeof ENDLESS_SCALING_POLICY | typeof ENEMY_SCALING_POLICY | typeof PARTY_SCALING_POLICY;
+const allProceduralEncounters = {
+  biomes: BIOMES, catalog: allProceduralDungeonEncounterCatalog,
+  identity: allProceduralDungeonEncounterIdentity, content: fullBiomeDungeonBattleCatalog,
+  selectionStream: FULL_BIOME_ENCOUNTER_POLICY, requiresEndlessScaling: true,
+};
 const expandedPolicies = {
   [EXPANDED_ENCOUNTER_POLICY]: {
     biomes: EXPANDED_BIOMES, catalog: expandedDungeonEncounterCatalog,
@@ -51,17 +57,15 @@ const expandedPolicies = {
     identity: forestProceduralDungeonEncounterIdentity, content: fullBiomeDungeonBattleCatalog,
     selectionStream: FULL_BIOME_ENCOUNTER_POLICY, requiresEndlessScaling: true,
   },
-  [ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY]: {
-    biomes: BIOMES, catalog: allProceduralDungeonEncounterCatalog,
-    identity: allProceduralDungeonEncounterIdentity, content: fullBiomeDungeonBattleCatalog,
-    selectionStream: FULL_BIOME_ENCOUNTER_POLICY, requiresEndlessScaling: true,
-  },
+  [ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY]: allProceduralEncounters,
+  [OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY]: allProceduralEncounters,
 };
 type SeededEncounterPolicy = typeof DUNGEON_ENCOUNTER_POLICY | keyof typeof expandedPolicies;
 export function isSeededEncounterPolicy(value: unknown): value is SeededEncounterPolicy {
   return value === DUNGEON_ENCOUNTER_POLICY || (typeof value === 'string' && Object.hasOwn(expandedPolicies, value));
 }
 export type DungeonEncounterPolicy = SeededEncounterPolicy | typeof LEGACY_ENCOUNTER_POLICY;
+export const VAULT_DUNGEON_SLOT = 3;
 export interface DungeonEncounterSelection {
   readonly policy: SeededEncounterPolicy; readonly catalogIdentity: string;
   readonly biome: DungeonBiome; readonly kind: EncounterKind; readonly depth: number;
@@ -95,9 +99,12 @@ export function readDungeonEncounterSelection(input: unknown, depth: number, slo
     return hasShape(input, ['policy', 'depth', 'kind', 'encounter']) && readBattlefieldEncounter(input.encounter, dungeonBattleCatalog).ok && canonical(input) === canonical(expected) ? expected : null;
   }
   const expanded = policy === DUNGEON_ENCOUNTER_POLICY ? undefined : expandedPolicies[policy];
+  const expectedKind = policy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY
+    ? (['normal', 'elite', 'boss', 'vault'] as const)[slot]
+    : slot === 0 ? 'normal' : slot === 2 ? 'boss' : undefined;
   if (!hasShape(input, ['policy', 'catalogIdentity', 'biome', 'kind', 'depth', 'poolId', 'mapId', 'compositionId', 'bossId', 'scalingPolicy', 'encounter']) ||
     input.policy !== policy || input.depth !== depth || input.biome !== biome ||
-    (slot === 0 ? input.kind !== 'normal' : slot === 2 ? input.kind !== 'boss' : !['elite', 'vault'].includes(input.kind as string))) return null;
+    (expectedKind ? input.kind !== expectedKind : slot !== 1 || !['elite', 'vault'].includes(input.kind as string))) return null;
   const { scalingPolicy } = input;
   if (expanded?.requiresEndlessScaling
     ? scalingPolicy !== ENDLESS_SCALING_POLICY
@@ -124,11 +131,18 @@ export function readDungeonEncounterSelection(input: unknown, depth: number, slo
 }
 const depthOk = (depth: number) => Number.isSafeInteger(depth) && depth >= 1;
 export function encounterSelectionSeed(seed: number, depth: number, slot: number, purpose: 'biome' | 'kind' | 'map' | 'composition' | 'hobgoblin', policy: SeededEncounterPolicy = DUNGEON_ENCOUNTER_POLICY): number {
-  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff || !depthOk(depth) || !Number.isInteger(slot) || slot < 0 || slot > 2 ||
+  const maxSlot = policy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY ? VAULT_DUNGEON_SLOT : 2;
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff || !depthOk(depth) || !Number.isInteger(slot) || slot < 0 || slot > maxSlot ||
     !['biome', 'kind', 'map', 'composition', 'hobgoblin'].includes(purpose)) throw new RangeError('Invalid encounter seed inputs');
   // The procedural catalogs change battlefields while sharing the full roster's selection stream.
   const selectionStream = policy === DUNGEON_ENCOUNTER_POLICY ? policy : expandedPolicies[policy].selectionStream;
   return Number.parseInt(hashJson({ policy: selectionStream, seed, depth, slot, purpose }).slice(-8), 16);
+}
+function middleEncounterKind(seed: number, depth: number, policy: SeededEncounterPolicy): 'elite' | 'vault' {
+  return rollDie(seedRng(encounterSelectionSeed(seed, depth, 1, 'kind', policy)), 2).value === 1 ? 'elite' : 'vault';
+}
+export function hasOptionalVault(seed: number, depth: number, policy: DungeonEncounterPolicy): boolean {
+  return policy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY && middleEncounterKind(seed, depth, policy) === 'vault';
 }
 export function dungeonBiome(seed: number, depth: number, policy: SeededEncounterPolicy = DUNGEON_ENCOUNTER_POLICY): DungeonBiome {
   if (!depthOk(depth)) throw new RangeError('Invalid depth');
@@ -148,7 +162,8 @@ export function selectDungeonEncounter(seed: number, depth: number, slot: number
   const definition = catalog.biomes.find(b => b.id === biome)!;
   // Validate the slot even when every selected pool contains only one definition.
   encounterSelectionSeed(seed, depth, slot, 'kind', policy);
-  const kind: EncounterKind = slot === 0 ? 'normal' : slot === 2 ? 'boss' : choose(['elite', 'vault'] as const, 'kind');
+  const kind: EncounterKind = slot === 0 ? 'normal' : slot === 2 ? 'boss' : slot === VAULT_DUNGEON_SLOT ? 'vault'
+    : policy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY ? 'elite' : middleEncounterKind(seed, depth, policy);
   const boss = kind === 'boss' ? catalog.bosses.find(b => b.id === definition.bossId)! : null;
   const pool = catalog.pools.find(p => p.id === (boss?.poolId ?? definition.poolId))!;
   const map = useHobgoblins ? pool.maps.find(choice => choice.id === 'hobgoblin_formation')! :
