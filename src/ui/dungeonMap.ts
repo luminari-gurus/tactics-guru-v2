@@ -172,13 +172,12 @@ export class DungeonMap {
       button.addEventListener('click',()=>this.step(dx+dy*(this.map?.width??20), button),{signal});
       this.controls.push({button,name,dx,dy});directions.append(button);
     }
-    this.root.append(this.heading,this.adjacentEncounters,directions,this.markerDescription);
+    this.root.append(this.heading,directions,this.adjacentEncounters,this.markerDescription);
     this.controlsRoot.className = 'dungeon-map-controls';
     this.controlsRoot.append(this.feedback,label,keyboardPreference);
     this.resize.observe(this.viewport);
     this.resize.observe(this.grid);
     this.resize.observe(this.heading);
-    this.resize.observe(this.adjacentEncounters);
     this.viewport.addEventListener('scroll', () => {
       const left = this.viewport.scrollLeft, top = this.viewport.scrollTop;
       const width = this.viewport.clientWidth, height = this.viewport.clientHeight;
