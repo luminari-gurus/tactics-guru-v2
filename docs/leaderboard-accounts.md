@@ -57,11 +57,18 @@ the current session. **Delete leaderboard profile** removes the alias, public
 scores and access to ranked history across devices. Device-local Records and
 the provider login are managed separately.
 
+The Global tab shows the alias captured when each ranked attempt started. On upgrade, existing attempts take the profile alias available at migration time. Attempts without an attributable alias stay unlabeled and off public boards. Renaming affects future starts. Deleting the profile also clears its stored run aliases. Sign-out and profile deletion are available in Settings.
+
+An alias stays reserved to its player while it appears in the public standings
+for any ruleset, including archived boards. The player can switch back to a
+reserved alias. Once an old alias leaves every board, another player can claim
+it. If a ranking change later brings two rows with the same alias onto a board,
+the standings add a short identifier to each row.
+
 ## Global leaderboard testers
 
 Sign in through **Hall of Records**, which remains available to first-time testers.
-Give the rollout operator the **Leaderboard player ID** shown in the account
-panel. The signed-in game supplies that opaque profile ID as the PostHog
+Give the rollout operator the **Leaderboard player ID** shown in **Settings**. The signed-in game supplies that opaque profile ID as the PostHog
 distinct ID for the `global-leaderboard` flag. The operator must provision a
 PostHog person under this exact distinct ID if needed, set the boolean person
 property `global_leaderboard_tester` to true, and enable the flag in the

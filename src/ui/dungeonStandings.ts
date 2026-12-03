@@ -34,7 +34,7 @@ function renderBoard(container: HTMLElement, board: DungeonStandings) {
   for (const standing of board.rows) {
     const row = body.insertRow();
     row.insertCell().textContent = standing.rank.toLocaleString();
-    const name = element('th', standing.alias);
+    const name = element('th', standing.aliasTag ? `${standing.alias} #${standing.aliasTag}` : standing.alias);
     name.scope = 'row';
     row.append(name);
     row.insertCell().textContent = standing.floorsCleared.toLocaleString();
@@ -73,7 +73,7 @@ function renderPersonal(container: HTMLElement, records: PersonalDungeonRecords)
     const date = new Date(finish.receivedAt);
     const time = element('time', date.toLocaleString());
     time.dateTime = date.toISOString();
-    item.append(time, element('p', `${finishText(finish)} · ${finish.rulesetId}`));
+    item.append(time, element('p', `${finish.alias ? finish.alias + ' · ' : ''}${finishText(finish)} · ${finish.rulesetId}`));
     list.append(item);
   }
   container.append(list);

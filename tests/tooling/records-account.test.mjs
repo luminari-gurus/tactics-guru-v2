@@ -147,6 +147,16 @@ async function openRecords(page, touch) {
   if (touch) await button.tap(); else await button.click();
 }
 
+async function showSettings(page, touch) {
+  await activateButton(page.getByRole('button', { name: 'Close', exact: true }), touch);
+  await activateButton(page.getByRole('button', { name: 'Settings', exact: true }), touch);
+}
+async function showRecordsFromSettings(page, touch) {
+  await activateButton(page.getByRole('button', { name: 'Close', exact: true }), touch);
+  await openRecords(page, touch);
+  await openGlobal(page, touch);
+}
+
 async function startNewDungeon(page, touch = false) {
   const hasSave = await page.getByRole('button', { name: 'Continue', exact: true }).isEnabled();
   await activateButton(page.getByRole('button', { name: 'New Game', exact: true }), touch);
@@ -270,9 +280,18 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     const unrelatedTab = await page.context().newPage();
     await unrelatedTab.goto(home);
     await openRecords(unrelatedTab, false);
-    await expect(account(unrelatedTab)).toContainText(owner);
+    await openGlobal(unrelatedTab, false);
+    await expect(recordsPanel(unrelatedTab)).toContainText('unavailable for this player');
+    await unrelatedTab.getByRole('tab', { name: 'Local' }).click();
     await expect(unrelatedTab.getByRole('button', { name: 'Recover ranked start', exact: true })).toHaveCount(0);
     await unrelatedTab.close();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.evaluate(() => localStorage.setItem('tactics-guru:telemetry-opt-out', 'true'));
+    await page.reload();
+    await openRecords(page, false);
+    await openGlobal(page, false);
+    await expect(recordsPanel(page)).toContainText('unavailable for this player');
+    await page.getByRole('tab', { name: 'Local' }).click();
     await page.getByRole('button', { name: 'Recover ranked start', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Recover ranked start?' })).toBeVisible();
     const recovered = page.waitForResponse(response => response.url() === collection + '/recover' && response.request().method() === 'POST');
@@ -281,6 +300,7 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     assert.equal(receipt.request().postDataJSON().startKey, startKey);
     assert.deepEqual(await receipt.json(), lost);
     await expect(page.locator('#dungeon-map')).toBeVisible();
+    await page.evaluate(() => localStorage.removeItem('tactics-guru:telemetry-opt-out'));
     const started = await dungeonSnapshot(page);
     assert.equal(started.victoryRecovery, undefined);
     assert.equal(started.id, lost.runId);
@@ -538,9 +558,10 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await openRecords(a, touch);
     await expect(a.getByRole('region', { name: 'Device records' })).toContainText('No finished journeys recorded yet.');
     const route = `${api}/leaderboard/standings`;
-    await expect(a.getByRole('tab', { name: 'Global' })).toHaveCount(0);
+    await expect(a.getByRole('tab', { name: 'Global' })).toBeVisible();
     await expect(a.getByRole('button', { name: 'Ranked dungeon', exact: true })).toHaveCount(0);
 
+    await openGlobal(a, touch);
     auth.flags.rateLimited = true;
     await send(a, mailA, touch);
     await expect(account(a).getByRole('status')).toHaveText('Please wait before requesting another link.');
@@ -585,6 +606,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     const observing = await first.newPage();
     await observing.goto(home);
     await openRecords(observing, touch);
+    await openGlobal(observing, touch);
     await expect(account(observing).getByLabel('Email address')).toBeVisible();
 
     const returning = await first.newPage();
@@ -600,7 +622,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     assert.deepEqual(Object.keys(firstProfile).sort(), ['alias', 'id']);
     assert.equal(firstProfile.alias, null);
     await expect(returning).toHaveURL(home);
-    await expect(account(returning).getByRole('status')).toContainText('Choose a public alias');
+    await expect(recordsPanel(returning)).toContainText('unavailable for this player');
     testerId = firstProfile.id;
     await activateButton(returning.getByRole('button', { name: 'Close', exact: true }), touch);
     if (isChromium) {
@@ -619,26 +641,28 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(returning.locator('#dungeon-map')).toBeVisible();
     await returning.goto(home);
     await openRecords(returning, touch);
-    await expect(account(returning)).toContainText(`Signed in as ${alias}.`);
-    await expect(account(a)).toContainText(firstProfile.id);
-    await expect(account(observing)).toContainText(firstProfile.id);
+    await openGlobal(returning, touch);
+    await expect(account(returning)).toContainText(alias);
+    await expect(recordsPanel(a)).not.toContainText(firstProfile.id);
+    await expect(recordsPanel(observing)).not.toContainText(firstProfile.id);
     await expect(account(b).getByLabel('Email address')).toBeVisible();
     const freshTab = await first.newPage();
     await freshTab.goto(home);
     await openRecords(freshTab, touch);
-    await expect(account(freshTab)).toContainText(`Signed in as ${alias}.`);
+    await openGlobal(freshTab, touch);
+    await expect(account(freshTab)).toContainText(alias);
     await freshTab.close();
     await observing.close();
     assert.equal(await returning.evaluate(email => JSON.stringify({ ...localStorage, ...sessionStorage }).includes(email), mailA), false);
     assert.equal(await returning.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }).includes('fixture-refresh-token')), false);
 
-    await expect(account(returning)).toContainText(firstProfile.id);
+    await expect(account(returning)).not.toContainText(firstProfile.id);
     returning.on('request', recordExchange);
     await returning.goto(home + '?code=' + randomUUID());
     await expect(returning).toHaveURL(home);
     await expect(account(returning).getByRole('status')).toContainText('You’re still signed in.');
-    await expect(account(returning)).toContainText(`Signed in as ${alias}.`);
-    await expect(account(returning)).toContainText(firstProfile.id);
+    await expect(account(returning)).toContainText(alias);
+    await expect(account(returning)).not.toContainText(firstProfile.id);
     await expect(account(returning).getByRole('button', { name: 'Retry account connection' })).toHaveCount(0);
     returning.off('request', recordExchange);
     assert.equal(exchanges.length, 0);
@@ -651,7 +675,39 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(returning).toHaveURL(home);
     flagUnavailable = false;
     await openRecords(returning, touch);
-    await expect(account(returning)).toContainText(`Signed in as ${alias}.`);
+    await openGlobal(returning, touch);
+    await expect(account(returning)).toContainText(alias);
+
+    const edit = account(returning).getByRole('link', { name: 'Change alias' });
+    await activateButton(edit, touch);
+    const rename = returning.getByRole('dialog', { name: 'Change alias' });
+    const aliasInput = rename.getByLabel('Public alias');
+    const saveAlias = rename.getByRole('button', { name: 'Save alias' });
+    const cancelRename = rename.getByRole('button', { name: 'Cancel', exact: true });
+    await expect(aliasInput).toHaveValue(alias);
+    await aliasInput.focus();
+    await returning.keyboard.press('Shift+Tab');
+    await expect(cancelRename).toBeFocused();
+    await returning.keyboard.press('Tab');
+    await expect(aliasInput).toBeFocused();
+    await returning.keyboard.press('Tab');
+    await expect(saveAlias).toBeFocused();
+    await rename.getByLabel('Public alias').fill('Tactics-Guru');
+    await activateButton(rename.getByRole('button', { name: 'Save alias' }), touch);
+    await expect(rename.getByRole('status')).toContainText('reserved');
+    if (touch) await rename.getByRole('button', { name: 'Cancel' }).tap();
+    else await returning.keyboard.press('Escape');
+    await expect(edit).toBeFocused();
+    await activateButton(edit, touch);
+    await rename.getByLabel('Public alias').fill(alias + ' New');
+    await activateButton(rename.getByRole('button', { name: 'Save alias' }), touch);
+    await expect(account(returning)).toContainText(alias + ' New');
+    await expect(edit).toBeFocused();
+    await activateButton(edit, touch);
+    await rename.getByLabel('Public alias').fill(alias);
+    await activateButton(rename.getByRole('button', { name: 'Save alias' }), touch);
+    await expect(rename).toHaveCount(0);
+    await activateButton(returning.getByRole('tab', { name: 'Local', exact: true }), touch);
 
     let release;
     const blocked = new Promise(resolve => { release = resolve; });
@@ -665,7 +721,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
         await expect(returning.getByRole('tab', { name: 'Global' })).toBeFocused();
         await expect(returning.getByRole('tab', { name: 'Global' })).toHaveAttribute('aria-selected', 'true');
       }
-      await expect(recordsPanel(returning)).toContainText('Loading global standings');
+      await expect(recordsPanel(returning)).toContainText(/(Loading global|Refreshing) standings/);
     } finally { release(); }
     await expect(recordsPanel(returning)).toContainText('Ranked by floors cleared, then battles won');
     await expect(recordsPanel(returning)).toContainText('Your rank on the current board');
@@ -689,7 +745,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await b.goto(auth.mailUrl(mailA));
     const secondProfileResp = await same;
     assert.equal((await secondProfileResp.json()).id, firstProfile.id);
-    await expect(account(b)).toContainText(`Signed in as ${alias}.`);
+    await expect(account(b)).toContainText(alias);
 
     const captured = isChromium ? await verifyRankedJourney(returning, api, firstProfile.id, firstToken, enabled => { testerId = enabled ? firstProfile.id : undefined; }) : undefined;
     if (captured) {
@@ -713,6 +769,23 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
       await refresh.click();
       await expect(panel).not.toContainText('Standings may be stale.');
 
+      // The actual verified dungeon stays attributed to its run alias even after a fresh read.
+      const renamed = alias + ' Next';
+      await edit.click();
+      await rename.getByLabel('Public alias').fill(renamed);
+      await rename.getByRole('button', { name: 'Save alias' }).click();
+      await expect(account(returning).getByText(renamed, { exact: true })).toBeVisible();
+      await returning.reload();
+      await openRecords(returning, touch);
+      await openGlobal(returning, touch);
+      await expect(account(returning).getByText(renamed, { exact: true })).toBeVisible();
+      await expect(panel.getByRole('rowheader', { name: alias, exact: true })).toHaveCount(1);
+      await expect(panel.getByRole('listitem').filter({ hasText: alias + ' · Verified' }).first()).toBeVisible();
+      await edit.click();
+      await rename.getByLabel('Public alias').fill(alias);
+      await rename.getByRole('button', { name: 'Save alias' }).click();
+      await expect(account(returning).getByText(alias, { exact: true })).toBeVisible();
+
       await openGlobal(b, touch);
       const otherBrowser = recordsPanel(b);
       await expect(otherBrowser).toContainText('Rank 1 ·');
@@ -729,18 +802,24 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await openRecords(a, touch);
     await openGlobal(a, touch);
     await expect(recordsPanel(a)).toContainText('Your rank on the current board');
-    if (captured) await expect(a.getByRole('status', { name: 'Ranked dungeon finishes' })).toContainText('Ranked finish verified');
+    if (captured) {
+      await activateButton(a.getByRole('tab', { name: 'Local' }), touch);
+      await expect(a.getByRole('status', { name: 'Ranked dungeon finishes' })).toContainText('Ranked finish verified');
+      await openGlobal(a, touch);
+    }
 
+    await showSettings(returning, touch);
     const signOut = account(returning).getByRole('button', { name: 'Sign out', exact: true });
     if (touch) await signOut.tap(); else await signOut.click();
     await expect(account(returning).getByRole('status')).toContainText('Signed out. Enter an email');
+    await showRecordsFromSettings(returning, touch);
     await expect(account(returning)).not.toContainText(alias);
-    await expect(returning.getByRole('tab', { name: 'Global' })).toHaveCount(0);
+    await expect(returning.getByRole('tab', { name: 'Global' })).toBeVisible();
     await expect(account(a).getByRole('status')).toContainText('Your session has ended.');
-    await expect(a.getByRole('tab', { name: 'Global' })).toHaveCount(0);
-    await expect(a.locator('#records-view-global').getByText('Your rank on the current board')).toHaveCount(0);
+    await expect(a.getByRole('tab', { name: 'Global' })).toBeVisible();
+    await expect(a.locator('#records-view-global').getByText('Your rank on the current board')).toBeHidden();
     await expect(a.locator('[aria-label="Ranked dungeon finishes"]')).toHaveText('');
-    await expect(account(b)).toContainText(`Signed in as ${alias}.`);
+    await expect(account(b)).toContainText(alias);
     assert.equal((await readAttempt(firstToken)).status, 401);
     assert.equal((await readAttempt(await secondProfileResp.request().headerValue('authorization'))).status, 200);
     await send(returning, mailB, touch);
@@ -750,13 +829,13 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     const switched = await different;
     const switchedId = (await switched.json()).id;
     assert.notEqual(switchedId, firstProfile.id);
-    await expect(account(a)).toContainText(switchedId);
-    await expect(account(a)).not.toContainText(firstProfile.id);
-    await expect(a.getByRole('tab', { name: 'Global' })).toHaveCount(0);
+    await expect(recordsPanel(a)).toContainText('unavailable for this player');
+    await expect(account(a)).toBeHidden();
+    await expect(a.getByRole('tab', { name: 'Global' })).toBeVisible();
     if (captured) {
       assert.deepEqual(await captured.readJournal(), captured.retained);
       await expect(returning.getByRole('status', { name: 'Ranked dungeon finishes' })).toBeHidden();
-      await expect(returning.getByRole('tab', { name: 'Global' })).toHaveCount(0);
+      await expect(returning.getByRole('tab', { name: 'Global' })).toBeVisible();
       await expect(returning.getByRole('button', { name: 'Ranked dungeon', exact: true })).toHaveCount(0);
       const sandbox = await first.newPage();
       const external = [];
@@ -773,37 +852,43 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await activateButton(returning.getByRole('button', { name: 'Start local dungeon', exact: true }), touch);
     await expect(returning.locator('#dungeon-map')).toBeVisible();
     await returning.goto(home);
+    testerId = switchedId;
     await openRecords(returning, touch);
+    await openGlobal(returning, touch);
 
     await account(returning).getByLabel('Public alias').fill(alias.toLowerCase());
     await account(returning).getByRole('button', { name: 'Save alias' }).click();
     await expect(account(returning).getByRole('status')).toContainText('already in use');
 
+    await showSettings(returning, touch);
     auth.flags.logoutOffline = true;
     await account(returning).getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(account(returning).getByRole('status')).toContainText('server could not confirm sign-out');
     auth.flags.logoutOffline = false;
+    await showRecordsFromSettings(returning, touch);
     await returning.clock.install();
     await send(returning, 'expires@example.invalid', touch);
     await expect(account(returning).getByRole('status')).toContainText('Check your email.');
     await returning.goto(auth.mailUrl('expires@example.invalid'));
-    await expect(account(returning).getByRole('status')).toContainText('Choose a public alias');
-    await expect(account(a).getByLabel('Public alias')).toBeVisible();
+    await expect(recordsPanel(returning)).toContainText('unavailable for this player');
+    await expect(recordsPanel(a)).toContainText('unavailable for this player');
     await returning.clock.fastForward(20_000);
     await expect(account(returning).getByRole('status')).toContainText('Your session has ended.');
     await expect(account(a).getByRole('status')).toContainText('Your session has ended.');
-    await expect(account(b)).toContainText(`Signed in as ${alias}.`);
+    await expect(account(b)).toContainText(alias);
 
     const disposableEmail = name.replaceAll(' ', '-').toLowerCase() + '-delete@example.invalid';
     await send(returning, disposableEmail, touch);
     await expect(account(returning).getByRole('status')).toContainText('Check your email.');
     await returning.goto(auth.mailUrl(disposableEmail));
-    await expect(account(a).getByRole('button', { name: 'Delete leaderboard profile' })).toBeVisible();
+    await expect(recordsPanel(returning)).toContainText('unavailable for this player');
+    await showSettings(returning, touch);
+    await expect(account(returning).getByRole('button', { name: 'Delete leaderboard profile' })).toBeVisible();
     await activateButton(account(returning).getByRole('button', { name: 'Delete leaderboard profile' }), touch);
     await activateButton(account(returning).getByRole('button', { name: 'Confirm profile deletion' }), touch);
     await expect(account(returning).getByRole('status')).toContainText('Leaderboard profile deleted.');
     await expect(account(a).getByRole('status')).toContainText('Your session has ended.');
-    await expect(account(b)).toContainText(`Signed in as ${alias}.`);
+    await expect(account(b)).toContainText(alias);
 
     // Guest boot and New Game never depend on the enabled provider or API.
     const external = [];

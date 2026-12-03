@@ -100,10 +100,14 @@ export class LeaderboardStore {
       .get(issuer, subject) as PlayerProfile | undefined;
   }
 
-  setAlias(playerId: string, alias: string, key: string): PlayerProfile | undefined {
-    return this.db.prepare(`UPDATE player_profiles SET alias = ?, alias_key = ? WHERE id = ? AND deleted_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM player_profiles WHERE alias_key = ? AND id <> ?)
-      RETURNING id, alias`).get(alias, key, playerId, key, playerId) as PlayerProfile | undefined;
+  setAlias(playerId: string, alias: string, key: string, now = Date.now()): PlayerProfile | undefined {
+    return transaction(this.db, () => {
+      const current = this.db.prepare('SELECT alias_key FROM player_profiles WHERE id = ? AND deleted_at IS NULL').get(playerId);
+      if (!current || (current.alias_key !== key && this.standings.hasOtherPublicAlias(key, playerId, now))) return;
+      return this.db.prepare(`UPDATE player_profiles SET alias = ?, alias_key = ? WHERE id = ? AND deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM player_profiles WHERE alias_key = ? AND id <> ?)
+        RETURNING id, alias`).get(alias, key, playerId, key, playerId) as PlayerProfile | undefined;
+    });
   }
 
   isPlayerDeleted(issuer: string, subject: string): boolean {
@@ -122,6 +126,7 @@ export class LeaderboardStore {
   }
 
   private scrubPlayer(playerId: string, marker: PlayerDeletion): void {
+    this.db.prepare('UPDATE ranked_attempts SET run_alias = NULL WHERE player_id = ?').run(playerId);
     this.db.prepare(`UPDATE player_profiles SET deleted_at = ?, issuer = ?, subject = ?, alias = NULL, alias_key = NULL
       WHERE id = ?`).run(marker.deletedAt, deletedIssuer, marker.digest, playerId);
     this.db.prepare(`UPDATE ranked_attempts SET status = 'abandoned'
@@ -217,8 +222,9 @@ export class LeaderboardStore {
       const now = clock();
       const ruleset = this.db.prepare('SELECT id FROM rulesets WHERE opens_at <= ? AND ? < closes_at').get(now, now);
       if (!ruleset) return undefined;
-      this.db.prepare(`INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at)
-        VALUES (?, ?, ?, ?, ?, 'open', ?)`).run(randomUUID(), playerId, startKey, ruleset.id as string, randomInt(2 ** 32), now);
+      this.db.prepare(`INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at, run_alias)
+        VALUES (?, ?, ?, ?, ?, 'open', ?, (SELECT alias FROM player_profiles WHERE id = ?))`)
+        .run(randomUUID(), playerId, startKey, ruleset.id as string, randomInt(2 ** 32), now, playerId);
       return this.getAttemptByStartKey(playerId, startKey)!;
     });
   }

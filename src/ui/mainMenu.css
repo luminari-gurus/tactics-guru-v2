@@ -68,21 +68,26 @@
   box-sizing:border-box; display:block; width:100%; height:48px; margin-top:.25rem; padding:.5rem;
   border:1px solid var(--records-edge); border-radius:4px; background:#101b16; color:inherit; font:inherit;
 }
+.player-account a { display:inline-flex; margin-inline-start:.5rem; }
 .player-account button:disabled { opacity:.55; cursor:default; }
 .player-account [role=status]:empty { display:none; }
 
 .records-tabs {
   display:flex;
-  gap:.5rem;
+  gap:0;
+  border-bottom:1px solid var(--records-edge);
   margin-block:.75rem;
 }
 .records-tabs button {
   flex:1;
+  border:0;
+  border-radius:0;
+  border-bottom:3px solid transparent;
   box-shadow:none;
 }
 .records-tabs button[aria-selected=true] {
   background:#36483a;
-  border-color:var(--records-accent);
+  border-bottom-color:var(--records-accent);
 }
 .records-tabs button:focus-visible {
   outline:2px solid var(--records-accent);

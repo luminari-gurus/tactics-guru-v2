@@ -33,14 +33,14 @@ function button(label: string, type: 'button' | 'submit' = 'button') {
   return node;
 }
 
-export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccount, callback?: AccountCallback, onProfile?: (profile?: PlayerProfile) => void) {
+export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccount, callback?: AccountCallback, onProfile?: (profile?: PlayerProfile) => void, manage = false) {
   const section = element('section');
   section.className = 'player-account';
   section.setAttribute('aria-label', 'Leaderboard account');
-  section.append(element('h3', 'Leaderboard account'));
+  if (manage) section.append(element('h3', 'Leaderboard account'));
   container.append(section);
   if (!account) {
-    section.append(element('p', 'Leaderboard sign-in is unavailable.'));
+    section.append(element('p', 'Global leaderboards are unavailable for this player.'));
     return () => {};
   }
 
@@ -106,7 +106,50 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
 
   async function refreshProfile() {
     profile = await client.profile();
-    return profile.alias ? '' : 'Choose a public alias for your leaderboard profile.';
+    return manage || profile.alias ? '' : 'Choose a public alias for your leaderboard profile.';
+  }
+
+  function aliasForm(revision: number, value: string, modal?: HTMLDialogElement, notice?: HTMLElement) {
+    const form = element('form');
+    const alias = element('input');
+    alias.name = 'alias';
+    alias.autocomplete = 'off';
+    alias.required = true;
+    alias.maxLength = 64;
+    alias.value = value;
+    const save = button('Save alias', 'submit');
+    form.append(field('Public alias', alias), save);
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!modal || !notice) {
+        void update(async () => {
+          profile = await client.saveAlias(alias.value, revision);
+          return '';
+        }, 'Saving public alias…');
+        return;
+      }
+      save.disabled = true;
+      alias.readOnly = true;
+      const cancel = modal.querySelector<HTMLButtonElement>('button[type=button]')!;
+      cancel.disabled = true;
+      modal.oncancel = event => event.preventDefault();
+      notice.textContent = 'Saving public alias…';
+      void client.saveAlias(alias.value, revision).then(next => {
+        if (!live || revision !== client.sessionRevision) return;
+        profile = next;
+        modal.close();
+        render();
+        controls.querySelector('a')?.focus();
+      }).catch(error => {
+        if (!modal.isConnected) return;
+        notice.textContent = (error instanceof AccountError && messages[error.code]) || 'Could not save your alias. Try again.';
+        save.disabled = false;
+        alias.readOnly = false;
+        cancel.disabled = false;
+        modal.oncancel = null;
+      });
+    };
+    return form;
   }
 
   function render() {
@@ -117,25 +160,34 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     if (client.expiresAt !== undefined) {
       const revision = client.sessionRevision;
       if (profile) {
-        if (profile.alias) controls.append(element('p', `Signed in as ${profile.alias}.`));
+        if (!manage) {
+          if (profile.alias) {
+            const change = element('a', 'Change alias');
+            change.href = '#change-alias';
+            controls.append(element('strong', profile.alias), document.createTextNode(' '), change);
+            change.onclick = event => {
+              event.preventDefault();
+              const modal = element('dialog');
+              modal.className = 'menu-dialog';
+              modal.setAttribute('aria-labelledby', 'change-alias-title');
+              const title = element('h3', 'Change alias');
+              title.id = 'change-alias-title';
+              const notice = element('p');
+              notice.setAttribute('role', 'status');
+              const cancel = button('Cancel');
+              cancel.onclick = () => modal.close();
+              modal.append(title, aliasForm(revision, profile?.alias ?? '', modal, notice), notice, cancel);
+              modal.onclose = () => {
+                modal.remove();
+                controls.querySelector('a')?.focus();
+              };
+              controls.append(modal);
+              modal.showModal();
+            };
+          } else controls.append(aliasForm(revision, previousAlias ?? ''));
+          return;
+        }
         controls.append(element('p', `Leaderboard player ID: ${profile.id}`));
-        const form = element('form');
-        const alias = element('input');
-        alias.name = 'alias';
-        alias.autocomplete = 'off';
-        alias.required = true;
-        alias.maxLength = 64;
-        alias.value = previousAlias ?? profile.alias ?? '';
-        form.append(field('Public alias', alias), button('Save alias', 'submit'));
-        form.onsubmit = event => {
-          event.preventDefault();
-          void update(async () => {
-            profile = await client.saveAlias(alias.value, revision);
-            alias.value = profile.alias ?? '';
-            return `Public alias saved as ${profile.alias}.`;
-          }, 'Saving public alias…');
-        };
-        controls.append(form);
         const deletion = button('Delete leaderboard profile');
         deletion.onclick = () => {
           if (controls.querySelector('[data-confirm-profile-deletion]')) return;
@@ -160,6 +212,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
         retry.onclick = () => { void update(refreshProfile, 'Connecting to your account…'); };
         controls.append(retry);
       }
+      if (!manage) return;
       const signOut = button('Sign out');
       signOut.onclick = () => {
         void update(async () => {
@@ -176,6 +229,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
       return;
     }
 
+    if (manage) return;
     const form = element('form');
     const email = element('input');
     email.type = 'email';
@@ -205,7 +259,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   if (callback && (callback.code || !account.canConnect)) {
     void update(async () => {
       profile = await account.finishLink(callback);
-      return profile.alias ? '' : 'Choose a public alias for your leaderboard profile.';
+      return manage || profile.alias ? '' : 'Choose a public alias for your leaderboard profile.';
     }, 'Verifying your sign-in link…');
   } else if (account.canConnect) {
     void update(async () => {

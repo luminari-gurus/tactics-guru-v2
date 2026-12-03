@@ -11,6 +11,7 @@ export interface StandingRuleset {
 
 export interface DungeonStanding extends RankedDungeonScore {
   readonly alias: string;
+  readonly aliasTag?: string;
   readonly rank: number;
 }
 
@@ -21,6 +22,7 @@ export interface DungeonStandings {
 }
 
 interface FinishIdentity {
+  readonly alias?: string | null;
   readonly runId: string;
   readonly rulesetId: string;
   readonly receivedAt: number;
@@ -55,11 +57,13 @@ function isRuleset(value: unknown): value is StandingRuleset {
 
 function isStanding(value: unknown): value is DungeonStanding {
   return isPlainRecord(value) && typeof value.alias === 'string' && nonnegativeInteger(value.rank) && value.rank > 0
+    && (value.aliasTag === undefined || (typeof value.aliasTag === 'string' && /^[a-f0-9]{8}$/.test(value.aliasTag)))
     && isScore(value);
 }
 
 function isRecentFinish(value: unknown): value is RecentRankedFinish {
   if (!isPlainRecord(value) || typeof value.runId !== 'string' || !rankedIdPattern.test(value.runId)
+    || !(value.alias === undefined || value.alias === null || typeof value.alias === 'string')
     || typeof value.rulesetId !== 'string' || !nonnegativeInteger(value.receivedAt) || value.receivedAt > 8.64e15) return false;
   switch (value.status) {
     case 'pending': return true;
