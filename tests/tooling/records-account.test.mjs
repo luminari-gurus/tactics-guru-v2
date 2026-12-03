@@ -454,9 +454,11 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
       await expect(record).toContainText('Defeat');
     }
     await expect.poll(async () => (await getAttempt(secondFinish.id)).status, { timeout: 20_000 }).toBe('finished');
+    const globalOpened = performance.now();
     await openGlobal(page, false);
     await expect(account(page).getByRole('button', { name: 'Retry account connection' })).toHaveCount(0);
-    await expect(recordsPanel(page).locator('tbody tr')).toHaveCount(1);
+    await expect(recordsPanel(page).locator('tbody tr')).toHaveCount(1, { timeout: 10_000 });
+    assert.ok(performance.now() - globalOpened < 10_000, 'Fixture standings should load well below the reported 15–20s delay');
     await page.getByRole('button', { name: 'Close', exact: true }).click();
 
     // Explicitly abandon while offline. Only the original owner can deliver the retirement on reconnect.
@@ -828,11 +830,23 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
 
     // A failed request is retryable, but the replacement request is not.
     await activateButton(freshTab.getByRole('button', { name: 'Close', exact: true }), touch);
-    await freshTab.route(sessionUrl, route => route.abort('timedout'), { times: 1 });
-    await openRecords(freshTab, touch);
-    await openGlobal(freshTab, touch);
+    let releaseTimeout;
+    const timeoutGate = new Promise(resolve => { releaseTimeout = resolve; });
+    const timeoutRequest = freshTab.waitForRequest(request => request.url() === sessionUrl && request.method() === 'POST');
+    await freshTab.route(sessionUrl, async route => {
+      await timeoutGate;
+      // The application's AbortSignal may already have cancelled the route.
+      await route.abort().catch(() => {});
+    }, { times: 1 });
     const retry = account(freshTab).getByRole('button', { name: 'Retry account connection' });
-    await expect(retry).toBeEnabled();
+    try {
+      await openRecords(freshTab, touch);
+      await openGlobal(freshTab, touch);
+      await timeoutRequest;
+      const timeoutStarted = performance.now();
+      await expect(retry).toBeEnabled({ timeout: 12_000 });
+      assert.ok(performance.now() - timeoutStarted >= 4_000, 'Retry must follow the application timeout, not an immediate network failure');
+    } finally { releaseTimeout(); }
     let releaseRetry;
     const retryGate = new Promise(resolve => { releaseRetry = resolve; });
     await freshTab.route(sessionUrl, async route => {

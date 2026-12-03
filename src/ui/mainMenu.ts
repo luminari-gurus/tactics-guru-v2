@@ -202,6 +202,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       const unsubscribeRankedRecovery = account?.onSessionChanged(refreshRankedRecovery);
       refreshRankedRecovery();
       let evaluatedOwner: string | undefined;
+      let evaluatedRevision: number | undefined = account?.sessionRevision;
       let flagRequest = 0;
       let currentProfile: PlayerProfile | undefined;
       local.append(recoverRanked);
@@ -221,8 +222,10 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       let earlyAccess = configured && restoredOwner ? leaderboardAccess(account) : undefined;
       const disposeAccount = mountPlayerAccount(accountHeader, configured || callback ? account : undefined, callback, profile => {
         currentProfile = profile;
-        if (profile?.id !== evaluatedOwner) {
+        const revision = account?.sessionRevision;
+        if (profile?.id !== evaluatedOwner || revision !== evaluatedRevision) {
           evaluatedOwner = profile?.id;
+          evaluatedRevision = revision;
           const request = ++flagRequest;
           eligible = false;
           rankings.hidden = true;

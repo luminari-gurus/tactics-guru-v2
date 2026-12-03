@@ -94,7 +94,8 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   const unsubscribe = client.onSessionChanged(source => {
     profile = undefined;
     connectionFailed = false;
-    reconnectPending = false;
+    // A session notification is not a connectivity event. Retain the
+    // pending recovery until the active operation has settled.
     emailSent = needsNewLink = false;
     controls.replaceChildren();
     onProfile?.();
@@ -136,6 +137,9 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
       profile = undefined;
       connectionFailed = false;
       showCurrentSession();
+      // Restarting against the current authority already consumes the event,
+      // unless storage is still unavailable and no request was started.
+      if (reconnect && navigator.onLine && !busy && client.sessionUnavailable) recoverConnection();
       return;
     }
     render();
