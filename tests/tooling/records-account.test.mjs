@@ -454,8 +454,11 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
       await expect(record).toContainText('Defeat');
     }
     await expect.poll(async () => (await getAttempt(secondFinish.id)).status, { timeout: 20_000 }).toBe('finished');
+    const globalOpened = performance.now();
     await openGlobal(page, false);
-    await expect(recordsPanel(page).locator('tbody tr')).toHaveCount(1);
+    await expect(account(page).getByRole('button', { name: 'Retry account connection' })).toHaveCount(0);
+    await expect(recordsPanel(page).locator('tbody tr')).toHaveCount(1, { timeout: 10_000 });
+    assert.ok(performance.now() - globalOpened < 10_000, 'Fixture standings should load well below the reported 15–20s delay');
     await page.getByRole('button', { name: 'Close', exact: true }).click();
 
     // Explicitly abandon while offline. Only the original owner can deliver the retirement on reconnect.
@@ -806,9 +809,92 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(account(b).getByLabel('Email address')).toBeVisible();
     const freshTab = await first.newPage();
     await freshTab.goto(home);
-    await openRecords(freshTab, touch);
-    await openGlobal(freshTab, touch);
+    const sessionUrl = api + '/leaderboard/account/session';
+    let releaseProfile;
+    const profileGate = new Promise(resolve => { releaseProfile = resolve; });
+    const delayedProfile = freshTab.waitForRequest(request => request.url() === sessionUrl && request.method() === 'POST');
+    const overlappingFlag = freshTab.waitForResponse(response => response.url() === flagEndpoint);
+    await freshTab.route(sessionUrl, async route => {
+      await profileGate;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await openRecords(freshTab, touch);
+      await openGlobal(freshTab, touch);
+      await delayedProfile;
+      await overlappingFlag; // The flag must complete before the profile is released.
+      await expect(account(freshTab).getByRole('status')).toContainText('Connecting to your account');
+      await expect(account(freshTab).getByRole('button', { name: 'Retry account connection' })).toHaveCount(0);
+    } finally { releaseProfile(); }
     await expect(account(freshTab)).toContainText(alias);
+
+    // A failed request is retryable, but the replacement request is not.
+    await activateButton(freshTab.getByRole('button', { name: 'Close', exact: true }), touch);
+    let releaseTimeout;
+    const timeoutGate = new Promise(resolve => { releaseTimeout = resolve; });
+    const timeoutRequest = freshTab.waitForRequest(request => request.url() === sessionUrl && request.method() === 'POST');
+    await freshTab.route(sessionUrl, async route => {
+      await timeoutGate;
+      // The application's AbortSignal may already have cancelled the route.
+      await route.abort().catch(() => {});
+    }, { times: 1 });
+    const retry = account(freshTab).getByRole('button', { name: 'Retry account connection' });
+    try {
+      await openRecords(freshTab, touch);
+      await openGlobal(freshTab, touch);
+      await timeoutRequest;
+      const timeoutStarted = performance.now();
+      await expect(retry).toBeEnabled({ timeout: 12_000 });
+      assert.ok(performance.now() - timeoutStarted >= 4_000, 'Retry must follow the application timeout, not an immediate network failure');
+    } finally { releaseTimeout(); }
+    let releaseRetry;
+    const retryGate = new Promise(resolve => { releaseRetry = resolve; });
+    await freshTab.route(sessionUrl, async route => {
+      await retryGate;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await activateButton(retry, touch);
+      await expect(account(freshTab).getByRole('status')).toContainText('Connecting to your account');
+      await expect(retry).toHaveCount(0);
+    } finally { releaseRetry(); }
+    await expect(account(freshTab)).toContainText(alias);
+    await expect(retry).toHaveCount(0);
+
+    await activateButton(freshTab.getByRole('button', { name: 'Close', exact: true }), touch);
+    let releaseOffline;
+    const offlineGate = new Promise(resolve => { releaseOffline = resolve; });
+    const offlineRequest = freshTab.waitForRequest(request => request.url() === sessionUrl && request.method() === 'POST');
+    await freshTab.route(sessionUrl, async route => {
+      await offlineGate;
+      await route.abort('internetdisconnected');
+    }, { times: 1 });
+    try {
+      await openRecords(freshTab, touch);
+      await openGlobal(freshTab, touch);
+      await offlineRequest;
+      await freshTab.evaluate(() => window.dispatchEvent(new Event('online')));
+    } finally { releaseOffline(); }
+    await expect(account(freshTab)).toContainText(alias);
+    await expect(retry).toHaveCount(0);
+
+    // A failed speculative flag check must not poison a later successful profile.
+    await activateButton(freshTab.getByRole('button', { name: 'Close', exact: true }), touch);
+    let releaseSlowProfile;
+    const slowProfileGate = new Promise(resolve => { releaseSlowProfile = resolve; });
+    const flagFailed = freshTab.waitForEvent('requestfailed', { predicate: request => request.url() === flagEndpoint });
+    await freshTab.route(flagEndpoint, route => route.abort(), { times: 1 });
+    await freshTab.route(sessionUrl, async route => {
+      await slowProfileGate;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await openRecords(freshTab, touch);
+      await openGlobal(freshTab, touch);
+      await flagFailed;
+    } finally { releaseSlowProfile(); }
+    await expect(account(freshTab)).toContainText(alias);
+    await expect(retry).toHaveCount(0);
     await freshTab.close();
     await observing.close();
     assert.equal(await returning.evaluate(email => JSON.stringify({ ...localStorage, ...sessionStorage }).includes(email), mailA), false);
