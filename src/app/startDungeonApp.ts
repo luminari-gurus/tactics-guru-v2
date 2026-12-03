@@ -17,6 +17,7 @@ import '../style.css';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
 import { DungeonSession } from './DungeonSession';
 import { DelayedDungeonStep } from './DelayedDungeonStep';
+import { createDungeonEngineLoad } from './dungeonEngineLoad';
 import { RunHistory } from './RunHistory';
 import { dungeonRunRecord } from '../domain/runRecords';
 import { freshDungeon, freshLocalDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
@@ -64,16 +65,8 @@ let replacing=false, submittingStep=false;
 let defeatScreen: HTMLElement | null = null;
 let defeatRankedStatus: HTMLElement | undefined;
 const pendingDefeatKey = 'tactics-guru:pending-dungeon-defeat';
-type DungeonEngineModules=[typeof import('../phaser/start'),typeof import('../phaser/BattleScene')];
-let dungeonEngine:Promise<DungeonEngineModules>|undefined;
-function loadDungeonEngine(retry=false):Promise<DungeonEngineModules>{
- if(!dungeonEngine||retry){
-  const loading=Promise.all([import('../phaser/start'),import('../phaser/BattleScene')]);
-  dungeonEngine=retry?loading:loading.catch(()=>loadDungeonEngine(true));
- }
- return dungeonEngine;
-}
-function warmDungeonEngine(){void loadDungeonEngine();}
+const dungeonEngine=createDungeonEngineLoad(()=>Promise.all([import('../phaser/start'),import('../phaser/BattleScene')]));
+function warmDungeonEngine(){dungeonEngine.warm();}
 let engine: ReturnType<typeof import('../phaser/start').createGame> | null = null;
 let deferredStart: (()=>void) | null = null;
 let pendingVictory: DungeonAutoCollectIntent | null = null;
@@ -571,7 +564,7 @@ async function start(){
  try {
   const battle=await session.startEncounter();if(!battle){loading=false;render();return;}
   render();
-  const [runtime,{BattleScene}]=await loadDungeonEngine();
+  const [runtime,{BattleScene}]=await dungeonEngine.start();
   if(!live||generation!==loadGeneration)return;
   whenVisible(generation,()=>{
    const currentEngine=engine??(engine=runtime.createGame([],true));

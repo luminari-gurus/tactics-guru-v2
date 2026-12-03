@@ -1067,8 +1067,11 @@ async function finishRequestedDungeonModules(page:Page,requested:Set<string>){
 test('first encounter loads while leaderboard and identity requests never complete', { tag: '@desktop-chromium-portrait-webkit' }, async({page})=>{
  const initial=await loadEncounterWithoutEngine(page,'encounter-vs-stalled-leaderboard');
  await page.route(url=>{
-  try {return new URL(url).origin!==new URL(page.url()).origin;}
-  catch {return false;}
+  try {
+   const parsed=new URL(url);
+   if(parsed.origin!==new URL(page.url()).origin)return true;
+   return /\/flags\/|\/leaderboard\/|supabase/i.test(parsed.href);
+  } catch {return false;}
  },()=>new Promise(()=>{}));
  try {
   await page.getByRole('button',{name:'Enter encounter',exact:true}).click();
