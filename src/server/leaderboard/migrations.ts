@@ -93,6 +93,15 @@ export const leaderboardMigrations = [
   `ALTER TABLE ranked_attempts ADD COLUMN run_alias TEXT;
   UPDATE ranked_attempts SET run_alias = (SELECT alias FROM player_profiles
     WHERE id = ranked_attempts.player_id AND deleted_at IS NULL);`,
+  `CREATE TABLE ranked_admission_rollovers (
+    predecessor_id TEXT PRIMARY KEY REFERENCES rulesets(id),
+    successor_id TEXT NOT NULL UNIQUE REFERENCES rulesets(id),
+    CHECK (predecessor_id <> successor_id)
+  ) STRICT;
+  CREATE TRIGGER ranked_admission_rollovers_no_update BEFORE UPDATE ON ranked_admission_rollovers
+    BEGIN SELECT RAISE(ABORT, 'Published admission rollover is immutable'); END;
+  CREATE TRIGGER ranked_admission_rollovers_no_delete BEFORE DELETE ON ranked_admission_rollovers
+    BEGIN SELECT RAISE(ABORT, 'Published admission rollover is immutable'); END;`,
 ] as const;
 
 export function transaction<T>(db: DatabaseSync, callback: () => T): T {

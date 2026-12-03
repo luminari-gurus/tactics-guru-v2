@@ -193,17 +193,34 @@ export class LeaderboardStore {
     });
   }
 
-  publishRuleset(ruleset: Ruleset): void {
+  publishRuleset(ruleset: Ruleset, predecessorId?: string): void {
     transaction(this.db, () => {
       const existing = this.db.prepare(`SELECT ${rulesetFields} FROM rulesets r WHERE id = ?`).get(ruleset.id);
       if (existing) {
         if (Object.keys(existing).some(key => existing[key] !== ruleset[key as keyof Ruleset])) {
           throw new Error('Published ruleset is immutable');
         }
+        if (predecessorId && !this.db.prepare(`SELECT 1 FROM ranked_admission_rollovers
+          WHERE predecessor_id = ? AND successor_id = ?`).get(predecessorId, ruleset.id)) {
+          throw new Error('Cannot change a published admission rollover');
+        }
         return;
       }
-      if (this.db.prepare('SELECT 1 FROM rulesets WHERE opens_at < ? AND ? < closes_at')
-        .get(ruleset.closesAt, ruleset.opensAt)) {
+      if (predecessorId) {
+        const predecessor = this.db.prepare(`SELECT 1 FROM rulesets r WHERE r.id = ?
+          AND r.opens_at < ? AND ? < r.closes_at
+          AND NOT EXISTS (SELECT 1 FROM ranked_admission_rollovers WHERE predecessor_id = r.id)`)
+          .get(predecessorId, ruleset.opensAt, ruleset.opensAt);
+        if (!predecessor) throw new Error('Invalid admission rollover predecessor or opening time');
+        if (this.db.prepare('SELECT 1 FROM ranked_attempts WHERE ruleset_id = ? AND created_at >= ?')
+          .get(predecessorId, ruleset.opensAt)) throw new Error('Admission rollover would precede an issued attempt');
+      }
+      // A recorded successor shortens admission only, never the predecessor's published pins.
+      if (this.db.prepare(`SELECT 1 FROM rulesets r
+        LEFT JOIN ranked_admission_rollovers rollover ON rollover.predecessor_id = r.id
+        LEFT JOIN rulesets successor ON successor.id = rollover.successor_id
+        WHERE r.id IS NOT ? AND r.opens_at < ? AND ? < COALESCE(successor.opens_at, r.closes_at)`)
+        .get(predecessorId ?? null, ruleset.closesAt, ruleset.opensAt)) {
         throw new Error('Ruleset start windows cannot overlap');
       }
       this.db.prepare(`INSERT INTO rulesets (id, encounter_policy, replay_version, rules_version, rng_version,
@@ -211,6 +228,8 @@ export class LeaderboardStore {
         ruleset.id, ruleset.encounterPolicy, ruleset.replayVersion, ruleset.rulesVersion, ruleset.rngVersion,
         ruleset.contentVersion, ruleset.scoringVersion, ruleset.opensAt, ruleset.closesAt, ruleset.finishBy,
       );
+      if (predecessorId) this.db.prepare(`INSERT INTO ranked_admission_rollovers (predecessor_id, successor_id)
+        VALUES (?, ?)`).run(predecessorId, ruleset.id);
     });
   }
 
@@ -220,7 +239,10 @@ export class LeaderboardStore {
       const existing = this.getAttemptByStartKey(playerId, startKey);
       if (existing || !admit) return existing;
       const now = clock();
-      const ruleset = this.db.prepare('SELECT id FROM rulesets WHERE opens_at <= ? AND ? < closes_at').get(now, now);
+      const ruleset = this.db.prepare(`SELECT r.id FROM rulesets r
+        LEFT JOIN ranked_admission_rollovers rollover ON rollover.predecessor_id = r.id
+        LEFT JOIN rulesets successor ON successor.id = rollover.successor_id
+        WHERE r.opens_at <= ? AND ? < COALESCE(successor.opens_at, r.closes_at)`).get(now, now);
       if (!ruleset) return undefined;
       this.db.prepare(`INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at, run_alias)
         VALUES (?, ?, ?, ?, ?, 'open', ?, (SELECT alias FROM player_profiles WHERE id = ?))`)
