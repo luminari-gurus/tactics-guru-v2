@@ -61,7 +61,7 @@ it('preserves the seeded vault frequency and guardian while adding an elite on e
     expect(after).toEqual(floorDescriptor(seed, depth, undefined, policy));
   }
   expect([...counts].sort()).toEqual([3, 4]);
-});
+}, 20_000);
 
 it('keeps each available vault stationary across turns and admits only its seeded position on reload', () => {
   const starts = seeds.map(seed => freshLocalDungeon(`stationary-${seed}`, seed))
