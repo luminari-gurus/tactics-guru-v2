@@ -8,12 +8,10 @@ export function createDungeonEngineLoad<T>(importer: () => Promise<T>, timeoutMs
     void attempt.catch(() => { if (pending === attempt) pending = undefined; });
     return attempt;
   };
-  let starting: Promise<T> | undefined;
   return {
     load,
     warm() { void load(); },
     start() {
-      if (starting) return starting;
       let timer: ReturnType<typeof setTimeout>;
       const attempts = load().catch(() => load());
       const deadline = new Promise<never>((_, reject) => {
@@ -21,11 +19,9 @@ export function createDungeonEngineLoad<T>(importer: () => Promise<T>, timeoutMs
       });
       // A timed-out import cannot be cancelled. Keep sharing it until it settles;
       // reload is the recovery path for a persistently stalled browser import.
-      starting = Promise.race([attempts, deadline]).finally(() => {
-        clearTimeout(timer);
-        starting = undefined;
-      });
-      return starting;
+      // Each encounter generation gets a fresh deadline, even when the import
+      // was started by a previous encounter that has since been replaced.
+      return Promise.race([attempts, deadline]).finally(() => clearTimeout(timer));
     },
   };
 }

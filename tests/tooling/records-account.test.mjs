@@ -500,11 +500,63 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     await expect(page.locator('#dungeon-map')).toBeVisible();
     const replaced = await dungeonSnapshot(page);
     await page.goto(home);
+    // A fresh document has no evaluated battle engine. Gate the actual production
+    // entry modules before ranked admission can warm them.
+    const engineModule = /\/(?:start|BattleScene)-[^/]+\.js(?:\?.*)?$/;
+    const stalledEngineRequests = new Set();
+    let releaseEngine;
+    const engineGate = new Promise(resolve => { releaseEngine = resolve; });
+    const stallEngine = async route => {
+      stalledEngineRequests.add(route.request().url());
+      await engineGate;
+      await route.abort().catch(() => {});
+    };
+    await page.route(engineModule, stallEngine);
+    let committed;
+    try {
+      await page.getByRole('button', { name: 'New Game', exact: true }).click();
+      await expect(page.getByRole('dialog')).toContainText('closes it without a score');
+      await page.getByRole('button', { name: 'Start new dungeon', exact: true }).click();
+      await expect(page.locator('#dungeon-map')).toBeVisible();
+      const coldRun = await dungeonSnapshot(page);
+      assert.notEqual(coldRun.id, replaced.id);
+      const admission = (await journal(coldRun.id))?.admission;
+      assert.equal(admission?.playerId, owner);
+      assert.equal(admission?.runId, coldRun.id);
+      await expect.poll(() => stalledEngineRequests.size).toBeGreaterThan(0);
+      await expect(page.locator('canvas')).toHaveCount(0);
+      await walkDungeon(page);
+      await expect(page.getByRole('heading', { name: 'Loading encounter', exact: true })).toBeVisible();
+      committed = await settledDungeonSnapshot(page);
+      assert.equal(committed.id, coldRun.id);
+      assert.equal(committed.phase, 'battle');
+      await expect(page.locator('#dungeon-load-error')).toContainText('Could not load the encounter', { timeout: 25_000 });
+      const retained = await settledDungeonSnapshot(page);
+      assert.equal(retained.id, committed.id);
+      assert.equal(retained.activeBattle.seed, committed.activeBattle.seed);
+      assert.deepEqual(retained.encounterEntry, committed.encounterEntry);
+      assert.deepEqual((await journal(coldRun.id)).admission, admission);
+      assert.equal((await getAttempt(coldRun.id)).status, 'open');
+      await expect(page.locator('canvas')).toHaveCount(0);
+    } finally {
+      await page.unroute(engineModule, stallEngine);
+      releaseEngine();
+    }
+    await page.getByRole('button', { name: 'Reload page', exact: true }).click();
+    await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player', { timeout: 20_000 });
+    const recoveredBattle = await settledDungeonSnapshot(page);
+    assert.equal(recoveredBattle.id, committed.id);
+    assert.equal(recoveredBattle.activeBattle.seed, committed.activeBattle.seed);
+    assert.deepEqual(recoveredBattle.encounterEntry, committed.encounterEntry);
+    assert.equal((await journal(recoveredBattle.id)).admission.runId, committed.id);
+    assert.equal((await getAttempt(recoveredBattle.id)).status, 'open');
+    await page.goto(home);
     await page.getByRole('button', { name: 'New Game', exact: true }).click();
     await expect(page.getByRole('dialog')).toContainText('closes it without a score');
     await page.getByRole('button', { name: 'Start new dungeon', exact: true }).click();
     await expect(page.locator('#dungeon-map')).toBeVisible();
-    assert.notEqual((await dungeonSnapshot(page)).id, replaced.id);
+    assert.notEqual((await dungeonSnapshot(page)).id, recoveredBattle.id);
+    await expect.poll(async () => (await getAttempt(recoveredBattle.id)).status).toBe('replaced');
     await expect.poll(async () => (await getAttempt(replaced.id)).status).toBe('replaced');
 
     await page.goto(home);

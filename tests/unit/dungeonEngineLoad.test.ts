@@ -53,10 +53,31 @@ test('a stalled warmup reaches the encounter deadline without duplicating the im
     const engine = createDungeonEngineLoad(importer, 100);
     engine.warm();
     const first = engine.start();
-    expect(engine.start()).toBe(first);
+    const second = engine.start();
+    const secondFailure = expect(second).rejects.toThrow('timed out');
     const failure = expect(first).rejects.toThrow('timed out');
     await vi.advanceTimersByTimeAsync(100);
     await failure;
+    await secondFailure;
+    expect(importer).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+
+test('a replacement encounter gets a full deadline while sharing the old import', async () => {
+  vi.useFakeTimers();
+  try {
+    let release!: (value: string) => void;
+    const importer = vi.fn(() => new Promise<string>(resolve => { release = resolve; }));
+    const engine = createDungeonEngineLoad(importer, 100);
+    const first = engine.start();
+    const expired = expect(first).rejects.toThrow('timed out');
+    await vi.advanceTimersByTimeAsync(90);
+    const replacement = engine.start();
+    await vi.advanceTimersByTimeAsync(10);
+    await expired;
+    await vi.advanceTimersByTimeAsync(80);
+    release('engine');
+    await expect(replacement).resolves.toBe('engine');
     expect(importer).toHaveBeenCalledTimes(1);
   } finally { vi.useRealTimers(); }
 });
