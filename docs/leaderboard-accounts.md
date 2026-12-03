@@ -59,6 +59,12 @@ the provider login are managed separately.
 
 The Global tab shows the alias captured when each ranked attempt started. On upgrade, existing attempts take the profile alias available at migration time. Attempts without an attributable alias stay unlabeled and off public boards. Renaming affects future starts. Deleting the profile also clears its stored run aliases. Sign-out and profile deletion are available in Settings.
 
+An alias stays reserved to its player while it appears in the public standings
+for any ruleset, including archived boards. The player can switch back to a
+reserved alias. Once an old alias leaves every board, another player can claim
+it. If a ranking change later brings two rows with the same alias onto a board,
+the standings add a short identifier to each row.
+
 ## Global leaderboard testers
 
 Sign in through **Hall of Records**, which remains available to first-time testers.

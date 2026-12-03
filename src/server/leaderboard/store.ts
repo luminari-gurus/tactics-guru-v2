@@ -100,10 +100,14 @@ export class LeaderboardStore {
       .get(issuer, subject) as PlayerProfile | undefined;
   }
 
-  setAlias(playerId: string, alias: string, key: string): PlayerProfile | undefined {
-    return this.db.prepare(`UPDATE player_profiles SET alias = ?, alias_key = ? WHERE id = ? AND deleted_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM player_profiles WHERE alias_key = ? AND id <> ?)
-      RETURNING id, alias`).get(alias, key, playerId, key, playerId) as PlayerProfile | undefined;
+  setAlias(playerId: string, alias: string, key: string, now = Date.now()): PlayerProfile | undefined {
+    return transaction(this.db, () => {
+      const current = this.db.prepare('SELECT alias_key FROM player_profiles WHERE id = ? AND deleted_at IS NULL').get(playerId);
+      if (!current || (current.alias_key !== key && this.standings.hasOtherPublicAlias(key, playerId, now))) return;
+      return this.db.prepare(`UPDATE player_profiles SET alias = ?, alias_key = ? WHERE id = ? AND deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM player_profiles WHERE alias_key = ? AND id <> ?)
+        RETURNING id, alias`).get(alias, key, playerId, key, playerId) as PlayerProfile | undefined;
+    });
   }
 
   isPlayerDeleted(issuer: string, subject: string): boolean {

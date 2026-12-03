@@ -11,6 +11,7 @@ export interface StandingRuleset {
 
 export interface DungeonStanding extends RankedDungeonScore {
   readonly alias: string;
+  readonly aliasTag?: string;
   readonly rank: number;
 }
 
@@ -56,6 +57,7 @@ function isRuleset(value: unknown): value is StandingRuleset {
 
 function isStanding(value: unknown): value is DungeonStanding {
   return isPlainRecord(value) && typeof value.alias === 'string' && nonnegativeInteger(value.rank) && value.rank > 0
+    && (value.aliasTag === undefined || (typeof value.aliasTag === 'string' && /^[a-f0-9]{8}$/.test(value.aliasTag)))
     && isScore(value);
 }
 

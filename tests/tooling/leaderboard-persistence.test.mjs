@@ -156,7 +156,7 @@ test('standings and personal rank agree on shared ranks, equal bests, limits and
   const low = profile('Out of List');
   finish(low, 250, 0, 1);
   finish(profile('No alias'), 260, 3, 9);
-  finish(ada, 201, 6, 18, 25);
+  const archivedAda = finish(ada, 201, 6, 18, 25);
   const now = 500;
   const expected = rankDungeonResults(results.filter(row => aliases.get(row.playerId) !== 'No alias'), ruleset.id)
     .map(({ playerId, rank, floorsCleared, battlesWon }) => ({ rank, alias: aliases.get(playerId), floorsCleared, battlesWon }));
@@ -190,6 +190,10 @@ test('standings and personal rank agree on shared ranks, equal bests, limits and
   assert.equal(store.setDisqualified(earlyAda, false), true);
   assert.equal(store.standings.publicBoard(now).rows[0].alias, 'Dawn Blade');
   store.setAlias(ada, 'Bravo', 'bravo');
+  const claimant = store.ensurePlayer(issuer, 'claimant');
+  assert.equal(store.setAlias(claimant, 'DAWN BLADE', 'dawn blade', now), undefined);
+  assert.equal(store.setAlias(ada, 'Dawn Blade', 'dawn blade', now).alias, 'Dawn Blade');
+  assert.equal(store.setAlias(ada, 'Bravo', 'bravo', now).alias, 'Bravo');
   const worse = finish(ada, 300, 1, 1);
   assert.equal(store.standings.personal(ada, now).best.alias, 'Dawn Blade');
   assert.equal(store.standings.personal(ada, now).recent.find(row => row.runId === worse).alias, 'Bravo');
@@ -197,14 +201,24 @@ test('standings and personal rank agree on shared ranks, equal bests, limits and
   const newBest = finish(ada, 301, 3, 1);
   assert.equal(store.standings.publicBoard(now).rows[0].alias, 'Bravo');
   assert.ok(!store.standings.publicBoard(now).rows.some(row => row.alias === 'Dawn Blade'));
+  assert.equal(store.setAlias(claimant, 'DAWN BLADE', 'dawn blade', now), undefined);
+  assert.ok(store.setDisqualified(archivedAda, true));
+  assert.equal(store.setAlias(claimant, 'DAWN BLADE', 'dawn blade', now).alias, 'DAWN BLADE');
+  finish(claimant, 302, 2, 5);
   store.setDisqualified(newBest, true);
   assert.equal(store.standings.publicBoard(now).rows[0].alias, 'Dawn Blade');
+  const sharedAlias = store.standings.publicBoard(now).rows.filter(row => row.alias.toLowerCase() === 'dawn blade');
+  assert.deepEqual(sharedAlias.map(row => row.alias), ['Dawn Blade', 'DAWN BLADE']);
+  assert.ok(sharedAlias.every(row => /^[a-f0-9]{8}$/.test(row.aliasTag)));
+  assert.notEqual(sharedAlias[0].aliasTag, sharedAlias[1].aliasTag);
+  assert.equal(store.setAlias(claimant, 'Dawn Blade', 'dawn blade', now).alias, 'Dawn Blade');
   assert.ok(store.deletePlayer(ada));
   assert.ok(store.standings.personal(ada, now).recent.every(finish => finish.alias === null));
   assert.equal(store.ensurePlayer(issuer, 'Dawn Blade'), undefined);
   assert.equal(store.getPlayer(issuer, 'Dawn Blade'), undefined);
   assert.equal(store.standings.publicBoard(now).rows[0].alias, 'Deep Delver');
   assert.ok(!store.standings.publicBoard(now).rows.some(row => row.alias === 'Dawn Blade'));
+  assert.equal(store.standings.publicBoard(now).rows.find(row => row.alias === 'DAWN BLADE').aliasTag, undefined);
 });
 
 test('migration preserves deletion markers from schema 6', async t => {

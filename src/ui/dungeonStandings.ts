@@ -34,7 +34,7 @@ function renderBoard(container: HTMLElement, board: DungeonStandings) {
   for (const standing of board.rows) {
     const row = body.insertRow();
     row.insertCell().textContent = standing.rank.toLocaleString();
-    const name = element('th', standing.alias);
+    const name = element('th', standing.aliasTag ? `${standing.alias} #${standing.aliasTag}` : standing.alias);
     name.scope = 'row';
     row.append(name);
     row.insertCell().textContent = standing.floorsCleared.toLocaleString();
