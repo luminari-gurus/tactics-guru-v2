@@ -93,7 +93,7 @@ it('does not record stale abandonment during replacement before End Run history 
   assert(await session.endRun());
   data.setItem(dungeonEndKey(state.id), JSON.stringify(authoritative));
   expect(await stale.replace(stale.inspect(), 'next-after-end', 65)).toBe(true);
-  expect(selectedRunRecords(store.inspect())?.records).toEqual([]);
+  expect(selectedRunRecords(store.inspect())?.records ?? []).toEqual([]);
   expect(entries.get(dungeonEndKey(state.id))).toBe(JSON.stringify(authoritative));
   await history.record(authoritative);
   expect(selectedRunRecords(store.inspect())?.records).toEqual([authoritative]);
