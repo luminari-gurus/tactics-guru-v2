@@ -5,6 +5,7 @@ import { freezeRankedFinish, rankedFinishEvidenceAge, rankedFinishMessage, type 
 import type { DungeonState } from '../domain/dungeon';
 import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import { createDungeonStorage, serializeBrowserDungeonWrite } from './dungeonStorage';
+import { isDungeonEnded } from './dungeonEndReceipt';
 import { dungeonReplacementReceiptPrefix, readDungeonReplacement, stageDungeonReplacement } from './dungeonReplacementReceipt';
 import { isRankedDungeonAdmission, rankedIdPattern, rankedInputLimits, rankedFloorLimit, rankedReloadLimit,
   type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
@@ -94,6 +95,7 @@ export class RankedDungeonCapture {
       || admission.seed !== initial.seed || admission.ruleset.encounterPolicy !== initial.encounterPolicy) return false;
     try {
       const storage = this.storage();
+      if (isDungeonEnded(storage, initial.id)) return false;
       const key = this.key(admission.playerId, admission.runId);
       const existing = this.read(admission.playerId, admission.runId);
       const head = { digest: digest(initial), through: 0 };
@@ -111,6 +113,7 @@ export class RankedDungeonCapture {
     const owner = this.captureOwner;
     if (!owner) return;
     try {
+      if (isDungeonEnded(this.storage(), state.id)) return;
       const saved = this.read(owner, state.id);
       if (!saved || saved.journal.retired || saved.journal.admission.seed !== state.seed
         || saved.journal.admission.ruleset.encounterPolicy !== state.encounterPolicy) return;
@@ -191,6 +194,9 @@ export class RankedDungeonCapture {
 
   /** Write a recoverable journal before the primary. The previous boundary handles an interrupted save. */
   save(state: DungeonState, write: () => boolean, matchesSave?: () => boolean): 'saved' | 'saveFailed' | 'captureFailed' {
+    // A stale tab must never freeze a ranked defeat after End Run committed.
+    try { if (isDungeonEnded(this.storage(), state.id)) return 'captureFailed'; }
+    catch { return 'captureFailed'; }
     const active = this.active;
     if (!active) return write() ? 'saved' : 'saveFailed';
     try {
@@ -264,6 +270,17 @@ export class RankedDungeonCapture {
     } catch { return 'captureFailed'; }
   }
 
+  /** Do not supersede a defeat whose finish was already frozen by another tab. */
+  canEnd(state: DungeonState) {
+    try {
+      const storage = this.storage(), owner = this.captureOwner;
+      if (owner && this.read(owner, state.id)?.journal.finish) return false;
+      const prefix = `${this.account.rankedNamespace}:ranked:v1:`, suffix = `:${state.id}`;
+      return !Object.keys(storage).some(key => key.startsWith(prefix) && key.endsWith(suffix) &&
+        this.read(key.slice(prefix.length, -suffix.length), state.id)?.journal.finish);
+    } catch { return false; }
+  }
+
   owns(state: DungeonState) {
     const owner = this.captureOwner;
     if (!owner) return false;
@@ -308,7 +325,7 @@ export class RankedDungeonCapture {
       try {
         const saved = this.read(owner, key.slice(prefix.length));
         const finish = saved?.journal.finish;
-        if (saved && finish && Number.isFinite(finish.at)) records.push({ saved, finish });
+        if (saved && finish && !isDungeonEnded(storage, saved.journal.admission.runId) && Number.isFinite(finish.at)) records.push({ saved, finish });
       } catch { /* A damaged journal cannot block other finishes. */ }
     }
     return records.sort((a, b) => b.finish.at - a.finish.at);
@@ -331,7 +348,7 @@ export class RankedDungeonCapture {
       const storage = this.storage();
       for (const { saved, finish } of this.finishes(owner).reverse()) {
         if (this.account.rankedOwner !== owner) return;
-        if (finish.status !== 'pending' || storage.getItem(saved.key) !== saved.text) continue;
+        if (finish.status !== 'pending' || isDungeonEnded(storage, saved.journal.admission.runId) || storage.getItem(saved.key) !== saved.text) continue;
         const { at } = finish;
         const expired = at <= Date.now() - rankedFinishEvidenceAge;
         const replay = expired ? undefined : finish.replay;
@@ -398,11 +415,15 @@ export class RankedDungeonCapture {
         if (!saved || saved.journal.finish || saved.journal.retirementAcknowledged) continue;
         // A journal from a previous build may still have a pending replacement.
         const { retired, replacement } = saved.journal;
-        const status = retired ?? (replacement && currentPrimaryId() === replacement ? 'replaced' : undefined);
+        const status = retired ?? (isDungeonEnded(storage, saved.journal.admission.runId) ? 'abandoned'
+          : replacement && currentPrimaryId() === replacement ? 'replaced' : undefined);
         if (!status) continue;
-        const retirement = retired ? saved.text : JSON.stringify({ ...saved.journal, retired: status });
-        if (!retired) storage.setItem(key, retirement);
-        pending.push({ key, text: retirement, journal: saved.journal, status });
+        const journal: Journal = retired ? saved.journal : {
+          ...saved.journal, ...(status === 'abandoned' ? { chunks: [], previous: undefined } : {}), retired: status,
+        };
+        const text = retired ? saved.text : JSON.stringify(journal);
+        if (!retired) storage.setItem(key, text);
+        pending.push({ key, text, journal, status });
       }
       return pending;
     };

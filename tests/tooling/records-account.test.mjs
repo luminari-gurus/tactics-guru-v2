@@ -475,6 +475,53 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await expect.poll(async () => (await getAttempt(abandoned.id)).status).toBe('abandoned');
 
+    // End Run closes the whole journey on both live screens, even offline.
+    for (const battle of [false, true]) {
+      await page.goto(home);
+      await startNewDungeon(page);
+      await expect(page.locator('#dungeon-map')).toBeVisible();
+      const ending = await dungeonSnapshot(page);
+      assert.ok((await journal(ending.id))?.admission);
+      if (battle) {
+        await walkDungeon(page);
+        await expect(game).toHaveAttribute('data-phase', 'player', { timeout: 20_000 });
+      }
+      const before = await settledDungeonSnapshot(page);
+      const requests = [];
+      const observe = request => {
+        if (request.url().startsWith(collection + '/' + ending.id)) requests.push({ url: request.url(), method: request.method() });
+      };
+      page.context().on('request', observe);
+      await page.context().route(`${api}/**`, disconnect);
+      try {
+        const end = page.getByRole('button', { name: 'End Run', exact: true });
+        await end.click();
+        const dialog = page.getByRole('dialog', { name: 'End Run?' });
+        await expect(dialog).toHaveAccessibleDescription(/no longer be resumable/);
+        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+        const canceled = await settledDungeonSnapshot(page);
+        assert.equal(canceled.id, before.id);
+        assert.equal(canceled.revision, before.revision);
+        await expect(end).toBeFocused();
+        await end.click();
+        await dialog.getByRole('button', { name: 'End Run', exact: true }).click();
+        await expect(page).toHaveURL(home);
+        await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeDisabled();
+        await expect.poll(() => journal(ending.id)).toMatchObject({ retired: 'abandoned', chunks: [] });
+        assert.equal((await getAttempt(ending.id)).status, 'open');
+        await page.reload();
+        await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeDisabled();
+      } finally {
+        await page.context().unroute(`${api}/**`, disconnect);
+      }
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await expect.poll(async () => (await getAttempt(ending.id)).status).toBe('abandoned');
+      await expect.poll(() => journal(ending.id)).toMatchObject({ retirementAcknowledged: true });
+      assert.ok(requests.some(request => request.method === 'PATCH'));
+      assert.ok(requests.every(request => !request.url.endsWith('/finish')), 'End Run must not request a ranked finish');
+      page.context().off('request', observe);
+    }
+
     await page.goto(home);
     await startNewDungeon(page);
     await expect(page.locator('#dungeon-map')).toBeVisible();

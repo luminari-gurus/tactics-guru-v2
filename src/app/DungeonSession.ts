@@ -35,6 +35,7 @@ export class DungeonSession {
   private current: DungeonState;
   private battle: BattleSession | null = null;
   private disposed = false;
+  private ended = false;
   private review: DungeonInspection | null = null;
   private unsaved = false;
   private progressSaved = false;
@@ -81,12 +82,13 @@ export class DungeonSession {
   get spatialBoundary() { const {id,depth,revision}=this.current; return {id,depth,revision}; }
   get phase() { return this.current.phase; }
   /** Durable progress is independent of transient command/recovery feedback. */
-  get hasUnsavedProgress() { return this.storage !== null && (this.unsaved || !this.progressSaved); }
+  get hasUnsavedProgress() { return !this.ended && this.storage !== null && (this.unsaved || !this.progressSaved); }
   /** Saving mode stays enabled while ordinary writes are pending or need recovery. */
-  get savesProgress() { return this.storage !== null && !this.unsaved; }
+  get savesProgress() { return !this.ended && this.storage !== null && !this.unsaved; }
   private write(state: DungeonState) {
     if (!this.storage) throw Error('Testing dungeons have no save storage');
     const storage = this.storage;
+    if (storage.ended(state.id)) return { ok: false as const, reason: 'this dungeon has ended' };
     let result: ReturnType<typeof storage.save> = { ok: false, reason: 'ranked replay could not be saved' };
     const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup)).ok;
     if (this.ranked) this.ranked.save(state, write, () => storage.matchesRankedPrimary(this.expectedPrimary));
@@ -115,7 +117,7 @@ export class DungeonSession {
     if (this.history) this.history.onChange = null;
   }
   private capturePlaytime(active?: boolean) {
-    if (!this.started || !this.playtime) return false;
+    if (this.ended || !this.started || !this.playtime) return false;
     const elapsed = this.playtime.sample(active);
     if (!elapsed) return false;
     const before = this.current, stats = before.stats ?? freshRunStats('since-upgrade');
@@ -158,8 +160,12 @@ export class DungeonSession {
     });
     this.pendingWrite = pending; return pending;
   }
-  private recordEnding() { if (!this.disposed && this.history) void this.history.record(dungeonRunRecord(this.current, this.history.now())); }
+  private recordEnding() {
+    if (!this.disposed && !this.ended && !this.storage?.ended(this.current.id) && this.history)
+      void this.history.record(dungeonRunRecord(this.current, this.history.now()));
+  }
   save(quiet = false, feedback = '') {
+    if (this.ended) return Promise.resolve(false);
     // A newer save of the same lineage settles its pending predecessor's status and feedback.
     const previous = this.queuedSave;
     const request = { snapshot: this.current, quiet: quiet && (previous?.quiet ?? true),
@@ -193,6 +199,42 @@ export class DungeonSession {
     return result.ok;
   }
   ownsRanked(state: DungeonState) { return this.ranked?.owns(state) ?? false; }
+  /** End the journey, unlike abandoning only its ranked eligibility. */
+  endRun() {
+    const id = this.current.id;
+    // Startup can opt into play with no storage or writer lock. A save recovery
+    // attempt sets an expected boundary, so it must still use the durable path.
+    const localOnly = this.unsaved && this.expectedPrimary === undefined;
+    return this.mutate(() => {
+      if (this.ended || this.disposed || !this.started || this.current.id !== id || this.current.phase === 'defeat') return false;
+      const storage = localOnly ? null : this.storage;
+      const ranked = localOnly ? undefined : this.ranked;
+      if (ranked && !ranked.canEnd(this.current)) {
+        this.report('End Run refused: the ranked attempt already finished or could not be checked. Review saved progress.');
+        return false;
+      }
+      const record = this.history ? dungeonRunRecord(this.current, this.history.now(), true) : null;
+      const owned = ranked?.owns(this.current);
+      const result = storage?.end(this.current, this.expectedPrimary, this.expectedBackup, record);
+      if (result && !result.ok) {
+        this.report(`End Run refused: ${result.reason}. Current progress retained. Review saved progress before retrying.`);
+        return false;
+      }
+      this.ended = true;
+      this.queuedSave = null;
+      this.progressSaved = true;
+      storage?.clearClockCheckpoint();
+      if (owned) ranked?.retire(this.current, 'abandoned');
+      // The end receipt also lets the outbox recover a failed/offline retirement.
+      void ranked?.flushRetirements();
+      if (record && this.history) void this.history.record(record).then(saved => {
+        if (saved.ok) storage?.acknowledgeEndRecord(record);
+      });
+      this.dispose();
+      return true;
+    }, false, !localOnly, { reportUnavailable: () => this.report('End Run refused: exclusive save access unavailable. Try again after the other tab finishes saving.') });
+  }
+
   abandonRanked() {
     return this.mutate(() => {
       if (this.current.phase === 'defeat' || !this.ranked?.retire(this.current, 'abandoned')) return false;
@@ -485,12 +527,19 @@ export class DungeonSession {
     const selected = review.primary.status === 'valid' ? review.primary.state : review.backup.status === 'valid' ? review.backup.state : null;
     const old = this.started && (!selected || selected.id === this.current.id) ? this.current : selected;
     const recordedAt = this.history?.now();
-    const record = old && recordedAt !== undefined ? dungeonRunRecord(old, recordedAt, true) : null;
-    const other = this.started && old && old.id !== this.current.id && recordedAt !== undefined
+    const record = old && !this.storage.ended(old.id) && recordedAt !== undefined ? dungeonRunRecord(old, recordedAt, true) : null;
+    const other = this.started && old && old.id !== this.current.id && !this.storage.ended(this.current.id) && recordedAt !== undefined
       ? dungeonRunRecord(this.current, recordedAt, true) : null;
     const perform = async () => {
       if (this.current !== expected) { this.report('Reset refused: the dungeon changed while confirming. Review again.'); return false; }
-      return this.mutate(() => this.current === expected && this.replaceNow(review, id, seed, old, admission), false);
+      return this.mutate(() => {
+        // End Run may commit while replacement waits for history or the writer lock.
+        if ([record, other].some(row => row && this.storage?.ended(row.id))) {
+          this.report('Reset refused: a reviewed dungeon has ended. Review saved progress again.');
+          return false;
+        }
+        return this.current === expected && this.replaceNow(review, id, seed, old, admission);
+      }, false);
     };
     return this.history ? this.history.replace(record, id, perform, other) : perform();
   }

@@ -328,6 +328,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
   content.append(title, nav, status, recovery, secondary, element('p', 'Choose your next adventure.'));
   main.append(art, content); document.body.append(main, dialog); refresh();
   void runHistory.reconcileDungeonDefeat(createDungeonStorage().inspect());
+  runHistory.reconcileDungeonEnds();
   let record: RunRecord | null = null;
   let retryHistory = false;
   try {
