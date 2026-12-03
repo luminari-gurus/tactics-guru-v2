@@ -392,12 +392,22 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
 // same batch of waiting writers: its localStorage replica can still show the old
 // primary immediately after the first document releases the Web Lock.
 let localWrites = Promise.resolve();
-export function serializeBrowserDungeonWrite(task: () => void, unavailable: (contended?: boolean) => void) {
+export function serializeBrowserDungeonWrite(
+  task: () => void,
+  unavailable: (contended?: boolean) => void,
+  options?: { waitForPrimary?: boolean },
+) {
   localWrites = localWrites.then(async () => {
     const locks = navigator.locks;
     if (!locks) { unavailable(); return; }
     await locks.request(DUNGEON_KEYS.primary + ':writer', { ifAvailable: true }, async admission => {
       if (!admission) { unavailable(true); return; }
+      if (options?.waitForPrimary === false) {
+        await locks.request(DUNGEON_KEYS.primary, { ifAvailable: true }, lock => {
+          if (!lock) unavailable(true); else task();
+        });
+        return;
+      }
       await locks.request(DUNGEON_KEYS.primary, task);
     });
   }).catch(() => unavailable());

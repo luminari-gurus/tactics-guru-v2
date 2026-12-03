@@ -408,9 +408,11 @@ export class RankedDungeonCapture {
     };
     const drain = async () => {
       // Reconcile receipts under the same lock as the primary and replay journal.
-      // Network acknowledgements can wait without holding the gameplay save lock.
+      // Do not wait for a held primary: a stalled lock would queue behind this
+      // and block encounter publication. Network acknowledgements run after
+      // the lock is released.
       const pending = !globalThis.navigator?.locks ? collect() : await new Promise<ReturnType<typeof collect>>(resolve => {
-        serializeBrowserDungeonWrite(() => resolve(collect()), () => resolve([]));
+        serializeBrowserDungeonWrite(() => resolve(collect()), () => resolve([]), { waitForPrimary: false });
       });
       const storage = this.storage();
       for (const { key, text, journal, status } of pending) {

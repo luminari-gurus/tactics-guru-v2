@@ -1064,6 +1064,23 @@ async function finishRequestedDungeonModules(page:Page,requested:Set<string>){
  },urls);
 }
 
+test('first encounter loads while leaderboard and identity requests never complete', { tag: '@desktop-chromium-portrait-webkit' }, async({page})=>{
+ const initial=await loadEncounterWithoutEngine(page,'encounter-vs-stalled-leaderboard');
+ await page.route(url=>{
+  try {return new URL(url).origin!==new URL(page.url()).origin;}
+  catch {return false;}
+ },()=>new Promise(()=>{}));
+ try {
+  await page.getByRole('button',{name:'Enter encounter',exact:true}).click();
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player',{timeout:DUNGEON_OUTCOME_TIMEOUT_MS});
+  await expect(page.locator('#dungeon-load-error')).toHaveCount(0);
+  const loaded=await dungeonSnapshot(page);
+  expect(loaded.id).toBe(initial.id);expect(loaded.phase).toBe('battle');
+ } finally {
+  await page.unrouteAll({behavior:'ignoreErrors'});
+ }
+});
+
 test('unavailable battle modules preserve dungeon exploration, recovery and the saved encounter', { tag: '@mobile-landscape' }, async({page},info)=>{
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
  const server=await startBattleModuleFaultServer('dungeon-engine');
