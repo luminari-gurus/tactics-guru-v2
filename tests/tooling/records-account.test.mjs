@@ -36,10 +36,11 @@ async function provider(t, directory) {
   const users = new Map();
   const sessions = new Map();
   const refreshTokens = new Map();
+  const refreshParents = new Map();
   const refreshes = [];
   const flags = { rateLimited: false, userOffline: false, logoutOffline: false };
 
-  function issue(response, email, sessionId = randomUUID()) {
+  function issue(response, email, sessionId = randomUUID(), parent) {
     if (!users.has(email)) users.set(email, randomUUID());
     const subject = users.get(email);
     const expiresIn = 3600;
@@ -50,8 +51,10 @@ async function provider(t, directory) {
     const token = `${unsigned}.${createHmac('sha256', secret).update(unsigned).digest('base64url')}`;
     const refreshToken = randomUUID();
     sessions.set(token, { id: subject, email, email_confirmed_at: new Date().toISOString(), sessionId });
-    refreshTokens.set(refreshToken, { email, sessionId });
-    return json(response, 200, { access_token: token, expires_in: expiresIn, refresh_token: refreshToken });
+    const payload = { access_token: token, expires_in: expiresIn, refresh_token: refreshToken };
+    refreshTokens.set(refreshToken, { email, sessionId, payload, parent });
+    if (parent) refreshParents.set(parent, refreshToken);
+    return json(response, 200, payload);
   }
 
   const server = createServer({ cert: await readFile(certFile), key: await readFile(keyFile) }, async (request, response) => {
@@ -98,9 +101,14 @@ async function provider(t, directory) {
       refreshes.push(token);
       await flags.refreshGate;
       const existing = refreshTokens.get(token);
-      if (!existing) return json(response, 400, { error_code: 'refresh_token_not_found' });
+      if (!existing) {
+        // Supabase returns the active token if a navigation interrupted its previous delivery.
+        const active = refreshTokens.get(refreshParents.get(token));
+        return active ? json(response, 200, active.payload) : json(response, 400, { error_code: 'refresh_token_not_found' });
+      }
       refreshTokens.delete(token);
-      return issue(response, existing.email, existing.sessionId);
+      if (existing.parent) refreshParents.delete(existing.parent);
+      return issue(response, existing.email, existing.sessionId, token);
     }
     const token = request.headers.authorization?.replace(/^Bearer /, '');
     if (request.method === 'GET' && url.pathname === '/auth/v1/user') {
@@ -113,7 +121,10 @@ async function provider(t, directory) {
       const session = sessions.get(token);
       if (!session) return response.writeHead(401).end();
       for (const [access, user] of sessions) if (user.sessionId === session.sessionId) sessions.delete(access);
-      for (const [refresh, user] of refreshTokens) if (user.sessionId === session.sessionId) refreshTokens.delete(refresh);
+      for (const [refresh, user] of refreshTokens) if (user.sessionId === session.sessionId) {
+        refreshTokens.delete(refresh);
+        refreshParents.delete(user.parent);
+      }
       return response.writeHead(204).end();
     }
     json(response, 404, {});

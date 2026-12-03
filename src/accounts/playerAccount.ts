@@ -334,16 +334,24 @@ export class PlayerAccount {
         return;
       }
 
-      // The leaderboard can independently revoke a provider session or delete
-      // its profile. A temporary API outage must preserve the rotated token.
-      const profile = await this.fetchAccount('profile', 'GET', next.token).catch(() => undefined);
-      await this.changeSession(() => {
-        if (!matches()) return;
-        const owner = this.session?.owner;
-        if (profile?.status === 401) this.remember(undefined, owner ?? this.expiredOwner);
-        else if (profile?.status === 410) this.remember();
-        else this.remember({ ...next, owner });
+      // Persist the new credential before another request or navigation can
+      // interrupt validation. Every private API request still verifies access.
+      const installed = await this.changeSession(() => {
+        if (!matches()) return false;
+        this.remember({ ...next, owner: this.session?.owner });
+        return true;
       });
+      if (!installed) return;
+
+      // The leaderboard can independently revoke a session or delete its profile.
+      const profile = await this.fetchAccount('profile', 'GET', next.token).catch(() => undefined);
+      if (profile?.status === 401 || profile?.status === 410) {
+        await this.changeSession(() => {
+          if (this.session?.renewal?.id === renewal.id && this.session.token === next.token) {
+            this.remember(undefined, profile.status === 401 ? this.session.owner ?? this.expiredOwner : undefined);
+          }
+        });
+      }
     }).finally(() => { this.refreshing = undefined; });
     return this.refreshing;
   }
