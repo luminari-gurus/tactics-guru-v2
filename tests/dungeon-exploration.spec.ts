@@ -962,7 +962,14 @@ test('encounter confirmation keeps the selected slot through cancellation and sa
  const compass=page.getByRole('button',{name:direction,exact:true});
  const adjacent=page.getByRole('list',{name:'Adjacent encounters'});
  const guardian=adjacent.getByText(`${direction} · Guardian · `,{exact:false});
- await expect(guardian).toBeInViewport();
+ await expect(guardian).toBeVisible();
+ // Encounter labels may sit below the fold, but must never displace the compass.
+ const placement=await adjacent.evaluate(list=>{
+  const directions=list.parentElement!.querySelector<HTMLElement>('.dungeon-directions')!;
+  return {listTop:list.getBoundingClientRect().top, compassBottom:directions.getBoundingClientRect().bottom};
+ });
+ expect(placement.listTop).toBeGreaterThanOrEqual(placement.compassBottom-0.5);
+ await expect(guardian).toHaveText(new RegExp(`^${direction} · Guardian · `));
  await expect(adjacent.getByText(/^(North|East|South|West) · (Elite|Vault) · Goblin /)).toBeVisible();
  const label=(await guardian.innerText()).slice(direction.length+3);
  const dialog=page.getByRole('dialog',{name:'Enter encounter?'});

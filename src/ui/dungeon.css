@@ -221,7 +221,7 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
 .dungeon-loot-messages p { width: fit-content; margin: 0 auto 2px; padding: 3px 6px; border-radius: 4px; background: rgb(23 27 20 / 94%); }
 /* Keep the live region mounted even before it has any text. */
 .dungeon-loot-messages .dungeon-loot-status:empty { padding: 0; margin: 0; }
-.dungeon-adjacent-encounters { margin: 2px 0 4px; padding: 0; list-style: none; font-size: .85rem; }
+.dungeon-adjacent-encounters { margin: 8px 0 4px; padding: 0; list-style: none; font-size: .85rem; }
 #dungeon-screen .dungeon-directions { position: relative; display: grid; grid-template: 44px auto 44px / 44px minmax(0, 1fr) 44px; gap: 4px; width: min(100%, 576px); }
 .dungeon-map-viewport { grid-area: 2 / 2; width: 100%; min-height: 64px; aspect-ratio: 1; max-height: var(--dungeon-map-max-height, calc(100dvh - 260px)); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; background: #0b1119; }
 /* Keep the party buttons within reach beneath the compass on portrait phones. */
