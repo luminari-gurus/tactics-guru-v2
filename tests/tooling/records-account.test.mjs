@@ -461,8 +461,10 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
       releaseRetirement();
       await page.unroute(retirementUrl, stallRetirement);
     }
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect.poll(async () => (await getAttempt(unfinished.id)).status, { timeout: 20_000 }).toBe('replaced');
+    await expect.poll(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      return (await getAttempt(unfinished.id)).status;
+    }, { timeout: 20_000 }).toBe('replaced');
     await endInDefeat();
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page).toHaveURL(home);
