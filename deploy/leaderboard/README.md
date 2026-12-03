@@ -585,6 +585,14 @@ recovered volume before starting it. Preserve the failed volume for
 investigation. Restoring the pre-upgrade snapshot drops any writes after that
 point. Reconcile those writes before reopening admission.
 
+For the schema 8 → 9 early-rollover upgrade, rehearse opening a restored,
+quiesced schema-8 snapshot with the previous image before cutover. The previous
+image cannot open schema 9, even if successor publication failed. If there are
+post-cutover writes (including admissions, finish receipts, or account changes),
+close new admissions and keep the schema-9 API and dual-ruleset worker running
+while addressing the issue. Do not discard that state by swapping the image or
+restoring over the active volume.
+
 ```sh
 stage stop worker api
 # Restore the previous LEADERBOARD_IMAGE in staging.env and set the restored

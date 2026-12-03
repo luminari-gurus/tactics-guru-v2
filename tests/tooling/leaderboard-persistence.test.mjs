@@ -100,6 +100,14 @@ test('an explicit early rollover changes only new admissions and survives restar
   assert.equal(store.standings.publicBoard(201).ruleset.id, v2.id);
   assert.equal(store.standings.publicBoard(201, v1.id).ruleset.id, v1.id);
   store.close();
+  const sql = new DatabaseSync(database);
+  try {
+    const insert = sql.prepare('INSERT INTO ranked_admission_rollovers (predecessor_id, successor_id) VALUES (?, ?)');
+    assert.throws(() => insert.run(v1.id, v2.id), /Published admission rollover is immutable/);
+    assert.throws(() => insert.run('another-predecessor', v2.id), /Published admission rollover is immutable/);
+  } finally {
+    sql.close();
+  }
   const restarted = new LeaderboardStore(database);
   t.after(() => restarted.close());
   restarted.publishRuleset(v2);

@@ -98,6 +98,10 @@ export const leaderboardMigrations = [
     successor_id TEXT NOT NULL UNIQUE REFERENCES rulesets(id),
     CHECK (predecessor_id <> successor_id)
   ) STRICT;
+  CREATE TRIGGER ranked_admission_rollovers_no_conflicting_insert BEFORE INSERT ON ranked_admission_rollovers
+    WHEN EXISTS (SELECT 1 FROM ranked_admission_rollovers
+      WHERE predecessor_id = NEW.predecessor_id OR successor_id = NEW.successor_id)
+    BEGIN SELECT RAISE(ABORT, 'Published admission rollover is immutable'); END;
   CREATE TRIGGER ranked_admission_rollovers_no_update BEFORE UPDATE ON ranked_admission_rollovers
     BEGIN SELECT RAISE(ABORT, 'Published admission rollover is immutable'); END;
   CREATE TRIGGER ranked_admission_rollovers_no_delete BEFORE DELETE ON ranked_admission_rollovers
