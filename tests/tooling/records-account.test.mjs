@@ -570,9 +570,27 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await returning.goto(auth.mailUrl(email));
     await expect(recordsPanel(returning)).toContainText('unavailable for this player');
 
-    const stored = () => returning.evaluate(() => {
-      const key = Object.keys(localStorage).find(key => key.startsWith('tactics-guru:account:') && key.endsWith(':session'));
-      return { key, ...JSON.parse(localStorage.getItem(key)) };
+    const stored = () => returning.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('tactics-guru:accounts', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        const store = db.transaction('sessions', 'readonly').objectStore('sessions');
+        const keys = await new Promise((resolve, reject) => {
+          const request = store.getAllKeys();
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const key = keys.find(key => typeof key === 'string' && key.startsWith('tactics-guru:account:') && key.endsWith(':session'));
+        const value = await new Promise((resolve, reject) => {
+          const request = db.transaction('sessions', 'readonly').objectStore('sessions').get(key);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        return { key, ...JSON.parse(value) };
+      } finally { db.close(); }
     });
     const day = 86_400_000;
     const beforeRenewal = await stored();
@@ -794,9 +812,27 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await freshTab.close();
     await observing.close();
     assert.equal(await returning.evaluate(email => JSON.stringify({ ...localStorage, ...sessionStorage }).includes(email), mailA), false);
-    const storedAccount = () => returning.evaluate(() => {
-      const key = Object.keys(localStorage).find(key => key.startsWith('tactics-guru:account:') && key.endsWith(':session'));
-      return { key, ...JSON.parse(localStorage.getItem(key)) };
+    const storedAccount = () => returning.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('tactics-guru:accounts', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        const store = db.transaction('sessions', 'readonly').objectStore('sessions');
+        const keys = await new Promise((resolve, reject) => {
+          const request = store.getAllKeys();
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const key = keys.find(key => typeof key === 'string' && key.startsWith('tactics-guru:account:') && key.endsWith(':session'));
+        const value = await new Promise((resolve, reject) => {
+          const request = db.transaction('sessions', 'readonly').objectStore('sessions').get(key);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        return { key, ...JSON.parse(value) };
+      } finally { db.close(); }
     });
     assert.equal(auth.refreshTokens.get((await storedAccount()).renewal.token)?.email, mailA);
 

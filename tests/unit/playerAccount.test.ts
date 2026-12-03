@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { PlayerAccount } from '../../src/accounts/playerAccount';
+import { accountReturnUrl } from '../../src/accounts/links';
 import { changeStoredSession } from '../../src/accounts/sessionStore';
 
 vi.mock('../../src/accounts/sessionStore', async importOriginal => {
@@ -23,11 +24,26 @@ function storage() {
   };
 }
 
+const committed = new Map<string, string>();
+const sessionKey = () => `tactics-guru:account:${config.provider}:${accountReturnUrl().pathname}:${config.api}:session`;
+let storeOffline = false;
+let abortWrites = false;
+
 const fetchAccount = vi.fn<typeof fetch>();
 const requestsTo = (url: string) => fetchAccount.mock.calls.filter(([input]) => String(input) === url);
 
 beforeEach(() => {
   vi.useFakeTimers();
+  committed.clear();
+  storeOffline = abortWrites = false;
+  vi.mocked(changeStoredSession).mockImplementation(async (key, change) => {
+    if (storeOffline) throw new Error('storage unavailable');
+    let next = committed.get(key);
+    const result = change(next, value => { next = value; });
+    if (abortWrites && next !== committed.get(key)) throw new Error('transaction aborted');
+    if (next !== undefined) committed.set(key, next);
+    return result;
+  });
   const locks = new Map<string, Promise<unknown>>();
   vi.stubGlobal('navigator', { onLine: true, locks: {
     request<T>(name: string, callback: () => T) {
@@ -50,13 +66,14 @@ afterEach(() => {
 });
 
 function seedSession(key: string, owner: string, token: string, lifetime = 60_000) {
-  localStorage.setItem(key, JSON.stringify({ owner, token, expiresAt: Date.now() + lifetime }));
+  committed.set(key, JSON.stringify({ owner, token, expiresAt: Date.now() + lifetime }));
 }
 
 test.each(['delete', 'alias', 'sign out'])('rejects a stale %s control before sending any request', async action => {
-  const key = new PlayerAccount(config).rankedNamespace;
+  const key = sessionKey();
   seedSession(key, originalOwner, 'first.fixture.token');
   const originalTab = new PlayerAccount(config);
+  await originalTab.ready();
   const revision = originalTab.sessionRevision;
   seedSession(key, nextOwner, 'next.fixture.token');
 
@@ -66,17 +83,19 @@ test.each(['delete', 'alias', 'sign out'])('rejects a stale %s control before se
   await expect(mutate).rejects.toMatchObject({ code: 'sessionEnded' });
   expect(fetchAccount).not.toHaveBeenCalled();
   expect(originalTab.rankedOwner).toBe(nextOwner);
-  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ owner: nextOwner });
+  expect(JSON.parse(committed.get(key)!)).toMatchObject({ owner: nextOwner });
 });
 
 test('shares the expired capture owner without authorizing private reads', async () => {
-  const key = new PlayerAccount(config).rankedNamespace;
+  const key = sessionKey();
   seedSession(key, originalOwner, 'first.fixture.token', 1000);
   const first = new PlayerAccount(config);
   const second = new PlayerAccount(config);
 
-  vi.advanceTimersByTime(1000);
+  await Promise.all([first.ready(), second.ready()]);
+  await vi.advanceTimersByTimeAsync(1000);
   const reloaded = new PlayerAccount(config);
+  await reloaded.ready();
   for (const tab of [first, second, reloaded]) {
     expect(tab.canConnect).toBe(false);
     expect(tab.rankedOwner).toBeUndefined();
@@ -84,7 +103,7 @@ test('shares the expired capture owner without authorizing private reads', async
     await expect(tab.personalDungeonRecords(originalOwner)).rejects.toMatchObject({ code: 'sessionEnded' });
   }
   expect(fetchAccount).not.toHaveBeenCalled();
-  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ expiredOwner: originalOwner });
+  expect(JSON.parse(committed.get(key)!)).toEqual({ expiredOwner: originalOwner });
 });
 
 function jwt(signature: string, subject = originalOwner) {
@@ -93,8 +112,8 @@ function jwt(signature: string, subject = originalOwner) {
 }
 
 function seedRenewable(age: number, accessLifetime = -1000) {
-  const key = new PlayerAccount(config).rankedNamespace;
-  localStorage.setItem(key, JSON.stringify({ owner: originalOwner, token: jwt('initial'),
+  const key = sessionKey();
+  committed.set(key, JSON.stringify({ owner: originalOwner, token: jwt('initial'),
     expiresAt: Date.now() + accessLifetime, renewal: { id: login, token: 'initial-refresh', until: Date.now() + 30 * day - age } }));
   return key;
 }
@@ -108,14 +127,15 @@ test('renews expired access on app visits and shares a single rotation across co
   fetchAccount.mockImplementation(async input => String(input) === refreshUrl ? rotation() : Response.json({ id: originalOwner, alias: 'Original' }));
   const first = new PlayerAccount(config);
   const second = new PlayerAccount(config);
-  expect(first.expiredRankedOwner).toBe(originalOwner);
+  await Promise.all([first.ready(), second.ready()]);
   await vi.advanceTimersByTimeAsync(0);
-  window.dispatchEvent(Object.assign(new Event('storage'), { key }));
+  window.dispatchEvent(Object.assign(new Event('storage'), { key: key + ':changed' }));
+  await vi.advanceTimersByTimeAsync(0);
   expect(first.rankedOwner).toBe(originalOwner);
   expect(second.rankedOwner).toBe(originalOwner);
   expect(requestsTo(refreshUrl)).toHaveLength(1);
   expect(JSON.parse(requestsTo(refreshUrl)[0][1]?.body as string)).toEqual({ refresh_token: 'initial-refresh' });
-  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ token: jwt('rotated'),
+  expect(JSON.parse(committed.get(key)!)).toMatchObject({ token: jwt('rotated'),
     expiresAt: Date.now() + 3_600_000, renewal: { token: 'rotated-refresh', until: Date.now() + 30 * day } });
 });
 
@@ -125,13 +145,13 @@ test('does not contact the provider at the 30-day inactivity boundary', async ()
   await vi.advanceTimersByTimeAsync(0);
   expect(account.canConnect).toBe(false);
   expect(account.expiredRankedOwner).toBe(originalOwner);
-  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ expiredOwner: originalOwner });
+  expect(JSON.parse(committed.get(key)!)).toEqual({ expiredOwner: originalOwner });
   expect(fetchAccount).not.toHaveBeenCalled();
 });
 
 test('an offline visit and temporary refresh failure preserve the same credentials until reconnect', async () => {
   const key = seedRenewable(5 * day);
-  const before = localStorage.getItem(key);
+  const before = committed.get(key);
   vi.stubGlobal('navigator', { ...navigator, onLine: false });
   const account = new PlayerAccount(config);
   await vi.advanceTimersByTimeAsync(0);
@@ -142,14 +162,14 @@ test('an offline visit and temporary refresh failure preserve the same credentia
   fetchAccount.mockResolvedValueOnce(Response.json({}, { status: 503 }));
   window.dispatchEvent(new Event('online'));
   await vi.advanceTimersByTimeAsync(0);
-  expect(localStorage.getItem(key)).toBe(before);
+  expect(committed.get(key)).toBe(before);
   expect(account.canConnect).toBe(true);
 
   fetchAccount.mockResolvedValueOnce(rotation()).mockResolvedValueOnce(Response.json({}, { status: 503 }));
   window.dispatchEvent(new Event('online'));
   await vi.advanceTimersByTimeAsync(0);
   expect(account.rankedOwner).toBe(originalOwner);
-  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ renewal: { token: 'rotated-refresh' } });
+  expect(JSON.parse(committed.get(key)!)).toMatchObject({ renewal: { token: 'rotated-refresh' } });
 });
 
 test.each(['signed out', 'switched accounts'])('discards a refresh result after another tab has %s', async action => {
@@ -163,10 +183,10 @@ test.each(['signed out', 'switched accounts'])('discards a refresh result after 
   expect(requestsTo(refreshUrl)).toHaveLength(1);
   await settings.signOut(settings.sessionRevision);
   if (action === 'switched accounts') seedSession(key, nextOwner, 'next.fixture.token');
-  const afterSignOut = localStorage.getItem(key);
+  const afterSignOut = committed.get(key);
   finishRefresh(rotation());
   await vi.advanceTimersByTimeAsync(0);
-  expect(localStorage.getItem(key)).toBe(afterSignOut);
+  expect(committed.get(key)).toBe(afterSignOut);
   expect(returning.rankedOwner).toBe(action === 'switched accounts' ? nextOwner : undefined);
   expect(requestsTo(refreshUrl)).toHaveLength(1);
 });
@@ -181,7 +201,7 @@ test.each(['provider revocation', 'leaderboard revocation', 'different provider 
   await vi.advanceTimersByTimeAsync(0);
   expect(account.canConnect).toBe(false);
   expect(account.expiredRankedOwner).toBe(originalOwner);
-  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ expiredOwner: originalOwner });
+  expect(JSON.parse(committed.get(key)!)).toEqual({ expiredOwner: originalOwner });
 });
 
 test('a different leaderboard environment does not read or renew the session', async () => {
@@ -212,23 +232,10 @@ test('recoverAccess waits for delayed rotation instead of treating the login as 
 });
 
 
-function transactionalStorage(initial: string, abort = false) {
-  let committed = initial;
-  vi.stubGlobal('indexedDB', {});
-  vi.mocked(changeStoredSession).mockImplementation(async (_key, change) => {
-    let next = committed;
-    const result = change(committed, value => { next = value; });
-    if (abort && next !== committed) throw new Error('transaction aborted');
-    committed = next;
-    return result;
-  });
-  return () => committed;
-}
-
-test('startup reconciles a stale local mirror against a committed sign-out', async () => {
-  const key = new PlayerAccount(config).rankedNamespace;
-  seedSession(key, originalOwner, 'first.fixture.token');
-  transactionalStorage(JSON.stringify({ storeVersion: 2 }));
+test('startup ignores stale local credentials after a committed sign-out', async () => {
+  const key = sessionKey();
+  localStorage.setItem(key, JSON.stringify({ owner: originalOwner, token: 'first.fixture.token', expiresAt: Date.now() + 60_000 }));
+  committed.set(key, 'null');
   const account = new PlayerAccount(config);
   expect(account.rankedOwner).toBeUndefined();
   await account.ready();
@@ -237,27 +244,66 @@ test('startup reconciles a stale local mirror against a committed sign-out', asy
   expect(fetchAccount).not.toHaveBeenCalled();
 });
 
-test('an obsolete fallback marker cannot replace a newer committed session', async () => {
-  const key = new PlayerAccount(config).rankedNamespace;
-  localStorage.setItem(key + ':fallback', JSON.stringify({ storeVersion: 2 }));
-  const committed = JSON.stringify({ storeVersion: 3, owner: nextOwner, token: 'next.fixture.token', expiresAt: Date.now() + 60_000 });
-  const read = transactionalStorage(committed);
+test('obsolete fallback records never override IndexedDB', async () => {
+  const key = sessionKey();
+  localStorage.setItem(key + ':fallback', JSON.stringify({ storeVersion: 999 }));
+  seedSession(key, nextOwner, 'next.fixture.token');
+  const before = committed.get(key);
   const account = new PlayerAccount(config);
   await account.ready();
   expect(account.rankedOwner).toBe(nextOwner);
-  expect(read()).toBe(committed);
+  expect(committed.get(key)).toBe(before);
 });
 
-test('aborted sign-out does not publish an uncommitted tombstone', async () => {
-  const key = new PlayerAccount(config).rankedNamespace;
-  const committed = JSON.stringify({ storeVersion: 1, owner: originalOwner, token: 'first.fixture.token', expiresAt: Date.now() + 60_000 });
-  localStorage.setItem(key, committed);
-  const read = transactionalStorage(committed, true);
+test('a failed transaction cannot publish a sign-out or write competing credentials', async () => {
+  const key = sessionKey();
+  seedSession(key, originalOwner, 'first.fixture.token');
+  const before = committed.get(key);
   const account = new PlayerAccount(config);
   await account.ready();
-  await expect(account.signOut(account.sessionRevision)).rejects.toThrow('transaction aborted');
-  expect(account.rankedOwner).toBe(originalOwner);
-  expect(localStorage.getItem(key)).toBe(committed);
-  expect(read()).toBe(committed);
+  abortWrites = true;
+  await expect(account.signOut(account.sessionRevision)).rejects.toMatchObject({ code: 'sessionStorageUnavailable' });
+  expect(account.sessionUnavailable).toBe(true);
+  expect(account.rankedOwner).toBeUndefined();
+  expect(committed.get(key)).toBe(before);
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(localStorage.getItem(key + ':fallback')).toBeNull();
   expect(fetchAccount).not.toHaveBeenCalled();
+  abortWrites = false;
+  await account.recheckSession();
+  expect(account.rankedOwner).toBe(originalOwner);
+});
+
+test('an unavailable authority is not a signed-out session and does not send sign-in requests', async () => {
+  const key = sessionKey();
+  seedSession(key, originalOwner, 'first.fixture.token');
+  storeOffline = true;
+  const account = new PlayerAccount(config);
+  await account.ready();
+  expect(account.sessionUnavailable).toBe(true);
+  expect(account.rankedOwner).toBeUndefined();
+  await expect(account.sendLink('player@example.invalid')).rejects.toMatchObject({ code: 'sessionStorageUnavailable' });
+  expect(fetchAccount).not.toHaveBeenCalled();
+  expect(localStorage.getItem(key + ':fallback')).toBeNull();
+  storeOffline = false;
+  await account.recheckSession();
+  expect(account.sessionUnavailable).toBe(false);
+  expect(account.rankedOwner).toBe(originalOwner);
+});
+
+test('legacy access credentials migrate once and cannot resurrect a committed sign-out', async () => {
+  const key = sessionKey();
+  const legacy = JSON.stringify({ owner: originalOwner, token: 'first.fixture.token', expiresAt: Date.now() + 60_000 });
+  localStorage.setItem(key, legacy);
+  fetchAccount.mockResolvedValue(new Response(null, { status: 204 }));
+  const account = new PlayerAccount(config);
+  await account.ready();
+  expect(account.rankedOwner).toBe(originalOwner);
+  expect(localStorage.getItem(key)).toBeNull();
+  await account.signOut(account.sessionRevision);
+  localStorage.setItem(key, legacy);
+  const reopened = new PlayerAccount(config);
+  await reopened.ready();
+  expect(reopened.canConnect).toBe(false);
+  expect(committed.get(key)).toBe('null');
 });

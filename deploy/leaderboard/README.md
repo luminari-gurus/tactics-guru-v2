@@ -196,7 +196,11 @@ provider token in `Authorization: Bearer …` and use an allowed frontend origin
 Keep Auth's access-token lifetime at its short default of one hour. Set the
 Supabase Auth **Inactivity timeout** to 30 days in each leaderboard project
 where the provider plan supports it. The browser also enforces that window
-locally and refreshes on app visits. The provider setting enforces the deadline
+locally and refreshes on app visits. IndexedDB is the only persistent session authority;
+localStorage carries change notifications, not session credentials. Browsers
+without usable IndexedDB cannot sign in until storage is available; local play
+remains an explicit option. Web Locks are required for renewable sessions.
+The provider setting enforces the deadline
 for refresh grants at Supabase itself. Use separate Supabase projects for
 staging and production.
 [Supabase session settings](https://supabase.com/docs/guides/auth/sessions)

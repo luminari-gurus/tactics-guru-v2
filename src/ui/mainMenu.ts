@@ -290,7 +290,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       const disposePace = mountCombatPacePreference(body);
       mountAutoCollectLootPreference(body);
       const disposeGuidance = mountClassGuidancePreferences(body);
-      const disposeAccount = account?.canConnect ? mountPlayerAccount(body, account, undefined, undefined, true) : undefined;
+      const disposeAccount = account && (account.canConnect || account.sessionUnavailable) ? mountPlayerAccount(body, account, undefined, undefined, true) : undefined;
       disposeContent = () => { disposePace(); disposeGuidance(); disposeAccount?.(); };
       mountTelemetryPreferences(body);
     }),
