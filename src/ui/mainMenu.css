@@ -75,7 +75,7 @@
 .records-dialog[open] { height:calc(100svh - 2rem); }
 .records-dialog > h2 { margin-block:0 .5rem; }
 /* Short viewports scroll the whole dialog so the panel keeps its content height. */
-@media (min-height:24rem) {
+@media (min-height:21rem) {
   .records-dialog[open] { display:flex; flex-direction:column; }
   .records-dialog > button { flex-shrink:0; align-self:flex-start; }
   .records-dialog > .menu-dialog-body {
