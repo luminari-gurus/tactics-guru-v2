@@ -561,6 +561,18 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(a.getByRole('tab', { name: 'Global' })).toBeVisible();
     await expect(a.getByRole('button', { name: 'Ranked dungeon', exact: true })).toHaveCount(0);
 
+    const records = a.getByRole('dialog', { name: 'Hall of Records' });
+    const localBounds = await records.boundingBox();
+    assert.ok(localBounds);
+    const viewportHeight = await a.evaluate(() => window.innerHeight);
+    assert.ok(localBounds.height >= viewportHeight - 33);
+    const closeBounds = await records.getByRole('button', { name: 'Close', exact: true }).boundingBox();
+    await openGlobal(a, touch);
+    await expect(account(a).getByLabel('Email address')).toBeVisible();
+    assert.deepEqual(await records.boundingBox(), localBounds);
+    assert.deepEqual(await records.getByRole('button', { name: 'Close', exact: true }).boundingBox(), closeBounds);
+    await activateButton(records.getByRole('tab', { name: 'Local', exact: true }), touch);
+    assert.deepEqual(await records.boundingBox(), localBounds);
     await openGlobal(a, touch);
     auth.flags.rateLimited = true;
     await send(a, mailA, touch);

@@ -72,8 +72,28 @@
 .player-account button:disabled { opacity:.55; cursor:default; }
 .player-account [role=status]:empty { display:none; }
 
+.records-dialog[open] {
+  display:flex;
+  flex-direction:column;
+  height:calc(100svh - 2rem);
+}
+.records-dialog > h2 { margin-block:0 .5rem; }
+.records-dialog > button { flex-shrink:0; align-self:flex-start; }
+.records-dialog > .menu-dialog-body {
+  display:flex;
+  flex:1;
+  flex-direction:column;
+  min-height:0;
+}
+.records-dialog [role=tabpanel] {
+  flex:1;
+  min-height:0;
+  overflow:auto;
+}
+
 .records-tabs {
   display:flex;
+  flex-shrink:0;
   gap:0;
   border-bottom:1px solid var(--records-edge);
   margin-block:.75rem;
