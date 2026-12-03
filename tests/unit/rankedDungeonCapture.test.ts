@@ -1,8 +1,9 @@
-import { expect, test } from 'vitest';
+import { assert, expect, test, vi } from 'vitest';
 import { AccountError } from '../../src/accounts/playerAccount';
 import { DungeonSession } from '../../src/app/DungeonSession';
 import { dungeonEndKey } from '../../src/persistence/dungeonEndReceipt';
-import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
+import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from '../../src/persistence/dungeonStorage';
+import { atEncounter } from '../helpers/dungeonFixtures';
 import type { RankedFinishReceipt } from '../../src/domain/rankedDungeonFinish';
 import { freshDungeon, floorMap, stepDungeon } from '../../src/domain/dungeon';
 import { neighbors } from '../../src/domain/exploration';
@@ -396,4 +397,63 @@ test('keeps floor 32 ranked and continues locally on entry to floor 33', async (
   expect(ranked.status).toContain('floor limit');
   await ranked.flushRetirements();
   expect(calls).toEqual([[admission.playerId, start.id, 'abandoned']]);
+});
+
+test('a hung retirement upload does not block opening the first encounter', async () => {
+  const { account, capture, saves, start } = rankedFixture();
+  let release!: () => void;
+  account.canConnect = true;
+  account.retireRankedDungeon = () => new Promise<void>(resolve => { release = resolve; });
+  const ranked = capture();
+  expect(ranked.begin(admission, start)).toBe(true);
+  ranked.attach(start);
+  expect(ranked.retire(start, 'abandoned')).toBe(true);
+
+  const ready = atEncounter(freshDungeon('encounter-during-flush', 13, rankedDungeonV1.encounterPolicy, true));
+  expect(saves.save(ready).ok).toBe(true);
+  const session = new DungeonSession(ready, saves);
+  assert(session.continue(session.inspect()));
+  await expect(session.startEncounter()).resolves.not.toBeNull();
+  expect(session.snapshot.phase).toBe('battle');
+  session.dispose();
+  await vi.waitFor(() => expect(release).toEqual(expect.any(Function)));
+  release();
+  await ranked.flushRetirements();
+});
+
+test('retirement flush skips a held primary lock instead of blocking later writes', async () => {
+  const writer = DUNGEON_KEYS.primary + ':writer';
+  let held = true;
+  vi.stubGlobal('navigator', {
+    locks: {
+      request(
+        name: string,
+        optionsOrCallback: { ifAvailable?: boolean } | ((lock: object | null) => unknown),
+        maybeCallback?: (lock: object | null) => unknown,
+      ) {
+        const options = typeof optionsOrCallback === 'function' ? {} : optionsOrCallback;
+        const callback = typeof optionsOrCallback === 'function' ? optionsOrCallback : maybeCallback!;
+        if (name === writer) return Promise.resolve(callback({}));
+        if (options.ifAvailable) return Promise.resolve(callback(held ? null : {}));
+        return new Promise(() => { /* A held primary must not stall bookkeeping. */ });
+      },
+    },
+  });
+  try {
+    const { calls, capture, start } = rankedFixture();
+    const ranked = capture();
+    expect(ranked.begin(admission, start)).toBe(true);
+    ranked.attach(start);
+    expect(ranked.retire(start, 'abandoned')).toBe(true);
+    await expect(ranked.flushRetirements()).resolves.toBeUndefined();
+    expect(calls).toEqual([]);
+    let settled = false;
+    serializeBrowserDungeonWrite(() => { settled = true; }, () => { settled = true; }, { waitForPrimary: false });
+    await vi.waitFor(() => expect(settled).toBe(true));
+    held = false;
+    await vi.waitFor(() => expect(calls).toEqual([[admission.playerId, start.id, 'abandoned']]));
+    await ranked.flushRetirements();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

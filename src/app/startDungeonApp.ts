@@ -17,6 +17,7 @@ import '../style.css';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
 import { DungeonSession } from './DungeonSession';
 import { DelayedDungeonStep } from './DelayedDungeonStep';
+import { createDungeonEngineLoad } from './dungeonEngineLoad';
 import { RunHistory } from './RunHistory';
 import { dungeonRunRecord } from '../domain/runRecords';
 import { freshDungeon, freshLocalDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
@@ -65,6 +66,7 @@ let replacing=false, submittingStep=false;
 let defeatScreen: HTMLElement | null = null;
 let defeatRankedStatus: HTMLElement | undefined;
 const pendingDefeatKey = 'tactics-guru:pending-dungeon-defeat';
+const dungeonEngine=createDungeonEngineLoad(()=>Promise.all([import('../phaser/start'),import('../phaser/BattleScene')]));
 let engine: ReturnType<typeof import('../phaser/start').createGame> | null = null;
 let deferredStart: (()=>void) | null = null;
 let pendingVictory: DungeonAutoCollectIntent | null = null;
@@ -237,7 +239,7 @@ function resumeDungeon(review: ReturnType<DungeonSession['inspect']>, slot?: 'pr
  if(!session.continue(review,slot))return false;
  clearPendingDefeat();
  startup=false;stop();
- if(session.phase==='battle')void start();else render();
+ if(session.phase==='battle')void start();else { render(); if(ranked?.isActive)dungeonEngine.warm(); }
  return true;
 }
 function playUnsavedDungeon(){
@@ -406,6 +408,7 @@ async function replace(review: DungeonReview, request: StartRequest = 'new') {
  replacing = true; render();
  let rankedRequest = typeof request === 'string' ? undefined : request;
  if (request === 'new' && account && (account.canConnect || account.sessionUnavailable)) rankedRequest = rankedStart(account, 'ranked');
+ if (rankedRequest) dungeonEngine.warm();
  dialogs.showChoices('Preparing new dungeon', rankedRequest?.mode === 'recover' ? 'Looking for your issued ranked attempt.'
   : 'Preparing your next journey.', []);
  try {
@@ -467,7 +470,7 @@ async function replace(review: DungeonReview, request: StartRequest = 'new') {
   clearPendingDefeat();
   startup = false; stop(); dialogs.close(); render();
   if (session.phase === 'battle') void start();
-  else screen.querySelector<HTMLElement>('h1')?.focus();
+  else { screen.querySelector<HTMLElement>('h1')?.focus(); if(ranked?.isActive)dungeonEngine.warm(); }
   if (session.hasUnsavedProgress) recovery();
  } catch (error) {
   replacing = false;
@@ -606,7 +609,7 @@ async function start(){
  try {
   const battle=await session.startEncounter();if(!battle){loading=false;render();return;}
   render();
-  const [runtime,{BattleScene}]=await Promise.all([import('../phaser/start'),import('../phaser/BattleScene')]);
+  const [runtime,{BattleScene}]=await dungeonEngine.start();
   if(!live||generation!==loadGeneration)return;
   whenVisible(generation,()=>{
    const currentEngine=engine??(engine=runtime.createGame([],true));

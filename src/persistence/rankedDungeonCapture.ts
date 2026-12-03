@@ -61,6 +61,7 @@ function cutChunks(chunks: readonly Chunk[], through: number): Chunk[] {
 export class RankedDungeonCapture {
   private active?: { key: string; text: string; journal: Journal; pending: RankedDungeonInput[]; defeat?: DefeatEvidence };
   private flushing?: Promise<void>;
+  private retirementRetry?: ReturnType<typeof setTimeout>;
   private publishing?: Promise<void>;
   private notice = '';
 
@@ -379,8 +380,12 @@ export class RankedDungeonCapture {
     return this.publishing;
   }
 
-  flushRetirements() {
+  flushRetirements() { return this.flushRetirementBatch(0); }
+
+  private flushRetirementBatch(retry: number) {
     if (this.flushing) return this.flushing;
+    if (this.retirementRetry !== undefined) clearTimeout(this.retirementRetry);
+    this.retirementRetry = undefined;
     const owner = this.account.rankedOwner;
     if (!owner) return Promise.resolve();
     const collect = () => {
@@ -429,10 +434,22 @@ export class RankedDungeonCapture {
     };
     const drain = async () => {
       // Reconcile receipts under the same lock as the primary and replay journal.
-      // Network acknowledgements can wait without holding the gameplay save lock.
-      const pending = !globalThis.navigator?.locks ? collect() : await new Promise<ReturnType<typeof collect>>(resolve => {
-        serializeBrowserDungeonWrite(() => resolve(collect()), () => resolve([]));
+      // Do not wait for a held primary: a stalled lock would queue behind this
+      // and block encounter publication. Network acknowledgements run after
+      // the lock is released.
+      const pending = !globalThis.navigator?.locks ? collect() : await new Promise<ReturnType<typeof collect> | null>(resolve => {
+        serializeBrowserDungeonWrite(() => resolve(collect()), contended => resolve(contended ? null : []), { waitForPrimary: false });
       });
+      if (pending === null) {
+        // Bounded backoff; durable journals remain for future focus/online flushes.
+        if (retry < 5 && this.account.rankedOwner === owner) {
+          this.retirementRetry = setTimeout(() => {
+            this.retirementRetry = undefined;
+            if (this.account.rankedOwner === owner) void this.flushRetirementBatch(retry + 1);
+          }, 250 * 2 ** retry);
+        }
+        return;
+      }
       const storage = this.storage();
       for (const { key, text, journal, status } of pending) {
         if (this.account.rankedOwner !== owner) return;

@@ -168,7 +168,7 @@ async function startApi(t, db, auth, tokenFile) {
 
 const account = page => page.getByRole('region', { name: 'Leaderboard account' });
 const recordsPanel = page => page.getByRole('tabpanel', { name: 'Global' });
-const activateButton = (button, touch) => touch ? button.tap() : button.click();
+const activateButton = (button, touch, options) => touch ? button.tap(options) : button.click(options);
 
 async function openGlobal(page, touch) {
   await activateButton(page.getByRole('tab', { name: 'Global', exact: true }), touch);
@@ -434,14 +434,37 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     await startNewDungeon(page);
     await expect(page.locator('#dungeon-map')).toBeVisible();
     const unfinished = await dungeonSnapshot(page);
+    let releaseRetirement;
+    const retirementGate = new Promise(resolve => { releaseRetirement = resolve; });
+    let retirementRequests = 0;
+    const retirementUrl = `${collection}/${unfinished.id}`;
+    const stallRetirement = async route => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      retirementRequests++;
+      await retirementGate;
+      await route.continue().catch(() => {});
+    };
+    await page.route(retirementUrl, stallRetirement);
     await page.getByRole('button', { name: 'Start new dungeon', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Start new dungeon', exact: true }).click();
     await expect(page.locator('#dungeon-map')).toBeVisible();
     const secondFinish = await dungeonSnapshot(page);
     assert.notEqual(secondFinish.id, unfinished.id);
     assert.ok((await journal(secondFinish.id))?.admission);
-    await expect.poll(async () => (await getAttempt(unfinished.id)).status).toBe('replaced');
-    await walkDungeon(page);
+    try {
+      await expect.poll(() => retirementRequests).toBeGreaterThan(0);
+      await walkDungeon(page);
+      await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player', { timeout: 20_000 });
+      assert.equal((await dungeonSnapshot(page)).id, secondFinish.id);
+      assert.equal((await getAttempt(unfinished.id)).status, 'open');
+    } finally {
+      releaseRetirement();
+      await page.unroute(retirementUrl, stallRetirement);
+    }
+    await expect.poll(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      return (await getAttempt(unfinished.id)).status;
+    }, { timeout: 20_000 }).toBe('replaced');
     await endInDefeat();
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page).toHaveURL(home);
@@ -527,11 +550,63 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     await expect(page.locator('#dungeon-map')).toBeVisible();
     const replaced = await dungeonSnapshot(page);
     await page.goto(home);
+    // A fresh document has no evaluated battle engine. Gate the actual production
+    // entry modules before ranked admission can warm them.
+    const engineModule = /\/(?:start|BattleScene)-[^/]+\.js(?:\?.*)?$/;
+    const stalledEngineRequests = new Set();
+    let releaseEngine;
+    const engineGate = new Promise(resolve => { releaseEngine = resolve; });
+    const stallEngine = async route => {
+      stalledEngineRequests.add(route.request().url());
+      await engineGate;
+      await route.abort().catch(() => {});
+    };
+    await page.route(engineModule, stallEngine);
+    let committed;
+    try {
+      await page.getByRole('button', { name: 'New Game', exact: true }).click();
+      await expect(page.getByRole('dialog')).toContainText('closes it without a score');
+      await page.getByRole('button', { name: 'Start new dungeon', exact: true }).click();
+      await expect(page.locator('#dungeon-map')).toBeVisible();
+      const coldRun = await dungeonSnapshot(page);
+      assert.notEqual(coldRun.id, replaced.id);
+      const admission = (await journal(coldRun.id))?.admission;
+      assert.equal(admission?.playerId, owner);
+      assert.equal(admission?.runId, coldRun.id);
+      await expect.poll(() => stalledEngineRequests.size).toBeGreaterThan(0);
+      await expect(page.locator('canvas')).toHaveCount(0);
+      await walkDungeon(page);
+      await expect(page.getByRole('heading', { name: 'Loading encounter', exact: true })).toBeVisible();
+      committed = await settledDungeonSnapshot(page);
+      assert.equal(committed.id, coldRun.id);
+      assert.equal(committed.phase, 'battle');
+      await expect(page.locator('#dungeon-load-error')).toContainText('Could not load the encounter', { timeout: 25_000 });
+      const retained = await settledDungeonSnapshot(page);
+      assert.equal(retained.id, committed.id);
+      assert.equal(retained.activeBattle.seed, committed.activeBattle.seed);
+      assert.deepEqual(retained.encounterEntry, committed.encounterEntry);
+      assert.deepEqual((await journal(coldRun.id)).admission, admission);
+      assert.equal((await getAttempt(coldRun.id)).status, 'open');
+      await expect(page.locator('canvas')).toHaveCount(0);
+    } finally {
+      await page.unroute(engineModule, stallEngine);
+      releaseEngine();
+    }
+    await page.getByRole('button', { name: 'Reload page', exact: true }).click();
+    await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player', { timeout: 20_000 });
+    const recoveredBattle = await settledDungeonSnapshot(page);
+    assert.equal(recoveredBattle.id, committed.id);
+    assert.equal(recoveredBattle.activeBattle.seed, committed.activeBattle.seed);
+    assert.deepEqual(recoveredBattle.encounterEntry, committed.encounterEntry);
+    assert.equal((await journal(recoveredBattle.id)).admission.runId, committed.id);
+    assert.equal((await getAttempt(recoveredBattle.id)).status, 'open');
+    await page.goto(home);
     await page.getByRole('button', { name: 'New Game', exact: true }).click();
     await expect(page.getByRole('dialog')).toContainText('closes it without a score');
     await page.getByRole('button', { name: 'Start new dungeon', exact: true }).click();
     await expect(page.locator('#dungeon-map')).toBeVisible();
-    assert.notEqual((await dungeonSnapshot(page)).id, replaced.id);
+    assert.notEqual((await dungeonSnapshot(page)).id, recoveredBattle.id);
+    await expect.poll(async () => (await getAttempt(recoveredBattle.id)).status).toBe('replaced');
     await expect.poll(async () => (await getAttempt(replaced.id)).status).toBe('replaced');
 
     await page.goto(home);
@@ -565,7 +640,7 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
   } finally { await scripts.close(); }
 }
 
-test('production Records account through an HTTPS provider fixture', { timeout: 240_000 }, async t => {
+test('production Records account through an HTTPS provider fixture', { timeout: 360_000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'tactics-records-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const auth = await provider(t, directory);
@@ -821,10 +896,15 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     auth.flags.userOffline = true;
     await returning.goto(callbackUrl);
     await expect(account(returning).getByRole('status')).toContainText('temporarily unavailable');
+    const signedIn = returning.waitForResponse(response => response.url() === `${api}/leaderboard/account/session`
+      && response.request().method() === 'POST' && response.ok());
     auth.flags.userOffline = false;
-    const signedIn = profileRequest(returning);
-    await account(returning).getByRole('button', { name: 'Retry account connection' }).click();
-    const firstProfileResp = await signedIn;
+    const retryConnection = account(returning).getByRole('button', { name: 'Retry account connection' });
+    // Focus can restore the session while the manual retry is becoming actionable.
+    const firstProfileResp = await Promise.any([
+      signedIn,
+      activateButton(retryConnection, touch, { timeout: 2_000 }).then(() => signedIn),
+    ]);
     const firstProfile = await firstProfileResp.json();
     const firstToken = await firstProfileResp.request().headerValue('authorization');
     assert.deepEqual(Object.keys(firstProfile).sort(), ['alias', 'id']);
@@ -1099,8 +1179,9 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
       await rename.getByRole('button', { name: 'Save alias' }).click();
       await expect(account(returning).getByText(alias, { exact: true })).toBeVisible();
 
-      await openGlobal(b, touch);
       const otherBrowser = recordsPanel(b);
+      // The sign-in callback already opened Global before the ranked finish was published.
+      await activateButton(otherBrowser.getByRole('button', { name: 'Refresh global records' }), touch);
       await expect(otherBrowser).toContainText('Rank 1 ·');
       await expect(otherBrowser).toContainText('Verified ·');
       assert.deepEqual(await otherBrowser.locator('tbody tr').allTextContents(), publishedRows);
