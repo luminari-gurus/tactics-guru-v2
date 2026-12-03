@@ -142,6 +142,17 @@ function parseStoredSession(value: string | null): { session?: BrowserSession; e
   } catch { return {}; }
 }
 
+function storedVersion(value: string | null | undefined): number {
+  try {
+    const version = JSON.parse(value ?? 'null')?.storeVersion;
+    return Number.isSafeInteger(version) && version >= 0 ? version : 0;
+  } catch { return 0; }
+}
+
+function versionedSession(value: string, version: number): string {
+  return JSON.stringify({ ...JSON.parse(value), storeVersion: version });
+}
+
 export class PlayerAccount {
   private session?: BrowserSession;
   private accessReady = false;
@@ -150,6 +161,10 @@ export class PlayerAccount {
   private revision = 0;
   private storedSession?: string | null;
   private sessionWrite?: (value: string) => void;
+  private readonly transactional = typeof indexedDB !== 'undefined' && !!navigator.locks;
+  private initialization?: Promise<void>;
+  private initialized = false;
+  private storeVersion = 0;
   private expiryTimer?: ReturnType<typeof setTimeout>;
   private callbackProfile?: Promise<PlayerProfile>;
   private refreshing?: Promise<void>;
@@ -161,7 +176,7 @@ export class PlayerAccount {
     const namespace = `tactics-guru:account:${config.provider}:${accountReturnUrl().pathname}:${config.api}`;
     this.sessionKey = `${namespace}:session`;
     this.linkKey = `${namespace}:pending-link`;
-    this.syncSession();
+    this.syncSession(true);
     try {
       const { session: legacy } = parseStoredSession(sessionStorage.getItem(this.sessionKey));
       const legacyOwner = sessionStorage.getItem(`${this.sessionKey}:ranked-owner`);
@@ -175,22 +190,48 @@ export class PlayerAccount {
     } catch { /* Previous builds used tab storage. */ }
     this.expire();
     window.addEventListener('storage', event => {
-      if (event.key === null || event.key === this.sessionKey || event.key === `${this.sessionKey}:fallback`) this.expire();
+      if (event.key === null || event.key === this.sessionKey || event.key === `${this.sessionKey}:fallback`) {
+        if (this.transactional) void this.reconcile().catch(() => {});
+        else this.expire();
+      }
     });
     window.addEventListener('pageshow', event => {
-      if (event.persisted) this.visit();
+      if (event.persisted) this.revisit();
     });
     window.addEventListener('focus', () => {
-      this.expire();
-      if (!this.accessReady) this.visit();
+      if (this.transactional) void this.reconcile().then(() => {
+        if (!this.accessReady) this.visit();
+      }).catch(() => {});
+      else { this.expire(); if (!this.accessReady) this.visit(); }
     });
-    window.addEventListener('online', () => this.visit());
-    this.visit();
+    window.addEventListener('online', () => this.revisit());
+    if (this.transactional) {
+      this.initialization = this.reconcile().catch(() => {
+        // Do not authorize a cached credential when the authoritative store cannot be read.
+        this.applySession(undefined, this.session?.owner ?? this.expiredOwner, 'shared');
+      }).then(() => { this.initialized = true; });
+      void this.initialization.then(() => this.visit());
+    } else {
+      this.initialized = true;
+      this.visit();
+    }
+  }
+
+  /** Resolve the authoritative session before deciding how to enter the app. */
+  async ready(): Promise<void> { await this.initialization; }
+
+  private async reconcile(): Promise<void> {
+    await this.changeSession(() => {}, false, true);
+  }
+
+  private revisit() {
+    if (this.transactional) void this.reconcile().then(() => this.visit()).catch(() => {});
+    else this.visit();
   }
 
   /** The verified owner of the current session. Private API requests still authenticate. */
   get rankedOwner() {
-    return this.accessReady ? this.session?.owner : undefined;
+    return this.initialized && this.accessReady ? this.session?.owner : undefined;
   }
 
   /** Local capture can outlive authentication. Private reads and uploads still require rankedOwner. */
@@ -207,11 +248,11 @@ export class PlayerAccount {
   }
 
   get expiresAt(): number | undefined {
-    return this.accessReady ? this.session?.expiresAt : undefined;
+    return this.initialized && this.accessReady ? this.session?.expiresAt : undefined;
   }
 
   get canConnect(): boolean {
-    return this.sessionOpen || this.callbackProfile !== undefined;
+    return this.initialized && this.sessionOpen || this.callbackProfile !== undefined;
   }
 
   onSessionChanged(listener: (source: 'local' | 'shared') => void): () => void {
@@ -247,12 +288,14 @@ export class PlayerAccount {
     }, Math.min(2 ** 31 - 1, Math.max(0, next - Date.now())));
   }
 
-  private syncSession() {
+  private syncSession(bootstrap = false) {
+    if (this.transactional && !bootstrap) return;
     let stored: string | null;
-    try { stored = localStorage.getItem(`${this.sessionKey}:fallback`) ?? localStorage.getItem(this.sessionKey); }
+    try { stored = localStorage.getItem(this.sessionKey); }
     catch { return; }
     if (stored === this.storedSession) return;
     this.storedSession = stored;
+    this.storeVersion = storedVersion(stored);
     const { session, expiredOwner } = parseStoredSession(stored);
     this.applySession(session, expiredOwner, 'shared');
   }
@@ -268,6 +311,7 @@ export class PlayerAccount {
   }
 
   private publishSession(stored: string) {
+    this.storeVersion = storedVersion(stored);
     const { session, expiredOwner } = parseStoredSession(stored);
     let published = false;
     try {
@@ -281,7 +325,7 @@ export class PlayerAccount {
 
   // Serialize shared writes separately from the network lock so sign-out and
   // fresh sign-ins can take effect while a refresh request is still in flight.
-  private changeSession<T>(change: () => T, rotation = false): Promise<T> {
+  private changeSession<T>(change: () => T, rotation = false, readOnly = false): Promise<T> {
     const update = () => {
       this.expire();
       return change();
@@ -296,14 +340,21 @@ export class PlayerAccount {
       catch { /* The transactional store can still be available. */ }
       try {
         const result = await changeStoredSession(this.sessionKey, (stored, write) => {
-          this.expire();
-          const authoritative = fallback ?? stored;
-          if (authoritative !== undefined) {
-            const { session, expiredOwner } = parseStoredSession(authoritative);
-            this.applySession(session, expiredOwner, 'shared');
+          const fallbackWins = fallback !== null && (stored === undefined || storedVersion(fallback) > storedVersion(stored));
+          const authoritative = fallbackWins ? fallback : stored ?? this.storedSession ?? null;
+          this.storeVersion = storedVersion(authoritative);
+          const { session, expiredOwner } = parseStoredSession(authoritative);
+          this.applySession(session, expiredOwner, 'shared');
+          if (fallbackWins || stored === undefined) {
+            pending = versionedSession(authoritative ?? 'null', this.storeVersion + 1);
+            write(pending);
+          } else if (stored !== this.storedSession || fallback !== null) {
+            pending = stored;
           }
-          if (fallback !== null) { write(fallback); pending = fallback; }
-          this.sessionWrite = value => { write(value); pending = value; };
+          this.sessionWrite = value => {
+            pending = versionedSession(value, this.storeVersion + 1);
+            write(pending);
+          };
           try { return change(); }
           finally { this.sessionWrite = undefined; }
         });
@@ -317,12 +368,21 @@ export class PlayerAccount {
         return result;
       } catch (error) {
         if (!(error instanceof SessionStoreUnavailable) || rotation) throw error;
+        if (readOnly && (fallback === null || storedVersion(fallback) < this.storeVersion)) {
+          throw error;
+        }
         // No transaction ran. Serialize a local fallback under the same write lock.
         // Disable rotation until a fresh sign-in can use the transactional store.
-        this.expire();
+        // An existing fallback is safe to read only as an access-token-only record.
+        // Do not restore an unverified credential from the ordinary mirror.
+        if (fallback !== null && storedVersion(fallback) >= this.storeVersion) {
+          this.storeVersion = storedVersion(fallback);
+          const { session, expiredOwner } = parseStoredSession(fallback);
+          this.applySession(session?.renewal ? undefined : session, expiredOwner, 'shared');
+        }
         const persist = (value: string) => {
           const { session, expiredOwner } = parseStoredSession(value);
-          const safe = JSON.stringify(session ? { ...session, renewal: undefined } : expiredOwner ? { expiredOwner } : null);
+          const safe = versionedSession(JSON.stringify(session ? { ...session, renewal: undefined } : expiredOwner ? { expiredOwner } : null), this.storeVersion + 1);
           localStorage.setItem(fallbackKey, safe);
           this.publishSession(safe);
         };
@@ -409,6 +469,7 @@ export class PlayerAccount {
   }
 
   async sendLink(email: string): Promise<void> {
+    await this.ready();
     this.expire();
     if (this.canConnect) throw new AccountError('alreadySignedIn');
     let stored: string;
@@ -439,7 +500,8 @@ export class PlayerAccount {
     }
   }
 
-  finishLink(callback: AccountCallback): Promise<PlayerProfile> {
+  async finishLink(callback: AccountCallback): Promise<PlayerProfile> {
+    await this.ready();
     this.expire();
     if (this.canConnect) return Promise.reject(new AccountError('alreadySignedIn'));
     this.callbackProfile = this.exchangeLink(callback).finally(() => { this.callbackProfile = undefined; });
@@ -480,8 +542,10 @@ export class PlayerAccount {
 
   /** Recover the current login without silently switching to a different account. */
   async recoverAccess(): Promise<void> {
+    await this.ready();
     this.expire();
     const id = loginId(this.session);
+    if (this.transactional) await this.reconcile();
     await this.requireAccess();
     if (!id || loginId(this.session) !== id) throw new AccountError('sessionEnded');
   }
@@ -501,7 +565,9 @@ export class PlayerAccount {
 
   private async request(path: string, method: string, body?: object | string, target?: { owner?: string; revision?: number }): Promise<unknown> {
     this.expire();
+    await this.ready();
     const id = loginId(this.session);
+    if (this.transactional) await this.reconcile();
     await this.requireAccess();
     const session = this.session;
     const matchesTarget = () => (target?.owner === undefined || target.owner === this.session?.owner)
@@ -601,6 +667,7 @@ export class PlayerAccount {
   }
 
   async signOut(revision: number): Promise<boolean> {
+    await this.ready();
     const session = await this.changeSession(() => {
       if (!this.session || revision !== this.revision) throw new AccountError('sessionEnded');
       const current = this.session;

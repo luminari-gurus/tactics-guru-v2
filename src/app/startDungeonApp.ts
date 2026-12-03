@@ -38,6 +38,7 @@ function newSeed(previous?: number) {
 }
 const storage = appEntry.persistent ? createDungeonStorage() : null;
 const account = storage ? createPlayerAccount() : undefined;
+await account?.ready();
 const ranked = account ? new RankedDungeonCapture(account) : undefined;
 const session = new DungeonSession((storage ? freshLocalDungeon : freshDungeon)(crypto.randomUUID(), newSeed()),
  storage, storage ? new RunHistory('dungeon') : null, undefined, serializeBrowserDungeonWrite, ranked);
@@ -636,10 +637,17 @@ if(!storage){
  const review=session.inspect();
  void session.history?.reconcileDungeonDefeat(review);
  if (entryIntent === 'ranked-recovery') {
-  const owner = account?.rankedOwner;
-  if (owner && account?.expiresAt && account.expiresAt > Date.now() && account.pendingRankedStart(owner)) {
-   confirmNew(review, rankedStart(account, 'recover'));
-  } else goToMenu();
+  if (!account?.canConnect) goToMenu();
+  else {
+   const request = rankedStart(account, 'recover');
+   dialogs.showChoices('Recovering ranked session', 'Checking your leaderboard session.', []);
+   void account.recoverAccess().then(() => {
+    if (!live) return;
+    const owner = account.rankedOwner;
+    if (owner && account.pendingRankedStart(owner)) confirmNew(session.inspect(), rankedStart(account, 'recover'));
+    else startFailure(review, rankedStart(account, 'recover'), new AccountError('rankedStartNotFound'));
+   }).catch(error => { if (live) startFailure(review, request, error); });
+  }
  } else if(entryIntent==='new'){
   let approved: MenuDungeonReview | null=null;
   try {

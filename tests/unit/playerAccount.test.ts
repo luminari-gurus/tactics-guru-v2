@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { PlayerAccount } from '../../src/accounts/playerAccount';
+import { changeStoredSession } from '../../src/accounts/sessionStore';
+
+vi.mock('../../src/accounts/sessionStore', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../src/accounts/sessionStore')>();
+  return { ...actual, changeStoredSession: vi.fn() };
+});
 
 const config = { api: 'https://api.example.com', provider: 'https://auth.example.com', key: 'sb_publishable_fixture' };
 const originalOwner = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -203,4 +209,55 @@ test('recoverAccess waits for delayed rotation instead of treating the login as 
   await recovery;
   expect(account.rankedOwner).toBe(originalOwner);
   expect(requestsTo(refreshUrl)).toHaveLength(1);
+});
+
+
+function transactionalStorage(initial: string, abort = false) {
+  let committed = initial;
+  vi.stubGlobal('indexedDB', {});
+  vi.mocked(changeStoredSession).mockImplementation(async (_key, change) => {
+    let next = committed;
+    const result = change(committed, value => { next = value; });
+    if (abort && next !== committed) throw new Error('transaction aborted');
+    committed = next;
+    return result;
+  });
+  return () => committed;
+}
+
+test('startup reconciles a stale local mirror against a committed sign-out', async () => {
+  const key = new PlayerAccount(config).rankedNamespace;
+  seedSession(key, originalOwner, 'first.fixture.token');
+  transactionalStorage(JSON.stringify({ storeVersion: 2 }));
+  const account = new PlayerAccount(config);
+  expect(account.rankedOwner).toBeUndefined();
+  await account.ready();
+  expect(account.canConnect).toBe(false);
+  expect(account.rankedOwner).toBeUndefined();
+  expect(fetchAccount).not.toHaveBeenCalled();
+});
+
+test('an obsolete fallback marker cannot replace a newer committed session', async () => {
+  const key = new PlayerAccount(config).rankedNamespace;
+  localStorage.setItem(key + ':fallback', JSON.stringify({ storeVersion: 2 }));
+  const committed = JSON.stringify({ storeVersion: 3, owner: nextOwner, token: 'next.fixture.token', expiresAt: Date.now() + 60_000 });
+  const read = transactionalStorage(committed);
+  const account = new PlayerAccount(config);
+  await account.ready();
+  expect(account.rankedOwner).toBe(nextOwner);
+  expect(read()).toBe(committed);
+});
+
+test('aborted sign-out does not publish an uncommitted tombstone', async () => {
+  const key = new PlayerAccount(config).rankedNamespace;
+  const committed = JSON.stringify({ storeVersion: 1, owner: originalOwner, token: 'first.fixture.token', expiresAt: Date.now() + 60_000 });
+  localStorage.setItem(key, committed);
+  const read = transactionalStorage(committed, true);
+  const account = new PlayerAccount(config);
+  await account.ready();
+  await expect(account.signOut(account.sessionRevision)).rejects.toThrow('transaction aborted');
+  expect(account.rankedOwner).toBe(originalOwner);
+  expect(localStorage.getItem(key)).toBe(committed);
+  expect(read()).toBe(committed);
+  expect(fetchAccount).not.toHaveBeenCalled();
 });

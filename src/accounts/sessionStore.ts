@@ -9,6 +9,7 @@ function openStore(): Promise<IDBDatabase> {
     request.onupgradeneeded = () => request.result.createObjectStore(storeName);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new SessionStoreUnavailable());
   }).catch(error => {
     database = undefined;
     throw error;

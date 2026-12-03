@@ -17,7 +17,7 @@ try {
   if (route === 'menu') {
     const accountCallback = consumeAccountCallback();
     const { startMainMenu } = await import('./ui/mainMenu');
-    startMainMenu(accountCallback);
+    await startMainMenu(accountCallback);
   } else if (route === 'dungeon') {
     await import('./app/startDungeonApp');
   } else if (route === 'run') {

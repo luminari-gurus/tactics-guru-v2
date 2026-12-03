@@ -49,7 +49,7 @@ function retryDefeatHistory(history: RunHistory, record: RunRecord | null) {
   }
 }
 
-export function startMainMenu(accountCallback: AccountCallback | null = null) {
+export async function startMainMenu(accountCallback: AccountCallback | null = null) {
   document.title = 'Tactics Guru';
   document.body.classList.add('main-menu-page');
   for (const id of ['game', 'battle-shell']) document.getElementById(id)!.hidden = true;
@@ -112,6 +112,7 @@ export function startMainMenu(accountCallback: AccountCallback | null = null) {
   }
   const runHistory = new RunHistory('dungeon');
   const account = createPlayerAccount();
+  await account?.ready();
   const readBoard = createDungeonStandingsReader();
   const rankedCapture = account && new RankedDungeonCapture(account);
   let finishReceipts: HTMLElement | undefined;
