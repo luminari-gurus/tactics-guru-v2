@@ -3,7 +3,7 @@ import { rankedFinishRejections, type RankedFinishReceipt } from '../domain/rank
 import { isDungeonStandings, isPersonalDungeonRecords } from '../domain/rankedDungeonStandings';
 import { isPlainRecord } from '../domain/validation';
 import { accountReturnUrl, type AccountCallback } from './links';
-import { changeStoredSession } from './sessionStore';
+import { changeStoredSession, sessionStorageTimeout } from './sessionStore';
 
 export interface PlayerProfile {
   readonly id: string;
@@ -140,6 +140,35 @@ function parseStoredSession(value: string | null): { session?: BrowserSession; e
     }
     return { expiredOwner };
   } catch { return {}; }
+}
+
+// Bound lock acquisition, not the work under an acquired lock. The store
+// independently bounds its open and transaction phases.
+function sessionLock<T>(name: string, work: () => Promise<T>, onTimeout: () => void): Promise<T> {
+  if (!navigator.locks) return work();
+  const locks = navigator.locks;
+  return new Promise<T>((resolve, reject) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+      onTimeout();
+      reject(new AccountError('sessionStorageUnavailable'));
+    }, sessionStorageTimeout);
+    const acquire = async () => {
+      clearTimeout(timer);
+      if (controller.signal.aborted) throw new AccountError('sessionStorageUnavailable');
+      return work();
+    };
+    try {
+      void locks.request(name, { signal: controller.signal }, acquire).then(resolve, error => {
+        clearTimeout(timer);
+        reject(error);
+      });
+    } catch (error) {
+      clearTimeout(timer);
+      reject(error);
+    }
+  });
 }
 
 export class PlayerAccount {
@@ -281,7 +310,10 @@ export class PlayerAccount {
       const owner = legacyOwner && rankedIdPattern.test(legacyOwner) ? legacyOwner : undefined;
       return JSON.stringify(session && session.expiresAt > Date.now()
         ? { ...session, owner, renewal: undefined } : owner ? { expiredOwner: owner } : null);
-    } catch { return 'null'; }
+    } catch {
+      // Do not commit a tombstone for a read that could not be completed.
+      throw new AccountError('sessionStorageUnavailable');
+    }
   }
 
   private clearLegacySession() {
@@ -360,7 +392,7 @@ export class PlayerAccount {
     };
     // Web Locks also order post-commit publication across tabs. IndexedDB
     // transactions remain the sole authority even without Web Locks.
-    const run = () => navigator.locks ? navigator.locks.request(`${this.sessionKey}:write`, update) : update();
+    const run = () => sessionLock(`${this.sessionKey}:write`, update, () => this.markStorageFailed());
     const next = this.writes.then(run, run);
     this.writes = next.catch(() => {});
     return next;
@@ -383,7 +415,7 @@ export class PlayerAccount {
     this.expire();
     const renewal = this.session?.renewal;
     if (this.storageFailed || !renewal || !this.sessionOpen || !navigator.locks || !navigator.onLine) return Promise.resolve();
-    this.refreshing = navigator.locks.request(`${this.sessionKey}:refresh`, async () => {
+    this.refreshing = sessionLock(`${this.sessionKey}:refresh`, async () => {
       const matches = () => this.sessionOpen && this.session?.renewal?.id === renewal.id
         && this.session.renewal.until === renewal.until && this.session.renewal.token === renewal.token;
       const previous = await this.changeSession(() => matches() ? this.session : undefined);
@@ -430,7 +462,7 @@ export class PlayerAccount {
           }
         });
       }
-    }).finally(() => { this.refreshing = undefined; });
+    }, () => {}).finally(() => { this.refreshing = undefined; });
     return this.refreshing;
   }
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { PlayerAccount } from '../../src/accounts/playerAccount';
 import { accountReturnUrl } from '../../src/accounts/links';
-import { changeStoredSession } from '../../src/accounts/sessionStore';
+import { changeStoredSession, sessionStorageTimeout } from '../../src/accounts/sessionStore';
 
 vi.mock('../../src/accounts/sessionStore', async importOriginal => {
   const actual = await importOriginal<typeof import('../../src/accounts/sessionStore')>();
@@ -46,8 +46,11 @@ beforeEach(() => {
   });
   const locks = new Map<string, Promise<unknown>>();
   vi.stubGlobal('navigator', { onLine: true, locks: {
-    request<T>(name: string, callback: () => T) {
-      const next = (locks.get(name) ?? Promise.resolve()).then(callback);
+    request<T>(name: string, options: { signal: AbortSignal }, callback: () => T) {
+      const next = (locks.get(name) ?? Promise.resolve()).then(() => {
+        if (options.signal.aborted) throw new Error('aborted');
+        return callback();
+      });
       locks.set(name, next.catch(() => undefined));
       return next;
     },
@@ -306,4 +309,44 @@ test('legacy access credentials migrate once and cannot resurrect a committed si
   await reopened.ready();
   expect(reopened.canConnect).toBe(false);
   expect(committed.get(key)).toBe('null');
+});
+
+
+test('initialization times out waiting for a lock and ignores a late lock callback', async () => {
+  const key = sessionKey();
+  seedSession(key, originalOwner, 'first.fixture.token');
+  let grant!: () => Promise<unknown>;
+  vi.stubGlobal('navigator', { onLine: true, locks: {
+    request(_name: string, _options: { signal: AbortSignal }, callback: () => Promise<unknown>) {
+      grant = callback;
+      return new Promise(() => {});
+    },
+  } });
+  const account = new PlayerAccount(config);
+  await vi.advanceTimersByTimeAsync(sessionStorageTimeout);
+  await account.ready();
+  expect(account.sessionUnavailable).toBe(true);
+  expect(account.rankedOwner).toBeUndefined();
+  await expect(grant()).rejects.toMatchObject({ code: 'sessionStorageUnavailable' });
+  expect(account.rankedOwner).toBeUndefined();
+  expect(fetchAccount).not.toHaveBeenCalled();
+});
+
+test.each(['localStorage', 'sessionStorage'] as const)('failed legacy %s read never commits a signed-out tombstone', async source => {
+  const key = sessionKey();
+  const legacy = JSON.stringify({ owner: originalOwner, token: 'first.fixture.token', expiresAt: Date.now() + 60_000 });
+  const target = source === 'localStorage' ? localStorage : sessionStorage;
+  target.setItem(key, legacy);
+  if (source === 'sessionStorage') target.setItem(key + ':ranked-owner', originalOwner);
+  const read = target.getItem.bind(target);
+  const spy = vi.spyOn(target, 'getItem').mockImplementation(() => { throw new Error('temporary storage failure'); });
+  const account = new PlayerAccount(config);
+  await account.ready();
+  expect(account.sessionUnavailable).toBe(true);
+  expect(committed.has(key)).toBe(false);
+  spy.mockRestore();
+  expect(read(key)).toBe(legacy);
+  await account.recheckSession();
+  expect(account.sessionUnavailable).toBe(false);
+  expect(account.rankedOwner).toBe(originalOwner);
 });
