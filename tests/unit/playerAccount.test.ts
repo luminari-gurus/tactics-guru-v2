@@ -350,3 +350,43 @@ test.each(['localStorage', 'sessionStorage'] as const)('failed legacy %s read ne
   expect(account.sessionUnavailable).toBe(false);
   expect(account.rankedOwner).toBe(originalOwner);
 });
+
+
+test.each(['throws', 'rejects'] as const)('initialization exposes unavailable storage when Web Lock acquisition %s', async mode => {
+  const key = sessionKey();
+  seedSession(key, originalOwner, 'first.fixture.token');
+  const before = committed.get(key);
+  const healthyNavigator = navigator;
+  vi.stubGlobal('navigator', { onLine: true, locks: {
+    request() {
+      const error = new Error('Web Locks unavailable');
+      if (mode === 'throws') throw error;
+      return Promise.reject(error);
+    },
+  } });
+  const account = new PlayerAccount(config);
+  await account.ready();
+  expect(account.sessionUnavailable).toBe(true);
+  expect(account.canConnect).toBe(false);
+  expect(account.rankedOwner).toBeUndefined();
+  await expect(account.sendLink('player@example.invalid')).rejects.toMatchObject({ code: 'sessionStorageUnavailable' });
+  expect(committed.get(key)).toBe(before);
+  expect(fetchAccount).not.toHaveBeenCalled();
+  vi.stubGlobal('navigator', healthyNavigator);
+  await account.recheckSession();
+  expect(account.sessionUnavailable).toBe(false);
+  expect(account.rankedOwner).toBe(originalOwner);
+});
+
+test('a stale revision rejected inside an acquired lock is not a storage failure', async () => {
+  const key = sessionKey();
+  seedSession(key, originalOwner, 'first.fixture.token');
+  const account = new PlayerAccount(config);
+  await account.ready();
+  const revision = account.sessionRevision;
+  seedSession(key, nextOwner, 'next.fixture.token');
+  await expect(account.signOut(revision)).rejects.toMatchObject({ code: 'sessionEnded' });
+  expect(account.sessionUnavailable).toBe(false);
+  expect(account.rankedOwner).toBe(nextOwner);
+  expect(fetchAccount).not.toHaveBeenCalled();
+});

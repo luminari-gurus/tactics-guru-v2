@@ -144,29 +144,36 @@ function parseStoredSession(value: string | null): { session?: BrowserSession; e
 
 // Bound lock acquisition, not the work under an acquired lock. The store
 // independently bounds its open and transaction phases.
-function sessionLock<T>(name: string, work: () => Promise<T>, onTimeout: () => void): Promise<T> {
+function sessionLock<T>(name: string, work: () => Promise<T>, onAcquisitionFailure: () => void): Promise<T> {
   if (!navigator.locks) return work();
   const locks = navigator.locks;
   return new Promise<T>((resolve, reject) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      controller.abort();
-      onTimeout();
-      reject(new AccountError('sessionStorageUnavailable'));
-    }, sessionStorageTimeout);
-    const acquire = async () => {
+    let acquired = false;
+    let failed = false;
+    const timer = setTimeout(failAcquisition, sessionStorageTimeout);
+    function failAcquisition() {
+      if (failed || acquired) return;
+      failed = true;
       clearTimeout(timer);
-      if (controller.signal.aborted) throw new AccountError('sessionStorageUnavailable');
+      controller.abort();
+      onAcquisitionFailure();
+      reject(new AccountError('sessionStorageUnavailable'));
+    }
+    const acquire = async () => {
+      if (failed || controller.signal.aborted) throw new AccountError('sessionStorageUnavailable');
+      acquired = true;
+      clearTimeout(timer);
       return work();
     };
+    const fail = (error: unknown) => {
+      if (acquired) reject(error);
+      else failAcquisition();
+    };
     try {
-      void locks.request(name, { signal: controller.signal }, acquire).then(resolve, error => {
-        clearTimeout(timer);
-        reject(error);
-      });
+      void locks.request(name, { signal: controller.signal }, acquire).then(resolve, fail);
     } catch (error) {
-      clearTimeout(timer);
-      reject(error);
+      fail(error);
     }
   });
 }
