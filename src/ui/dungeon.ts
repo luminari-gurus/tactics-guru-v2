@@ -13,15 +13,13 @@ import { publicAssetUrl } from './publicAssetUrl';
 import fighterSheet from './dungeonPortraits/fighter.webp?url';
 import rangerSheet from './dungeonPortraits/ranger.webp?url';
 import mageSheet from './dungeonPortraits/mage.webp?url';
+import { dungeonSaveFeedback } from './dungeonSaveFeedback';
+import { VAULT_DUNGEON_SLOT } from '../domain/dungeonEncounters';
+import { dungeonEncountersRemaining } from '../domain/runStats';
 import './dungeon.css';
 export const dungeonElement = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '') => { const n = document.createElement(tag); n.textContent = text; return n; };
 
 const sheetPortraits: Record<HeroId, string> = { fighter: fighterSheet, ranger: rangerSheet, mage: mageSheet };
-// Keep recovery and progression feedback prominent beside the map.
-const routineSaveStatuses = new Set([
-  'Saving dungeon…', 'Dungeon saved on this device', 'Exploration saved on this device',
-  'Travel saved on this device', 'Continued saved dungeon',
-]);
 const partyPresentations = new WeakMap<HTMLElement, { key: string; node: HTMLElement }>();
 
 function portrait(name: string, src: string | undefined, size: number) {
@@ -40,7 +38,7 @@ function portrait(name: string, src: string | undefined, size: number) {
 }
 
 export function renderDungeon(root: HTMLElement, s: DungeonState, session: DungeonSession, dialogs: BattleDialogs,
-  actions: { start: () => void; recover?: () => void; restart: () => void }, cache: FloorCache, mapView: DungeonMap, tools: HTMLElement) {
+  actions: { start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void }, cache: FloorCache, mapView: DungeonMap, tools: HTMLElement) {
   const active = root.contains(document.activeElement) ? document.activeElement : null;
   const focusId = active?.id;
   const el = dungeonElement, floor = currentFloor(s);
@@ -78,21 +76,34 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   }
   const previousProgress=header.querySelector<HTMLUListElement>(':scope > #dungeon-progress');
   for(const child of [...header.children])if(child!==title&&child!==status&&child!==previousProgress)child.remove();
-  const statusText=session.explorationStatus,quietSave=routineSaveStatuses.has(statusText);
-  status.classList.toggle('dungeon-status-quiet',quietSave||!statusText);
+  const statusText=session.explorationStatus,feedback=dungeonSaveFeedback(statusText);
+  const quietSave=feedback==='local',rankedSave=feedback==='ranked';
+  let rankedNote = mapView.root.querySelector<HTMLElement>(':scope > .dungeon-ranked-save-note');
+  if (!rankedNote) {
+    rankedNote = el('p');rankedNote.className = 'dungeon-ranked-save-note';rankedNote.setAttribute('aria-hidden','true');
+    mapView.root.append(rankedNote);
+  }
+  rankedNote.hidden = !rankedSave;
+  if (rankedSave && rankedNote.textContent !== statusText) rankedNote.textContent = statusText;
+  status.classList.toggle('dungeon-status-quiet',quietSave||rankedSave||!statusText);
   if(status.textContent!==statusText)status.textContent=statusText;
   if(saveNote.hidden===quietSave)saveNote.hidden=!quietSave;
   if(quietSave&&saveNote.textContent!==statusText)saveNote.textContent=statusText;
   const progress=previousProgress??el('ul');
   if(!previousProgress){
     progress.id='dungeon-progress';progress.setAttribute('aria-label','Floor progress');
-    for(const id of ['dungeon-encounter-progress','dungeon-stair-descend','dungeon-stair-ascend']){const item=el('li');item.id=id;progress.append(item);}
+    for(const id of ['dungeon-encounter-progress','dungeon-vault-progress','dungeon-stair-descend','dungeon-stair-ascend']){const item=el('li');item.id=id;progress.append(item);}
   }
   if(progress.previousElementSibling!==title)title.after(progress);
   // Update rows in place so ordinary movement keeps the header mounted.
   const progressRow=(id:string,text:string)=>{const item=progress.querySelector<HTMLElement>(`#${id}`)!;if(item.textContent!==text)item.textContent=text;};
-  const total = floor.descriptor.encounters.length;
-  progressRow('dungeon-encounter-progress', `Encounters: ${floor.completed} / ${total} cleared`);
+  const remaining = dungeonEncountersRemaining(floor);
+  const optionalVault = floor.descriptor.encounters[VAULT_DUNGEON_SLOT] !== undefined;
+  progressRow('dungeon-encounter-progress', `Encounters: ${3 - remaining} / 3 cleared`);
+  progress.querySelector<HTMLElement>('#dungeon-vault-progress')!.hidden = !optionalVault;
+  if (optionalVault) {
+    progressRow('dungeon-vault-progress', `Optional vault ${clearedDungeonSlots(floor).includes(VAULT_DUNGEON_SLOT) ? 'cleared' : 'available'}`);
+  }
   for (const direction of ['descend', 'ascend'] as const) {
     progressRow(`dungeon-stair-${direction}`, dungeonStairLabel(s, direction));
   }
@@ -113,8 +124,8 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     panel.append(summary);
     return panel;
   };
-  const button = (label: string, run: () => void, disabled = false, id?: string) => {
-    const b=el('button',label);b.type='button';b.disabled=disabled;if(id)b.id=id;b.onclick=run;return b;
+  const button = (label: string, run: (button: HTMLButtonElement) => void, disabled = false, id?: string) => {
+    const b=el('button',label);b.type='button';b.disabled=disabled;if(id)b.id=id;b.onclick=()=>run(b);return b;
   };
   const review = (label: string, command: DungeonItemCommand) => dialogs.showChoices('Review item choice', label,[
     {id:'dungeon-item-confirm',label:'Confirm',run:async()=>{await session.dispatch(command);root.querySelector<HTMLElement>('h1')?.focus();}},
@@ -122,7 +133,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   ]);
 
   mapView.render(s,floorMap(floor.descriptor, cache),session.lootStatus);
-  const canEnter=s.phase==='ready'&&floor.completed<3&&floor.exploration.pois.some(p=>!clearedDungeonSlots(floor).includes(p.encounterSlot)&&floor.position===poiCell(p, floor.descriptor.size ?? 20));
+  const canEnter=s.phase==='ready'&&floor.exploration.pois.some(p=>!clearedDungeonSlots(floor).includes(p.encounterSlot)&&floor.position===poiCell(p, floor.descriptor.size ?? 20));
   if(canEnter)sidebar.prepend(button('Enter encounter',actions.start,false,'dungeon-start-encounter'));
   const { catalog, items } = dungeonContent;
   if(!keepParty){
@@ -203,7 +214,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   const reuseInventory = emptyInventory && previousInventory?.dataset.empty === 'true';
   const inventory = reuseInventory ? previousInventory : disclosure('dungeon-inventory','Owned items');
   if(s.offer){const rewards=el('section');rewards.setAttribute('aria-label','Rewards');rewards.append(el('h2','Saved reward choice'));
-    const nextStep = floor.completed === 3 ? 'unlock descent' : 'prepare the next encounter';
+    const nextStep = remaining === 0 ? 'unlock descent' : 'prepare the next encounter';
     for(const o of s.offer.options){const command:DungeonItemCommand={...dungeonBoundary(s),type:'claimReward',offerId:s.offer.id,itemId:o.itemId};rewards.append(button(`Claim ${dungeonContent.items[o.itemId].label}`,()=>review(`Claim ${dungeonContent.items[o.itemId].label} and ${nextStep}?`,command)));}
     const decline:DungeonItemCommand={...dungeonBoundary(s),type:'declineReward',offerId:s.offer.id};
     rewards.append(button('Decline reward',()=>review('Continue without claiming either reward?',decline)));
@@ -272,6 +283,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     after.append(travel);
     if(actions.recover)after.append(button('Save recovery',actions.recover,false,'dungeon-recovery'));
     after.append(button('Start new dungeon',actions.restart,false,'dungeon-restart'));
+    if(actions.end)after.append(button('End Run',actions.end,false,'dungeon-end-run'));
     const nav=el('nav');for(const [path,label] of [['run','Three-battle scenario'],['battle','Single battle'],['map','Map prototype']]){const a=el('a',label);a.href=`${import.meta.env.BASE_URL}${path}`;a.id=`dungeon-link-${path}`;nav.append(a);}after.append(nav);
   }
   mapView.fitPendingViewport();

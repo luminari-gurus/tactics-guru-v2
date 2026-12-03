@@ -78,11 +78,12 @@ export function readRunRecord(input: unknown): RunRecord | null {
   if (!hasShape(input, ['mode', 'id', 'outcome', 'recordedAt', 'battlesWon', 'floorsCleared', 'deepestFloor', ...(tracked ? ['stats'] : [])]) ||
     !RECORD_MODES.includes(input.mode as RecordMode) || !idOk(input.id) ||
     !['victory', 'defeat', 'abandoned'].includes(input.outcome as string) || !count(input.recordedAt, 8_640_000_000_000_000) ||
-    !count(input.battlesWon, input.mode === 'run' ? 3 : 8192 * 3)) return null;
+    !count(input.battlesWon, input.mode === 'run' ? 3 : 8192 * 4)) return null;
   if (input.mode === 'run' ? input.floorsCleared !== null || input.deepestFloor !== null ||
     (input.outcome === 'victory' ? input.battlesWon !== 3 : input.battlesWon === 3)
     : input.outcome === 'victory' || !count(input.deepestFloor, 8192) || input.deepestFloor === 0 ||
-      !count(input.floorsCleared, input.deepestFloor) || input.battlesWon < input.floorsCleared * 3 || input.battlesWon > input.deepestFloor * 3) return null;
+      !count(input.floorsCleared, input.deepestFloor) || input.battlesWon < input.floorsCleared * 3 ||
+      input.battlesWon > input.deepestFloor * 3 + input.floorsCleared) return null;
   if (tracked) {
     if (!hasShape(input.stats, ['version', 'coverage', 'enemiesKilled', 'movesTaken', 'activeMs']) &&
       !hasShape(input.stats, ['version', 'coverage', 'timeCoverage', 'enemiesKilled', 'movesTaken', 'activeMs'])) return null;

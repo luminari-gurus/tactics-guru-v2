@@ -14,8 +14,10 @@ it.each([-1, 0.1, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1, '1'])('rejects inv
 it('validates exact versioned shapes and copies its bounded receipt', () => {
   const stats = { ...freshRunStats('since-upgrade'), boundary: { battle: 0, command: 2 } };
   expect(readRunStats(stats)).toEqual(stats); expect(readRunStats(stats)?.boundary).not.toBe(stats.boundary);
+  const lastBattle = { ...stats, boundary: { battle: 8192 * 4, command: 1 } };
+  expect(readRunStats(lastBattle)).toEqual(lastBattle);
   for (const patch of [{ version: 3 }, { coverage: 'unknown' }, { timeCoverage: 'unknown' }, { extra: 1 }, { boundary: { battle: -1, command: 0 } },
-    { boundary: { battle: 24577, command: 1 } }, { boundary: { battle: 0, command: 1, extra: 0 } }]) {
+    { boundary: { battle: 8192 * 4 + 1, command: 1 } }, { boundary: { battle: 0, command: 1, extra: 0 } }]) {
     expect(readRunStats({ ...stats, ...patch })).toBeNull();
   }
   expect(readRunStats({ ...stats, activeMs: Number.MAX_SAFE_INTEGER })).not.toBeNull();

@@ -202,6 +202,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       const unsubscribeRankedRecovery = account?.onSessionChanged(refreshRankedRecovery);
       refreshRankedRecovery();
       let evaluatedOwner: string | undefined;
+      let evaluatedRevision: number | undefined = account?.sessionRevision;
       let flagRequest = 0;
       let currentProfile: PlayerProfile | undefined;
       local.append(recoverRanked);
@@ -214,10 +215,17 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
         refreshFinishes();
       }
       const configured = leaderboardConfiguredForBrowser();
+      // A restored, verified owner lets the independent flag request overlap
+      // profile loading. Never expose rankings until the profile also succeeds.
+      const restoredOwner = account?.rankedOwner;
+      const restoredRevision = account?.sessionRevision;
+      let earlyAccess = configured && restoredOwner ? leaderboardAccess(account) : undefined;
       const disposeAccount = mountPlayerAccount(accountHeader, configured || callback ? account : undefined, callback, profile => {
         currentProfile = profile;
-        if (profile?.id !== evaluatedOwner) {
+        const revision = account?.sessionRevision;
+        if (profile?.id !== evaluatedOwner || revision !== evaluatedRevision) {
           evaluatedOwner = profile?.id;
+          evaluatedRevision = revision;
           const request = ++flagRequest;
           eligible = false;
           rankings.hidden = true;
@@ -226,8 +234,20 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
           finishReceipts?.replaceChildren();
           accountHeader.hidden = !!profile;
           accessStatus.textContent = profile ? 'Checking leaderboard access…' : '';
-          if (profile) void leaderboardAccess(account).then(access => {
-            if (request !== flagRequest) return;
+          const accessCheck = profile && earlyAccess && profile.id === restoredOwner
+            && account?.sessionRevision === restoredRevision ? earlyAccess : undefined;
+          earlyAccess = undefined;
+          const profileRevision = account?.sessionRevision;
+          if (profile) void (async () => {
+            const access = await (accessCheck ?? leaderboardAccess(account));
+            if (accessCheck && access === 'unavailable' && request === flagRequest
+              && account?.rankedOwner === profile.id && account.sessionRevision === profileRevision) {
+              return leaderboardAccess(account);
+            }
+            return access;
+          })().then(access => {
+            if (request !== flagRequest || account?.rankedOwner !== profile.id
+              || account?.sessionRevision !== profileRevision) return;
             eligible = access === 'enabled';
             accountHeader.hidden = !eligible;
             accessStatus.textContent = eligible ? '' : access === 'disabled'
@@ -308,6 +328,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
   content.append(title, nav, status, recovery, secondary, element('p', 'Choose your next adventure.'));
   main.append(art, content); document.body.append(main, dialog); refresh();
   void runHistory.reconcileDungeonDefeat(createDungeonStorage().inspect());
+  runHistory.reconcileDungeonEnds();
   let record: RunRecord | null = null;
   let retryHistory = false;
   try {

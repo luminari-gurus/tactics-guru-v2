@@ -6,7 +6,10 @@ import { hasShape, isDenseArray } from './validation';
 
 export const EXPLORATION_VERSION = 'exploration-v1';
 export const WALL_SIGHT_VERSION = 'wall-sight-v1';
-export interface EncounterPoi extends OverworldMarker { readonly encounterSlot: number }
+export interface EncounterPoi extends OverworldMarker {
+  readonly id: Exclude<OverworldMarker['id'], 'player'>;
+  readonly encounterSlot: number;
+}
 export interface Exploration {
   readonly version: typeof EXPLORATION_VERSION | 'exploration-v2';
   readonly sightVersion?: typeof WALL_SIGHT_VERSION;
@@ -45,12 +48,12 @@ export function visit(exploration: Exploration, position: number, map: Generated
     revealed: union(exploration.revealed, currentSight(position, map)),
     visited: union(exploration.visited, [position]) };
 }
-export function encounterPois(seed: number, map: GeneratedMap = generateMap(seed, 'rooms'), reserved: readonly number[] = []): EncounterPoi[] {
+export function encounterPois(seed: number, map: GeneratedMap = generateMap(seed, 'rooms'), reserved: readonly number[] = [], count = 3): EncounterPoi[] {
   const open = encounterCandidates(map);
   const candidates = reserved.length ? open.filter(cell => !reserved.includes(cell)) : open;
-  if (candidates.length < 3) throw Error('Insufficient encounter cells');
+  if (candidates.length < count) throw Error('Insufficient encounter cells');
   let rng = seedRng(Number.parseInt(hashJson({ seed, policy: EXPLORATION_VERSION }).slice(-8),16));
-  return [0,1,2].map(encounterSlot => {
+  return Array.from({ length: count }, (_, encounterSlot) => {
     const draw = nextUint32(rng); rng = draw.rng;
     const chosen = encounterSlot + draw.value % (candidates.length - encounterSlot);
     [candidates[encounterSlot], candidates[chosen]] = [candidates[chosen], candidates[encounterSlot]];
@@ -59,16 +62,16 @@ export function encounterPois(seed: number, map: GeneratedMap = generateMap(seed
   });
 }
 export const poiCell = (poi: EncounterPoi, width = 20) => poi.y * width + poi.x;
-export function freshExploration(seed: number, position: number, map = generateMap(seed)): Exploration {
-  return visit({ version: EXPLORATION_VERSION, pois: encounterPois(seed, map), revealed: [], visited: [] }, position, map);
+export function freshExploration(seed: number, position: number, map = generateMap(seed), count = 3): Exploration {
+  return visit({ version: EXPLORATION_VERSION, pois: encounterPois(seed, map, [], count), revealed: [], visited: [] }, position, map);
 }
-export function freshArrivalExploration(seed: number, upstairs: number, map: GeneratedMap): Exploration {
-  const initial = freshExploration(seed, upstairs, map);
+export function freshArrivalExploration(seed: number, upstairs: number, map: GeneratedMap, count = 3): Exploration {
+  const initial = freshExploration(seed, upstairs, map, count);
   const landing = neighbors(upstairs, map.width, map.height);
   if (!initial.pois.some(poi => landing.includes(poiCell(poi, map.width)))) return initial;
   // Exploration v1 saves require the original seeded positions. Store adjusted
   // positions in the existing movable format, without changing either save reader.
-  return movableExploration({ ...initial, pois: encounterPois(seed, map, landing) }, seed, 0, 'ready');
+  return movableExploration({ ...initial, pois: encounterPois(seed, map, landing, count) }, seed, 0, 'ready');
 }
 /** Upgrade only validated legacy floors; their original ordering is their cleared set. */
 export function movableExploration(exploration: Exploration, seed: number, completed: number, phase: string): Exploration {
@@ -86,7 +89,7 @@ function fixedFloorEncounters(seed: number, map: GeneratedMap) {
   if (Object.isFrozen(map) && Object.isFrozen(map.cells)) fixedEncounters.set(map, { seed, pois });
   return pois;
 }
-export function readExploration(value: unknown, seed: number, position: number, map = generateMap(seed)): Exploration | null {
+export function readExploration(value: unknown, seed: number, position: number, map = generateMap(seed), count = 3, fixedPois?: readonly EncounterPoi[]): Exploration | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Record<string,unknown>;
   const movable = v.version === 'exploration-v2';
@@ -95,7 +98,7 @@ export function readExploration(value: unknown, seed: number, position: number, 
   if (wallAware) keys.push('sightVersion');
   if (!hasShape(value, keys) || (wallAware && value.sightVersion !== WALL_SIGHT_VERSION) ||
       (!movable && value.version !== EXPLORATION_VERSION) ||
-      !isDenseArray(value.pois,3) || value.pois.length !== 3 ||
+      !isDenseArray(value.pois,count) || value.pois.length !== count ||
       !value.pois.every(p => hasShape(p,['id','kind','x','y','encounterSlot']))) return null;
   const indices = (v: unknown): v is number[] => isDenseArray(v,map.width * map.height) && v.every((n,i) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < map.width * map.height && (i === 0 || n > (v[i-1] as number)));
   if (!indices(value.revealed) || !indices(value.visited) || !value.visited.includes(position) ||
@@ -105,7 +108,7 @@ export function readExploration(value: unknown, seed: number, position: number, 
   const memory = { ...(wallAware ? { sightVersion: WALL_SIGHT_VERSION } as const : {}),
     revealed: [...value.revealed], visited: [...value.visited] };
   if (!movable) {
-    const pois = fixedFloorEncounters(seed, map);
+    const pois = fixedPois ?? fixedFloorEncounters(seed, map);
     if (!value.pois.every((actual, i) => {
       const expected = pois[i];
       return actual.id === expected.id && actual.kind === expected.kind && actual.encounterSlot === expected.encounterSlot &&
@@ -113,11 +116,12 @@ export function readExploration(value: unknown, seed: number, position: number, 
     })) return null;
     return { version: EXPLORATION_VERSION, pois: pois.map(poi => ({ ...poi })), ...memory };
   }
-  if (!isDenseArray(value.cleared,3) || !value.cleared.every((n,i)=>typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < 3 && (i===0 || n > (value.cleared as number[])[i-1])) ||
-      !(value.active === null || typeof value.active === 'number' && Number.isInteger(value.active) && value.active >= 0 && value.active < 3) ||
+  if (!isDenseArray(value.cleared,count) || !value.cleared.every((n,i)=>typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < count && (i===0 || n > (value.cleared as number[])[i-1])) ||
+      !(value.active === null || typeof value.active === 'number' && Number.isInteger(value.active) && value.active >= 0 && value.active < count) ||
       !hasShape(value.movement,['rng','step']) || !isRngState(value.movement.rng) || typeof value.movement.step !== 'number' || !Number.isSafeInteger(value.movement.step) || value.movement.step < 0) return null;
   const pois = value.pois as unknown as EncounterPoi[];
   if (!pois.every((p,i)=>p.id === `enemy-${i+1}` && p.kind === 'enemy' && p.encounterSlot === i && Number.isInteger(p.x) && Number.isInteger(p.y) && p.x >= 0 && p.x < map.width && p.y >= 0 && p.y < map.height && map.cells[poiCell(p, map.width)] === 1)) return null;
+  if (count === 4 && (!fixedPois || poiCell(pois[3], map.width) !== poiCell(fixedPois[3], map.width))) return null;
   const live = pois.filter(p=>!(value.cleared as number[]).includes(p.encounterSlot)).map(p => poiCell(p, map.width));
   if (new Set(live).size !== live.length) return null;
   return {version:'exploration-v2',pois:pois.map(p=>({...p})),...memory,
