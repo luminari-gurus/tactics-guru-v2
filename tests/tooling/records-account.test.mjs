@@ -565,20 +565,10 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     });
     const day = 86_400_000;
     const beforeRenewal = await stored();
-    const setSessionTimes = (expiresIn, renewIn) => returning.evaluate(({ key, expiresIn, renewIn }) => {
-      const session = JSON.parse(localStorage.getItem(key));
-      localStorage.setItem(key, JSON.stringify({ ...session, expiresAt: Date.now() + expiresIn,
-        renewal: { ...session.renewal, until: Date.now() + renewIn } }));
-    }, { key: beforeRenewal.key, expiresIn, renewIn });
     const simultaneous = await context.newPage();
-    await returning.addInitScript(({ key, day }) => {
-      const visit = 'records-fixture:aged-session';
-      if (sessionStorage.getItem(visit)) return;
-      sessionStorage.setItem(visit, '1');
-      const session = JSON.parse(localStorage.getItem(key));
-      localStorage.setItem(key, JSON.stringify({ ...session, expiresAt: Date.now() - 1000,
-        renewal: { ...session.renewal, until: Date.now() + day } }));
-    }, { key: beforeRenewal.key, day });
+    const visit = new Date(beforeRenewal.renewal.until - day);
+    await returning.clock.setFixedTime(visit);
+    await simultaneous.clock.setFixedTime(visit);
     const gate = Promise.withResolvers();
     auth.flags.refreshGate = gate.promise;
     const refreshUrl = auth.origin + '/auth/v1/token?grant_type=refresh_token';
@@ -591,20 +581,55 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
       delete auth.flags.refreshGate;
     }
     await expect.poll(async () => (await stored()).renewal?.token).not.toBe(beforeRenewal.renewal.token);
-    assert.ok((await stored()).renewal.until > Date.now() + 29 * day);
+    assert.equal((await stored()).renewal.until, visit.getTime() + 30 * day);
     assert.equal(auth.refreshes.filter(token => token === beforeRenewal.renewal.token).length, 1);
     for (const tab of [returning, simultaneous]) {
       await activateButton(tab.getByRole('button', { name: 'Settings', exact: true }), touch);
       await expect(account(tab).getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
     }
     const afterRenewal = await stored();
-    await setSessionTimes(-1000, -1000);
+    await returning.clock.setFixedTime(new Date(afterRenewal.renewal.until));
     await returning.reload();
     await openRecords(returning, touch);
     await openGlobal(returning, touch);
     await expect(account(returning).getByLabel('Email address')).toBeVisible();
     await expect(account(simultaneous).getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
     assert.equal(auth.refreshes.includes(afterRenewal.renewal.token), false);
+
+    if (engine === chromium) {
+      await send(returning, email, touch);
+      await expect(account(returning).getByRole('status')).toContainText('Check your email.');
+      await returning.goto(auth.mailUrl(email));
+      await expect(recordsPanel(returning)).toContainText('unavailable for this player');
+      await showSettings(returning, touch);
+      await expect(account(returning).getByRole('button', { name: 'Delete leaderboard profile' })).toBeVisible();
+      const lateTab = await context.newPage();
+      await lateTab.clock.setFixedTime(new Date(afterRenewal.renewal.until));
+      const minted = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      await lateTab.route(refreshUrl, async route => {
+        const response = await route.fetch();
+        minted.resolve(response.status());
+        await release.promise;
+        await route.fulfill({ response });
+      });
+      const lateResponse = lateTab.waitForResponse(refreshUrl);
+      try {
+        await lateTab.goto(home);
+        assert.equal(await minted.promise, 200);
+        await activateButton(account(returning).getByRole('button', { name: 'Sign out', exact: true }), touch);
+        await expect(account(returning).getByRole('status')).toContainText('Signed out.');
+      } finally {
+        release.resolve();
+      }
+      await lateResponse;
+      // Wait for the already-minted response to finish processing before checking storage.
+      await lateTab.evaluate(async key => navigator.locks.request(`${key}:refresh`, () => {}), beforeRenewal.key);
+      assert.deepEqual(await stored(), { key: beforeRenewal.key });
+      await openRecords(lateTab, touch);
+      await openGlobal(lateTab, touch);
+      await expect(account(lateTab).getByLabel('Email address')).toBeVisible();
+    }
   });
 
   let publishedRows;

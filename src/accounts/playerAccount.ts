@@ -3,6 +3,7 @@ import { rankedFinishRejections, type RankedFinishReceipt } from '../domain/rank
 import { isDungeonStandings, isPersonalDungeonRecords } from '../domain/rankedDungeonStandings';
 import { isPlainRecord } from '../domain/validation';
 import { accountReturnUrl, type AccountCallback } from './links';
+import { changeStoredSession } from './sessionStore';
 
 export interface PlayerProfile {
   readonly id: string;
@@ -148,6 +149,7 @@ export class PlayerAccount {
   private expiredOwner?: string;
   private revision = 0;
   private storedSession?: string | null;
+  private sessionWrite?: (value: string) => void;
   private expiryTimer?: ReturnType<typeof setTimeout>;
   private callbackProfile?: Promise<PlayerProfile>;
   private refreshing?: Promise<void>;
@@ -258,6 +260,7 @@ export class PlayerAccount {
   private remember(session?: BrowserSession, expiredOwner?: string): void {
     // Keep a signed-out marker so an unopened legacy tab cannot restore a revoked session.
     const stored = JSON.stringify(session || expiredOwner ? { ...session, expiredOwner } : null);
+    this.sessionWrite?.(stored);
     try {
       localStorage.setItem(this.sessionKey, stored);
       this.storedSession = stored;
@@ -272,7 +275,18 @@ export class PlayerAccount {
       this.expire();
       return change();
     };
-    return navigator.locks ? navigator.locks.request(`${this.sessionKey}:write`, update) : Promise.resolve(update());
+    if (!navigator.locks) return Promise.resolve(update());
+    if (typeof indexedDB === 'undefined') return navigator.locks.request(`${this.sessionKey}:write`, update);
+    return changeStoredSession(this.sessionKey, (stored, write) => {
+      this.expire();
+      if (stored !== undefined) {
+        const { session, expiredOwner } = parseStoredSession(stored);
+        this.applySession(session, expiredOwner, 'shared');
+      }
+      this.sessionWrite = write;
+      try { return change(); }
+      finally { this.sessionWrite = undefined; }
+    });
   }
 
   private visit() {
@@ -292,11 +306,10 @@ export class PlayerAccount {
     const renewal = this.session?.renewal;
     if (!renewal || !this.sessionOpen || !navigator.locks || !navigator.onLine) return Promise.resolve();
     this.refreshing = navigator.locks.request(`${this.sessionKey}:refresh`, async () => {
-      this.expire();
       const matches = () => this.sessionOpen && this.session?.renewal?.id === renewal.id
         && this.session.renewal.until === renewal.until && this.session.renewal.token === renewal.token;
-      const previous = this.session;
-      if (!matches() || !previous) return;
+      const previous = await this.changeSession(() => matches() ? this.session : undefined);
+      if (!previous) return;
 
       const response = await this.provider('token?grant_type=refresh_token', { refresh_token: renewal.token });
       const data: unknown = await response.json().catch(() => undefined);
