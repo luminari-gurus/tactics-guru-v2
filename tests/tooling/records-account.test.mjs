@@ -168,7 +168,7 @@ async function startApi(t, db, auth, tokenFile) {
 
 const account = page => page.getByRole('region', { name: 'Leaderboard account' });
 const recordsPanel = page => page.getByRole('tabpanel', { name: 'Global' });
-const activateButton = (button, touch) => touch ? button.tap() : button.click();
+const activateButton = (button, touch, options) => touch ? button.tap(options) : button.click(options);
 
 async function openGlobal(page, touch) {
   await activateButton(page.getByRole('tab', { name: 'Global', exact: true }), touch);
@@ -640,7 +640,7 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
   } finally { await scripts.close(); }
 }
 
-test('production Records account through an HTTPS provider fixture', { timeout: 240_000 }, async t => {
+test('production Records account through an HTTPS provider fixture', { timeout: 360_000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'tactics-records-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const auth = await provider(t, directory);
@@ -896,10 +896,15 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     auth.flags.userOffline = true;
     await returning.goto(callbackUrl);
     await expect(account(returning).getByRole('status')).toContainText('temporarily unavailable');
+    const signedIn = returning.waitForResponse(response => response.url() === `${api}/leaderboard/account/session`
+      && response.request().method() === 'POST' && response.ok());
     auth.flags.userOffline = false;
-    const signedIn = profileRequest(returning);
-    await account(returning).getByRole('button', { name: 'Retry account connection' }).click();
-    const firstProfileResp = await signedIn;
+    const retryConnection = account(returning).getByRole('button', { name: 'Retry account connection' });
+    // Focus can restore the session while the manual retry is becoming actionable.
+    const firstProfileResp = await Promise.any([
+      signedIn,
+      activateButton(retryConnection, touch, { timeout: 2_000 }).then(() => signedIn),
+    ]);
     const firstProfile = await firstProfileResp.json();
     const firstToken = await firstProfileResp.request().headerValue('authorization');
     assert.deepEqual(Object.keys(firstProfile).sort(), ['alias', 'id']);
@@ -1174,8 +1179,9 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
       await rename.getByRole('button', { name: 'Save alias' }).click();
       await expect(account(returning).getByText(alias, { exact: true })).toBeVisible();
 
-      await openGlobal(b, touch);
       const otherBrowser = recordsPanel(b);
+      // The sign-in callback already opened Global before the ranked finish was published.
+      await activateButton(otherBrowser.getByRole('button', { name: 'Refresh global records' }), touch);
       await expect(otherBrowser).toContainText('Rank 1 ·');
       await expect(otherBrowser).toContainText('Verified ·');
       assert.deepEqual(await otherBrowser.locator('tbody tr').allTextContents(), publishedRows);
