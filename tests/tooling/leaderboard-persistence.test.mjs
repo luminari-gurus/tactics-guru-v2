@@ -352,6 +352,49 @@ async function startApi(environment) {
   };
 }
 
+test('worker completion applies the attempt’s pinned battle-win limit', async t => {
+  const directory = await temporary(t);
+  const filename = join(directory, 'limits.sqlite');
+  const workerSecret = randomBytes(32).toString('base64url');
+  const tokenFile = join(directory, 'worker.token');
+  await writeFile(tokenFile, workerSecret, { mode: 0o600 });
+  const store = new LeaderboardStore(filename);
+  t.after(() => store.close());
+  const now = Date.now();
+  const rollover = now - 1000;
+  store.publishRuleset({ ...rankedDungeonV1, opensAt: 0, closesAt: rollover, finishBy: now + 60_000 });
+  store.publishRuleset({ ...rankedDungeonV2, opensAt: rollover, closesAt: now + 30_000, finishBy: now + 60_000 });
+  const player = store.ensurePlayer('https://issuer.invalid', 'score-limits');
+  const api = await startApi({ LEADERBOARD_DB_PATH: filename, LEADERBOARD_HOST: '127.0.0.1',
+    LEADERBOARD_PORT: '0', LEADERBOARD_WORKER_TOKEN_FILE: tokenFile });
+  t.after(api.stop);
+
+  for (const [pin, createdAt, rejectedWins, acceptedWins] of [
+    [rankedDungeonV1, rollover - 1, 97, 96],
+    [rankedDungeonV2, rollover, 129, 97],
+    [rankedDungeonV2, rollover, 129, 128],
+  ]) {
+    const attempt = store.startAttempt(player, randomUUID(), () => createdAt);
+    assert.equal(attempt.rulesetId, pin.id);
+    assert.equal(store.finishes.enqueue(player, attempt.runId, 'score-limit-fixture').status, 'pending');
+    const { runId, leaseId, revision } = store.finishes.claim();
+    assert.equal(runId, attempt.runId);
+    const complete = async battlesWon => {
+      const response = await api.fetch('/internal/replay/complete', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + workerSecret, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lease: { runId, leaseId, revision }, output: {
+          status: 'verified', score: { floorsCleared: 31, battlesWon }, stateHash: 'sha256:' + 'a'.repeat(64),
+        } }),
+      });
+      return [response.status, await response.json()];
+    };
+    assert.deepEqual(await complete(rejectedWins), [400, { error: 'invalidBody' }]);
+    assert.equal(store.finishes.receipt(player, runId).status, 'pending');
+    assert.deepEqual(await complete(acceptedWins), [200, { status: 'committed' }]);
+    assert.equal(store.finishes.receipt(player, runId).status, 'verified');
+  }
+});
+
 test('historical restore preserves revocations and deletions while requiring fresh access tokens', async t => {
   const directory = await temporary(t);
   const live = join(directory, 'live.sqlite');

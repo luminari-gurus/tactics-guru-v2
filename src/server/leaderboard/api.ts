@@ -249,7 +249,7 @@ function workerOutput(data: unknown): FinishOutput | undefined {
     const { floorsCleared, battlesWon } = data.score;
     const floors = rankedDungeonReplayLimits.floors;
     if (typeof floorsCleared === 'number' && Number.isSafeInteger(floorsCleared) && floorsCleared >= 0 && floorsCleared <= floors
-      && typeof battlesWon === 'number' && Number.isSafeInteger(battlesWon) && battlesWon >= 0 && battlesWon <= floors * 3) {
+      && typeof battlesWon === 'number' && Number.isSafeInteger(battlesWon) && battlesWon >= 0) {
       return { status: 'verified', score: { floorsCleared, battlesWon }, stateHash: data.stateHash };
     }
   }
@@ -270,8 +270,9 @@ async function workerRequest(request: IncomingMessage, response: ServerResponse,
       const output = workerOutput(body.output);
       if (output && typeof runId === 'string' && rankedIdPattern.test(runId) && typeof leaseId === 'string'
         && rankedIdPattern.test(leaseId) && typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0) {
-        return store.finishes.complete({ runId, leaseId, revision }, output)
-          ? send(response, 200, { status: 'committed' }) : send(response, 409, { error: 'staleLease' });
+        const result = store.finishes.complete({ runId, leaseId, revision }, output);
+        if (result === 'invalidScore') return send(response, 400, { error: 'invalidBody' });
+        return result ? send(response, 200, { status: 'committed' }) : send(response, 409, { error: 'staleLease' });
       }
     }
     return send(response, 400, { error: 'invalidBody' });
