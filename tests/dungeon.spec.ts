@@ -1157,7 +1157,7 @@ function watchCutsceneRequests(page: Page) {
  return requests;
 }
 
-for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autoplay blocked', 'tab preference'] as const) {
+for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autoplay blocked', 'tab preference', 'slow', 'stalled'] as const) {
  cutsceneTest(`dungeon victory cutscene: ${mode} preserves the earned loot`, async ({page,isMobile}) => {
   cutsceneTest.setTimeout(45000);
   const battle = dungeonGroundVictoryBoundary(1);
@@ -1166,6 +1166,16 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
   const clip = page.locator('video.cutscene-video');
   const skip = page.getByRole('button', {name:'Skip cutscene'});
   if (mode === 'missing') await page.route('**/cutscenes/*.mp4', route => route.fulfill({status:404}));
+  // A slow clip is held until the test releases it; a stalled clip never responds.
+  let clipRequested = () => {}, releaseClip = () => {};
+  const requested = new Promise<void>(resolve => { clipRequested = resolve; });
+  const released = new Promise<void>(resolve => { releaseClip = resolve; });
+  if (mode === 'slow' || mode === 'stalled') await page.route('**/cutscenes/*.mp4', async route => {
+   clipRequested();
+   if (mode === 'stalled') return;
+   await released;
+   await route.continue().catch(() => {});
+  });
   if (mode === 'autoplay blocked') await page.addInitScript(() => {
    const play = HTMLMediaElement.prototype.play;
    HTMLMediaElement.prototype.play = function () {
@@ -1211,13 +1221,44 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
      document.documentElement.dataset.cutsceneEnded = 'true';
     }
    },true);
+   // Record the clip source when the cutscene first enters the page.
+   new MutationObserver(records => {
+    for (const node of records.flatMap(record => [...record.addedNodes])) {
+     if (node instanceof HTMLVideoElement && node.matches('.cutscene-video')) {
+      document.documentElement.dataset.cutsceneInitialSource = node.getAttribute('src') ?? 'none';
+     }
+    }
+   }).observe(document.body,{childList:true,subtree:true});
   },{cutsceneKey:ROUTINE_CUTSCENES_KEY,lootKey:AUTO_COLLECT_LOOT_KEY,enabled:mode === 'tab preference' ? null : mode !== 'disabled',autoCollect});
   await playCommand(page,battle.command);
-  if (mode === 'skip' || mode === 'complete') {
+  if (mode === 'slow' || mode === 'stalled') {
+   // The battle has ended while the clip downloads, but no empty cutscene is shown.
+   await requested;
+   await expect(page.locator('#game')).toHaveAttribute('data-phase','ended');
+   // One-shot checks: polling would wait out the startup limit and hide an empty cutscene.
+   expect(await page.locator('html').getAttribute('data-cutscene-initial-source')).toBeNull();
+   expect(await skip.count()).toBe(0);
+   expect(await page.locator('#dungeon-map').isVisible()).toBe(false);
+  }
+  if (mode === 'slow') releaseClip();
+  if (mode === 'stalled') {
+   // A dialog opened during the wait keeps ownership when the download gives up.
+   const abandoned = page.waitForEvent('requestfailed', request => request.url().includes('/cutscenes/'));
+   await page.getByRole('button',{name:'Save recovery',exact:true}).click();
+   const close = page.locator('#dungeon-close-recovery');
+   await expect(close).toBeVisible();
+   await abandoned;
+   await expect(close).toBeVisible();
+   expect(await page.locator('html').getAttribute('data-cutscene-initial-source')).toBeNull();
+   expect(await page.locator('#dungeon-map').isVisible()).toBe(false);
+   await close.click();
+  }
+  if (mode === 'skip' || mode === 'complete' || mode === 'slow') {
    await expect(skip).toBeFocused();
+   await expect(page.locator('html')).toHaveAttribute('data-cutscene-initial-source',/^blob:/);
    await expect.poll(() => clip.evaluate(video => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
    await expect(page.locator('#dungeon-map')).toBeHidden();
-   if (mode === 'skip') {
+   if (mode === 'skip' || mode === 'slow') {
     if (isMobile) await skip.tap();
     else await page.keyboard.press('Enter');
    } else {
@@ -1227,6 +1268,7 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
   await expect(page.locator('#dungeon-map')).toBeVisible();
   await expect(clip).toHaveCount(0);
   if (mode === 'autoplay blocked') await expect(page.locator('html')).toHaveAttribute('data-cutscene-autoplay-blocked','true');
+  if (mode === 'stalled') expect(await page.locator('html').getAttribute('data-cutscene-initial-source')).toBeNull();
   expect([...requests]).toEqual(mode === 'disabled' || mode === 'reduced' || mode === 'tab preference' ? [] : ['victory.mp4']);
   const entry = battle.snapshot.encounterEntry!;
   await expect.poll(async () => (await snapshot(page)).floors[0]).toMatchObject({
