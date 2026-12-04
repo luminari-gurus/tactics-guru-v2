@@ -22,7 +22,8 @@
       "tests/dungeon-exploration.spec.ts",
       "tests/dungeon-lifecycle.spec.ts",
       "tests/dungeon-loot.spec.ts",
-      "tests/battle-persistence.spec.ts"
+      "tests/battle-persistence.spec.ts",
+      "tests/dungeon-end-run.spec.ts"
     ]
   },
   {
