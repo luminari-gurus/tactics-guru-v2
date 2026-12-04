@@ -8,7 +8,13 @@ Assignee `moshehbenavraham` · planning base `da56172c6aa8e3ddabfce3e574532c814f
 
 ## Implementation status
 
-Planning only. Nothing is implemented, and implementation waits for approval of this plan.
+Implementation was approved on December 4, 2026 and is done on the linked branch, from the recorded planning base. The Linux worktree is `/home/aiwithapex/projects/tactics-687-plan`, and logs are in `/home/aiwithapex/projects/tactics-687-evidence/`.
+
+- **Reproduced.** The new slow and stalled cases failed on the unmodified planning base in desktop Chromium. In both, the cutscene video was inserted into the page with no source while the clip was still downloading, which is the reported empty box (`repro-base-da56172c.log`). The first attempt used polling checks, which waited out the old two-second limit and failed later at the map check. The wait-time checks are now one-shot.
+- **Fixed.** `loadCutscene` downloads the clip under the existing two-second startup limit and settles with the clip or with nothing. `playCutscene` takes the downloaded clip and keeps its Skip, watchdog and cleanup behavior. `BattleScene.refresh()` starts the download when the deciding command resolves and keeps the existing outcome gate closed until the download settles.
+- **Simplified against the plan.** The blob-release step on shutdown was dropped. No object URL exists until playback starts, and the scene's abort signal already cancels the download.
+- **Changed from the plan.** The dialog-during-the-wait witness uses Save recovery in the stalled case. End Run is refused once a battle has an outcome, so it cannot open during the wait.
+- **Pre-existing failures, not from this change.** Three tests in `npm run test:verification-batches` also fail on the unmodified planning base: the expected Chromium file list lacks `dungeon-end-run.spec.ts`, the nine-batch partition reports missing or extra IDs, and the full parallel tooling job check fails. The cutscene selection test passes with the new pins.
 
 ## Outcome
 
