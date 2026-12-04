@@ -6,6 +6,14 @@ Assignee `moshehbenavraham` · planning base `ad5578d262d88271f08b8e7889d37af381
 
 [Previous handoff for #687](issue-687-first-victory-cutscene-plan.md)
 
+## Implementation status
+
+Implementation was approved on December 4, 2026. Track progress in [OpenSpec](../../openspec/changes/issue-700-end-run-recovery/tasks.md). The Windows worktree holds the branch and the isolated Linux checkout at `/home/aiwithapex/projects/tactics-700-proof.d2uhI4/checkout` holds verification. The pinned base built successfully. Baseline discovery found three desktop Chromium cases in the End Run spec and 151 WebKit exploration cases across four files, with the dedicated End Run spec absent from the WebKit config.
+
+Both new desktop Chromium reproductions failed on that exact base, with only the browser test file overlaid. The two-tab test found no dismiss control while the primary lock was held. The transient read test confirmed the fault injection ran and then timed out waiting for the menu. The retained output is `baseline-reproductions.log` beside the Linux checkout.
+
+The implementation shares one End Run dialog and uses the existing nonwaiting writer option. It keeps previously accepted saves queued, stops a dismissed request before the receipt write, and distinguishes refusal from an unreadable receipt. The initial implementation passed 197 focused units, both type scopes, the production build, and six browser cases each in desktop Chromium and emulated iPhone WebKit. The baseline Records account harness passed all seven reported tests, including portrait WebKit. The earlier routing failure remains historical evidence.
+
 ## Outcome
 
 Players can leave a pending End Run confirmation and keep playing, or retry after another tab releases the save lock. Dismissing an uncommitted request prevents it from ending the run later. A confirmed end receipt takes the player to the menu and keeps that dungeon unavailable through Continue and reload. If storage cannot establish the outcome, the dialog explains the uncertainty and offers a way to check again. The overworld and battle buttons use the same flow for local and ranked runs. Ranked End Run retires the attempt as abandoned without a score.
@@ -38,7 +46,7 @@ npm run verify:pr
 npm run test:verification-batches
 npx --no-install playwright test -c playwright.regression.config.ts tests/dungeon-end-run.spec.ts --project=desktop
 npx --no-install playwright test -c playwright.exploration.config.ts tests/dungeon-end-run.spec.ts --project=portrait-webkit
-node --test tests/tooling/records-account.test.mjs
+npm run test:records-account
 ```
 
 One implementation PR should cover the three issue criteria. Use `Closes #700` once all three are verified.
