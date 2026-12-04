@@ -5,5 +5,5 @@
 
 ## 2. Verify the integrated change
 
-- [ ] 2.1 Verify Chromium and WebKit discovery and production-preview journeys, including local battle, overworld and unsaved runs. Run the ranked account fixture and verify abandonment without score submission.
-- [ ] 2.2 Run PR verification and OpenSpec strict validation. Record final source and results in the implementation plan.
+- [x] 2.1 Verify Chromium and WebKit discovery and production-preview journeys, including local battle, overworld and unsaved runs. Run the ranked account fixture and verify abandonment without score submission.
+- [x] 2.2 Run PR verification and OpenSpec strict validation. Record final source and results in the implementation plan.

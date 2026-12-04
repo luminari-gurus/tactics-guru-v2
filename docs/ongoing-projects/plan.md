@@ -14,6 +14,16 @@ Both new desktop Chromium reproductions failed on that exact base, with only the
 
 The implementation shares one End Run dialog and uses the existing nonwaiting writer option. It keeps previously accepted saves queued, stops a dismissed request before the receipt write, and distinguishes refusal from an unreadable receipt. The initial implementation passed 197 focused units, both type scopes, the production build, and six browser cases each in desktop Chromium and emulated iPhone WebKit. The baseline Records account harness passed all seven reported tests, including portrait WebKit. The earlier routing failure remains historical evidence.
 
+### Verification on the published implementation
+
+[PR #702](https://github.com/luminari-gurus/tactics-guru-v2/pull/702) carries the change. The exact implementation source is `befb458bd982999208f074791d4b7a8e824c3bd9`. The clean Linux checkout used Node `24.15.0`, Playwright `1.64.1` and one worker for the focused browser suites. The root preview's `dist/application-load-files.json` SHA-256 is `887f8f4b7ebc971acb02d7bcd049203def32c3701d75ff218bb348bba10b7695`.
+
+- `npm run verify:pr` passed all seven stages, including 1,825 units and the five core browser journeys. The receipt is `checkout/verification-receipts/pr/1796407162782-2423263/summary.json`, SHA-256 `715172b6c45a616451dc163f407070e47d0488bf64f80a8257cadf5b9e2ce01a`.
+- `npm run test:verification-batches` passed all 53 tests. WebKit discovery preserved all 151 prior cases and added the six End Run cases in portrait WebKit. The comparison is in `baseline-webkit-list.log` and `final-webkit-list.log`.
+- The root production preview passed nine affected journeys on each of desktop Chromium and emulated iPhone WebKit, with zero retries or skips. They cover the six End Run cases, playtime recovery across a held lock on reload and close, and stale cross-tab spatial publication. The reports are `final-chromium.json` and `final-webkit.json`.
+- `npm run test:records-account` passed all seven reported tests. Desktop Chromium verified ranked End Run from the overworld and battle grid, reload sealing, offline retirement recovery, and zero ranked finish requests. Emulated portrait and landscape WebKit also passed the broader account journeys. The previously reported portrait routing error did not recur on the planning base or the implementation. The logs are `baseline-records-account.log` and `final-records-account.log`.
+- [Self-hosted PR verification](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/47392913882) passed on the implementation commit. Strict OpenSpec validation passed with all four tasks complete. The follow-up commit records the handoff and task status. Its source, fixture, config and dependency inputs match the tested implementation.
+
 ## Outcome
 
 Players can leave a pending End Run confirmation and keep playing, or retry after another tab releases the save lock. Dismissing an uncommitted request prevents it from ending the run later. A confirmed end receipt takes the player to the menu and keeps that dungeon unavailable through Continue and reload. If storage cannot establish the outcome, the dialog explains the uncertainty and offers a way to check again. The overworld and battle buttons use the same flow for local and ranked runs. Ranked End Run retires the attempt as abandoned without a score.
