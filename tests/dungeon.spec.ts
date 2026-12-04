@@ -1149,15 +1149,15 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
 });
 const cutsceneTest = test.extend({ routineCutscenes: true });
 function watchCutsceneRequests(page: Page) {
- const requests = new Set<string>();
+ const requests: string[] = [];
  page.on('request', request => {
   const path = new URL(request.url()).pathname;
-  if (path.includes('/cutscenes/')) requests.add(path.split('/').at(-1)!);
+  if (path.includes('/cutscenes/')) requests.push(path.split('/').at(-1)!);
  });
  return requests;
 }
 
-for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autoplay blocked', 'tab preference', 'slow', 'stalled'] as const) {
+for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autoplay blocked', 'tab preference', 'slow', 'stalled', 'hidden'] as const) {
  cutsceneTest(`dungeon victory cutscene: ${mode} preserves the earned loot`, async ({page,isMobile}) => {
   cutsceneTest.setTimeout(45000);
   const battle = dungeonGroundVictoryBoundary(1);
@@ -1170,7 +1170,7 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
   let clipRequested = () => {}, releaseClip = () => {};
   const requested = new Promise<void>(resolve => { clipRequested = resolve; });
   const released = new Promise<void>(resolve => { releaseClip = resolve; });
-  if (mode === 'slow' || mode === 'stalled') await page.route('**/cutscenes/*.mp4', async route => {
+  if (mode === 'slow' || mode === 'stalled' || mode === 'hidden') await page.route('**/cutscenes/*.mp4', async route => {
    clipRequested();
    if (mode === 'stalled') return;
    await released;
@@ -1231,7 +1231,7 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
    }).observe(document.body,{childList:true,subtree:true});
   },{cutsceneKey:ROUTINE_CUTSCENES_KEY,lootKey:AUTO_COLLECT_LOOT_KEY,enabled:mode === 'tab preference' ? null : mode !== 'disabled',autoCollect});
   await playCommand(page,battle.command);
-  if (mode === 'slow' || mode === 'stalled') {
+  if (mode === 'slow' || mode === 'stalled' || mode === 'hidden') {
    // The battle has ended while the clip downloads, but no empty cutscene is shown.
    await requested;
    await expect(page.locator('#game')).toHaveAttribute('data-phase','ended');
@@ -1240,7 +1240,17 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
    expect(await skip.count()).toBe(0);
    expect(await page.locator('#dungeon-map').isVisible()).toBe(false);
   }
-  if (mode === 'slow') releaseClip();
+  if (mode === 'hidden') {
+   // Dispatch the same lifecycle events as a quick switch to another tab and back.
+   await page.evaluate(() => {
+    for (const hidden of [true, false]) {
+     Object.defineProperty(document, 'hidden', {configurable:true, value:hidden});
+     document.dispatchEvent(new Event('visibilitychange'));
+    }
+    Reflect.deleteProperty(document, 'hidden');
+   });
+  }
+  if (mode === 'slow' || mode === 'hidden') releaseClip();
   if (mode === 'stalled') {
    // A dialog opened during the wait keeps ownership when the download gives up.
    const abandoned = page.waitForEvent('requestfailed', request => request.url().includes('/cutscenes/'));
@@ -1258,6 +1268,10 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
    await expect(page.locator('html')).toHaveAttribute('data-cutscene-initial-source',/^blob:/);
    await expect.poll(() => clip.evaluate(video => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
    await expect(page.locator('#dungeon-map')).toBeHidden();
+   if (mode === 'slow') {
+    await expect.poll(() => clip.evaluate(video => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(0.3);
+    await page.screenshot({path:cutsceneTest.info().outputPath('playing-cutscene.png')});
+   }
    if (mode === 'skip' || mode === 'slow') {
     if (isMobile) await skip.tap();
     else await page.keyboard.press('Enter');
@@ -1268,7 +1282,10 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
   await expect(page.locator('#dungeon-map')).toBeVisible();
   await expect(clip).toHaveCount(0);
   if (mode === 'autoplay blocked') await expect(page.locator('html')).toHaveAttribute('data-cutscene-autoplay-blocked','true');
-  if (mode === 'stalled') expect(await page.locator('html').getAttribute('data-cutscene-initial-source')).toBeNull();
+  if (mode === 'stalled' || mode === 'hidden') {
+   expect(await page.locator('html').getAttribute('data-cutscene-initial-source')).toBeNull();
+  }
+  if (mode === 'stalled') await page.screenshot({path:cutsceneTest.info().outputPath('stalled-cutscene-result.png')});
   expect([...requests]).toEqual(mode === 'disabled' || mode === 'reduced' || mode === 'tab preference' ? [] : ['victory.mp4']);
   const entry = battle.snapshot.encounterEntry!;
   await expect.poll(async () => (await snapshot(page)).floors[0]).toMatchObject({
@@ -1279,13 +1296,13 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
   await expect(notice).toBeVisible();
   await expect(notice).toContainText('Victory! Encounter cleared.');
   const settled = (await snapshot(page)).floors[0];
-  requests.clear();
+  requests.length = 0;
   await page.reload();
   await expectDungeonResumed(page);
   await expect(page.locator('#dungeon-map')).toBeVisible();
   await expect(clip).toHaveCount(0);
   expect((await snapshot(page)).floors[0]).toEqual(settled);
-  expect(requests.size).toBe(0);
+  expect(requests.length).toBe(0);
   if (mode === 'tab preference') {
    await page.evaluate(() => sessionStorage.setItem('test-allow-cutscene-save','yes'));
    await page.getByRole('link',{name:'Main menu',exact:true}).click();
@@ -1324,7 +1341,7 @@ for (const mode of ['skip', 'disabled', 'reload'] as const) {
     await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).payload.phase,
      DUNGEON_KEYS.primary)).toBe('defeat');
     expect([...requests]).toEqual(['defeat.mp4']);
-    requests.clear();
+    requests.length = 0;
     await page.reload();
     await expectDungeonResumed(page);
    } else if (isMobile) await skip.tap();
@@ -1398,7 +1415,7 @@ for (const mode of ['recovers the result', 'keeps a replacement save', 'rejects 
     const defeated = await snapshot(page);
     expect(defeated.phase).toBe('defeat');
     expect([...requests]).toEqual(['defeat.mp4']);
-    requests.clear();
+    requests.length = 0;
 
     const commitFromOtherTab = async (state: DungeonState) => {
      const encoded = encodeDungeon(state);
@@ -1460,7 +1477,7 @@ for (const mode of ['recovers the result', 'keeps a replacement save', 'rejects 
      await expect.poll(() => historyRows(page)).toMatchObject([{id:battle.snapshot.id,outcome:'defeat'}]);
     }
     await expect(clip).toHaveCount(0);
-    expect(requests.size).toBe(0);
+    expect(requests.length).toBe(0);
    } finally { await holder.close(); }
  });
 }

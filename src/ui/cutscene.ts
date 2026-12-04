@@ -16,37 +16,47 @@ export const battleCutscenes = {
 // Bound both startup and total time so a stalled download cannot hold the outcome UI.
 const STARTUP_TIMEOUT_MS = 2000;
 const PLAYBACK_TIMEOUT_MS = 7000;
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 function cutsceneEligible(clip: Cutscene): boolean {
-  return !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches
+  return !document.hidden && !matchMedia(REDUCED_MOTION).matches
     && (clip.category !== 'routine' || routineCutscenesEnabled());
+}
+
+function onCutsceneInterrupted(stop: () => void, signal: AbortSignal): void {
+  window.addEventListener('pagehide', stop, { signal });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); }, { signal });
+  matchMedia(REDUCED_MOTION).addEventListener('change', event => { if (event.matches) stop(); }, { signal });
 }
 
 /**
  * Download an eligible clip before any cutscene UI appears. Settles with null when the clip
  * is ineligible, unavailable, aborted or not downloaded within the startup limit.
  */
-export function loadCutscene(clip: Cutscene, scene: AbortSignal): Promise<Blob | null> {
-  if (scene.aborted || !cutsceneEligible(clip)) return Promise.resolve(null);
+export async function loadCutscene(clip: Cutscene, scene: AbortSignal): Promise<Blob | null> {
+  if (scene.aborted || !cutsceneEligible(clip)) return null;
   const download = new AbortController();
+  const { signal } = download;
   const stop = () => download.abort();
-  scene.addEventListener('abort', stop, { once: true });
+  scene.addEventListener('abort', stop, { signal });
+  onCutsceneInterrupted(stop, signal);
   const startup = window.setTimeout(stop, STARTUP_TIMEOUT_MS);
   // Buffer these short clips before playback. Mobile WebKit can stall on the HTTP media source.
-  return fetch(publicAssetUrl(clip.path), { signal: download.signal })
-    .then(response => response.ok ? response.blob() : null)
-    .catch(() => null)
-    .finally(() => {
-      clearTimeout(startup);
-      scene.removeEventListener('abort', stop);
-    });
+  try {
+    const response = await fetch(publicAssetUrl(clip.path), { signal });
+    return response.ok ? await response.blob() : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(startup);
+    stop();
+  }
 }
 
 export function playCutscene(
   dialogs: BattleDialogs, clip: Cutscene, media: Blob, scene: AbortSignal, complete: () => void,
 ): void {
   if (scene.aborted) return;
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
   if (!cutsceneEligible(clip)) {
     complete();
     return;
@@ -88,9 +98,7 @@ export function playCutscene(
     cleanup();
     if (ownsDialog && dialogs.open) dialogs.close();
   }, { signal });
-  window.addEventListener('pagehide', finish, { signal });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) finish(); }, { signal });
-  motion.addEventListener('change', event => { if (event.matches) finish(); }, { signal });
+  onCutsceneInterrupted(finish, signal);
   video.addEventListener('playing', () => clearTimeout(startupTimeout), { once: true, signal });
   video.addEventListener('ended', finish, { signal });
   video.addEventListener('error', finish, { signal });
