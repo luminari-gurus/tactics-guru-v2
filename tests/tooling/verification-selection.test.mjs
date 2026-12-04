@@ -10,7 +10,7 @@ test('real discoveries preserve every retained ID with the approved desktop and 
   const comparison = compareSelections(before, after);
   assert.equal(comparison.beforeCount, comparison.afterCount);
   assert.deepEqual([...new Set(after.selections.chromium.tests.map(row => row.file))].sort(), [
-    'battle-persistence.spec.ts', 'dungeon-exploration.spec.ts', 'dungeon-lifecycle.spec.ts',
+    'battle-persistence.spec.ts', 'dungeon-end-run.spec.ts', 'dungeon-exploration.spec.ts', 'dungeon-lifecycle.spec.ts',
     'dungeon-loot.spec.ts', 'dungeon.spec.ts', 'guarded-effects.spec.ts', 'main-menu.spec.ts',
     'public-asset-base.spec.ts',
   ]);
