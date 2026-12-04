@@ -496,7 +496,7 @@ test('workflow defaults to serial and pins the manual pilot to distinct per-VM l
 });
 
 test('full parallel browsers require the independent tooling job on the second reserved VM', () => {
-  const workflow = readFileSync(new URL('../../.github/workflows/issue-200-baseline.yml', import.meta.url), 'utf8');
+  const workflow = readFileSync(new URL('../../.github/workflows/issue-200-baseline.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const job = id => workflow.split(`\n  ${id}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
   assert.match(job('tooling'), /inputs.mode == 'parallel-full'/);
   assert.match(job('tooling'), /group: tactics-browser-tactics-browser-02/);
