@@ -80,6 +80,87 @@ test('clean install pins identity, enforces owner and start key, rolls over, and
   closedAttempts.close();
 });
 
+test('an explicit early rollover changes only new admissions and survives restart', async t => {
+  const database = join(await temporary(t), 'rollover.sqlite');
+  const v1 = { ...rankedDungeonV1, opensAt: 100, closesAt: 400, finishBy: 450 };
+  const v2 = { ...rankedDungeonV2, opensAt: 200, closesAt: 350, finishBy: 380 };
+  const store = new LeaderboardStore(database);
+  const player = store.ensurePlayer('issuer', 'subject');
+  store.publishRuleset(v1);
+  const original = store.startAttempt(player, 'original', () => 150);
+  assert.throws(() => store.publishRuleset(v2), /overlap/);
+  store.publishRuleset(v2, v1.id);
+  store.publishRuleset(v2, v1.id);
+  assert.equal(store.startAttempt(player, 'before', () => 199).ruleset.id, v1.id);
+  assert.equal(store.startAttempt(player, 'boundary', () => 200).ruleset.id, v2.id);
+  assert.equal(store.startAttempt(player, 'after-v2', () => 350), undefined);
+  assert.deepEqual(store.startAttempt(player, 'original', () => 300, false), original);
+  assert.equal(store.canFinish(player, original.runId, 449), true);
+  assert.equal(store.canFinish(player, original.runId, 450), false);
+  assert.equal(store.standings.publicBoard(201).ruleset.id, v2.id);
+  assert.equal(store.standings.publicBoard(201, v1.id).ruleset.id, v1.id);
+  store.close();
+  const sql = new DatabaseSync(database);
+  try {
+    const insert = sql.prepare('INSERT INTO ranked_admission_rollovers (predecessor_id, successor_id) VALUES (?, ?)');
+    assert.throws(() => insert.run(v1.id, v2.id), /Published admission rollover is immutable/);
+    assert.throws(() => insert.run('another-predecessor', v2.id), /Published admission rollover is immutable/);
+  } finally {
+    sql.close();
+  }
+  const restarted = new LeaderboardStore(database);
+  t.after(() => restarted.close());
+  restarted.publishRuleset(v2);
+  assert.deepEqual(restarted.getAttempt(player, original.runId), original);
+  assert.equal(restarted.startAttempt(player, 'restart', () => 300).ruleset.id, v2.id);
+});
+
+test('a conflicting rollover does not shorten its predecessor', async t => {
+  const store = new LeaderboardStore(join(await temporary(t), 'conflict.sqlite'));
+  t.after(() => store.close());
+  const v1 = { ...rankedDungeonV1, opensAt: 100, closesAt: 300, finishBy: 380 };
+  const v2 = { ...rankedDungeonV2, opensAt: 200, closesAt: 500, finishBy: 600 };
+  store.publishRuleset(v1);
+  store.publishRuleset({ ...v1, id: 'later', opensAt: 300, closesAt: 400, finishBy: 450 });
+  assert.throws(() => store.publishRuleset(v2, v1.id), /overlap/);
+  const player = store.ensurePlayer('issuer', 'subject');
+  assert.equal(store.startAttempt(player, 'still-v1', () => 250).ruleset.id, v1.id);
+  assert.deepEqual({ ...store.counts() }, { profiles: 1, rulesets: 2, attempts: 1 });
+});
+
+test('migration CLI publishes a successor from environment without changing issued v1 pins', async t => {
+  const database = join(await temporary(t), 'prior-schema.sqlite');
+  const previous = new DatabaseSync(database);
+  for (const migration of leaderboardMigrations.slice(0, 8)) previous.exec(migration);
+  previous.exec('PRAGMA user_version = 8');
+  previous.prepare('INSERT INTO rulesets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    rankedDungeonV1.id, rankedDungeonV1.encounterPolicy, rankedDungeonV1.replayVersion,
+    rankedDungeonV1.rulesVersion, rankedDungeonV1.rngVersion, rankedDungeonV1.contentVersion,
+    rankedDungeonV1.scoringVersion, 1000, 4000, 6000,
+  );
+  previous.exec(`INSERT INTO player_profiles (id, issuer, subject, created_at) VALUES ('player', 'issuer', 'subject', 1000);
+    INSERT INTO ranked_attempts VALUES ('first', 'player', 'old-key', 'ranked-dungeon-v1', 42, 'open', 2000, NULL);`);
+  previous.close();
+  const env = {
+    ...process.env, LEADERBOARD_DB_PATH: database, LEADERBOARD_BOARD_RULESET: rankedDungeonV2.id,
+    LEADERBOARD_BOARD_SUCCESSOR_OF: rankedDungeonV1.id,
+    LEADERBOARD_BOARD_OPENS_AT: '1970-01-01T00:00:02Z',
+    LEADERBOARD_BOARD_CLOSES_AT: '1970-01-01T00:00:04Z',
+    LEADERBOARD_BOARD_FINISH_BY: '1970-01-01T00:00:05Z',
+  };
+  await assert.rejects(command(process.execPath, [entry, 'migrate'], { env }), /precede an issued attempt/);
+  env.LEADERBOARD_BOARD_OPENS_AT = '1970-01-01T00:00:03Z';
+  await command(process.execPath, [entry, 'migrate'], { env });
+  const store = new LeaderboardStore(database);
+  t.after(() => store.close());
+  const saved = store.startAttempt('player', 'old-key', () => 3000);
+  assert.equal(saved.runId, 'first');
+  assert.equal(saved.seed, 42);
+  assert.equal(saved.ruleset.closesAt, 4000);
+  assert.equal(saved.ruleset.finishBy, 6000);
+  assert.equal(store.startAttempt('player', 'new-key', () => 3000).ruleset.id, rankedDungeonV2.id);
+});
+
 test('upgrades schema 5 with verified results and rejects opening a future schema', async t => {
   const database = join(await temporary(t), 'upgrade.sqlite');
   const old = new DatabaseSync(database);

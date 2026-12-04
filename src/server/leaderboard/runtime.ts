@@ -106,11 +106,13 @@ export async function runLeaderboard(command: string, destination?: string): Pro
   const store = new LeaderboardStore(filename);
   try {
     const { LEADERBOARD_BOARD_OPENS_AT: opens, LEADERBOARD_BOARD_CLOSES_AT: closes, LEADERBOARD_BOARD_FINISH_BY: finish } = env;
-    if (opens || closes || finish) {
+    const predecessor = env.LEADERBOARD_BOARD_SUCCESSOR_OF;
+    if (opens || closes || finish || predecessor) {
       const ruleset = rankedDungeonRuleset(env.LEADERBOARD_BOARD_RULESET || rankedDungeonV1.id);
       if (!ruleset) throw new Error('Unknown LEADERBOARD_BOARD_RULESET');
       store.publishRuleset({ ...ruleset, opensAt: readUtcTime('LEADERBOARD_BOARD_OPENS_AT', opens),
-        closesAt: readUtcTime('LEADERBOARD_BOARD_CLOSES_AT', closes), finishBy: readUtcTime('LEADERBOARD_BOARD_FINISH_BY', finish) });
+        closesAt: readUtcTime('LEADERBOARD_BOARD_CLOSES_AT', closes), finishBy: readUtcTime('LEADERBOARD_BOARD_FINISH_BY', finish),
+      }, predecessor || undefined);
     }
     if (command === 'migrate') {
       store.close();

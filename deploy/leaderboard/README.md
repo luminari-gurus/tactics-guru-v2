@@ -260,10 +260,16 @@ format and scoring order (floors cleared, then battles won).
    the original board dates during this deployment. Deploy the compatible
    web client before issuing v2 starts. Reload older tabs before starting
    a new ranked dungeon.
-2. Publish v2 with an opening time at or after v1's close. Published pins
-   and timestamps are immutable. Preserve v1 through its finish grace and
-   keep the dual-ruleset worker available for queued work. Test both
-   versions with fixture attempts and scores in a disposable database.
+2. Normally publish v2 with an opening time at or after v1's close. To switch
+   earlier, set `LEADERBOARD_BOARD_SUCCESSOR_OF=ranked-dungeon-v1` alongside v2
+   and its three timestamps. Choose a v2 opening strictly inside v1's start
+   window and after the last issued v1 attempt. Back up the database and
+   pause new admissions while arranging the cutover to avoid racing a new
+   v1 start. The API records the successor and v2 board atomically: v1 stops
+   admitting at v2's opening, but its pins, published dates, finish deadline,
+   and scores are unchanged. This cutoff is durable; removing the environment
+   variable does not reopen v1. Preserve the dual-ruleset worker through v1
+   finish grace and test both rulesets in a disposable database before going live.
 3. If rollout needs to pause, set `LEADERBOARD_ADMISSIONS=closed`. Keep the
    compatible API and worker running so issued attempts and queued finishes
    can complete. Reopen admissions after fixing the issue. Changing the
@@ -277,8 +283,8 @@ checkpoints keep their original pins.
 
 | Server time | Rule |
 | --- | --- |
-| At or after open, before close | Create a new attempt under this board. |
-| At or after close | Direct new keys to the next board if one is open. An existing owner/key still returns its originally issued attempt, seed and pins. |
+| At or after open, before close or successor opening (whichever is earlier) | Create a new attempt under this board. |
+| At or after close or successor opening | Direct new keys to the next board if one is open. An existing owner/key still returns its originally issued attempt, seed and pins. |
 | Before `finish_by` | A still-open attempt can submit its first finish receipt under its original board, including during grace. |
 | At or after `finish_by` | No first finish receipt for this board. #648 can finish verifying queued work whose durable receipt was already accepted in time. |
 
@@ -578,6 +584,14 @@ Choose a compatible image and apply the historical restore settings to the
 recovered volume before starting it. Preserve the failed volume for
 investigation. Restoring the pre-upgrade snapshot drops any writes after that
 point. Reconcile those writes before reopening admission.
+
+For the schema 8 → 9 early-rollover upgrade, rehearse opening a restored,
+quiesced schema-8 snapshot with the previous image before cutover. The previous
+image cannot open schema 9, even if successor publication failed. If there are
+post-cutover writes (including admissions, finish receipts, or account changes),
+close new admissions and keep the schema-9 API and dual-ruleset worker running
+while addressing the issue. Do not discard that state by swapping the image or
+restoring over the active volume.
 
 ```sh
 stage stop worker api
