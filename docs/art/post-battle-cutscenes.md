@@ -1,6 +1,6 @@
 # Post-battle cutscenes
 
-The two clips are four-second silent H.264 MP4s downloaded on demand before playback. The full dungeon campaign requests one clip after a newly resolved battle. With routine cutscenes disabled or reduced motion enabled, the existing result is shown directly. Continuing a completed save also goes directly to the result. Both clips are routine. There are no story or progression clips in this release.
+The two clips are four-second silent H.264 MP4s downloaded on demand before playback. The full dungeon campaign requests one clip when the deciding action resolves, usually during its final animation. The cutscene opens only after the clip has downloaded. If it is not ready within two seconds, or the download fails, the result is shown directly instead of an empty cutscene. With routine cutscenes disabled or reduced motion enabled, the existing result is shown directly. Continuing a completed save also goes directly to the result. Both clips are routine. There are no story or progression clips in this release.
 
 | Clip | Illustration source SHA-256 | Runtime MP4 SHA-256 |
 | --- | --- | --- |

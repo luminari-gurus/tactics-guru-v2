@@ -13,7 +13,7 @@ import type { Point, BoardRegion } from '../geometry/iso';
 import { BattleHud, unitFeedback } from '../ui/hud';
 import { BattleDialogs } from '../ui/dialogs';
 import { createBattleLogContent, downloadBattleLog, downloadSerializedBattleLog, serializeBattleLog } from '../ui/battleLog';
-import { battleCutscenes, playCutscene } from '../ui/cutscene';
+import { battleCutscenes, loadCutscene, playCutscene } from '../ui/cutscene';
 import { menuReturnLink } from '../ui/menuReturn';
 import { track } from '../telemetry/telemetry';
 import { hoverPreview } from '../ui/targetPreview';
@@ -99,6 +99,8 @@ export class BattleScene extends Phaser.Scene {
     const selection=new BattleSelection(session);
     const enteredOngoing = session.state.outcome === 'ongoing';
     const outcomePresentation = new AbortController();
+    // undefined: not requested · null: downloading · false: unavailable · Blob: ready to play.
+    let outcomeClip: Blob | false | null | undefined;
     let defeatLog: string | undefined;
     let live=true,ready=false,outcomeShown=false,initialFit=true,skin:CombatSkin=resolveCombatControlsSkin();
     let keepRadialDuringDialog=false;
@@ -153,7 +155,18 @@ export class BattleScene extends Phaser.Scene {
       if(session.phase!=='player' || (dialogs.open && !keepRadialDuringDialog))radial.hide();
       if(radial.mode!=='hold')restoreCaptionHeight();
       const outcome = session.state.outcome;
-      if (ready && !dialogs.open && session.phase === 'ended' && !outcomeShown && outcome !== 'ongoing') {
+      const cutscene = outcome !== 'ongoing' && enteredOngoing && this.host?.showOutcomeCutscenes === true;
+      // Download from the resolving command, usually during the final animation, and hold the
+      // result until the clip is ready or has failed so the dialog never opens empty.
+      if (cutscene && outcomeClip === undefined) {
+        outcomeClip = null;
+        void loadCutscene(battleCutscenes[outcome], outcomePresentation.signal).then(media => {
+          outcomeClip = media ?? false;
+          refresh();
+        });
+      }
+      if (ready && !dialogs.open && session.phase === 'ended' && !outcomeShown && outcome !== 'ongoing'
+        && (!cutscene || outcomeClip !== null)) {
         outcomeShown = true;
         const clip = battleCutscenes[outcome];
         const host = this.host;
@@ -162,7 +175,7 @@ export class BattleScene extends Phaser.Scene {
           const showResult = () => queueMicrotask(() => {
             if (live) host.ended(() => downloadSerializedBattleLog(battleLog));
           });
-          if (enteredOngoing && host.showOutcomeCutscenes) playCutscene(dialogs, clip, outcomePresentation.signal, showResult);
+          if (cutscene && outcomeClip) playCutscene(dialogs, clip, outcomeClip, outcomePresentation.signal, showResult);
           else showResult();
         } else {
           dialogs.showChoices(clip.title, 'Battle complete. Restart for a fresh battle.', [

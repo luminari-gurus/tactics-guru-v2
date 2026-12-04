@@ -16,13 +16,48 @@ export const battleCutscenes = {
 // Bound both startup and total time so a stalled download cannot hold the outcome UI.
 const STARTUP_TIMEOUT_MS = 2000;
 const PLAYBACK_TIMEOUT_MS = 7000;
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
+
+function cutsceneEligible(clip: Cutscene): boolean {
+  return !document.hidden && !matchMedia(REDUCED_MOTION).matches
+    && (clip.category !== 'routine' || routineCutscenesEnabled());
+}
+
+function onCutsceneInterrupted(stop: () => void, signal: AbortSignal): void {
+  window.addEventListener('pagehide', stop, { signal });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); }, { signal });
+  matchMedia(REDUCED_MOTION).addEventListener('change', event => { if (event.matches) stop(); }, { signal });
+}
+
+/**
+ * Download an eligible clip before any cutscene UI appears. Settles with null when the clip
+ * is ineligible, unavailable, aborted or not downloaded within the startup limit.
+ */
+export async function loadCutscene(clip: Cutscene, scene: AbortSignal): Promise<Blob | null> {
+  if (scene.aborted || !cutsceneEligible(clip)) return null;
+  const download = new AbortController();
+  const { signal } = download;
+  const stop = () => download.abort();
+  scene.addEventListener('abort', stop, { signal });
+  onCutsceneInterrupted(stop, signal);
+  const startup = window.setTimeout(stop, STARTUP_TIMEOUT_MS);
+  // Buffer these short clips before playback. Mobile WebKit can stall on the HTTP media source.
+  try {
+    const response = await fetch(publicAssetUrl(clip.path), { signal });
+    return response.ok ? await response.blob() : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(startup);
+    stop();
+  }
+}
 
 export function playCutscene(
-  dialogs: BattleDialogs, clip: Cutscene, scene: AbortSignal, complete: () => void,
+  dialogs: BattleDialogs, clip: Cutscene, media: Blob, scene: AbortSignal, complete: () => void,
 ): void {
   if (scene.aborted) return;
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  if (document.hidden || motion.matches || (clip.category === 'routine' && !routineCutscenesEnabled())) {
+  if (!cutsceneEligible(clip)) {
     complete();
     return;
   }
@@ -34,8 +69,9 @@ export function playCutscene(
   video.muted = true;
   video.playsInline = true;
   video.setAttribute('aria-hidden', 'true');
+  const mediaUrl = URL.createObjectURL(media);
+  video.src = mediaUrl;
 
-  let mediaUrl: string | undefined;
   let startupTimeout: number;
   let playbackTimeout: number;
   const cleanup = () => {
@@ -46,7 +82,7 @@ export function playCutscene(
     video.removeAttribute('src');
     video.load();
     video.remove();
-    if (mediaUrl !== undefined) URL.revokeObjectURL(mediaUrl);
+    URL.revokeObjectURL(mediaUrl);
   };
   const finish = () => {
     if (signal.aborted) return;
@@ -62,9 +98,7 @@ export function playCutscene(
     cleanup();
     if (ownsDialog && dialogs.open) dialogs.close();
   }, { signal });
-  window.addEventListener('pagehide', finish, { signal });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) finish(); }, { signal });
-  motion.addEventListener('change', event => { if (event.matches) finish(); }, { signal });
+  onCutsceneInterrupted(finish, signal);
   video.addEventListener('playing', () => clearTimeout(startupTimeout), { once: true, signal });
   video.addEventListener('ended', finish, { signal });
   video.addEventListener('error', finish, { signal });
@@ -72,18 +106,8 @@ export function playCutscene(
     { id: 'cutscene-skip', label: 'Skip cutscene', run: finish, keepOpen: true },
   ], finish);
 
+  // The clip is already downloaded; these bound decoding, autoplay and total playback.
   startupTimeout = window.setTimeout(finish, STARTUP_TIMEOUT_MS);
   playbackTimeout = window.setTimeout(finish, PLAYBACK_TIMEOUT_MS);
-  // Buffer these short clips before playback. Mobile WebKit can stall on the HTTP media source.
-  void fetch(publicAssetUrl(clip.path), { signal }).then(async response => {
-    if (!response.ok) {
-      finish();
-      return;
-    }
-    const media = await response.blob();
-    if (signal.aborted) return;
-    mediaUrl = URL.createObjectURL(media);
-    video.src = mediaUrl;
-    await video.play();
-  }).catch(finish);
+  video.play().catch(finish);
 }

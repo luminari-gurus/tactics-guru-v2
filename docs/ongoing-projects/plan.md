@@ -1,85 +1,80 @@
-# Issue #405 — Recovery after dungeon victories
+# Issue #687 — First victory cutscene shows an empty black box
 
-[GitHub issue #405](https://github.com/luminari-gurus/tactics-guru-v2/issues/405) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/405#issuecomment-7318199502) · [PR #661](https://github.com/luminari-gurus/tactics-guru-v2/pull/661) · [OpenSpec change](../../openspec/changes/issue-405-dungeon-recovery/proposal.md)
+[GitHub issue #687](https://github.com/luminari-gurus/tactics-guru-v2/issues/687) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/687#issuecomment-7412450661) · [Development branch](https://github.com/luminari-gurus/tactics-guru-v2/tree/work/issue-687-first-victory-cutscene)
 
-Assignee `moshehbenavraham` · planning base `f41cbfd251ba9784eb291d49465a9ea996cc1688` · December 1, 2026
+Assignee `moshehbenavraham` · planning base `da56172c6aa8e3ddabfce3e574532c814ffcce37` · December 4, 2026
 
-[Previous handoff for #640](issue-640-encounter-confirmation-plan.md)
+[Previous handoff for #405](issue-405-dungeon-recovery-plan.md)
 
-## Independent merge review
+## Implementation status
 
-Reproduced a pre-existing save conflict on `7f3af1a2` and on the original review head `4f05a156`. After a victory autosave was refused because another tab had installed a different dungeon, one Retry made the stale dungeon the primary. The next ordinary save could rotate out that different dungeon, including when it had only a backup. Retry now requests replacement confirmation for a different valid primary or backup-only state and validates both reviewed slots again under the existing save lock. Ordinary retries still use the existing path. [PR finding](https://github.com/luminari-gurus/tactics-guru-v2/pull/661#issuecomment-7319520545)
+Implementation was approved on December 4, 2026 and is done on the linked branch, from the recorded planning base. The Linux worktree is `/home/aiwithapex/projects/tactics-687-plan`, and logs are in `/home/aiwithapex/projects/tactics-687-evidence/`.
 
-Merged the updated main at `5e9bd9bb` (PR #659) into the review branch. The first combined-head local run passed 1,740 of 1,741 units and exposed a precedence regression. Stored defeat must still refuse Retry directly. The session and storage now use the same persisted-defeat check, so this case keeps its original message without a replacement prompt. The original failure is retained in `review661-verify-pr-102cc97b.log` and its unit receipt.
-
-Clean repair source `a0b98972ee36474c3d3e6f45c7defc26575f78c2` passed all seven stages of `npm run verify:pr`, including 1,741 units, 10 leaderboard tests, both type and build paths, and five core journeys. Receipt `checkout/verification-receipts/pr/1796146951595-1687445/summary.json`. The compiled root distribution manifest SHA-256 is `89ed53308ca6206fcf3692dc21f28b543badfe55ab84a516d6ba2b97c9ecdb07`.
-
-The repaired head passed 22 selected production-preview journeys with zero retries or skips. The two-tab witness covered desktop and emulated portrait and landscape touch in Chromium and WebKit. It verified Cancel keeps both slots and confirmed replacement makes the current victory the primary. Units verified that any later change to the reviewed slots invalidates confirmation, and that recovery protects backup-only games and leaves an already defeated run sealed. The HTTPS account harness passed all four reported tests, and the pinned ranked Node and Chromium/WebKit scores and hashes matched the pre-feature baseline. Receipts and exact discovery are `review661-*-a0b98972.*`. This handoff is Markdown only.
-
-## Implementation handoff
-
-Implementation was authorized December 1, 2026. Work continues on the linked branch from the recorded planning base. The victory reducer now returns the actual per-hero awards and commits recovered HP with the existing XP and loot settlement. Fresh local creation carries one recovery marker in save format 20. Ranked v1 and historical saves follow their original settlement. The Dungeon status retains the award through save feedback and loot pickup.
-
-The first unit iteration exposed two fixture assumptions. The level-one Ranger has 12 max HP, so that case heals 5 to 7. The saved level-two 5/17 case uses seed 5. Seed 42 exercises the final-victory level-up. A later iteration passed 208 tests, including the pinned Node replay, and found the expected save-format assertion in the old-to-new replacement test. The updated assertion checks format 20 and the retained time coverage. Linux verification checkout and iteration logs are in `/home/aiwithapex/projects/tactics-405-proof.NVwBli/`.
-
-[PR #661](https://github.com/luminari-gurus/tactics-guru-v2/pull/661) opened with the `enhancement` label. The focused iteration passed 223 units, both TypeScript scopes, a production bundle and the new desktop Chromium recovery case. Exact-source qualification uses implementation commit `876d55cbd310c3205a8911f58d8ecf83d258c61b`. The [self-hosted PR run](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/46700450972) is bound to that implementation commit.
-
-### Balance check
-
-Paired the same validated, staged floor-one victory in the current local encounter policy with and without recovery on seeds 1, 7 and 64. The level-two Ranger went from 5/17 to 8/17 HP, and party HP went from 36/56 to 41/56. The other scenario used the actual Revive Kit command before the accepted Normal victory. The level-one Mage went from 3/11 to 5/11 HP and party HP went from 21/41 to 26/41.
-
-Guardian roster totals for those three seeds went from 33 to 36, 32 to 34, and 23 to 23 HP. The next Vault rosters for the Mage scenario went from 33 to 35, 41 to 43, and 25 to 26 HP. Individual enemies gained 0–2 HP and their power stayed the same. The rule restores useful HP while leaving those parties 15 HP below full. Keep the proposed quarter. The exact per-enemy comparison is in `balance-876d55cb.jsonl` beside the Linux verification checkout. The first seed choice crossed an XP threshold and exercised the existing full level-up heal. The retained paired runs use Vault-before-Normal for the level-two Ranger to control for that threshold.
-
-### Verification receipts
-
-- Clean implementation source passed all seven stages of `npm run verify:pr` in 83.5 seconds. It ran 1,740 unit cases, both TypeScript scopes, seven leaderboard tests, both build paths and all five core browser journeys with zero retries or skips. The source-bound receipt is `checkout/verification-receipts/pr/1796145155827-1010420/summary.json`.
-- Production preview passed 11 selected Chromium and 11 selected WebKit journeys with one worker and zero retries or skips. The new victory witness ran on desktop and emulated native touch in portrait and landscape on both engines. It verified the exact HP notice, refused primary write, retry, Continue, and the next encounter's carried HP. Neighboring cases covered unsaved gameplay, legacy recovery, auto-loot, clip completion and skip, replacement and defeat. Exact discovery and results are `discovery-*-876d55cb.log` and `affected-*-876d55cb.json`.
-- Two complete first-floor saved Dungeon journeys passed after starting fresh through the menu. Portrait Chromium used auto-loot and desktop WebKit used manual pickup. Both cleared the floor and exercised stair travel with zero retries or skips. The result files are `full-floor-*-876d55cb.json`.
-- `npm run test:records-account` passed all four tests using the HTTPS provider fixture. The browser verified that ranked admission omits the local recovery rule and that a failed ranked admission can start a new recovery-enabled local run.
-- Node and the Chromium and WebKit browser owners matched the pinned seed-64 result across a real reload. The pre-feature baseline `7f3af1a2` had the same terminal state hash `sha256:9aa7814711fe11015bcc2d3b4a1a68d7e4601bd8d5ed164d333448955833b459` and the same 11,723-byte checkpoint hash `sha256:cadb817974a95d32276d8bf1e8f0c6286f65e6453f02fc4b0d54e2c8cada8708`. The run cleared one floor and won four battles before defeat at depth two. Logs are `ranked-*-876d55cb.log`.
-- Linux qualification used Node 24.15.0 and npm 12.0.2. The lockfile SHA-256 is `e4768389a179a65df5f04502dab87e8875b465b939e55493d5820a7dc99a74ed` and the sorted root distribution manifest SHA-256 is `98bb8ffe003f19698cbb46fa44df7d65d2fc376704edf6434272986e429bb8cc`.
-- [Self-hosted attempt 1](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/46700450972/attempts/1) ran 1,737 of 1,740 cases successfully and stopped before browser verification. It recorded 5-second timeouts in the unchanged Caverns sprite/portrait, Goblin sprite/portrait, and proof portrait export assertions. All 11 tests from the three affected files passed in focused runs against both the clean pre-feature baseline and the implementation. The original artifact and local checks are retained in `hosted-46700450972/` and `asset-timeout-*.log`. The same-head failed job was retried on the designated runner.
-- [Self-hosted attempt 2](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/46700450972/attempts/2) passed the entire PR verification job on the same implementation commit in 4 minutes 21 seconds. The subsequent handoff commit changes only this Markdown and the OpenSpec checkboxes. The [PR checks](https://github.com/luminari-gurus/tactics-guru-v2/pull/661/checks) track verification of the final review head.
-
-## Why this issue
-
-The backlog review covered 42 open issues and three open PRs, including unlabeled work. #405 had no assignee, open prerequisite, or overlapping branch or PR. QA ranked recovery second and identified early attrition as a concrete cause of floor-one wipes. [#642](https://github.com/luminari-gurus/tactics-guru-v2/issues/642) can teach this recovery beat, and the change helps address the low-HP follow-up fights in [#313](https://github.com/luminari-gurus/tactics-guru-v2/issues/313) and [#320](https://github.com/luminari-gurus/tactics-guru-v2/issues/320). Those issues retain their own acceptance decisions. The broader [#161](https://github.com/luminari-gurus/tactics-guru-v2/issues/161) foundation already has an owner, [#470](https://github.com/luminari-gurus/tactics-guru-v2/issues/470) has biome generation on main, and the leaderboard pilot has [PR #659](https://github.com/luminari-gurus/tactics-guru-v2/pull/659) in flight. [QA recovery report](https://github.com/luminari-gurus/tactics-guru-v2/issues/405#issuecomment-7278476641)
+- **Reproduced.** The new slow and stalled cases failed on the unmodified planning base in desktop Chromium. In both, the cutscene video was inserted into the page with no source while the clip was still downloading, which is the reported empty box (`repro-base-da56172c.log`). The first attempt used polling checks, which waited out the old two-second limit and failed later at the map check. The wait-time checks are now one-shot.
+- **Fixed.** `loadCutscene` downloads the clip under the existing two-second startup limit and settles with the clip or with nothing. `playCutscene` takes the downloaded clip and keeps its Skip, watchdog and cleanup behavior. `BattleScene.refresh()` starts the download when the deciding command resolves and keeps the existing outcome gate closed until the download settles.
+- **Simplified against the plan.** The blob-release step on shutdown was dropped. No object URL exists until playback starts, and the scene's abort signal already cancels the download.
+- **Changed from the plan.** The dialog-during-the-wait witness uses Save recovery in the stalled case. End Run is refused once a battle has an outcome, so it cannot open during the wait.
+- **Pre-existing failures, not from this change.** Two tests in `npm run test:verification-batches` also fail on the unmodified planning base, because `tests/dungeon-end-run.spec.ts` is missing from `scripts/verification-batches.json`. [PR #699](https://github.com/luminari-gurus/tactics-guru-v2/pull/699) fixes that separately. A third failure, the full parallel tooling job check, came only from this worktree's CRLF checkout (`core.autocrlf=true` inherited from the Windows repository) and passes on an LF checkout. The cutscene selection test passes with the new pins.
 
 ## Outcome
 
-Each accepted victory in a newly started local Dungeon run restores one quarter of each living hero's missing HP, rounded up, after the existing XP award and level-up healing. A Ranger ending the fight at 5 of 17 HP without a level-up carries 8 HP into the next fight. A full-health or defeated hero receives zero recovery. Show each positive award by hero name in the post-battle Dungeon status. Save the recovered HP with the victory and use those totals when the next battle starts.
+After a newly won or lost dungeon battle, the player never sees an empty cutscene box. The cutscene dialog opens only once its clip is downloaded. If the clip is not ready within the existing two-second startup limit, or fails, the game goes straight to the normal result. Skip, completion, disabled cutscenes, reduced motion, autoplay refusal, loot and save behavior stay as they are.
 
-New local starts include the explicit local fallback after failed ranked admission and a fresh unsaved local run when storage is unavailable. Previously started local runs and ranked v1 keep their original rules when continued. A ranked run abandoned into local play keeps the rules it started with. Scope follows the issue's post-battle option. Camp placement, automatic revival, tutorial content, and a new ranked ruleset are separate work.
+**Non-goals.** No new or re-encoded art, no poster image, no prefetch of both clips at battle start, no change to the Settings toggle, no change to cache headers, and no change to ranked or leaderboard code.
 
-## Implementation and ablation
+**Files.** [src/ui/cutscene.ts](../../src/ui/cutscene.ts), [src/phaser/BattleScene.ts](../../src/phaser/BattleScene.ts), [tests/dungeon.spec.ts](../../tests/dungeon.spec.ts), [playwright.regression.config.ts](../../playwright.regression.config.ts), [tests/tooling/verification-selection.test.mjs](../../tests/tooling/verification-selection.test.mjs), [docs/art/post-battle-cutscenes.md](../art/post-battle-cutscenes.md).
 
-1. In [the dungeon reducer](../../src/domain/dungeon.ts), apply recovery after existing victory XP and before the loot or legacy reward branch. Return the exact awarded deltas for presentation and keep settled HP in the existing party state. The accepted battle transition already provides atomicity and once-only settlement.
-2. In [DungeonSession](../../src/app/DungeonSession.ts) and [the Dungeon application](../../src/app/startDungeonApp.ts), set one versioned recovery field at known fresh local starts. Validate it in the [save envelope](../../src/domain/dungeonSaveEnvelope.ts) and verify the existing [storage adapter](../../src/persistence/dungeonStorage.ts) across primary and backup saves. The saved rule distinguishes local and ranked runs that otherwise use the same encounter policy. Avoid gating on sign-in, replay availability, or transient session flags.
-3. Reuse the existing [exploration status](../../src/ui/dungeon.ts) and victory lifecycle for the actual HP gains. Keep the gains visible through the return from battle and immediate auto-loot while preserving the existing save status. Continue shows the restored HP in the existing party view. Update [the Dungeon guide](../dungeon.md) with the cadence, math, item distinction and resume behavior.
+## Why this issue
 
-One deterministic settlement and one durable rule cover the feature. A camp would add tile placement, another command and separate once-per-floor state. The current victory boundary supplies the requested cadence and carries the result through the existing save and UI. It also lets this change avoid new map art, combat-log entries, RNG draws, and an independent healing ledger.
+The backlog review covered all 44 open issues and both open PRs on December 4, 2026. #687 is a production bug on the first victory of a new ranked run, which is the flow under active rollout. At selection it had no assignee, branch, PR or prerequisite, and the fix is contained in two source files. Most other candidates already have merged or active work by `dubstylee` (#416, #663, #695, #677, #470, #417, #412, #366). [#675](https://github.com/luminari-gurus/tactics-guru-v2/issues/675) overlaps the account and session work in #671 and #688. [#676](https://github.com/luminari-gurus/tactics-guru-v2/issues/676) waits on rollout verification. [#422](https://github.com/luminari-gurus/tactics-guru-v2/issues/422) is ready but larger and less urgent. [#318](https://github.com/luminari-gurus/tactics-guru-v2/issues/318) is already assigned to `moshehbenavraham` with a plan-only branch from November 15 that is 699 commits behind `main`; it needs a separate decision.
+
+## Current behavior
+
+[playCutscene](../../src/ui/cutscene.ts) opens the dialog with an empty `<video>` first, then downloads the clip into a blob and plays it. The element has a fixed 16:9 size and a `#111` background in [style.css](../../src/style.css), so the player sees a dark box with only **Skip cutscene** for the whole download. The startup timer closes it after two seconds if playback has not begun.
+
+Measured on the planning base:
+
+- `victory.mp4` is 463,871 bytes and `defeat.mp4` is 357,744 bytes. Both are four-second, 96-frame H.264 clips with the index at the front.
+- Each clip opens on a pure black frame and fades in over five frames (about 0.21 seconds). The fade alone does not explain the report.
+- Production serves the clips with `cache-control: public, max-age=0, must-revalidate`, so the first play downloads the file and later plays only revalidate. This matches "first victory empty, later victories fine".
+
+Not yet confirmed: whether the reporter's box lasted longer than the two-second limit. The first implementation step reproduces the cold load before changing code.
+
+Local and ranked runs share the one host in [startDungeonApp.ts](../../src/app/startDungeonApp.ts) (`showOutcomeCutscenes: true`), so one fix covers both.
+
+## Implementation
+
+1. **Reproduce.** In the existing victory cutscene case in [tests/dungeon.spec.ts](../../tests/dungeon.spec.ts), delay the `**/cutscenes/*.mp4` route and show that **Skip cutscene** is visible while the video has no source. Keep the failing run as the before-fix witness.
+2. **Download before showing.** Split [cutscene.ts](../../src/ui/cutscene.ts) into a load step and a play step. The load step applies the existing eligibility checks (hidden page, reduced motion, routine preference), downloads the clip under the existing `STARTUP_TIMEOUT_MS`, and settles with the blob or with nothing. The play step is today's dialog, Skip, watchdog and cleanup logic, given a blob that already exists. It rechecks eligibility when it opens, as today.
+3. **Hold the outcome at the existing gate.** In [BattleScene.ts](../../src/phaser/BattleScene.ts) `refresh()`, start the load as soon as the scene sees the ended outcome, and keep the existing `ready && !dialogs.open && !outcomeShown` gate closed until the load settles. Then open the cutscene if a blob arrived, otherwise call `showResult()` directly. Settling calls `refresh()`, so a dialog opened during the wait (End Run, Save recovery) keeps the outcome waiting exactly as it does today. Release an unused blob on scene shutdown through the existing `outcomePresentation` signal.
+4. **Update the cutscene note.** State in [post-battle-cutscenes.md](../art/post-battle-cutscenes.md) that the dialog opens after the clip is downloaded and that slow or failed downloads go straight to the result.
+
+To confirm during implementation: whether `refresh()` runs with the ended outcome before the final attack animation finishes. If it does, the download overlaps that animation and usually adds no wait.
+
+## Ablation
+
+- **Kept:** the load/play split and the gate in `refresh()`. Without the gate, a clip that finishes downloading while another dialog is open would replace that dialog or present the result underneath it.
+- **Simplified:** "ready" means the clip is downloaded, not that the first frame is decoded. Waiting for a decoded frame off-screen behaves differently in mobile WebKit, and the download is the cold cost. The existing post-open startup watchdog still covers decode and autoplay refusal.
+- **Dropped:** opening the dialog early with a hidden video (causes a size jump on every normal play), a poster or title card (new asset or invented UI), prefetching both clips at battle start (changes the documented one-clip-on-demand behavior and data use), shortening the fade, and cache-header changes.
+- **Dropped:** an OpenSpec change. No capability spec covers cutscenes, and this restores the fallback behavior #287 already accepted.
 
 ## Proof
 
-- **Cadence and eligibility.** Extend the [battle](../../tests/unit/dungeonBattle.test.ts) and [dungeon session](../../tests/unit/dungeon.test.ts) tests for a wounded survivor, 1 missing HP, full and zero HP, a level-up, victory in the final slot, no award on defeat, duplicate callbacks and unchanged loot, ownership and RNG. Cover the legacy reward path as a compatibility boundary.
-- **Visible and durable.** Extend an existing legal-victory case in [the lifecycle suite](../../tests/dungeon-lifecycle.spec.ts). Finish combat through the HUD, assert the exact HP amount in the live region and saved party, Continue after a reload, and start the next battle with the saved HP. Use desktop input and emulated native touch in Chromium and WebKit. Retain existing loot and cutscene coverage. Verify a refused save and successful retry, primary and backup compatibility, malformed version rejection, and the fresh local, pre-feature and ranked entry cases in focused units and the affected existing lifecycle journeys.
-- **Tuning.** Compare the same floor-one victory states before and after the proposed rule. Include the reported 5/17 Ranger and a Mage who has used a Revive Kit. Record surviving-party HP and the next Elite/Vault or Guardian's projected HP and power, since current enemy strength accounts for carried HP. Verify that a badly hurt party still carries meaningful damage forward. Record the actual comparison and use it to review the proposed quarter.
-- **Ranked and shared boundaries.** The [pinned ranked replay](../../tests/unit/rankedDungeonReplay.test.ts) and its [browser counterpart](../../tests/tooling/ranked-dungeon-browser.test.mjs) must keep the existing terminal and checkpoint hashes. Run the ordinary PR suite, including both TypeScript scopes and production build, and record the exact source/build and discovered cases per the [verification policy](../verification-policy.md). Use focused autosave, Continue, loot and victory return witnesses, including native touch in portrait and landscape.
+- **Slow first load.** New case `dungeon victory cutscene: slow preserves the earned loot`: hold the clip for about 800 ms, assert no cutscene dialog or Skip button exists while it is held, then assert that when Skip first appears the video already has a blob source, playback advances, and loot and reload results match the existing cases. Proposed profiles: `desktop` and `portrait-webkit`.
+- **Stalled load.** New case `dungeon victory cutscene: stalled preserves the earned loot`: never fulfil the clip, assert the cutscene element is never attached, the map appears after the limit, one `victory.mp4` request is made, and loot is preserved. Proposed profile: `desktop`.
+- **Dialog during the wait.** In the slow case on `desktop`, open End Run while the clip is held, release the clip, assert the End Run dialog is intact, cancel it, and assert the outcome is presented once.
+- **Existing cases unchanged.** The seven victory modes, the defeat modes and the pending-save reload cases keep their assertions, including the request lists.
+- **Selection inventory.** Add the new titles to the profile pins in [playwright.regression.config.ts](../../playwright.regression.config.ts) and to the expected map in [verification-selection.test.mjs](../../tests/tooling/verification-selection.test.mjs); run `npm run test:verification-batches`.
+- **Gates.** `npm run typecheck`, the focused cutscene cases in Chromium and WebKit on a production preview, then `npm run verify:pr`, following [the verification policy](../verification-policy.md). Playwright emulation covers the device requirement.
+- **Not covered:** a live production ranked run. The check after deploy is a cold-cache first victory on production.
 
-~~~sh
-npm run test:unit -- tests/unit/dungeonBattle.test.ts tests/unit/dungeon.test.ts tests/unit/dungeonLootSession.test.ts tests/unit/rankedDungeonReplay.test.ts
-npm run verify:pr
-npx --no-install playwright test -c playwright.regression.config.ts tests/dungeon-lifecycle.spec.ts --list
-npx --no-install playwright test -c playwright.exploration.config.ts tests/dungeon-lifecycle.spec.ts --list
-RANKED_REPLAY_BROWSER=chromium node --test tests/tooling/ranked-dungeon-browser.test.mjs
-RANKED_REPLAY_BROWSER=webkit node --test tests/tooling/ranked-dungeon-browser.test.mjs
-git diff --check
-~~~
+## Estimate
 
-Target one implementation PR for the issue's recovery, visibility/persistence and balance criteria. Use `Closes #405` once those criteria pass. If an implementation increment leaves any criterion outstanding, use `Refs #405` and keep the issue open.
+About 2–3 active hours for implementation and focused verification, plus self-hosted browser runner queue time for PR verification. One PR, expected to close the issue.
 
-## Estimate and open questions
+## Open questions
 
-**3–4 hours of active Codex time** for implementation, tuning, and verification. Self-hosted browser queue time is additional.
-
-No blocker for the proposed scope. The 25% value is the starting balance choice to validate against the early-floor comparison. Adoption in a future versioned ranked ruleset remains a product question for that rollout.
+1. Is holding the battle screen for up to two seconds, then showing either the cutscene or the result, the intended reading of "waits briefly"? The alternative is to skip the cutscene immediately whenever the clip is not already cached.
+2. Did the reported black box stay longer than about two seconds? If so there is a second cause this plan does not yet address. Asked in the claim comment.
+3. Are `desktop` plus `portrait-webkit` (slow) and `desktop` (stalled) the right profiles for the new witnesses?
+4. What should happen to the stale #318 claim and its plan-only branch?
