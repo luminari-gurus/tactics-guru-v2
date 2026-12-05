@@ -150,8 +150,12 @@ test('Continue and floor travel report accepted progression once, without replay
   await page.reload();
   await expectDungeonResumed(page);
   await expect.poll(() => named(sent, 'dungeon_continued').length).toBe(2);
-  await page.waitForTimeout(500);
-  expect(named(sent, 'dungeon_floor_entered')).toHaveLength(3);
+  // A later accepted trip is a definite signal: any replayed floor event would be captured before it.
+  await reenterDungeonStair(page, 'ascend');
+  await expect.poll(async () => (await dungeonSnapshot(page)).depth).toBe(1);
+  await expect.poll(() => { const entered = named(sent, 'dungeon_floor_entered');
+    return entered.length > 3 && entered.at(-1)!.direction === 'ascend' && entered.at(-1)!.floor_band === '1'; }).toBe(true);
+  expect(named(sent, 'dungeon_floor_entered')).toHaveLength(4);
   expect(named(sent, 'dungeon_floor_cleared')).toHaveLength(0);
   expect(JSON.stringify(sent)).not.toMatch(/biome-journey|"depth"|"revision"|"seed"/);
   expect(failures(sent)).toEqual([]);

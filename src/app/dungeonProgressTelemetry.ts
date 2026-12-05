@@ -33,18 +33,18 @@ export function trackDungeonContinued(state: DungeonState, slot: DungeonSlot, ra
  */
 export function trackDungeonProgress(previous: DungeonState, next: DungeonState, ranked: boolean) {
   if (previous.id !== next.id) return;
-  // A floor's descent unlocks once its last required encounter is won.
-  for (const [index, floor] of next.floors.entries()) {
-    const before = previous.floors[index];
-    if (before && dungeonEncountersRemaining(before) > 0 && dungeonEncountersRemaining(floor) <= 0)
-      track('dungeon_floor_cleared', { route: 'dungeon', phase: dungeonTelemetryPhase(next.phase), floor_band: floorBand(index + 1), mode: mode(ranked) },
-        `${next.id}:cleared:${index + 1}`);
-  }
+  // Only the floor the party was on can change: a won encounter or the departure floor of travel.
+  const index = previous.depth - 1, before = previous.floors[index], after = next.floors[index];
+  if (before && after && dungeonEncountersRemaining(before) > 0 && dungeonEncountersRemaining(after) <= 0)
+    track('dungeon_floor_cleared', { route: 'dungeon', phase: dungeonTelemetryPhase(next.phase), floor_band: floorBand(index + 1), mode: mode(ranked) },
+      `${next.id}:cleared:${index + 1}`);
   if (next.depth === previous.depth) return;
-  const firstVisit = next.depth > previous.floors.length;
-  // First arrival counts once per run and floor; revisits are keyed by the accepted revision
-  // so a replayed callback cannot count the same travel twice.
-  track('dungeon_floor_entered', { route: 'dungeon', phase: dungeonTelemetryPhase(next.phase), floor_band: floorBand(next.depth),
-    direction: next.depth > previous.depth ? 'descend' : 'ascend', first_visit: firstVisit, mode: mode(ranked) },
-    firstVisit ? `${next.id}:arrived:${next.depth}` : `${next.id}:travel:${next.revision}`);
+  const entered = { route: 'dungeon', phase: dungeonTelemetryPhase(next.phase), floor_band: floorBand(next.depth),
+    direction: next.depth > previous.depth ? 'descend' : 'ascend', mode: mode(ranked) } as const;
+  // Each published trip is one call, so revisits need no key and never fill the bounded ledger.
+  // A first arrival counts once per run and floor; after a backup rollback re-creates the floor,
+  // the repeated arrival is still sent, as a revisit.
+  if (next.depth > previous.floors.length)
+    track('dungeon_floor_entered', { ...entered, first_visit: true }, `${next.id}:arrived:${next.depth}`, { ...entered, first_visit: false });
+  else track('dungeon_floor_entered', { ...entered, first_visit: false });
 }

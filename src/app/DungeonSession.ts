@@ -411,14 +411,19 @@ export class DungeonSession {
     if (issue) reportDungeonFailure('save_read', this.current.phase, issue);
     return review;
   }
-  continue(review: DungeonInspection, slot: DungeonSlot | null = resumableDungeonSlot(review)) {
+  /**
+   * `rankedStart` marks adopting a ranked run whose replacement was already saved by an
+   * interrupted start: it counts as that run's start (deduplicated by run), not a Continue.
+   */
+  continue(review: DungeonInspection, slot: DungeonSlot | null = resumableDungeonSlot(review), rankedStart = false) {
     if (!this.storage || this.disposed || review !== this.review || slot === null) return false;
     const selected = resumableDungeonSave(review, slot);
     if (!selected || !this.storage.acknowledge(review)) return false;
     // Explicit Continue abandons this live lineage, including its staged clock.
     if (this.started) this.storage.clearClockCheckpoint();
     this.adoptSavedDungeon(review, slot, selected);
-    trackDungeonContinued(this.current, slot, this.ranked?.isActive ?? false);
+    if (rankedStart) trackDungeonStarted(this.current, true, true);
+    else trackDungeonContinued(this.current, slot, this.ranked?.isActive ?? false);
     this.report(slot === 'backup' ? 'Continued backup; some progress may be lost.' : 'Continued saved dungeon');
     const recovered = this.storage.clockCheckpoint(this.current.id, review.primary.text, this.expectedBackup);
     if (recovered > this.savedActiveMs) {

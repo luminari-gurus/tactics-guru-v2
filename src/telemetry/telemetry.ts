@@ -20,14 +20,15 @@ export interface Properties extends Context { outcome?: 'victory' | 'defeat'; ch
   floor_band?: FloorBand; slot?: 'primary' | 'backup'; mode?: 'local' | 'ranked'; persistence?: 'saved' | 'unsaved';
   direction?: 'ascend' | 'descend'; first_visit?: boolean;
 }
-export interface Sink { event(name: TelemetryEvent, properties: Properties, boundary?: string): void; error(error: unknown, failure: Failure, context: Context): void }
+/** `duplicate`, when given, is sent unkeyed instead of dropping a repeated boundary. */
+export interface Sink { event(name: TelemetryEvent, properties: Properties, boundary?: string, duplicate?: Properties): void; error(error: unknown, failure: Failure, context: Context): void }
 let sink: Sink | undefined;
 let context: Context = {};
 export function setTelemetryContext(value: Context) { context = { ...context, ...value }; }
 export function telemetryContext(): Context { return { ...context }; }
 export function bindTelemetry(value?: Sink) { sink = value; }
-export function track(name: TelemetryEvent, properties: Properties = {}, boundary?: string) {
-  try { sink?.event(name, properties, boundary); } catch { /* Telemetry never owns gameplay. */ }
+export function track(name: TelemetryEvent, properties: Properties = {}, boundary?: string, duplicate?: Properties) {
+  try { if (duplicate) sink?.event(name, properties, boundary, duplicate); else sink?.event(name, properties, boundary); } catch { /* Telemetry never owns gameplay. */ }
 }
 export function reportFailure(failure: Failure, context: Context = {}, error?: unknown) {
   try { sink?.error(error, failure, context); } catch { /* Do not report a reporting failure. */ }

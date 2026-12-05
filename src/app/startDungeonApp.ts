@@ -456,7 +456,8 @@ async function replace(review: DungeonReview, request: StartRequest = 'new') {
   }
   const selected = review.primary.status === 'valid' ? review.primary.state : undefined;
   const installed = admission && selected?.id === admission.runId;
-  const accepted = installed ? session.continue(review, 'primary')
+  // An installed admission is a retried ranked start, so it counts as dungeon_started.
+  const accepted = installed ? session.continue(review, 'primary', true)
    : await session.replace(review, admission?.runId ?? crypto.randomUUID(), admission?.seed ?? newSeed(session.snapshot.seed), admission);
   replacing = false;
   if (!live) return;
