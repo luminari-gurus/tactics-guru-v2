@@ -13,7 +13,7 @@ Branch: `work/issue-422-dungeon-telemetry`
 
 ## 2. Sanitized dungeon failure reports
 
-- [x] 2.1 Add pure `classifySaveIssue(reason)` mapping storage reasons to `conflict | exclusive_access | unavailable | uncertain | recovery_required | ended | other`, and allowlist `save_issue`. Verify every known storage reason and an arbitrary string in `tests/unit/dungeonTelemetry.test.ts`.
+- [x] 2.1 Add pure `classifySaveIssue(reason)` mapping storage reasons to `conflict | exclusive_access | unavailable | quota | uncertain | recovery_required | ended | other` (`quota` added during implementation because #422 names quota failures), and allowlist `save_issue`. Verify every known storage reason and an arbitrary string in `tests/unit/dungeonTelemetry.test.ts`.
 - [x] 2.2 Report `save_write` (with `save_issue`, including exclusive-access refusal), `save_read` (invalid/unavailable inspection), `save_remove` and `save_reset` from the existing `DungeonSession` failure branches only. Verify with stub-sink unit tests, including that blocked moves and rejected commands report nothing.
 - [x] 2.3 Report `scene_load` from dungeon `failedLoad` and `encounter_start` when encounter construction fails in `startDungeonApp.ts`/`DungeonSession`. Verify with a unit or browser fault-injection case.
 - [x] 2.4 Confirm no telemetry call is awaited or changes write-lock order (`git diff` review), and run `npm run test:unit -- tests/unit/telemetry.test.ts tests/unit/dungeonTelemetry.test.ts` plus the existing DungeonSession unit tests.
@@ -30,5 +30,5 @@ Branch: `work/issue-422-dungeon-telemetry`
 
 ## 5. PR readiness
 
-- [ ] 5.1 Run `npm run verify:pr` (types, build, units, PR journeys) and `git diff --check`; record results bound to the final commit.
+- [x] 5.1 Run `npm run verify:pr` (types, build, units, PR journeys) and `git diff --check`; record results bound to the final commit.
 - [ ] 5.2 Record increment status and remaining increments 2–4 on #422; open a ready-for-review PR with `Refs #422`.
