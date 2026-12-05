@@ -26,6 +26,11 @@ export function resolveAppEntry(pathname: string, search = '', base = '/'): AppE
   const invalid = path !== root || new URLSearchParams(search).has('game');
   return { route: 'menu', persistent: false, ...(invalid ? { redirectToMenu: true as const } : {}) };
 }
+/** Routes with an approved collection taxonomy. The transient `/dungeon` testing entry,
+ * the menu and the /qbert prototype stay excluded; only the persistent dungeon collects. */
+export function telemetryEligible(entry: AppEntry): entry is AppEntry & { route: 'battle' | 'run' | 'map' | 'dungeon' } {
+  return entry.route === 'battle' || entry.route === 'run' || entry.route === 'map' || entry.route === 'dungeon' && entry.persistent;
+}
 export function classifyRoute(pathname: string, search = '', base = '/'): AppRoute {
   return resolveAppEntry(pathname, search, base).route;
 }

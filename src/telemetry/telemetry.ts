@@ -5,7 +5,9 @@ export const events = ['app_entered', 'battle_started', 'battle_continued', 'bat
 export type TelemetryEvent = typeof events[number];
 export const rewardChoices = ['healing_draught', 'warding_charm', 'aiming_charm', 'revive_kit'] as const;
 export type Failure = 'application_load' | 'scene_load' | 'battle_resolution' | 'encounter_start' | 'run_boundary' | 'save_read' | 'save_write' | 'save_remove' | 'save_reset' | 'runtime_error' | 'unhandled_rejection' | 'verification';
-export interface Context { visibility?: 'visible' | 'hidden'; route?: 'battle' | 'run' | 'map'; phase?: 'entry' | 'player' | 'enemy' | 'presenting' | 'ended' | 'error' | 'disposed' | 'battle' | 'reward' | 'victory' | 'defeat'; encounter?: number }
+export const saveIssues = ['conflict', 'exclusive_access', 'unavailable', 'quota', 'uncertain', 'recovery_required', 'ended', 'other'] as const;
+export type SaveIssue = typeof saveIssues[number];
+export interface Context { visibility?: 'visible' | 'hidden'; route?: 'battle' | 'run' | 'map' | 'dungeon'; phase?: 'entry' | 'player' | 'enemy' | 'presenting' | 'ended' | 'error' | 'disposed' | 'battle' | 'reward' | 'victory' | 'defeat' | 'exploration'; encounter?: number; save_issue?: SaveIssue }
 export interface Properties extends Context { outcome?: 'victory' | 'defeat'; choice?: typeof rewardChoices[number]; operation?: 'read' | 'write' | 'remove' | 'reset';
   generation_duration_ms?: number; generation_attempts?: number;
   generation_status?: 'generated' | 'fallback' | 'failed'; generation_context?: 'entry' | 'resume';

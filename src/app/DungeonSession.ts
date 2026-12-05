@@ -12,6 +12,7 @@ import { ActivePlaytime } from './ActivePlaytime';
 import { dungeonContent } from '../content/dungeon';
 import { isRankedDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
+import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import { autoCollectDungeon, victoryAutoCollectIntent, type DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
 
 /** Describe the accepted transfer, including pickups that accompany a stair step. */
@@ -75,6 +76,7 @@ export class DungeonSession {
     this.history = storage ? history : null;
     if (this.history) this.history.onChange = () => { if (!this.disposed) this.report(this.message, this.lootMessage); };
     if (!storage) this.message = 'Testing dungeon. Progress resets on reload.';
+    syncDungeonTelemetryPhase(this.current.phase);
   }
   get snapshot() { return structuredClone(this.current); }
   /** Commands need only copied scalar identity; keep the full state private. */
@@ -97,10 +99,11 @@ export class DungeonSession {
       this.expectedBackup = undefined;
       this.savedRevision = state.revision; this.savedActiveMs = state.stats?.activeMs ?? 0;
       this.storage.clearClockCheckpoint();
-    }
+    } else reportDungeonFailure('save_write', state.phase, classifySaveIssue(result.reason));
     return result;
   }
   private report(text: string, loot = '') {
+    syncDungeonTelemetryPhase(this.current.phase);
     this.message = text;
     this.lootMessage = loot;
     try { this.onChange?.(); } catch { /* Observers cannot undo state. */ }
@@ -149,6 +152,7 @@ export class DungeonSession {
   } = {}): Promise<T> {
     const pending = new Promise<T>(resolve => {
       const unavailable = (contended = false) => {
+        reportDungeonFailure('save_write', this.current.phase, 'exclusive_access');
         reportUnavailable(contended
           ? 'Progress unsaved: another tab is saving. Open Save recovery to review the latest progress.'
           : 'Progress unsaved: exclusive save access unavailable. Open Save recovery to retry or export.');
@@ -216,6 +220,7 @@ export class DungeonSession {
       const owned = ranked?.owns(this.current);
       const result = storage?.end(this.current, this.expectedPrimary, this.expectedBackup, record);
       if (result && !result.ok) {
+        reportDungeonFailure('save_write', this.current.phase, classifySaveIssue(result.reason));
         this.report(`End Run refused: ${result.reason}. Current progress retained. Review saved progress before retrying.`);
         return false;
       }
@@ -306,7 +311,7 @@ export class DungeonSession {
       if (!this.publishSpatial(startDungeonBattle(this.current))) return null;
     }
     if (this.current.phase !== 'battle' || !this.current.activeBattle) return null;
-    const entry = this.snapshot, source = dungeonBattle(entry); if (!source) return null;
+    const entry = this.snapshot, source = dungeonBattle(entry); if (!source) { reportDungeonFailure('encounter_start', this.current.phase); return null; }
     this.victoryNotice = '';
     let session: BattleSession;
     const accepted = (_state?: BattleState, batch?: AcceptedBattle, decision?: ReplayCommand) => {
@@ -314,6 +319,7 @@ export class DungeonSession {
       this.capturePlaytime(session.state.outcome === 'ongoing' ? undefined : false);
       const next = acceptDungeonBattle(this.current, session.state);
       if (!next.ok) {
+        reportDungeonFailure('run_boundary', this.current.phase);
         session.dispose();
         this.boundaryError = `Dungeon boundary rejected: ${next.reason}. Open Save recovery to continue`;
         this.report(this.message);
@@ -355,7 +361,15 @@ export class DungeonSession {
       state: { ...next.state, stats: { ...this.current.stats! } } }, input, true);
     return this.publishSpatial(next, input, true);
   }
-  inspect() { if (!this.storage) throw Error('Testing dungeons have no save storage'); const review = this.storage.inspect(); this.review = review; return review; }
+  inspect() {
+    if (!this.storage) throw Error('Testing dungeons have no save storage');
+    const review = this.storage.inspect(); this.review = review;
+    for (const slot of [review.primary, review.backup]) {
+      if (slot.status === 'invalid' || slot.status === 'unavailable')
+        reportDungeonFailure('save_read', this.current.phase, slot.status === 'invalid' ? 'recovery_required' : 'unavailable');
+    }
+    return review;
+  }
   continue(review: DungeonInspection, slot: DungeonSlot | null = resumableDungeonSlot(review)) {
     if (!this.storage || this.disposed || review !== this.review || slot === null) return false;
     const selected = resumableDungeonSave(review, slot);
@@ -518,6 +532,7 @@ export class DungeonSession {
     const reviewed = review[slot];
     const result = this.storage.remove(slot, reviewed.text, reviewed.status === 'valid' ? reviewed.checkpoint ?? null : null);
     this.review = null;
+    if (!result.ok) reportDungeonFailure('save_remove', this.current.phase, classifySaveIssue(result.reason));
     this.report(result.ok ? 'Reviewed save removed. Retry saving to preserve current progress.' : `Removal refused: ${result.reason}`); return result.ok;
   }
   async replace(review: DungeonInspection, id: string, seed: number, admission?: RankedDungeonAdmission): Promise<boolean> {
@@ -550,6 +565,7 @@ export class DungeonSession {
     }
     const next = admission ? freshDungeon(id, seed, admission.ruleset.encounterPolicy, true) : freshLocalDungeon(id, seed);
     if (admission && !this.ranked?.begin(admission, next)) {
+      reportDungeonFailure('save_reset', this.current.phase, 'unavailable');
       this.report('Ranked replay storage is unavailable.');
       return false;
     }
@@ -560,6 +576,7 @@ export class DungeonSession {
     const result = this.storage.replace(review, next, prepare);
     this.review = null;
     if (!result.ok) {
+      reportDungeonFailure('save_reset', this.current.phase, classifySaveIssue(result.reason));
       this.report(`Reset refused: ${result.reason}. Review saved progress before retrying.`);
       return false;
     }

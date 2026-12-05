@@ -15,6 +15,7 @@ import { menuReturnLink, confirmMenuDeparture } from '../ui/menuReturn';
 import { DungeonMap, dungeonBiomeLabel, dungeonEncounterLabel } from '../ui/dungeonMap';
 import '../style.css';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
+import { reportDungeonFailure } from '../telemetry/dungeon';
 import { DungeonSession } from './DungeonSession';
 import { DelayedDungeonStep } from './DelayedDungeonStep';
 import { createDungeonEngineLoad } from './dungeonEngineLoad';
@@ -529,6 +530,7 @@ function whenVisible(generation:number,run:()=>void){
 }
 function failedLoad(generation:number){
  if(!live||generation!==loadGeneration)return;
+ reportDungeonFailure('scene_load',session.phase);
  stop();loadError=true;render();screen.querySelector<HTMLElement>('#dungeon-load-error')?.focus();
 }
 function rememberDefeat(battleLog: string) {
@@ -647,6 +649,7 @@ async function start(){
      playtime?.sync();
     },message=>{
      if(!live||generation!==loadGeneration)return;
+     reportDungeonFailure('scene_load',session.phase);
      status.textContent=`Error: ${message}. Reload to retry.`;status.setAttribute('role','alert');restart.disabled=false;
      container.dataset.ready='false';playtime?.sync();
     },host),true);
