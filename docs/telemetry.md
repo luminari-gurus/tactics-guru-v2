@@ -37,6 +37,10 @@ Private `POSTHOG_CLI_*` upload credentials and the source-map upload build step 
 | `reward_chosen` | Accepted reward claim; rejected/stale claims do not emit | choice, phase, encounter |
 | `run_outcome` | Accepted final victory or defeat | outcome, phase, encounter |
 | `save_recovery_failed` | Inspection finds damaged/unavailable storage | operation |
+| `dungeon_started` | Accepted fresh dungeon: successful replacement/new run, or explicit unsaved play | phase, floor_band, mode, persistence |
+| `dungeon_continued` | Accepted dungeon Continue (primary or backup); `phase=battle` is an active-battle resume | phase, floor_band, slot, mode |
+| `dungeon_floor_entered` | Published stair travel | phase, floor_band, direction, first_visit, mode |
+| `dungeon_floor_cleared` | Accepted victory that unlocks a floor's descent | phase, floor_band, mode |
 | `$exception` | Uncaught error, unhandled rejection or bounded handled failure | failure, phase, encounter, visibility; sanitized exception list |
 
 Common properties are `route` (`battle`, `run`, `map`, `dungeon`), `release` (build commit), `build_dirty` (boolean), and `visibility` (`visible`, `hidden`). `encounter` is a zero-based index 0–2; `outcome` is `victory` or `defeat`. `choice` is `healing_draught`, `warding_charm` or `aiming_charm`. `operation` is `read`, `write`, `remove` or `reset`. Phase values are the existing session phases plus `entry`; dungeon reports add `exploration` (and reuse `battle`, `reward`, `defeat`). Error `failure` values are `application_load`, `scene_load`, `battle_resolution`, `encounter_start`, `run_boundary`, `save_read`, `save_write`, `save_remove`, `save_reset`, `runtime_error`, `unhandled_rejection`, and the controlled `verification`.
@@ -49,7 +53,18 @@ Events come from application/session transitions, not render/animation callbacks
 
 Issue [#422](https://github.com/luminari-gurus/tactics-guru-v2/issues/422) enables the adapter for the persistent, menu-entered dungeon (`/?game=dungeon`, including configured base paths). Telemetry starts in `src/main.ts` before the dungeon application loads, so application and scene load failures are captured. The transient `/dungeon` testing entry, the main menu and `/qbert` remain excluded (`telemetryEligible()` in `src/app/routes.ts`). Every gate above (configuration, DNT/GPC, opt-out, development/automation opt-in) still applies.
 
-**Increment 1 (current):** `app_entered` with `route=dungeon` and sanitized failures. No progression, encounter, loot or ending events are sent yet; later #422 increments define them.
+**Increments 1–2 (current):** `app_entered` with `route=dungeon`, sanitized failures, and the entry and floor-progression events below. Encounter, loot and ending events arrive in later #422 increments.
+
+### Entry and floor progression
+
+Dungeon events are new names; existing battle/run events keep their meanings. Each is sent from an accepted `DungeonSession` transition, never from rendering or input.
+
+- **Entry versus a run.** `app_entered` (`phase=entry`) marks the document opening the dungeon. `dungeon_started` marks an accepted fresh run: a successful new-dungeon replacement (`persistence=saved`, `mode=ranked` for an admitted ranked run) or explicit unsaved play (`persistence=unsaved`). A canceled or refused replacement sends nothing. When an interrupted ranked start retries and finds its replacement already saved, adopting it counts as that run's `dungeon_started` (deduplicated by run in the tab), not as a Continue.
+- **Continue.** `dungeon_continued` is sent for each accepted Continue with `slot` (`primary` or `backup`) and the resumed `phase`; `battle` identifies an active-battle resume. A rejected or stale Continue sends nothing. Each Continue, including automatic resume on reload, is an intentional new action and is not deduplicated.
+- **Floor travel.** `dungeon_floor_entered` follows a published stair step (saved first when the run saves progress), with `direction` (`descend`/`ascend`) and `first_visit`. Each published trip is sent exactly once from its single publication; revisits (`first_visit=false`) are not keyed, so they never fill the bounded ledger. A first arrival is counted once per run and floor; if a backup rollback makes an already-counted floor look new again, that arrival is sent as a revisit. Floor 1 at run start is covered by `dungeon_started`. Refused travel, ordinary steps and reloads send nothing.
+- **Floor cleared.** `dungeon_floor_cleared` is sent once per run and floor when an accepted victory leaves no required encounter on that floor (descent unlocked). The outcome is accepted before its follow-up save; a failing save is reported separately as `save_write` and does not retract the event.
+
+`floor_band` is the coarse depth `1`–`5`, `6-10`, `11-20`, `21-50` or `51+`; exact depth, run IDs, revisions and seeds only form local deduplication keys and are never sent. `mode` is `local` or `ranked`. Deduplication uses the bounded per-tab ledger described above, holding only run starts, first arrivals and floor clears: a new tab or browser session, cleared session storage, or more than 256 such keys may count a first arrival or clear again.
 
 | Failure | Dungeon boundary | Context |
 | --- | --- | --- |
