@@ -55,15 +55,15 @@ Issue [#422](https://github.com/luminari-gurus/tactics-guru-v2/issues/422) enabl
 | --- | --- | --- |
 | `application_load` | Dungeon application import fails | phase `entry` |
 | `scene_load` | Battle runtime or scene fails to load for an encounter | phase |
-| `encounter_start` | An admitted encounter cannot construct its battle | phase |
+| `encounter_start` | An admitted encounter cannot construct its battle (the player sees the encounter load error) | phase |
 | `run_boundary` | An accepted battle result is rejected by the dungeon boundary | phase |
-| `save_read` | Save inspection finds a damaged (`recovery_required`) or unavailable slot | phase, `save_issue` |
+| `save_read` | Save inspection finds a damaged, incompatible or unavailable slot (one report per inspection, most severe first) | phase, `save_issue` |
 | `save_write` | A save, step, travel or End Run write is refused, including exclusive-access refusal | phase, `save_issue` |
-| `save_remove` | A reviewed slot removal is refused | phase, `save_issue` |
-| `save_reset` | New-dungeon replacement is refused | phase, `save_issue` |
+| `save_remove` | A reviewed slot removal is refused, including exclusive-access refusal | phase, `save_issue` |
+| `save_reset` | New-dungeon replacement is refused, including exclusive-access refusal | phase, `save_issue` |
 | `runtime_error`, `unhandled_rejection` | Uncaught error or rejection | context at the time |
 
-`save_issue` is one of `conflict` (another tab changed the save), `exclusive_access` (the save lock is held elsewhere), `unavailable`, `quota`, `uncertain` (readback did not confirm the write), `recovery_required`, `ended` or `other`. It is derived from the storage result; raw reason text is never sent. Dungeon `phase` is `exploration`, `battle`, `reward` or `defeat`, with battle sub-phases (`player`, `enemy`, `presenting`) while combat runs. Blocked moves, canceled dialogs and rejected commands are not errors. Reports use the existing per-document deduplication and 20-report cap, are never awaited, and do not change save formats, write-lock order or RNG. Dungeon, run and loot IDs, seeds, coordinates, party/inventory and save contents are excluded by the allowlist.
+`save_issue` is one of `conflict` (another tab changed the save), `exclusive_access` (the save lock is held elsewhere), `unavailable`, `quota`, `uncertain` (readback did not confirm the write), `recovery_required` (damaged save), `incompatible` (save from an unsupported version), `ended` (the run already ended, for example in another tab) or `other`. It is derived from the storage result; raw reason text is never sent. Dungeon `phase` is `exploration`, `battle`, `reward` or `defeat`, with battle sub-phases (`player`, `enemy`, `presenting`, `ended` once the outcome is decided, `error` after a battle failure) on runtime errors while a battle session is live. Explicit dungeon failure reports always carry the dungeon phase the player is in, and the dungeon phase is restored once a battle ends or is disposed. Blocked moves, canceled dialogs and rejected commands are not errors. Reports use the existing per-document deduplication and 20-report cap, are never awaited, and do not change save formats, write-lock order or RNG. Dungeon, run and loot IDs, seeds, coordinates, party/inventory and save contents are excluded by the allowlist.
 
 ## Failure isolation and performance
 

@@ -450,6 +450,9 @@ export function serializeBrowserDungeonWrite(
   unavailable: (contended?: boolean) => void,
   options?: { waitForPrimary?: boolean },
 ) {
+  // Only lock acquisition failures mean unavailable; a task that started owns its own errors.
+  let started = false;
+  const run = () => { started = true; task(); };
   localWrites = localWrites.then(async () => {
     const locks = navigator.locks;
     if (!locks) { unavailable(); return; }
@@ -457,11 +460,11 @@ export function serializeBrowserDungeonWrite(
       if (!admission) { unavailable(true); return; }
       if (options?.waitForPrimary === false) {
         await locks.request(DUNGEON_KEYS.primary, { ifAvailable: true }, lock => {
-          if (!lock) unavailable(true); else task();
+          if (!lock) unavailable(true); else run();
         });
         return;
       }
-      await locks.request(DUNGEON_KEYS.primary, task);
+      await locks.request(DUNGEON_KEYS.primary, run);
     });
-  }).catch(() => unavailable());
+  }).catch(() => { if (!started) unavailable(); });
 }

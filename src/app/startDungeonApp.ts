@@ -16,7 +16,7 @@ import { DungeonMap, dungeonBiomeLabel, dungeonEncounterLabel } from '../ui/dung
 import '../style.css';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
 import { reportDungeonFailure } from '../telemetry/dungeon';
-import { DungeonSession } from './DungeonSession';
+import { DungeonSession, EncounterStartError } from './DungeonSession';
 import { DelayedDungeonStep } from './DelayedDungeonStep';
 import { createDungeonEngineLoad } from './dungeonEngineLoad';
 import { RunHistory } from './RunHistory';
@@ -528,9 +528,10 @@ function whenVisible(generation:number,run:()=>void){
  deferredStart=null;
  try {run();}catch {failedLoad(generation);}
 }
-function failedLoad(generation:number){
+function failedLoad(generation:number,error?:unknown){
  if(!live||generation!==loadGeneration)return;
- reportDungeonFailure('scene_load',session.phase);
+ // An encounter that could not be built was already reported as encounter_start.
+ if(!(error instanceof EncounterStartError))reportDungeonFailure('scene_load',session.phase);
  stop();loadError=true;render();screen.querySelector<HTMLElement>('#dungeon-load-error')?.focus();
 }
 function rememberDefeat(battleLog: string) {
@@ -657,7 +658,7 @@ async function start(){
    }catch { failedLoad(generation); }
    }));
   });
- }catch { failedLoad(generation); }
+ }catch(error){ failedLoad(generation,error); }
 }
 // Loading or rendering a persisted reward never creates an intent. The session
 // emits this only for a newly accepted victory; freeze its preference now.

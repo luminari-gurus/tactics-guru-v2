@@ -32,3 +32,10 @@ Branch: `work/issue-422-dungeon-telemetry`
 
 - [x] 5.1 Run `npm run verify:pr` (types, build, units, PR journeys) and `git diff --check`; record results bound to the final commit.
 - [x] 5.2 Record increment status and remaining increments 2–4 on #422; open a ready-for-review PR with `Refs #422`.
+
+## 6. Review follow-up (PR #703)
+
+- [x] 6.1 Report exclusive-access refusal under the caller's failure code (`save_remove`, `save_reset`), not always `save_write`.
+- [x] 6.2 Report a battle that cannot be constructed as `encounter_start` (surfacing as the encounter load error without a duplicate `scene_load`), and stop the writer serializer from treating task exceptions as lock unavailability.
+- [x] 6.3 Classify `this dungeon has already ended` as `ended`.
+- [x] 6.4 Report `save_write` with the player's current phase; send one summarized `save_read` per inspection, adding `incompatible`; restore the dungeon phase once a battle stops owning the shared context; document the `ended` and `error` battle sub-phases.

@@ -31,7 +31,8 @@ add progression, encounter, loot and ending events on top of this foundation.
   (`save_read`), save write including conflict and exclusive-access refusal
   (`save_write`), removal (`save_remove`) and replacement/reset (`save_reset`).
   Add one bounded `save_issue` property (`conflict`, `exclusive_access`,
-  `unavailable`, `uncertain`, `recovery_required`, `ended`, `other`) so save
+  `unavailable`, `quota`, `uncertain`, `recovery_required`, `incompatible`,
+  `ended`, `other`) so save
   failures are diagnosable without transmitting raw reason text.
 - Ordinary blocked moves, canceled dialogs and rejected commands are not errors.
 - Restore a mocked-ingestion browser harness (fake token, intercepted ingestion)

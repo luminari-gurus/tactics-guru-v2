@@ -1,14 +1,14 @@
 import { afterEach, assert, expect, it, vi } from 'vitest';
-import { DungeonSession } from '../../src/app/DungeonSession';
+import { DungeonSession, inspectionIssue } from '../../src/app/DungeonSession';
 import { resolveAppEntry, telemetryEligible } from '../../src/app/routes';
 import { freshDungeon, startDungeonBattle } from '../../src/domain/dungeon';
-import { createDungeonStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
-import { classifySaveIssue } from '../../src/telemetry/dungeon';
+import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite, type DungeonInspection } from '../../src/persistence/dungeonStorage';
+import { classifySaveIssue, syncDungeonTelemetryPhase } from '../../src/telemetry/dungeon';
 import { sanitizeEvent } from '../../src/telemetry/privacy';
-import { bindTelemetry, telemetryContext } from '../../src/telemetry/telemetry';
+import { bindTelemetry, setTelemetryContext, telemetryContext } from '../../src/telemetry/telemetry';
 import { atEncounter } from '../helpers/dungeonFixtures';
 
-afterEach(() => bindTelemetry());
+afterEach(() => { bindTelemetry(); vi.unstubAllGlobals(); });
 
 function memory() {
   const entries = new Map<string, string>();
@@ -52,6 +52,7 @@ it('classifies storage refusal reasons into a fixed set without raw text', () =>
   expect(classifySaveIssue('recoveryRequired')).toBe('recovery_required');
   expect(classifySaveIssue('this dungeon has ended')).toBe('ended');
   expect(classifySaveIssue('this dungeon has ended in defeat')).toBe('ended');
+  expect(classifySaveIssue('this dungeon has already ended')).toBe('ended');
   expect(classifySaveIssue('ranked replay could not be saved')).toBe('other');
   expect(classifySaveIssue('secret user text')).toBe('other');
   expect(classifySaveIssue(undefined)).toBe('other');
@@ -110,4 +111,52 @@ it('telemetry sink failures cannot change dungeon saves', async () => {
   const before = session.snapshot;
   await expect(session.save()).resolves.toBe(false);
   expect(session.snapshot).toEqual(before);
+});
+
+it('reports exclusive-access refusal of removal and reset under their own failure codes', async () => {
+  const { session } = saved((_task, unavailable) => unavailable(true));
+  const { failures } = sink();
+  expect(await session.remove('backup', session.inspect())).toBe(false);
+  expect(await session.replace(session.inspect(), 'telemetry-next', 9)).toBe(false);
+  expect(failures()).toEqual([
+    { failure: 'save_remove', route: 'dungeon', phase: 'exploration', save_issue: 'exclusive_access' },
+    { failure: 'save_reset', route: 'dungeon', phase: 'exploration', save_issue: 'exclusive_access' },
+  ]);
+});
+
+it('summarizes each inspection as one save_read report with the most severe issue', () => {
+  const slot = (status: string, reason = 'corrupt') => status === 'invalid' ? { status, text: 'x', reason } : { status, text: null };
+  const review = (primary: ReturnType<typeof slot>, backup: ReturnType<typeof slot>) => ({ primary, backup }) as unknown as DungeonInspection;
+  expect(inspectionIssue(review(slot('invalid'), slot('unavailable')))).toBe('recovery_required');
+  expect(inspectionIssue(review(slot('unavailable'), slot('invalid', 'incompatible')))).toBe('incompatible');
+  expect(inspectionIssue(review(slot('missing'), slot('unavailable')))).toBe('unavailable');
+  expect(inspectionIssue(review(slot('missing'), slot('missing')))).toBeNull();
+
+  const { session, data } = saved();
+  const { failures } = sink();
+  data.setItem(DUNGEON_KEYS.primary, 'damaged'); data.setItem(DUNGEON_KEYS.backup, 'damaged');
+  session.inspect();
+  expect(failures()).toEqual([{ failure: 'save_read', route: 'dungeon', phase: 'exploration', save_issue: 'recovery_required' }]);
+});
+
+it('restores the dungeon phase once a battle no longer owns the shared context', () => {
+  setTelemetryContext({ phase: 'player' });
+  syncDungeonTelemetryPhase('battle', true);
+  expect(telemetryContext().phase).toBe('player');
+  setTelemetryContext({ phase: 'ended' });
+  syncDungeonTelemetryPhase('battle');
+  expect(telemetryContext().phase).toBe('battle');
+});
+
+it('does not treat an exception from a started write task as lock unavailability', async () => {
+  vi.stubGlobal('navigator', { locks: { request: async (_key: string, ...args: unknown[]) => (args.at(-1) as (lock: object) => unknown)({}) } });
+  const unavailable = vi.fn();
+  serializeBrowserDungeonWrite(() => { throw Error('task defect'); }, unavailable);
+  let ran = false;
+  serializeBrowserDungeonWrite(() => { ran = true; }, unavailable);
+  await vi.waitFor(() => expect(ran).toBe(true));
+  expect(unavailable).not.toHaveBeenCalled();
+  vi.stubGlobal('navigator', { locks: { request: async () => { throw Error('lock failure'); } } });
+  serializeBrowserDungeonWrite(() => {}, unavailable);
+  await vi.waitFor(() => expect(unavailable).toHaveBeenCalledTimes(1));
 });
