@@ -70,3 +70,18 @@ Dungeon telemetry SHALL NOT block, delay or alter gameplay, save writes, write-l
 #### Scenario: Opt-out mid-run
 - **WHEN** the player disables analytics from the dungeon Privacy & analytics control
 - **THEN** no further analytics or error requests are sent from that tab or other open tabs
+
+### Requirement: Dungeon entry and floor progression events
+The game SHALL send `dungeon_started` for an accepted fresh run, `dungeon_continued` for each accepted Continue, `dungeon_floor_entered` after published stair travel and `dungeon_floor_cleared` when an accepted victory unlocks a floor's descent, each from the authoritative session transition with only bounded properties (`floor_band`, `slot`, `mode`, `persistence`, `direction`, `first_visit`).
+
+#### Scenario: Refused actions are not progress
+- **WHEN** a replacement is canceled or refused, a Continue is stale or rejected, or a travel save is refused
+- **THEN** no start, Continue or floor event is sent
+
+#### Scenario: First arrival versus revisit
+- **WHEN** the party descends to a new floor, ascends, and descends again
+- **THEN** one `dungeon_floor_entered` with `first_visit` true is sent, followed by revisits with `first_visit` false
+
+#### Scenario: Reload does not replay progress
+- **WHEN** the page reloads and the saved dungeon resumes
+- **THEN** a new `dungeon_continued` is sent and no floor event is replayed

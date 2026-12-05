@@ -15,6 +15,7 @@ import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
 import { autoCollectDungeon, victoryAutoCollectIntent, type DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
+import { trackDungeonContinued, trackDungeonProgress, trackDungeonStarted } from './dungeonProgressTelemetry';
 
 /** Describe the accepted transfer, including pickups that accompany a stair step. */
 function pickupFeedback(before: DungeonState, after: DungeonState, cell: number) {
@@ -272,7 +273,13 @@ export class DungeonSession {
       return true;
     }, false);
   }
-  playUnsaved() { if (!this.storage) return; this.unsaved = true; this.started = true; this.report('Playing unsaved. Floor travel requires saving; open Save recovery.'); }
+  playUnsaved() {
+    if (!this.storage) return;
+    const fresh = !this.started;
+    this.unsaved = true; this.started = true;
+    if (fresh) trackDungeonStarted(this.current, false, false);
+    this.report('Playing unsaved. Floor travel requires saving; open Save recovery.');
+  }
   private publishSpatial(candidate: ReturnType<typeof stepDungeon>, input?: RankedDungeonInput, preparation = false) {
     if (!candidate.ok) { this.report(`Movement refused: ${{blockedStep:'Choose an adjacent walkable cell',staleBoundary:'The floor changed; choose again',wrongPhase:'Finish the current encounter or reward first',remoteEncounter:'Walk onto the available encounter marker',resourceLimit:'Progress has reached a storage or counter limit'}[candidate.reason] ?? 'This step is unavailable'}. Nothing changed.`); return false; }
     const traveling = candidate.state.depth !== this.current.depth;
@@ -284,8 +291,11 @@ export class DungeonSession {
     }
     const feedback = candidate.state.phase === 'battle' ? '' : pickupFeedback(this.current, candidate.state,
       candidate.state.floors[this.current.depth - 1].position);
+    const previous = this.current;
     this.battle?.dispose(); this.battle = null; this.current = candidate.state; this.started = true; this.review = null;
     this.progressSaved = this.storage !== null && !this.unsaved;
+    // Only a published candidate counts as progress; refusals returned above.
+    trackDungeonProgress(previous, this.current, this.ranked?.isActive ?? false);
     if (traveling) this.victoryNotice = '';
     const status = !this.storage ? 'Testing dungeon. Progress resets on reload.' : this.unsaved ? 'Playing unsaved. Floor travel requires saving; open Save recovery.' :
       preparation ? 'Dungeon saved on this device' : traveling ? 'Travel saved on this device' : 'Exploration saved on this device';
@@ -359,6 +369,8 @@ export class DungeonSession {
       const previous = this.current;
       this.current = this.storage && batch ? { ...next.state, stats: acceptBattleStats(
         this.current.stats ?? freshRunStats('since-upgrade'), dungeonProgressStats(this.current).battlesWon, batch) } : next.state;
+      // The outcome is accepted here; its follow-up save is reported separately if it fails.
+      trackDungeonProgress(previous, this.current, this.ranked?.isActive ?? false);
       if (decision) this.ranked?.record({ type: 'combat', decision });
       this.review = null;
       if (session.state.outcome !== 'ongoing') this.completedBattle = { entry, selection: source.selection, state: session.state, replay: session.replay, continuation: session.continuation, events: session.events };
@@ -406,6 +418,7 @@ export class DungeonSession {
     // Explicit Continue abandons this live lineage, including its staged clock.
     if (this.started) this.storage.clearClockCheckpoint();
     this.adoptSavedDungeon(review, slot, selected);
+    trackDungeonContinued(this.current, slot, this.ranked?.isActive ?? false);
     this.report(slot === 'backup' ? 'Continued backup; some progress may be lost.' : 'Continued saved dungeon');
     const recovered = this.storage.clockCheckpoint(this.current.id, review.primary.text, this.expectedBackup);
     if (recovered > this.savedActiveMs) {
@@ -617,6 +630,7 @@ export class DungeonSession {
     this.expectedPrimary = this.storage.lastSavedText();
     this.progressSaved = true; this.savedRevision = next.revision; this.savedActiveMs = 0;
     this.storage.clearClockCheckpoint();
+    trackDungeonStarted(next, !!admission, true);
     this.report(retired ? 'Dungeon saved on this device' : 'Dungeon saved. The previous ranked attempt could not be closed.');
     return true;
   }

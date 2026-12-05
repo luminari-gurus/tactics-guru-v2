@@ -40,3 +40,10 @@ Branch: `work/issue-422-dungeon-telemetry`
 - [x] 6.3 Classify `this dungeon has already ended` as `ended`.
 - [x] 6.4 Report `save_write` with the player's current phase; send one summarized `save_read` per inspection, adding `incompatible`; restore the dungeon phase once a battle stops owning the shared context; document the `ended` and `error` battle sub-phases.
 - [x] 6.5 Restore the dungeon phase when the battle screen stops, so a finished battle's `ended` sub-phase does not linger; tell the player when a write task fails unexpectedly instead of failing silently.
+
+## 7. Increment 2: entry and floor progression (stacked on PR #703)
+
+- [x] 7.1 Add `dungeon_started`, `dungeon_continued`, `dungeon_floor_entered` and `dungeon_floor_cleared` with allowlisted `floor_band`, `slot`, `mode`, `persistence`, `direction` and `first_visit`. Verify sanitization in `tests/unit/dungeonProgressTelemetry.test.ts`.
+- [x] 7.2 Emit from accepted `DungeonSession` transitions only (replacement, unsaved play, Continue, published spatial state, accepted battle). Verify refused replacement, stale Continue and refused travel send nothing, and first arrival versus revisit keys.
+- [x] 7.3 Add a mocked-ingestion browser journey: Continue, descend (first visit), ascend and descend (revisits), reload without replay, on desktop Chromium and iPhone WebKit emulation.
+- [x] 7.4 Document the events, bands and deduplication limits in `docs/telemetry.md` and `docs/dungeon.md`.

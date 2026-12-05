@@ -1,9 +1,9 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { floorMap, freshDungeon, startDungeonBattle } from '../src/domain/dungeon';
-import { atEncounter } from './helpers/dungeonFixtures';
+import { atEncounter, atStairApproach, dungeonJourney } from './helpers/dungeonFixtures';
 import { neighbors, poiCell } from '../src/domain/exploration';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
-import { dungeonSnapshot, openSavedDungeon } from './helpers/dungeonTraversal';
+import { dungeonSnapshot, expectDungeonResumed, openSavedDungeon, reenterDungeonStair, walkDungeon } from './helpers/dungeonTraversal';
 
 // Run only through playwright.telemetry.config.ts: fake token, automation opt-in, mocked ingestion.
 type Sent = { event: string; properties: Record<string, unknown> };
@@ -17,6 +17,7 @@ async function ingest(context: BrowserContext, blocked = false) {
   });
   return sent;
 }
+const named = (sent: Sent[], event: string) => sent.filter(item => item.event === event).map(item => item.properties);
 const failures = (sent: Sent[]) => sent.filter(item => item.event === '$exception').map(item => item.properties);
 
 /** One real keyboard step to a free neighbouring cell; returns the accepted revision. */
@@ -122,4 +123,36 @@ test('blocked ingestion leaves the dungeon playable and saving', async ({ page, 
   await expect.poll(async () => (await dungeonSnapshot(page)).floors[state.depth - 1].position).toBe(target);
   await expect(page.locator('#dungeon-screen')).toContainText('Exploration saved on this device');
   await expect(page.locator('#dungeon-load-error')).toHaveCount(0);
+});
+
+test('Continue and floor travel report accepted progression once, without replay on reload', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const sent = await ingest(context);
+  const journey = dungeonJourney(5, 1); expect(journey.won).toBe(true);
+  const start = atStairApproach(journey.state);
+  await openSavedDungeon(page, start);
+  await expect.poll(() => named(sent, 'dungeon_continued').length).toBe(1);
+  expect(named(sent, 'dungeon_continued')[0]).toMatchObject({ route: 'dungeon', phase: 'exploration', floor_band: '1', slot: 'primary', mode: 'local' });
+
+  await walkDungeon(page, start.floors[0].descriptor.downstairs);
+  await expect.poll(async () => (await dungeonSnapshot(page)).depth).toBe(2);
+  await reenterDungeonStair(page, 'ascend');
+  await expect.poll(async () => (await dungeonSnapshot(page)).depth).toBe(1);
+  await reenterDungeonStair(page, 'descend');
+  await expect.poll(async () => (await dungeonSnapshot(page)).depth).toBe(2);
+  await expect.poll(() => named(sent, 'dungeon_floor_entered').length).toBe(3);
+  expect(named(sent, 'dungeon_floor_entered').map(({ floor_band, direction, first_visit }) => ({ floor_band, direction, first_visit }))).toEqual([
+    { floor_band: '2', direction: 'descend', first_visit: true },
+    { floor_band: '1', direction: 'ascend', first_visit: false },
+    { floor_band: '2', direction: 'descend', first_visit: false },
+  ]);
+
+  await page.reload();
+  await expectDungeonResumed(page);
+  await expect.poll(() => named(sent, 'dungeon_continued').length).toBe(2);
+  await page.waitForTimeout(500);
+  expect(named(sent, 'dungeon_floor_entered')).toHaveLength(3);
+  expect(named(sent, 'dungeon_floor_cleared')).toHaveLength(0);
+  expect(JSON.stringify(sent)).not.toMatch(/biome-journey|"depth"|"revision"|"seed"/);
+  expect(failures(sent)).toEqual([]);
 });
