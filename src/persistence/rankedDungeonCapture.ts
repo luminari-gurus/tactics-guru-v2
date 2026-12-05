@@ -438,7 +438,9 @@ export class RankedDungeonCapture {
       // and block encounter publication. Network acknowledgements run after
       // the lock is released.
       const pending = !globalThis.navigator?.locks ? collect() : await new Promise<ReturnType<typeof collect> | null>(resolve => {
-        serializeBrowserDungeonWrite(() => resolve(collect()), contended => resolve(contended ? null : []), { waitForPrimary: false });
+        // A storage error inside the lock must settle this flush; null schedules the bounded retry.
+        serializeBrowserDungeonWrite(() => { try { resolve(collect()); } catch { resolve(null); } },
+          contended => resolve(contended ? null : []), { waitForPrimary: false });
       });
       if (pending === null) {
         // Bounded backoff; durable journals remain for future focus/online flushes.

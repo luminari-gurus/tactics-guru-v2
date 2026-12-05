@@ -457,3 +457,31 @@ test('retirement flush skips a held primary lock instead of blocking later write
     vi.unstubAllGlobals();
   }
 });
+
+test('a retirement flush settles on a storage error inside the writer lock and retries once storage recovers', async () => {
+  vi.stubGlobal('navigator', { locks: { request(_name: string, ...args: unknown[]) {
+    return Promise.resolve((args.at(-1) as (lock: object) => unknown)({}));
+  } } });
+  try {
+    const { account, calls, start } = rankedFixture();
+    let broken = false;
+    const entries: Record<string, string> = {};
+    const storage = Object.create({
+      getItem(key: string) { if (broken) throw Error('storage failed'); return entries[key] ?? null; },
+      setItem(key: string, value: string) { if (broken) throw Error('storage failed'); entries[key] = value; Object.defineProperty(this, key, { value, configurable: true, enumerable: true }); },
+      removeItem(key: string) { delete entries[key]; Reflect.deleteProperty(this, key); },
+    }) as Storage;
+    const ranked = new RankedDungeonCapture(account, () => storage);
+    expect(ranked.begin(admission, start)).toBe(true);
+    ranked.attach(start);
+    expect(ranked.retire(start, 'abandoned')).toBe(true);
+    broken = true;
+    await expect(ranked.flushRetirements()).resolves.toBeUndefined();
+    expect(calls).toEqual([]);
+    broken = false;
+    await vi.waitFor(() => expect(calls).toEqual([[admission.playerId, start.id, 'abandoned']]));
+    await ranked.flushRetirements();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
