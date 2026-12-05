@@ -31,4 +31,4 @@ Branch: `work/issue-422-dungeon-telemetry`
 ## 5. PR readiness
 
 - [x] 5.1 Run `npm run verify:pr` (types, build, units, PR journeys) and `git diff --check`; record results bound to the final commit.
-- [ ] 5.2 Record increment status and remaining increments 2–4 on #422; open a ready-for-review PR with `Refs #422`.
+- [x] 5.2 Record increment status and remaining increments 2–4 on #422; open a ready-for-review PR with `Refs #422`.
