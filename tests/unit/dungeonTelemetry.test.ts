@@ -8,7 +8,7 @@ import { sanitizeEvent } from '../../src/telemetry/privacy';
 import { bindTelemetry, setTelemetryContext, telemetryContext } from '../../src/telemetry/telemetry';
 import { atEncounter } from '../helpers/dungeonFixtures';
 
-afterEach(() => { bindTelemetry(); vi.unstubAllGlobals(); });
+afterEach(() => { bindTelemetry(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function memory() {
   const entries = new Map<string, string>();
@@ -159,4 +159,27 @@ it('does not treat an exception from a started write task as lock unavailability
   vi.stubGlobal('navigator', { locks: { request: async () => { throw Error('lock failure'); } } });
   serializeBrowserDungeonWrite(() => {}, unavailable);
   await vi.waitFor(() => expect(unavailable).toHaveBeenCalledTimes(1));
+});
+
+it('restores the dungeon phase once the battle session is no longer live', async () => {
+  const { session } = saved(undefined, true);
+  const battle = await session.startEncounter();
+  assert(battle);
+  expect(telemetryContext().phase).toBe('player');
+  session.syncTelemetryPhase();
+  expect(telemetryContext().phase).toBe('player');
+  battle.dispose();
+  session.syncTelemetryPhase();
+  expect(telemetryContext().phase).toBe('battle');
+});
+
+it('tells the player when a write task fails unexpectedly, without reporting a save failure', async () => {
+  const { session } = saved();
+  const { failures } = sink();
+  const rethrown = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation(() => {});
+  vi.spyOn(session as unknown as { stepNow: () => boolean }, 'stepNow').mockImplementation(() => { throw Error('task defect'); });
+  expect(await session.step({ ...session.spatialBoundary, destination: -1 })).toBe(false);
+  expect(session.status).toContain('an unexpected error occurred');
+  expect(failures()).toEqual([]);
+  expect(rethrown).toHaveBeenCalledOnce();
 });

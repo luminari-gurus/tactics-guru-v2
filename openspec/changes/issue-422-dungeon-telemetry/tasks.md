@@ -39,3 +39,4 @@ Branch: `work/issue-422-dungeon-telemetry`
 - [x] 6.2 Report a battle that cannot be constructed as `encounter_start` (surfacing as the encounter load error without a duplicate `scene_load`), and stop the writer serializer from treating task exceptions as lock unavailability.
 - [x] 6.3 Classify `this dungeon has already ended` as `ended`.
 - [x] 6.4 Report `save_write` with the player's current phase; send one summarized `save_read` per inspection, adding `incompatible`; restore the dungeon phase once a battle stops owning the shared context; document the `ended` and `error` battle sub-phases.
+- [x] 6.5 Restore the dungeon phase when the battle screen stops, so a finished battle's `ended` sub-phase does not linger; tell the player when a write task fails unexpectedly instead of failing silently.

@@ -115,8 +115,10 @@ export class DungeonSession {
     return result;
   }
   private get battleLive() { return !!this.battle && !['ended', 'disposed'].includes(this.battle.phase); }
+  /** Restore the dungeon phase in shared telemetry context unless a live battle owns it. */
+  syncTelemetryPhase() { syncDungeonTelemetryPhase(this.current.phase, this.battleLive); }
   private report(text: string, loot = '') {
-    syncDungeonTelemetryPhase(this.current.phase, this.battleLive);
+    this.syncTelemetryPhase();
     this.message = text;
     this.lootMessage = loot;
     try { this.onChange?.(); } catch { /* Observers cannot undo state. */ }
@@ -178,6 +180,7 @@ export class DungeonSession {
         // serializer never misreports it, and let the caller see an encounter failure.
         try { resolve(task()); } catch (error) {
           if (error instanceof EncounterStartError) { reject(error); return; }
+          this.report('Progress may be unsaved: an unexpected error occurred. Open Save recovery to review or export.');
           resolve(failure);
           queueMicrotask(() => { throw error; });
         }

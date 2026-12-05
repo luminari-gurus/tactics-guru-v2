@@ -135,7 +135,7 @@ function evidence(state:DungeonState=session.snapshot){
   publishedBattleRecord=session.completedBattle;
  }
 }
-function stop(){cancelAutomaticStep();clearBattleLogExport();defeatScreen=null;defeatRankedStatus=undefined;loadGeneration++;deferredStart=null;loading=false;loadError=false;playing=false;host=null;engine?.scene.stop('battle');engine?.pause();controls.hidden=true;container.style.visibility='hidden';playtime?.sync();}
+function stop(){cancelAutomaticStep();clearBattleLogExport();defeatScreen=null;defeatRankedStatus=undefined;loadGeneration++;deferredStart=null;loading=false;loadError=false;playing=false;host=null;engine?.scene.stop('battle');engine?.pause();controls.hidden=true;container.style.visibility='hidden';playtime?.sync();session.syncTelemetryPhase();}
 const goToMenu = () => location.replace(routeHref('menu', import.meta.env.BASE_URL));
 let endingRun=false;
 function requestEndRun(invoker: HTMLButtonElement){
