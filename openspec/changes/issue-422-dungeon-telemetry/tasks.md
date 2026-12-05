@@ -40,7 +40,7 @@ Branch: `work/issue-422-dungeon-telemetry`
 - [x] 6.3 Classify `this dungeon has already ended` as `ended`.
 - [x] 6.4 Report `save_write` with the player's current phase; send one summarized `save_read` per inspection, adding `incompatible`; restore the dungeon phase once a battle stops owning the shared context; document the `ended` and `error` battle sub-phases.
 - [x] 6.5 Restore the dungeon phase when the battle screen stops, so a finished battle's `ended` sub-phase does not linger; tell the player when a write task fails unexpectedly instead of failing silently.
-- [x] 6.5 Settle the ranked retirement flush when its writer-lock task throws (so it no longer depends on the serializer reporting unavailability), and retry once storage recovers. Verify with a ranked-capture unit test that hangs without the fix.
+- [x] 6.6 Settle the ranked retirement flush when its writer-lock task throws (so it no longer depends on the serializer reporting unavailability), and retry once storage recovers. Verify with a ranked-capture unit test that hangs without the fix.
 
 ## 7. Increment 2: entry and floor progression (stacked on PR #703)
 
