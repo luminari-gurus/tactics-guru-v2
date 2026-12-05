@@ -1,5 +1,5 @@
 import { bindTelemetry, reportFailure, track, setTelemetryContext, telemetryContext, type Context, type Failure } from './telemetry';
-import { classifyRoute } from '../app/routes';
+import { resolveAppEntry, telemetryEligible, type AppEntry } from '../app/routes';
 
 const OPT_OUT = 'tactics-guru:telemetry-opt-out';
 export function collectionAllowed(env: Record<string, unknown>, signals: { automated: boolean; dnt: boolean; optedOut: boolean; local?: boolean }): boolean {
@@ -34,14 +34,14 @@ export function allowTelemetryNextVisit() {
 }
 let initialized = false;
 let stopped = false;
-export function startTelemetry() {
+export function startTelemetry(entry: AppEntry = resolveAppEntry(location.pathname, location.search, import.meta.env.BASE_URL)) {
   if (initialized) return;
   initialized = true;
   try {
     const env = import.meta.env;
     if (!browserCollectionAllowed(env)) return;
-    const route = classifyRoute(location.pathname, location.search, env.BASE_URL);
-    if(route==='menu'||route==='dungeon'||route==='qbert')return;
+    if (!telemetryEligible(entry)) return;
+    const { route } = entry;
     accepting = true;
     const context: Context = { route, phase: 'entry' };
     setTelemetryContext({ ...context, visibility: document.hidden ? 'hidden' : 'visible' });
