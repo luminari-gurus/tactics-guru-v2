@@ -49,3 +49,10 @@ Branch: `work/issue-422-dungeon-telemetry`
 - [x] 7.3 Add a mocked-ingestion browser journey: Continue, descend (first visit), ascend and descend (revisits), reload without replay, on desktop Chromium and iPhone WebKit emulation.
 - [x] 7.4 Document the events, bands and deduplication limits in `docs/telemetry.md` and `docs/dungeon.md`.
 - [x] 7.5 Review follow-up (PR #704): send revisits unkeyed so a rollback-rewound revision cannot drop them or fill the ledger; send a repeated first arrival after rollback as a revisit (`resolveKeyedEvent` fallback in the shared `src/telemetry/ledger.ts`); count an installed ranked admission as `dungeon_started`; limit floor-clear detection to the affected floor; replace the timed reload check with an order-based signal. Verify with rollback and replay unit tests through the real ledger.
+
+## 8. Increment 3: encounters and loot
+
+- [x] 8.1 Add `dungeon_encounter_started`, `dungeon_encounter_resumed`, `dungeon_encounter_outcome`, `dungeon_loot_dropped` and `dungeon_loot_collected` with allowlisted `encounter_slot` (0–3), `encounter_kind`, `dungeon_biome`, `item_kind` and `pickup_mode`. Verify sanitization in `tests/unit/dungeonEncounterLootTelemetry.test.ts`.
+- [x] 8.2 Derive encounter and loot events from accepted transitions (published spatial state with its pickup mode, accepted battle results, restored battle openings), using the actual slot. Verify fresh versus restored entry, out-of-order slot victory, defeat, replay deduplication, manual/automatic/stair pickup, full inventory and capacity retry, refused save, and legacy reward claims.
+- [x] 8.3 Add a mocked-ingestion browser case: resumed battle, real final command, outcome, dropped loot and automatic pickup, on desktop Chromium and iPhone WebKit emulation.
+- [x] 8.4 Document encounter and loot events in `docs/telemetry.md` and `docs/dungeon.md`.

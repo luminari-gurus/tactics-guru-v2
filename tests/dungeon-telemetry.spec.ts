@@ -1,9 +1,10 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { floorMap, freshDungeon, startDungeonBattle } from '../src/domain/dungeon';
-import { atEncounter, atStairApproach, dungeonJourney } from './helpers/dungeonFixtures';
+import { atEncounter, atStairApproach, dungeonGroundVictoryBoundary, dungeonJourney } from './helpers/dungeonFixtures';
+import { playCommand } from './helpers/battlePolicy';
 import { neighbors, poiCell } from '../src/domain/exploration';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
-import { dungeonSnapshot, expectDungeonResumed, openSavedDungeon, reenterDungeonStair, walkDungeon } from './helpers/dungeonTraversal';
+import { DUNGEON_OUTCOME_TIMEOUT_MS, dungeonSnapshot, expectDungeonResumed, openSavedDungeon, reenterDungeonStair, walkDungeon } from './helpers/dungeonTraversal';
 
 // Run only through playwright.telemetry.config.ts: fake token, automation opt-in, mocked ingestion.
 type Sent = { event: string; properties: Record<string, unknown> };
@@ -158,5 +159,27 @@ test('Continue and floor travel report accepted progression once, without replay
   expect(named(sent, 'dungeon_floor_entered')).toHaveLength(4);
   expect(named(sent, 'dungeon_floor_cleared')).toHaveLength(0);
   expect(JSON.stringify(sent)).not.toMatch(/biome-journey|"depth"|"revision"|"seed"/);
+  expect(failures(sent)).toEqual([]);
+});
+
+test('a resumed battle reports its outcome, dropped loot and automatic pickup once each', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const sent = await ingest(context);
+  const witness = dungeonGroundVictoryBoundary(28);
+  if (!witness) throw Error('Missing real contact/victory boundary');
+  await openSavedDungeon(page, witness.snapshot);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+  await expect.poll(() => named(sent, 'dungeon_encounter_resumed').length).toBe(1);
+  await playCommand(page, witness.command);
+  await expect(page.locator('#dungeon-map')).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
+  // Automatic collection is on by default: one delayed ordinary step picks the loot up.
+  await expect.poll(() => named(sent, 'dungeon_loot_collected').length, { timeout: 15_000 }).toBe(1);
+  const slot = witness.snapshot.encounterEntry!.slot;
+  expect(named(sent, 'dungeon_encounter_resumed')[0]).toMatchObject({ route: 'dungeon', phase: 'battle', encounter_slot: slot, floor_band: '1' });
+  expect(named(sent, 'dungeon_encounter_outcome')).toEqual([expect.objectContaining({ outcome: 'victory', encounter_slot: slot })]);
+  expect(named(sent, 'dungeon_loot_dropped')).toEqual([expect.objectContaining({ encounter_slot: slot, item_kind: expect.any(String) })]);
+  expect(named(sent, 'dungeon_loot_collected')[0]).toMatchObject({ pickup_mode: 'auto' });
+  expect(named(sent, 'dungeon_encounter_started')).toEqual([]);
+  expect(JSON.stringify(sent)).not.toMatch(/dungeon-browser-fixture|:loot"|"itemId"|"cell"/);
   expect(failures(sent)).toEqual([]);
 });

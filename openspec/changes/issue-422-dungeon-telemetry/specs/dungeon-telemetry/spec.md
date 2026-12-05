@@ -85,3 +85,18 @@ The game SHALL send `dungeon_started` for an accepted fresh run, `dungeon_contin
 #### Scenario: Reload does not replay progress
 - **WHEN** the page reloads and the saved dungeon resumes
 - **THEN** a new `dungeon_continued` is sent and no floor event is replayed
+
+### Requirement: Dungeon encounter and loot events
+The game SHALL send `dungeon_encounter_started` for a published fresh encounter entry, `dungeon_encounter_resumed` when a restored active battle is opened, `dungeon_encounter_outcome` for an accepted victory or defeat using the actual encounter slot, `dungeon_loot_dropped` when an accepted victory creates ground loot and `dungeon_loot_collected` when a published state collects it, with `pickup_mode` distinguishing manual, automatic and stair pickups.
+
+#### Scenario: Unpublished pickups are not collected
+- **WHEN** an automatic collection is canceled or stale, the inventory is full, or the pickup's save is refused
+- **THEN** no `dungeon_loot_collected` event is sent until a later publication actually collects the loot
+
+#### Scenario: Restored battle outcome is not double counted
+- **WHEN** a decided battle is resumed again after a reload
+- **THEN** a new `dungeon_encounter_resumed` is sent and the outcome and dropped loot are not sent again
+
+#### Scenario: Legacy reward claims invent no loot
+- **WHEN** a saved legacy reward offer is claimed
+- **THEN** no ground-loot event is sent
