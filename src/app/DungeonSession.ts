@@ -12,6 +12,8 @@ import { ActivePlaytime } from './ActivePlaytime';
 import { dungeonContent } from '../content/dungeon';
 import { isRankedDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
+import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
+import type { Failure, SaveIssue } from '../telemetry/telemetry';
 import { autoCollectDungeon, victoryAutoCollectIntent, type DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
 
 /** Describe the accepted transfer, including pickups that accompany a stair step. */
@@ -29,6 +31,17 @@ function pickupFeedback(before: DungeonState, after: DungeonState, cell: number)
   const acquired = labels.size ? `Picked up ${[...labels].map(([label, count]) => `${label}${count > 1 ? ` ×${count}` : ''}`).join(', ')}.` : '';
   const capacity = left.length ? `Inventory full: ${left.length} ${left.length === 1 ? 'item remains' : 'items remain'} on the ground.` : '';
   return [acquired, capacity].filter(Boolean).join(' ');
+}
+/** A battle the dungeon admitted could not be constructed; already reported as `encounter_start`. */
+export class EncounterStartError extends Error {
+  constructor(cause: unknown) { super('Encounter could not start', { cause }); this.name = 'EncounterStartError'; }
+}
+/** One bounded classification per inspection: a damaged slot outranks an unreadable one. */
+export function inspectionIssue(review: DungeonInspection): SaveIssue | null {
+  const slots = [review.primary, review.backup];
+  const invalid = slots.find(slot => slot.status === 'invalid');
+  if (invalid) return invalid.reason === 'incompatible' ? 'incompatible' : 'recovery_required';
+  return slots.some(slot => slot.status === 'unavailable') ? 'unavailable' : null;
 }
 export class DungeonSession {
   private current: DungeonState;
@@ -75,6 +88,7 @@ export class DungeonSession {
     this.history = storage ? history : null;
     if (this.history) this.history.onChange = () => { if (!this.disposed) this.report(this.message, this.lootMessage); };
     if (!storage) this.message = 'Testing dungeon. Progress resets on reload.';
+    syncDungeonTelemetryPhase(this.current.phase);
   }
   get snapshot() { return structuredClone(this.current); }
   /** Commands need only copied scalar identity; keep the full state private. */
@@ -97,10 +111,14 @@ export class DungeonSession {
       this.expectedBackup = undefined;
       this.savedRevision = state.revision; this.savedActiveMs = state.stats?.activeMs ?? 0;
       this.storage.clearClockCheckpoint();
-    }
+    } else reportDungeonFailure('save_write', this.current.phase, classifySaveIssue(result.reason));
     return result;
   }
+  private get battleLive() { return !!this.battle && !['ended', 'disposed'].includes(this.battle.phase); }
+  /** Restore the dungeon phase in shared telemetry context unless a live battle owns it. */
+  syncTelemetryPhase() { syncDungeonTelemetryPhase(this.current.phase, this.battleLive); }
   private report(text: string, loot = '') {
+    this.syncTelemetryPhase();
     this.message = text;
     this.lootMessage = loot;
     try { this.onChange?.(); } catch { /* Observers cannot undo state. */ }
@@ -146,18 +164,30 @@ export class DungeonSession {
   private pendingWrite: Promise<unknown> = Promise.resolve();
   private mutate<T>(task: () => T, failure: T, writes = true, {
     finishAfterDispose = false, reportUnavailable = (message: string) => this.report(message),
+    failureCode = 'save_write' as Failure,
   } = {}): Promise<T> {
-    const pending = new Promise<T>(resolve => {
+    const pending = new Promise<T>((resolve, reject) => {
       const unavailable = (contended = false) => {
+        reportDungeonFailure(failureCode, this.current.phase, 'exclusive_access');
         reportUnavailable(contended
           ? 'Progress unsaved: another tab is saving. Open Save recovery to review the latest progress.'
           : 'Progress unsaved: exclusive save access unavailable. Open Save recovery to retry or export.');
         resolve(failure);
       };
-      const run = () => { if (this.disposed && !finishAfterDispose) resolve(failure); else resolve(task()); };
+      const run = () => {
+        if (this.disposed && !finishAfterDispose) { resolve(failure); return; }
+        // A throwing task is a defect, not lock unavailability: settle here so the
+        // serializer never misreports it, and let the caller see an encounter failure.
+        try { resolve(task()); } catch (error) {
+          if (error instanceof EncounterStartError) { reject(error); return; }
+          this.report('Progress may be unsaved: an unexpected error occurred. Open Save recovery to review or export.');
+          resolve(failure);
+          queueMicrotask(() => { throw error; });
+        }
+      };
       if (writes && this.storage && this.serializeWrite) this.serializeWrite(run, unavailable); else run();
     });
-    this.pendingWrite = pending; return pending;
+    this.pendingWrite = pending.catch(() => undefined); return pending;
   }
   private recordEnding() {
     if (!this.disposed && !this.ended && !this.storage?.ended(this.current.id) && this.history)
@@ -216,6 +246,7 @@ export class DungeonSession {
       const owned = ranked?.owns(this.current);
       const result = storage?.end(this.current, this.expectedPrimary, this.expectedBackup, record);
       if (result && !result.ok) {
+        reportDungeonFailure('save_write', this.current.phase, classifySaveIssue(result.reason));
         this.report(`End Run refused: ${result.reason}. Current progress retained. Review saved progress before retrying.`);
         return false;
       }
@@ -306,7 +337,7 @@ export class DungeonSession {
       if (!this.publishSpatial(startDungeonBattle(this.current))) return null;
     }
     if (this.current.phase !== 'battle' || !this.current.activeBattle) return null;
-    const entry = this.snapshot, source = dungeonBattle(entry); if (!source) return null;
+    const entry = this.snapshot, source = dungeonBattle(entry); if (!source) { reportDungeonFailure('encounter_start', this.current.phase); return null; }
     this.victoryNotice = '';
     let session: BattleSession;
     const accepted = (_state?: BattleState, batch?: AcceptedBattle, decision?: ReplayCommand) => {
@@ -314,6 +345,7 @@ export class DungeonSession {
       this.capturePlaytime(session.state.outcome === 'ongoing' ? undefined : false);
       const next = acceptDungeonBattle(this.current, session.state);
       if (!next.ok) {
+        reportDungeonFailure('run_boundary', this.current.phase);
         session.dispose();
         this.boundaryError = `Dungeon boundary rejected: ${next.reason}. Open Save recovery to continue`;
         this.report(this.message);
@@ -335,8 +367,13 @@ export class DungeonSession {
       this.save(false, feedback);
     };
     // A persisted boundary resumes; fresh entry retains its canonical replay origin.
-    session = new BattleSession(source.catalog, this.current.activeBattle, this.current.activeBattle.seed, accepted,
-      entry.activeBattle!.commandCount === 0, source.battlefield);
+    try {
+      session = new BattleSession(source.catalog, this.current.activeBattle, this.current.activeBattle.seed, accepted,
+        entry.activeBattle!.commandCount === 0, source.battlefield);
+    } catch (cause) {
+      reportDungeonFailure('encounter_start', this.current.phase);
+      throw new EncounterStartError(cause);
+    }
     this.battle = session; session.progression = structuredClone(this.current.party);
     if (session.state.outcome !== 'ongoing') { accepted(); return null; }
     return session;
@@ -355,7 +392,13 @@ export class DungeonSession {
       state: { ...next.state, stats: { ...this.current.stats! } } }, input, true);
     return this.publishSpatial(next, input, true);
   }
-  inspect() { if (!this.storage) throw Error('Testing dungeons have no save storage'); const review = this.storage.inspect(); this.review = review; return review; }
+  inspect() {
+    if (!this.storage) throw Error('Testing dungeons have no save storage');
+    const review = this.storage.inspect(); this.review = review;
+    const issue = inspectionIssue(review);
+    if (issue) reportDungeonFailure('save_read', this.current.phase, issue);
+    return review;
+  }
   continue(review: DungeonInspection, slot: DungeonSlot | null = resumableDungeonSlot(review)) {
     if (!this.storage || this.disposed || review !== this.review || slot === null) return false;
     const selected = resumableDungeonSave(review, slot);
@@ -505,7 +548,7 @@ export class DungeonSession {
       if (!this.retained.some(copy => copy.label === value.label && copy.text === value.text)) this.retained.push(value);
     }
   }
-  remove(slot: DungeonSlot, review: DungeonInspection) { return this.mutate(() => this.removeNow(slot, review), false); }
+  remove(slot: DungeonSlot, review: DungeonInspection) { return this.mutate(() => this.removeNow(slot, review), false, true, { failureCode: 'save_remove' }); }
   private removeNow(slot: DungeonSlot, review: DungeonInspection) {
     if (!this.storage || this.disposed || review !== this.review) return false;
     if (removingDungeonSaveWouldReopenRun(this.storage.inspect(), slot)) {
@@ -518,6 +561,7 @@ export class DungeonSession {
     const reviewed = review[slot];
     const result = this.storage.remove(slot, reviewed.text, reviewed.status === 'valid' ? reviewed.checkpoint ?? null : null);
     this.review = null;
+    if (!result.ok) reportDungeonFailure('save_remove', this.current.phase, classifySaveIssue(result.reason));
     this.report(result.ok ? 'Reviewed save removed. Retry saving to preserve current progress.' : `Removal refused: ${result.reason}`); return result.ok;
   }
   async replace(review: DungeonInspection, id: string, seed: number, admission?: RankedDungeonAdmission): Promise<boolean> {
@@ -538,7 +582,7 @@ export class DungeonSession {
           return false;
         }
         return this.current === expected && this.replaceNow(review, id, seed, old, admission);
-      }, false);
+      }, false, true, { failureCode: 'save_reset' });
     };
     return this.history ? this.history.replace(record, id, perform, other) : perform();
   }
@@ -550,6 +594,7 @@ export class DungeonSession {
     }
     const next = admission ? freshDungeon(id, seed, admission.ruleset.encounterPolicy, true) : freshLocalDungeon(id, seed);
     if (admission && !this.ranked?.begin(admission, next)) {
+      reportDungeonFailure('save_reset', this.current.phase, 'unavailable');
       this.report('Ranked replay storage is unavailable.');
       return false;
     }
@@ -560,6 +605,7 @@ export class DungeonSession {
     const result = this.storage.replace(review, next, prepare);
     this.review = null;
     if (!result.ok) {
+      reportDungeonFailure('save_reset', this.current.phase, classifySaveIssue(result.reason));
       this.report(`Reset refused: ${result.reason}. Review saved progress before retrying.`);
       return false;
     }

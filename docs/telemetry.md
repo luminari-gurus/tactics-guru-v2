@@ -39,11 +39,31 @@ Private `POSTHOG_CLI_*` upload credentials and the source-map upload build step 
 | `save_recovery_failed` | Inspection finds damaged/unavailable storage | operation |
 | `$exception` | Uncaught error, unhandled rejection or bounded handled failure | failure, phase, encounter, visibility; sanitized exception list |
 
-Common properties are `route` (`battle`, `run`, `map`), `release` (build commit), `build_dirty` (boolean), and `visibility` (`visible`, `hidden`). `encounter` is a zero-based index 0–2; `outcome` is `victory` or `defeat`. `choice` is `healing_draught`, `warding_charm` or `aiming_charm`. `operation` is `read`, `write`, `remove` or `reset`. Phase values are the existing session phases plus `entry`. Error `failure` values are `application_load`, `scene_load`, `battle_resolution`, `encounter_start`, `run_boundary`, `save_read`, `save_write`, `save_remove`, `save_reset`, `runtime_error`, `unhandled_rejection`, and the controlled `verification`.
+Common properties are `route` (`battle`, `run`, `map`, `dungeon`), `release` (build commit), `build_dirty` (boolean), and `visibility` (`visible`, `hidden`). `encounter` is a zero-based index 0–2; `outcome` is `victory` or `defeat`. `choice` is `healing_draught`, `warding_charm` or `aiming_charm`. `operation` is `read`, `write`, `remove` or `reset`. Phase values are the existing session phases plus `entry`; dungeon reports add `exploration` (and reuse `battle`, `reward`, `defeat`). Error `failure` values are `application_load`, `scene_load`, `battle_resolution`, `encounter_start`, `run_boundary`, `save_read`, `save_write`, `save_remove`, `save_reset`, `runtime_error`, `unhandled_rejection`, and the controlled `verification`.
 
 Outgoing properties are rebuilt from allowlists. Save contents, exports, run IDs, seeds, commands, party/inventory state, personal data, URL query/hash, error messages, custom error properties, function names, locals, causes and foreign stack frames are excluded. Exception frames retain only build-asset URL, line, column, platform, in-app marker and injected chunk ID; the message becomes the bounded failure code. The network envelope contains a random event UUID, timestamp, anonymous distinct ID and public project token. No identify call is made and `$process_person_profile=false` is always sent.
 
 Events come from application/session transitions, not render/animation callbacks. A bounded 256-entry session-storage ledger of local boundary hashes suppresses repeat encounter starts/outcomes, reward claims and run starts/outcomes across reload/recovery within the tab. Raw boundary IDs are never sent or stored by telemetry. Continue and document-entry events are intentional new actions. Recovery-inspection events are deduplicated by route/operation. Error objects are reported once; duplicate failure/context combinations are suppressed and capped at 20 per document. With unavailable session storage, deduplication is memory-only. Ledger eviction, cleared storage, separate tabs and a new browser session are outside this bounded guarantee; analytics is approximate, not an authoritative transaction log.
+
+## Dungeon collection
+
+Issue [#422](https://github.com/luminari-gurus/tactics-guru-v2/issues/422) enables the adapter for the persistent, menu-entered dungeon (`/?game=dungeon`, including configured base paths). Telemetry starts in `src/main.ts` before the dungeon application loads, so application and scene load failures are captured. The transient `/dungeon` testing entry, the main menu and `/qbert` remain excluded (`telemetryEligible()` in `src/app/routes.ts`). Every gate above (configuration, DNT/GPC, opt-out, development/automation opt-in) still applies.
+
+**Increment 1 (current):** `app_entered` with `route=dungeon` and sanitized failures. No progression, encounter, loot or ending events are sent yet; later #422 increments define them.
+
+| Failure | Dungeon boundary | Context |
+| --- | --- | --- |
+| `application_load` | Dungeon application import fails | phase `entry` |
+| `scene_load` | Battle runtime or scene fails to load for an encounter | phase |
+| `encounter_start` | An admitted encounter cannot construct its battle (the player sees the encounter load error) | phase |
+| `run_boundary` | An accepted battle result is rejected by the dungeon boundary | phase |
+| `save_read` | Save inspection finds a damaged, incompatible or unavailable slot (one report per inspection, most severe first) | phase, `save_issue` |
+| `save_write` | A save, step, travel or End Run write is refused, including exclusive-access refusal | phase, `save_issue` |
+| `save_remove` | A reviewed slot removal is refused, including exclusive-access refusal | phase, `save_issue` |
+| `save_reset` | New-dungeon replacement is refused, including exclusive-access refusal | phase, `save_issue` |
+| `runtime_error`, `unhandled_rejection` | Uncaught error or rejection | context at the time |
+
+`save_issue` is one of `conflict` (another tab changed the save), `exclusive_access` (the save lock is held elsewhere), `unavailable`, `quota`, `uncertain` (readback did not confirm the write), `recovery_required` (damaged save), `incompatible` (save from an unsupported version), `ended` (the run already ended, for example in another tab) or `other`. It is derived from the storage result; raw reason text is never sent. Dungeon `phase` is `exploration`, `battle`, `reward` or `defeat`, with battle sub-phases (`player`, `enemy`, `presenting`, `ended` once the outcome is decided, `error` after a battle failure) on runtime errors while a battle session is live. Explicit dungeon failure reports always carry the dungeon phase the player is in, and the dungeon phase is restored once the battle screen closes or the battle is disposed, so a finished battle's `ended` sub-phase does not linger. Blocked moves, canceled dialogs and rejected commands are not errors. Reports use the existing per-document deduplication and 20-report cap, are never awaited, and do not change save formats, write-lock order or RNG. Dungeon, run and loot IDs, seeds, coordinates, party/inventory and save contents are excluded by the allowlist.
 
 ## Failure isolation and performance
 
@@ -68,8 +88,9 @@ In PostHog's activity/events view, filter on `release` and event name, then `rou
 ## Local verification
 
 - `npm run test:unit -- tests/unit/telemetry.test.ts` checks config gates, sanitization and session boundaries.
-- Dungeon and its main menu have collection disabled. Use the controlled
-  development procedure above to verify collection in enabled routes.
+- `npx --no-install playwright test -c playwright.telemetry.config.ts` builds with a fake token and
+  mocked ingestion and checks dungeon collection, exclusions, opt-out, failure reports and blocked ingestion.
+- The main menu, `/qbert` and the transient `/dungeon` testing entry have collection disabled.
 - Uploads require separate authorization and CI credentials. CLI dry-run skips processing as well as uploading and therefore cannot establish symbolication.
 
 

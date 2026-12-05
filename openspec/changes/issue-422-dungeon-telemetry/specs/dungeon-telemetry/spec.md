@@ -1,0 +1,72 @@
+# Spec Delta
+
+## Purpose
+
+Defines when persistent dungeon runs collect anonymous analytics and error reports, which dungeon context may leave the browser, and how dungeon failures are reported without affecting gameplay or persistence.
+
+## ADDED Requirements
+
+### Requirement: Dungeon route eligibility
+The game SHALL start telemetry collection for the persistent, menu-entered dungeon entry (`?game=dungeon` at the configured base path) when every existing collection gate allows it, and SHALL start it before the dungeon application loads. The transient `/dungeon` testing entry, the main menu and the `/qbert` prototype SHALL NOT collect.
+
+#### Scenario: Persistent dungeon entry collects
+- **WHEN** a configured build with collection permitted opens `?game=dungeon` at its base path
+- **THEN** exactly one `app_entered` event is sent with `route` equal to `dungeon` and `phase` equal to `entry`
+
+#### Scenario: Excluded entries do not collect
+- **WHEN** the same build opens `/dungeon`, the main menu, or `/qbert`
+- **THEN** no analytics or error request is sent
+
+#### Scenario: Existing gates still apply
+- **WHEN** the persistent dungeon entry is opened with collection unconfigured, Do Not Track or Global Privacy Control set, a stored opt-out, or an unopted development/automated environment
+- **THEN** no analytics or error request is sent and gameplay is unaffected
+
+### Requirement: Allowlisted dungeon context
+Dungeon events and error reports SHALL carry only allowlisted context: `route` (`dungeon`), `phase` (`entry`, `exploration`, `battle`, `reward`, `defeat`), `visibility`, release/build identity, failure code and the bounded `save_issue` value. Dungeon, run and loot identifiers, seeds, coordinates, geometry, party or inventory contents, save/export contents, raw URLs, raw reason or error text and personal data SHALL NOT be transmitted.
+
+#### Scenario: Unknown properties are dropped
+- **WHEN** a dungeon event or failure is reported with extra properties or a disallowed value
+- **THEN** the sent payload contains only allowlisted keys with allowlisted values
+
+#### Scenario: Phase follows the dungeon lifecycle
+- **WHEN** the dungeon moves between exploration, battle, reward and defeat
+- **THEN** subsequent reports carry the corresponding `phase` value
+
+### Requirement: Sanitized dungeon failure reports
+The game SHALL report dungeon load, encounter start, save read, save write, save removal and save reset failures, uncaught errors and unhandled rejections as sanitized error reports with a bounded failure code, deduplicated and capped per document. Save failures SHALL include a bounded `save_issue` classification.
+
+
+#### Scenario: Save write refused for exclusive access
+- **WHEN** a dungeon save cannot obtain exclusive access
+- **THEN** one `$exception` report is sent with failure `save_write`, `route` `dungeon` and `save_issue` `exclusive_access`, and no raw reason text
+
+#### Scenario: Damaged save inspected
+- **WHEN** dungeon save inspection finds a damaged or unavailable save
+- **THEN** a `save_read` failure is reported once for that inspection outcome
+
+#### Scenario: Encounter load fails
+- **WHEN** a dungeon encounter's battle runtime or scene fails to load
+- **THEN** a `scene_load` failure is reported with `phase` `battle`
+
+
+### Requirement: Ordinary interactions are not errors
+Blocked moves, canceled dialogs and rejected player commands SHALL NOT be reported as errors.
+
+#### Scenario: Canceled replacement
+- **WHEN** the player cancels a Start new dungeon confirmation
+- **THEN** no error report is sent
+
+#### Scenario: Blocked move is not an error
+- **WHEN** the player attempts a blocked move or cancels a dialog
+- **THEN** no error report is sent
+
+### Requirement: Telemetry failure isolation in dungeons
+Dungeon telemetry SHALL NOT block, delay or alter gameplay, save writes, write-lock ordering, RNG or save formats. Transport, parser or ingestion failure SHALL be silent and nonfatal, and opting out SHALL stop dungeon collection immediately, including in other open tabs.
+
+#### Scenario: Ingestion blocked
+- **WHEN** ingestion requests fail or the parser chunk cannot load during a dungeon run
+- **THEN** the dungeon remains playable and saves normally with no visible error
+
+#### Scenario: Opt-out mid-run
+- **WHEN** the player disables analytics from the dungeon Privacy & analytics control
+- **THEN** no further analytics or error requests are sent from that tab or other open tabs
