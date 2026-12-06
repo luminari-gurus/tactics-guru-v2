@@ -225,7 +225,7 @@ test('an accepted New Game replacement ends the previous run before the new star
   const sent = await ingest(context);
   await openSavedDungeon(page, freshDungeon('telemetry-replaced', 64));
   await expect.poll(() => named(sent, 'dungeon_continued').length).toBe(1);
-  await page.getByRole('link', { name: 'Main menu', exact: true }).last().click();
+  await activate(page.getByRole('link', { name: 'Main menu', exact: true }).last(), isMobile);
   await activate(page.getByRole('button', { name: 'New Game', exact: true }), isMobile);
   await activate(page.getByRole('dialog').getByRole('button', { name: 'Start new dungeon', exact: true }), isMobile);
   await expect(page.locator('#dungeon-map')).toBeVisible();
@@ -249,7 +249,7 @@ test('a full inventory reports no pickup until a discard frees capacity, then on
   await openDungeonInventory(page);
   await activate(page.locator(`[data-instance-id="${state.ownership.equipment[0].instanceId}"]`)
     .getByRole('button', { name: 'Discard Warding Charm', exact: true }), isMobile);
-  await page.locator('#dungeon-discard-confirm').click();
+  await activate(page.locator('#dungeon-discard-confirm'), isMobile);
   await expect(page.locator('.dungeon-loot-status')).toContainText('Picked up');
   await expect.poll(() => lootEvents(sent).length).toBe(1);
   expect(lootEvents(sent)[0]).toMatchObject({ event: 'dungeon_loot_collected', properties: { pickup_mode: 'manual', item_kind: 'equipment', floor_band: '3' } });

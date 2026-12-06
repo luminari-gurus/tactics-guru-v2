@@ -82,13 +82,15 @@ Dungeon events are new names; existing battle/run events keep their meanings. Ea
 
 `dungeon_ended` marks the end of a run, with `ending`:
 
-- `defeat`: the dungeon accepted a party defeat. It follows the defeat `dungeon_encounter_outcome`, before the follow-up save, and shares its per-battle deduplication, so resuming the decided battle after a failed save does not end the run twice.
+- `defeat`: the dungeon accepted a party defeat. It follows the defeat `dungeon_encounter_outcome`, before the follow-up save.
 - `ended`: the player confirmed End Run and the end was committed. A canceled dialog, a refused write or exclusive-access refusal sends nothing (a refusal is reported as `save_write`). A defeated run cannot be ended again.
 - `replaced`: a confirmed New Game replacement succeeded and discarded a run that had not already ended. It is sent before the new run's `dungeon_started`. Replacing a defeated or already ended run sends no second ending, and a canceled or refused replacement sends nothing.
 
-`phase` and `floor_band` describe the run at its end, and `mode` says whether it was a ranked run. There is no terminal dungeon victory: clearing a floor, closing the tab, backgrounding, returning to the menu, or abandoning only ranked eligibility never sends `dungeon_ended`, so the absence of an ending is not an abandonment signal.
+A run ends at most once per tab: every ending uses the same ledger key for the run, and the first one sent wins. So a defeat whose follow-up save failed (storage still holds the battle) or a local-only End Run with no end receipt (play with storage refused) is not reported again as `replaced` when a later New Game in the same tab discards that stored run, and resuming a decided defeat does not end the run twice. In another tab or browser session, or after ledger eviction, such a run can report a second ending; a defeat saved as `defeat` and a committed End Run receipt are durable and never report `replaced` anywhere.
 
-`floor_band` is the coarse depth `1`–`5`, `6-10`, `11-20`, `21-50` or `51+`; exact depth, run IDs, revisions and seeds only form local deduplication keys and are never sent. `mode` is `local` or `ranked`. Deduplication uses the bounded per-tab ledger described above. It holds only run starts, first arrivals, floor clears, encounter outcomes, defeat endings and loot drops: about one outcome plus one drop per won encounter, so roughly 10 keys per floor, and the oldest keys are evicted after about 25 floors in one tab. A new tab or browser session, cleared session storage, or eviction may count one of these events again on a replay. Continues, revisits, fresh encounter entries, resumes, pickups, End Run and replacement endings are single accepted transitions and are never keyed.
+`phase` and `floor_band` describe the run at its end. `mode` is `ranked` when the run was an unfinished ranked attempt at its end, on the same basis for all three endings; it can differ from the session-level `mode` on other events, for example after only ranked eligibility was abandoned. There is no terminal dungeon victory: clearing a floor, closing the tab, backgrounding, returning to the menu, or abandoning only ranked eligibility never sends `dungeon_ended`, so the absence of an ending is not an abandonment signal.
+
+`floor_band` is the coarse depth `1`–`5`, `6-10`, `11-20`, `21-50` or `51+`; exact depth, run IDs, revisions and seeds only form local deduplication keys and are never sent. `mode` is `local` or `ranked`. Deduplication uses the bounded per-tab ledger described above. It holds only run starts, first arrivals, floor clears, encounter outcomes, run endings and loot drops: about one outcome plus one drop per won encounter, so roughly 10 keys per floor, and the oldest keys are evicted after about 25 floors in one tab. A new tab or browser session, cleared session storage, or eviction may count one of these events again on a replay. Continues, revisits, fresh encounter entries, resumes and pickups are single accepted transitions and are never keyed.
 
 | Failure | Dungeon boundary | Context |
 | --- | --- | --- |
@@ -130,18 +132,18 @@ The adapter never imports into `src/domain`, changes save formats, or draws game
 
 Keep #127's existing budgets: cold code 400,000 bytes, cold assets 1,500,000 bytes, cold usability 2,500 ms, warm usability 750 ms, idle p50/p95 16.7/20 ms and interaction p95 33.4 ms. Include the parser/transport transfer in enabled-build measurements. Mock-ingestion browser results and local timings are not deployed-host certification. See [verification evidence](qa/issue-128-telemetry/README.md).
 
-**Dungeon overhead (#422, December 5, 2026).** These are new local measurements, separate from the historical #127/#128 evidence above. Setup: headless Chromium 1.64.1 on an Apple M4 Pro (macOS 27.2.1), local `vite preview` of a telemetry-disabled build and a fake-token enabled build of the same source, mocked ingestion, 12 repeats alternating build order. Medians (p95):
+**Dungeon overhead (#422, December 5, 2026).** These are new local measurements, separate from the historical #127/#128 evidence above. Setup: Playwright 1.64.1 driving headless Chromium 156.0.8078.4 on an Apple M4 Pro (macOS 27.2.1), local `vite preview` of a telemetry-disabled build and a fake-token enabled build of the same source, mocked ingestion, 12 repeats alternating build order. Medians (p95):
 
 | Workload | Disabled | Enabled |
 | --- | --- | --- |
-| Cold Continue to a usable map | 182.5 ms (185) | 184.5 ms (207) |
-| Reload Continue | 97 ms (100) | 98 ms (108) |
-| Exploration step, keydown to published state (240 steps) | 9.0 ms (15.6) | 9.5 ms (16.6) |
-| Frame interval while stepping | 16.7 ms (16.7) | 16.7 ms (16.7) |
-| Stair travel, keydown to published state (84 trips) | 13.4 ms (37.3) | 16.4 ms (37.8) |
-| Final battle command to accepted outcome on the map | 4,460 ms (4,477) | 4,467 ms (4,472) |
+| Cold Continue to a usable map | 184 ms (193) | 185 ms (198) |
+| Reload Continue | 99 ms (103) | 99.5 ms (108) |
+| Exploration step, keydown to published state (240 steps) | 9.3 ms (16.5) | 9.5 ms (16.6) |
+| Frame interval while stepping | 16.7 ms (16.7) | 16.7 ms (16.8) |
+| Stair travel, keydown to published state (84 trips) | 12.9 ms (36.5) | 15.9 ms (38.6) |
+| Final battle command to accepted outcome on the map | 4,460 ms (4,486) | 4,461 ms (4,490) |
 
-The battle row is dominated by presentation timing, which is identical in both builds. Startup stays far inside the 2,500 ms cold and 750 ms warm budgets, and the frame interval stays at the 16.7 ms idle target. The enabled build additionally loads the transport chunk after boot. No budget was relaxed.
+The battle row is dominated by presentation timing, which is identical in both builds. Startup stays far inside the 2,500 ms cold and 750 ms warm budgets, and frame intervals stay within the 16.7/20 ms idle p50/p95 budget. The enabled build additionally loads the transport chunk after boot. No budget was relaxed.
 
 ## Release and private source maps
 

@@ -112,6 +112,10 @@ The game SHALL send `dungeon_ended` with `ending` `defeat` when the dungeon acce
 - **WHEN** a party defeat is accepted and the decided battle is later resumed after a failed save
 - **THEN** one `dungeon_ended` with `ending=defeat` is sent, after the defeat outcome
 
+#### Scenario: A run ends at most once per tab
+- **WHEN** a run's defeat was reported but its save failed, or it was ended locally without an end receipt, and a later New Game in the same tab discards the stored copy of that run
+- **THEN** no second `dungeon_ended` with `ending=replaced` is sent
+
 #### Scenario: Refused or canceled endings send nothing
 - **WHEN** End Run or a replacement is canceled, refused by storage or refused for exclusive access
 - **THEN** no `dungeon_ended` is sent

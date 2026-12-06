@@ -5,7 +5,7 @@ import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
 import { boundaryLedger, resolveKeyedEvent } from '../../src/telemetry/ledger';
 import { sanitizeEvent } from '../../src/telemetry/privacy';
 import { bindTelemetry, type Properties, type TelemetryEvent } from '../../src/telemetry/telemetry';
-import { atCell, dungeonContactApproach, dungeonJourney } from '../helpers/dungeonFixtures';
+import { atCell, dungeonContactApproach, dungeonVictoryBoundary } from '../helpers/dungeonFixtures';
 
 afterEach(() => bindTelemetry());
 
@@ -63,13 +63,15 @@ it('reports an accepted party defeat as the end of the run, once across a replay
   expect(endings(sent)).toEqual([{ route: 'dungeon', phase: 'defeat', floor_band: '1', mode: 'local', ending: 'defeat' }]);
 });
 
-it('a victory, floor clear or leaving the dungeon does not end the run', async () => {
+it('a victory that clears a floor, or leaving the dungeon, does not end the run', async () => {
+  // The floor's last required encounter: accepting this victory clears floor 1 through the session.
+  const boundary = dungeonVictoryBoundary(5, 2); assert(boundary);
+  expect(boundary.snapshot.floors[0].completed).toBe(2);
   const sent = sink();
-  const { session } = await accept(finished(contactEntry(), 'playerWin'));
-  const journey = dungeonJourney(5, 1); assert(journey.won);
-  const { session: cleared } = continued(journey.state);
+  const { session } = await accept(finished(boundary.snapshot, 'playerWin'));
+  expect(session.snapshot.floors[0].completed).toBe(3);
+  expect(sent.filter(item => item.name === 'dungeon_floor_cleared')).toHaveLength(1);
   session.dispose();
-  cleared.dispose();
   expect(endings(sent)).toEqual([]);
 });
 
@@ -103,6 +105,31 @@ it('reports a run discarded by an accepted replacement before the new start, and
   expect(await session.replace(session.inspect(), 'ending-new', 9)).toBe(true);
   expect(sent.map(item => [item.name, item.properties.ending])).toEqual([['dungeon_ended', 'replaced'], ['dungeon_started', undefined]]);
   expect(endings(sent)[0]).toEqual({ route: 'dungeon', phase: 'exploration', floor_band: '1', mode: 'local', ending: 'replaced' });
+});
+
+it('a defeat whose save failed is not reported again when its stored battle is replaced', async () => {
+  // The defeat is accepted before its follow-up save; when that save fails, storage keeps the battle-phase run.
+  const entry = contactEntry(), lost = finished(entry, 'playerLoss');
+  const sent = sink();
+  await accept(lost);
+  const { session } = continued(lost);
+  expect(session.snapshot.phase).toBe('battle');
+  expect(await session.replace(session.inspect(), 'ending-after-failed-defeat-save', 9)).toBe(true);
+  expect(endings(sent).map(item => item.ending)).toEqual(['defeat']);
+  expect(sent.at(-1)!.name).toBe('dungeon_started');
+});
+
+it('an End Run with no durable receipt is not reported again when a stored copy is replaced', async () => {
+  const run = freshLocalDungeon('ending-local-only', 5);
+  const sent = sink();
+  // Playing unsaved (storage refused at startup) ends locally without writing an end receipt.
+  const localOnly = new DungeonSession(run, createDungeonStorage(() => memory()));
+  localOnly.playUnsaved();
+  sent.length = 0;
+  expect(await localOnly.endRun()).toBe(true);
+  const { session } = continued(run);
+  expect(await session.replace(session.inspect(), 'ending-after-local-end', 9)).toBe(true);
+  expect(endings(sent).map(item => item.ending)).toEqual(['ended']);
 });
 
 it('replacing a defeated run does not end it twice', async () => {

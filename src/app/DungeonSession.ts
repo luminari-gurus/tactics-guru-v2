@@ -246,7 +246,7 @@ export class DungeonSession {
         return false;
       }
       const record = this.history ? dungeonRunRecord(this.current, this.history.now(), true) : null;
-      const owned = ranked?.owns(this.current);
+      const owned = ranked?.owns(this.current), rankedRun = this.ownsRanked(this.current);
       const result = storage?.end(this.current, this.expectedPrimary, this.expectedBackup, record);
       if (result && !result.ok) {
         reportDungeonFailure('save_write', this.current.phase, classifySaveIssue(result.reason));
@@ -255,7 +255,7 @@ export class DungeonSession {
       }
       this.ended = true;
       // An accepted End Run is one transition: the run is marked ended, so it cannot repeat.
-      trackDungeonEnded(this.current, !!owned, 'ended');
+      trackDungeonEnded(this.current, rankedRun, 'ended');
       this.queuedSave = null;
       this.progressSaved = true;
       storage?.clearClockCheckpoint();
@@ -375,7 +375,7 @@ export class DungeonSession {
       this.current = this.storage && batch ? { ...next.state, stats: acceptBattleStats(
         this.current.stats ?? freshRunStats('since-upgrade'), dungeonProgressStats(this.current).battlesWon, batch) } : next.state;
       // The outcome is accepted here; its follow-up save is reported separately if it fails.
-      trackDungeonProgress(previous, this.current, this.ranked?.isActive ?? false, 'manual', session.state);
+      trackDungeonProgress(previous, this.current, this.ranked?.isActive ?? false, 'manual', session.state, () => this.ownsRanked(previous));
       if (decision) this.ranked?.record({ type: 'combat', decision });
       this.review = null;
       if (session.state.outcome !== 'ongoing') this.completedBattle = { entry, selection: source.selection, state: session.state, replay: session.replay, continuation: session.continuation, events: session.events };
@@ -637,7 +637,7 @@ export class DungeonSession {
     }
     const ended = [old, this.started && old?.id !== this.current.id ? this.current : null];
     // A defeated or already ended run reported its end; any other discarded run ends with this accepted replacement.
-    for (const state of ended) if (state && state.phase !== 'defeat' && !this.storage.ended(state.id)) trackDungeonEnded(state, this.ranked?.owns(state) ?? false, 'replaced');
+    for (const state of ended) if (state && state.phase !== 'defeat' && !this.storage.ended(state.id)) trackDungeonEnded(state, this.ownsRanked(state), 'replaced');
     const retired = ended.map(state => !state || state.phase === 'defeat' || !this.ranked?.owns(state) ||
       this.ranked.retire(state, 'replaced')).every(Boolean);
     this.reset(next);
