@@ -297,8 +297,8 @@ export class DungeonSession {
     this.battle?.dispose(); this.battle = null; this.current = candidate.state; this.started = true; this.review = null;
     this.progressSaved = this.storage !== null && !this.unsaved;
     // Only a published candidate counts as progress; refusals returned above.
-    trackDungeonProgress(previous, this.current, this.ranked?.isActive ?? false, pickup);
-    if (previous.phase === 'ready' && this.current.phase === 'battle') this.openedEncounter = dungeonEncounterKey(this.current);
+    const entered = trackDungeonProgress(previous, this.current, this.ranked?.isActive ?? false, pickup);
+    if (entered) this.openedEncounter = entered;
     if (traveling) this.victoryNotice = '';
     const status = !this.storage ? 'Testing dungeon. Progress resets on reload.' : this.unsaved ? 'Playing unsaved. Floor travel requires saving; open Save recovery.' :
       preparation ? 'Dungeon saved on this device' : traveling ? 'Travel saved on this device' : 'Exploration saved on this device';
@@ -373,7 +373,7 @@ export class DungeonSession {
       this.current = this.storage && batch ? { ...next.state, stats: acceptBattleStats(
         this.current.stats ?? freshRunStats('since-upgrade'), dungeonProgressStats(this.current).battlesWon, batch) } : next.state;
       // The outcome is accepted here; its follow-up save is reported separately if it fails.
-      trackDungeonProgress(previous, this.current, this.ranked?.isActive ?? false);
+      trackDungeonProgress(previous, this.current, this.ranked?.isActive ?? false, 'manual', session.state);
       if (decision) this.ranked?.record({ type: 'combat', decision });
       this.review = null;
       if (session.state.outcome !== 'ongoing') this.completedBattle = { entry, selection: source.selection, state: session.state, replay: session.replay, continuation: session.continuation, events: session.events };

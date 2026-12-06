@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { DungeonSession } from '../../src/app/DungeonSession';
 import { ITEM_BOUNDS } from '../../src/content/itemTypes';
@@ -66,13 +67,19 @@ it('sends only allowlisted encounter and loot properties', () => {
   for (const key of ['encounter_slot', 'encounter_kind', 'dungeon_biome', 'pickup_mode']) expect(invalid.properties).not.toHaveProperty(key);
 });
 
+it('allowlists encounter kinds without loading dungeon content into the telemetry transport', () => {
+  // The transport imports the sanitizer; a content import would make every event wait on (and fail with) catalog building.
+  expect(readFileSync('src/telemetry/privacy.ts', 'utf8')).not.toMatch(/content\/dungeon/);
+  expect(readFileSync('src/content/encounterKinds.ts', 'utf8')).not.toMatch(/^import /m);
+});
+
 it('reports a fresh encounter entry once, and opening that battle is not a resume', async () => {
   const state = atEncounter(freshDungeon('telemetry-encounter-fresh', 13));
   const sent = sink();
   const { session } = continued(state);
   sent.length = 0;
   expect(await session.startEncounter()).not.toBeNull();
-  expect(named(sent, ...encounterEvents)).toEqual([{ name: 'dungeon_encounter_started', key: `${state.id}:1:0:started`, properties: {
+  expect(named(sent, ...encounterEvents)).toEqual([{ name: 'dungeon_encounter_started', key: undefined, properties: {
     route: 'dungeon', mode: 'local', phase: 'battle', floor_band: '1', encounter_slot: 0,
     encounter_kind: currentFloor(state).descriptor.encounters[0].selection.kind, dungeon_biome: expect.any(String) } }]);
 });
@@ -99,17 +106,40 @@ it('reports an accepted victory by its actual slot with the ground loot it dropp
   await accepted(decided);
   await accepted(decided);
   expect(named(sent, 'dungeon_encounter_outcome', ...lootEvents)).toEqual([
-    { name: 'dungeon_encounter_outcome', key: `${entry.id}:1:1:outcome`, properties: expect.objectContaining({ outcome: 'victory', encounter_slot: 1, floor_band: '1' }) },
-    { name: 'dungeon_loot_dropped', key: `${currentFloor(good(acceptDungeonBattle(entry, decided.activeBattle))).loot![0].id}:dropped`,
+    { name: 'dungeon_encounter_outcome', key: expect.stringMatching(new RegExp(`^${entry.id}:1:1:outcome:.+`)), properties: expect.objectContaining({ outcome: 'victory', encounter_slot: 1, floor_band: '1' }) },
+    { name: 'dungeon_loot_dropped', key: expect.stringMatching(new RegExp(`^${currentFloor(good(acceptDungeonBattle(entry, decided.activeBattle))).loot![0].id}:dropped:.+`)),
       properties: expect.objectContaining({ encounter_slot: 1, floor_band: '1', item_kind: expect.stringMatching(/^(consumable|equipment)$/) }) },
   ]);
+});
+
+it('counts a re-fight after a backup rollback as a new start, outcome and drop', async () => {
+  const ready = atEncounter(freshDungeon('telemetry-encounter-refight', 13));
+  const sent = sink();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { session } = continued(ready);
+    expect(await session.startEncounter()).not.toBeNull();
+    session.dispose();
+  }
+  expect(named(sent, ...encounterEvents).map(item => item.name)).toEqual(['dungeon_encounter_started', 'dungeon_encounter_started']);
+
+  // Encounter seeds are deterministic, so the re-fight shares the slot; only the decided battle differs.
+  const entry = contactEntry(1), won = finished(entry, 'playerWin');
+  const closer = { ...won, activeBattle: { ...won.activeBattle!, commandCount: won.activeBattle!.commandCount + 3 } };
+  sent.length = 0;
+  await accepted(won);
+  await accepted(finished(entry, 'playerLoss'));
+  await accepted(closer);
+  await accepted(closer);
+  expect(named(sent, 'dungeon_encounter_outcome', 'dungeon_loot_dropped').map(item => [item.name, item.properties.outcome ?? item.properties.encounter_slot]))
+    .toEqual([['dungeon_encounter_outcome', 'victory'], ['dungeon_loot_dropped', 1], ['dungeon_encounter_outcome', 'defeat'],
+      ['dungeon_encounter_outcome', 'victory'], ['dungeon_loot_dropped', 1]]);
 });
 
 it('reports an accepted defeat as a defeat outcome', async () => {
   const entry = contactEntry(0);
   const sent = sink();
   await accepted(finished(entry, 'playerLoss'));
-  expect(named(sent, 'dungeon_encounter_outcome', ...lootEvents)).toEqual([{ name: 'dungeon_encounter_outcome', key: `${entry.id}:1:0:outcome`,
+  expect(named(sent, 'dungeon_encounter_outcome', ...lootEvents)).toEqual([{ name: 'dungeon_encounter_outcome', key: expect.stringMatching(new RegExp(`^${entry.id}:1:0:outcome:.+`)),
     properties: expect.objectContaining({ outcome: 'defeat', phase: 'defeat', encounter_slot: 0 }) }]);
 });
 
@@ -144,7 +174,7 @@ it('reports nothing for a refused pickup or full inventory, then the pickup once
 
   const { session: retry } = continued(session.snapshot);
   expect(await retry.dispatch({ ...dungeonBoundary(retry.snapshot), type: 'useItem', itemId: 'item:revive_kit', heroId: 'mage' })).toBe(true);
-  expect(named(sent, ...lootEvents)).toEqual([{ name: 'dungeon_loot_collected', key: `${currentFloor(won).loot![0].id}:collected`,
+  expect(named(sent, ...lootEvents)).toEqual([{ name: 'dungeon_loot_collected', key: undefined,
     properties: expect.objectContaining({ pickup_mode: 'manual', item_kind: 'consumable' }) }]);
 });
 

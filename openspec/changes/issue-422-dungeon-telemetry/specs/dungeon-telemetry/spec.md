@@ -97,6 +97,10 @@ The game SHALL send `dungeon_encounter_started` for a published fresh encounter 
 - **WHEN** a decided battle is resumed again after a reload
 - **THEN** a new `dungeon_encounter_resumed` is sent and the outcome and dropped loot are not sent again
 
+#### Scenario: Re-fight after a backup rollback is counted
+- **WHEN** a player continues from a backup made before an encounter they already decided and fights that encounter again
+- **THEN** the new `dungeon_encounter_started`, its `dungeon_encounter_outcome` and any loot it drops or the player collects are sent
+
 #### Scenario: Legacy reward claims invent no loot
 - **WHEN** a saved legacy reward offer is claimed
 - **THEN** no ground-loot event is sent

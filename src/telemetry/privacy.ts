@@ -1,5 +1,5 @@
 import { generatedBattlefieldSources } from '../content/battlefieldTypes';
-import { ENCOUNTER_KINDS } from '../content/dungeonEncounters';
+import { ENCOUNTER_KINDS } from '../content/encounterKinds';
 import { BIOMES } from '../map/biomes';
 import type { Exception } from '@posthog/core/error-tracking';
 import { events, floorBands, rewardChoices, saveIssues } from './telemetry';
