@@ -15,7 +15,7 @@ import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
 import { autoCollectDungeon, victoryAutoCollectIntent, type DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
-import { trackDungeonContinued, trackDungeonProgress, trackDungeonStarted } from './dungeonProgressTelemetry';
+import { dungeonEncounterKey, trackDungeonContinued, trackDungeonEncounterResumed, trackDungeonProgress, trackDungeonStarted, type PickupMode } from './dungeonProgressTelemetry';
 
 /** Describe the accepted transfer, including pickups that accompany a stair step. */
 function pickupFeedback(before: DungeonState, after: DungeonState, cell: number) {
@@ -50,6 +50,8 @@ export class DungeonSession {
   private disposed = false;
   private ended = false;
   private review: DungeonInspection | null = null;
+  /** Telemetry: the encounter this document entered or already reported as resumed. */
+  private openedEncounter: string | null = null;
   private unsaved = false;
   private progressSaved = false;
   private savedActiveMs = 0;
@@ -280,7 +282,7 @@ export class DungeonSession {
     if (fresh) trackDungeonStarted(this.current, false, false);
     this.report('Playing unsaved. Floor travel requires saving; open Save recovery.');
   }
-  private publishSpatial(candidate: ReturnType<typeof stepDungeon>, input?: RankedDungeonInput, preparation = false) {
+  private publishSpatial(candidate: ReturnType<typeof stepDungeon>, input?: RankedDungeonInput, preparation = false, pickup: PickupMode = 'manual') {
     if (!candidate.ok) { this.report(`Movement refused: ${{blockedStep:'Choose an adjacent walkable cell',staleBoundary:'The floor changed; choose again',wrongPhase:'Finish the current encounter or reward first',remoteEncounter:'Walk onto the available encounter marker',resourceLimit:'Progress has reached a storage or counter limit'}[candidate.reason] ?? 'This step is unavailable'}. Nothing changed.`); return false; }
     const traveling = candidate.state.depth !== this.current.depth;
     if (traveling && this.unsaved) { this.report('Travel requires saving. Open Save recovery to retry or export.'); return false; }
@@ -295,7 +297,8 @@ export class DungeonSession {
     this.battle?.dispose(); this.battle = null; this.current = candidate.state; this.started = true; this.review = null;
     this.progressSaved = this.storage !== null && !this.unsaved;
     // Only a published candidate counts as progress; refusals returned above.
-    trackDungeonProgress(previous, this.current, this.ranked?.isActive ?? false);
+    const entered = trackDungeonProgress(previous, this.current, this.ranked?.isActive ?? false, pickup);
+    if (entered) this.openedEncounter = entered;
     if (traveling) this.victoryNotice = '';
     const status = !this.storage ? 'Testing dungeon. Progress resets on reload.' : this.unsaved ? 'Playing unsaved. Floor travel requires saving; open Save recovery.' :
       preparation ? 'Dungeon saved on this device' : traveling ? 'Travel saved on this device' : 'Exploration saved on this device';
@@ -331,8 +334,8 @@ export class DungeonSession {
       }
       const input = { type: 'walk', destination: intent.destination } as const;
       if (this.capturePlaytime()) return this.publishSpatial({ ...candidate,
-        state: { ...candidate.state, stats: { ...candidate.state.stats!, activeMs: this.current.stats!.activeMs } } }, input);
-      return this.publishSpatial(candidate, input);
+        state: { ...candidate.state, stats: { ...candidate.state.stats!, activeMs: this.current.stats!.activeMs } } }, input, false, 'auto');
+      return this.publishSpatial(candidate, input, false, 'auto');
     }, false, !this.unsaved);
   }
   async startEncounter() {
@@ -370,7 +373,7 @@ export class DungeonSession {
       this.current = this.storage && batch ? { ...next.state, stats: acceptBattleStats(
         this.current.stats ?? freshRunStats('since-upgrade'), dungeonProgressStats(this.current).battlesWon, batch) } : next.state;
       // The outcome is accepted here; its follow-up save is reported separately if it fails.
-      trackDungeonProgress(previous, this.current, this.ranked?.isActive ?? false);
+      trackDungeonProgress(previous, this.current, this.ranked?.isActive ?? false, 'manual', session.state);
       if (decision) this.ranked?.record({ type: 'combat', decision });
       this.review = null;
       if (session.state.outcome !== 'ongoing') this.completedBattle = { entry, selection: source.selection, state: session.state, replay: session.replay, continuation: session.continuation, events: session.events };
@@ -387,6 +390,9 @@ export class DungeonSession {
       throw new EncounterStartError(cause);
     }
     this.battle = session; session.progression = structuredClone(this.current.party);
+    // A battle this document did not enter is a restored active battle; report it once per opening.
+    const encounter = dungeonEncounterKey(this.current);
+    if (encounter !== this.openedEncounter) { this.openedEncounter = encounter; trackDungeonEncounterResumed(this.current, this.ranked?.isActive ?? false); }
     if (session.state.outcome !== 'ongoing') { accepted(); return null; }
     return session;
   }
@@ -496,7 +502,7 @@ export class DungeonSession {
     this.battle?.dispose(); this.battle = null; this.current = structuredClone(selected.state); this.expectedPrimary = review.primary.text; this.unsaved = false; this.progressSaved = true; this.review = null;
     this.queuedSave = null;
     this.expectedBackup = slot === 'backup' ? selected : undefined;
-    this.started = true; this.boundaryError = ''; this.savedRevision = this.current.revision;
+    this.started = true; this.boundaryError = ''; this.savedRevision = this.current.revision; this.openedEncounter = null;
     this.savedActiveMs = selected.state.stats?.activeMs ?? 0;
     this.ranked?.attach(this.current, slot === 'backup');
     this.victoryNotice = '';
@@ -646,7 +652,7 @@ export class DungeonSession {
   }
   private reset(next: DungeonState) {
     this.battle?.dispose(); this.battle = null; this.current = next; this.expectedPrimary = null; this.completedBattle = null; this.review = null; this.unsaved = false;
-    this.queuedSave = null; this.started = true; this.boundaryError = '';
+    this.queuedSave = null; this.started = true; this.boundaryError = ''; this.openedEncounter = null;
     this.victoryNotice = '';
     this.expectedBackup = undefined;
   }

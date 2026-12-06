@@ -41,6 +41,11 @@ Private `POSTHOG_CLI_*` upload credentials and the source-map upload build step 
 | `dungeon_continued` | Accepted dungeon Continue (primary or backup); `phase=battle` is an active-battle resume | phase, floor_band, slot, mode |
 | `dungeon_floor_entered` | Published stair travel | phase, floor_band, direction, first_visit, mode |
 | `dungeon_floor_cleared` | Accepted victory that unlocks a floor's descent | phase, floor_band, mode |
+| `dungeon_encounter_started` | Published fresh encounter entry | phase, floor_band, encounter_slot, encounter_kind, dungeon_biome, mode |
+| `dungeon_encounter_resumed` | A restored active battle opened in this document | phase, floor_band, encounter_slot, encounter_kind, dungeon_biome, mode |
+| `dungeon_encounter_outcome` | Accepted victory or defeat | outcome, phase, floor_band, encounter_slot, encounter_kind, dungeon_biome, mode |
+| `dungeon_loot_dropped` | An accepted victory leaves ground loot | phase, floor_band, encounter_slot, item_kind, mode |
+| `dungeon_loot_collected` | Published pickup of ground loot | phase, floor_band, pickup_mode, item_kind, mode |
 | `$exception` | Uncaught error, unhandled rejection or bounded handled failure | failure, phase, encounter, visibility; sanitized exception list |
 
 Common properties are `route` (`battle`, `run`, `map`, `dungeon`), `release` (build commit), `build_dirty` (boolean), and `visibility` (`visible`, `hidden`). `encounter` is a zero-based index 0–2; `outcome` is `victory` or `defeat`. `choice` is `healing_draught`, `warding_charm` or `aiming_charm`. `operation` is `read`, `write`, `remove` or `reset`. Phase values are the existing session phases plus `entry`; dungeon reports add `exploration` (and reuse `battle`, `reward`, `defeat`). Error `failure` values are `application_load`, `scene_load`, `battle_resolution`, `encounter_start`, `run_boundary`, `save_read`, `save_write`, `save_remove`, `save_reset`, `runtime_error`, `unhandled_rejection`, and the controlled `verification`.
@@ -53,7 +58,7 @@ Events come from application/session transitions, not render/animation callbacks
 
 Issue [#422](https://github.com/luminari-gurus/tactics-guru-v2/issues/422) enables the adapter for the persistent, menu-entered dungeon (`/?game=dungeon`, including configured base paths). Telemetry starts in `src/main.ts` before the dungeon application loads, so application and scene load failures are captured. The transient `/dungeon` testing entry, the main menu and `/qbert` remain excluded (`telemetryEligible()` in `src/app/routes.ts`). Every gate above (configuration, DNT/GPC, opt-out, development/automation opt-in) still applies.
 
-**Increments 1–2 (current):** `app_entered` with `route=dungeon`, sanitized failures, and the entry and floor-progression events below. Encounter, loot and ending events arrive in later #422 increments.
+**Increments 1–3 (current):** `app_entered` with `route=dungeon`, sanitized failures, and the entry, floor-progression, encounter and loot events below. Ending events arrive in the final #422 increment.
 
 ### Entry and floor progression
 
@@ -64,7 +69,15 @@ Dungeon events are new names; existing battle/run events keep their meanings. Ea
 - **Floor travel.** `dungeon_floor_entered` follows a published stair step (saved first when the run saves progress), with `direction` (`descend`/`ascend`) and `first_visit`. Each published trip is sent exactly once from its single publication; revisits (`first_visit=false`) are not keyed, so they never fill the bounded ledger. A first arrival is counted once per run and floor; if a backup rollback makes an already-counted floor look new again, that arrival is sent as a revisit. Floor 1 at run start is covered by `dungeon_started`. Refused travel, ordinary steps and reloads send nothing.
 - **Floor cleared.** `dungeon_floor_cleared` is sent once per run and floor when an accepted victory leaves no required encounter on that floor (descent unlocked). The outcome is accepted before its follow-up save; a failing save is reported separately as `save_write` and does not retract the event.
 
-`floor_band` is the coarse depth `1`–`5`, `6-10`, `11-20`, `21-50` or `51+`; exact depth, run IDs, revisions and seeds only form local deduplication keys and are never sent. `mode` is `local` or `ranked`. Deduplication uses the bounded per-tab ledger described above, holding only run starts, first arrivals and floor clears: a new tab or browser session, cleared session storage, or more than 256 such keys may count a first arrival or clear again.
+### Encounters and loot
+
+- **Fresh entry versus restore.** `dungeon_encounter_started` follows the published transition into battle; that transition is published once, so it is not keyed, and a re-fight after a backup rollback is a new start. `dungeon_encounter_resumed` is sent when a battle this document did not enter is opened, such as a reload or Continue into an active battle; it is sent once per opening and again after each reload, because each is a new restoration.
+- **Outcomes.** `dungeon_encounter_outcome` (`outcome` `victory` or `defeat`) is sent when the dungeon accepts the battle result, before its follow-up save; a failing save is reported separately as `save_write`. It is deduplicated per decided battle (run, floor, slot and the battle's final state), so resuming a decided battle after a failed save does not count it twice, while a re-fight after a backup rollback, which ends differently, is counted. Encounter seeds are deterministic, so only a re-fight with an identical final state (the same moves and rolls) would be merged.
+- **Actual slot.** `encounter_slot` (0–3; 3 is the optional vault) is the slot being fought, independent of completion order. `encounter_kind` is `normal`, `elite`, `vault` or `boss`; `dungeon_biome` is the floor's biome ID.
+- **Generated versus collected loot.** `dungeon_loot_dropped` is sent once per ground-loot record and decided battle when an accepted victory creates it. `dungeon_loot_collected` is sent, unkeyed, from the single publication that removes a record from the ground (so loot re-created by a rollback counts again when collected), with `pickup_mode` `manual` (a step, or an item use that frees capacity on the loot cell), `auto` (a successful automatic collection) or `stairs` (a pickup published with stair travel). Full inventory, canceled or stale automatic collection, and refused saves publish nothing, so they report nothing; the loot is reported when a later publication actually collects it. `item_kind` is `consumable` or `equipment`; item and loot IDs are never sent.
+- **Legacy rewards.** Claiming or declining a saved legacy reward offer does not create ground loot and sends no loot event.
+
+`floor_band` is the coarse depth `1`–`5`, `6-10`, `11-20`, `21-50` or `51+`; exact depth, run IDs, revisions and seeds only form local deduplication keys and are never sent. `mode` is `local` or `ranked`. Deduplication uses the bounded per-tab ledger described above. It holds only run starts, first arrivals, floor clears, encounter outcomes and loot drops: about one outcome plus one drop per won encounter, so roughly 10 keys per floor, and the oldest keys are evicted after about 25 floors in one tab. A new tab or browser session, cleared session storage, or eviction may count one of these events again on a replay. Continues, revisits, fresh encounter entries, resumes and pickups are single publications and are never keyed.
 
 | Failure | Dungeon boundary | Context |
 | --- | --- | --- |

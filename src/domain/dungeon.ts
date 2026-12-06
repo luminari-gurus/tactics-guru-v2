@@ -78,7 +78,8 @@ export function dungeonContactAt(floor: DungeonFloor, destination: number, width
   const cleared = clearedDungeonSlots(floor);
   return floor.exploration.pois.find(poi => !cleared.includes(poi.encounterSlot) && poiCell(poi, width) === destination);
 }
-const activeDungeonSlot = (s: DungeonState): number => currentFloor(s).exploration.version === 'exploration-v2'
+/** The encounter slot being fought or last won on the current floor, independent of completion order. */
+export const activeDungeonSlot = (s: DungeonState): number => currentFloor(s).exploration.version === 'exploration-v2'
   ? currentFloor(s).exploration.active ?? currentFloor(s).completed : currentFloor(s).completed;
 export function dungeonSeed(seed: number, depth: number, purpose: 'floor' | 'battle' | 'reward', slot = 0): number {
   if (!seedOk(seed) || !safeCount(depth, 1) || !safeCount(slot) || slot > VAULT_DUNGEON_SLOT) throw new RangeError('Invalid dungeon seed inputs');
