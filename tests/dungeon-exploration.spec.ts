@@ -23,6 +23,7 @@ import { holdFinalRecordsWrite } from './helpers/recordsWriteGate';
 import { startBattleModuleFaultServer } from './helpers/battleModuleFaultServer';
 import { AUTO_COLLECT_LOOT_KEY } from '../src/ui/autoCollectLootPreference';
 import { dungeonMovementGeometry, expectDungeonMovementVisible } from './helpers/dungeonLayout';
+import { explorationIdleTiming, framePercentile } from './helpers/explorationFrameTiming';
 
 const fixedSeedTest = test.extend({ pinDungeonSeed: 28 });
 // New Game advances the pinned seed to 96, a v3 Desert start with one visible encounter.
@@ -688,21 +689,20 @@ test('records route transfer and map responsiveness against established budgets'
     document.querySelector<HTMLElement>('#dungeon-map')?.dataset.position===String(destination);
   },{revision:start.revision+i+1,destination,key:DUNGEON_KEYS.primary});
  }
- const idle=await page.evaluate(async()=>{
+ const {idle,wholeMillisecondTimestamps}=await page.evaluate(async()=>{
   const samples:number[]=[];
   let previous=await new Promise<number>(resolve=>requestAnimationFrame(resolve));
+  let wholeMillisecondTimestamps=Number.isInteger(previous);
   for(let i=0;i<30;i++){
    const now=await new Promise<number>(resolve=>requestAnimationFrame(resolve));
+   wholeMillisecondTimestamps&&=Number.isInteger(now);
    samples.push((Math.round(now*1000)-Math.round(previous*1000))/1000);
    previous=now;
   }
-  return samples;
+  return {idle:samples,wholeMillisecondTimestamps};
  });
  const steps=await page.evaluate(acceptedMovementFrames,{first,second,id:start.id,depth:start.depth,initialRevision:start.revision+20,acceptanceTimeoutMs});
- const percentile=(values:number[],q:number)=>[...values].sort((a,b)=>a-b)[Math.ceil(values.length*q)-1];
- // At 60 Hz three frames span 50 ms, even when WebKit reports individual intervals as 16 or 17 ms.
- const idleCadence=idle.slice(2).map((frame,i)=>Math.round((idle[i]+idle[i+1]+frame)*1000)/3000);
- const frames={idle,steps,idleFrameP50:percentile(idle,.5),idleP50:percentile(idleCadence,.5),idleP95:percentile(idle,.95),stepP95:percentile(steps,.95)};
+ const frames={idle,steps,...explorationIdleTiming(idle,wholeMillisecondTimestamps),idleP95:framePercentile(idle,.95),stepP95:framePercentile(steps,.95)};
  await page.locator('#dungeon-art').selectOption('legacy-8bit');
  await expect(page.locator('#dungeon-map-feedback')).not.toContainText('fallback');
  const resources=await page.evaluate(()=>performance.getEntriesByType('resource').map(e=>({name:e.name,encodedBodySize:(e as PerformanceResourceTiming).encodedBodySize})));
@@ -716,7 +716,7 @@ test('records route transfer and map responsiveness against established budgets'
  expect.soft(p95,'Synchronous exploration step P95').toBeLessThanOrEqual(33.4);
  expect.soft(gzip,'Compressed exploration route code').toBeLessThanOrEqual(400000);
  expect.soft(assets,'Observed exploration route assets').toBeLessThanOrEqual(1500000);
- expect.soft(frames.idleP50,'Idle exploration cadence P50').toBeLessThanOrEqual(16.7);
+ expect.soft(frames.idleP50,wholeMillisecondTimestamps?'Idle exploration cadence':'Idle exploration frame P50').toBeLessThanOrEqual(16.7);
  expect.soft(frames.idleP95,'Idle exploration frame P95').toBeLessThanOrEqual(20);
  expect.soft(frames.stepP95,'Exploration movement-frame P95').toBeLessThanOrEqual(33.4);
 });
