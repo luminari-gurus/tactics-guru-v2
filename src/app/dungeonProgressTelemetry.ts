@@ -42,6 +42,18 @@ export function encounterContext(state: DungeonState, slot = activeDungeonSlot(s
   return { encounter_slot: slot as Properties['encounter_slot'], ...(kind ? { encounter_kind: kind } : {}), ...(biome ? { dungeon_biome: biome.id } : {}) };
 }
 const encounterKey = (state: DungeonState, slot = activeDungeonSlot(state)) => `${state.id}:${state.depth}:${slot}`;
+/**
+ * The end of a run: an accepted party defeat, an accepted End Run, or a run an accepted
+ * replacement discarded. There is no terminal dungeon victory; clearing floors, closing
+ * the tab or returning to the menu never ends a run. A run ends at most once per tab:
+ * every ending shares the run's ledger key, so a defeat whose save failed, or a local-only
+ * End Run with no durable receipt, is not reported again as `replaced`. `rankedRun` is
+ * whether the run was an unfinished ranked attempt when it ended, for every ending.
+ */
+export function trackDungeonEnded(state: DungeonState, rankedRun: boolean, ending: NonNullable<Properties['ending']>) {
+  track('dungeon_ended', { route: 'dungeon', phase: dungeonTelemetryPhase(state.phase), floor_band: floorBand(state.depth), mode: mode(rankedRun), ending },
+    `${state.id}:ended`);
+}
 /** A restored active battle opened without a fresh entry in this document. */
 export function trackDungeonEncounterResumed(state: DungeonState, ranked: boolean) {
   track('dungeon_encounter_resumed', { route: 'dungeon', phase: 'battle', floor_band: floorBand(state.depth), mode: mode(ranked), ...encounterContext(state) });
@@ -59,10 +71,12 @@ const fightKey = (battle: BattleState) => `${battle.commandCount}:${JSON.stringi
  * Progression between two accepted states of the same run. Call only after the
  * candidate state was published (saved when the run saves progress); `pickup`
  * says whether a spatial publication was a manual step or an automatic collection,
- * and `battle` is the decided battle when the transition accepts an outcome.
+ * and `battle` is the decided battle when the transition accepts an outcome;
+ * `rankedRun` tells a defeat ending whether the run was an unfinished ranked attempt.
  * Returns the encounter key when the transition freshly entered a battle.
  */
-export function trackDungeonProgress(previous: DungeonState, next: DungeonState, ranked: boolean, pickup: PickupMode = 'manual', battle?: BattleState): string | null {
+export function trackDungeonProgress(previous: DungeonState, next: DungeonState, ranked: boolean, pickup: PickupMode = 'manual', battle?: BattleState,
+  rankedRun: () => boolean = () => ranked): string | null {
   if (previous.id !== next.id) return null;
   const base = { route: 'dungeon', mode: mode(ranked) } as const;
   // Only the floor the party was on can change: a won encounter or the departure floor of travel.
@@ -76,6 +90,7 @@ export function trackDungeonProgress(previous: DungeonState, next: DungeonState,
     const slot = activeDungeonSlot(previous);
     track('dungeon_encounter_outcome', { ...base, phase: dungeonTelemetryPhase(next.phase), floor_band: floorBand(previous.depth),
       outcome: next.phase === 'defeat' ? 'defeat' : 'victory', ...encounterContext(previous, slot) }, `${encounterKey(previous, slot)}:outcome:${fight}`);
+    if (next.phase === 'defeat') trackDungeonEnded(next, rankedRun(), 'defeat');
   }
   if (before && after) {
     const known = new Map((before.loot ?? []).map(loot => [loot.id, loot]));

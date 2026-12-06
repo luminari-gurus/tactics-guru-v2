@@ -1,10 +1,12 @@
-import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { floorMap, freshDungeon, startDungeonBattle } from '../src/domain/dungeon';
-import { atEncounter, atStairApproach, dungeonGroundVictoryBoundary, dungeonJourney } from './helpers/dungeonFixtures';
+import { encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
+import { AUTO_COLLECT_LOOT_KEY } from '../src/ui/autoCollectLootPreference';
+import { atEncounter, atStairApproach, dungeonDefeatBoundary, dungeonGroundVictoryBoundary, dungeonJourney, guardianFirstRewardFixture, sharedGroundPile } from './helpers/dungeonFixtures';
 import { playCommand } from './helpers/battlePolicy';
 import { neighbors, poiCell } from '../src/domain/exploration';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
-import { DUNGEON_OUTCOME_TIMEOUT_MS, dungeonSnapshot, expectDungeonResumed, openSavedDungeon, reenterDungeonStair, walkDungeon } from './helpers/dungeonTraversal';
+import { DUNGEON_OUTCOME_TIMEOUT_MS, dungeonSnapshot, expectDungeonResumed, openDungeonInventory, openDungeonWithStorage, openSavedDungeon, reenterDungeonStair, walkDungeon } from './helpers/dungeonTraversal';
 
 // Run only through playwright.telemetry.config.ts: fake token, automation opt-in, mocked ingestion.
 type Sent = { event: string; properties: Record<string, unknown> };
@@ -19,6 +21,8 @@ async function ingest(context: BrowserContext, blocked = false) {
   return sent;
 }
 const named = (sent: Sent[], event: string) => sent.filter(item => item.event === event).map(item => item.properties);
+const activate = (target: Locator, isMobile: boolean) => isMobile ? target.tap() : target.click();
+const lootEvents = (sent: Sent[]) => sent.filter(item => item.event.startsWith('dungeon_loot_'));
 const failures = (sent: Sent[]) => sent.filter(item => item.event === '$exception').map(item => item.properties);
 
 /** One real keyboard step to a free neighbouring cell; returns the accepted revision. */
@@ -181,5 +185,87 @@ test('a resumed battle reports its outcome, dropped loot and automatic pickup on
   expect(named(sent, 'dungeon_loot_collected')[0]).toMatchObject({ pickup_mode: 'auto' });
   expect(named(sent, 'dungeon_encounter_started')).toEqual([]);
   expect(JSON.stringify(sent)).not.toMatch(/dungeon-browser-fixture|:loot"|"itemId"|"cell"/);
+  expect(failures(sent)).toEqual([]);
+});
+
+test('an accepted party defeat reports the defeat outcome and the end of the run once', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const sent = await ingest(context);
+  const battle = dungeonDefeatBoundary(28);
+  await openSavedDungeon(page, battle.snapshot);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+  await playCommand(page, battle.command);
+  await expect.poll(() => named(sent, 'dungeon_ended').length, { timeout: DUNGEON_OUTCOME_TIMEOUT_MS }).toBe(1);
+  expect(named(sent, 'dungeon_encounter_outcome')).toEqual([expect.objectContaining({ outcome: 'defeat', phase: 'defeat' })]);
+  expect(named(sent, 'dungeon_ended')[0]).toMatchObject({ route: 'dungeon', phase: 'defeat', floor_band: '1', mode: 'local', ending: 'defeat' });
+  await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).payload.phase, DUNGEON_KEYS.primary)).toBe('defeat');
+  await page.goto('./?game=dungeon');
+  await page.waitForTimeout(1000);
+  expect(named(sent, 'dungeon_ended')).toHaveLength(1);
+  expect(failures(sent)).toEqual([]);
+});
+
+test('End Run reports one accepted ending; canceling it reports nothing', async ({ page, context, isMobile }) => {
+  const sent = await ingest(context);
+  await openSavedDungeon(page, freshDungeon('telemetry-end-run', 64));
+  await expect.poll(() => named(sent, 'dungeon_continued').length).toBe(1);
+  const button = page.getByRole('button', { name: 'End Run', exact: true }), dialog = page.getByRole('dialog', { name: 'End Run?' });
+  await activate(button, isMobile);
+  await activate(dialog.getByRole('button', { name: 'Cancel' }), isMobile);
+  await expect(dialog).toBeHidden();
+  await activate(button, isMobile);
+  await activate(dialog.getByRole('button', { name: 'End Run', exact: true }), isMobile);
+  await expect(page.locator('#main-menu')).toBeVisible();
+  await expect.poll(() => named(sent, 'dungeon_ended').length).toBe(1);
+  expect(named(sent, 'dungeon_ended')[0]).toMatchObject({ route: 'dungeon', phase: 'exploration', floor_band: '1', mode: 'local', ending: 'ended' });
+  expect(JSON.stringify(sent)).not.toMatch(/telemetry-end-run/);
+});
+
+test('an accepted New Game replacement ends the previous run before the new start', async ({ page, context, isMobile }) => {
+  const sent = await ingest(context);
+  await openSavedDungeon(page, freshDungeon('telemetry-replaced', 64));
+  await expect.poll(() => named(sent, 'dungeon_continued').length).toBe(1);
+  await activate(page.getByRole('link', { name: 'Main menu', exact: true }).last(), isMobile);
+  await activate(page.getByRole('button', { name: 'New Game', exact: true }), isMobile);
+  await activate(page.getByRole('dialog').getByRole('button', { name: 'Start new dungeon', exact: true }), isMobile);
+  await expect(page.locator('#dungeon-map')).toBeVisible();
+  await expect.poll(() => named(sent, 'dungeon_started').length).toBe(1);
+  expect(sent.filter(item => ['dungeon_ended', 'dungeon_started'].includes(item.event)).map(item => [item.event, item.properties.ending ?? item.properties.persistence]))
+    .toEqual([['dungeon_ended', 'replaced'], ['dungeon_started', 'saved']]);
+  expect(failures(sent)).toEqual([]);
+});
+
+test('a full inventory reports no pickup until a discard frees capacity, then one manual pickup', async ({ page, context, isMobile }) => {
+  test.setTimeout(90_000);
+  const sent = await ingest(context);
+  const { state, cell } = sharedGroundPile(6);
+  const encoded = encodeDungeon(state); if (!encoded.ok) throw Error(encoded.reason);
+  await openDungeonWithStorage(page, { [DUNGEON_KEYS.primary]: encoded.text, [AUTO_COLLECT_LOOT_KEY]: 'off' });
+  await expectDungeonResumed(page);
+  await walkDungeon(page, cell, isMobile ? 'touch' : 'keyboard');
+  await expect(page.locator('.dungeon-loot-status')).toContainText('Inventory full');
+  await page.waitForTimeout(500);
+  expect(lootEvents(sent)).toEqual([]);
+  await openDungeonInventory(page);
+  await activate(page.locator(`[data-instance-id="${state.ownership.equipment[0].instanceId}"]`)
+    .getByRole('button', { name: 'Discard Warding Charm', exact: true }), isMobile);
+  await activate(page.locator('#dungeon-discard-confirm'), isMobile);
+  await expect(page.locator('.dungeon-loot-status')).toContainText('Picked up');
+  await expect.poll(() => lootEvents(sent).length).toBe(1);
+  expect(lootEvents(sent)[0]).toMatchObject({ event: 'dungeon_loot_collected', properties: { pickup_mode: 'manual', item_kind: 'equipment', floor_band: '3' } });
+});
+
+test('claiming a legacy saved reward sends no ground-loot events', async ({ page, context, isMobile }) => {
+  const sent = await ingest(context);
+  await openSavedDungeon(page, guardianFirstRewardFixture());
+  const rewardPanel = page.getByRole('region', { name: 'Rewards', exact: true });
+  await expect(rewardPanel).toBeVisible();
+  await activate(rewardPanel.getByRole('button', { name: /^Claim / }).first(), isMobile);
+  await activate(page.locator('#dungeon-item-confirm'), isMobile);
+  await expect(rewardPanel).toHaveCount(0);
+  await expect(page.locator('#dungeon-screen')).toContainText('saved on this device');
+  await page.waitForTimeout(500);
+  expect(named(sent, 'dungeon_continued')).toHaveLength(1);
+  expect(lootEvents(sent)).toEqual([]);
   expect(failures(sent)).toEqual([]);
 });

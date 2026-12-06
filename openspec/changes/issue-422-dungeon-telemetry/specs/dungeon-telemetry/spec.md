@@ -104,3 +104,26 @@ The game SHALL send `dungeon_encounter_started` for a published fresh encounter 
 #### Scenario: Legacy reward claims invent no loot
 - **WHEN** a saved legacy reward offer is claimed
 - **THEN** no ground-loot event is sent
+
+### Requirement: Dungeon ending events
+The game SHALL send `dungeon_ended` with `ending` `defeat` when the dungeon accepts a party defeat, `ended` when an End Run is committed, and `replaced` for each run that had not already ended and is discarded by a successful New Game replacement, before the new run's `dungeon_started`. It SHALL NOT manufacture an ending for floor clears, closing or backgrounding the tab, returning to the menu or abandoning only ranked eligibility, because the dungeon has no terminal victory.
+
+#### Scenario: Defeat ends the run once
+- **WHEN** a party defeat is accepted and the decided battle is later resumed after a failed save
+- **THEN** one `dungeon_ended` with `ending=defeat` is sent, after the defeat outcome
+
+#### Scenario: A run ends at most once per tab
+- **WHEN** a run's defeat was reported but its save failed, or it was ended locally without an end receipt, and a later New Game in the same tab discards the stored copy of that run
+- **THEN** no second `dungeon_ended` with `ending=replaced` is sent
+
+#### Scenario: Refused or canceled endings send nothing
+- **WHEN** End Run or a replacement is canceled, refused by storage or refused for exclusive access
+- **THEN** no `dungeon_ended` is sent
+
+#### Scenario: Replacing a defeated run is not a second ending
+- **WHEN** a New Game replacement discards a run that already ended in defeat
+- **THEN** only the new run's `dungeon_started` is sent
+
+#### Scenario: Leaving the dungeon is not an ending
+- **WHEN** the player clears a floor, returns to the menu or closes the tab
+- **THEN** no `dungeon_ended` is sent
