@@ -10,7 +10,7 @@ import { BIOMES } from '../../src/map/biomes';
 import { generateMap, sizedLayoutOrFallback, type GeneratedMap, type MapCell } from '../../src/map/generate';
 import * as mapGeneration from '../../src/map/generate';
 import { rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions';
-import { atCell, atDownstairs } from '../helpers/dungeonFixtures';
+import { atCell, atDownstairs, clearedLocalFloorFixture } from '../helpers/dungeonFixtures';
 
 const manhattan = (a: number, b: number, width: number) =>
   Math.abs(a % width - b % width) + Math.abs(Math.floor(a / width) - Math.floor(b / width));
@@ -202,4 +202,33 @@ it('rejects an original fixed-placement exploration payload under the new policy
   expect(floor.descriptor.encounters).toHaveLength(3);
   const legacy = freshExploration(floor.descriptor.seed, floor.position, map);
   expect(readDungeon({ ...state, floors: [{ ...floor, exploration: legacy }] })).toEqual({ ok: false, reason: 'invalidExploration' });
+});
+
+it.each([0, 1, 13, 19])('stages a legal cleared local floor fixture under current policy for seed %i', seed => {
+  const { state, first, second } = clearedLocalFloorFixture(seed);
+  const floor = currentFloor(state), map = floorMap(floor.descriptor);
+  expect(state.encounterPolicy).toBe(OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY);
+  expect(floor.position).toBe(first);
+  expect(floor.completed).toBe(floor.descriptor.encounters.length);
+  expect(floor.exploration.version).toBe('exploration-v2');
+  expect(floor.exploration.cleared).toEqual(floor.descriptor.encounters.map((_, slot) => slot));
+  expect(floor.exploration.active).toBeNull();
+  expect(map.cells[first]).toBe(1);
+  expect(map.cells[second]).toBe(1);
+  expect([floor.descriptor.upstairs, floor.descriptor.downstairs]).not.toContain(first);
+  expect([floor.descriptor.upstairs, floor.descriptor.downstairs]).not.toContain(second);
+  expect(floor.exploration.pois.map(poi => poiCell(poi, map.width))).not.toContain(first);
+  expect(floor.exploration.pois.map(poi => poiCell(poi, map.width))).not.toContain(second);
+  expect(neighbors(first, map.width, map.height)).toContain(second);
+  const encoded = encodeDungeon(state);
+  assert(encoded.ok, JSON.stringify(encoded));
+  expect(decodeDungeon(encoded.text)).toEqual({ ok: true, state });
+  const moved = step(restore(state), second);
+  assert(moved.ok);
+  expect(moved.state.phase).toBe('ready');
+  expect(currentFloor(moved.state).position).toBe(second);
+  const returned = step(restore(moved.state), first);
+  assert(returned.ok);
+  expect(returned.state.phase).toBe('ready');
+  expect(currentFloor(returned.state).position).toBe(first);
 });

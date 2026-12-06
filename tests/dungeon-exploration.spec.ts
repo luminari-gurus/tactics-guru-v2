@@ -1,4 +1,4 @@
-import { checkedDungeon, coldDungeonHistory, guardianFirstRewardFixture, dungeonSightTransition, savedBiomeEncounter, sharedGroundPile } from './helpers/dungeonFixtures';
+import { checkedDungeon, clearedLocalFloorFixture, coldDungeonHistory, guardianFirstRewardFixture, dungeonSightTransition, savedBiomeEncounter, sharedGroundPile } from './helpers/dungeonFixtures';
 import { expect,test } from './helpers/startupDiagnostics';
 import type { Locator, Page } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ import { playerDecision } from './helpers/playerPolicy';
 import { dungeonBattle } from '../src/domain/dungeon';
 import { adjacentDungeonContacts, atCell, atEncounter, atStairApproach, dungeonCapacityFixture, dungeonContactApproach, dungeonVictoryBoundary, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
 import { freshExploration } from '../src/domain/exploration';
-import { encodeDungeon, utf8Bytes } from '../src/domain/dungeonSaveEnvelope';
+import { decodeDungeon, encodeDungeon, utf8Bytes } from '../src/domain/dungeonSaveEnvelope';
 import { holdFinalRecordsWrite } from './helpers/recordsWriteGate';
 import { startBattleModuleFaultServer } from './helpers/battleModuleFaultServer';
 import { AUTO_COLLECT_LOOT_KEY } from '../src/ui/autoCollectLootPreference';
@@ -666,13 +666,17 @@ test('records route transfer and map responsiveness against established budgets'
  await page.getByRole('button',{name:'New Game',exact:true}).click();
  await expect(page.locator('#dungeon-map')).toBeVisible();
  const floorCreationMs=performance.now()-createStart,timings:number[]=[];
- const created=await dungeonSnapshot(page),cleared={...created,floors:[{...created.floors[0],completed:3}]};
+ const { state: cleared, first, second } = clearedLocalFloorFixture();
  const encoded=encodeDungeon(cleared);if(!encoded.ok)throw Error(encoded.reason);
- await page.goto('./');await page.evaluate(({key,text})=>localStorage.setItem(key,text),{key:DUNGEON_KEYS.primary,text:encoded.text});
- await page.goto('./?game=dungeon');await expectDungeonResumed(page);
- const start=await dungeonSnapshot(page),f=start.floors[0],map=generateMap(f.descriptor.seed,'rooms'),neighbor=neighbors(f.position).find(n=>map.cells[n]&&n!==f.descriptor.downstairs&&!f.exploration.pois.some(p=>poiCell(p,map.width)===n))!;
+ expect(decodeDungeon(encoded.text)).toEqual({ ok: true, state: cleared });
+ await openSavedDungeon(page,cleared);
+ const start=await dungeonSnapshot(page),f=start.floors[0],map=floorMap(f.descriptor);
+ expectSameProgress(start,cleared);
+ expect(f.position).toBe(first);
+ expect(neighbors(first,map.width,map.height)).toContain(second);
+ expect(map.cells[first]).toBe(1);expect(map.cells[second]).toBe(1);
  for(let i=0;i<20;i++){
-  const destination=i%2===0?neighbor:f.position;
+  const destination=i%2===0?second:first;
   timings.push(await page.evaluate(destination=>{const begin=performance.now();const cell=document.querySelector<HTMLElement>(`#dungeon-map [data-cell="${destination}"]`)!;cell.click();return performance.now()-begin;},destination));
   // Dispatch returns before the save lock publishes the move. Start the idle
   // window only after every timed command reached its exact durable boundary.
@@ -694,10 +698,11 @@ test('records route transfer and map responsiveness against established budgets'
   }
   return samples;
  });
- const steps=await page.evaluate(acceptedMovementFrames,{first:f.position,second:neighbor,id:start.id,depth:start.depth,initialRevision:start.revision+20,acceptanceTimeoutMs});
+ const steps=await page.evaluate(acceptedMovementFrames,{first,second,id:start.id,depth:start.depth,initialRevision:start.revision+20,acceptanceTimeoutMs});
  const percentile=(values:number[],q:number)=>[...values].sort((a,b)=>a-b)[Math.ceil(values.length*q)-1];
  const frames={idle,steps,idleP50:percentile(idle,.5),idleP95:percentile(idle,.95),stepP95:percentile(steps,.95)};
- await page.locator('#dungeon-art').selectOption('legacy-8bit');if(f.descriptor.biome==='desert-v1')await expect(page.locator('#dungeon-map-feedback')).toContainText('fallback');else await expect(page.locator('#dungeon-map-feedback')).not.toContainText('fallback');
+ await page.locator('#dungeon-art').selectOption('legacy-8bit');
+ await expect(page.locator('#dungeon-map-feedback')).not.toContainText('fallback');
  const resources=await page.evaluate(()=>performance.getEntriesByType('resource').map(e=>({name:e.name,encodedBodySize:(e as PerformanceResourceTiming).encodedBodySize})));
  const code=[];for(const r of resources.filter(r=>/\.(js|css)$/.test(r.name))){const response=await request.get(r.name),body=await response.body();code.push({url:new URL(r.name).pathname,raw:body.length,gzip:gzipSync(body).length});}
  timings.sort((a,b)=>a-b);const p95=timings[Math.ceil(timings.length*.95)-1],gzip=code.reduce((n,r)=>n+r.gzip,0),assets=resources.filter(r=>!r.name.match(/\.(js|css)$/)).reduce((n,r)=>n+r.encodedBodySize,0);

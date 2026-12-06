@@ -1,7 +1,7 @@
 import { encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { freshRunStats } from '../../src/domain/runStats';
 import { freshExploration, movableExploration, neighbors, poiCell, reveal, visit } from '../../src/domain/exploration';
-import { freshDungeon, floorDescriptor, FloorCache, floorMap, dungeonOffer, dungeonLootReward, readDungeon, startDungeonBattle, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, travelDungeon, stepDungeon, clearedDungeonSlots, type DungeonState, type DungeonResult, type DungeonItemCommand } from '../../src/domain/dungeon';
+import { freshDungeon, freshLocalDungeon, floorDescriptor, FloorCache, floorMap, dungeonOffer, dungeonLootReward, readDungeon, startDungeonBattle, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, travelDungeon, stepDungeon, clearedDungeonSlots, type DungeonState, type DungeonResult, type DungeonItemCommand } from '../../src/domain/dungeon';
 import { generateMap } from '../../src/map/generate';
 import { BattleSession } from '../../src/app/BattleSession';
 import { playerDecision, fighterDecision, rangerDecision, mageDecision } from './playerPolicy';
@@ -222,6 +222,30 @@ export function atStairApproach(s: DungeonState, direction: 'ascend' | 'descend'
   return atCell(s, cell);
 }
 export const atDownstairs = (s: DungeonState) => atCell(s,s.floors[s.depth-1].descriptor.downstairs);
+
+/** Structural cleared first-floor fixture under the current local policy, with two valid adjacent movement cells. */
+export function clearedLocalFloorFixture(seed = 13, id = 'exploration-performance') {
+  const base = freshLocalDungeon(id, seed);
+  const floor = base.floors[0], map = floorMap(floor.descriptor);
+  const cleared = floor.descriptor.encounters.map((_, slot) => slot);
+  const stairs = [floor.descriptor.upstairs, floor.descriptor.downstairs];
+  const occupied = new Set(floor.exploration.pois.map(poi => poiCell(poi, map.width)));
+  const first = map.cells.findIndex((open, cell) => open === 1 && !stairs.includes(cell) && !occupied.has(cell) &&
+    neighbors(cell, map.width, map.height).some(next => map.cells[next] === 1 && !stairs.includes(next) && !occupied.has(next)));
+  const second = first >= 0
+    ? neighbors(first, map.width, map.height).find(next => map.cells[next] === 1 && !stairs.includes(next) && !occupied.has(next))
+    : undefined;
+  if (first < 0 || second === undefined) throw Error(`No valid cleared-floor movement pair for seed ${seed}`);
+  const state = checkedDungeon(readDungeon(atCell({
+    ...base,
+    floors: [{
+      ...floor,
+      completed: cleared.length,
+      exploration: { ...floor.exploration, cleared, active: null },
+    }],
+  }, first)));
+  return { state, first, second };
+}
 
 /** Deliberate existing reward/equipment/healing choices, shared by pure witness search and UI play. */
 export function journeyPreparation(s: DungeonState): DungeonItemCommand | null {
