@@ -172,6 +172,101 @@ test('desktop Rail keeps Frost Snare controls visible and its target picker clic
   expect((await readSession(page)).state).toEqual(fixture.state.activeBattle);
 });
 
+dungeonTest('mobile touch battle controls keep 44px tap targets in Auto Radial and explicit Rail', async ({page,isMobile}) => {
+  test.skip(!isMobile, 'Mobile touch battle tap-target geometry');
+  const fixture = stagedMageAbility('ability:frost_snare');
+  await openSavedDungeon(page,fixture.state);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  await expect(page.locator('body')).toHaveAttribute('data-combat-skin','radial');
+
+  const expectTargetsFit = async (selectors: readonly string[]) => {
+    const issues = await page.locator('#battle-scroll').evaluate((scroll, list) => {
+      const problems: string[] = [];
+      if (scroll.scrollWidth > scroll.clientWidth) problems.push(`battle-scroll horizontal overflow (${scroll.scrollWidth} > ${scroll.clientWidth})`);
+      for (const selector of list) {
+        const el = scroll.querySelector<HTMLElement>(selector);
+        if (!el) { problems.push(`${selector}: missing`); continue; }
+        el.scrollIntoView({ block: 'center', inline: 'nearest' });
+        const box = el.getBoundingClientRect();
+        const scrollBox = scroll.getBoundingClientRect();
+        if (box.width < 44 || box.height < 44) problems.push(`${selector}: ${box.width.toFixed(1)}x${box.height.toFixed(1)} < 44px`);
+        if (box.top < scrollBox.top - 0.5 || box.bottom > scrollBox.bottom + 0.5) problems.push(`${selector}: outside battle-scroll after scrollIntoView`);
+        const cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
+        const dx = Math.min(20, box.width / 2 - 1), dy = Math.min(20, box.height / 2 - 1);
+        for (const [ox, oy] of [[0, 0], [dx, 0], [-dx, 0], [0, dy], [0, -dy]]) {
+          const hit = document.elementFromPoint(cx + ox, cy + oy);
+          if (!hit || (hit !== el && !el.contains(hit))) {
+            problems.push(`${selector}: occluded at (${ox.toFixed(1)}, ${oy.toFixed(1)})`);
+            break;
+          }
+        }
+      }
+      return problems;
+    }, selectors);
+    expect(issues).toEqual([]);
+  };
+
+  // Default Auto (Radial): Undo move and Show enemy danger stay top-level;
+  // Inspect party, Battle log, and Enable sound sit inside the More overflow.
+  const overflow = page.locator('#battle-overflow');
+  await expect(overflow).not.toHaveAttribute('open', '');
+  for (const selector of ['#battle-party', '#battle-log-open', '#battle-sound']) {
+    expect(await page.locator(selector).evaluate(el => Boolean(el.closest('#battle-overflow')))).toBe(true);
+  }
+  await expect(page.getByRole('button', { name: 'End turn', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo move', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show enemy danger', exact: true })).toBeVisible();
+  await expectTargetsFit(['#battle-next', '#battle-undo', '#battle-danger', '#battle-overflow > summary', '#battle-shortcuts > summary']);
+
+  await page.locator('#battle-overflow > summary').tap();
+  await expect(overflow).toHaveAttribute('open', '');
+  await expect(page.getByRole('button', { name: 'Inspect party', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Battle log', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Enable sound', exact: true })).toBeVisible();
+  await expectTargetsFit(['#battle-party', '#battle-log-open', '#battle-sound']);
+
+  // Switch to explicit Rail through the real preference control.
+  await page.locator('[data-combat-controls]').getByText('Rail', { exact: true }).tap();
+  await expect(page.locator('body')).toHaveAttribute('data-combat-skin', 'rail');
+  for (const selector of ['#battle-party', '#battle-log-open', '#battle-sound']) {
+    expect(await page.locator(selector).evaluate(el => Boolean(el.closest('#battle-overflow')))).toBe(false);
+  }
+  await expect(page.getByRole('combobox', { name: 'Ability', exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Target / destination', exact: true })).toBeVisible();
+  await expectTargetsFit([
+    '#battle-move',
+    '[data-action="basic"]',
+    '#battle-next',
+    '#battle-ability',
+    '#battle-target',
+    '#battle-review',
+    '#battle-cancel',
+    '#battle-plan',
+    '#battle-undo',
+    '#battle-party',
+    '#battle-danger',
+    '#battle-log-open',
+    '#battle-sound',
+    '#battle-overflow > summary',
+    '#battle-shortcuts > summary',
+  ]);
+
+  // Verify real touch interactions remain intact in explicit Rail.
+  await page.locator('#battle-ability').selectOption('ability:frost_snare');
+  await expect(page.locator('#battle-ability-info')).toContainText('blocks movement');
+  const danger = page.getByRole('button', { name: 'Show enemy danger', exact: true });
+  await danger.tap();
+  const hideDanger = page.getByRole('button', { name: 'Hide enemy danger', exact: true });
+  await expect(hideDanger).toHaveAttribute('aria-pressed', 'true');
+  await hideDanger.tap();
+  await expect(danger).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Inspect party', exact: true }).tap();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.locator('#inspection-close').tap();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  expect((await readSession(page)).state).toEqual(fixture.state.activeBattle);
+});
+
 test('Rail Magic Missile requires explicit confirmation before damaging an ally', { tag: '@desktop-chromium-portrait-webkit' }, async({page,hasTouch})=>{
   const fixture=stagedMageAbility('ability:magic_missile','player');
   await openSavedDungeon(page,fixture.state);
