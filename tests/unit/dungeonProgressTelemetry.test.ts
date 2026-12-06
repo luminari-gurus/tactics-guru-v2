@@ -73,7 +73,7 @@ it('reports an accepted fresh run once and nothing when replacement is refused',
   const { session } = continued(freshLocalDungeon('progress-old', 5));
   sent.length = 0;
   expect(await session.replace(session.inspect(), 'progress-new', 9)).toBe(true);
-  expect(progress(sent)).toEqual([{ name: 'dungeon_started', key: 'progress-new',
+  expect(progress(sent).filter(item => item.name !== 'dungeon_ended')).toEqual([{ name: 'dungeon_started', key: 'progress-new',
     properties: { route: 'dungeon', phase: 'exploration', floor_band: '1', mode: 'local', persistence: 'saved' } }]);
 });
 

@@ -42,6 +42,14 @@ export function encounterContext(state: DungeonState, slot = activeDungeonSlot(s
   return { encounter_slot: slot as Properties['encounter_slot'], ...(kind ? { encounter_kind: kind } : {}), ...(biome ? { dungeon_biome: biome.id } : {}) };
 }
 const encounterKey = (state: DungeonState, slot = activeDungeonSlot(state)) => `${state.id}:${state.depth}:${slot}`;
+/**
+ * The end of a run: an accepted party defeat, an accepted End Run, or a run an accepted
+ * replacement discarded. There is no terminal dungeon victory; clearing floors, closing
+ * the tab or returning to the menu never ends a run.
+ */
+export function trackDungeonEnded(state: DungeonState, ranked: boolean, ending: NonNullable<Properties['ending']>, key?: string) {
+  track('dungeon_ended', { route: 'dungeon', phase: dungeonTelemetryPhase(state.phase), floor_band: floorBand(state.depth), mode: mode(ranked), ending }, key);
+}
 /** A restored active battle opened without a fresh entry in this document. */
 export function trackDungeonEncounterResumed(state: DungeonState, ranked: boolean) {
   track('dungeon_encounter_resumed', { route: 'dungeon', phase: 'battle', floor_band: floorBand(state.depth), mode: mode(ranked), ...encounterContext(state) });
@@ -76,6 +84,8 @@ export function trackDungeonProgress(previous: DungeonState, next: DungeonState,
     const slot = activeDungeonSlot(previous);
     track('dungeon_encounter_outcome', { ...base, phase: dungeonTelemetryPhase(next.phase), floor_band: floorBand(previous.depth),
       outcome: next.phase === 'defeat' ? 'defeat' : 'victory', ...encounterContext(previous, slot) }, `${encounterKey(previous, slot)}:outcome:${fight}`);
+    // A defeat ends the run; it shares the outcome's per-fight key, so a replay is counted once.
+    if (next.phase === 'defeat') trackDungeonEnded(next, ranked, 'defeat', `${next.id}:ended:${fight}`);
   }
   if (before && after) {
     const known = new Map((before.loot ?? []).map(loot => [loot.id, loot]));

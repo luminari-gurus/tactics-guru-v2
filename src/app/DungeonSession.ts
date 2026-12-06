@@ -15,7 +15,7 @@ import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
 import { autoCollectDungeon, victoryAutoCollectIntent, type DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
-import { dungeonEncounterKey, trackDungeonContinued, trackDungeonEncounterResumed, trackDungeonProgress, trackDungeonStarted, type PickupMode } from './dungeonProgressTelemetry';
+import { dungeonEncounterKey, trackDungeonContinued, trackDungeonEncounterResumed, trackDungeonEnded, trackDungeonProgress, trackDungeonStarted, type PickupMode } from './dungeonProgressTelemetry';
 
 /** Describe the accepted transfer, including pickups that accompany a stair step. */
 function pickupFeedback(before: DungeonState, after: DungeonState, cell: number) {
@@ -254,6 +254,8 @@ export class DungeonSession {
         return false;
       }
       this.ended = true;
+      // An accepted End Run is one transition: the run is marked ended, so it cannot repeat.
+      trackDungeonEnded(this.current, !!owned, 'ended');
       this.queuedSave = null;
       this.progressSaved = true;
       storage?.clearClockCheckpoint();
@@ -634,6 +636,8 @@ export class DungeonSession {
       return false;
     }
     const ended = [old, this.started && old?.id !== this.current.id ? this.current : null];
+    // A defeated or already ended run reported its end; any other discarded run ends with this accepted replacement.
+    for (const state of ended) if (state && state.phase !== 'defeat' && !this.storage.ended(state.id)) trackDungeonEnded(state, this.ranked?.owns(state) ?? false, 'replaced');
     const retired = ended.map(state => !state || state.phase === 'defeat' || !this.ranked?.owns(state) ||
       this.ranked.retire(state, 'replaced')).every(Boolean);
     this.reset(next);
