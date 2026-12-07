@@ -73,7 +73,7 @@ test('ranked defeat screen updates automatically and Hall Global retains verifie
   await page.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin === new URL(baseURL!).origin) return route.continue();
-    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
     const reply = (json: unknown) => route.fulfill({ status: 200, headers, json });
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (url.origin === 'https://us.i.posthog.com') return reply({ flags: { 'global-leaderboard': { enabled: true } } });
@@ -81,7 +81,7 @@ test('ranked defeat screen updates automatically and Hall Global retains verifie
     if (url.pathname === '/leaderboard/account/session' || url.pathname === '/leaderboard/account/profile')
       return reply({ id: owner, alias: 'QA fixture' });
     if (url.pathname === '/leaderboard/standings') return reply({ ruleset, rows: [] });
-    if (url.pathname === '/leaderboard/account/records') return reply({ ruleset, best: null, recent: [] });
+    if (url.pathname === '/leaderboard/account/records') return reply({ ruleset, best: null, recent: verified ? [{ runId, alias: 'QA fixture', rulesetId: ruleset.id, receivedAt: now, status: 'verified', score: { floorsCleared: 0, battlesWon: 0 } }] : [] });
     if (url.pathname === '/leaderboard/account/attempts/' + runId + '/finish') {
       requests.push({ method: request.method(), authorization: request.headers().authorization, body: request.postData() });
       if (request.method() === 'POST') { await uploadGate; return reply({ runId, status: 'pending' }); }
@@ -118,6 +118,8 @@ test('ranked defeat screen updates automatically and Hall Global retains verifie
     await activate(summary.getByRole('button', { name: 'Hall of Records', exact: true }));
     const hall = page.getByRole('dialog', { name: 'Hall of Records', exact: true });
     await activate(hall.getByRole('tab', { name: 'Global', exact: true }));
-    await expect(hall.getByRole('tabpanel', { name: 'Global', exact: true })).toContainText('Ranked finish verified.');
+    await expect(hall.getByRole('tabpanel', { name: 'Global', exact: true }).getByText('QA fixture · Verified · 0 floors cleared · 0 battles won · ranked-dungeon-v2', { exact: true })).toBeVisible();
+    await activate(hall.getByRole('tab', { name: 'Local', exact: true }));
+    await expect(hall.getByRole('tabpanel', { name: 'Local', exact: true }).getByRole('status', { name: 'Ranked dungeon finishes' })).toContainText('Ranked finish verified.');
   } finally { releaseUpload(); }
 });
