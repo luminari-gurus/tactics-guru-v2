@@ -11,9 +11,11 @@ test('synthetic delayed ranked finish keeps owner-scoped messages truthful', asy
   expect(await page.evaluate(() => (window as any).fixture.requests)).toHaveLength(1);
   await page.evaluate(() => (window as any).fixture.setOwner('cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee'));
   await expect(hall).toBeHidden();
+  await expect(defeat).toBeEmpty();
   await page.evaluate(() => (window as any).fixture.reply('pending'));
   await page.evaluate(() => { (window as any).fixture.setOwner('bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee'); (window as any).fixture.flush(); });
   await expect.poll(() => page.evaluate(() => (window as any).fixture.requests.length)).toBe(2);
+  expect(await page.evaluate(() => (window as any).fixture.requests[1])).toMatchObject({ owner: 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee', replay: expect.any(String) });
   expect(await page.evaluate(() => (window as any).fixture.requests[1].replay)).toBeTruthy();
   await page.evaluate(() => (window as any).fixture.reply('pending'));
   for (const view of [defeat, hall]) await expect(view).toContainText('Ranked finish pending verification.');
