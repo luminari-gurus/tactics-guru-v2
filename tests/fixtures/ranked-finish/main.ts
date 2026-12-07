@@ -1,5 +1,5 @@
 import { freshDungeon } from '../../../src/domain/dungeon';
-import { rankedDungeonV1 } from '../../../src/domain/rankedDungeonVersions';
+import { rankedDungeonV2 } from '../../../src/domain/rankedDungeonVersions';
 import { RankedDungeonCapture } from '../../../src/persistence/rankedDungeonCapture';
 import { rankedFinishMessage } from '../../../src/persistence/rankedFinishOutbox';
 import { showRankedFinishReceipts } from '../../../src/ui/rankedFinishes';
@@ -8,7 +8,7 @@ import type { RankedFinishReceipt } from '../../../src/domain/rankedDungeonFinis
 const owner = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const admission = { playerId: owner, runId, seed: 64, status: 'open' as const, createdAt: 1,
-  rulesetId: rankedDungeonV1.id, ruleset: { ...rankedDungeonV1, opensAt: 0, closesAt: 2, finishBy: 3 } };
+  rulesetId: rankedDungeonV2.id, ruleset: { ...rankedDungeonV2, opensAt: 0, closesAt: 2, finishBy: 3 } };
 let resolve: ((value: RankedFinishReceipt) => void) | undefined;
 const requests: { owner: string; replay?: string }[] = [];
 const account = { rankedOwner: owner as string | undefined, rankedNamespace: 'synthetic', canConnect: true,
@@ -18,7 +18,7 @@ const account = { rankedOwner: owner as string | undefined, rankedNamespace: 'sy
     return new Promise(done => { resolve = done; });
   } };
 const capture = new RankedDungeonCapture(account);
-const start = freshDungeon(runId, 64, rankedDungeonV1.encounterPolicy, true);
+const start = freshDungeon(runId, 64, rankedDungeonV2.encounterPolicy, true);
 if (!capture.begin(admission, start)) throw Error('fixture admission failed');
 capture.attach(start);
 if (capture.save({ ...start, phase: 'defeat' }, () => true) !== 'saved') throw Error('fixture save failed');
