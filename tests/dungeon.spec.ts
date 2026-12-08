@@ -173,6 +173,137 @@ test('desktop Rail keeps Frost Snare controls visible and its target picker clic
   expect((await readSession(page)).state).toEqual(fixture.state.activeBattle);
 });
 
+test('desktop Rail keeps #battle-scroll anchored when confirming a legal move or attack', async ({page,isMobile,browserName}) => {
+  test.skip(isMobile, 'Desktop fine-pointer rail geometry');
+  await page.setViewportSize({width:1280,height:800});
+  const fixture = stagedMageAbility('ability:frost_snare');
+  await openSavedDungeon(page, fixture.state);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+
+  const scroll = page.locator('#battle-scroll');
+  const expectControlsUnclipped = async (selectors: readonly string[]) => {
+    const problems = await scroll.evaluate((rail, list) => {
+      const sRect = rail.getBoundingClientRect();
+      const issues: string[] = [];
+      for (const selector of list) {
+        const el = rail.querySelector<HTMLElement>(selector);
+        if (!el) { issues.push(`${selector}: missing`); continue; }
+        const r = el.getBoundingClientRect();
+        if (r.top < sRect.top - 0.5 || r.bottom > sRect.bottom + 0.5) {
+          issues.push(`${selector}: clipped (${Math.round(r.top - sRect.top)}..${Math.round(r.bottom - sRect.top)} vs 0..${Math.round(sRect.height)})`);
+          continue;
+        }
+        const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        if (!hit || (hit !== el && !el.contains(hit))) issues.push(`${selector}: occluded`);
+      }
+      return issues;
+    }, selectors);
+    expect(problems).toEqual([]);
+  };
+
+  // Deliberate scrolling works before confirming, then return to scrollTop=0.
+  await scroll.evaluate(rail => { rail.scrollTop = 160; });
+  expect(await scroll.evaluate(rail => Math.round(rail.scrollTop))).toBe(160);
+  await scroll.evaluate(rail => { rail.scrollTop = 0; });
+
+  // 1. Legal Move confirmed via raw pointer coordinates (no Playwright auto-scroll).
+  await page.locator('#battle-move').click();
+  await page.locator('#battle-target').selectOption({ index: 1 });
+  const confirm = page.locator('#battle-review');
+  await expect(confirm).toBeEnabled();
+  await expectControlsUnclipped(['#battle-move', '[data-action="basic"]', '#battle-next', '#battle-review']);
+  expect(await scroll.evaluate(rail => rail.scrollTop)).toBe(0);
+
+  const confirmBox = (await confirm.boundingBox())!;
+  await page.mouse.click(confirmBox.x + confirmBox.width / 2, confirmBox.y + confirmBox.height / 2);
+  expect(await scroll.evaluate(rail => rail.scrollTop)).toBe(0);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+  expect(await scroll.evaluate(rail => rail.scrollTop)).toBe(0);
+  await expect(scroll).toBeFocused();
+  await expectControlsUnclipped(['#battle-move', '[data-action="basic"]', '#battle-next', '#battle-undo']);
+
+  // Undo returns the hero to the staged attack range without jumping scrollTop.
+  await page.locator('#battle-undo').click();
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+  expect(await scroll.evaluate(rail => rail.scrollTop)).toBe(0);
+
+  // 2. Legal attack/ability confirmed via keyboard Enter on #battle-review.
+  const target = fixture.state.activeBattle!.units.find(unit => unit.id === fixture.command.target.unitId)!;
+  await page.getByRole('button', { name: 'Frost Snare', exact: true }).click();
+  await page.locator('#battle-target').selectOption(`${target.cell.x},${target.cell.y}`);
+  await expect(confirm).toBeEnabled();
+  await confirm.evaluate(el => (el as HTMLElement).focus({ preventScroll: true }));
+  expect(await scroll.evaluate(rail => rail.scrollTop)).toBe(0);
+
+  await page.keyboard.press('Enter');
+  expect(await scroll.evaluate(rail => rail.scrollTop)).toBe(0);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+  expect(await scroll.evaluate(rail => rail.scrollTop)).toBe(0);
+  await expect(scroll).toBeFocused();
+  await expectControlsUnclipped(['#battle-move', '[data-action="basic"]', '#battle-next']);
+  // Keyboard Tab stays inside the battle controls rather than landing near Restart.
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => Boolean(document.activeElement?.closest('#battle-controls')))).toBe(true);
+  if (browserName === 'chromium') await expect(page.locator('#battle-move')).toBeFocused();
+
+  // Deliberate scrolling still works after confirming.
+  await scroll.evaluate(rail => { rail.scrollTop = 180; });
+  expect(await scroll.evaluate(rail => Math.round(rail.scrollTop))).toBe(180);
+});
+
+test('desktop Rail preserves a nonzero scroll offset through confirmation', async ({page,isMobile}) => {
+  test.skip(isMobile, 'Desktop fine-pointer rail geometry');
+  await page.setViewportSize({width:1280,height:800});
+  const fixture = stagedMageAbility('ability:frost_snare');
+  await openSavedDungeon(page, fixture.state);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+  const before = await readSession(page);
+  await page.locator('#battle-move').click();
+  await page.locator('#battle-target').selectOption({index:1});
+  const confirm = page.locator('#battle-review');
+  await expect(confirm).toBeEnabled();
+  await confirm.evaluate(el => (el as HTMLElement).focus({preventScroll:true}));
+  const scroll = page.locator('#battle-scroll');
+  const offset = await scroll.evaluate(el => {
+    el.scrollTop = 48;
+    return el.scrollTop;
+  });
+  expect(offset).toBeGreaterThan(0);
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press('Enter');
+  expect(await scroll.evaluate(el => el.scrollTop)).toBe(offset);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  await expect.poll(async () => (await readSession(page)).state.commandCount).toBe(before.state.commandCount+1);
+  expect(await scroll.evaluate(el => el.scrollTop)).toBe(offset);
+  await expect(scroll).toBeFocused();
+});
+
+test('desktop standalone battle dialog fallback keeps the rail anchored', async ({page,isMobile}) => {
+  test.skip(isMobile, 'Desktop fine-pointer rail geometry');
+  await page.setViewportSize({width:1280,height:800});
+  await page.goto('./battle');
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const invoker = await battleTool(page, '#battle-party');
+  await invoker.click();
+  const dialog = page.locator('#battle-dialog');
+  await expect(dialog).toBeVisible();
+  // Simulate an unavailable invoker while the real standalone modal is open.
+  // This forces BattleDialogs.close() through the scene-provided fallback.
+  await invoker.evaluate(el => el.remove());
+  const scroll = page.locator('#battle-scroll');
+  const offset = await scroll.evaluate(el => {
+    el.scrollTop = 48;
+    return el.scrollTop;
+  });
+  expect(offset).toBeGreaterThan(0);
+  const before = await readSession(page);
+  await page.locator('#inspection-close').click();
+  await expect(dialog).toBeHidden();
+  await expect(scroll).toBeFocused();
+  expect(await scroll.evaluate(el => el.scrollTop)).toBe(offset);
+  expect((await readSession(page)).state).toEqual(before.state);
+});
+
 dungeonTest('mobile touch battle controls keep 44px tap targets in Auto Radial and explicit Rail', async ({page,isMobile}) => {
   test.skip(!isMobile, 'Mobile touch battle tap-target geometry');
   const fixture = stagedMageAbility('ability:frost_snare');

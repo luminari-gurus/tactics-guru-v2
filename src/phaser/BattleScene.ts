@@ -38,6 +38,12 @@ export interface RunBattleHost {
   ended: (exportBattleLog: () => void) => void; restart: () => void;
 }
 export const FIRST_BATTLE_MAP_ID = 'map:forest_ruins';
+/** Keep keyboard focus inside the battle dock without scrolling down to Restart. */
+function focusBattlePanel(): void {
+  const scroll = document.querySelector<HTMLElement>('#battle-scroll');
+  scroll?.focus({ preventScroll: true });
+  if (document.activeElement !== scroll) document.querySelector<HTMLElement>('#fit-restart')?.focus({ preventScroll: true });
+}
 /** Alternate standalone (non-persistent) testing battle on another map, e.g. /qbert. */
 export interface BattleVariant {
   readonly catalog: unknown;
@@ -68,7 +74,7 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
     let modalTransition=()=>{};
-    const dialogs=new BattleDialogs(()=>modalTransition(),()=>this.requestRestart());
+    const dialogs=new BattleDialogs(()=>modalTransition(),()=>this.requestRestart(),focusBattlePanel);
     const outcomeKey=crypto.randomUUID();
     const session=new BattleSession(catalog,this.variant?.mapId??FIRST_BATTLE_MAP_ID,this.testingSeed,()=>{
       if(session.state.outcome!=='ongoing')track('battle_outcome',{route:'battle',phase:'ended',outcome:session.state.outcome==='playerWin'?'victory':'defeat'},outcomeKey);
@@ -315,7 +321,7 @@ export class BattleScene extends Phaser.Scene {
         if(!live || document.hidden || dialogs.open || session.phase!=='player' || session.state!==reviewed || session.pending!==intent || session.pendingPlan!==plan)return;
         const compound=Boolean(plan);
         void present(compound?session.confirmPlan():session.confirm(),compound);
-        if(focused)document.querySelector<HTMLElement>('#fit-restart')?.focus();
+        if(focused)focusBattlePanel();
       };
       const command=plan?.ability??intent;
       if(command && friendlyFire(session,command)){
