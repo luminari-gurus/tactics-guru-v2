@@ -1,6 +1,7 @@
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { DungeonSession } from '../../src/app/DungeonSession';
 import { freshLocalDungeon, startDungeonBattle, type DungeonResult, type DungeonState } from '../../src/domain/dungeon';
+import { dungeonEndKey } from '../../src/persistence/dungeonEndReceipt';
 import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
 import { boundaryLedger, resolveKeyedEvent } from '../../src/telemetry/ledger';
 import { sanitizeEvent } from '../../src/telemetry/privacy';
@@ -78,19 +79,45 @@ it('a victory that clears a floor, or leaving the dungeon, does not end the run'
 it('reports an accepted End Run once, and nothing for a refused one', async () => {
   const sent = sink();
   const { session: locked } = continued(freshLocalDungeon('ending-locked', 5), memory(), lockUnavailable);
-  expect(await locked.endRun()).toBe(false);
+  expect(await locked.endRun()).toBe('refused');
   expect(endings(sent)).toEqual([]);
 
   const { session } = continued(freshLocalDungeon('ending-end-run', 5));
-  expect(await session.endRun()).toBe(true);
-  expect(await session.endRun()).toBe(false);
+  expect(await session.endRun()).toBe('ended');
+  expect(await session.endRun()).toBe('refused');
   expect(endings(sent)).toEqual([{ route: 'dungeon', phase: 'exploration', floor_band: '1', mode: 'local', ending: 'ended' }]);
+});
+
+it('reports a confirmed receipt once, in the tab that wrote it', async () => {
+  const state = freshLocalDungeon('ending-recheck', 5);
+  const { session, data } = continued(state);
+  const staleStorage = createDungeonStorage(() => data);
+  const stale = new DungeonSession(state, staleStorage);
+  assert(stale.continue(stale.inspect()));
+  const getItem = data.getItem;
+  const key = dungeonEndKey(state.id);
+  const read = vi.spyOn(data, 'getItem').mockImplementation(name => {
+    const text = getItem(name);
+    if (name === key && text !== null) throw new DOMException('denied', 'SecurityError');
+    return text;
+  });
+  const writer = sink();
+  expect(await session.endRun()).toBe('uncertain');
+  expect(endings(writer)).toEqual([]);
+
+  read.mockRestore();
+  expect(await session.endRun({ checkOnly: true })).toBe('ended');
+  expect(endings(writer)).toEqual([{ route: 'dungeon', phase: 'exploration', floor_band: '1', mode: 'local', ending: 'ended' }]);
+
+  const observer = sink();
+  expect(await stale.endRun()).toBe('ended');
+  expect(endings(observer)).toEqual([]);
 });
 
 it('a defeated run cannot be ended again', async () => {
   const { session } = await accept(finished(contactEntry(), 'playerLoss'));
   const sent = sink();
-  expect(await session.endRun()).toBe(false);
+  expect(await session.endRun()).toBe('refused');
   expect(endings(sent)).toEqual([]);
 });
 
@@ -126,7 +153,7 @@ it('an End Run with no durable receipt is not reported again when a stored copy 
   const localOnly = new DungeonSession(run, createDungeonStorage(() => memory()));
   localOnly.playUnsaved();
   sent.length = 0;
-  expect(await localOnly.endRun()).toBe(true);
+  expect(await localOnly.endRun()).toBe('ended');
   const { session } = continued(run);
   expect(await session.replace(session.inspect(), 'ending-after-local-end', 9)).toBe(true);
   expect(endings(sent).map(item => item.ending)).toEqual(['ended']);

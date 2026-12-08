@@ -89,7 +89,7 @@ function setupOutbox() {
   return { playerId, first, admission, capture, journal, storage };
 }
 
-test('acknowledges receipt-only abandonment without restoring discarded replay inputs', async () => {
+test.each([null, '{', 'null'])('acknowledges receipt-only abandonment with sibling journal %j', async damaged => {
   const { playerId, first, capture, journal, storage } = setupOutbox();
   const start = freshDungeon(first.runId, first.seed, rankedDungeonV1.encounterPolicy, true);
   const floor = start.floors[0], map = floorMap(floor.descriptor);
@@ -103,6 +103,8 @@ test('acknowledges receipt-only abandonment without restoring discarded replay i
     async rankedDungeonFinish() { throw Error('unexpected finish'); },
   };
   const playing = capture(account);
+  const unrelated = `fixture:ranked:v1:${playerId}:cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee`;
+  if (damaged !== null) storage.setItem(unrelated, damaged);
   expect(playing.begin(first, start)).toBe(true);
   playing.attach(start);
   playing.record({ type: 'walk', destination });
@@ -116,6 +118,7 @@ test('acknowledges receipt-only abandonment without restoring discarded replay i
   await reloaded.flushRetirements();
   expect(calls).toEqual([[playerId, first.runId, 'abandoned']]);
   expect(journal(first.runId)).toMatchObject({ retired: 'abandoned', retirementAcknowledged: true, chunks: [] });
+  expect(storage.getItem(unrelated)).toBe(damaged);
 });
 
 test('keeps recording through token expiry and uploads only after the original player signs back in', async () => {

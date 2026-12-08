@@ -3,7 +3,7 @@ import type { DungeonState } from '../domain/dungeon';
 import { hobgoblinEncounterIdentity } from '../content/dungeonEncounters';
 import { hashJson } from '../domain/contentIdentity';
 import { preserveDungeonReplacement } from './dungeonReplacementReceipt';
-import type { RunStorageProvider } from './runStorage';
+import type { RunStorageAccess, RunStorageProvider } from './runStorage';
 import { dungeonEndKey, isDungeonEnded } from './dungeonEndReceipt';
 import type { RunRecord } from '../domain/runRecords';
 export const DUNGEON_KEYS = { primary: 'tactics-guru:phaser:dungeon:primary:v1', backup: 'tactics-guru:phaser:dungeon:backup:v1' } as const;
@@ -36,6 +36,7 @@ export function hasSavedDungeonDefeat(review: DungeonInspection, id: string): bo
     slot.status === 'valid' && slot.state.id === id && slot.state.phase === 'defeat');
 }
 export type DungeonWrite = { ok: true } | { ok: false; reason: string };
+type DungeonEndWrite = { status: 'committed' } | { status: 'uncertain'; writeCompleted: boolean } | { status: 'refused'; reason: string };
 /** True only when both slots are missing. Unavailable, backup-only, and unreadable saves are not empty. */
 export function bothDungeonSlotsMissing(review: DungeonInspection): boolean {
   return review.primary.status === 'missing' && review.backup.status === 'missing';
@@ -385,25 +386,37 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     if (equal) uncertain = false;
     return equal;
   }
-  /** Called under the existing dungeon writer lock. The receipt is the commit point;
+  function endReceiptStatus(id: string, storage?: RunStorageAccess): 'ended' | 'missing' | 'unavailable' {
+    try {
+      const access = storage ?? provider();
+      return access ? isDungeonEnded(access, id) ? 'ended' : 'missing' : 'unavailable';
+    } catch { return 'unavailable'; }
+  }
+
+  /** Called under the existing dungeon writer lock after checking for an existing receipt. The receipt is the commit point;
    * both slots and every future writer must honor it even if cleanup is interrupted. */
   function end(state: DungeonState, expectedPrimary: string | null | undefined, expectedBackup: Slot | undefined,
-    record: RunRecord | null): DungeonWrite {
+    record: RunRecord | null): DungeonEndWrite {
     try {
       const storage = provider();
-      if (!storage) return { ok: false, reason: 'unavailable' };
-      if (isDungeonEnded(storage, state.id)) return { ok: false, reason: 'this dungeon has already ended' };
+      if (!storage) return { status: 'refused', reason: 'unavailable' };
       const review = inspect();
-      if ([review.primary, review.backup].some(slot => slot.status === 'unavailable')) return { ok: false, reason: 'unavailable' };
+      if ([review.primary, review.backup].some(slot => slot.status === 'unavailable')) return { status: 'refused', reason: 'unavailable' };
       if (expectedPrimary !== undefined && review.primary.text !== expectedPrimary ||
           expectedBackup && !sameSlot(review.backup, expectedBackup) ||
           expectedPrimary === undefined && [review.primary, review.backup].some(slot => slot.status === 'valid' && slot.state.id === state.id) ||
-          hasSavedDungeonDefeat(review, state.id)) return { ok: false, reason: 'changed' };
+          hasSavedDungeonDefeat(review, state.id)) return { status: 'refused', reason: 'changed' };
       if (review.primary.status === 'valid' && review.primary.state.id === state.id)
         preserveDungeonReplacement(storage, state.id);
       const key = dungeonEndKey(state.id), receipt = record ? JSON.stringify(record) : '1';
-      storage.setItem(key, receipt);
-      if (storage.getItem(key) !== receipt) return { ok: false, reason: 'uncertainWrite' };
+      let writeError: string | undefined;
+      try { storage.setItem(key, receipt); }
+      catch (e) { writeError = error(e); }
+      let readback = endReceiptStatus(state.id, storage);
+      if (readback !== 'ended') readback = endReceiptStatus(state.id, storage);
+      if (readback !== 'ended') return writeError && readback === 'missing'
+        ? { status: 'refused', reason: writeError }
+        : { status: 'uncertain', writeCompleted: writeError === undefined };
       // Cleanup is optional after the receipt commits. Never remove an unrelated run.
       try { for (const slot of ['backup', 'primary'] as const) {
         const raw = storage.getItem(DUNGEON_KEYS[slot]);
@@ -419,8 +432,8 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
           } catch { /* The receipt still prevents resumption. */ }
         }
       } } catch { /* The receipt is already committed. */ }
-      return { ok: true };
-    } catch (e) { return { ok: false, reason: error(e) }; }
+      return { status: 'committed' };
+    } catch (e) { return { status: 'refused', reason: error(e) }; }
   }
   function ended(id: string) {
     try { const storage = provider(); return !!storage && isDungeonEnded(storage, id); }
@@ -438,7 +451,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     catch { return false; }
   }
 
-  return { inspect, save, replace, remove, end, ended, acknowledgeEndRecord, acknowledge, matchesRankedPrimary, clockCheckpoint, clearClockCheckpoint, lastSavedText: () => lastWritten };
+  return { inspect, save, replace, remove, end, ended, endReceiptStatus, acknowledgeEndRecord, acknowledge, matchesRankedPrimary, clockCheckpoint, clearClockCheckpoint, lastSavedText: () => lastWritten };
 }
 
 // Keep requests from one document in order. A second document must not join the

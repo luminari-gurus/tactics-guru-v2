@@ -1,80 +1,66 @@
-# Issue #687 — First victory cutscene shows an empty black box
+# Issue #700 — Recover from End Run save contention and ambiguous receipt reads
 
-[GitHub issue #687](https://github.com/luminari-gurus/tactics-guru-v2/issues/687) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/687#issuecomment-7412450661) · [Development branch](https://github.com/luminari-gurus/tactics-guru-v2/tree/work/issue-687-first-victory-cutscene)
+[GitHub issue #700](https://github.com/luminari-gurus/tactics-guru-v2/issues/700) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/700#issuecomment-7419433632) · [Development branch](https://github.com/luminari-gurus/tactics-guru-v2/tree/work/issue-700-end-run-recovery)
 
-Assignee `moshehbenavraham` · planning base `da56172c6aa8e3ddabfce3e574532c814ffcce37` · December 4, 2026
+Assignee `moshehbenavraham` · planning base `ad5578d262d88271f08b8e7889d37af381f1c1eb` · December 4, 2026
 
-[Previous handoff for #405](issue-405-dungeon-recovery-plan.md)
+[Previous handoff for #687](issue-687-first-victory-cutscene-plan.md)
 
 ## Implementation status
 
-Implementation was approved on December 4, 2026 and is done on the linked branch, from the recorded planning base. The Linux worktree is `/home/aiwithapex/projects/tactics-687-plan`, and logs are in `/home/aiwithapex/projects/tactics-687-evidence/`.
+Implementation was approved on December 4, 2026. Track progress in [OpenSpec](../../openspec/changes/issue-700-end-run-recovery/tasks.md). The Windows worktree holds the branch and the isolated Linux checkout at `/home/aiwithapex/projects/tactics-700-proof.d2uhI4/checkout` holds verification. The pinned base built successfully. Baseline discovery found three desktop Chromium cases in the End Run spec and 151 WebKit exploration cases across four files, with the dedicated End Run spec absent from the WebKit config.
 
-- **Reproduced.** The new slow and stalled cases failed on the unmodified planning base in desktop Chromium. In both, the cutscene video was inserted into the page with no source while the clip was still downloading, which is the reported empty box (`repro-base-da56172c.log`). The first attempt used polling checks, which waited out the old two-second limit and failed later at the map check. The wait-time checks are now one-shot.
-- **Fixed.** `loadCutscene` downloads the clip under the existing two-second startup limit and settles with the clip or with nothing. `playCutscene` takes the downloaded clip and keeps its Skip, watchdog and cleanup behavior. `BattleScene.refresh()` starts the download when the deciding command resolves and keeps the existing outcome gate closed until the download settles.
-- **Simplified against the plan.** The blob-release step on shutdown was dropped. No object URL exists until playback starts, and the scene's abort signal already cancels the download.
-- **Changed from the plan.** The dialog-during-the-wait witness uses Save recovery in the stalled case. End Run is refused once a battle has an outcome, so it cannot open during the wait.
-- **Pre-existing failures, not from this change.** Two tests in `npm run test:verification-batches` also fail on the unmodified planning base, because `tests/dungeon-end-run.spec.ts` is missing from `scripts/verification-batches.json`. [PR #699](https://github.com/luminari-gurus/tactics-guru-v2/pull/699) fixes that separately. A third failure, the full parallel tooling job check, came only from this worktree's CRLF checkout (`core.autocrlf=true` inherited from the Windows repository) and passes on an LF checkout. The cutscene selection test passes with the new pins.
+Both new desktop Chromium reproductions failed on that exact base, with only the browser test file overlaid. The two-tab test found no dismiss control while the primary lock was held. The transient read test confirmed the fault injection ran and then timed out waiting for the menu. The retained output is `baseline-reproductions.log` beside the Linux checkout.
+
+The implementation shares one End Run dialog and uses the existing nonwaiting writer option. It keeps previously accepted saves queued, stops a dismissed request before the receipt write, and distinguishes refusal from an unreadable receipt. The initial implementation passed 197 focused units, both type scopes, the production build, and six browser cases each in desktop Chromium and emulated iPhone WebKit. The baseline Records account harness passed all seven reported tests, including portrait WebKit. The earlier routing failure remains historical evidence.
+
+### Verification on the published implementation
+
+[PR #702](https://github.com/luminari-gurus/tactics-guru-v2/pull/702) carries the change. The exact implementation source is `befb458bd982999208f074791d4b7a8e824c3bd9`. The clean Linux checkout used Node `24.15.0`, Playwright `1.64.1` and one worker for the focused browser suites. The root preview's `dist/application-load-files.json` SHA-256 is `887f8f4b7ebc971acb02d7bcd049203def32c3701d75ff218bb348bba10b7695`.
+
+- `npm run verify:pr` passed all seven stages, including 1,825 units and the five core browser journeys. The receipt is `checkout/verification-receipts/pr/1796407162782-2423263/summary.json`, SHA-256 `715172b6c45a616451dc163f407070e47d0488bf64f80a8257cadf5b9e2ce01a`.
+- `npm run test:verification-batches` passed all 53 tests. WebKit discovery preserved all 151 prior cases and added the six End Run cases in portrait WebKit. The comparison is in `baseline-webkit-list.log` and `final-webkit-list.log`.
+- The root production preview passed nine affected journeys on each of desktop Chromium and emulated iPhone WebKit, with zero retries or skips. They cover the six End Run cases, playtime recovery across a held lock on reload and close, and stale cross-tab spatial publication. The reports are `final-chromium.json` and `final-webkit.json`.
+- `npm run test:records-account` passed all seven reported tests. Desktop Chromium verified ranked End Run from the overworld and battle grid, reload sealing, offline retirement recovery, and zero ranked finish requests. Emulated portrait and landscape WebKit also passed the broader account journeys. The previously reported portrait routing error did not recur on the planning base or the implementation. The logs are `baseline-records-account.log` and `final-records-account.log`.
+- [Self-hosted PR verification](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/47392913882) passed on the implementation commit. Strict OpenSpec validation passed with all four tasks complete. The follow-up commit records the handoff and task status. Its source, fixture, config and dependency inputs match the tested implementation.
 
 ## Outcome
 
-After a newly won or lost dungeon battle, the player never sees an empty cutscene box. The cutscene dialog opens only once its clip is downloaded. If the clip is not ready within the existing two-second startup limit, or fails, the game goes straight to the normal result. Skip, completion, disabled cutscenes, reduced motion, autoplay refusal, loot and save behavior stay as they are.
+Players can leave a pending End Run confirmation and keep playing, or retry after another tab releases the save lock. Dismissing an uncommitted request prevents it from ending the run later. A confirmed end receipt takes the player to the menu and keeps that dungeon unavailable through Continue and reload. If storage cannot establish the outcome, the dialog explains the uncertainty and offers a way to check again. The overworld and battle buttons use the same flow for local and ranked runs. Ranked End Run retires the attempt as abandoned without a score.
 
-**Non-goals.** No new or re-encoded art, no poster image, no prefetch of both clips at battle start, no change to the Settings toggle, no change to cache headers, and no change to ranked or leaderboard code.
+## Selection
 
-**Files.** [src/ui/cutscene.ts](../../src/ui/cutscene.ts), [src/phaser/BattleScene.ts](../../src/phaser/BattleScene.ts), [tests/dungeon.spec.ts](../../tests/dungeon.spec.ts), [playwright.regression.config.ts](../../playwright.regression.config.ts), [tests/tooling/verification-selection.test.mjs](../../tests/tooling/verification-selection.test.mjs), [docs/art/post-battle-cutscenes.md](../art/post-battle-cutscenes.md).
-
-## Why this issue
-
-The backlog review covered all 44 open issues and both open PRs on December 4, 2026. #687 is a production bug on the first victory of a new ranked run, which is the flow under active rollout. At selection it had no assignee, branch, PR or prerequisite, and the fix is contained in two source files. Most other candidates already have merged or active work by `dubstylee` (#416, #663, #695, #677, #470, #417, #412, #366). [#675](https://github.com/luminari-gurus/tactics-guru-v2/issues/675) overlaps the account and session work in #671 and #688. [#676](https://github.com/luminari-gurus/tactics-guru-v2/issues/676) waits on rollout verification. [#422](https://github.com/luminari-gurus/tactics-guru-v2/issues/422) is ready but larger and less urgent. [#318](https://github.com/luminari-gurus/tactics-guru-v2/issues/318) is already assigned to `moshehbenavraham` with a plan-only branch from November 15 that is 699 commits behind `main`; it needs a separate decision.
-
-## Current behavior
-
-[playCutscene](../../src/ui/cutscene.ts) opens the dialog with an empty `<video>` first, then downloads the clip into a blob and plays it. The element has a fixed 16:9 size and a `#111` background in [style.css](../../src/style.css), so the player sees a dark box with only **Skip cutscene** for the whole download. The startup timer closes it after two seconds if playback has not begun.
-
-Measured on the planning base:
-
-- `victory.mp4` is 463,871 bytes and `defeat.mp4` is 357,744 bytes. Both are four-second, 96-frame H.264 clips with the index at the front.
-- Each clip opens on a pure black frame and fades in over five frames (about 0.21 seconds). The fade alone does not explain the report.
-- Production serves the clips with `cache-control: public, max-age=0, must-revalidate`, so the first play downloads the file and later plays only revalidate. This matches "first victory empty, later victories fine".
-
-Not yet confirmed: whether the reporter's box lasted longer than the two-second limit. The first implementation step reproduces the cold load before changing code.
-
-Local and ranked runs share the one host in [startDungeonApp.ts](../../src/app/startDungeonApp.ts) (`showOutcomeCutscenes: true`), so one fix covers both.
+The December 4 review covered all 44 open repository issues and both open PRs, including work outside the `ready for work` label. No connected repository or organization GitHub Projects were listed. #700 was unassigned and had no open prerequisites, linked development branch, or open PR at claim time. It has two concrete reproductions and is marked as blocking [#677](https://github.com/luminari-gurus/tactics-guru-v2/issues/677). The End Run feature from [PR #686](https://github.com/luminari-gurus/tactics-guru-v2/pull/686) is already on the planning base. [#422](https://github.com/luminari-gurus/tactics-guru-v2/issues/422) is labeled ready and covers a broader telemetry change. [#676](https://github.com/luminari-gurus/tactics-guru-v2/issues/676) requires production rollout verification.
 
 ## Implementation
 
-1. **Reproduce.** In the existing victory cutscene case in [tests/dungeon.spec.ts](../../tests/dungeon.spec.ts), delay the `**/cutscenes/*.mp4` route and show that **Skip cutscene** is visible while the video has no source. Keep the failing run as the before-fix witness.
-2. **Download before showing.** Split [cutscene.ts](../../src/ui/cutscene.ts) into a load step and a play step. The load step applies the existing eligibility checks (hidden page, reduced motion, routine preference), downloads the clip under the existing `STARTUP_TIMEOUT_MS`, and settles with the blob or with nothing. The play step is today's dialog, Skip, watchdog and cleanup logic, given a blob that already exists. It rechecks eligibility when it opens, as today.
-3. **Hold the outcome at the existing gate.** In [BattleScene.ts](../../src/phaser/BattleScene.ts) `refresh()`, start the load as soon as the scene sees the ended outcome, and keep the existing `ready && !dialogs.open && !outcomeShown` gate closed until the load settles. Then open the cutscene if a blob arrived, otherwise call `showResult()` directly. Settling calls `refresh()`, so a dialog opened during the wait (End Run, Save recovery) keeps the outcome waiting exactly as it does today. Release an unused blob on scene shutdown through the existing `outcomePresentation` signal.
-4. **Update the cutscene note.** State in [post-battle-cutscenes.md](../art/post-battle-cutscenes.md) that the dialog opens after the clip is downloaded and that slow or failed downloads go straight to the result.
+1. **Make the shared dialog dismissible before commit.** In [startDungeonApp.ts](../../src/app/startDungeonApp.ts), give each confirmation its own cancellation signal. Keep the pending dialog's Cancel button and Escape active while playtime and previously accepted writes settle. Dismiss immediately, restore focus to the active End Run control, and check cancellation and page lifetime after the flush and before the durable action. Gate completion and dialog updates on the same request so a settled older request cannot close or change a newer dialog. On a known contention refusal, offer Close and a deliberate Retry. The synchronous commit section is the boundary after which an end cannot be canceled.
+2. **Reuse the existing nonwaiting primary-lock option.** Thread `waitForPrimary: false` through [DungeonSession.ts](../../src/app/DungeonSession.ts) for End Run using the serializer already defined in [dungeonStorage.ts](../../src/persistence/dungeonStorage.ts). Recheck the request signal and original run identity inside the serialized callback, including when an older same-document write delays it. Keep the existing primary/backup comparisons and ranked-finish checks. The current session flush can itself wait behind a save, so changing only the new lock request would leave the original dialog hang reachable.
+3. **Make the end receipt authoritative.** In [dungeonStorage.ts](../../src/persistence/dungeonStorage.ts) and [DungeonSession.ts](../../src/app/DungeonSession.ts), distinguish a known refusal from a possibly committed write. After a failed or inconclusive first read following the write attempt, recheck the per-run receipt under the same save lock. A confirmed receipt completes the existing exit path even if optional slot cleanup fails. If the result stays uncertain, show accurate copy and let the player recheck the receipt before allowing another end attempt. A later positive check must continue to the menu and use the existing history and ranked retirement reconciliation for the authoritative receipt, without synthesizing a second abandonment record from stale state. Reuse the current exit, history, and outbox paths. Verified refusal can offer a fresh attempt. A read failure must never be treated as proof that progress was retained.
 
-To confirm during implementation: whether `refresh()` runs with the ended outcome before the final attack animation finishes. If it does, the download overlaps that animation and usually adds no wait.
+**Non-goals.** Save and receipt formats, combat and replay rules, account and leaderboard services, and other dialog flows are outside this repair.
 
-## Ablation
-
-- **Kept:** the load/play split and the gate in `refresh()`. Without the gate, a clip that finishes downloading while another dialog is open would replace that dialog or present the result underneath it.
-- **Simplified:** "ready" means the clip is downloaded, not that the first frame is decoded. Waiting for a decoded frame off-screen behaves differently in mobile WebKit, and the download is the cold cost. The existing post-open startup watchdog still covers decode and autoplay refusal.
-- **Dropped:** opening the dialog early with a hidden video (causes a size jump on every normal play), a poster or title card (new asset or invented UI), prefetching both clips at battle start (changes the documented one-clip-on-demand behavior and data use), shortening the fade, and cache-header changes.
-- **Dropped:** an OpenSpec change. No capability spec covers cutscenes, and this restores the fallback behavior #287 already accepted.
+**Ablation.** Keep one shared End Run flow and one commit marker. The existing try-lock option avoids a new lock API or timeout. One request signal covers dismissal during the flush and the queued callback. A bounded readback and explicit recheck cover the ambiguous write without polling, a second receipt, or a new persistence framework. Keep the existing slot and ranked guards because they protect conflicting saves and completed attempts.
 
 ## Proof
 
-- **Slow first load.** New case `dungeon victory cutscene: slow preserves the earned loot`: hold the clip for about 800 ms, assert no cutscene dialog or Skip button exists while it is held, then assert that when Skip first appears the video already has a blob source, playback advances, and loot and reload results match the existing cases. Proposed profiles: `desktop` and `portrait-webkit`.
-- **Stalled load.** New case `dungeon victory cutscene: stalled preserves the earned loot`: never fulfil the clip, assert the cutscene element is never attached, the map appears after the limit, one `victory.mp4` request is made, and loot is preserved. Proposed profile: `desktop`.
-- **Dialog during the wait.** In the slow case on `desktop`, open End Run while the clip is held, release the clip, assert the End Run dialog is intact, cancel it, and assert the outcome is presented once.
-- **Existing cases unchanged.** The seven victory modes, the defeat modes and the pending-save reload cases keep their assertions, including the request lists.
-- **Selection inventory.** Add the new titles to the profile pins in [playwright.regression.config.ts](../../playwright.regression.config.ts) and to the expected map in [verification-selection.test.mjs](../../tests/tooling/verification-selection.test.mjs); run `npm run test:verification-batches`.
-- **Gates.** `npm run typecheck`, the focused cutscene cases in Chromium and WebKit on a production preview, then `npm run verify:pr`, following [the verification policy](../verification-policy.md). Playwright emulation covers the device requirement.
-- **Not covered:** a live production ranked run. The check after deploy is a cold-cache first victory on production.
+- **Contention and dismissal.** Extend [dungeon-end-run.spec.ts](../../tests/dungeon-end-run.spec.ts) using a second same-origin page that holds the real primary lock. Verify dismissal while contended, focus return and preserved progress. Release the lock and verify the dismissed request produces neither a receipt nor navigation. Then retry explicitly and verify successful exit. Add a deterministic unit witness in [dungeonEndRun.test.ts](../../tests/unit/dungeonEndRun.test.ts) for cancellation before a queued callback gets access.
+- **Receipt outcome.** In the same browser spec, fail the first receipt read after its real write and verify menu exit and disabled Continue after reload. Use the existing unit fixture to cover persistent read failure, later positive readback, definitive refusal, and stale or unrelated saves. Verify the original history record survives reconciliation and only one abandonment is published.
+- **Compatibility.** Retain the three local journeys, including the unsaved case, and run the ranked cases from the overworld and battle grid in [records-account.test.mjs](../../tests/tooling/records-account.test.mjs). Verify offline retirement retries, acknowledged abandonment and zero ranked finish requests using the account fixture. The issue reports a portrait WebKit account-routing failure (`route.continue: Route is already handled!`). If it recurs, compare the failing case on the literal base and retain both results.
+- **Browser selection.** Keep the dedicated spec in the Chromium batch and add it to the existing [WebKit exploration config](../../playwright.exploration.config.ts). Use Playwright `--list` before and after, preserve current cases, and verify the batch contract. Run desktop Chromium and emulated portrait iPhone WebKit against the production preview in the Linux checkout. PR verification uses the project's self-hosted runner.
+- **PR gates.** Capture the two failing witnesses on the planning base, then run the affected unit, production-preview, and account checks on the final source. Follow the [verification policy](../verification-policy.md) and retain the source/build identity and results.
 
-## Estimate
+```sh
+npm run test:unit -- tests/unit/dungeonEndRun.test.ts tests/unit/dungeon.test.ts tests/unit/menuSaves.test.ts tests/unit/RunHistory.test.ts tests/unit/rankedDungeonCapture.test.ts
+npm run verify:pr
+npm run test:verification-batches
+npx --no-install playwright test -c playwright.regression.config.ts tests/dungeon-end-run.spec.ts --project=desktop
+npx --no-install playwright test -c playwright.exploration.config.ts tests/dungeon-end-run.spec.ts --project=portrait-webkit
+npm run test:records-account
+```
 
-About 2–3 active hours for implementation and focused verification, plus self-hosted browser runner queue time for PR verification. One PR, expected to close the issue.
+One implementation PR should cover the three issue criteria. Use `Closes #700` once all three are verified.
 
-## Open questions
+## Estimate and disposition
 
-1. Is holding the battle screen for up to two seconds, then showing either the cutscene or the result, the intended reading of "waits briefly"? The alternative is to skip the cutscene immediately whenever the clip is not already cached.
-2. Did the reported black box stay longer than about two seconds? If so there is a second cause this plan does not yet address. Asked in the claim comment.
-3. Are `desktop` plus `portrait-webkit` (slow) and `desktop` (stalled) the right profiles for the new witnesses?
-4. What should happen to the stale #318 claim and its plan-only branch?
+The original estimate was **3–5 hours of implementation and verification**, plus self-hosted runner queue time. The account fixture passed on both the pinned base and the implementation. No implementation questions remain. [PR #702](https://github.com/luminari-gurus/tactics-guru-v2/pull/702) is ready for review and closes #700 on merge.

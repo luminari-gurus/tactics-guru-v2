@@ -3,8 +3,8 @@ import { BattleSession } from './BattleSession';
 import { stepDungeon, type ExplorationCommand, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../domain/dungeonSaveEnvelope';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
-import { createDungeonStorage, hasSavedDungeonDefeat, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot } from '../persistence/dungeonStorage';
-import { dungeonRunRecord } from '../domain/runRecords';
+import { createDungeonStorage, hasSavedDungeonDefeat, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
+import { dungeonRunRecord, type RunRecord } from '../domain/runRecords';
 import type { RunHistory } from './RunHistory';
 import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, type AcceptedBattle } from '../domain/runStats';
 import type { BattleState, ReplayCommand } from '../domain/types';
@@ -49,6 +49,7 @@ export class DungeonSession {
   private battle: BattleSession | null = null;
   private disposed = false;
   private ended = false;
+  private pendingEndEvent: { id: string; ranked: boolean } | null = null;
   private review: DungeonInspection | null = null;
   /** Telemetry: the encounter this document entered or already reported as resumed. */
   private openedEncounter: string | null = null;
@@ -83,7 +84,7 @@ export class DungeonSession {
   completedBattle: unknown = null;
   constructor(initial: unknown, readonly storage: ReturnType<typeof createDungeonStorage> | null = createDungeonStorage(), history: RunHistory | null = null,
     now: () => number = () => performance.now(),
-    private readonly serializeWrite?: (task: () => void, unavailable: (contended?: boolean) => void) => void,
+    private readonly serializeWrite?: typeof serializeBrowserDungeonWrite,
     private readonly ranked?: RankedDungeonCapture) {
     const checked = readDungeon(initial); if (!checked.ok) throw Error('Invalid dungeon'); this.current = checked.state;
     this.playtime = storage ? new ActivePlaytime(now) : null;
@@ -167,7 +168,7 @@ export class DungeonSession {
   private pendingWrite: Promise<unknown> = Promise.resolve();
   private mutate<T>(task: () => T, failure: T, writes = true, {
     finishAfterDispose = false, reportUnavailable = (message: string) => this.report(message),
-    failureCode = 'save_write' as Failure,
+    failureCode = 'save_write' as Failure, waitForPrimary = true,
   } = {}): Promise<T> {
     const pending = new Promise<T>((resolve, reject) => {
       const unavailable = (contended = false) => {
@@ -188,7 +189,7 @@ export class DungeonSession {
           queueMicrotask(() => { throw error; });
         }
       };
-      if (writes && this.storage && this.serializeWrite) this.serializeWrite(run, unavailable); else run();
+      if (writes && this.storage && this.serializeWrite) this.serializeWrite(run, unavailable, { waitForPrimary }); else run();
     });
     this.pendingWrite = pending.catch(() => undefined); return pending;
   }
@@ -232,42 +233,69 @@ export class DungeonSession {
   }
   ownsRanked(state: DungeonState) { return this.ranked?.owns(state) ?? false; }
   /** End the journey, unlike abandoning only its ranked eligibility. */
-  endRun() {
+  endRun({ signal, checkOnly = false }: { signal?: AbortSignal; checkOnly?: boolean } = {}) {
     const id = this.current.id;
     // Startup can opt into play with no storage or writer lock. A save recovery
     // attempt sets an expected boundary, so it must still use the durable path.
     const localOnly = this.unsaved && this.expectedPrimary === undefined;
-    return this.mutate(() => {
-      if (this.ended || this.disposed || !this.started || this.current.id !== id || this.current.phase === 'defeat') return false;
+    return this.mutate<'ended' | 'refused' | 'uncertain'>(() => {
+      if (signal?.aborted || this.ended || this.disposed || !this.started || this.current.id !== id || this.current.phase === 'defeat') return 'refused';
       const storage = localOnly ? null : this.storage;
       const ranked = localOnly ? undefined : this.ranked;
-      if (ranked && !ranked.canEnd(this.current)) {
-        this.report('End Run refused: the ranked attempt already finished or could not be checked. Review saved progress.');
-        return false;
+      const receipt = storage?.endReceiptStatus(id);
+      if (receipt === 'unavailable') {
+        reportDungeonFailure('save_write', this.current.phase, 'unavailable');
+        return 'uncertain';
       }
-      const record = this.history ? dungeonRunRecord(this.current, this.history.now(), true) : null;
-      const owned = ranked?.owns(this.current), rankedRun = this.ownsRanked(this.current);
-      const result = storage?.end(this.current, this.expectedPrimary, this.expectedBackup, record);
-      if (result && !result.ok) {
-        reportDungeonFailure('save_write', this.current.phase, classifySaveIssue(result.reason));
-        this.report(`End Run refused: ${result.reason}. Current progress retained. Review saved progress before retrying.`);
-        return false;
+      let record: RunRecord | null = null;
+      let retireRanked = false;
+      let ending = this.pendingEndEvent?.id === id ? this.pendingEndEvent : null;
+      if (receipt !== 'ended') {
+        this.pendingEndEvent = null;
+        if (checkOnly) {
+          this.report('No End Run receipt was found. Review saved progress or retry.');
+          return 'refused';
+        }
+        if (ranked && !ranked.canEnd(this.current)) {
+          this.report('End Run refused: the ranked attempt already finished or could not be checked. Review saved progress.');
+          return 'refused';
+        }
+        record = this.history ? dungeonRunRecord(this.current, this.history.now(), true) : null;
+        retireRanked = ranked?.owns(this.current) ?? false;
+        ending = { id, ranked: retireRanked };
+        const result = storage?.end(this.current, this.expectedPrimary, this.expectedBackup, record);
+        if (result?.status === 'uncertain') {
+          // Only the writer can report the ending. A stale tab may observe the same receipt.
+          if (result.writeCompleted) this.pendingEndEvent = ending;
+          reportDungeonFailure('save_write', this.current.phase, 'uncertain');
+          return 'uncertain';
+        }
+        if (result?.status === 'refused') {
+          reportDungeonFailure('save_write', this.current.phase, classifySaveIssue(result.reason));
+          this.report(`End Run refused: ${result.reason}. Review saved progress before retrying.`);
+          return 'refused';
+        }
       }
       this.ended = true;
-      // An accepted End Run is one transition: the run is marked ended, so it cannot repeat.
-      trackDungeonEnded(this.current, rankedRun, 'ended');
+      this.pendingEndEvent = null;
+      if (ending) trackDungeonEnded(this.current, ending.ranked, 'ended');
       this.queuedSave = null;
       this.progressSaved = true;
       storage?.clearClockCheckpoint();
-      if (owned) ranked?.retire(this.current, 'abandoned');
+      if (retireRanked) ranked?.retire(this.current, 'abandoned');
       // The end receipt also lets the outbox recover a failed/offline retirement.
       void ranked?.flushRetirements();
       if (record && this.history) void this.history.record(record).then(saved => {
         if (saved.ok) storage?.acknowledgeEndRecord(record);
       });
       this.dispose();
-      return true;
-    }, false, !localOnly, { reportUnavailable: () => this.report('End Run refused: exclusive save access unavailable. Try again after the other tab finishes saving.') });
+      return 'ended';
+    }, checkOnly ? 'uncertain' : 'refused', !localOnly, {
+      waitForPrimary: false,
+      reportUnavailable: () => {
+        if (!signal?.aborted) this.report('End Run could not get exclusive save access. Try again when the save lock is free.');
+      },
+    });
   }
 
   abandonRanked() {

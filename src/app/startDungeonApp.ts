@@ -137,31 +137,49 @@ function evidence(state:DungeonState=session.snapshot){
 }
 function stop(){cancelAutomaticStep();clearBattleLogExport();defeatScreen=null;defeatRankedStatus=undefined;loadGeneration++;deferredStart=null;loading=false;loadError=false;playing=false;host=null;engine?.scene.stop('battle');engine?.pause();controls.hidden=true;container.style.visibility='hidden';playtime?.sync();session.syncTelemetryPhase();}
 const goToMenu = () => location.replace(routeHref('menu', import.meta.env.BASE_URL));
-let endingRun=false;
+let endingRun: AbortController | null = null;
 function requestEndRun(invoker: HTMLButtonElement){
  if(!live||startup||replacing||loading||endingRun||dialogs.open||session.phase==='defeat'||
   (playing ? host?.session.state.outcome!=='ongoing' : submittingStep))return;
  const cancel=()=>{};
- const confirm=async()=>{
+ const returnFocus=()=>invoker.isConnected?invoker:screen.querySelector<HTMLButtonElement>('#dungeon-end-run');
+ const showUncertain=()=>dialogs.showChoices('End Run status uncertain',
+  'The save could not confirm whether this dungeon ended. Check again or return to the main menu.',[
+   {id:'dungeon-end-check',label:'Check again',keepOpen:true,run:()=>void confirm(true)},
+   {id:'dungeon-end-menu',label:'Return to main menu',run:goToMenu},
+  ],null,{focusTitle:true,returnFocus});
+ const confirm=async(checkOnly=false)=>{
   if(endingRun)return;
-  endingRun=true;
-  dialogs.showChoices('Ending dungeon','Ending your journey on this device…',[],null,{focusTitle:true});
+  const request=new AbortController();
+  endingRun=request;
+  const dismiss=()=>{
+   request.abort();
+   endingRun=null;
+   if(checkOnly)showUncertain();
+  };
+  dialogs.showChoices(checkOnly?'Checking End Run':'Ending dungeon',
+   checkOnly?'Checking whether this dungeon ended…':'Waiting for save access. You can cancel before the dungeon ends.',[
+    {id:'dungeon-end-dismiss',label:'Cancel',run:dismiss},
+   ],dismiss,{focusTitle:true,returnFocus});
   try {
-   await session.flushPlaytime();
-   if(!live)return;
-   if(await session.endRun()){
-    if(!live)return;
+   if(!checkOnly)await session.flushPlaytime();
+   if(!live||endingRun!==request)return;
+   const result=await session.endRun({signal:request.signal,checkOnly});
+   if(!live||endingRun!==request)return;
+   if(result==='ended'){
     clearPendingDefeat();stop();goToMenu();return;
    }
-   if(live)dialogs.showChoices('Could not end dungeon',session.status,[
+   if(result==='uncertain'){showUncertain();return;}
+   dialogs.showChoices('Could not end dungeon',session.status,[
     {id:'dungeon-end-close',label:'Close',run:cancel},
-   ],cancel,{focusTitle:true,returnFocus:()=>invoker});
-  }finally{endingRun=false;}
+    {id:'dungeon-end-retry',label:'Retry',keepOpen:true,run:()=>void confirm()},
+   ],cancel,{focusTitle:true,returnFocus});
+  }finally{if(endingRun===request)endingRun=null;}
  };
  dialogs.showChoices('End Run?', 'Permanently end this dungeon? It will no longer be resumable. Ranked attempts are abandoned without a leaderboard score.',[
   {id:'dungeon-cancel-end',label:'Cancel',run:cancel},
   {id:'dungeon-confirm-end',label:'End Run',keepOpen:true,run:()=>void confirm()},
- ],cancel,{focusTitle:true,returnFocus:()=>invoker});
+ ],cancel,{focusTitle:true,returnFocus});
 }
 
 const explorationTools = el('div');

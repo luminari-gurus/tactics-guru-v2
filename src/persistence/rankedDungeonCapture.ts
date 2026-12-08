@@ -80,12 +80,19 @@ export class RankedDungeonCapture {
   private ownerPrefix(owner: string) { return `${this.account.rankedNamespace}:ranked:v1:${owner}:`; }
   private key(owner: string, runId: string) { return this.ownerPrefix(owner) + runId; }
 
-  private read(owner: string, runId: string) {
+  private read(owner: string, runId: string, skipMalformed = false) {
     if (!rankedIdPattern.test(runId)) return;
     const key = this.key(owner, runId);
     const text = this.storage().getItem(key);
     if (!text) return;
-    const journal = JSON.parse(text) as Journal;
+    let journal: Journal;
+    try {
+      journal = JSON.parse(text) as Journal;
+      if (journal === null) throw new SyntaxError('Invalid ranked journal');
+    } catch (error) {
+      if (skipMalformed && error instanceof SyntaxError) return;
+      throw error;
+    }
     if (!isRankedDungeonAdmission(journal.admission, owner) || journal.admission.runId !== runId) return;
     return { key, text, journal };
   }
@@ -406,7 +413,7 @@ export class RankedDungeonCapture {
         if (!key.startsWith(dungeonReplacementReceiptPrefix)) continue;
         const receipt = readDungeonReplacement(storage, key);
         if (!receipt?.journalKey.startsWith(prefix)) continue;
-        const saved = this.read(owner, receipt.journalKey.slice(prefix.length));
+        const saved = this.read(owner, receipt.journalKey.slice(prefix.length), true);
         if (!saved) continue;
         if (!saved.journal.finish && !saved.journal.retired) {
           if (!receipt.published && currentPrimaryId() !== key.slice(dungeonReplacementReceiptPrefix.length)) continue;
@@ -416,7 +423,7 @@ export class RankedDungeonCapture {
       }
       for (const key of keys) {
         if (!key.startsWith(prefix)) continue;
-        const saved = this.read(owner, key.slice(prefix.length));
+        const saved = this.read(owner, key.slice(prefix.length), true);
         if (!saved || saved.journal.finish || saved.journal.retirementAcknowledged) continue;
         // A journal from a previous build may still have a pending replacement.
         const { retired, replacement } = saved.journal;
