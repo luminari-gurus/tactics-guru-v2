@@ -105,6 +105,8 @@ Simple/Legacy 8-bit art is view-local. Art changes, delayed/failed image loading
 
 `dungeon-seeds-v1` hashes the run seed, positive safe-integer depth, purpose and encounter slot. Floor, battle and reward purposes are separate. No mutable battle RNG is consumed by floor generation, rendering, travel or previews. Floor descriptors retain template/generator/biome versions and the map hash. Battle descriptors retain their own source identity/hash. Changes to rules, RNG, catalog or templates invalidate compatibility rather than silently rerolling saved progress.
 
+**Settings → Advanced → Starting floor layout** selects Rooms (default), Sector graph, or Arena for Floor 1 of a new local Dungeon. The browser saves this preference separately from dungeon progress. Ranked runs and later floors follow their prescribed layouts. A saved or exported floor records its floor seed, generator version and map hash in its descriptor, so Continue and return visits use the generated layout recorded there.
+
 Ground rewards use `<dungeon-id>:floor:<depth>:reward:<completion-index>:loot`.
 Each record keeps its encounter slot, actual contact cell, seeded item, original
 quantity one and remaining quantity zero or one. The completion index uses the

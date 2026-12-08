@@ -1,6 +1,6 @@
 import { assert, expect, it, vi } from 'vitest';
 import {
-  currentFloor, dungeonSeed, floorDescriptor, floorMap, FloorCache, freshDungeon, freshLocalDungeon, readDungeon, stepDungeon, travelDungeon, type DungeonState,
+  currentFloor, dungeonBattle, dungeonSeed, floorDescriptor, floorMap, FloorCache, freshDungeon, freshLocalDungeon, readDungeon, stepDungeon, travelDungeon, type DungeonState,
 } from '../../src/domain/dungeon';
 import { ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY, hasOptionalVault, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
@@ -113,6 +113,30 @@ it('places reachable encounters across every current biome and playable floor pr
   }
   expect(biomes).toEqual(new Set(BIOMES.map(biome => biome.version)));
   expect(profiles).toEqual(new Set(['rooms-v1', 'arena-v1', 'sector-graph-v1']));
+});
+
+it.each(['sector-graph-v1', 'arena-v1'] as const)('recreates a local %s start without changing encounter or battle seeds', generator => {
+  const policy = OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY;
+  const seeds = Array.from({ length: 32 }, (_, seed) => seed);
+  for (const vault of [false, true]) {
+    const seed = seeds.find(candidate => hasOptionalVault(candidate, 1, policy) === vault);
+    assert(seed !== undefined);
+    const defaultRun = freshLocalDungeon('layout-default', seed);
+    expect(currentFloor(defaultRun).descriptor.generator).toBe('rooms-v1');
+    const selected = freshLocalDungeon('layout-selected', seed, generator);
+    const descriptor = currentFloor(selected).descriptor;
+    const map = floorMap(descriptor);
+    expect(descriptor.generator).toBe(generator);
+    expect(descriptor.seed).toBe(currentFloor(defaultRun).descriptor.seed);
+    expect(descriptor.mapHash).not.toBe(currentFloor(defaultRun).descriptor.mapHash);
+    expect(descriptor.encounters).toEqual(currentFloor(defaultRun).descriptor.encounters);
+    expect(descriptor.encounters).toHaveLength(vault ? 4 : 3);
+    expect(dungeonBattle(selected)?.state).toEqual(dungeonBattle(defaultRun)?.state);
+    expect(dungeonBattle(selected)).not.toBeNull();
+    assertPlacement(map, descriptor.seed, descriptor.encounters.length);
+    assertSafeFirstStep(selected);
+    expect(floorMap(currentFloor(restore(selected)).descriptor, new FloorCache())).toEqual(map);
+  }
 });
 
 it('uses deterministic fallback geometry when a vault cannot fit without blocking the floor', () => {

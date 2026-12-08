@@ -1,6 +1,6 @@
 import { levelUpFeedback } from '../domain/progression';
 import { BattleSession } from './BattleSession';
-import { stepDungeon, type ExplorationCommand, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand } from '../domain/dungeon';
+import { stepDungeon, type ExplorationCommand, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../domain/dungeonSaveEnvelope';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
 import { createDungeonStorage, hasSavedDungeonDefeat, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
@@ -305,9 +305,12 @@ export class DungeonSession {
       return true;
     }, false);
   }
-  playUnsaved() {
+  playUnsaved(startingLayout?: FloorDescriptor['generator']) {
     if (!this.storage) return;
     const fresh = !this.started;
+    if (fresh && startingLayout !== undefined && startingLayout !== this.current.floors[0].descriptor.generator) {
+      this.current = freshLocalDungeon(this.current.id, this.current.seed, startingLayout);
+    }
     this.unsaved = true; this.started = true;
     if (fresh) trackDungeonStarted(this.current, false, false);
     this.report('Playing unsaved. Floor travel requires saving; open Save recovery.');
@@ -618,7 +621,8 @@ export class DungeonSession {
     if (!result.ok) reportDungeonFailure('save_remove', this.current.phase, classifySaveIssue(result.reason));
     this.report(result.ok ? 'Reviewed save removed. Retry saving to preserve current progress.' : `Removal refused: ${result.reason}`); return result.ok;
   }
-  async replace(review: DungeonInspection, id: string, seed: number, admission?: RankedDungeonAdmission): Promise<boolean> {
+  async replace(review: DungeonInspection, id: string, seed: number, admission?: RankedDungeonAdmission,
+    startingLayout?: FloorDescriptor['generator']): Promise<boolean> {
     if (!this.storage || this.disposed || review !== this.review) return false;
     const expected = this.current;
     const selected = review.primary.status === 'valid' ? review.primary.state : review.backup.status === 'valid' ? review.backup.state : null;
@@ -635,18 +639,19 @@ export class DungeonSession {
           this.report('Reset refused: a reviewed dungeon has ended. Review saved progress again.');
           return false;
         }
-        return this.current === expected && this.replaceNow(review, id, seed, old, admission);
+        return this.current === expected && this.replaceNow(review, id, seed, old, admission, startingLayout);
       }, false, true, { failureCode: 'save_reset' });
     };
     return this.history ? this.history.replace(record, id, perform, other) : perform();
   }
-  private replaceNow(review: DungeonInspection, id: string, seed: number, old: DungeonState | null, admission?: RankedDungeonAdmission) {
+  private replaceNow(review: DungeonInspection, id: string, seed: number, old: DungeonState | null, admission?: RankedDungeonAdmission,
+    startingLayout?: FloorDescriptor['generator']) {
     if (!this.storage || this.disposed || review !== this.review || id === this.current.id || (!admission && seed === this.current.seed)) return false;
     if (admission && !isRankedDungeonAdmission(admission, admission.playerId)) {
       this.report('The ranked admission has an unsupported ruleset.');
       return false;
     }
-    const next = admission ? freshDungeon(id, seed, admission.ruleset.encounterPolicy, true) : freshLocalDungeon(id, seed);
+    const next = admission ? freshDungeon(id, seed, admission.ruleset.encounterPolicy, true) : freshLocalDungeon(id, seed, startingLayout);
     if (admission && !this.ranked?.begin(admission, next)) {
       reportDungeonFailure('save_reset', this.current.phase, 'unavailable');
       this.report('Ranked replay storage is unavailable.');

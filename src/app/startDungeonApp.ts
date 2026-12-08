@@ -33,6 +33,7 @@ import { mountBattleLayout } from '../ui/battleLayout';
 import { diagnosticsSnapshot } from '../diagnostics/browser';
 import { observeActivePlaytime } from './ActivePlaytime';
 import { readAutoCollectLootPreference } from '../ui/autoCollectLootPreference';
+import { readDungeonStartingLayout } from '../ui/dungeonStartingLayoutPreference';
 import { dismissClassGuidanceTip, watchClassGuidancePreferences } from '../ui/classGuidancePreferences';
 import type { ClassGuidanceRun } from '../ui/classGuidance';
 function newSeed(previous?: number) {
@@ -262,7 +263,7 @@ function resumeDungeon(review: ReturnType<DungeonSession['inspect']>, slot?: 'pr
  return true;
 }
 function playUnsavedDungeon(){
- startup=false;session.playUnsaved();render();screen.querySelector<HTMLElement>('h1')?.focus();
+ startup=false;session.playUnsaved(readDungeonStartingLayout());render();screen.querySelector<HTMLElement>('h1')?.focus();
 }
 async function requestNew(){
  cancelAutomaticStep();
@@ -469,14 +470,12 @@ async function replace(review: DungeonReview, request: StartRequest = 'new') {
    pendingStartStorageKey = issued.storageKey;
   }
   if (!live) return;
-  if (!admission && startup && newDungeonEntryAction(review, null) === 'unsaved') {
-   replacing = false; dialogs.close(); playUnsavedDungeon(); return;
-  }
   const selected = review.primary.status === 'valid' ? review.primary.state : undefined;
   const installed = admission && selected?.id === admission.runId;
   // An installed admission is a retried ranked start, so it counts as dungeon_started.
   const accepted = installed ? session.continue(review, 'primary', true)
-   : await session.replace(review, admission?.runId ?? crypto.randomUUID(), admission?.seed ?? newSeed(session.snapshot.seed), admission);
+   : await session.replace(review, admission?.runId ?? crypto.randomUUID(), admission?.seed ?? newSeed(session.snapshot.seed),
+     admission, admission ? undefined : readDungeonStartingLayout());
   replacing = false;
   if (!live) return;
   if (!accepted) {
@@ -718,8 +717,9 @@ if(!storage){
   } catch { /* Inspect the current saves when the menu handoff is unavailable. */ }
   const action=newDungeonEntryAction(review,approved);
   const signedIn = account?.canConnect === true || account?.sessionUnavailable === true;
-  if(action==='confirm'||action==='unsaved'&&signedIn)void requestNew();
-  else void replace(review);
+  if(action==='unsaved'&&!signedIn)playUnsavedDungeon();
+  else if(action==='replace')void replace(review);
+  else void requestNew();
  }else if(entryIntent==='recovery')void recovery();
  else if(!restoreDefeat(review)&&!resumeDungeon(review)){
   if(entryIntent==='continue'&&resumableDungeonSlot(review))void recovery();

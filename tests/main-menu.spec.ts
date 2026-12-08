@@ -3,15 +3,17 @@ import { menuFixture } from './helpers/menuFixtures';
 import { readFileSync } from 'node:fs';
 import { type Page, type Locator } from '@playwright/test';
 import { test as base, expect } from './helpers/dungeonEntropy';
-import { encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
+import { decodeDungeon, encodeDungeon, encodeDungeonRollback } from '../src/domain/dungeonSaveEnvelope';
+import { freshDungeon } from '../src/domain/dungeon';
 import { freshRunStats } from '../src/domain/runStats';
 import { BATTLE_STORAGE_KEYS } from '../src/persistence/battleStorage';
 import { RUN_STORAGE_KEYS } from '../src/persistence/runStorage';
-import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
+import { DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
 import { appendRunRecord, emptyRunRecords, type RunRecord } from '../src/domain/runRecords';
 import { encodeRunRecords, RUN_RECORD_KEYS } from '../src/persistence/runRecordsStorage';
 import { startApplicationLoadDiagnostics, type ApplicationLoadDiagnostics } from './helpers/applicationLoadDiagnostics';
 import { holdFinalRecordsWrite } from './helpers/recordsWriteGate';
+import { DUNGEON_STARTING_LAYOUT_KEY } from '../src/ui/dungeonStartingLayoutPreference';
 
 const test = base.extend<{ applicationLoadDiagnostics: ApplicationLoadDiagnostics }>({
  applicationLoadDiagnostics: [async ({page},use,info) => {
@@ -471,9 +473,95 @@ test('main menu: New Game starts immediately when no dungeon save exists',async(
  expect(await page.evaluate(key=>localStorage.getItem(key),keys.battle.primary)).toBe('battle sentinel');
  expect(await page.evaluate(key=>localStorage.getItem(key),keys.run.primary)).toBe('run sentinel');
 });
+test('main menu: starting floor layout persists and applies only to new local dungeons', async ({ page, isMobile }) => {
+ const activate = async (control: Locator) => {
+  await expect(control).toBeEnabled();
+  if (isMobile) await control.tap();
+  else {
+   await control.focus();
+   await expect(control).toBeFocused();
+   await control.press('Enter');
+  }
+ };
+ const menuButton = (name: string) => page.getByRole('button', { name, exact: true });
+ const dialog = page.getByRole('dialog');
+ const openLayout = async () => {
+  await activate(menuButton('Settings'));
+  await activate(dialog.locator('summary').filter({ hasText: /^Advanced$/ }));
+  return dialog.getByRole('combobox', { name: 'Starting floor layout' });
+ };
+ const closeSettings = async () => {
+  await activate(dialog.getByRole('button', { name: 'Close', exact: true }));
+  await expect(dialog).toBeHidden();
+  if (!isMobile) await expect(menuButton('Settings')).toBeFocused();
+ };
+ const saved = async () => {
+  await expect(page.locator('#dungeon-map')).toBeVisible();
+  const text = await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary);
+  const decoded = decodeDungeon(text ?? '');
+  if (!decoded.ok) throw Error(`Missing valid dungeon save: ${decoded.reason}`);
+  return decoded.state;
+ };
+
+ await page.goto('./');
+ const layout = await openLayout();
+ await expect(layout.locator('option')).toHaveText(['Rooms (default)', 'Sector graph', 'Arena']);
+ await expect(layout).toHaveValue('rooms-v1');
+ expect((await layout.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+ if (!isMobile) {
+  await layout.focus();
+  await layout.press('End');
+ } else {
+  await layout.selectOption('arena-v1');
+ }
+ await expect(layout).toHaveValue('arena-v1');
+ await page.reload();
+ await expect(await openLayout()).toHaveValue('arena-v1');
+ await closeSettings();
+ await activate(menuButton('New Game'));
+ const first = await saved();
+ expect(first.floors[0].descriptor).toMatchObject({
+  generator: 'arena-v1', seed: expect.any(Number), mapHash: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+ });
+
+ await page.goto('./');
+ const originalSave = await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary);
+ const updated = await openLayout();
+ // Interact with the native select after the disclosure and dialog use actual touch or keyboard.
+ await updated.selectOption('sector-graph-v1');
+ expect(await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary)).toBe(originalSave);
+ await closeSettings();
+ await activate(menuButton('Continue'));
+ await expect(page.locator('#dungeon-map')).toBeVisible();
+ const resumed = JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);
+ expect(resumed.floors[0]).toEqual(first.floors[0]);
+
+ await page.goto('./');
+ await activate(menuButton('New Game'));
+ await activate(dialog.getByRole('button', { name: 'Start new dungeon', exact: true }));
+ const next = await saved();
+ expect(next.id).not.toBe(first.id);
+ expect(next.floors[0].descriptor.generator).toBe('sector-graph-v1');
+});
+test('main menu: starting floor layout reflects preference changes from another tab', async ({page, context}) => {
+ await page.goto('./');
+ await page.getByRole('button', { name: 'Settings', exact: true }).click();
+ await page.locator('summary').filter({ hasText: /^Advanced$/ }).click();
+ const layout = page.getByRole('combobox', { name: 'Starting floor layout' });
+ await expect(layout).toHaveValue('rooms-v1');
+ const otherTab = await context.newPage();
+ await otherTab.goto('./');
+ await otherTab.getByRole('button', { name: 'Settings', exact: true }).click();
+ await otherTab.locator('summary').filter({ hasText: /^Advanced$/ }).click();
+ await otherTab.getByRole('combobox', { name: 'Starting floor layout' }).selectOption('arena-v1');
+ await expect(layout).toHaveValue('arena-v1');
+});
 test.extend({pinDungeonSeed:13})('main menu: New Game stays playable after retrying an unreadable dungeon save', { tag: '@desktop-chromium-portrait-webkit' }, async({page,isMobile})=>{
  const corrupt='unreadable dungeon save';
- await page.addInitScript(({key,corrupt})=>localStorage.setItem(key,corrupt),{key:keys.dungeon.primary,corrupt});
+ await page.addInitScript(({ key, corrupt, layoutKey }) => {
+  localStorage.setItem(key, corrupt);
+  localStorage.setItem(layoutKey, 'arena-v1');
+ }, { key: keys.dungeon.primary, corrupt, layoutKey: DUNGEON_STARTING_LAYOUT_KEY });
  await page.goto('./');
  await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeDisabled();
  const newGame=page.getByRole('button',{name:'New Game',exact:true});
@@ -482,6 +570,8 @@ test.extend({pinDungeonSeed:13})('main menu: New Game stays playable after retry
  const screen=page.locator('#dungeon-screen'),dialog=page.getByRole('dialog');
  await expect(screen).toContainText('Playing unsaved.');
  await expect(dialog).toHaveCount(0);
+ const unsaved = JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);
+ expect(unsaved.floors[0].descriptor.generator).toBe('arena-v1');
  const map=page.locator('#dungeon-map');
  const position=Number(await map.getAttribute('data-position'));
  const activate=async (target:Locator)=>{if(isMobile)await target.tap();else await target.click();};
@@ -501,13 +591,41 @@ test('main menu: changed dungeon save requires a fresh confirmation', { tag: '@d
  await page.getByRole('dialog').getByRole('button',{name:'Start new dungeon',exact:true}).click();
  await expect(page.getByRole('dialog')).toContainText('Start new dungeon?');
  expect(await page.evaluate(key=>localStorage.getItem(key),keys.dungeon.primary)).toBe('changed while confirming');
+ await page.getByRole('dialog').getByRole('button',{name:'Start new dungeon',exact:true}).click();
+ await expect(page.locator('#dungeon-map')).toBeVisible();
+ const replacement = decodeDungeon((await page.evaluate(key => localStorage.getItem(key), keys.dungeon.primary)) ?? '');
+ expect(replacement.ok).toBe(true);
+});
+test('main menu: a changed backup checkpoint requires a fresh confirmation', async ({page}) => {
+ const backup = encodeDungeonRollback(freshDungeon('reviewed-backup', 13));
+ if (!backup.ok) throw Error(backup.reason);
+ await page.goto('./');
+ await page.evaluate(({ key, text }) => localStorage.setItem(key, text), { key: DUNGEON_KEYS.backup, text: backup.text });
+ await page.getByRole('button', { name: 'New Game', exact: true }).click();
+ const dialog = page.getByRole('dialog', { name: 'Start new dungeon?' });
+ const confirm = dialog.getByRole('button', { name: 'Start new dungeon', exact: true });
+ await expect(confirm).toBeVisible();
+ await page.evaluate(({ key, checkpoint }) => localStorage.setItem(key, JSON.stringify([checkpoint])), {
+  key: DUNGEON_BACKUP_CHECKPOINT_KEY, checkpoint: backup.checkpoint,
+ });
+ await confirm.click();
+ await expect(page.locator('#dungeon-screen')).toBeAttached();
+ await expect(confirm).toBeVisible();
+ expect(await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.backup)).toBe(backup.text);
+ expect(await page.evaluate(key => localStorage.getItem(key), DUNGEON_BACKUP_CHECKPOINT_KEY)).toBe(JSON.stringify([backup.checkpoint]));
 });
 test('main menu: unavailable storage and failed artwork keep native actions usable',async({page,isMobile})=>{
  await page.addInitScript(()=>Object.defineProperty(window,'localStorage',{get(){throw new DOMException('denied','SecurityError');}}));
  await page.route('**/menu/*',route=>route.abort());await page.goto('./');
  await expect(page.getByRole('heading',{name:'Tactics Guru'})).toBeVisible();await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeDisabled();
  await expect(page.getByRole('button',{name:'Save recovery',exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByText('Privacy & analytics', {exact:true}).click();
+ await page.getByRole('button',{name:'Settings',exact:true}).click();
+ await page.locator('summary').filter({ hasText: /^Advanced$/ }).click();
+ const layout = page.getByRole('combobox', { name: 'Starting floor layout' });
+ await layout.selectOption('arena-v1');
+ await expect(layout).toHaveValue('rooms-v1');
+ await expect(page.getByRole('dialog')).toContainText('could not save the starting floor layout');
+ await page.getByText('Privacy & analytics', {exact:true}).click();
  await expect(page.getByRole('dialog')).toContainText('sends your stable Leaderboard player ID to PostHog');
  await expect(page.getByRole('dialog').locator('[data-telemetry-status]')).toBeVisible();await page.getByRole('checkbox',{name:'Allow anonymous analytics, error reports, and leaderboard access checks',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('could not save your preference');
  await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
