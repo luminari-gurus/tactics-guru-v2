@@ -23,6 +23,7 @@ export const stages = [
   preview('chromium', ['-c', 'playwright.regression.config.ts']),
   preview('webkit-acceptance', ['-c', 'playwright.device-acceptance.config.ts']),
   preview('webkit-exploration', ['-c', 'playwright.exploration.config.ts']),
+  browser('defeated-move', ['-c', 'playwright.defeated-move.config.ts']),
   browser('assets-root-dev', ['-c', 'playwright.regression.config.ts', 'tests/public-asset-base.spec.ts', '--project=desktop'],
     { env: { PLAYWRIGHT_SERVER_MODE: 'dev' } }),
   npm('performance', ['run', 'measure:fit'], { needs: ['build-root'] }),

@@ -348,7 +348,7 @@ test('parallel-full assigns every stage once, measures performance on the root b
   assert.deepEqual(plan.requested, ['full-chromium', 'full-webkit-assets']);
   const [chromium, other] = plan.jobs;
   assert.deepEqual(chromium.stages.map(row => row.id), ['chromium']);
-  assert.deepEqual(other.stages.map(row => row.id), ['webkit-acceptance', 'webkit-exploration', 'assets-root-dev',
+  assert.deepEqual(other.stages.map(row => row.id), ['webkit-acceptance', 'webkit-exploration', 'defeated-move', 'assets-root-dev',
     'build-prefix', 'assets-prefix-preview', 'assets-prefix-dev', 'restore-root']);
   assert.deepEqual([...plan.preparationIds, ...plan.jobs.flatMap(job => job.stages.map(row => row.id))].sort(),
     stages.map(stage => stage.id).sort());

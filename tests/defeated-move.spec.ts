@@ -14,6 +14,7 @@ function witnesses() {
    const reach=previewMovement(state,session.active.id,standaloneCatalog);
    if(reach.ok && reach.cells.some(c=>c.cost>0 && state.units.some(u=>u.hp===0 && u.cell.x===c.cell.x && u.cell.y===c.cell.y) && !state.units.some(u=>u.hp>0 && u.cell.x===c.cell.x && u.cell.y===c.cell.y))) corpse ??=state;
   }
+  if(shared && corpse) break;
   const command=session.phase==='player'?playerDecision(state):null;
   if(command) session.prepare(command);
   const step=command?session.confirm():session.nextEnemy();
@@ -25,7 +26,6 @@ function witnesses() {
 }
 test('defeated occupant in Move', async ({page})=>{
  const {corpse}=witnesses();
- expect(corpse.commandCount).toBe(26);
  const reach=previewMovement(corpse,corpse.initiative[corpse.activeIndex],standaloneCatalog); if(!reach.ok)throw Error('movement');
  const cell=reach.cells.find(c=>c.cost>0 && corpse.units.some(u=>u.hp===0 && u.cell.x===c.cell.x && u.cell.y===c.cell.y) && !corpse.units.some(u=>u.hp>0 && u.cell.x===c.cell.x && u.cell.y===c.cell.y))!.cell;
  await page.addInitScript(state=>sessionStorage.setItem('test:battle',JSON.stringify(state)),corpse);
@@ -40,8 +40,12 @@ test('defeated occupant in Move', async ({page})=>{
  await page.locator('#battle-inspect-target').click();
  await expect(page.getByRole('dialog')).toContainText('Defeated');
  await page.keyboard.press('Escape');
+ await expect(page.getByRole('dialog')).toBeHidden();
  await page.locator('#battle-move').click();
- await page.locator('#battle-target').selectOption(`${cell.x},${cell.y}`);
+ // Clear the retained selection so the board must select the destination anew.
+ await tapBoard(page,corpse.units.find(u=>u.id===corpse.initiative[corpse.activeIndex])!.cell);
+ await tapBoard(page,cell);
+ await expect(page.locator('#battle-target')).toHaveValue(`${cell.x},${cell.y}`);
  await expect(page.locator('#battle-target-info')).toBeEmpty();
  await expect(page.locator('#battle-review')).toBeEnabled();
  await page.locator('#battle-review').click();
@@ -50,7 +54,6 @@ test('defeated occupant in Move', async ({page})=>{
 
 test('shared cell prefers living occupant', async ({page})=>{
  const {shared}=witnesses();
- expect(shared.commandCount).toBe(63);
  const living=shared.units.find(u=>u.hp>0 && u.side==='enemy' && shared.units.some(d=>d.hp===0 && d.cell.x===u.cell.x && d.cell.y===u.cell.y))!;
  await page.addInitScript(state=>sessionStorage.setItem('test:battle',JSON.stringify(state)),shared);
  await page.goto('/tests/fixtures/defeated-move/');

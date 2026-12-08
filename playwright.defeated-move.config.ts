@@ -6,6 +6,7 @@ export default defineConfig({
   testMatch: '**/defeated-move.spec.ts',
   workers: 1,
   retries: 0,
+  forbidOnly: true,
   use: { baseURL: 'http://127.0.0.1:4272' },
   webServer: {
     command: 'npm run dev -- --port 4272 --strictPort',

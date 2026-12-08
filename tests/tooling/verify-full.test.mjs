@@ -22,7 +22,7 @@ test('failed build blocks stale preview but still runs development checks and re
     assert.equal(result.results.find(r => r.id === id).status, 'blocked');
     assert.ok(!visited.includes(id));
   }
-  for (const id of ['assets-prefix-dev', 'restore-root']) assert.ok(visited.includes(id));
+  for (const id of ['defeated-move', 'assets-prefix-dev', 'restore-root']) assert.ok(visited.includes(id));
   assert.equal(result.exitCode, 1);
 });
 
@@ -41,7 +41,7 @@ test('signals, spawn errors and exceptions remain failures; results are checkpoi
 test('all successful stages pass with only the supported browser stages', () => {
   assert.equal(runStages(stages, () => ({ exitCode: 0 })).exitCode, 0);
   assert.deepEqual(stages.filter(stage => stage.browser).map(stage => stage.id), [
-    'chromium', 'webkit-acceptance', 'webkit-exploration',
+    'chromium', 'webkit-acceptance', 'webkit-exploration', 'defeated-move',
     'assets-root-dev', 'assets-prefix-preview', 'assets-prefix-dev',
   ]);
 });
