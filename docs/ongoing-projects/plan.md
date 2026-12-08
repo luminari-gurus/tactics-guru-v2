@@ -12,6 +12,9 @@ Implementation was authorized December 8, 2026. The [OpenSpec change](../../open
 
 - Clean implementation source `291d18e9` passed 168 focused units across the spawn, Dungeon, and pinned ranked replay files on WSL Linux with Node 24.15.0. The unit cases cover both alternate layouts on ordinary and vault floors, save round trips, and equality of same-seed encounter plans and initial battle state.
 - The Settings select uses the menu stylesheet for a 44-pixel control and wrapping label. The existing saved manual first-floor journey exercises Sector graph, with the saved automatic journey still using Rooms. The account fixture selects Arena before starting a ranked dungeon so it can check that ranked still starts on Rooms.
+- Clean source `c530be52c556aa3ab7cc64db7b9e949fbc405dd9` passed the four selected Chromium menu cases and three selected WebKit menu cases with zero retries or skips. The build used root production preview, Node 24.15.0 and Playwright 1.64.1. The application-load manifest SHA-256 was `1405a2c63fa31b387254b10b8f39719b85d06aeee40283aa807e3ade9de1f485`.
+- The desktop WebKit saved-manual first-floor journey passed on the same build. It cleared all three required encounters on Sector graph seed 44, reloaded, descended, and returned to the same Floor 1 descriptor. The retained floor hash is `sha256:668060b76f40c221e437a8b5280dd94fe414ecafe51217dcd5f912012ec226fc`.
+- [PR #715](https://github.com/luminari-gurus/tactics-guru-v2/pull/715) is open with `enhancement` and `risk:medium`. The final account fixture and aggregate PR checks are in progress.
 
 ## Outcome
 
