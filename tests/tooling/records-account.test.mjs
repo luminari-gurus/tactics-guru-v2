@@ -1014,19 +1014,29 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
 
     // A failed speculative flag check must not poison a later successful profile.
     await activateButton(freshTab.getByRole('button', { name: 'Close', exact: true }), touch);
-    let releaseSlowProfile;
-    const slowProfileGate = new Promise(resolve => { releaseSlowProfile = resolve; });
     const flagFailed = freshTab.waitForEvent('requestfailed', { predicate: request => request.url() === flagEndpoint });
     await freshTab.route(flagEndpoint, route => route.abort(), { times: 1 });
-    await freshTab.route(sessionUrl, async route => {
-      await slowProfileGate;
-      await route.continue();
-    }, { times: 1 });
+    // Delay delivery to the app while letting the browser complete the actual request.
+    await freshTab.evaluate(url => {
+      const fetchProfile = window.fetch;
+      const release = new Promise(resolve => window.addEventListener('fixture:release-profile', resolve, { once: true }));
+      window.fetch = async (...args) => {
+        const response = await fetchProfile.apply(window, args);
+        if (response.url === url) {
+          window.fetch = fetchProfile;
+          await release;
+        }
+        return response;
+      };
+    }, sessionUrl);
     try {
       await openRecords(freshTab, touch);
       await openGlobal(freshTab, touch);
       await flagFailed;
-    } finally { releaseSlowProfile(); }
+      await expect(account(freshTab).getByRole('status')).toContainText('Connecting to your account');
+    } finally {
+      await freshTab.evaluate(() => window.dispatchEvent(new Event('fixture:release-profile')));
+    }
     await expect(account(freshTab)).toContainText(alias);
     await expect(retry).toHaveCount(0);
     await freshTab.close();
