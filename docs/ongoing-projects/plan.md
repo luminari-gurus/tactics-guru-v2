@@ -1,80 +1,41 @@
-# Issue #687 — First victory cutscene shows an empty black box
+# Issue #407 — Optional dungeon map generator
 
-[GitHub issue #687](https://github.com/luminari-gurus/tactics-guru-v2/issues/687) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/687#issuecomment-7412450661) · [Development branch](https://github.com/luminari-gurus/tactics-guru-v2/tree/work/issue-687-first-victory-cutscene)
+[GitHub issue #407](https://github.com/luminari-gurus/tactics-guru-v2/issues/407) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/407#issuecomment-7519550549) · [Development branch](https://github.com/luminari-gurus/tactics-guru-v2/tree/work/issue-407-dungeon-generator-setting)
 
-Assignee `moshehbenavraham` · planning base `da56172c6aa8e3ddabfce3e574532c814ffcce37` · December 4, 2026
+Assignee `moshehbenavraham` · planning base `50655fda91212ac3c8ad9cd4caab48ceb2afa70d` · December 8, 2026
 
-[Previous handoff for #405](issue-405-dungeon-recovery-plan.md)
-
-## Implementation status
-
-Implementation was approved on December 4, 2026 and is done on the linked branch, from the recorded planning base. The Linux worktree is `/home/aiwithapex/projects/tactics-687-plan`, and logs are in `/home/aiwithapex/projects/tactics-687-evidence/`.
-
-- **Reproduced.** The new slow and stalled cases failed on the unmodified planning base in desktop Chromium. In both, the cutscene video was inserted into the page with no source while the clip was still downloading, which is the reported empty box (`repro-base-da56172c.log`). The first attempt used polling checks, which waited out the old two-second limit and failed later at the map check. The wait-time checks are now one-shot.
-- **Fixed.** `loadCutscene` downloads the clip under the existing two-second startup limit and settles with the clip or with nothing. `playCutscene` takes the downloaded clip and keeps its Skip, watchdog and cleanup behavior. `BattleScene.refresh()` starts the download when the deciding command resolves and keeps the existing outcome gate closed until the download settles.
-- **Simplified against the plan.** The blob-release step on shutdown was dropped. No object URL exists until playback starts, and the scene's abort signal already cancels the download.
-- **Changed from the plan.** The dialog-during-the-wait witness uses Save recovery in the stalled case. End Run is refused once a battle has an outcome, so it cannot open during the wait.
-- **Pre-existing failures, not from this change.** Two tests in `npm run test:verification-batches` also fail on the unmodified planning base, because `tests/dungeon-end-run.spec.ts` is missing from `scripts/verification-batches.json`. [PR #699](https://github.com/luminari-gurus/tactics-guru-v2/pull/699) fixes that separately. A third failure, the full parallel tooling job check, came only from this worktree's CRLF checkout (`core.autocrlf=true` inherited from the Windows repository) and passes on an LF checkout. The cutscene selection test passes with the new pins.
+[Previous handoff for #687](issue-687-first-victory-cutscene-plan.md)
 
 ## Outcome
 
-After a newly won or lost dungeon battle, the player never sees an empty cutscene box. The cutscene dialog opens only once its clip is downloaded. If the clip is not ready within the existing two-second startup limit, or fails, the game goes straight to the normal result. Skip, completion, disabled cutscenes, reduced motion, autoplay refusal, loot and save behavior stay as they are.
+Add a **Starting floor layout** selector under **Settings → Advanced**. Offer **Rooms (default)**, **Sector graph**, and **Arena**. The browser remembers the choice and applies it when starting the first floor of a new local Dungeon. The saved floor descriptor records the actual generator version, floor seed and map hash so the same floor can be reproduced on Continue or from a save export. Later floors follow the existing depth-based generator policy.
 
-**Non-goals.** No new or re-encoded art, no poster image, no prefetch of both clips at battle start, no change to the Settings toggle, no change to cache headers, and no change to ranked or leaderboard code.
-
-**Files.** [src/ui/cutscene.ts](../../src/ui/cutscene.ts), [src/phaser/BattleScene.ts](../../src/phaser/BattleScene.ts), [tests/dungeon.spec.ts](../../tests/dungeon.spec.ts), [playwright.regression.config.ts](../../playwright.regression.config.ts), [tests/tooling/verification-selection.test.mjs](../../tests/tooling/verification-selection.test.mjs), [docs/art/post-battle-cutscenes.md](../art/post-battle-cutscenes.md).
+The issue permits a supported subset and a new-run boundary. Starting-floor variety gives the player a meaningful choice immediately and keeps the preference out of ongoing dungeon state. The new control is separate from Map art. Its help text states where it applies, including that ranked dungeons use their prescribed layouts.
 
 ## Why this issue
 
-The backlog review covered all 44 open issues and both open PRs on December 4, 2026. #687 is a production bug on the first victory of a new ranked run, which is the flow under active rollout. At selection it had no assignee, branch, PR or prerequisite, and the fix is contained in two source files. Most other candidates already have merged or active work by `dubstylee` (#416, #663, #695, #677, #470, #417, #412, #366). [#675](https://github.com/luminari-gurus/tactics-guru-v2/issues/675) overlaps the account and session work in #671 and #688. [#676](https://github.com/luminari-gurus/tactics-guru-v2/issues/676) waits on rollout verification. [#422](https://github.com/luminari-gurus/tactics-guru-v2/issues/422) is ready but larger and less urgent. [#318](https://github.com/luminari-gurus/tactics-guru-v2/issues/318) is already assigned to `moshehbenavraham` with a plan-only branch from November 15 that is 699 commits behind `main`; it needs a separate decision.
+Reviewed 45 open issues and five open PRs, including unlabeled issues and GitHub project associations. #407 had no assignee, linked branch, active PR or formal blocker. [#97](https://github.com/luminari-gurus/tactics-guru-v2/issues/97) and [#184](https://github.com/luminari-gurus/tactics-guru-v2/issues/184) are complete. The standalone Map inspection route already exposes layout choices, and the Dungeon has versioned generators and a descriptor reader that can reconstruct all three proposed layouts. The player-facing control is the missing piece.
 
-## Current behavior
-
-[playCutscene](../../src/ui/cutscene.ts) opens the dialog with an empty `<video>` first, then downloads the clip into a blob and plays it. The element has a fixed 16:9 size and a `#111` background in [style.css](../../src/style.css), so the player sees a dark box with only **Skip cutscene** for the whole download. The startup timer closes it after two seconds if playback has not begun.
-
-Measured on the planning base:
-
-- `victory.mp4` is 463,871 bytes and `defeat.mp4` is 357,744 bytes. Both are four-second, 96-frame H.264 clips with the index at the front.
-- Each clip opens on a pure black frame and fades in over five frames (about 0.21 seconds). The fade alone does not explain the report.
-- Production serves the clips with `cache-control: public, max-age=0, must-revalidate`, so the first play downloads the file and later plays only revalidate. This matches "first victory empty, later victories fine".
-
-Not yet confirmed: whether the reporter's box lasted longer than the two-second limit. The first implementation step reproduces the cold load before changing code.
-
-Local and ranked runs share the one host in [startDungeonApp.ts](../../src/app/startDungeonApp.ts) (`showOutcomeCutscenes: true`), so one fix covers both.
+The recent ranked-finish and target-preview bugs already have [PR #713](https://github.com/luminari-gurus/tactics-guru-v2/pull/713) and [PR #714](https://github.com/luminari-gurus/tactics-guru-v2/pull/714). The [leaderboard flag removal](https://github.com/luminari-gurus/tactics-guru-v2/issues/676) depends on pilot verification. The [reported defeat clip](https://github.com/luminari-gurus/tactics-guru-v2/issues/711) currently responds with HTTP 200 and `video/mp4`; the reported in-game request failure needs further diagnosis. #407 offers a self-contained change with a clear acceptance path.
 
 ## Implementation
 
-1. **Reproduce.** In the existing victory cutscene case in [tests/dungeon.spec.ts](../../tests/dungeon.spec.ts), delay the `**/cutscenes/*.mp4` route and show that **Skip cutscene** is visible while the video has no source. Keep the failing run as the before-fix witness.
-2. **Download before showing.** Split [cutscene.ts](../../src/ui/cutscene.ts) into a load step and a play step. The load step applies the existing eligibility checks (hidden page, reduced motion, routine preference), downloads the clip under the existing `STARTUP_TIMEOUT_MS`, and settles with the blob or with nothing. The play step is today's dialog, Skip, watchdog and cleanup logic, given a blob that already exists. It rechecks eligibility when it opens, as today.
-3. **Hold the outcome at the existing gate.** In [BattleScene.ts](../../src/phaser/BattleScene.ts) `refresh()`, start the load as soon as the scene sees the ended outcome, and keep the existing `ready && !dialogs.open && !outcomeShown` gate closed until the load settles. Then open the cutscene if a blob arrived, otherwise call `showResult()` directly. Settling calls `refresh()`, so a dialog opened during the wait (End Run, Save recovery) keeps the outcome waiting exactly as it does today. Release an unused blob on scene shutdown through the existing `outcomePresentation` signal.
-4. **Update the cutscene note.** State in [post-battle-cutscenes.md](../art/post-battle-cutscenes.md) that the dialog opens after the clip is downloaded and that slow or failed downloads go straight to the result.
+1. Add a labeled native select to [mainMenu.ts](../../src/ui/mainMenu.ts), inside an Advanced disclosure. Follow the small optional-storage pattern in [autoCollectLootPreference.ts](../../src/ui/autoCollectLootPreference.ts) in a single dungeon-layout preference module. Store one allowlisted generator ID. A missing or invalid value resolves to Rooms. On a write failure, restore the last readable selection and announce the failure. Changing the control only writes the preference, including when a saved run exists.
+2. Thread the choice at the local creation boundary in [startDungeonApp.ts](../../src/app/startDungeonApp.ts) and [DungeonSession.ts](../../src/app/DungeonSession.ts). The initial playable local start, including Play unsaved, and a confirmed local replacement both use the selected layout. Read the preference when starting the run. Continue and recovery load the reviewed descriptor, and the ranked admission and isolated testing paths keep using their existing creation calls.
+3. In [dungeon.ts](../../src/domain/dungeon.ts), give the local first-floor creation path an optional generator override. Route it through the existing `floorDescriptor`, `floorGeometry` and `FloorCache` to form the complete floor, including stairs and safe encounter or vault placement. Keep the current generator set, validation, seed derivation, and save envelope. Preserve the depth-derived choices when generating subsequent floors.
+4. Document the selector and reproducibility fields in [docs/dungeon.md](../dungeon.md). Use the existing save and export metadata for the applied layout.
 
-To confirm during implementation: whether `refresh()` runs with the ended outcome before the final attack animation finishes. If it does, the download overlaps that animation and usually adds no wait.
-
-## Ablation
-
-- **Kept:** the load/play split and the gate in `refresh()`. Without the gate, a clip that finishes downloading while another dialog is open would replace that dialog or present the result underneath it.
-- **Simplified:** "ready" means the clip is downloaded, not that the first frame is decoded. Waiting for a decoded frame off-screen behaves differently in mobile WebKit, and the download is the cold cost. The existing post-open startup watchdog still covers decode and autoplay refusal.
-- **Dropped:** opening the dialog early with a hidden video (causes a size jump on every normal play), a poster or title card (new asset or invented UI), prefetching both clips at battle start (changes the documented one-clip-on-demand behavior and data use), shortening the fade, and cache-header changes.
-- **Dropped:** an OpenSpec change. No capability spec covers cutscenes, and this restores the fallback behavior #287 already accepted.
+**Ablation.** A preference alone would never change a map, and a local creation override without the existing descriptor would break reproducibility. Those are the two functional pieces. The versioned descriptor also supplies the required metadata, so the plan skips new save fields, migration, a second generator registry, and a second metadata display. Legacy generators that exist only in Map inspection, switching a floor mid-run, and ranked customization are outside the selected scope.
 
 ## Proof
 
-- **Slow first load.** New case `dungeon victory cutscene: slow preserves the earned loot`: hold the clip for about 800 ms, assert no cutscene dialog or Skip button exists while it is held, then assert that when Skip first appears the video already has a blob source, playback advances, and loot and reload results match the existing cases. Proposed profiles: `desktop` and `portrait-webkit`.
-- **Stalled load.** New case `dungeon victory cutscene: stalled preserves the earned loot`: never fulfil the clip, assert the cutscene element is never attached, the map appears after the limit, one `victory.mp4` request is made, and loot is preserved. Proposed profile: `desktop`.
-- **Dialog during the wait.** In the slow case on `desktop`, open End Run while the clip is held, release the clip, assert the End Run dialog is intact, cancel it, and assert the outcome is presented once.
-- **Existing cases unchanged.** The seven victory modes, the defeat modes and the pending-save reload cases keep their assertions, including the request lists.
-- **Selection inventory.** Add the new titles to the profile pins in [playwright.regression.config.ts](../../playwright.regression.config.ts) and to the expected map in [verification-selection.test.mjs](../../tests/tooling/verification-selection.test.mjs); run `npm run test:verification-batches`.
-- **Gates.** `npm run typecheck`, the focused cutscene cases in Chromium and WebKit on a production preview, then `npm run verify:pr`, following [the verification policy](../verification-policy.md). Playwright emulation covers the device requirement.
-- **Not covered:** a live production ranked run. The check after deploy is a cold-cache first victory on production.
+- **Available choices and reload.** Extend [main-menu.spec.ts](../../tests/main-menu.spec.ts) with a Settings-to-New Game witness. Check labels, keyboard focus on desktop and native touch on portrait and landscape. Select an alternate, reload Settings, start a local dungeon, save it through the normal path, and verify the generator version and map hash in the saved descriptor. Discover and run the focused cases in Chromium with `npm run test:regression` and in emulated WebKit with `playwright.device-acceptance.config.ts`.
+- **Geometry and compatibility.** Extend [dungeon.test.ts](../../tests/unit/dungeon.test.ts) and use the existing [spawn coverage](../../tests/unit/dungeonSpawn.test.ts). Check default parity, repeatable seed/version/hash, each supported alternate, safe spawns and reachable stairs or encounters on both vault and ordinary floors, and a read/write round trip. With a different preference selected, Continue must retain the saved descriptor and positions. Confirmed New Game must apply the new preference. Exercise a legal first-floor journey through combat and descent, then return to the saved floor. Use the existing dungeon browser helpers and [WebKit exploration config](../../playwright.exploration.config.ts) for any focused dungeon-only witness.
+- **RNG and ranked isolation.** For the same seed and slot, compare encounter plans and initial battle seed/RNG state across generator choices. The changed overworld layout can change the route the player takes. Generator selection itself draws no randomness from battle or reward streams. Run the pinned [ranked replay tests](../../tests/unit/rankedDungeonReplay.test.ts) and the affected ranked-start case in [the Records account harness](../../tests/tooling/records-account.test.mjs) with a nondefault preference.
+- **PR readiness.** Run focused units with `npm run test:unit -- <paths>` and qualify the final source with `npm run verify:pr` plus the scoped production-preview browser and account cases above, under [the verification policy](../verification-policy.md). Record test selection, exact commit, build identity and any failures. Playwright emulation covers the device requirement.
 
-## Estimate
+## Estimate and open questions
 
-About 2–3 active hours for implementation and focused verification, plus self-hosted browser runner queue time for PR verification. One PR, expected to close the issue.
+Allow 2–3 hours of active Codex time for implementation, targeted browser and replay verification, and PR preparation. Runner queue time is separate.
 
-## Open questions
-
-1. Is holding the battle screen for up to two seconds, then showing either the cutscene or the result, the intended reading of "waits briefly"? The alternative is to skip the cutscene immediately whenever the clip is not already cached.
-2. Did the reported black box stay longer than about two seconds? If so there is a second cause this plan does not yet address. Asked in the claim comment.
-3. Are `desktop` plus `portrait-webkit` (slow) and `desktop` (stalled) the right profiles for the new witnesses?
-4. What should happen to the stale #318 claim and its plan-only branch?
+No blocking questions. The plan assumes the setting controls the starting floor only, with Rooms as the default. Extending the choice to deeper floors would be a separate product decision.
