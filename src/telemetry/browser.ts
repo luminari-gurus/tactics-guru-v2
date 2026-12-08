@@ -1,5 +1,6 @@
+import { BOUNDARY_LEDGER_SIZE, boundaryLedger, resolveKeyedEvent } from './ledger';
 import { bindTelemetry, reportFailure, track, setTelemetryContext, telemetryContext, type Context, type Failure } from './telemetry';
-import { classifyRoute } from '../app/routes';
+import { resolveAppEntry, telemetryEligible, type AppEntry } from '../app/routes';
 
 const OPT_OUT = 'tactics-guru:telemetry-opt-out';
 export function collectionAllowed(env: Record<string, unknown>, signals: { automated: boolean; dnt: boolean; optedOut: boolean; local?: boolean }): boolean {
@@ -34,14 +35,14 @@ export function allowTelemetryNextVisit() {
 }
 let initialized = false;
 let stopped = false;
-export function startTelemetry() {
+export function startTelemetry(entry: AppEntry = resolveAppEntry(location.pathname, location.search, import.meta.env.BASE_URL)) {
   if (initialized) return;
   initialized = true;
   try {
     const env = import.meta.env;
     if (!browserCollectionAllowed(env)) return;
-    const route = classifyRoute(location.pathname, location.search, env.BASE_URL);
-    if(route==='menu'||route==='dungeon'||route==='qbert')return;
+    if (!telemetryEligible(entry)) return;
+    const { route } = entry;
     accepting = true;
     const context: Context = { route, phase: 'entry' };
     setTelemetryContext({ ...context, visibility: document.hidden ? 'hidden' : 'visible' });
@@ -50,26 +51,18 @@ export function startTelemetry() {
     let ready = false, failed = false, reporting = false;
     const seen = new Set<string>();
     const objects = new WeakSet<object>();
-    const boundaries = new Set<string>();
+    let stored: string[] = [];
     try {
-      const stored = JSON.parse(sessionStorage.getItem('tactics-guru:telemetry-boundaries') ?? '[]');
-      if (Array.isArray(stored)) stored.slice(-256).filter(k => typeof k === 'string' && /^[a-f0-9]{16}$/.test(k)).forEach(k => boundaries.add(k));
+      const value = JSON.parse(sessionStorage.getItem('tactics-guru:telemetry-boundaries') ?? '[]');
+      if (Array.isArray(value)) stored = value.slice(-BOUNDARY_LEDGER_SIZE).filter(k => typeof k === 'string' && /^[a-f0-9]{16}$/.test(k));
     } catch { /* Memory-only deduplication when storage is unavailable. */ }
-    const once = (key: string) => {
-      let a = 2166136261, b = 5381;
-      for (const char of key) { a = Math.imul(a ^ char.charCodeAt(0), 16777619); b = Math.imul(b, 33) ^ char.charCodeAt(0); }
-      const hash = [a,b].map(n => (n >>> 0).toString(16).padStart(8, '0')).join('');
-      if (boundaries.has(hash)) return false;
-      boundaries.add(hash);
-      if (boundaries.size > 256) boundaries.delete(boundaries.values().next().value!);
-      try { sessionStorage.setItem('tactics-guru:telemetry-boundaries', JSON.stringify([...boundaries])); } catch { /* Nonfatal. */ }
-      return true;
-    };
+    const once = boundaryLedger(stored, hashes => sessionStorage.setItem('tactics-guru:telemetry-boundaries', JSON.stringify(hashes)));
     const enqueue = (run: () => void) => { if (failed || stopped) return; if (ready) run(); else if (pending.length < 50) pending.push(run); };
     bindTelemetry({
-      event(name, properties, key) {
-        const captured = { ...telemetryContext(), ...properties };
-        if (key && !once(name + ':' + key)) return;
+      event(name, properties, key, duplicate) {
+        const chosen = resolveKeyedEvent(once, name, properties, key, duplicate);
+        if (!chosen) return;
+        const captured = { ...telemetryContext(), ...chosen };
         if (name === 'save_recovery_failed' && !once(JSON.stringify([name, properties]))) return;
         enqueue(() => client?.capture(name, captured));
       },

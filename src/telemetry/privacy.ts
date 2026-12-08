@@ -1,10 +1,17 @@
 import { generatedBattlefieldSources } from '../content/battlefieldTypes';
+import { ENCOUNTER_KINDS } from '../content/encounterKinds';
+import { BIOMES } from '../map/biomes';
 import type { Exception } from '@posthog/core/error-tracking';
-import { events, rewardChoices } from './telemetry';
+import { events, floorBands, rewardChoices, saveIssues } from './telemetry';
 export interface CaptureResult { uuid: string; event: string; timestamp?: Date; properties: Record<string, unknown>; $set?: Record<string, unknown> }
 const allowed: Record<string, readonly unknown[]> = {
   visibility: ['visible','hidden'],
-  route: ['battle','run','map'], phase: ['entry','player','enemy','presenting','ended','error','disposed','battle','reward','victory','defeat'],
+  route: ['battle','run','map','dungeon'], phase: ['entry','player','enemy','presenting','ended','error','disposed','battle','reward','victory','defeat','exploration'],
+  save_issue: saveIssues,
+  floor_band: floorBands, slot: ['primary','backup'], mode: ['local','ranked'], persistence: ['saved','unsaved'],
+  direction: ['ascend','descend'], first_visit: [true,false],
+  encounter_slot: [0,1,2,3], encounter_kind: ENCOUNTER_KINDS, dungeon_biome: BIOMES.map(biome => biome.id),
+  item_kind: ['consumable','equipment'], pickup_mode: ['manual','auto','stairs'], ending: ['defeat','ended','replaced'],
   encounter: [0,1,2], outcome: ['victory','defeat'], choice: rewardChoices,
   operation: ['read','write','remove','reset'],
   failure: ['application_load','scene_load','battle_resolution','encounter_start','run_boundary','save_read','save_write','save_remove','save_reset','runtime_error','unhandled_rejection','verification'],

@@ -220,6 +220,10 @@ dialog button { touch-action: manipulation; }
 .run-entry-link { display:inline-flex; align-items:center; min-width:44px; min-height:44px; color:inherit; padding:4px 8px; box-sizing:border-box; }
 
 .battle-mode #battle-ability { width:100%; min-width:0; margin:4px 0; }
+@media (max-width:759px) and (min-height:501px), (orientation:portrait), (pointer:coarse) {
+  /* WebKit ignores min-height on native selects; keep mobile Rail Ability at 44px. */
+  .battle-mode #battle-ability { height:44px; }
+}
 .battle-mode #battle-ability-info { font-size:.8rem; overflow-wrap:anywhere; }
 
 /* At high browser zoom even a landscape viewport can be too narrow for a rail. */

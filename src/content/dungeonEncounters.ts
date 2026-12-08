@@ -20,9 +20,9 @@ import { hasShape, isDenseArray } from '../domain/validation';
 import { resolveBattlefield } from '../domain/battlefield';
 import { hashJson } from '../domain/contentIdentity';
 import { BIOMES, EXPANDED_BIOMES, type Biome } from '../map/biomes';
+import { ENCOUNTER_KINDS, type EncounterKind } from './encounterKinds';
 
-export const ENCOUNTER_KINDS = ['normal', 'elite', 'vault', 'boss'] as const;
-export type EncounterKind = typeof ENCOUNTER_KINDS[number];
+export { ENCOUNTER_KINDS, type EncounterKind };
 export type DungeonBiome = Biome;
 export interface DungeonComposition { readonly id: string; readonly roster: readonly SpawnRecord[] }
 export interface DungeonMapChoice { readonly id: string; readonly source: BattlefieldSource; readonly compositionIds: readonly string[] }

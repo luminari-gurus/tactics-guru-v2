@@ -36,7 +36,7 @@ export function hasSavedDungeonDefeat(review: DungeonInspection, id: string): bo
     slot.status === 'valid' && slot.state.id === id && slot.state.phase === 'defeat');
 }
 export type DungeonWrite = { ok: true } | { ok: false; reason: string };
-type DungeonEndWrite = { status: 'committed' | 'uncertain' } | { status: 'refused'; reason: string };
+type DungeonEndWrite = { status: 'committed' } | { status: 'uncertain'; writeCompleted: boolean } | { status: 'refused'; reason: string };
 /** True only when both slots are missing. Unavailable, backup-only, and unreadable saves are not empty. */
 export function bothDungeonSlotsMissing(review: DungeonInspection): boolean {
   return review.primary.status === 'missing' && review.backup.status === 'missing';
@@ -416,7 +416,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       if (readback !== 'ended') readback = endReceiptStatus(state.id, storage);
       if (readback !== 'ended') return writeError && readback === 'missing'
         ? { status: 'refused', reason: writeError }
-        : { status: 'uncertain' };
+        : { status: 'uncertain', writeCompleted: writeError === undefined };
       // Cleanup is optional after the receipt commits. Never remove an unrelated run.
       try { for (const slot of ['backup', 'primary'] as const) {
         const raw = storage.getItem(DUNGEON_KEYS[slot]);
@@ -463,6 +463,9 @@ export function serializeBrowserDungeonWrite(
   unavailable: (contended?: boolean) => void,
   options?: { waitForPrimary?: boolean },
 ) {
+  // Only lock acquisition failures mean unavailable; a task that started owns its own errors.
+  let started = false;
+  const run = () => { started = true; task(); };
   localWrites = localWrites.then(async () => {
     const locks = navigator.locks;
     if (!locks) { unavailable(); return; }
@@ -470,11 +473,11 @@ export function serializeBrowserDungeonWrite(
       if (!admission) { unavailable(true); return; }
       if (options?.waitForPrimary === false) {
         await locks.request(DUNGEON_KEYS.primary, { ifAvailable: true }, lock => {
-          if (!lock) unavailable(true); else task();
+          if (!lock) unavailable(true); else run();
         });
         return;
       }
-      await locks.request(DUNGEON_KEYS.primary, task);
+      await locks.request(DUNGEON_KEYS.primary, run);
     });
-  }).catch(() => unavailable());
+  }).catch(() => { if (!started) unavailable(); });
 }

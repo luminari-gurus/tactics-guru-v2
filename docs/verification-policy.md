@@ -114,6 +114,13 @@ Full regression checks root-dev assets on desktop Chromium. Prefix-preview and p
 `playwright.prefix-assets.config.ts` for desktop asset checks and Pixel portrait
 `@touch-audio` cases. Root-preview asset checks run on all three Chromium profiles.
 
+Telemetry collection is checked separately with `npx --no-install playwright test -c playwright.telemetry.config.ts`.
+It builds `tmp/telemetry-dist` with a fake public token and the automation opt-in,
+intercepts ingestion, and runs `tests/dungeon-telemetry.spec.ts` on desktop Chromium
+and iPhone WebKit. The regression config ignores that spec, so the Chromium batches
+and `verify:full` stages are unchanged. Run it for changes to `src/telemetry/`,
+telemetry call sites, route eligibility or the privacy allowlist.
+
 `npm run test:verification-batches` checks the active stage filters, their retained
 desktop or touch witnesses, and exact partitioning across the Chromium batches.
 It checks prefix selections against `public-asset-base.spec.ts` on all three

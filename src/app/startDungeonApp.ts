@@ -15,7 +15,8 @@ import { menuReturnLink, confirmMenuDeparture } from '../ui/menuReturn';
 import { DungeonMap, dungeonBiomeLabel, dungeonEncounterLabel } from '../ui/dungeonMap';
 import '../style.css';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
-import { DungeonSession } from './DungeonSession';
+import { reportDungeonFailure } from '../telemetry/dungeon';
+import { DungeonSession, EncounterStartError } from './DungeonSession';
 import { DelayedDungeonStep } from './DelayedDungeonStep';
 import { createDungeonEngineLoad } from './dungeonEngineLoad';
 import { RunHistory } from './RunHistory';
@@ -134,7 +135,7 @@ function evidence(state:DungeonState=session.snapshot){
   publishedBattleRecord=session.completedBattle;
  }
 }
-function stop(){cancelAutomaticStep();clearBattleLogExport();defeatScreen=null;defeatRankedStatus=undefined;loadGeneration++;deferredStart=null;loading=false;loadError=false;playing=false;host=null;engine?.scene.stop('battle');engine?.pause();controls.hidden=true;container.style.visibility='hidden';playtime?.sync();}
+function stop(){cancelAutomaticStep();clearBattleLogExport();defeatScreen=null;defeatRankedStatus=undefined;loadGeneration++;deferredStart=null;loading=false;loadError=false;playing=false;host=null;engine?.scene.stop('battle');engine?.pause();controls.hidden=true;container.style.visibility='hidden';playtime?.sync();session.syncTelemetryPhase();}
 const goToMenu = () => location.replace(routeHref('menu', import.meta.env.BASE_URL));
 let endingRun: AbortController | null = null;
 function requestEndRun(invoker: HTMLButtonElement){
@@ -473,7 +474,8 @@ async function replace(review: DungeonReview, request: StartRequest = 'new') {
   }
   const selected = review.primary.status === 'valid' ? review.primary.state : undefined;
   const installed = admission && selected?.id === admission.runId;
-  const accepted = installed ? session.continue(review, 'primary')
+  // An installed admission is a retried ranked start, so it counts as dungeon_started.
+  const accepted = installed ? session.continue(review, 'primary', true)
    : await session.replace(review, admission?.runId ?? crypto.randomUUID(), admission?.seed ?? newSeed(session.snapshot.seed), admission);
   replacing = false;
   if (!live) return;
@@ -545,8 +547,10 @@ function whenVisible(generation:number,run:()=>void){
  deferredStart=null;
  try {run();}catch {failedLoad(generation);}
 }
-function failedLoad(generation:number){
+function failedLoad(generation:number,error?:unknown){
  if(!live||generation!==loadGeneration)return;
+ // An encounter that could not be built was already reported as encounter_start.
+ if(!(error instanceof EncounterStartError))reportDungeonFailure('scene_load',session.phase);
  stop();loadError=true;render();screen.querySelector<HTMLElement>('#dungeon-load-error')?.focus();
 }
 function rememberDefeat(battleLog: string) {
@@ -665,6 +669,7 @@ async function start(){
      playtime?.sync();
     },message=>{
      if(!live||generation!==loadGeneration)return;
+     reportDungeonFailure('scene_load',session.phase);
      status.textContent=`Error: ${message}. Reload to retry.`;status.setAttribute('role','alert');restart.disabled=false;
      container.dataset.ready='false';playtime?.sync();
     },host),true);
@@ -672,7 +677,7 @@ async function start(){
    }catch { failedLoad(generation); }
    }));
   });
- }catch { failedLoad(generation); }
+ }catch(error){ failedLoad(generation,error); }
 }
 // Loading or rendering a persisted reward never creates an intent. The session
 // emits this only for a newly accepted victory; freeze its preference now.
