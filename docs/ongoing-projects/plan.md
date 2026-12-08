@@ -17,6 +17,7 @@ Implementation was authorized December 8, 2026. The [OpenSpec change](../../open
 - [PR #715](https://github.com/luminari-gurus/tactics-guru-v2/pull/715) is open with `enhancement` and `risk:medium`. The final account fixture and aggregate PR checks are in progress.
 - `npm run verify:pr` passed all seven stages on `c530be52`, including 1,881 units and five core browser journeys. The prior implementation source `291d18e9` also passed the aggregate command.
 - The initial account runs were blocked by occupied local port 4175. A loopback-only namespace triggered the account fixture's offline path. The normal-network retry on `c530be52` passed session renewal in all three profiles and each profile reached its ranked-layout assertion. The overall suite failed later on guest telemetry requests and a WebKit double-handled route. [PR #702](https://github.com/luminari-gurus/tactics-guru-v2/pull/702) fixed both fixture cases on main. This branch merges `6bb84b07` to pick up the fixes and reruns the affected checks. The merged #700 handoff is preserved in the archive above.
+- The first merged Chromium menu pass had one desktop failure while the test tried to focus Continue ahead of the dialog's asynchronous focus restoration. The test now waits for Settings to regain focus before continuing. Product code and the planned interactions are the same.
 
 ## Outcome
 

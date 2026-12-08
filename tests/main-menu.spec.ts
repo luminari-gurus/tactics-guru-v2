@@ -474,6 +474,7 @@ test('main menu: New Game starts immediately when no dungeon save exists',async(
 });
 test('main menu: starting floor layout persists and applies only to new local dungeons', async ({ page, isMobile }) => {
  const activate = async (control: Locator) => {
+  await expect(control).toBeEnabled();
   if (isMobile) await control.tap();
   else {
    await control.focus();
@@ -487,6 +488,11 @@ test('main menu: starting floor layout persists and applies only to new local du
   await activate(menuButton('Settings'));
   await activate(dialog.locator('summary').filter({ hasText: /^Advanced$/ }));
   return dialog.getByRole('combobox', { name: 'Starting floor layout' });
+ };
+ const closeSettings = async () => {
+  await activate(dialog.getByRole('button', { name: 'Close', exact: true }));
+  await expect(dialog).toBeHidden();
+  if (!isMobile) await expect(menuButton('Settings')).toBeFocused();
  };
  const saved = async () => {
   await expect(page.locator('#dungeon-map')).toBeVisible();
@@ -510,7 +516,7 @@ test('main menu: starting floor layout persists and applies only to new local du
  await expect(layout).toHaveValue('arena-v1');
  await page.reload();
  await expect(await openLayout()).toHaveValue('arena-v1');
- await activate(dialog.getByRole('button', { name: 'Close', exact: true }));
+ await closeSettings();
  await activate(menuButton('New Game'));
  const first = await saved();
  expect(first.floors[0].descriptor).toMatchObject({
@@ -523,7 +529,7 @@ test('main menu: starting floor layout persists and applies only to new local du
  // Interact with the native select after the disclosure and dialog use actual touch or keyboard.
  await updated.selectOption('sector-graph-v1');
  expect(await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary)).toBe(originalSave);
- await activate(dialog.getByRole('button', { name: 'Close', exact: true }));
+ await closeSettings();
  await activate(menuButton('Continue'));
  await expect(page.locator('#dungeon-map')).toBeVisible();
  const resumed = JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);
