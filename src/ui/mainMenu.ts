@@ -4,6 +4,7 @@ import { RunHistory } from '../app/RunHistory';
 import { readRunRecord, type RunRecord } from '../domain/runRecords';
 import { menuGameHref, routeHref } from '../app/routes';
 import { createDungeonStorage, resumableDungeonSlot } from '../persistence/dungeonStorage';
+import { captureMenuDungeonReview } from '../app/newDungeonEntry';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
 import { mountCombatControlsPreference } from './combatControls';
 import { mountCutscenePreference } from './cutscenePreference';
@@ -293,10 +294,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
         const confirm = element('button', 'Start new dungeon'); confirm.type = 'button';
         confirm.onclick = () => {
           try {
-            sessionStorage.setItem('tactics-guru:menu-new-dungeon-review', JSON.stringify({
-              primary: { status: review.primary.status, text: review.primary.text },
-              backup: { status: review.backup.status, text: review.backup.text },
-            }));
+            sessionStorage.setItem('tactics-guru:menu-new-dungeon-review', JSON.stringify(captureMenuDungeonReview(review)));
           } catch { /* The destination will request confirmation again. */ }
           location.assign(menuGameHref('dungeon', import.meta.env.BASE_URL, 'new'));
         };

@@ -13,6 +13,11 @@ export type DungeonSlot = keyof typeof DUNGEON_KEYS;
 type Slot = { status: 'missing'; text: null } | { status: 'valid'; text: string; state: DungeonState; checkpoint?: string }
   | { status: 'invalid'; text: string; reason: string } | { status: 'unavailable'; text: null };
 export interface DungeonInspection { readonly primary: Slot; readonly backup: Slot }
+export type ReviewedDungeonSlot = Pick<Slot, 'status' | 'text'> & { readonly checkpoint?: string };
+export function sameDungeonSlot(current: Slot, reviewed: ReviewedDungeonSlot | undefined): boolean {
+  return current.status !== 'unavailable' && current.status === reviewed?.status &&
+    current.text === reviewed.text && (current.status !== 'valid' || current.checkpoint === reviewed.checkpoint);
+}
 function otherDungeonSlot(name: DungeonSlot): DungeonSlot {
   return name === 'primary' ? 'backup' : 'primary';
 }
@@ -145,7 +150,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
         return { ok: false, reason: 'changed' };
       }
       const reviewed = withRecentBackup(old);
-      if (expectedBackup && !sameSlot(reviewed.backup, expectedBackup)) return { ok: false, reason: 'changed' };
+      if (expectedBackup && !sameDungeonSlot(reviewed.backup, expectedBackup)) return { ok: false, reason: 'changed' };
       if (state.phase !== 'defeat' && hasSavedDungeonDefeat(reviewed, state.id))
         return { ok: false, reason: 'this dungeon has ended in defeat' };
       if (old.primary.status === 'valid' && old.primary.state.id !== state.id)
@@ -353,7 +358,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       const key = DUNGEON_KEYS[backup ? 'backup' : 'primary'] + ':pending-playtime';
       const text = storage.getItem(key);
       if (text === null && activeMs === undefined) return 0;
-      if (storage.getItem(DUNGEON_KEYS.primary) !== primary || backup && !sameSlot(inspect().backup, backup)) return 0;
+      if (storage.getItem(DUNGEON_KEYS.primary) !== primary || backup && !sameDungeonSlot(inspect().backup, backup)) return 0;
       const source = hashJson([id, primary, backup?.text ?? null, backup?.status === 'valid' ? backup.checkpoint ?? null : null]);
       const [binding, value] = (text ?? '').split('\n');
       const previous = binding === source && Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
@@ -375,14 +380,10 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     } catch { /* The committed primary no longer matches the receipt. */ }
     pendingClock = null;
   }
-  function sameSlot(current: Slot, reviewed: Slot) {
-    return current.status !== 'unavailable' && current.status === reviewed.status && current.text === reviewed.text &&
-      (current.status !== 'valid' || reviewed.status === 'valid' && current.checkpoint === reviewed.checkpoint);
-  }
   /** Explicit recovery choice acknowledges inspected durable bytes, never silently adopts a candidate. */
   function acknowledge(review: DungeonInspection) {
     const now = inspect();
-    const equal = sameSlot(now.primary, review.primary) && sameSlot(now.backup, review.backup);
+    const equal = sameDungeonSlot(now.primary, review.primary) && sameDungeonSlot(now.backup, review.backup);
     if (equal) uncertain = false;
     return equal;
   }
@@ -403,7 +404,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       const review = inspect();
       if ([review.primary, review.backup].some(slot => slot.status === 'unavailable')) return { status: 'refused', reason: 'unavailable' };
       if (expectedPrimary !== undefined && review.primary.text !== expectedPrimary ||
-          expectedBackup && !sameSlot(review.backup, expectedBackup) ||
+          expectedBackup && !sameDungeonSlot(review.backup, expectedBackup) ||
           expectedPrimary === undefined && [review.primary, review.backup].some(slot => slot.status === 'valid' && slot.state.id === state.id) ||
           hasSavedDungeonDefeat(review, state.id)) return { status: 'refused', reason: 'changed' };
       if (review.primary.status === 'valid' && review.primary.state.id === state.id)

@@ -3,11 +3,12 @@ import { menuFixture } from './helpers/menuFixtures';
 import { readFileSync } from 'node:fs';
 import { type Page, type Locator } from '@playwright/test';
 import { test as base, expect } from './helpers/dungeonEntropy';
-import { decodeDungeon, encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
+import { decodeDungeon, encodeDungeon, encodeDungeonRollback } from '../src/domain/dungeonSaveEnvelope';
+import { freshDungeon } from '../src/domain/dungeon';
 import { freshRunStats } from '../src/domain/runStats';
 import { BATTLE_STORAGE_KEYS } from '../src/persistence/battleStorage';
 import { RUN_STORAGE_KEYS } from '../src/persistence/runStorage';
-import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
+import { DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
 import { appendRunRecord, emptyRunRecords, type RunRecord } from '../src/domain/runRecords';
 import { encodeRunRecords, RUN_RECORD_KEYS } from '../src/persistence/runRecordsStorage';
 import { startApplicationLoadDiagnostics, type ApplicationLoadDiagnostics } from './helpers/applicationLoadDiagnostics';
@@ -581,6 +582,24 @@ test('main menu: changed dungeon save requires a fresh confirmation', { tag: '@d
  await expect(page.locator('#dungeon-map')).toBeVisible();
  const replacement = decodeDungeon((await page.evaluate(key => localStorage.getItem(key), keys.dungeon.primary)) ?? '');
  expect(replacement.ok).toBe(true);
+});
+test('main menu: a changed backup checkpoint requires a fresh confirmation', async ({page}) => {
+ const backup = encodeDungeonRollback(freshDungeon('reviewed-backup', 13));
+ if (!backup.ok) throw Error(backup.reason);
+ await page.goto('./');
+ await page.evaluate(({ key, text }) => localStorage.setItem(key, text), { key: DUNGEON_KEYS.backup, text: backup.text });
+ await page.getByRole('button', { name: 'New Game', exact: true }).click();
+ const dialog = page.getByRole('dialog', { name: 'Start new dungeon?' });
+ const confirm = dialog.getByRole('button', { name: 'Start new dungeon', exact: true });
+ await expect(confirm).toBeVisible();
+ await page.evaluate(({ key, checkpoint }) => localStorage.setItem(key, JSON.stringify([checkpoint])), {
+  key: DUNGEON_BACKUP_CHECKPOINT_KEY, checkpoint: backup.checkpoint,
+ });
+ await confirm.click();
+ await expect(page.locator('#dungeon-screen')).toBeAttached();
+ await expect(confirm).toBeVisible();
+ expect(await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.backup)).toBe(backup.text);
+ expect(await page.evaluate(key => localStorage.getItem(key), DUNGEON_BACKUP_CHECKPOINT_KEY)).toBe(JSON.stringify([backup.checkpoint]));
 });
 test('main menu: unavailable storage and failed artwork keep native actions usable',async({page,isMobile})=>{
  await page.addInitScript(()=>Object.defineProperty(window,'localStorage',{get(){throw new DOMException('denied','SecurityError');}}));
