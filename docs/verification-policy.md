@@ -114,6 +114,13 @@ Full regression checks root-dev assets on desktop Chromium. Prefix-preview and p
 `playwright.prefix-assets.config.ts` for desktop asset checks and Pixel portrait
 `@touch-audio` cases. Root-preview asset checks run on all three Chromium profiles.
 
+Ranked finish status and account-scoped receipts are checked separately with
+`npx --no-install playwright test -c playwright.ranked-finish-witness.config.ts`.
+This dev-server witness uses intercepted fake account and leaderboard services and
+runs desktop and both touch orientations on Chromium and WebKit. Run it for changes
+to ranked finish copy, receipt rendering, or upload/verification status lifecycle.
+It is excluded from ordinary regression discovery and must not contact live services.
+
 Telemetry collection is checked separately with `npx --no-install playwright test -c playwright.telemetry.config.ts`.
 It builds `tmp/telemetry-dist` with a fake public token and the automation opt-in,
 intercepts ingestion, and runs `tests/dungeon-telemetry.spec.ts` on desktop Chromium

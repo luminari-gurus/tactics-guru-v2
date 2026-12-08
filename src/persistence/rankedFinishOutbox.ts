@@ -44,7 +44,7 @@ export function freezeRankedFinish(admission: RankedDungeonAdmission, inputs: It
 export function rankedFinishMessage(finish: LocalRankedFinish): string {
   if (finish.status === 'verified') return 'Ranked finish verified.';
   if (finish.status === 'pending') return finish.replay === undefined
-    ? 'Ranked finish pending verification.' : 'Ranked finish pending upload. Sign in with the same account to retry.';
+    ? 'Ranked finish pending verification.' : 'Ranked finish pending upload.';
   if (finish.reason === 'finishWindowClosed') return 'Ranked finish rejected. The submission window has closed.';
   if (finish.reason === 'evidenceExpired') return 'Ranked finish rejected. The replay evidence expired.';
   if (finish.reason === 'attemptClosed') return 'Ranked finish rejected. The attempt was closed.';
