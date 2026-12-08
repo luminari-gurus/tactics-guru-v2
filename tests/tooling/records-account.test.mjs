@@ -913,6 +913,11 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(recordsPanel(returning)).toContainText('unavailable for this player');
     testerId = firstProfile.id;
     await activateButton(returning.getByRole('button', { name: 'Close', exact: true }), touch);
+    await activateButton(returning.getByRole('button', { name: 'Settings', exact: true }), touch);
+    const settings = returning.getByRole('dialog', { name: 'Settings' });
+    await activateButton(settings.locator('summary').filter({ hasText: /^Advanced$/ }), touch);
+    await settings.getByRole('combobox', { name: 'Starting floor layout' }).selectOption('arena-v1');
+    await activateButton(settings.getByRole('button', { name: 'Close', exact: true }), touch);
     if (isChromium) {
       await cancelPendingAliasStart(returning, api, alias);
       await returning.goto(home);
@@ -927,6 +932,8 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
       await activateButton(aliasDialog.getByRole('button', { name: 'Save alias and start' }), touch);
     }
     await expect(returning.locator('#dungeon-map')).toBeVisible();
+    const ranked = JSON.parse(await returning.locator('#game').getAttribute('data-dungeon-snapshot'));
+    assert.equal(ranked.floors[0].descriptor.generator, 'rooms-v1');
     await returning.goto(home);
     await openRecords(returning, touch);
     await openGlobal(returning, touch);

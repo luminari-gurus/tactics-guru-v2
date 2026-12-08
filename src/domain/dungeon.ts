@@ -147,7 +147,8 @@ function floorGeometry(seed: number, depth: number, biome: FloorDescriptor['biom
   return { depth, seed: floorSeed, template: DUNGEON_TEMPLATE, generator, ...(generator === 'rooms-v1' ? {} : {size}), ...(height === undefined ? {} : {height}), biome,
     ...facts };
 }
-export function floorDescriptor(seed: number, depth: number, cache = new FloorCache(), policy: DungeonEncounterPolicy = DUNGEON_ENCOUNTER_POLICY): FloorDescriptor {
+export function floorDescriptor(seed: number, depth: number, cache = new FloorCache(), policy: DungeonEncounterPolicy = DUNGEON_ENCOUNTER_POLICY,
+  generator?: FloorDescriptor['generator']): FloorDescriptor {
   const legacy = policy === LEGACY_ENCOUNTER_POLICY;
   const hasVault = hasOptionalVault(seed, depth, policy);
   const slots = hasVault ? [0, 1, 2, VAULT_DUNGEON_SLOT] : [0, 1, 2];
@@ -158,25 +159,30 @@ export function floorDescriptor(seed: number, depth: number, cache = new FloorCa
     rememberAdmission(admissionKey(dungeonSeed(seed, depth, 'battle', slot), selection, resolved.descriptor));
     return { selection, battlefield: resolved.descriptor };
   });
-  return { ...floorGeometry(seed, depth, legacy ? 'grassland-v1' : `${dungeonBiome(seed, depth, policy)}-v1`, hasVault, cache, undefined, extraFloorHeight(depth)), encounters };
+  return { ...floorGeometry(seed, depth, legacy ? 'grassland-v1' : `${dungeonBiome(seed, depth, policy)}-v1`, hasVault, cache, generator, extraFloorHeight(depth)), encounters };
 }
 /** Injectable uint32 draw so app entropy and tests share the same previous-seed collision rule. */
 export function newDungeonSeed(draw: () => number, previous?: number): number {
   const seed = draw() >>> 0;
   return seed === previous ? (seed + 1) >>> 0 : seed;
 }
-export function freshDungeon(id: string, seed: number, encounterPolicy: DungeonEncounterPolicy = DUNGEON_ENCOUNTER_POLICY, tracking = false): DungeonState {
+function createDungeon(id: string, seed: number, encounterPolicy: DungeonEncounterPolicy, tracking: boolean,
+  startingLayout?: FloorDescriptor['generator']): DungeonState {
   if (!/^[A-Za-z0-9-]{1,64}$/.test(id) || !seedOk(seed)) throw new RangeError('Invalid dungeon identity');
   if (encounterPolicy !== LEGACY_ENCOUNTER_POLICY && !isSeededEncounterPolicy(encounterPolicy)) throw new RangeError('Invalid encounter policy');
-  const descriptor = floorDescriptor(seed, 1, undefined, encounterPolicy);
+  const descriptor = floorDescriptor(seed, 1, undefined, encounterPolicy, startingLayout);
   const explore = encounterPolicy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY ? freshSafeExploration : freshExploration;
   return { id, seed, encounterPolicy, revision: 0, depth: 1, floors: [{ descriptor, position: descriptor.upstairs, completed: 0, exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor), descriptor.encounters.length) }],
     party: HERO_IDS.map(heroId => progressHero(heroId, 0, dungeonContent.catalog.heroes[heroId].stats.maxHp, dungeonContent.catalog)),
     ownership: emptyItemOwnership(), phase: 'ready', offer: null, activeBattle: null, battlefield: null,
     ...(tracking ? { stats: freshRunStats() } : {}) };
 }
-export function freshLocalDungeon(id: string, seed: number): DungeonState {
-  return { ...freshDungeon(id, seed, CURRENT_DUNGEON_ENCOUNTER_POLICY, true), victoryRecovery: DUNGEON_VICTORY_RECOVERY };
+export function freshDungeon(id: string, seed: number, encounterPolicy: DungeonEncounterPolicy = DUNGEON_ENCOUNTER_POLICY, tracking = false): DungeonState {
+  return createDungeon(id, seed, encounterPolicy, tracking);
+}
+
+export function freshLocalDungeon(id: string, seed: number, startingLayout?: FloorDescriptor['generator']): DungeonState {
+  return { ...createDungeon(id, seed, CURRENT_DUNGEON_ENCOUNTER_POLICY, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY };
 }
 export function dungeonBoundary(s: DungeonState) {
   const slot = dungeonSlot(s), encounterId = `${s.id}:floor:${s.depth}:encounter:${slot}`;

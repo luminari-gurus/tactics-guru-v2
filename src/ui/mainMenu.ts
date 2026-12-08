@@ -10,6 +10,7 @@ import { mountCutscenePreference } from './cutscenePreference';
 import { mountAutoCollectLootPreference } from './autoCollectLootPreference';
 import { mountClassGuidancePreferences } from './classGuidancePreferences';
 import { mountCombatPacePreference } from './combatPacePreference';
+import { mountDungeonStartingLayoutPreference } from './dungeonStartingLayoutPreference';
 import type { AccountCallback } from '../accounts/links';
 import { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { createDungeonStandingsReader, createPlayerAccount, type PlayerProfile } from '../accounts/playerAccount';
@@ -310,6 +311,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       const disposePace = mountCombatPacePreference(body);
       mountAutoCollectLootPreference(body);
       const disposeGuidance = mountClassGuidancePreferences(body);
+      mountDungeonStartingLayoutPreference(body);
       const disposeAccount = account && (account.canConnect || account.sessionUnavailable) ? mountPlayerAccount(body, account, undefined, undefined, true) : undefined;
       disposeContent = () => { disposePace(); disposeGuidance(); disposeAccount?.(); };
       mountTelemetryPreferences(body);

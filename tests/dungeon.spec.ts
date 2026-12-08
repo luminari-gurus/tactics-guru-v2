@@ -17,6 +17,7 @@ import { RUN_RECORD_KEYS } from '../src/persistence/runRecordsStorage';
 import { COMBAT_CONTROLS_KEY } from '../src/ui/combatControls';
 import { COMBAT_PACE_KEY } from '../src/ui/combatPacePreference';
 import { AUTO_COLLECT_LOOT_KEY } from '../src/ui/autoCollectLootPreference';
+import { DUNGEON_STARTING_LAYOUT_KEY } from '../src/ui/dungeonStartingLayoutPreference';
 import { ROUTINE_CUTSCENES_KEY } from '../src/ui/cutscenePreference';
 import { endTurn, battleTool, downloadCombatLog, readSession,playCommand,playUndo,checkActivePlaytime,checkBackgroundPlaytime } from './helpers/battlePolicy';
 import { playerDecision, fighterDecision } from './helpers/playerPolicy';
@@ -438,11 +439,14 @@ for(const {saved,autoCollect,title} of [
  if(saved){
   await page.goto('./');
   await page.evaluate(({key,value})=>localStorage.setItem(key,value),{key:AUTO_COLLECT_LOOT_KEY,value:autoCollect?'on':'off'});
+  if (!autoCollect) await page.evaluate(key => localStorage.setItem(key, 'sector-graph-v1'), DUNGEON_STARTING_LAYOUT_KEY);
   await page.getByRole('button',{name:'New Game',exact:true}).click();
  }
  else await page.goto('./dungeon');
  await expect(page.locator('#dungeon-map')).toBeVisible();
- expect((await snapshot(page)).seed).toBe(saved ? savedFirstFloorSeed : 28);
+ const first = await snapshot(page);
+ expect(first.seed).toBe(saved ? savedFirstFloorSeed : 28);
+ expect(first.floors[0].descriptor.generator).toBe(saved && !autoCollect ? 'sector-graph-v1' : 'rooms-v1');
  expect((await snapshot(page)).stats).toEqual(saved?expect.objectContaining({coverage:'whole-run',movesTaken:0,enemiesKilled:0}):undefined);
  let expectedKills=0;
  for(let slot=0;slot<3;slot++){
@@ -545,6 +549,7 @@ for(const {saved,autoCollect,title} of [
  const second=await snapshot(page);expect(second.depth).toBe(2);expect(second.party).toEqual(cleared.party);expect(second.ownership).toEqual(cleared.ownership);
  await reenterDungeonStair(page,'ascend',isMobile?'touch':'keyboard');
  const returned=await snapshot(page);expect(returned.depth).toBe(1);expect(returned.floors[0].completed).toBe(3);expect(returned.party).toEqual(cleared.party);expect(returned.ownership).toEqual(cleared.ownership);
+ expect(returned.floors[0].descriptor).toEqual(first.floors[0].descriptor);
  expect(returned.floors[0].loot).toEqual(cleared.floors[0].loot);
  writeFileSync(test.info().outputPath('ground-loot-first-floor.json'),JSON.stringify({seed:returned.seed,saved,collection:autoCollect?'automatic':'manual',preference:autoCollect?'on':'off',encounters:lootJourney,returned},null,2));
  if(saved){expect(returned.stats?.enemiesKilled).toBe(cleared.stats?.enemiesKilled);expect(returned.stats!.movesTaken).toBeGreaterThan(cleared.stats!.movesTaken);}

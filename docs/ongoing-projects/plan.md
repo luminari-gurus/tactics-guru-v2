@@ -6,6 +6,10 @@ Assignee `moshehbenavraham` · planning base `50655fda91212ac3c8ad9cd4caab48ceb2
 
 [Previous handoff for #687](issue-687-first-victory-cutscene-plan.md)
 
+## Implementation handoff
+
+Implementation was authorized December 8, 2026. The [OpenSpec change](../../openspec/changes/issue-407-dungeon-generator-setting/proposal.md) captures the approved scope and its [task list](../../openspec/changes/issue-407-dungeon-generator-setting/tasks.md) tracks verification. The Settings control and both local start paths are implemented. The unsaved path reads the preference when play starts, keeping its preallocated run ID and seed. An unavailable or rejected write keeps the last saved choice and shows feedback. Unit and browser verification are in progress.
+
 ## Outcome
 
 Add a **Starting floor layout** selector under **Settings → Advanced**. Offer **Rooms (default)**, **Sector graph**, and **Arena**. The browser remembers the choice and applies it when starting the first floor of a new local Dungeon. The saved floor descriptor records the actual generator version, floor seed and map hash so the same floor can be reproduced on Continue or from a save export. Later floors follow the existing depth-based generator policy.

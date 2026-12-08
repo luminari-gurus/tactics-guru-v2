@@ -33,6 +33,7 @@ import { mountBattleLayout } from '../ui/battleLayout';
 import { diagnosticsSnapshot } from '../diagnostics/browser';
 import { observeActivePlaytime } from './ActivePlaytime';
 import { readAutoCollectLootPreference } from '../ui/autoCollectLootPreference';
+import { readDungeonStartingLayout } from '../ui/dungeonStartingLayoutPreference';
 import { dismissClassGuidanceTip, watchClassGuidancePreferences } from '../ui/classGuidancePreferences';
 import type { ClassGuidanceRun } from '../ui/classGuidance';
 function newSeed(previous?: number) {
@@ -244,7 +245,7 @@ function resumeDungeon(review: ReturnType<DungeonSession['inspect']>, slot?: 'pr
  return true;
 }
 function playUnsavedDungeon(){
- startup=false;session.playUnsaved();render();screen.querySelector<HTMLElement>('h1')?.focus();
+ startup=false;session.playUnsaved(readDungeonStartingLayout());render();screen.querySelector<HTMLElement>('h1')?.focus();
 }
 async function requestNew(){
  cancelAutomaticStep();
@@ -458,7 +459,8 @@ async function replace(review: DungeonReview, request: StartRequest = 'new') {
   const installed = admission && selected?.id === admission.runId;
   // An installed admission is a retried ranked start, so it counts as dungeon_started.
   const accepted = installed ? session.continue(review, 'primary', true)
-   : await session.replace(review, admission?.runId ?? crypto.randomUUID(), admission?.seed ?? newSeed(session.snapshot.seed), admission);
+   : await session.replace(review, admission?.runId ?? crypto.randomUUID(), admission?.seed ?? newSeed(session.snapshot.seed),
+     admission, admission ? undefined : readDungeonStartingLayout());
   replacing = false;
   if (!live) return;
   if (!accepted) {

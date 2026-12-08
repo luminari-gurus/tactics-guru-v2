@@ -3,7 +3,7 @@ import { menuFixture } from './helpers/menuFixtures';
 import { readFileSync } from 'node:fs';
 import { type Page, type Locator } from '@playwright/test';
 import { test as base, expect } from './helpers/dungeonEntropy';
-import { encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
+import { decodeDungeon, encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
 import { freshRunStats } from '../src/domain/runStats';
 import { BATTLE_STORAGE_KEYS } from '../src/persistence/battleStorage';
 import { RUN_STORAGE_KEYS } from '../src/persistence/runStorage';
@@ -470,6 +470,68 @@ test('main menu: New Game starts immediately when no dungeon save exists',async(
  await expect.poll(()=>page.evaluate(key=>localStorage.getItem(key),keys.dungeon.primary)).not.toBeNull();
  expect(await page.evaluate(key=>localStorage.getItem(key),keys.battle.primary)).toBe('battle sentinel');
  expect(await page.evaluate(key=>localStorage.getItem(key),keys.run.primary)).toBe('run sentinel');
+});
+test('main menu: starting floor layout persists and applies only to new local dungeons', async ({ page, isMobile }) => {
+ const activate = async (control: Locator) => {
+  if (isMobile) await control.tap();
+  else {
+   await control.focus();
+   await expect(control).toBeFocused();
+   await control.press('Enter');
+  }
+ };
+ const menuButton = (name: string) => page.getByRole('button', { name, exact: true });
+ const dialog = page.getByRole('dialog');
+ const openLayout = async () => {
+  await activate(menuButton('Settings'));
+  await activate(dialog.locator('summary').filter({ hasText: /^Advanced$/ }));
+  return dialog.getByRole('combobox', { name: 'Starting floor layout' });
+ };
+ const saved = async () => {
+  await expect(page.locator('#dungeon-map')).toBeVisible();
+  const text = await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary);
+  const decoded = decodeDungeon(text ?? '');
+  if (!decoded.ok) throw Error(`Missing valid dungeon save: ${decoded.reason}`);
+  return decoded.state;
+ };
+
+ await page.goto('./');
+ const layout = await openLayout();
+ await expect(layout.locator('option')).toHaveText(['Rooms (default)', 'Sector graph', 'Arena']);
+ await expect(layout).toHaveValue('rooms-v1');
+ if (!isMobile) {
+  await layout.focus();
+  await layout.press('End');
+ } else {
+  await layout.selectOption('arena-v1');
+ }
+ await expect(layout).toHaveValue('arena-v1');
+ await page.reload();
+ await expect(await openLayout()).toHaveValue('arena-v1');
+ await activate(dialog.getByRole('button', { name: 'Close', exact: true }));
+ await activate(menuButton('New Game'));
+ const first = await saved();
+ expect(first.floors[0].descriptor).toMatchObject({
+  generator: 'arena-v1', seed: expect.any(Number), mapHash: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+ });
+
+ await page.goto('./');
+ const updated = await openLayout();
+ // Interact with the native select after the disclosure and dialog use actual touch or keyboard.
+ await updated.selectOption('sector-graph-v1');
+ expect((await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary))).toContain(first.floors[0].descriptor.mapHash);
+ await activate(dialog.getByRole('button', { name: 'Close', exact: true }));
+ await activate(menuButton('Continue'));
+ await expect(page.locator('#dungeon-map')).toBeVisible();
+ const resumed = JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);
+ expect(resumed.floors[0]).toEqual(first.floors[0]);
+
+ await page.goto('./');
+ await activate(menuButton('New Game'));
+ await activate(dialog.getByRole('button', { name: 'Start new dungeon', exact: true }));
+ const next = await saved();
+ expect(next.id).not.toBe(first.id);
+ expect(next.floors[0].descriptor.generator).toBe('sector-graph-v1');
 });
 test.extend({pinDungeonSeed:13})('main menu: New Game stays playable after retrying an unreadable dungeon save', { tag: '@desktop-chromium-portrait-webkit' }, async({page,isMobile})=>{
  const corrupt='unreadable dungeon save';
