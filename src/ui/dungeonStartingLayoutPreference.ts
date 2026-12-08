@@ -22,6 +22,7 @@ export function readDungeonStartingLayout(): FloorDescriptor['generator'] {
 
 export function mountDungeonStartingLayoutPreference(parent: HTMLElement): void {
   const advanced = document.createElement('details');
+  advanced.className = 'dungeon-starting-layout';
   const summary = document.createElement('summary');
   summary.textContent = 'Advanced';
   const label = document.createElement('label');

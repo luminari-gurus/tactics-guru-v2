@@ -12,6 +12,7 @@ import { appendRunRecord, emptyRunRecords, type RunRecord } from '../src/domain/
 import { encodeRunRecords, RUN_RECORD_KEYS } from '../src/persistence/runRecordsStorage';
 import { startApplicationLoadDiagnostics, type ApplicationLoadDiagnostics } from './helpers/applicationLoadDiagnostics';
 import { holdFinalRecordsWrite } from './helpers/recordsWriteGate';
+import { DUNGEON_STARTING_LAYOUT_KEY } from '../src/ui/dungeonStartingLayoutPreference';
 
 const test = base.extend<{ applicationLoadDiagnostics: ApplicationLoadDiagnostics }>({
  applicationLoadDiagnostics: [async ({page},use,info) => {
@@ -499,6 +500,7 @@ test('main menu: starting floor layout persists and applies only to new local du
  const layout = await openLayout();
  await expect(layout.locator('option')).toHaveText(['Rooms (default)', 'Sector graph', 'Arena']);
  await expect(layout).toHaveValue('rooms-v1');
+ expect((await layout.boundingBox())!.height).toBeGreaterThanOrEqual(44);
  if (!isMobile) {
   await layout.focus();
   await layout.press('End');
@@ -516,10 +518,11 @@ test('main menu: starting floor layout persists and applies only to new local du
  });
 
  await page.goto('./');
+ const originalSave = await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary);
  const updated = await openLayout();
  // Interact with the native select after the disclosure and dialog use actual touch or keyboard.
  await updated.selectOption('sector-graph-v1');
- expect((await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary))).toContain(first.floors[0].descriptor.mapHash);
+ expect(await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary)).toBe(originalSave);
  await activate(dialog.getByRole('button', { name: 'Close', exact: true }));
  await activate(menuButton('Continue'));
  await expect(page.locator('#dungeon-map')).toBeVisible();
@@ -535,7 +538,10 @@ test('main menu: starting floor layout persists and applies only to new local du
 });
 test.extend({pinDungeonSeed:13})('main menu: New Game stays playable after retrying an unreadable dungeon save', { tag: '@desktop-chromium-portrait-webkit' }, async({page,isMobile})=>{
  const corrupt='unreadable dungeon save';
- await page.addInitScript(({key,corrupt})=>localStorage.setItem(key,corrupt),{key:keys.dungeon.primary,corrupt});
+ await page.addInitScript(({ key, corrupt, layoutKey }) => {
+  localStorage.setItem(key, corrupt);
+  localStorage.setItem(layoutKey, 'arena-v1');
+ }, { key: keys.dungeon.primary, corrupt, layoutKey: DUNGEON_STARTING_LAYOUT_KEY });
  await page.goto('./');
  await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeDisabled();
  const newGame=page.getByRole('button',{name:'New Game',exact:true});
@@ -544,6 +550,8 @@ test.extend({pinDungeonSeed:13})('main menu: New Game stays playable after retry
  const screen=page.locator('#dungeon-screen'),dialog=page.getByRole('dialog');
  await expect(screen).toContainText('Playing unsaved.');
  await expect(dialog).toHaveCount(0);
+ const unsaved = JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);
+ expect(unsaved.floors[0].descriptor.generator).toBe('arena-v1');
  const map=page.locator('#dungeon-map');
  const position=Number(await map.getAttribute('data-position'));
  const activate=async (target:Locator)=>{if(isMobile)await target.tap();else await target.click();};

@@ -36,6 +36,9 @@
 .menu-dialog [data-combat-pace] legend { font-weight:650; }
 .menu-dialog [data-combat-pace] label { display:flex; align-items:center; gap:8px; min-height:44px; cursor:pointer; }
 .menu-dialog [data-combat-pace] input { flex-shrink:0; }
+.dungeon-starting-layout label { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; }
+.dungeon-starting-layout select { min-width:44px; max-width:100%; height:44px; font:inherit; }
+.dungeon-starting-layout [role=status]:empty { display:none; }
 .run-records-list { padding-inline-start:1.5rem; }
 .run-records-list li { border-top:1px solid #71806b; padding:.75rem 0; overflow-wrap:anywhere; }
 .run-records-list h3 { margin:0 0 .35rem; font-size:1rem; }
