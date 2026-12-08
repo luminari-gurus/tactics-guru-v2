@@ -4,7 +4,7 @@
 
 Assignee `moshehbenavraham` · planning base `50655fda91212ac3c8ad9cd4caab48ceb2afa70d` · December 8, 2026
 
-[Previous handoff for #687](issue-687-first-victory-cutscene-plan.md)
+[Previous handoff for #700](issue-700-end-run-recovery-plan.md) · [Earlier handoff for #687](issue-687-first-victory-cutscene-plan.md)
 
 ## Implementation handoff
 
@@ -15,6 +15,8 @@ Implementation was authorized December 8, 2026. The [OpenSpec change](../../open
 - Clean source `c530be52c556aa3ab7cc64db7b9e949fbc405dd9` passed the four selected Chromium menu cases and three selected WebKit menu cases with zero retries or skips. The build used root production preview, Node 24.15.0 and Playwright 1.64.1. The application-load manifest SHA-256 was `1405a2c63fa31b387254b10b8f39719b85d06aeee40283aa807e3ade9de1f485`.
 - The desktop WebKit saved-manual first-floor journey passed on the same build. It cleared all three required encounters on Sector graph seed 44, reloaded, descended, and returned to the same Floor 1 descriptor. The retained floor hash is `sha256:668060b76f40c221e437a8b5280dd94fe414ecafe51217dcd5f912012ec226fc`.
 - [PR #715](https://github.com/luminari-gurus/tactics-guru-v2/pull/715) is open with `enhancement` and `risk:medium`. The final account fixture and aggregate PR checks are in progress.
+- `npm run verify:pr` passed all seven stages on `c530be52`, including 1,881 units and five core browser journeys. The prior implementation source `291d18e9` also passed the aggregate command.
+- The initial account runs were blocked by occupied local port 4175. A loopback-only namespace triggered the account fixture's offline path. The normal-network retry on `c530be52` passed session renewal in all three profiles and each profile reached its ranked-layout assertion. The overall suite failed later on guest telemetry requests and a WebKit double-handled route. [PR #702](https://github.com/luminari-gurus/tactics-guru-v2/pull/702) fixed both fixture cases on main. This branch merges `6bb84b07` to pick up the fixes and reruns the affected checks. The merged #700 handoff is preserved in the archive above.
 
 ## Outcome
 

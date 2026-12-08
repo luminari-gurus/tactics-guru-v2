@@ -18,6 +18,10 @@ const base = '/account-fixture/';
 const webOrigin = 'http://127.0.0.1:4175';
 const home = webOrigin + base;
 const key = 'sb_publishable_records_fixture';
+const telemetryOrigin = 'https://us.i.posthog.com';
+const flagEndpoint = telemetryOrigin + '/flags/?v=2';
+const captureEndpoint = telemetryOrigin + '/i/v0/e/';
+const acceptCapture = route => route.fulfill({ json: { status: 1 } });
 const firstEmail = 'first@example.invalid';
 const secondEmail = 'second@example.invalid';
 
@@ -664,7 +668,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
   await exec('npm', ['run', 'build:bundle', '--', `--base=${base}`, `--outDir=${outDir}`], {
     env: { ...process.env, VITE_LEADERBOARD_API_ORIGIN: api, VITE_LEADERBOARD_SUPABASE_URL: auth.origin,
       VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: key, VITE_POSTHOG_KEY: 'phc_local663',
-      VITE_POSTHOG_HOST: 'https://us.i.posthog.com', VITE_POSTHOG_ENABLED: 'true', VITE_POSTHOG_TEST_OPT_IN: 'true' },
+      VITE_POSTHOG_HOST: telemetryOrigin, VITE_POSTHOG_ENABLED: 'true', VITE_POSTHOG_TEST_OPT_IN: 'true' },
   });
   const web = await preview({ base, configLoader: 'bundle', build: { outDir }, preview: { host: '127.0.0.1', port: 4175, strictPort: true } });
   t.after(() => web.close());
@@ -684,8 +688,9 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     sub.after(() => browser.close());
     const context = await browser.newContext({ ...device, ignoreHTTPSErrors: true });
     const returning = await context.newPage();
+    await context.route(captureEndpoint, acceptCapture);
     // This account needs no feature-flag access to use the Settings sign-out control.
-    await context.route('https://us.i.posthog.com/flags/?v=2', route => route.fulfill({ json: { flags: {} } }));
+    await context.route(flagEndpoint, route => route.fulfill({ json: { flags: {} } }));
     const email = `renew-${name.replaceAll(' ', '-').toLowerCase()}@example.invalid`;
     await returning.goto(home);
     await openRecords(returning, touch);
@@ -799,14 +804,16 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     const second = await browser.newContext({ ...device, ignoreHTTPSErrors: true });
     let testerId;
     let flagUnavailable = false;
-    const flagEndpoint = 'https://us.i.posthog.com/flags/?v=2';
-    for (const context of [first, second]) await context.route(flagEndpoint, async route => {
-      const input = route.request().postDataJSON();
-      assert.deepEqual(Object.keys(input).sort(), ['distinct_id', 'flag_keys_to_evaluate', 'token']);
-      assert.deepEqual(input.flag_keys_to_evaluate, ['global-leaderboard']);
-      if (flagUnavailable) return route.abort();
-      return route.fulfill({ json: { flags: { 'global-leaderboard': { enabled: input.distinct_id === testerId } } } });
-    });
+    for (const context of [first, second]) {
+      await context.route(captureEndpoint, acceptCapture);
+      await context.route(flagEndpoint, async route => {
+        const input = route.request().postDataJSON();
+        assert.deepEqual(Object.keys(input).sort(), ['distinct_id', 'flag_keys_to_evaluate', 'token']);
+        assert.deepEqual(input.flag_keys_to_evaluate, ['global-leaderboard']);
+        if (flagUnavailable) return route.abort();
+        return route.fulfill({ json: { flags: { 'global-leaderboard': { enabled: input.distinct_id === testerId } } } });
+      });
+    }
     const a = await first.newPage();
     const b = await second.newPage();
     const mailA = name.replaceAll(' ', '-').toLowerCase() + '-' + firstEmail;
@@ -1014,19 +1021,29 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
 
     // A failed speculative flag check must not poison a later successful profile.
     await activateButton(freshTab.getByRole('button', { name: 'Close', exact: true }), touch);
-    let releaseSlowProfile;
-    const slowProfileGate = new Promise(resolve => { releaseSlowProfile = resolve; });
     const flagFailed = freshTab.waitForEvent('requestfailed', { predicate: request => request.url() === flagEndpoint });
     await freshTab.route(flagEndpoint, route => route.abort(), { times: 1 });
-    await freshTab.route(sessionUrl, async route => {
-      await slowProfileGate;
-      await route.continue();
-    }, { times: 1 });
+    // Delay delivery to the app while letting the browser complete the actual request.
+    await freshTab.evaluate(url => {
+      const fetchProfile = window.fetch;
+      const release = new Promise(resolve => window.addEventListener('fixture:release-profile', resolve, { once: true }));
+      window.fetch = async (...args) => {
+        const response = await fetchProfile.apply(window, args);
+        if (response.url === url) {
+          window.fetch = fetchProfile;
+          await release;
+        }
+        return response;
+      };
+    }, sessionUrl);
     try {
       await openRecords(freshTab, touch);
       await openGlobal(freshTab, touch);
       await flagFailed;
-    } finally { releaseSlowProfile(); }
+      await expect(account(freshTab).getByRole('status')).toContainText('Connecting to your account');
+    } finally {
+      await freshTab.evaluate(() => window.dispatchEvent(new Event('fixture:release-profile')));
+    }
     await expect(account(freshTab)).toContainText(alias);
     await expect(retry).toHaveCount(0);
     await freshTab.close();
@@ -1281,19 +1298,21 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(account(b)).toContainText(alias);
 
     // Guest boot and New Game never depend on the enabled provider or API.
-    const external = [];
+    const unexpectedExternal = [];
     const guestContext = await browser.newContext(device);
     const guest = await guestContext.newPage();
     await guest.route('**/*', route => {
-      if (new URL(route.request().url()).origin === webOrigin) return route.continue();
-      external.push(route.request().url());
+      const request = route.request();
+      if (new URL(request.url()).origin === webOrigin) return route.continue();
+      // Simulate blocked telemetry and still fail for any other external request.
+      if (request.url() !== captureEndpoint || request.method() !== 'POST') unexpectedExternal.push(request.url());
       return route.abort('internetdisconnected');
     });
     await guest.goto(home);
     const newGame = guest.getByRole('button', { name: 'New Game', exact: true });
     if (touch) await newGame.tap(); else await newGame.click();
     await expect(guest.locator('#dungeon-map')).toBeVisible({ timeout: 20_000 });
-    assert.deepEqual(external, []);
+    assert.deepEqual(unexpectedExternal, []);
 
     const legacy = await readFile(new URL('../fixtures/saves/issue-476/legacy-dungeon.json', import.meta.url), 'utf8');
     await guest.evaluate(legacy => {
@@ -1303,6 +1322,6 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await guest.goto(home + '?game=dungeon');
     await expect(guest.locator('#game')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
     await expect(guest.locator('#game')).toHaveAttribute('data-dungeon-snapshot', new RegExp(JSON.parse(legacy).payload.id));
-    assert.deepEqual(external, []);
+    assert.deepEqual(unexpectedExternal, []);
   });
 });

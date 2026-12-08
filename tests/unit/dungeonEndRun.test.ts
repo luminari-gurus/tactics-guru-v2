@@ -36,7 +36,7 @@ it.each([false, true])('ends the active run (battle=%s), seals history, blocks s
   const { state, data, entries, storage, session, stale, staleStorage, record } = setup(battle);
   if (battle) assert(await session.startEncounter());
   const previousPrimary = entries.get(DUNGEON_KEYS.primary)!;
-  expect(await session.endRun()).toBe(true);
+  expect(await session.endRun()).toBe('ended');
   expect(record).toHaveBeenCalledWith(expect.objectContaining({ id: state.id, outcome: 'abandoned', mode: 'dungeon' }));
   expect(resumableDungeonSlot(storage.inspect())).toBeNull();
   // Restore stale bytes as if cleanup were interrupted. The receipt still wins.
@@ -56,7 +56,7 @@ it('ends an unsaved dungeon without accessing storage or acquiring the writer lo
   const session = new DungeonSession(state, createDungeonStorage(denied), null, () => 0, serialize);
   session.playUnsaved();
 
-  expect(await session.endRun()).toBe(true);
+  expect(await session.endRun()).toBe('ended');
   expect(denied).not.toHaveBeenCalled();
   expect(serialize).not.toHaveBeenCalled();
   expect(await session.save()).toBe(false);
@@ -65,9 +65,64 @@ it('ends an unsaved dungeon without accessing storage or acquiring the writer lo
 it('refuses lock contention without changing the run or recording abandonment', async () => {
   const { state, session, entries, record } = setup(false, (_task, unavailable) => unavailable(true));
   const before = new Map(entries);
-  expect(await session.endRun()).toBe(false);
+  expect(await session.endRun()).toBe('refused');
   expect(entries).toEqual(before);
   expect(session.snapshot).toEqual(state);
+  expect(record).not.toHaveBeenCalled();
+});
+
+it('does not end a run when a dismissed request reaches its queued write', async () => {
+  let run!: () => void;
+  const serialize = vi.fn<NonNullable<ConstructorParameters<typeof DungeonSession>[4]>>(task => { run = task; });
+  const { state, session, entries, record } = setup(false, serialize);
+  const saved = new Map(entries);
+  const request = new AbortController();
+  const pending = session.endRun({ signal: request.signal });
+  expect(serialize).toHaveBeenCalledWith(expect.any(Function), expect.any(Function), { waitForPrimary: false });
+  request.abort();
+  run();
+  expect(await pending).toBe('refused');
+  expect(entries).toEqual(saved);
+  expect(session.snapshot).toEqual(state);
+  expect(record).not.toHaveBeenCalled();
+});
+
+it('rechecks an unreadable receipt without rewriting or recording a second abandonment', async () => {
+  const { state, data, storage, session, entries, record } = setup();
+  const key = dungeonEndKey(state.id);
+  let readable = false;
+  vi.spyOn(data, 'getItem').mockImplementation(name => {
+    if (name === key && entries.has(key) && !readable) throw new DOMException('denied', 'SecurityError');
+    return entries.get(name) ?? null;
+  });
+  const write = vi.spyOn(data, 'setItem');
+  expect(await session.endRun()).toBe('uncertain');
+  const receipt = entries.get(key)!;
+  expect(JSON.parse(receipt)).toMatchObject({ id: state.id, outcome: 'abandoned' });
+  expect(await session.endRun({ checkOnly: true })).toBe('uncertain');
+  readable = true;
+  expect(await session.endRun({ checkOnly: true })).toBe('ended');
+  expect(entries.get(key)).toBe(receipt);
+  expect(write.mock.calls.filter(([name]) => name === key)).toEqual([[key, receipt]]);
+  expect(resumableDungeonSlot(storage.inspect())).toBeNull();
+  expect(record).not.toHaveBeenCalled();
+});
+
+it('retains the saved run after a known receipt write refusal', async () => {
+  const { state, data, storage, session, entries, record } = setup();
+  const key = dungeonEndKey(state.id);
+  const originalSet = data.setItem;
+  vi.spyOn(data, 'setItem').mockImplementation((name, text) => {
+    if (name === key) throw new DOMException('quota', 'QuotaExceededError');
+    originalSet(name, text);
+  });
+  const primary = entries.get(DUNGEON_KEYS.primary);
+  expect(await session.endRun()).toBe('refused');
+  expect(session.status).toContain('quota');
+  expect(await session.endRun({ checkOnly: true })).toBe('refused');
+  expect(entries.get(DUNGEON_KEYS.primary)).toBe(primary);
+  expect(resumableDungeonSlot(storage.inspect())).toBe('primary');
+  expect(entries.has(key)).toBe(false);
   expect(record).not.toHaveBeenCalled();
 });
 
@@ -75,7 +130,7 @@ it('does not end a run after another writer has replaced its save', async () => 
   const { state, storage, session, entries } = setup();
   const next = freshDungeon('newer-run', 65);
   assert(storage.replace(storage.inspect(), next).ok);
-  expect(await session.endRun()).toBe(false);
+  expect(await session.endRun()).toBe('refused');
   expect(entries.has(dungeonEndKey(state.id))).toBe(false);
   expect(storage.inspect().primary).toMatchObject({ status: 'valid', state: { id: next.id } });
 });
@@ -90,7 +145,7 @@ it('does not record stale abandonment during replacement before End Run history 
   record.mockImplementationOnce(async () => ({ ok: true as const }));
   // Leave the authoritative history receipt pending, as after navigation or failed publication.
   const authoritative = dungeonRunRecord(state, 123, true)!;
-  assert(await session.endRun());
+  expect(await session.endRun()).toBe('ended');
   data.setItem(dungeonEndKey(state.id), JSON.stringify(authoritative));
   expect(await stale.replace(stale.inspect(), 'next-after-end', 65)).toBe(true);
   expect(selectedRunRecords(store.inspect())?.records ?? []).toEqual([]);
@@ -130,7 +185,7 @@ it.each([false, true])('retires ranked run offline (battle=%s) and never freezes
   assert(session.continue(session.inspect()));
   stale.attach(session.snapshot, false, false);
   if (battle) assert(await session.startEncounter());
-  expect(await session.endRun()).toBe(true);
+  expect(await session.endRun()).toBe('ended');
   await ranked.flushRetirements();
   const key = `fixture:ranked:v1:${admission.playerId}:${admission.runId}`;
   expect(JSON.parse(values[key])).toMatchObject({ retired: 'abandoned', chunks: [] });
