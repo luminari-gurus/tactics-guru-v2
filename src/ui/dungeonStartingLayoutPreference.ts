@@ -20,7 +20,7 @@ export function readDungeonStartingLayout(): FloorDescriptor['generator'] {
   return 'rooms-v1';
 }
 
-export function mountDungeonStartingLayoutPreference(parent: HTMLElement): void {
+export function mountDungeonStartingLayoutPreference(parent: HTMLElement): () => void {
   const advanced = document.createElement('details');
   advanced.className = 'dungeon-starting-layout';
   const summary = document.createElement('summary');
@@ -42,6 +42,14 @@ export function mountDungeonStartingLayoutPreference(parent: HTMLElement): void 
   select.setAttribute('aria-describedby', help.id);
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== DUNGEON_STARTING_LAYOUT_KEY && event.key !== null) return;
+    try {
+      if (event.storageArea !== localStorage) return;
+    } catch { return; }
+    savedLayout = readDungeonStartingLayout();
+    select.value = savedLayout;
+  };
   select.addEventListener('change', () => {
     try {
       if (!isStartingLayout(select.value)) {
@@ -59,4 +67,6 @@ export function mountDungeonStartingLayoutPreference(parent: HTMLElement): void 
   label.append(select);
   advanced.append(summary, label, help, status);
   parent.append(advanced);
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
 }

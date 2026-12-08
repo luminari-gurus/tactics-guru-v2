@@ -309,9 +309,9 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       const disposePace = mountCombatPacePreference(body);
       mountAutoCollectLootPreference(body);
       const disposeGuidance = mountClassGuidancePreferences(body);
-      mountDungeonStartingLayoutPreference(body);
+      const disposeLayout = mountDungeonStartingLayoutPreference(body);
       const disposeAccount = account && (account.canConnect || account.sessionUnavailable) ? mountPlayerAccount(body, account, undefined, undefined, true) : undefined;
-      disposeContent = () => { disposePace(); disposeGuidance(); disposeAccount?.(); };
+      disposeContent = () => { disposePace(); disposeGuidance(); disposeLayout(); disposeAccount?.(); };
       mountTelemetryPreferences(body);
     }),
   };

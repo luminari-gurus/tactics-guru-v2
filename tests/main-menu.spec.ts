@@ -543,6 +543,19 @@ test('main menu: starting floor layout persists and applies only to new local du
  expect(next.id).not.toBe(first.id);
  expect(next.floors[0].descriptor.generator).toBe('sector-graph-v1');
 });
+test('main menu: starting floor layout reflects preference changes from another tab', async ({page, context}) => {
+ await page.goto('./');
+ await page.getByRole('button', { name: 'Settings', exact: true }).click();
+ await page.locator('summary').filter({ hasText: /^Advanced$/ }).click();
+ const layout = page.getByRole('combobox', { name: 'Starting floor layout' });
+ await expect(layout).toHaveValue('rooms-v1');
+ const otherTab = await context.newPage();
+ await otherTab.goto('./');
+ await otherTab.getByRole('button', { name: 'Settings', exact: true }).click();
+ await otherTab.locator('summary').filter({ hasText: /^Advanced$/ }).click();
+ await otherTab.getByRole('combobox', { name: 'Starting floor layout' }).selectOption('arena-v1');
+ await expect(layout).toHaveValue('arena-v1');
+});
 test.extend({pinDungeonSeed:13})('main menu: New Game stays playable after retrying an unreadable dungeon save', { tag: '@desktop-chromium-portrait-webkit' }, async({page,isMobile})=>{
  const corrupt='unreadable dungeon save';
  await page.addInitScript(({ key, corrupt, layoutKey }) => {
@@ -606,7 +619,13 @@ test('main menu: unavailable storage and failed artwork keep native actions usab
  await page.route('**/menu/*',route=>route.abort());await page.goto('./');
  await expect(page.getByRole('heading',{name:'Tactics Guru'})).toBeVisible();await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeDisabled();
  await expect(page.getByRole('button',{name:'Save recovery',exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByText('Privacy & analytics', {exact:true}).click();
+ await page.getByRole('button',{name:'Settings',exact:true}).click();
+ await page.locator('summary').filter({ hasText: /^Advanced$/ }).click();
+ const layout = page.getByRole('combobox', { name: 'Starting floor layout' });
+ await layout.selectOption('arena-v1');
+ await expect(layout).toHaveValue('rooms-v1');
+ await expect(page.getByRole('dialog')).toContainText('could not save the starting floor layout');
+ await page.getByText('Privacy & analytics', {exact:true}).click();
  await expect(page.getByRole('dialog')).toContainText('sends your stable Leaderboard player ID to PostHog');
  await expect(page.getByRole('dialog').locator('[data-telemetry-status]')).toBeVisible();await page.getByRole('checkbox',{name:'Allow anonymous analytics, error reports, and leaderboard access checks',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('could not save your preference');
  await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
