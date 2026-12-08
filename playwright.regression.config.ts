@@ -48,7 +48,7 @@ export default defineConfig({
   grepInvert: redundantProfileJourneys,
   testMatch: '**/*.spec.ts',
   // dungeon-telemetry.spec.ts needs the fake-token build in playwright.telemetry.config.ts.
-  testIgnore: ['**/dungeon-extended.spec.ts', '**/dungeon-smoke.spec.ts', '**/dungeon-telemetry.spec.ts'],
+  testIgnore: ['**/dungeon-extended.spec.ts', '**/dungeon-smoke.spec.ts', '**/dungeon-telemetry.spec.ts', '**/defeated-move.spec.ts'],
   // Phaser renderers share the host GPU; serialize to avoid headless boot contention.
   workers: 1,
   use: {

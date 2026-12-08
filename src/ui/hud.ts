@@ -453,7 +453,7 @@ export class BattleHud {
     selectionLabel.dataset.selected=String(!!selected);
     selectionLabel.textContent=selected?`Selected (${selected.x}, ${selected.y})`:'Select a tile';
     const occupants=selected?s.state.units.filter(u=>u.cell.x===selected.x&&u.cell.y===selected.y):[];
-    const target=occupants.find(u=>u.hp>0)??occupants[0];
+    const target=occupants.find(u=>u.hp>0)??(action==='move'?undefined:occupants[0]);
     this.root.querySelector('#battle-target-info')!.textContent=target?`${action ? 'Target' : 'Inspecting'}: ${unitLabel(s,target)}`:'';
     const inspect=this.root.querySelector<HTMLButtonElement>('#battle-inspect-target')!;inspect.hidden=this.skin==='radial'||!target;inspect.dataset.unitId=target?String(target.id):'';
     const selectedTile = selected && s.catalog.maps[s.state.mapId].cells.find(cell => cell.x === selected.x && cell.y === selected.y);

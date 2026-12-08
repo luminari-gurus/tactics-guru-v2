@@ -294,3 +294,13 @@ test('saved biome inspection runs on desktop Chromium and portrait WebKit', () =
     }
   }
 });
+
+ test('defeated movement regression runs both witnesses on all four profiles', () => {
+  const { tests, projects } = after.selections['defeated-move'];
+  assert.deepEqual(projects.map(row => row.name).sort(), ['desktop', 'mobile-landscape', 'mobile-portrait', 'portrait-webkit']);
+  assert.equal(tests.length, 8);
+  for (const project of projects) {
+    assert.deepEqual(tests.filter(row => row.project === project.name).map(row => row.title).sort(),
+      ['defeated occupant in Move', 'shared cell prefers living occupant']);
+  }
+});

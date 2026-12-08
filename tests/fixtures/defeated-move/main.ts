@@ -1,0 +1,23 @@
+import { HERO_IDS } from '../../../src/content/constants';
+import { battleCatalog } from '../../../src/content/catalog';
+import { progressHero, projectProgression } from '../../../src/domain/progression';
+import Phaser from 'phaser';
+import '../../../src/style.css';
+import { BattleSession } from '../../../src/app/BattleSession';
+import { BattleScene,type RunBattleHost } from '../../../src/phaser/BattleScene';
+import { BattleDialogs } from '../../../src/ui/dialogs';
+import { mountBattleLayout } from '../../../src/ui/battleLayout';
+import { diagnosticsSnapshot } from '../../../src/diagnostics/browser';
+const catalog=projectProgression(HERO_IDS.map(id=>progressHero(id,0,battleCatalog.heroes[id].stats.maxHp,battleCatalog)),battleCatalog);
+const initial=JSON.parse(sessionStorage.getItem('test:battle')!);
+const session=new BattleSession(catalog,initial,initial.seed);
+const host:RunBattleHost={catalog,session,sound:{enabled:false},modalTransition:()=>{},ended:()=>{},restart:()=>location.reload(),dialogs:null!};
+host.dialogs=new BattleDialogs(()=>host.modalTransition(),host.restart);
+document.querySelector<HTMLElement>('#battle-controls')!.hidden=false;
+document.querySelectorAll<HTMLElement>('#fit-panel > details').forEach(e=>e.hidden=true);
+mountBattleLayout();
+window.fitDiagnostics=diagnosticsSnapshot;
+const scene=new BattleScene(state=>{
+  document.querySelector<HTMLElement>('#game')!.dataset.ready=String(state==='ready');
+},message=>{throw Error(message);},host);
+new Phaser.Game({type:Phaser.AUTO,parent:'game',backgroundColor:'#172033',scale:{mode:Phaser.Scale.RESIZE,width:innerWidth,height:innerHeight},scene});
