@@ -1,0 +1,125 @@
+import type { Locator } from '@playwright/test';
+import { railTest as test, expect } from './helpers/dungeonEntropy';
+import { atEncounter } from './helpers/dungeonFixtures';
+import { openSavedDungeon, DUNGEON_OUTCOME_TIMEOUT_MS } from './helpers/dungeonTraversal';
+import { freshDungeon, startDungeonBattle, dungeonBattle } from '../src/domain/dungeon';
+import { rankedDungeonV2 } from '../src/domain/rankedDungeonVersions';
+import { BattleSession } from '../src/app/BattleSession';
+import { hashJson } from '../src/domain/contentIdentity';
+
+test('synthetic delayed ranked finish keeps owner-scoped messages truthful', async ({ page }) => {
+  await page.goto('/tests/fixtures/ranked-finish/');
+  const defeat = page.locator('#defeat');
+  const hall = page.locator('#hall');
+  for (const view of [defeat, hall]) {
+    await expect(view).toContainText('Ranked finish pending upload.');
+    await expect(view).not.toContainText('Sign in');
+  }
+  expect(await page.evaluate(() => (window as any).fixture.requests)).toHaveLength(1);
+  await page.evaluate(() => (window as any).fixture.setOwner('cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee'));
+  await expect(hall).toBeHidden();
+  await expect(defeat).toBeEmpty();
+  await page.evaluate(() => (window as any).fixture.reply('pending'));
+  await page.evaluate(() => { (window as any).fixture.setOwner('bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee'); (window as any).fixture.flush(); });
+  await expect.poll(() => page.evaluate(() => (window as any).fixture.requests.length)).toBe(2);
+  expect(await page.evaluate(() => (window as any).fixture.requests[1])).toMatchObject({ owner: 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee', replay: expect.any(String) });
+  expect(await page.evaluate(() => (window as any).fixture.requests[1].replay)).toBeTruthy();
+  await page.evaluate(() => (window as any).fixture.reply('pending'));
+  for (const view of [defeat, hall]) await expect(view).toContainText('Ranked finish pending verification.');
+  await page.evaluate(() => (window as any).fixture.setOwner(undefined));
+  await expect(defeat).toBeEmpty();
+  await expect(hall).toBeHidden();
+  await page.evaluate(() => (window as any).fixture.setOwner('cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee'));
+  await page.evaluate(() => (window as any).fixture.flush());
+  await expect(hall).toBeHidden();
+  expect(await page.evaluate(() => (window as any).fixture.requests)).toHaveLength(2);
+  await page.evaluate(() => { (window as any).fixture.setOwner('bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee'); (window as any).fixture.flush(); });
+  await expect.poll(() => page.evaluate(() => (window as any).fixture.requests.length)).toBe(3);
+  expect(await page.evaluate(() => (window as any).fixture.requests[2])).toEqual({ owner: 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee', replay: undefined });
+  await page.evaluate(() => (window as any).fixture.reply('verified'));
+  for (const view of [defeat, hall]) await expect(view).toContainText('Ranked finish verified.');
+});
+
+test('ranked defeat screen updates automatically and Hall Global retains verified receipt', async ({ page, baseURL, isMobile }) => {
+  test.setTimeout(120_000);
+  const owner = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const now = Date.now();
+  const admission = { playerId: owner, runId, seed: 1, status: 'open',
+    createdAt: now, rulesetId: rankedDungeonV2.id,
+    ruleset: { ...rankedDungeonV2, opensAt: now - 1000, closesAt: now + 60_000, finishBy: now + 120_000 } };
+  const made = startDungeonBattle(atEncounter(freshDungeon(runId, 1, rankedDungeonV2.encounterPolicy, true)));
+  if (!made.ok) throw Error(made.reason);
+  const entry = made.state, built = dungeonBattle(entry)!;
+  const battle = new BattleSession(built.catalog, entry.activeBattle!, entry.activeBattle!.seed, undefined, true, built.battlefield);
+  let before = battle.state;
+  for (let i = 0; i < 400 && battle.state.outcome === 'ongoing'; i++) {
+    before = battle.state;
+    const step = battle.phase === 'enemy' ? battle.nextEnemy()
+      : (battle.prepare({ type: 'endTurn', unitId: battle.active.id }), battle.confirm());
+    if (!step) throw Error('defeat fixture stalled');
+    battle.finishPresentation(step.token);
+  }
+  expect(battle.state.outcome).toBe('playerLoss');
+  const state = { ...entry, activeBattle: before };
+  const digest = hashJson(state.stats ? { ...state, stats: { ...state.stats, activeMs: 0 } } : state);
+  const namespace = 'tactics-guru:account:https://auth.example.com:/:https://api.example.com:session';
+  const journalKey = namespace + ':ranked:v1:' + owner + ':' + runId;
+  const requests: { method: string; authorization?: string; body?: string | null }[] = [];
+  let releaseUpload!: () => void;
+  const uploadGate = new Promise<void>(resolve => { releaseUpload = resolve; });
+  let verified = false;
+  const ruleset = { id: rankedDungeonV2.id, scoringVersion: rankedDungeonV2.scoringVersion };
+  await page.route('**/*', async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin === new URL(baseURL!).origin) return route.continue();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+    const reply = (json: unknown) => route.fulfill({ status: 200, headers, json });
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.origin === 'https://us.i.posthog.com') return reply({ flags: { 'global-leaderboard': { enabled: true } } });
+    if (url.origin !== 'https://api.example.com') return route.abort();
+    if (url.pathname === '/leaderboard/account/session' || url.pathname === '/leaderboard/account/profile')
+      return reply({ id: owner, alias: 'QA fixture' });
+    if (url.pathname === '/leaderboard/standings') return reply({ ruleset, rows: [] });
+    if (url.pathname === '/leaderboard/account/records') return reply({ ruleset, best: null, recent: verified ? [{ runId, alias: 'QA fixture', rulesetId: ruleset.id, receivedAt: now, status: 'verified', score: { floorsCleared: 0, battlesWon: 0 } }] : [] });
+    if (url.pathname === '/leaderboard/account/attempts/' + runId + '/finish') {
+      requests.push({ method: request.method(), authorization: request.headers().authorization, body: request.postData() });
+      if (request.method() === 'POST') { await uploadGate; return reply({ runId, status: 'pending' }); }
+      return reply({ runId, status: verified ? 'verified' : 'pending' });
+    }
+    return route.abort();
+  });
+  // Seed a valid terminal combat boundary and its matching journal; preceding turns
+  // are domain-generated, not a claim of full replay verification by the mock API.
+  await page.addInitScript(({ namespace, journalKey, journal, owner }) => {
+    if (sessionStorage.getItem('test:ranked-finish-seeded')) return;
+    localStorage.setItem(namespace, JSON.stringify({ token: 'fixture.session.token', owner, expiresAt: Date.now() + 600_000 }));
+    localStorage.setItem(journalKey, journal);
+    sessionStorage.setItem('test:ranked-finish-seeded', '1');
+  }, { namespace, journalKey, journal: JSON.stringify({ admission, head: { digest, through: 0 }, chunks: [] }), owner });
+  // Use the existing save fixture and real defeat route, without playing a live ranked run.
+  try {
+    await openSavedDungeon(page, state);
+    const defeat = page.locator('#dungeon-screen');
+    await expect(defeat.getByRole('heading', { name: 'Dungeon defeat', exact: true })).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
+    await expect(defeat.getByText('Ranked finish pending upload.', { exact: true })).toBeVisible();
+    await expect(defeat).not.toContainText('Sign in with the same account');
+    await expect.poll(() => requests.length).toBe(1);
+    expect(requests[0]).toMatchObject({ method: 'POST', authorization: 'Bearer fixture.session.token' });
+    expect(JSON.parse(requests[0].body!).rulesetId).toBe(rankedDungeonV2.id);
+    releaseUpload();
+    await expect(defeat.getByText('Ranked finish pending verification.', { exact: true })).toBeVisible();
+    verified = true;
+    await expect(defeat.getByText('Ranked finish verified.', { exact: true })).toBeVisible({ timeout: 20_000 });
+    expect(requests.some(request => request.method === 'GET' && request.authorization === 'Bearer fixture.session.token')).toBe(true);
+    const activate = (button: Locator) => isMobile ? button.tap() : button.click();
+    await activate(defeat.getByRole('button', { name: 'Continue', exact: true }));
+    const summary = page.getByRole('dialog', { name: 'Dungeon defeat', exact: true });
+    await activate(summary.getByRole('button', { name: 'Hall of Records', exact: true }));
+    const hall = page.getByRole('dialog', { name: 'Hall of Records', exact: true });
+    await activate(hall.getByRole('tab', { name: 'Global', exact: true }));
+    await expect(hall.getByRole('tabpanel', { name: 'Global', exact: true }).getByText('QA fixture · Verified · 0 floors cleared · 0 battles won · ranked-dungeon-v2', { exact: true })).toBeVisible();
+    await activate(hall.getByRole('tab', { name: 'Local', exact: true }));
+    await expect(hall.getByRole('tabpanel', { name: 'Local', exact: true }).getByRole('status', { name: 'Ranked dungeon finishes' })).toContainText('Ranked finish verified.');
+  } finally { releaseUpload(); }
+});
