@@ -250,6 +250,59 @@ test('desktop Rail keeps #battle-scroll anchored when confirming a legal move or
   expect(await scroll.evaluate(rail => Math.round(rail.scrollTop))).toBe(180);
 });
 
+test('desktop Rail preserves a nonzero scroll offset through confirmation', async ({page,isMobile}) => {
+  test.skip(isMobile, 'Desktop fine-pointer rail geometry');
+  await page.setViewportSize({width:1280,height:800});
+  const fixture = stagedMageAbility('ability:frost_snare');
+  await openSavedDungeon(page, fixture.state);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+  const before = await readSession(page);
+  await page.locator('#battle-move').click();
+  await page.locator('#battle-target').selectOption({index:1});
+  const confirm = page.locator('#battle-review');
+  await expect(confirm).toBeEnabled();
+  await confirm.evaluate(el => (el as HTMLElement).focus({preventScroll:true}));
+  const scroll = page.locator('#battle-scroll');
+  const offset = await scroll.evaluate(el => {
+    el.scrollTop = 48;
+    return el.scrollTop;
+  });
+  expect(offset).toBeGreaterThan(0);
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press('Enter');
+  expect(await scroll.evaluate(el => el.scrollTop)).toBe(offset);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  await expect.poll(async () => (await readSession(page)).state.commandCount).toBe(before.state.commandCount+1);
+  expect(await scroll.evaluate(el => el.scrollTop)).toBe(offset);
+  await expect(scroll).toBeFocused();
+});
+
+test('desktop standalone battle dialog fallback keeps the rail anchored', async ({page,isMobile}) => {
+  test.skip(isMobile, 'Desktop fine-pointer rail geometry');
+  await page.setViewportSize({width:1280,height:800});
+  await page.goto('./battle');
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const invoker = await battleTool(page, '#battle-party');
+  await invoker.click();
+  const dialog = page.locator('#battle-dialog');
+  await expect(dialog).toBeVisible();
+  // Simulate an unavailable invoker while the real standalone modal is open.
+  // This forces BattleDialogs.close() through the scene-provided fallback.
+  await invoker.evaluate(el => el.remove());
+  const scroll = page.locator('#battle-scroll');
+  const offset = await scroll.evaluate(el => {
+    el.scrollTop = 48;
+    return el.scrollTop;
+  });
+  expect(offset).toBeGreaterThan(0);
+  const before = await readSession(page);
+  await page.locator('#inspection-close').click();
+  await expect(dialog).toBeHidden();
+  await expect(scroll).toBeFocused();
+  expect(await scroll.evaluate(el => el.scrollTop)).toBe(offset);
+  expect((await readSession(page)).state).toEqual(before.state);
+});
+
 dungeonTest('mobile touch battle controls keep 44px tap targets in Auto Radial and explicit Rail', async ({page,isMobile}) => {
   test.skip(!isMobile, 'Mobile touch battle tap-target geometry');
   const fixture = stagedMageAbility('ability:frost_snare');
