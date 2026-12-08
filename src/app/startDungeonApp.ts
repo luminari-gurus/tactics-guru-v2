@@ -470,9 +470,6 @@ async function replace(review: DungeonReview, request: StartRequest = 'new') {
    pendingStartStorageKey = issued.storageKey;
   }
   if (!live) return;
-  if (!admission && startup && newDungeonEntryAction(review, null) === 'unsaved') {
-   replacing = false; dialogs.close(); playUnsavedDungeon(); return;
-  }
   const selected = review.primary.status === 'valid' ? review.primary.state : undefined;
   const installed = admission && selected?.id === admission.runId;
   // An installed admission is a retried ranked start, so it counts as dungeon_started.
@@ -720,8 +717,9 @@ if(!storage){
   } catch { /* Inspect the current saves when the menu handoff is unavailable. */ }
   const action=newDungeonEntryAction(review,approved);
   const signedIn = account?.canConnect === true || account?.sessionUnavailable === true;
-  if(action==='confirm'||action==='unsaved'&&signedIn)void requestNew();
-  else void replace(review);
+  if(action==='unsaved'&&!signedIn)playUnsavedDungeon();
+  else if(action==='replace')void replace(review);
+  else void requestNew();
  }else if(entryIntent==='recovery')void recovery();
  else if(!restoreDefeat(review)&&!resumeDungeon(review)){
   if(entryIntent==='continue'&&resumableDungeonSlot(review))void recovery();

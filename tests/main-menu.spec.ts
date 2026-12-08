@@ -577,6 +577,10 @@ test('main menu: changed dungeon save requires a fresh confirmation', { tag: '@d
  await page.getByRole('dialog').getByRole('button',{name:'Start new dungeon',exact:true}).click();
  await expect(page.getByRole('dialog')).toContainText('Start new dungeon?');
  expect(await page.evaluate(key=>localStorage.getItem(key),keys.dungeon.primary)).toBe('changed while confirming');
+ await page.getByRole('dialog').getByRole('button',{name:'Start new dungeon',exact:true}).click();
+ await expect(page.locator('#dungeon-map')).toBeVisible();
+ const replacement = decodeDungeon((await page.evaluate(key => localStorage.getItem(key), keys.dungeon.primary)) ?? '');
+ expect(replacement.ok).toBe(true);
 });
 test('main menu: unavailable storage and failed artwork keep native actions usable',async({page,isMobile})=>{
  await page.addInitScript(()=>Object.defineProperty(window,'localStorage',{get(){throw new DOMException('denied','SecurityError');}}));
