@@ -2103,3 +2103,25 @@ test('dungeon recovery separates status and preserves exploration scroll', async
  await page.locator('#dungeon-close-recovery').click();
  await expect(page.locator('#dungeon-screen h1')).toBeFocused();
 });
+
+test('battle log close stays hit-testable after a turn', async ({page,isMobile}) => {
+ const {game,openLog,dialog,hide} = await openResumedBattleLog(page,isMobile);
+ const before = await readSession(page);
+ await endTurn(page);
+ await expect.poll(async () => (await readSession(page)).state.commandCount).toBeGreaterThan(before.state.commandCount);
+ await expect(game).toHaveAttribute('data-phase','player',{timeout:15000});
+ const launcher = await openLog();
+ const measure = () => hide.evaluate(button => {
+   const r = button.getBoundingClientRect();
+   const x = r.x+r.width/2, y = r.y+r.height/2;
+   return {button:{x:r.x,y:r.y,width:r.width,height:r.height}, viewport:{height:innerHeight}, hit:document.elementFromPoint(x,y)?.id ?? null};
+ });
+ const ready=await measure();
+ expect(ready.hit).toBe('log-close');
+ expect(ready.button.y).toBeGreaterThanOrEqual(0);
+ expect(ready.button.y + ready.button.height).toBeLessThanOrEqual(ready.viewport.height);
+ await page.mouse.click(ready.button.x+ready.button.width/2,ready.button.y+ready.button.height/2);
+ await expect(dialog).toBeHidden(); await expect(launcher).toBeFocused();
+ const next=page.locator('#battle-next'); await expect(next).toBeEnabled();
+ await openLog(); await page.keyboard.press('Escape'); await expect(dialog).toBeHidden(); await expect(launcher).toBeFocused(); await expect(next).toBeEnabled();
+});
