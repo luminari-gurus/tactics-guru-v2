@@ -72,7 +72,7 @@ dialog button { touch-action: manipulation; }
 .battle-mode #battle-stats, .battle-mode #battle-status { margin:0; color:var(--muted); font-size:.75rem; }
 .battle-mode #battle-budgets { font-size:.75rem; margin:11px 0 0; }
 .battle-mode #battle-dock { display:flex; flex:1; min-height:0; min-width:0; }
-.battle-mode #battle-scroll { flex:1; min-height:0; min-width:0; overflow-y:auto; overscroll-behavior:contain; padding:16px; scroll-padding:12px; scrollbar-gutter:stable; }
+.battle-mode #battle-scroll { flex:1; min-height:0; min-width:0; overflow-y:auto; overflow-anchor:none; overscroll-behavior:contain; padding:16px; scroll-padding:12px; scrollbar-gutter:stable; }
 .battle-mode #battle-scroll, .battle-mode #battle-actor, .battle-mode #battle-heading, .battle-mode #battle-board-caption { scrollbar-width:thin; scrollbar-color:var(--edge) var(--panel); }
 .battle-mode button, .battle-mode select, .battle-mode summary { min-width:44px; min-height:44px; max-width:100%; font:inherit; color:var(--ink); touch-action:manipulation; }
 .battle-mode button, .battle-mode select { background:var(--button); border:1px solid var(--edge); border-radius:5px; padding:9px 12px; }
