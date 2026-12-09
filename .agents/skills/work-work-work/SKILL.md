@@ -14,7 +14,7 @@ discussing it does not invoke the workflow.
 
 - **Next ready issue** or a bare invocation: run the backlog selection below.
 - **Local-model-only pickup**: refresh and rank the backlog as below, but consider
-  only issues carrying `local-model` with suitability confirmed during this
+  only issues carrying `local model` with suitability confirmed during this
   invocation. If none is eligible, report that and stop;
   do not silently fall back to an unrestricted selection.
 - **Pick up #N**: fetch that issue, its dependencies and related active work.
@@ -54,7 +54,7 @@ physical-device request. Availability is separate from completed testing.
 
 ## Classify local-model suitability
 
-`local-model` is a suitability tag, not a readiness, ownership or plan approval
+`local model` is a suitability tag, not a readiness, ownership or plan approval
 signal. Apply it only to a small, self-contained, low-ambiguity issue with
 concrete acceptance criteria and straightforward checks that can be run locally.
 Examples include a specified copy correction, a localized bug with a reproducible
@@ -66,7 +66,7 @@ work to a model or provider automatically.
 During the normal backlog readiness refresh, assess suitability from the same
 issue and repository evidence; do the same for a named issue. Leave another
 person's assigned work and issues with active branches or PRs unchanged. Before a
-label change, recheck live status, assignment and active work. Add `local-model`
+label change, recheck live status, assignment and active work. Add `local model`
 when the evidence supports it; remove that label when the issue no longer meets
 the criteria. If suitability is unclear, leave the label unchanged and report the
 gap. Record each assessment in the invocation inventory as confirmed suitable,
@@ -74,7 +74,7 @@ confirmed unsuitable, or unknown (including skipped or incomplete assessments).
 A preserved label is not evidence of current suitability. Exclude unknown or
 unsuitable issues from local-model-only selection even if labeled. Preserve all
 unrelated labels and assignees. Use `gh issue edit <number>
---repo <owner/repo> --add-label "local-model"` or `--remove-label "local-model"`
+--repo <owner/repo> --add-label "local model"` or `--remove-label "local model"`
 as appropriate, then reread the issue to confirm the change, update its inventory
 entry if present, and record the evidence or failed write.
 
@@ -121,7 +121,7 @@ label separately before retrying.
    readiness criteria above. Exclude work assigned to others, covered by an
    active branch/PR, or already in progress for this caller. Apply the
    device testing rules above. For an explicitly local-model-only pickup, also
-   require both the exact `local-model` label confirmed in the updated inventory
+   require both the exact `local model` label confirmed in the updated inventory
    and a confirmed-suitable assessment from this invocation; otherwise do not
    filter or rank by suitability or the label.
 
@@ -136,7 +136,7 @@ label separately before retrying.
 
 Immediately before claiming, check live eligibility, including the label, status,
 assignments, dependencies and active work. For a local-model-only pickup, also
-recheck the exact `local-model` label and reassess suitability using current
+recheck the exact `local model` label and reassess suitability using current
 issue and relevant repository evidence before assigning or publishing. If the
 label is missing or cannot be verified, or suitability is no longer confirmed
 (including incomplete or ambiguous evidence), treat the candidate as ineligible.
