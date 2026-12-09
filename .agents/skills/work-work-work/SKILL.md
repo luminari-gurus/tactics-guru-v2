@@ -5,18 +5,23 @@ description: Pick up the next ready Tactics Guru issue, pick up a named issue, o
 
 # Work work work
 
-Invoking this workflow authorizes evidence-backed backlog readiness labeling,
-issue assignment, branch publication, and PR creation. Implementation requires
+Invoking this workflow authorizes evidence-backed backlog readiness and
+local-model suitability labeling, issue assignment, branch publication, and PR creation. Implementation requires
 explicit approval of the concrete implementation plan. Creating this skill or
 discussing it does not invoke the workflow.
 
 ## Resolve the request
 
 - **Next ready issue** or a bare invocation: run the backlog selection below.
+- **Local-model-only pickup**: refresh and rank the backlog as below, but consider
+  only issues carrying `local-model` with suitability confirmed during this
+  invocation. If none is eligible, report that and stop;
+  do not silently fall back to an unrestricted selection.
 - **Pick up #N**: fetch that issue, its dependencies and related active work.
   Apply the same readiness, device and ownership checks to it directly. If it
   lacks the ready label but meets the promotion rules, verify and promote only
-  that issue. Report the specific blocker if it cannot be picked up.
+  that issue. Classify its local-model suitability as described below when
+  appropriate. Report the specific blocker if it cannot be picked up.
 - **Continue or retry**: recover the issue, caller, branch and plan from the
   task conversation, persisted task context and verified remote state. Recover
   the explicit approval of that exact plan separately. If assignment or branch
@@ -47,6 +52,38 @@ as `none`. Report missing required platforms without changing global readiness.
 Record requested and available platforms in the plan only for an explicit
 physical-device request. Availability is separate from completed testing.
 
+## Classify local-model suitability
+
+`local-model` is a suitability tag, not a readiness, ownership or plan approval
+signal. Apply it only to a small, self-contained, low-ambiguity issue with
+concrete acceptance criteria and straightforward checks that can be run locally.
+Examples include a specified copy correction, a localized bug with a reproducible
+case, or a focused configuration change with a clear verification command. Do not
+apply it to work requiring product or design decisions, broad or cross-cutting
+changes, specialized expertise or hardware, or live service access. Do not route
+work to a model or provider automatically.
+
+During the normal backlog readiness refresh, assess suitability from the same
+issue and repository evidence; do the same for a named issue. Leave another
+person's assigned work and issues with active branches or PRs unchanged. Before a
+label change, recheck live status, assignment and active work. Add `local-model`
+when the evidence supports it; remove that label when the issue no longer meets
+the criteria. If suitability is unclear, leave the label unchanged and report the
+gap. Record each assessment in the invocation inventory as confirmed suitable,
+confirmed unsuitable, or unknown (including skipped or incomplete assessments).
+A preserved label is not evidence of current suitability. Exclude unknown or
+unsuitable issues from local-model-only selection even if labeled. Preserve all
+unrelated labels and assignees. Use `gh issue edit <number>
+--repo <owner/repo> --add-label "local-model"` or `--remove-label "local-model"`
+as appropriate, then reread the issue to confirm the change, update its inventory
+entry if present, and record the evidence or failed write.
+
+Check whether the exact repository label exists before classification. If absent,
+report that classification could not be recorded; do not create it automatically.
+Continue ordinary readiness selection without the suitability tag, but stop a
+local-model-only pickup rather than falling back. A maintainer can create the
+label separately before retrying.
+
 ## Select the next ready issue
 
 1. **Refresh backlog readiness before selecting any issue.** Build one inventory
@@ -70,13 +107,25 @@ physical-device request. Availability is separate from completed testing.
    successful only if that read confirms the label. Record the issue link and
    readiness evidence, or report the gap or failed write.
 
-2. Rank candidates from the updated inventory without another bulk backlog read.
+2. **Refresh local-model suitability independently of readiness promotion.**
+   Assess all open issues in the same inventory that are not assigned to another
+   person or covered by active work, including already-ready, newly promoted,
+   and not-ready issues. Follow the classification rules above regardless of
+   whether readiness promotion was necessary or successful. Record the current
+   assessment and confirmed label state for each issue; if a write or reread
+   fails, do not treat the label state as confirmed for local-model-only pickup.
+   Do not change readiness as part of this step or perform another bulk read.
+
+3. Rank candidates from the updated inventory without another bulk backlog read.
    Candidates must carry the exact `ready for work` label and satisfy the
    readiness criteria above. Exclude work assigned to others, covered by an
    active branch/PR, or already in progress for this caller. Apply the
-   device testing rules above.
+   device testing rules above. For an explicitly local-model-only pickup, also
+   require both the exact `local-model` label confirmed in the updated inventory
+   and a confirmed-suitable assessment from this invocation; otherwise do not
+   filter or rank by suitability or the label.
 
-3. Prefer issues that unblock the most actionable downstream work, then critical
+4. Prefer issues that unblock the most actionable downstream work, then critical
    path/release priority, then a clearly scoped and verifiable implementation.
    Use transitive dependencies when evidenced; do not invent links. Break equal
    choices by oldest issue number. Briefly explain the selection using issue
@@ -86,8 +135,12 @@ physical-device request. Availability is separate from completed testing.
 ## Claim the issue and publish the branch
 
 Immediately before claiming, check live eligibility, including the label, status,
-assignments, dependencies and active work. For backlog selection, skip a candidate
-that has become ineligible and try the next ranked candidate from the inventory.
+assignments, dependencies and active work. For a local-model-only pickup, also
+recheck the exact `local-model` label and reassess suitability using current
+issue and relevant repository evidence before assigning or publishing. If the
+label is missing or cannot be verified, or suitability is no longer confirmed
+(including incomplete or ambiguous evidence), treat the candidate as ineligible.
+For backlog selection, skip a candidate that has become ineligible and try the next ranked candidate from the inventory.
 For a named issue or continuation, report the blocker for that issue.
 
 Record the repository, issue, caller and intended branch name in the task context
