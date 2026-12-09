@@ -124,6 +124,9 @@ dialog button { touch-action: manipulation; }
 .battle-mode #battle-dialog-message { white-space:pre-line; overflow-wrap:anywhere; }
 .cutscene-video { display:block; width:min(720px, 80vw, 105dvh); max-width:100%; aspect-ratio:16 / 9; background:#111; }
 .battle-mode #battle-dialog:has(.cutscene-video) { max-width:calc(100vw - 48px); }
+.battle-mode #battle-dialog[open]:has(#battle-log) { display:flex; flex-direction:column; }
+.battle-mode #battle-dialog:has(#battle-log) #battle-dialog-message { min-height:0; overflow-y:auto; }
+.battle-mode #battle-dialog:has(#battle-log) > .fit-controls { flex-shrink:0; }
 .battle-mode #battle-log-filters { display:flex; flex-wrap:wrap; gap:6px; }
 .battle-mode #battle-log-filters button { min-width:44px; }
 .battle-mode #battle-log { padding-inline-start:24px; }
