@@ -5,7 +5,7 @@ import { previewCommand, readBattleState } from './battle';
 import { CRITICAL_DAMAGE_MULTIPLIER, D20_SIDES, HEIGHT_ATTACK_MODIFIER, MIN_HIT_DAMAGE, NATURAL_AUTO_MISS, NATURAL_CRITICAL, RULE_BOUNDS } from './constants';
 import { previewPush } from './forcedMovement';
 import { POWER_ATTACK, isScopedPowerAttack } from './powerAttack';
-import { syntheticPointBlankBonus } from './pointBlankShot';
+import { pointBlankShotBonus } from './pointBlankShot';
 import { rollDie } from './rng';
 import { RAPID_SHOT } from './rapidShot';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
@@ -50,7 +50,7 @@ export function previewAttack(state: unknown, input: unknown, catalog: ContentCa
   const rise = elevation(catalog, snapshot, actor) - elevation(catalog, snapshot, target);
   const height = rise > 0 ? HEIGHT_ATTACK_MODIFIER : rise < 0 ? -HEIGHT_ATTACK_MODIFIER : 0;
   const trade = profile.kind === 'powerAttack' ? profile.trade : 0;
-  const closeShot = syntheticPointBlankBonus(catalog, actor, command.abilityId, profile, distance);
+  const closeShot = pointBlankShotBonus(catalog, actor, command.abilityId, profile, distance);
   const damage = Math.max(MIN_HIT_DAMAGE, profile.baseDamage + stats(catalog, actor).power + (rise > 0 ? profile.uphillDamage : 0) + trade + closeShot);
   const marker = actor.side === 'player' ? markSource(target, snapshot.units) : undefined;
   const markProfile = marker && Object.values(catalog.abilities).find(a => a.kind === 'markTarget' && a.owners.includes(marker.defId));

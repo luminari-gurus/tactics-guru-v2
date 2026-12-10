@@ -32,10 +32,10 @@ export function localDungeonFeatAuthority(storage: Pick<ReturnType<typeof create
       const { checkpoint, state } = current;
       return { checkpoint, context: context(scope, state), phase: state.world.phase, hasActiveBattle: false, featText: state.featText };
     },
-    admitOption: (ctx, heroId, id) => admission.option(ctx, heroId, id),
+    admitOption: (ctx, heroId, id, featText) => admission.option(ctx, heroId, id, featText),
     compareAndSwap(checkpoint, patch, guard) {
       const admitted = ({ state }: { state: LocalDungeonFeatSnapshot }) =>
-        admission.localOnly(scope) && admission.option(context(scope, state), guard.heroId, guard.candidateId) === 'admitted';
+        admission.localOnly(scope) && admission.option(context(scope, state), guard.heroId, guard.candidateId, state.featText) === 'admitted';
       return writer.commit(checkpoint, ({ state, revision, id }) => {
         if (guard.mode !== scope.mode || guard.runId !== id || guard.revision !== revision || patch.revision !== revision + 1) return null;
         const ctx = context(scope, state), original = decodeClassFeatSave(state.featText, ctx);

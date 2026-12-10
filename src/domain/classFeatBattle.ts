@@ -3,20 +3,20 @@ import { HERO_IDS } from '../content/constants';
 import type { Ability, AbilityId, ContentCatalog, HeroId } from '../content/types';
 import type { ClassFeatChoiceAuthority, ClassFeatChoiceSnapshot } from './classFeatChoice';
 import { projectClassFeatHero, type ClassFeatHeroRow } from './classFeatHeroProjection';
-import { CLASS_FEAT_PROGRESSION_VERSION } from './classFeatProgression';
+import { CLASS_FEAT_PROGRESSION_VERSION, nextClassFeatOffer } from './classFeatProgression';
 import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
 import { bindFighterL4Catalog, LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
 import { projectProgression, type ProgressHero } from './progression';
 import { POWER_ATTACK } from './powerAttack';
-import { bindSyntheticPointBlankShot, POINT_BLANK_SHOT, POINT_BLANK_SHOT_PREVIEW, supportsPointBlankShot } from './pointBlankShot';
+import { POINT_BLANK_SHOT, supportsPointBlankShot } from './pointBlankShot';
+import { bindRangerL4Catalog } from './rangerL4Scope';
 import { TOTAL_DEFENSE } from './totalDefense';
-import { bindSyntheticRapidShot, RAPID_SHOT, RAPID_SHOT_CANDIDATE, RAPID_SHOT_PREVIEW } from './rapidShot';
+import { RAPID_SHOT, RAPID_SHOT_CANDIDATE } from './rapidShot';
 import { isDenseArray } from './validation';
 
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticMechanic = 'frost-snare' | 'point-blank-shot' | 'rapid-shot';
 const FIGHTER_L2 = [
   ['class-feat:fighter:second-wind', attackAbilities['ability:second_wind']],
   ['class-feat:fighter:taunt', attackAbilities['ability:taunt']],
@@ -43,8 +43,8 @@ function sameScope(admitted: LocalScope | null, current: ClassFeatSaveContext): 
     admitted.runId === current.runId && admitted.revision === current.revision;
 }
 
-function rangerAction(base: ContentCatalog, candidateId: string): AbilityId | null {
-  const complete = RANGER_L2.every(([, expected]) => {
+function rangerL2Available(base: ContentCatalog): boolean {
+  return RANGER_L2.every(([, expected]) => {
     const ability = Object.hasOwn(base.abilities, expected.id) && base.abilities[expected.id];
     if (!ability || ability.id !== expected.id || ability.owners.length !== 1 || ability.owners[0] !== 'ranger' ||
         ability.requiredLevel !== expected.requiredLevel ||
@@ -54,11 +54,27 @@ function rangerAction(base: ContentCatalog, candidateId: string): AbilityId | nu
       : ability.kind === 'pinningShot' && expected.kind === 'pinningShot' &&
         ability.target === expected.target && ability.duration === expected.duration;
   });
-  return complete ? RANGER_L2.find(([id]) => id === candidateId)?.[1].id ?? null : null;
 }
 
+// The pair is two concrete mechanics, not merely the existence of two labels.
+const RANGER_L4 = {
+  [POINT_BLANK_SHOT.id]: POINT_BLANK_SHOT,
+  [RAPID_SHOT_CANDIDATE]: RAPID_SHOT,
+} as const satisfies Record<typeof POINT_BLANK_SHOT.id | typeof RAPID_SHOT_CANDIDATE, object>;
+
+function isRangerL4(candidateId: string): candidateId is keyof typeof RANGER_L4 {
+  return Object.hasOwn(RANGER_L4,candidateId);
+}
+function rangerL4Available(mode: LocalScope['mode'], base: ContentCatalog): boolean {
+  return mode === 'local-dungeon' && !Object.hasOwn(base,'classFeatBattle') && !Object.hasOwn(base,'classFeatPassive') &&
+    !Object.hasOwn(base.abilities,RAPID_SHOT.id) && supportsPointBlankShot(base.abilities[POINT_BLANK_SHOT.abilityId]) &&
+    rangerL2Available(base);
+}
 function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
-  if (heroId === 'ranger') return rangerAction(base, candidateId);
+  if (heroId === 'ranger') {
+    if (candidateId === RAPID_SHOT_CANDIDATE) return rangerL4Available(mode,base) ? RAPID_SHOT.id : null;
+    return rangerL2Available(base) ? RANGER_L2.find(([id]) => id === candidateId)?.[1].id ?? null : null;
+  }
   if (heroId !== 'fighter') return null;
   // Admit the pair together. The trusted, unprojected catalog must carry both
   // existing effect profiles; a candidate label by itself grants nothing.
@@ -106,8 +122,18 @@ function projectedFrostSnare(base: ContentCatalog, heroId: HeroId, candidateId: 
 
 /** Implementation check for the choice authority; it still owns tier, revision and write validity. */
 export function admitClassFeatCombatOption(admission: LocalScope | null, context: ClassFeatSaveContext, base: ContentCatalog,
-  heroId: HeroId, candidateId: string): ReturnType<ClassFeatChoiceAuthority['admitOption']> {
+  heroId: HeroId, candidateId: string, featText?: string): ReturnType<ClassFeatChoiceAuthority['admitOption']> {
   if (!sameScope(admission, context)) return 'inactive';
+  if (heroId === 'ranger' && isRangerL4(candidateId)) {
+    if (!rangerL4Available(context.mode,base)) return 'unimplemented';
+    const prior = decodeClassFeatSave(featText,context);
+    if (!prior.ok ||
+        !nextClassFeatOffer(prior.ledgers[HERO_IDS.indexOf('ranger')])?.options.some(option=>option.id===candidateId) ||
+        !prior.ledgers.every(ledger=>ledger.picks.every(({candidateId})=>
+          (ledger.heroId === 'ranger' && candidateId === POINT_BLANK_SHOT.id) ||
+          implementedAction(context.mode,base,ledger.heroId,candidateId) !== null))) return 'inactive';
+    return 'admitted';
+  }
   return implementedAction(context.mode, base, heroId, candidateId) ? 'admitted' : 'unimplemented';
 }
 
@@ -125,31 +151,18 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
 
 /** Explicit synthetic mechanics witness only; never use this for normal battle admission. */
 export function projectSyntheticFrostSnareBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return projectBattle(admission, source, base, 'frost-snare');
+  return projectBattle(admission, source, base, true);
 }
 
-/** Explicit synthetic mechanics witness only; no Ranger L4 choice admission. */
-export function projectSyntheticPointBlankBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return projectBattle(admission, source, base, 'point-blank-shot');
-}
-
-/** Explicit synthetic mechanics witness only; no Ranger L4 choice admission. */
-export function projectSyntheticRapidShotBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return projectBattle(admission, source, base, 'rapid-shot');
-}
-
-function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, synthetic?: SyntheticMechanic) {
+function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, syntheticFrost = false) {
   const { context } = source;
   if (!admission || !sameScope(admission, context) || !admission.checkpoint || admission.checkpoint !== source.checkpoint ||
       source.hasActiveBattle !== false || source.phase !== (context.mode === 'local-dungeon' ? 'ready' : 'preparation') ||
-      Object.hasOwn(base, 'classFeatBattle') || Object.hasOwn(base, 'classFeatPassive') ||
-      ((synthetic === 'point-blank-shot' || synthetic === 'rapid-shot') && context.mode !== 'local-dungeon') ||
-      (synthetic === 'rapid-shot' && (Object.hasOwn(base.abilities,RAPID_SHOT.id) ||
-        !supportsPointBlankShot(base.abilities[POINT_BLANK_SHOT.abilityId])))) return null;
+      Object.hasOwn(base, 'classFeatBattle') || Object.hasOwn(base, 'classFeatPassive')) return null;
   const saved = decodeClassFeatSave(source.featText, context);
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
   const party: ProgressHero[] = [];
-  let projectedSynthetic = false;
+  let projectedSynthetic = false, pointBlank = false;
   for (const [index, heroId] of HERO_IDS.entries()) {
     const hero = projectClassFeatHero(source.party[index], heroId, base);
     const ledger = saved.ledgers[index], initial: readonly AbilityId[] = INITIAL[heroId];
@@ -157,13 +170,12 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     const learned = [...initial];
     for (const { candidateId } of ledger.picks) {
       const regularAction = implementedAction(context.mode, base, heroId, candidateId);
-      if (synthetic === 'point-blank-shot' && heroId === POINT_BLANK_SHOT.owner && candidateId === POINT_BLANK_SHOT.id) {
-        if (!supportsPointBlankShot(base.abilities[POINT_BLANK_SHOT.abilityId])) return null;
-        projectedSynthetic = true;
+      if (heroId === POINT_BLANK_SHOT.owner && candidateId === POINT_BLANK_SHOT.id) {
+        if (!rangerL4Available(context.mode,base)) return null;
+        pointBlank = true;
         continue; // The passive deliberately never appears in the action list.
       }
-      const witnessAction = synthetic === 'frost-snare' && !regularAction ? projectedFrostSnare(base, heroId, candidateId)
-        : synthetic === 'rapid-shot' && heroId === 'ranger' && candidateId === RAPID_SHOT_CANDIDATE ? RAPID_SHOT.id : null;
+      const witnessAction = syntheticFrost && !regularAction ? projectedFrostSnare(base, heroId, candidateId) : null;
       const action = regularAction ?? witnessAction;
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
@@ -174,15 +186,17 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     const { initialAbilities: _, ...row } = hero;
     party.push({ ...row, learned: learned.sort() });
   }
-  if (synthetic && !projectedSynthetic) return null;
+  if (syntheticFrost && !projectedSynthetic) return null;
   const projected = projectProgression(party, base);
   const abilities = { ...projected.abilities };
   const l4Profiles = FIGHTER_L4.filter(([, profile]) => party[0].learned.includes(profile.id));
-  // A mechanics-only prototype cannot mint or carry a real Fighter scope.
-  if (synthetic && l4Profiles.length > 0) return null;
+  const rapidShot = party[HERO_IDS.indexOf('ranger')].learned.includes(RAPID_SHOT.id);
+  const rangerL4 = pointBlank || rapidShot;
+  // A mechanics-only prototype cannot mint or carry a qualified L4 scope.
+  if (syntheticFrost && (l4Profiles.length > 0 || rangerL4)) return null;
   for (const [, profile] of l4Profiles) abilities[profile.id] = profile;
-  if (synthetic === 'rapid-shot') abilities[RAPID_SHOT.id] = RAPID_SHOT;
-  if (l4Profiles.length > 0 || synthetic === 'point-blank-shot' || synthetic === 'rapid-shot') {
+  if (rapidShot) abilities[RAPID_SHOT.id] = RAPID_SHOT;
+  if (l4Profiles.length > 0 || rangerL4) {
     // These hero/stat copies belong to this projection. Keep the issued hash
     // stable without freezing data owned by the caller's base catalog.
     for (const hero of Object.values(projected.heroes)) { Object.freeze(hero.stats); Object.freeze(hero); }
@@ -198,19 +212,13 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (frostSnare?.kind === 'frostSnare') abilities[frostSnare.id] = { ...frostSnare, requiredLevel: 2 };
   // Protect the owned grant table after it becomes a cached content identity.
   for (const ability of Object.values(abilities)) { Object.freeze(ability.owners); Object.freeze(ability); }
-  const version = synthetic === 'frost-snare' ? 'synthetic-frost-snare-combat-preview-v1'
-    : synthetic === 'point-blank-shot' ? POINT_BLANK_SHOT_PREVIEW
-    : synthetic === 'rapid-shot' ? RAPID_SHOT_PREVIEW : LOCAL_CLASS_FEAT_BATTLE_PREVIEW;
+  const version = syntheticFrost ? 'synthetic-frost-snare-combat-preview-v1' : LOCAL_CLASS_FEAT_BATTLE_PREVIEW;
   const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),
+    ...(pointBlank ? {classFeatPassive:POINT_BLANK_SHOT} : {}),
     // rulesContent incorporates this new-only tag. Even identical action sets
     // must not be accepted by legacy or by a different mode/run/revision.
     classFeatBattle: Object.freeze({ version, mode: context.mode, runId: context.runId, revision: context.revision }) });
-  if (synthetic === 'point-blank-shot') {
-    const passiveCatalog = Object.freeze({ ...catalog, classFeatPassive:POINT_BLANK_SHOT });
-    bindSyntheticPointBlankShot(passiveCatalog);
-    return { catalog:passiveCatalog, party };
-  }
-  if (synthetic === 'rapid-shot') bindSyntheticRapidShot(catalog);
+  if (rangerL4) bindRangerL4Catalog(catalog);
   if (l4Profiles.length > 0) bindFighterL4Catalog(catalog);
   return { catalog, party };
 }
