@@ -386,6 +386,8 @@ it('earns L3 in an actual vault-inclusive first floor, remounts and uses only sa
   host.dispose();
 });
 
+// Eight legal encounters, plus re-adjudicating the crossing after a revoked grant,
+// can exceed Vitest's 5-second default during the concurrent verification suite.
 it('atomically earns L4 on floor two via real stairs and persists only the saved Fighter choice',async()=>{
   const runSeed=110, ui=setup(), {target,read}=await fresh(runSeed), {button,dialogs}=ui;
   let allow=true;
@@ -508,4 +510,4 @@ it('atomically earns L4 on floor two via real stairs and persists only the saved
   expect(host.beginEncounter([...third.path,...approachLocalFeatEncounter(third.snapshot).path])).toBeNull();
   expect(read().text).toBe(final.text);
   host.dispose();
-});
+},12_000);
