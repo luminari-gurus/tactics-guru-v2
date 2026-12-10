@@ -1,9 +1,12 @@
 import { dungeonContent } from '../content/dungeon';
 import { admitClassFeatCombatOption, projectLocalDungeonFeatParty } from '../domain/classFeatBattle';
 import { commitClassFeatChoice } from '../domain/classFeatChoice';
-import { CLASS_FEAT_XP_THRESHOLDS, nextClassFeatOffer } from '../domain/classFeatProgression';
+import { classFeatLevel, CLASS_FEAT_XP_THRESHOLDS, nextClassFeatOffer } from '../domain/classFeatProgression';
+import { CLEAVE_CANDIDATE } from '../domain/cleave';
 import { decodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
+import { DRIVING_BASH_CANDIDATE } from '../domain/drivingBash';
 import { FloorCache, type DungeonState } from '../domain/dungeon';
+import { progressionLabel } from '../domain/progression';
 import type { LocalDungeonFeatScope } from '../domain/localDungeonFeatEnvelope';
 import { localDungeonFeatContext, localDungeonFeatTestChoiceAuthority, localDungeonFeatTestRevisions,
   type LocalFeatStorage, type LocalFeatTestGrant } from '../persistence/localDungeonFeatAuthority';
@@ -15,30 +18,48 @@ import { openFeatPicker } from '../ui/featPicker';
 import type { FeatEntryPort, FeatEntryProjection } from '../ui/featPickerEntry';
 import type { FeatPickerCard, FeatPickerOffer } from '../ui/featPickerState';
 
-const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' | 'tier' | 'kind'>>> = Object.freeze({
+const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' | 'tier'>>> = Object.freeze({
   'class-feat:fighter:second-wind': {
     effect:'Restore up to 4 + your power in missing HP.',
-    timing:'One action.', targeting:'Fighter only.', limits:'Once per battle; cannot revive.',
+    kind:'Active', timing:'One action.', targeting:'Fighter only.', limits:'Once per battle; cannot revive.',
   },
   'class-feat:fighter:taunt': {
     effect:'An enemy must target the Fighter with hostile actions until its next turn ends.',
-    timing:'One action.', targeting:'One adjacent living enemy in line of sight.', limits:'No damage or movement block.',
+    kind:'Active', timing:'One action.', targeting:'One adjacent living enemy in line of sight.', limits:'No damage or movement block.',
+  },
+  'class-feat:fighter:power-attack': {
+    effect:'Trade −2 accuracy for +2 melee damage on one strike.',
+    kind:'Active', timing:'One action.', targeting:'One adjacent living enemy.', limits:'The penalty applies before the roll.',
+  },
+  'class-feat:fighter:total-defense': {
+    effect:'Gain +4 dodge armor class until your next turn starts.',
+    kind:'Active', timing:'One action.', targeting:'Fighter only.', limits:'Does not stack with Guarded Strike or prevent automatic hits.',
+  },
+  [CLEAVE_CANDIDATE]: {
+    effect:'After you defeat an enemy with a melee strike, make the same strike against another reachable enemy.',
+    kind:'Passive', timing:'Automatic after a qualifying defeat; no extra action.',
+    targeting:'One reachable adjacent enemy chosen by the game.', limits:'Basic Attack, Guarded Strike or learned Power Attack only; no chain.',
+  },
+  [DRIVING_BASH_CANDIDATE]: {
+    effect:'Both sides roll d20 + their own Power. If you beat your target, push it one tile directly away.',
+    kind:'Active', timing:'One action for a legal attempt, even if resisted.',
+    targeting:'One adjacent living enemy with a safe, empty landing tile.', limits:'Deals no damage. Ties resist.',
   },
   'class-feat:ranger:mark-target': {
     effect:'The next player attack roll against this enemy gains +2 accuracy and consumes the mark, even on a miss.',
-    timing:'One action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'Does not affect automatic hits.',
+    kind:'Active', timing:'One action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'Does not affect automatic hits.',
   },
   'class-feat:ranger:pinning-shot': {
     effect:'Stop the enemy’s ordinary movement until its next turn ends.',
-    timing:'One action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
+    kind:'Active', timing:'One action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
   },
   'class-feat:mage:frost-snare': {
     effect:'Stop the enemy’s ordinary movement until its next turn ends.',
-    timing:'One action.', targeting:'One living enemy 2–4 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
+    kind:'Active', timing:'One action.', targeting:'One living enemy 2–4 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
   },
   'class-feat:mage:shield': {
     effect:'Gain +4 shield armor class and block Magic Missile until the start of your second subsequent turn.',
-    timing:'One action.', targeting:'Mage only.', limits:'Once per battle; does not stack.',
+    kind:'Active', timing:'One action.', targeting:'Mage only.', limits:'Once per battle; does not stack.',
   },
 });
 const { catalog } = dungeonContent;
@@ -62,6 +83,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
   const cache = new FloorCache();
   let activity: Activity = 'resting';
   let rendered: DungeonState;
+  let learnedCleave = false;
   const hasGrant = () => {
     try { return import.meta.env.DEV === true && granted(scope, seed) === true; }
     catch { return false; }
@@ -69,7 +91,11 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
   const current = () => {
     if (activity === 'closed' || !hasGrant()) return null;
     const read = writer.read();
-    return read && read.state.world.depth===1 && read.state.party.every(hero=>hero.xp < CLASS_FEAT_XP_THRESHOLDS[2]) ? read : null;
+    // This screen can inspect supported Fighter checkpoints in the issued
+    // dev store. The detached encounter's separate first-floor XP ceiling
+    // stays in place; mounting cannot mint a higher-level checkpoint.
+    return read && read.state.world.depth===1 && read.state.party.every(hero=>
+      hero.xp < CLASS_FEAT_XP_THRESHOLDS[hero.heroId==='fighter'?6:2]) ? read : null;
   };
   const option: NonNullable<ReturnType<typeof localDungeonFeatTestChoiceAuthority>>['admitOption'] = (context, hero, id, text) =>
     Object.hasOwn(previewCards,id) && (activity === 'resting' || activity === 'confirming') && hasGrant()
@@ -98,12 +124,15 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     const available: FeatPickerOffer[] = [];
     for (const ledger of ledgers.ledgers) {
       const pick = nextClassFeatOffer(ledger);
-      // Require both reviewed L2 options for this hero, not just an admitted card.
-      if (pick?.earnedTier !== 2 || pick.options.length !== 2 ||
-          !pick.options.every(({id})=>option(context,ledger.heroId,id,featText)==='admitted')) continue;
+      if (!pick) continue;
       const heroId = ledger.heroId;
-      available.push({ mode, runId, revision, heroId, heroLabel:heroId[0].toUpperCase()+heroId.slice(1), tier:2, remaining:1,
-        cards:pick.options.map(({id,name,tier})=>({ id, label:name, tier, kind:'Active', ...previewCards[id] })) });
+      const admitted = pick.options.filter(({id})=>option(context,heroId,id,featText)==='admitted');
+      // Require both new cards for the current tier. Older unchosen cards
+      // may carry forward, but cannot make up for an incomplete new pair.
+      if (admitted.filter(option=>option.tier===pick.earnedTier).length !== 2) continue;
+      available.push({ mode, runId, revision, heroId, heroLabel:heroId[0].toUpperCase()+heroId.slice(1), tier:pick.earnedTier,
+        remaining:Math.floor(classFeatLevel(ledger.xp)!/2)-ledger.picks.length,
+        cards:admitted.map(({id,name,tier})=>({ id, label:name, tier, ...previewCards[id] })) });
     }
     return { checkpoint:read.checkpoint, projection:{ kind:'opt-in-local-feats', mode, runId, revision, phase, offers:available } };
   }
@@ -162,6 +191,8 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
         : activity==='uncertain' ? 'Check the saved Dungeon before retrying.' : '';
     },
     lootStatus:'',
+    describeProgression:hero=>progressionLabel(hero,CLASS_FEAT_XP_THRESHOLDS),
+    passiveFeats:heroId=>heroId==='fighter' && learnedCleave ? ['Cleave'] : [],
     ownsRanked:()=>false, // Only a canonically issued isolated local store can mount.
     dispatch:async()=>false,
   };
@@ -170,12 +201,13 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     if (activity === 'closed') return false;
     const read = current();
     const input = read && source(read);
-    const party = input && projectLocalDungeonFeatParty({ ...scope, revision:input.context.revision, checkpoint:input.checkpoint },input,catalog);
-    if (!read || !party) {
+    const projection = input && projectLocalDungeonFeatParty({ ...scope, revision:input.context.revision, checkpoint:input.checkpoint },input,catalog);
+    if (!read || !projection) {
       root.replaceChildren();
       return false;
     }
-    rendered = { ...read.state.world, party };
+    learnedCleave = projection.cleave;
+    rendered = { ...read.state.world, party:projection.party };
     renderDungeon(root,rendered,session,dialogs,{inspectOnly:true},cache,map,tools,port);
     return true;
   }

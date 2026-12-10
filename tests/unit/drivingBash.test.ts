@@ -1,7 +1,7 @@
 import { assert, expect, it } from 'vitest';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFighterDrivingBashBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { CLEAVE_CANDIDATE } from '../../src/domain/cleave';
@@ -62,7 +62,7 @@ function tagged(candidate?: typeof DRIVING_BASH_CANDIDATE | typeof CLEAVE_CANDID
     featText:loaded.snapshot.featText,party:loaded.snapshot.party} as const;
 }
 function selected(geometry:Geometry='open', attacker=8, defender=3) {
-  const view=projectSyntheticFighterDrivingBashBattle(grant,tagged(DRIVING_BASH_CANDIDATE),fixtureCatalog(geometry,attacker,defender));
+  const view=projectClassFeatBattle(grant,tagged(DRIVING_BASH_CANDIDATE),fixtureCatalog(geometry,attacker,defender));
   assert(view);
   return view.catalog;
 }
@@ -89,17 +89,15 @@ function seeded(catalog:ContentCatalog,want:(attack:number,defense:number)=>bool
 }
 const unit=(state:BattleState,id:number)=>state.units.find(row=>row.id===id)!;
 
-it('requires the exact synthetic choice and never admits ordinary L6 or an unissued catalog',()=>{
+it('requires the exact tagged choice and rejects unissued catalogs',()=>{
   const base=fixtureCatalog(), source=tagged(DRIVING_BASH_CANDIDATE);
-  for (const id of [CLEAVE_CANDIDATE,DRIVING_BASH_CANDIDATE])
-    expect(admitClassFeatCombatOption(grant,source.context,base,'fighter',id,source.featText)).toBe('unimplemented');
-  expect(projectClassFeatBattle(grant,source,base)).toBeNull();
+  expect(admitClassFeatCombatOption(grant,source.context,base,'fighter',DRIVING_BASH_CANDIDATE,source.featText)).toBe('inactive');
   for (const invalid of [null,{...grant,revision:4},{...grant,runId:'another'},{...grant,checkpoint:'another'}])
-    expect(projectSyntheticFighterDrivingBashBattle(invalid,source,base)).toBeNull();
-  for (const invalid of [tagged(),tagged(CLEAVE_CANDIDATE),{...source,phase:'reward' as const},{...source,hasActiveBattle:true},
+    expect(projectClassFeatBattle(invalid,source,base)).toBeNull();
+  for (const invalid of [{...source,phase:'reward' as const},{...source,hasActiveBattle:true},
     {...source,context:{...source.context,mode:'short-run' as const}}])
-    expect(projectSyntheticFighterDrivingBashBattle(grant,invalid,base)).toBeNull();
-  expect(projectSyntheticFighterDrivingBashBattle(grant,source,{...base,abilities:{...base.abilities,[DRIVING_BASH.id]:DRIVING_BASH}})).toBeNull();
+    expect(projectClassFeatBattle(grant,invalid,base)).toBeNull();
+  expect(projectClassFeatBattle(grant,source,{...base,abilities:{...base.abilities,[DRIVING_BASH.id]:DRIVING_BASH}})).toBeNull();
 
   const catalog=selected(), {initial}=seeded(catalog,()=>true);
   const noPick=projectClassFeatBattle(grant,tagged(),base); assert(noPick);
@@ -109,6 +107,9 @@ it('requires the exact synthetic choice and never admits ordinary L6 or an uniss
   expect(contentVersion(copy)).toBe(contentVersion(catalog));
   expect(readBattleState(initial,copy).ok).toBe(false);
   expect(readBattleState(initial,noPick.catalog).ok).toBe(false);
+  const cleave=projectClassFeatBattle(grant,tagged(CLEAVE_CANDIDATE),base); assert(cleave);
+  expect(scopedDrivingBashProfile(cleave.catalog)).toBeNull();
+  expect(cleave.catalog.abilities[DRIVING_BASH.id]).toBeUndefined();
   const ordinary=seeded(noPick.catalog,()=>true);
   expect(dispatch(until(ordinary.initial,1,noPick.catalog),bash,noPick.catalog)).toEqual({ok:false,reason:'unknownAbility'});
 });

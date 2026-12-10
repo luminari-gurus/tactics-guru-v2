@@ -1,7 +1,7 @@
 import { assert, expect, it } from 'vitest';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFighterCleaveBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { CLEAVE, CLEAVE_CANDIDATE, ownsCleaveCatalog } from '../../src/domain/cleave';
@@ -80,21 +80,17 @@ function seeded(catalog:ContentCatalog, want:(first:number,second:number)=>boole
 }
 const twoGood=(a:number,b:number)=>a>=16&&b>=16;
 
-it('requires an independently issued synthetic L6 selection and never admits the ordinary tier',()=>{
+it('requires exact tagged selection and an independently issued local Cleave catalog',()=>{
   const source=tagged(), base=fixtureCatalog();
-  for(const candidate of [CLEAVE_CANDIDATE,'class-feat:fighter:driving-bash']) {
-    expect(admitClassFeatCombatOption(grantScope,source.context,base,'fighter',candidate,source.featText)).toBe('unimplemented');
-  }
-  expect(projectClassFeatBattle(grantScope,source,base)).toBeNull();
+  expect(admitClassFeatCombatOption(grantScope,source.context,base,'fighter',CLEAVE_CANDIDATE,source.featText)).toBe('inactive');
   for(const gate of [null,{...grantScope,checkpoint:'other'},{...grantScope,revision:4},{...grantScope,runId:'other'}])
-    expect(projectSyntheticFighterCleaveBattle(gate,source,base)).toBeNull();
-  expect(projectSyntheticFighterCleaveBattle(grantScope,{...source,phase:'reward'},base)).toBeNull();
-  expect(projectSyntheticFighterCleaveBattle(grantScope,{...source,hasActiveBattle:true},base)).toBeNull();
-  expect(projectSyntheticFighterCleaveBattle(grantScope,{...source,context:{...source.context,mode:'short-run'}},base)).toBeNull();
-  expect(projectSyntheticFighterCleaveBattle(grantScope,tagged({picked:false}),base)).toBeNull();
-  expect(projectSyntheticFighterCleaveBattle(grantScope,source,{...base,classFeatCleave:CLEAVE} as ContentCatalog)).toBeNull();
+    expect(projectClassFeatBattle(gate,source,base)).toBeNull();
+  expect(projectClassFeatBattle(grantScope,{...source,phase:'reward'},base)).toBeNull();
+  expect(projectClassFeatBattle(grantScope,{...source,hasActiveBattle:true},base)).toBeNull();
+  expect(projectClassFeatBattle(grantScope,{...source,context:{...source.context,mode:'short-run'}},base)).toBeNull();
+  expect(projectClassFeatBattle(grantScope,source,{...base,classFeatCleave:CLEAVE} as ContentCatalog)).toBeNull();
 
-  const selected=projectSyntheticFighterCleaveBattle(grantScope,source,base);assert(selected);
+  const selected=projectClassFeatBattle(grantScope,source,base);assert(selected);
   const noPick=projectClassFeatBattle(grantScope,tagged({picked:false}),base);assert(noPick);
   expect(ownsCleaveCatalog(selected.catalog)).toBe(true);
   expect(ownsCleaveCatalog(noPick.catalog)).toBe(false);
@@ -112,7 +108,7 @@ it('requires an independently issued synthetic L6 selection and never admits the
 });
 
 it.each([basic,guard,power] as const)('uses the same %s mechanics against only the lowest-ID reachable second foe',ability=>{
-  const source=tagged(), view=projectSyntheticFighterCleaveBattle(grantScope,source,fixtureCatalog());assert(view);
+  const source=tagged(), view=projectClassFeatBattle(grantScope,source,fixtureCatalog());assert(view);
   const {catalog}=view, {initial,first,second}=seeded(catalog,twoGood), log:Command[]=[];
   const start=until(initial,1,catalog,log);
   const original=previewAttack(start,fighterStrike(ability),catalog);
@@ -145,13 +141,13 @@ it('does not draw a follow-up on a miss, nonlethal attack, unreachable foe, or a
     [fixtureCatalog({sturdy:true}),twoGood],
     [fixtureCatalog({far:true}),twoGood],
   ] as const) {
-    const view=projectSyntheticFighterCleaveBattle(grantScope,tagged(),base);assert(view);
+    const view=projectClassFeatBattle(grantScope,tagged(),base);assert(view);
     const {initial,first}=seeded(view.catalog,filter);
     const result=use(until(initial,1,view.catalog),fighterStrike(basic),view.catalog);
     expect(result.events.filter(event=>event.type==='attackRolled')).toHaveLength(1);
     expect(result.state.rng).toEqual(first.rng);
   }
-  const view=projectSyntheticFighterCleaveBattle(grantScope,tagged(),fixtureCatalog());assert(view);
+  const view=projectClassFeatBattle(grantScope,tagged(),fixtureCatalog());assert(view);
   const {initial}=seeded(view.catalog,twoGood);
   const missile={type:'useAbility',unitId:3,abilityId:'ability:magic_missile',target:{unitId:6}} as const;
   const result=use(until(initial,3,view.catalog),missile,view.catalog);
@@ -166,7 +162,7 @@ it('uses the second target’s own Mark on a miss, without retrying a third targ
   const stage={...base,maps:{...base.maps,[mapId]:{...descriptor,
     spawns:descriptor.spawns.map(spawn=>spawn.id===2?{...spawn,x:6}:spawn),
   }}};
-  const view=projectSyntheticFighterCleaveBattle(grantScope,tagged({mark:true}),stage);assert(view);
+  const view=projectClassFeatBattle(grantScope,tagged({mark:true}),stage);assert(view);
   const {catalog}=view, {initial,second}=seeded(catalog,(a,b)=>a>=16&&b===1);
   const ranger=until(initial,2,catalog);
   const marked=use(ranger,{type:'useAbility',unitId:2,abilityId:'ability:mark_target',target:{unitId:5}},catalog).state;
@@ -184,7 +180,7 @@ it('uses the second target’s own Mark on a miss, without retrying a third targ
 });
 
 it('settles terminal victory after the extra kill and refuses exhaustion without partial damage',()=>{
-  const view=projectSyntheticFighterCleaveBattle(grantScope,tagged({priorPower:false}),fixtureCatalog({terminal:true}));assert(view);
+  const view=projectClassFeatBattle(grantScope,tagged({priorPower:false}),fixtureCatalog({terminal:true}));assert(view);
   const {catalog}=view, {initial}=seeded(catalog,twoGood), ready=until(initial,1,catalog);
   expect(catalog.abilities[power]).toBeUndefined();
   const result=use(ready,fighterStrike(basic),catalog);
@@ -206,7 +202,7 @@ it('expires the felled shaman’s Weaken before calculating the follow-up',()=>{
   }},enemies:{...base.enemies,goblin_shaman:{...base.enemies.goblin_shaman,
     stats:{...base.enemies.goblin_shaman.stats,maxHp:1},
   }}};
-  const view=projectSyntheticFighterCleaveBattle(grantScope,tagged(),stage);assert(view);
+  const view=projectClassFeatBattle(grantScope,tagged(),stage);assert(view);
   const {catalog}=view, {initial}=seeded(catalog,twoGood);
   const ready=until(initial,1,catalog);
   const weakened={...ready,units:ready.units.map(unit=>unit.id===1?{...unit,weakenedBy:4}:unit)};

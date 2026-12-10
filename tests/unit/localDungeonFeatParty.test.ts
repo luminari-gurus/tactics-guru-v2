@@ -1,10 +1,12 @@
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { mountLocalDungeonFeatTestParty } from '../../src/app/localDungeonFeatParty';
 import { CLASS_FEAT_PROGRESSION_VERSION } from '../../src/domain/classFeatProgression';
-import { decodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
-import { decodeLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
+import { CLEAVE_CANDIDATE } from '../../src/domain/cleave';
+import { DRIVING_BASH_CANDIDATE } from '../../src/domain/drivingBash';
+import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
+import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
 import { createDungeonStorage, createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
-import { localDungeonFeatContext, provisionLocalDungeonFeatTestRun } from '../../src/persistence/localDungeonFeatAuthority';
+import { localDungeonFeatContext, localDungeonFeatTestRevisions, provisionLocalDungeonFeatTestRun } from '../../src/persistence/localDungeonFeatAuthority';
 import { BattleDialogs } from '../../src/ui/dialogs';
 import { approachLocalFeatEncounter, playLocalFeatEncounter } from '../helpers/localDungeonFeatJourney';
 import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
@@ -211,4 +213,63 @@ it('revokes queued settlement and leaves a replacement Party mounted when the ol
       expect(ui.root.textContent).toContain('Party');
     } finally { replacement.dispose(); }
   } finally { release(); old.dispose(); }
+});
+
+it.each([[CLEAVE_CANDIDATE,'Cleave'],[DRIVING_BASH_CANDIDATE,'Driving Bash']] as const)(
+  'shows both L6 cards and persists only %s via the same issued Party chooser',async(candidateId,label)=>{
+  const ui=setup(),{target,read}=await fresh(), {button,dialogs}=ui;
+  const writer=localDungeonFeatTestRevisions(target.storage,scope);assert(writer);
+  const before=writer.read();assert(before);
+  // Unit fixture boundary: create a canonical resting L6 checkpoint in this
+  // disposable store only. This is not a played multi-floor or encounter proof.
+  const fixture=read(), party=fixture.snapshot.party.map(hero=>hero.heroId==='fighter'?{...hero,xp:840}:hero);
+  const context={...scope,revision:1,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const feats=encodeClassFeatSave(fixture.ledgers.map((ledger,index)=>index===0 ? {...ledger,xp:840,picks:[
+    {earnedTier:2,candidateId:'class-feat:fighter:second-wind'},{earnedTier:4,candidateId:'class-feat:fighter:power-attack'},
+  ]} : ledger),context);
+  assert(feats.ok);
+  const text=encodeLocalDungeonFeatSnapshot({...fixture.snapshot,party,featText:feats.text,world:{...fixture.snapshot.world,revision:1}},scope);
+  assert(text);
+  expect(await writer.commit(before.checkpoint,()=>text,()=>true)).toBe('committed');
+  const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,()=>true);
+  const host=mount();assert(host);
+  expect(host.beginEncounter(approachLocalFeatEncounter(fixture.snapshot).path)).toBeNull(); // The L2 encounter cap stays intact.
+  button('dungeon-hero-fighter')!.click();
+  const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
+  const sheet=dialog.querySelector('.dungeon-sheet');assert(sheet);
+  expect(sheet.textContent).toContain('Level 6 · XP 840/1080');
+  expect(sheet.textContent).not.toContain('Passive feats');
+  expect(sheet.textContent).not.toContain('driving bash');
+  const launch=sheet.querySelectorAll('button').find(node=>node.textContent==='Choose Fighter feat');assert(launch);
+  launch.click();
+  expect(dialog.textContent).toContain('Cleave · Tier 6 · Passive');
+  expect(dialog.textContent).toContain('Driving Bash · Tier 6 · Active');
+  expect(dialog.textContent).toContain('Earlier eligible choices');
+  const options=dialog.querySelector('.feat-picker')!.querySelectorAll('input');
+  expect(options.map(input=>input.value)).toEqual([CLEAVE_CANDIDATE,DRIVING_BASH_CANDIDATE,
+    'class-feat:fighter:taunt','class-feat:fighter:total-defense']);
+  const select=options.find(input=>input.value===candidateId);assert(select);
+  select.checked=true;select.dispatchEvent(new Event('change'));
+  expect(read().text).toBe(text);
+  button('feat-picker-confirm')!.click();
+  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  expect(read().snapshot.world.revision).toBe(2);
+  expect(read().ledgers[0].picks.at(-1)).toEqual({earnedTier:6,candidateId});
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(text);
+  button('feat-picker-defer')!.click();
+  expect(ui.active()).toBe(button('dungeon-hero-fighter'));
+  host.dispose();
+
+  const reload=mount();assert(reload);
+  expect(button('dungeon-feat-party')).toBeNull();
+  button('dungeon-hero-fighter')!.click();
+  const learned=dialog.querySelector('.dungeon-sheet')?.textContent;
+  if (candidateId===CLEAVE_CANDIDATE) {
+    expect(learned).toContain('Passive feats: Cleave');
+    expect(learned).not.toContain('driving bash');
+  } else {
+    expect(learned).toContain('Learned: basic attack, driving bash, guarded strike');
+    expect(learned).not.toContain('Passive feats');
+  }
+  reload.dispose();
 });

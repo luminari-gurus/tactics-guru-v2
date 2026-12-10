@@ -1,5 +1,5 @@
 import { dungeonStairLabel } from './dungeonStairLabel';
-import { progressionLabel } from '../domain/progression';
+import { progressionLabel, type ProgressHero } from '../domain/progression';
 import { DungeonMap, dungeonBiomeLabel } from './dungeonMap';
 import { poiCell } from '../domain/exploration';
 import { dungeonContent } from '../content/dungeon';
@@ -39,7 +39,11 @@ function portrait(name: string, src: string | undefined, size: number) {
   return frame;
 }
 
-export type DungeonPresentationSession = Pick<DungeonSession, 'explorationStatus' | 'snapshot' | 'ownsRanked' | 'lootStatus' | 'dispatch'>;
+export type DungeonPresentationSession = Pick<DungeonSession, 'explorationStatus' | 'snapshot' | 'ownsRanked' | 'lootStatus' | 'dispatch'> & {
+  /** Only supplied by an opt-in host's validated resting roster. */
+  passiveFeats?(heroId: HeroId): readonly string[];
+  describeProgression?(hero: ProgressHero): string;
+};
 export type DungeonPresentationMap = Pick<DungeonMap, 'root' | 'controlsRoot' | 'render' | 'fitPendingViewport'>;
 type DungeonPresentationActions =
   | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never }
@@ -188,7 +192,9 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
       el('dt', 'Accuracy'), el('dd', String(stats.accuracy)),
       el('dt', 'Armor class'), el('dd', String(stats.armorClass)),
     );
-    sheet.append(portrait(name, sheetPortraits[heroId], 96), details, el('p', progressionLabel(hero)));
+    sheet.append(portrait(name, sheetPortraits[heroId], 96), details, el('p', session.describeProgression?.(hero) ?? progressionLabel(hero)));
+    const passives = session.passiveFeats?.(heroId);
+    if (passives?.length) sheet.append(el('p', `Passive feats: ${passives.join(', ')}`));
     const equipment = el('section');
     equipment.className = 'dungeon-sheet-equipment';
     equipment.setAttribute('aria-label', 'Equipment');
