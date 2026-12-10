@@ -2,7 +2,7 @@ import { afterEach, assert, it, expect, vi } from 'vitest';
 import { HERO_IDS } from '../../src/content/constants';
 import type { AbilityId, ContentCatalog } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFrostSnareBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFrostSnareBattle, projectSyntheticPointBlankBattle } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { CLASS_FEAT_PROGRESSION_VERSION, chooseClassFeatCandidate, freshClassFeatLedger, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
@@ -658,4 +658,118 @@ it('adds exactly four dodge AC until the Fighter starts a new turn; automatic hi
     expect(lethal.state.units.find(unit=>unit.id===1)).not.toHaveProperty('totalDefense');
     expect(readBattleState(lethal.state,catalog).ok).toBe(true);
   }
+});
+
+const pointBlank='class-feat:ranger:point-blank-shot', rapid='class-feat:ranger:rapid-shot';
+const rangerL4Scope={...fighterL4Scope,runId:'ranger-level-four'};
+async function rangerL4Fixture(selected?: typeof pointBlank | typeof rapid, prior=rangerIds[0] as typeof rangerIds[number]) {
+  const scope=rangerL4Scope, fresh=freshLocalDungeonFeatSnapshot(scope.runId,17);
+  const party=fresh.party.map(hero=>hero.heroId==='ranger'?{...hero,xp:360}:hero);
+  const context={...scope,revision:selected?6:5,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const ledgers=party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,picks:heroId==='ranger'?
+    [{earnedTier:2,candidateId:prior},...(selected?[{earnedTier:4,candidateId:selected}]:[])]:[]}));
+  const featText=encodeClassFeatSave(ledgers,context); assert(featText.ok);
+  const text=encodeLocalDungeonFeatSnapshot({...fresh,party,world:{...fresh.world,revision:context.revision},featText:featText.text},scope);
+  assert(text);
+  const writes:string[]=[];
+  const storage=createDungeonStorage(()=>({getItem:key=>key===DUNGEON_KEYS.primary?text:null,
+    setItem:key=>{writes.push(key);},removeItem:()=>{throw Error('not part of a denied choice');}}));
+  const authority=localDungeonFeatAuthority(storage,scope,{
+    localOnly:()=>true,option:(ctx,heroId,id)=>admitClassFeatCombatOption(context,ctx,base,heroId,id),
+  });
+  const loaded=decodeLocalDungeonFeatSnapshot(text,scope), source=await authority.read(); assert(loaded && source);
+  return { authority,writes,admission:{...scope,revision:context.revision,checkpoint:source.checkpoint},
+    source:{...source,party:loaded.snapshot.party} };
+}
+
+function relocate(state:BattleState,id:number,x:number,y:number):BattleState {
+  return { ...state, units:state.units.map(u=>u.id===id?{...u,cell:{x,y}}:u) };
+}
+
+it('keeps the Ranger L4 choice pair and passive unavailable in the ordinary writer/projection',async()=>{
+  const pending=await rangerL4Fixture(), normal=projectClassFeatBattle(pending.admission,pending.source,base); assert(normal);
+  expect(projectSyntheticPointBlankBattle(pending.admission,pending.source,base)).toBeNull();
+  expect(normal.catalog).not.toHaveProperty('classFeatPassive');
+  for (const candidateId of [pointBlank,rapid]) {
+    expect(admitClassFeatCombatOption(pending.admission,pending.source.context,base,'ranger',candidateId)).toBe('unimplemented');
+    expect(await commitClassFeatChoice(pending.authority,{
+      mode:rangerL4Scope.mode,runId:rangerL4Scope.runId,revision:5,heroId:'ranger',earnedTier:4,candidateId,
+    })).toEqual({ok:false,reason:'optionNotActive'});
+  }
+  expect(pending.writes).toEqual([]);
+  const other=await rangerL4Fixture(rapid);
+  expect(projectSyntheticPointBlankBattle(other.admission,other.source,base)).toBeNull();
+  const picked=await rangerL4Fixture(pointBlank);
+  expect(projectClassFeatBattle(picked.admission,picked.source,base)).toBeNull();
+  expect(projectSyntheticPointBlankBattle({...picked.admission,revision:5},picked.source,base)).toBeNull();
+  expect(projectSyntheticPointBlankBattle(picked.admission,{...picked.source,phase:'reward'},base)).toBeNull();
+  const shot=base.abilities[highShot.abilityId]; assert(shot?.kind==='attack');
+  const wrongProfile={...base,abilities:{...base.abilities,[highShot.abilityId]:{...shot,rangeMin:1}}};
+  expect(projectSyntheticPointBlankBattle(picked.admission,picked.source,wrongProfile)).toBeNull();
+});
+
+it('adds only the selected Ranger passive at High Shot range 2–3, with no extra RNG or action',async()=>{
+  const f=await rangerL4Fixture(pointBlank), pending=await rangerL4Fixture();
+  const baseMap=(base as ContentCatalog).maps[map.id];
+  const raised={...base,maps:{...base.maps,[map.id]:{...baseMap,
+    cells:baseMap.cells.map(cell=>({...cell,elevation:cell.x===2&&cell.y===7?1:0}))}}};
+  const selected=projectSyntheticPointBlankBattle(f.admission,f.source,raised);
+  const neutral=projectClassFeatBattle(pending.admission,pending.source,raised); assert(selected && neutral);
+  const {catalog}=selected, combat=preparedBattle(selected), baseline=preparedBattle(neutral);
+  const active=combat.advance(combat.fighter,2), plain=baseline.advance(baseline.fighter,2);
+  expect(selected.party[1].learned).toEqual(['ability:basic_attack','ability:high_shot','ability:mark_target']);
+  expect(catalog.abilities).toEqual(neutral.catalog.abilities);
+  expect(dispatch(active,{...highShot,abilityId:'ability:point_blank_shot'},catalog)).toEqual({ok:false,reason:'unknownAbility'});
+
+  for (const distance of [2,3,4,5]) {
+    const moved=relocate(active,6,2+distance,7), comparison=relocate(plain,6,2+distance,7);
+    const near=distance<=3?1:0, preview=previewAbility(moved,highShot,catalog), basePreview=previewAbility(comparison,highShot,neutral.catalog);
+    assert(preview.ok && 'bonus' in preview && basePreview.ok && 'bonus' in basePreview);
+    expect(preview).toMatchObject({bonus:basePreview.bonus+near,damage:basePreview.damage+near,
+      criticalDamage:basePreview.criticalDamage+near*2});
+  }
+  expect(dispatch(active,{...highShot,target:{unitId:4}},catalog)).toEqual({ok:false,reason:'outOfRange'}); // 1 tile
+  expect(dispatch(relocate(active,6,8,7),highShot,catalog)).toEqual({ok:false,reason:'outOfRange'}); // 6 tiles
+  expect(dispatch(active,{...highShot,target:{unitId:5}},catalog)).toEqual({ok:false,reason:'blockedLos'});
+  const melee={...highShot,abilityId:'ability:basic_attack',target:{unitId:4}} as const;
+  expect(previewAbility(active,melee,catalog)).toEqual(previewAbility(plain,melee,neutral.catalog));
+  expect(previewAbility(combat.fighter,{...highShot,unitId:1},catalog)).toEqual({ok:false,reason:'abilityNotOwned'});
+
+  const selectedPreview=previewAbility(active,highShot,catalog), plainPreview=previewAbility(plain,highShot,neutral.catalog);
+  assert(selectedPreview.ok && 'bonus' in selectedPreview && plainPreview.ok && 'bonus' in plainPreview);
+  expect(plainPreview).toMatchObject({bonus:catalog.heroes.ranger.stats.accuracy+2,damage:2+catalog.heroes.ranger.stats.power+2});
+  const unissued={...catalog,classFeatBattle:{...catalog.classFeatBattle}};
+  expect(contentVersion(unissued)).toBe(contentVersion(catalog));
+  expect(previewAbility(active,highShot,unissued)).toEqual(plainPreview);
+
+  const markMove={...highShot,abilityId:mark.abilityId};
+  const marked=dispatch(active,markMove,catalog); assert(marked.ok);
+  expect(marked.state.rng).toEqual(active.rng);
+  expect(marked.state.units.map(u=>u.hp)).toEqual(active.units.map(u=>u.hp));
+  const markedRanger=combat.advance(marked.state,2,true);
+  const preview=previewAbility(markedRanger,highShot,catalog);
+  expect(preview).toMatchObject({ok:true,bonus:plainPreview.bonus+3,markBonus:2,damage:plainPreview.damage+1});
+  for (const [face,result] of [[1,'miss'],[20,'critical']] as const) {
+    const before={...markedRanger,rng:seededFace(face)};
+    const shot=dispatch(before,highShot,catalog); assert(shot.ok);
+    expect(shot.state.rng).toEqual(rollDie(before.rng,20).rng);
+    expect(shot.events.find(event=>event.type==='attackRolled')).toMatchObject({natural:face,result,bonus:plainPreview.bonus+3});
+    expect(shot.events).toContainEqual({type:'markConsumed',unitId:6,sourceId:2});
+    expect(shot.state.units.find(unit=>unit.id===6)?.markedBy).toBeUndefined();
+    if (face===20) expect(shot.events.find(event=>event.type==='damaged')).toMatchObject({damage:plainPreview.criticalDamage+2});
+  }
+
+  const frozen=preparedBattle(selected);
+  const initialRanger=frozen.advance(frozen.fighter,2), firstShot=dispatch(initialRanger,highShot,catalog); assert(firstShot.ok);
+  expect(replayCommandSequence(frozen.initial,[...frozen.log,highShot],catalog)).toMatchObject({ok:true,state:firstShot.state});
+});
+
+it('does not change selected Pinning Shot into an attack or a damage bonus',async()=>{
+  const f=await rangerL4Fixture(pointBlank,rangerIds[1]);
+  const view=projectSyntheticPointBlankBattle(f.admission,f.source,base); assert(view);
+  const battle=preparedBattle(view), ranger=battle.advance(battle.fighter,2);
+  const cast=dispatch(ranger,pin,view.catalog); assert(cast.ok);
+  expect(cast.state.rng).toEqual(ranger.rng);
+  expect(cast.state.units.map(u=>u.hp)).toEqual(ranger.units.map(u=>u.hp));
+  expect(cast.events).toContainEqual({type:'movementBlocked',unitId:6,sourceId:2,abilityId:pin.abilityId});
 });
