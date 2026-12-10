@@ -449,6 +449,17 @@ it('offers the full Fighter L4 pair and the unchosen L2 option, but grants nothi
   lockFixture.changeBaseOnLock(collision);
   expect(await commitClassFeatChoice(lockFixture.authority(),{...lockFixture.request,candidateId:powerId})).toEqual({ok:false,reason:'writeFailed'});
   expect(lockFixture.writes).toEqual([]);
+
+  const priorFixture=await fighterL4Fixture();
+  const incompleteEarlierPair={...base,abilities:{...base.abilities}};
+  delete incompleteEarlierPair.abilities[taunt.abilityId];
+  for (const candidateId of [powerId,defenseId])
+    expect(admitClassFeatCombatOption(current.admission,current.source.context,incompleteEarlierPair,'fighter',candidateId))
+      .toBe('unimplemented');
+  priorFixture.changeBaseOnLock(incompleteEarlierPair);
+  expect(await commitClassFeatChoice(priorFixture.authority(),{...priorFixture.request,candidateId:defenseId}))
+    .toEqual({ok:false,reason:'writeFailed'});
+  expect(priorFixture.writes).toEqual([]);
 });
 
 it('allows a carried L4 option in the next slot but not a second spend of the same choice',async()=>{

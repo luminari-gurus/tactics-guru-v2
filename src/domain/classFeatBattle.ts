@@ -1,6 +1,6 @@
 import { attackAbilities } from '../content/abilities';
 import { HERO_IDS } from '../content/constants';
-import type { AbilityId, ContentCatalog, HeroId } from '../content/types';
+import type { Ability, AbilityId, ContentCatalog, HeroId } from '../content/types';
 import type { ClassFeatChoiceAuthority, ClassFeatChoiceSnapshot } from './classFeatChoice';
 import { projectClassFeatHero, type ClassFeatHeroRow } from './classFeatHeroProjection';
 import { CLASS_FEAT_PROGRESSION_VERSION } from './classFeatProgression';
@@ -23,7 +23,7 @@ const FIGHTER_L2 = [
 const FIGHTER_L4 = [
   ['class-feat:fighter:power-attack', POWER_ATTACK],
   ['class-feat:fighter:total-defense', TOTAL_DEFENSE],
-] as const;
+] as const satisfies readonly [readonly [string, Ability], readonly [string, Ability]];
 const RANGER_L2 = [
   ['class-feat:ranger:mark-target', attackAbilities['ability:mark_target']],
   ['class-feat:ranger:pinning-shot', attackAbilities['ability:pinning_shot']],
@@ -57,14 +57,6 @@ function rangerAction(base: ContentCatalog, candidateId: string): AbilityId | nu
 function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
   if (heroId === 'ranger') return rangerAction(base, candidateId);
   if (heroId !== 'fighter') return null;
-  const l4 = FIGHTER_L4.find(([id]) => id === candidateId);
-  if (l4) {
-    // A custom profile occupying either reserved action ID makes the pair
-    // unavailable, not half available. Leave existing custom content alone.
-    const ready = mode === 'local-dungeon' && !Object.hasOwn(base, 'classFeatBattle') &&
-      FIGHTER_L4.every(([, profile]) => !Object.hasOwn(base.abilities, profile.id));
-    return ready ? l4[1].id : null;
-  }
   // Admit the pair together. The trusted, unprojected catalog must carry both
   // existing effect profiles; a candidate label by itself grants nothing.
   const complete = FIGHTER_L2.every(([, expected]) => {
@@ -79,7 +71,18 @@ function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroI
       : ability.kind === 'taunt' && expected.kind === 'taunt' &&
         ability.target === expected.target && ability.duration === expected.duration;
   });
-  return complete ? FIGHTER_L2.find(([id]) => id === candidateId)?.[1].id ?? null : null;
+  // Reaching an L4 slot requires a saved L2 choice. If the earlier profiles
+  // drift, combat cannot project that ledger; do not let the next write land.
+  if (!complete) return null;
+  const l4 = FIGHTER_L4.find(([id]) => id === candidateId);
+  if (l4) {
+    // A custom profile occupying either reserved action ID makes the pair
+    // unavailable, not half available. Leave existing custom content alone.
+    const ready = mode === 'local-dungeon' && !Object.hasOwn(base, 'classFeatBattle') &&
+      FIGHTER_L4.every(([, profile]) => !Object.hasOwn(base.abilities, profile.id));
+    return ready ? l4[1].id : null;
+  }
+  return FIGHTER_L2.find(([id]) => id === candidateId)?.[1].id ?? null;
 }
 
 /**
