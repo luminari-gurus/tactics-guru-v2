@@ -6,6 +6,7 @@ import { canCleave, CLEAVE } from './cleave';
 import { CRITICAL_DAMAGE_MULTIPLIER, D20_SIDES, HEIGHT_ATTACK_MODIFIER, MIN_HIT_DAMAGE, NATURAL_AUTO_MISS, NATURAL_CRITICAL, RULE_BOUNDS } from './constants';
 import { entangleCells, isEntangleVegetation, scopedEntangleProfile } from './entangle';
 import { scopedDrivingBashProfile } from './drivingBash';
+import { FALSE_LIFE, removeFalseLife, scopedFalseLifeBonus } from './falseLife';
 import { previewPush } from './forcedMovement';
 import { MANYSHOT, scopedManyshotProfile } from './manyshot';
 import { activeMageShield, removeMageShield, scopedMageShieldProfile } from './mageShield';
@@ -120,6 +121,20 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
 function damageEvent(preview: Pick<AttackPreview, 'targetId' | 'physical'>, damage: number, hp: number): BattleEvent {
   return { type:'damaged', unitId:preview.targetId, damage, hp, ...(preview.physical ? { physical:preview.physical } : {}) };
 }
+/** Apply one landed packet after attack, Shield, and damage modifiers. The raw
+ * amount still determines hit effects such as push, not normal HP loss. */
+function absorbDamage(target: UnitState, rawDamage: number) {
+  const pool=target.falseLifeHp ?? 0, absorbed=Math.min(pool,rawDamage), damage=rawDamage-absorbed;
+  const absorption=absorbed>0 ? {amount:absorbed,remaining:pool-absorbed} : null;
+  return { absorption, damage, health:{hp:Math.max(RULE_BOUNDS.hp.min,target.hp-damage),
+    ...(absorption ? {falseLifeHp:absorption.remaining} : {})} };
+}
+
+function appendDamage(events: BattleEvent[], preview: Pick<AttackPreview,'targetId'|'physical'>, packet: ReturnType<typeof absorbDamage>) {
+  if (packet.absorption) events.push({type:'temporaryHpAbsorbed',unitId:preview.targetId,...packet.absorption});
+  if (packet.damage>0) events.push(damageEvent(preview,packet.damage,packet.health.hp));
+}
+
 function attackResult(natural:number,total:number,armorClass:number): 'critical' | 'hit' | 'miss' {
   return natural === NATURAL_CRITICAL ? 'critical' : natural !== NATURAL_AUTO_MISS && total >= armorClass ? 'hit' : 'miss';
 }
@@ -136,8 +151,8 @@ function rollStrike(snapshot: BattleState, preview: HostileAttackPreview, rng: B
       if (result==='critical') damage*=CRITICAL_DAMAGE_MULTIPLIER;
     } else damage=result==='critical'?preview.criticalDamage:preview.damage;
   }
-  const hp=Math.max(RULE_BOUNDS.hp.min,snapshot.units.find(unit=>unit.id===preview.targetId)!.hp-damage);
-  return {preview,roll,total,result,damage,hp,rng:nextRng};
+  const packet=absorbDamage(snapshot.units.find(unit=>unit.id===preview.targetId)!,damage);
+  return {preview,roll,total,result,damage,packet,hp:packet.health.hp,rng:nextRng};
 }
 
 /** Ordinary attacks never end a turn. Scoped Ray damage or a Cleave follow-up is staged before committing. */
@@ -148,6 +163,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveMagicMissile(state, input, catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'totalDefense')
     return resolveTotalDefense(state, input, catalog);
+  if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'falseLife')
+    return resolveFalseLife(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'mageShield')
     return resolveMageShield(state, input, catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'entangle')
@@ -178,7 +195,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
       // effects from the felled foe (for example Weakened) cannot still apply.
       // Leave the real state's action/RNG/events untouched until both rolls fit.
       const postDefeat = snapshot.units.map(unit => unit.id===preview.targetId
-        ? clearDefeatedDefenses({...unit,hp:first.hp}) : unit);
+        ? clearDefeatedDefenses({...unit,...first.packet.health}) : unit);
       const betweenStrikes = { ...snapshot, units: clearDefeatedControlEffects(postDefeat,[]) };
       // Validated units are in ascending ID order. The new target supplies its
       // own AC/terrain/Mark.
@@ -196,18 +213,18 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   let units = snapshot.units.map(u => clearDefeatedDefenses(u.id === command.unitId
     ? (grantsGuard ? grantGuard({ ...u, hasActed: true }) : { ...u, hasActed: true,
       ...('scorchingRay' in preview ? {scorchingRayUsed:true as const} : {}) })
-    : u.id===preview.targetId ? {...u,hp:first.hp} : u));
+    : u.id===preview.targetId ? {...u,...first.packet.health} : u));
   const events: BattleEvent[] = [{ type: 'abilityUsed', unitId: command.unitId, abilityId: command.abilityId, target: command.target }];
   for (const strike of followUp?[first,followUp]:[first]) {
-    const {preview:{targetId,bonus,armorClass,markBonus,push,bonusBreakdown},roll,total,result,damage,hp}=strike;
+    const {preview:{targetId,bonus,armorClass,markBonus,push,bonusBreakdown},roll,total,result,damage,hp,packet}=strike;
     events.push({ type:'attackRolled',unitId:command.unitId,targetId,natural:roll.value,bonus,total,armorClass,result,
       ...(bonusBreakdown ? { bonusBreakdown } : {}) });
-    if (strike!==first) units=units.map(unit=>unit.id===targetId?clearDefeatedDefenses({...unit,hp}):unit);
+    if (strike!==first) units=units.map(unit=>unit.id===targetId?clearDefeatedDefenses({...unit,...packet.health}):unit);
     if (markBonus) {
       events.push({ type:'markConsumed',unitId:targetId,sourceId:snapshot.units.find(unit=>unit.id===targetId)!.markedBy! });
       units=units.map(unit=>unit.id===targetId?removeMark(unit):unit);
     }
-    if (damage>0) events.push(damageEvent(strike.preview,damage,hp));
+    appendDamage(events,strike.preview,packet);
     if (hp===0) events.push({type:'defeated',unitId:targetId});
     if (strike===first && followUp) {
       units=clearDefeatedTaunts(units,events);
@@ -222,7 +239,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   if (grantsGuard) events.push({ type: 'guarded', unitId: command.unitId });
   units = clearDefeatedTaunts(units, events);
   units = clearDefeatedControlEffects(units, events);
-  units = releaseTerminalMageShields(units,outcome);
+  units = releaseTerminalMageEffects(units,outcome);
   if (outcome !== 'ongoing') events.push({ type: 'battleEnded', outcome });
   return { ok: true, state: { ...snapshot, rng: (followUp??first).rng, units, outcome, commandCount: snapshot.commandCount + 1 }, events };
 }
@@ -246,16 +263,18 @@ function resolveManyshot(snapshot: BattleState, preview: AttackPreview): Command
   if (result!=='miss') {
     // Both arrows were released at the same target. The second packet does
     // not roll again, critical, retarget, or get cancelled by the first.
-    const hp=Math.max(0,first.hp-preview.damage);
-    events.push(damageEvent(preview,first.damage,first.hp), damageEvent(preview,preview.damage,hp));
-    target={...target,hp};
-    if (hp===0) events.push({type:'defeated',unitId:targetId});
+    target={...target,...first.packet.health};
+    const second=absorbDamage(target,preview.damage);
+    appendDamage(events,preview,first.packet);
+    appendDamage(events,preview,second);
+    target={...target,...second.health};
+    if (target.hp===0) events.push({type:'defeated',unitId:targetId});
   }
   let units=snapshot.units.map(unit=>clearDefeatedDefenses(unit.id===command.unitId
     ? {...unit,hasActed:true} : unit.id===targetId?target:unit));
   units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
   const outcome=units.some(unit=>unit.side==='enemy' && unit.hp>0)?'ongoing':'playerWin';
-  units=releaseTerminalMageShields(units,outcome);
+  units=releaseTerminalMageEffects(units,outcome);
   if (outcome!=='ongoing') events.push({type:'battleEnded',outcome});
   return {ok:true,state:{...snapshot,units,outcome,rng:roll.rng,commandCount:snapshot.commandCount+1},events};
 }
@@ -284,17 +303,17 @@ function resolveRapidShot(snapshot:BattleState, preview:AttackPreview, followUpB
     }
     const damage=result==='critical'?preview.criticalDamage:result==='hit'?preview.damage:0;
     if (damage>0) {
-      const hp=Math.max(0,target.hp-damage);
-      target={...target,hp};
-      events.push(damageEvent(preview,damage,hp));
-      if (hp===0) events.push({type:'defeated',unitId:targetId});
+      const packet=absorbDamage(target,damage);
+      target={...target,...packet.health};
+      appendDamage(events,preview,packet);
+      if (target.hp===0) events.push({type:'defeated',unitId:targetId});
     }
   }
   let units=snapshot.units.map(unit=>clearDefeatedDefenses(unit.id===command.unitId
     ? {...unit,hasActed:true,hasMoved:true} : unit.id===target.id?target:unit));
   units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
   const outcome=units.some(unit=>unit.side==='enemy' && unit.hp>0)?'ongoing':'playerWin';
-  units=releaseTerminalMageShields(units,outcome);
+  units=releaseTerminalMageEffects(units,outcome);
   if (outcome!=='ongoing') events.push({type:'battleEnded',outcome});
   return {ok:true,state:{...snapshot,units,outcome,rng:second.rng,commandCount:snapshot.commandCount+1},events};
 }
@@ -358,25 +377,27 @@ export function resolveMagicMissile(state: unknown, input: unknown, catalog: Con
       events.push({type:'missileBlocked',unitId:preview.command.unitId,targetId,missile:i+1});
       return;
     }
-    const damage = roll.value + MAGIC_MISSILE.damageBonus, hp = Math.max(0, target.hp - damage);
+    const damage = roll.value + MAGIC_MISSILE.damageBonus;
     events.push({ type: 'missileRolled', unitId: preview.command.unitId, targetId, missile: i + 1, natural: roll.value, damage });
     if (target.hp > 0) {
-      units = units.map(u => u.id === targetId ? clearDefeatedDefenses({ ...u, hp }) : u);
-      events.push({ type: 'damaged', unitId: targetId, damage, hp });
-      if (hp === 0) events.push({ type: 'defeated', unitId: targetId });
+      const packet=absorbDamage(target,damage);
+      units = units.map(u => u.id === targetId ? clearDefeatedDefenses({ ...u,...packet.health }) : u);
+      appendDamage(events,{targetId},packet);
+      if (packet.health.hp === 0) events.push({ type: 'defeated', unitId: targetId });
     }
   });
   units = clearDefeatedTaunts(units, events);
   units = clearDefeatedControlEffects(units, events);
   const outcome = !units.some(u => u.side === 'player' && u.hp > 0) ? 'playerLoss' :
     !units.some(u => u.side === 'enemy' && u.hp > 0) ? 'playerWin' : 'ongoing';
-  units = releaseTerminalMageShields(units,outcome);
+  units = releaseTerminalMageEffects(units,outcome);
   if (outcome !== 'ongoing') events.push({ type: 'battleEnded', outcome });
   return { ok: true, state: { ...snapshot, units, rng, outcome, commandCount: snapshot.commandCount + 1 }, events };
 }
 
-function releaseTerminalMageShields(units: UnitState[], outcome: BattleState['outcome']) {
-  return outcome!=='ongoing' && units.some(unit=>unit.mageShield) ? units.map(removeMageShield) : units;
+function releaseTerminalMageEffects(units: UnitState[], outcome: BattleState['outcome']) {
+  return outcome!=='ongoing' && units.some(unit=>unit.mageShield || unit.falseLifeHp!==undefined)
+    ? units.map(unit=>removeFalseLife(removeMageShield(unit))) : units;
 }
 
 export type FighterPreview = { readonly ok: true; readonly command: Extract<Command,{type:'useAbility'}>; readonly targetId: number } & (
@@ -467,6 +488,38 @@ function resolveMageShield(state: unknown, input: unknown, catalog: ContentCatal
   return {ok:true,state:{...snapshot,commandCount:snapshot.commandCount+1,units:snapshot.units.map(unit=>unit.id===command.unitId
     ? {...unit,hasActed:true,mageShield:{castRound:snapshot.round,remaining:turns}} : unit)},events:[
     {type:'abilityUsed',unitId:command.unitId,abilityId:command.abilityId,target:command.target},
+  ]};
+}
+
+type FalseLifePreview = { readonly ok:true; readonly kind:'falseLife'; readonly die:10; readonly levelBonus:number;
+  readonly command:Extract<Command,{type:'useAbility'}> };
+function previewFalseLife(state: unknown, input: unknown, catalog: ContentCatalog): FalseLifePreview | Rejection {
+  const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
+  const {command}=intent;
+  if (command.type!=='useAbility') return {ok:false,reason:'malformedCommand'};
+  const levelBonus=scopedFalseLifeBonus(catalog);
+  if (levelBonus===undefined || command.abilityId!==FALSE_LIFE.id) return {ok:false,reason:'unknownAbility'};
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const caster=checked.state.units.find(unit=>unit.id===command.unitId)!;
+  if (caster.side!=='player' || caster.defId!=='mage') return {ok:false,reason:'abilityNotOwned'};
+  if (caster.hasActed) return {ok:false,reason:'alreadyActed'};
+  if (!('unitId' in command.target)) return {ok:false,reason:'wrongTargetKind'};
+  if (command.target.unitId!==caster.id) return {ok:false,reason:'selfTargetRequired'};
+  if (caster.falseLifeHp!==undefined) return {ok:false,reason:'useExhausted'};
+  return {ok:true,kind:'falseLife',die:FALSE_LIFE.die,levelBonus,command};
+}
+
+function resolveFalseLife(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
+  const preview=previewFalseLife(state,input,catalog); if (!preview.ok) return preview;
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, {command,die,levelBonus}=preview;
+  let roll:ReturnType<typeof rollDie>;
+  try {roll=rollDie(snapshot.rng,die);} catch {return {ok:false,reason:'invalidState'};}
+  const amount=roll.value+levelBonus;
+  return {ok:true,state:{...snapshot,rng:roll.rng,commandCount:snapshot.commandCount+1,units:snapshot.units.map(unit=>unit.id===command.unitId
+    ? {...unit,hasActed:true,falseLifeHp:amount} : unit)},events:[
+    {type:'abilityUsed',unitId:command.unitId,abilityId:command.abilityId,target:command.target},
+    {type:'temporaryHpGained',unitId:command.unitId,amount,natural:roll.value,levelBonus},
   ]};
 }
 
@@ -594,6 +647,7 @@ export function previewAbility(state: unknown, input: Command, catalog: ContentC
     kind==='entangle'?previewEntangle(state,input,catalog):
     kind==='drivingBash'?previewDrivingBash(state,input,catalog):
     kind==='mageShield'?previewMageShield(state,input,catalog):
+    kind==='falseLife'?previewFalseLife(state,input,catalog):
     kind==='totalDefense'?previewTotalDefense(state,input,catalog):
     kind==='secondWind'||kind==='taunt'?previewFighterAbility(state,input,catalog):
     kind==='weakeningHex'||kind==='healGoblin'?previewSupportAbility(state,input,catalog):

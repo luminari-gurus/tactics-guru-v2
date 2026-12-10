@@ -672,6 +672,29 @@ spell and existing Magic Missile level scaling. An unpicked Mage cannot cast
 it. This does not add a choice or a new battle entry point; Mage L4 remains
 unavailable until False Life is implemented and both options qualify together.
 
+### Mage L4: False Life mechanics
+
+F2b adapts the [3.5e SRD spell](https://www.d20srd.org/srd/spells/falseLife.htm)
+and its [temporary HP rule](https://www.d20srd.org/srd/combat/injuryandDeath.htm#temporaryHitPoints).
+The Mage spends one standard action, once per fight, to gain one seeded d10
+plus Mage level (bonus capped at +10). This is personal, costs no movement,
+and ends when depleted or the fight ends. The pool is separate from normal
+HP, cannot heal or revive, cannot be restored by healing, and is not carried
+into saves, rewards, XP or recovery. Its spent use stays spent at zero.
+
+Independently selected Shield can coexist, but takes its own action. AC and
+Shield missile negation resolve before a landed packet; any remaining hit
+depletes temporary HP in attack/missile order before normal HP or defeat.
+A fully absorbed attack is still a hit: for example, an existing valid Shield
+Bash still pushes. The approved example starts with 8 temporary HP, absorbs
+all 6 from the first hit (2 left), then absorbs 2 from a 5-point hit and loses
+3 normal HP. Presentation reports absorption separately from a miss or Shield
+block. Legacy attacks retain their original state and event shapes.
+
+Only a synthetic selected ledger issues this combat state. The Mage L4 pair
+remains unavailable until a separate qualification of False Life and Scorching
+Ray; this is not a player start or a new active-save format.
+
 ## Compatibility and rollout boundary
 
 1. Create an explicit new progression policy and separate legacy admission/projection **before** enabling the catalog. Existing active local/short-run games must continue with their old saves, learned actions, XP cap and legal commands. Preserve primary/backup bytes and recovery/export on read/validation failure; never "repair" by removing earned actions or auto-choosing replacements. New standing records, direct standalone starts and old ranked replays do not share a mutable global policy.

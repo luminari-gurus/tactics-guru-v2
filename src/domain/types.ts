@@ -27,6 +27,8 @@ export type UnitState = {
   readonly secondWindUsed?: true;
   /** Present only after the one scoped Scorching Ray cast in this encounter. */
   readonly scorchingRayUsed?: true;
+  /** Scoped temporary HP remaining; zero retains the spent use until battle ends. */
+  readonly falseLifeHp?: number;
   /** Present on Shamans in capped dungeon battles, including when exhausted. */
   readonly healGoblinRemaining?: number;
   /** One living opposing Fighter; expires after this unit's next accepted endTurn. */
@@ -94,6 +96,8 @@ export type BattleEvent =
   | { readonly type: 'weakened' | 'weakenedExpired'; readonly unitId: number; readonly sourceId: number }
   | { readonly type: 'missileRolled'; readonly unitId: number; readonly targetId: number; readonly missile: number; readonly natural: number; readonly damage: number }
   | { readonly type: 'missileBlocked'; readonly unitId: number; readonly targetId: number; readonly missile: number }
+  | { readonly type: 'temporaryHpGained'; readonly unitId: number; readonly amount: number; readonly natural: number; readonly levelBonus: number }
+  | { readonly type: 'temporaryHpAbsorbed'; readonly unitId: number; readonly amount: number; readonly remaining: number }
   | { readonly type: 'damaged'; readonly unitId: number; readonly damage: number; readonly hp: number; readonly physical?: PhysicalDamage }
   | { readonly type: 'defeated'; readonly unitId: number }
   | { readonly type: 'guarded' | 'guardExpired'; readonly unitId: number }
