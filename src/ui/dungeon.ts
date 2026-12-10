@@ -38,8 +38,14 @@ function portrait(name: string, src: string | undefined, size: number) {
   return frame;
 }
 
-export function renderDungeon(root: HTMLElement, s: DungeonState, session: DungeonSession, dialogs: BattleDialogs,
-  actions: { start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void }, cache: FloorCache, mapView: DungeonMap, tools: HTMLElement, featEntry?: FeatEntryPort) {
+export type DungeonPresentationSession = Pick<DungeonSession, 'explorationStatus' | 'snapshot' | 'ownsRanked' | 'lootStatus' | 'dispatch'>;
+export type DungeonPresentationMap = Pick<DungeonMap, 'root' | 'controlsRoot' | 'render' | 'fitPendingViewport'>;
+type DungeonPresentationActions =
+  | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never }
+  | { inspectOnly?: false; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void };
+export function renderDungeon(root: HTMLElement, s: DungeonState, session: DungeonPresentationSession, dialogs: BattleDialogs,
+  actions: DungeonPresentationActions,
+  cache: FloorCache, mapView: DungeonPresentationMap, tools: HTMLElement, featEntry?: FeatEntryPort) {
   const active = root.contains(document.activeElement) ? document.activeElement : null;
   const focusId = active?.id;
   const el = dungeonElement, floor = currentFloor(s);
@@ -148,7 +154,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
 
   mapView.render(s,floorMap(floor.descriptor, cache),session.lootStatus);
   const canEnter=s.phase==='ready'&&floor.exploration.pois.some(p=>!clearedDungeonSlots(floor).includes(p.encounterSlot)&&floor.position===poiCell(p, floor.descriptor.size ?? 20));
-  if(canEnter)sidebar.prepend(button('Enter encounter',actions.start,false,'dungeon-start-encounter'));
+  if(canEnter&&actions.start)sidebar.prepend(button('Enter encounter',actions.start,false,'dungeon-start-encounter'));
   const { catalog, items } = dungeonContent;
   if(!keepParty){
   const party = el('section');
@@ -242,9 +248,9 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   const inventory = reuseInventory ? previousInventory : disclosure('dungeon-inventory','Owned items');
   if(s.offer){const rewards=el('section');rewards.setAttribute('aria-label','Rewards');rewards.append(el('h2','Saved reward choice'));
     const nextStep = remaining === 0 ? 'unlock descent' : 'prepare the next encounter';
-    for(const o of s.offer.options){const command:DungeonItemCommand={...dungeonBoundary(s),type:'claimReward',offerId:s.offer.id,itemId:o.itemId};rewards.append(button(`Claim ${dungeonContent.items[o.itemId].label}`,()=>review(`Claim ${dungeonContent.items[o.itemId].label} and ${nextStep}?`,command)));}
+    for(const o of s.offer.options){const command:DungeonItemCommand={...dungeonBoundary(s),type:'claimReward',offerId:s.offer.id,itemId:o.itemId};rewards.append(button(`Claim ${dungeonContent.items[o.itemId].label}`,()=>review(`Claim ${dungeonContent.items[o.itemId].label} and ${nextStep}?`,command),actions.inspectOnly));}
     const decline:DungeonItemCommand={...dungeonBoundary(s),type:'declineReward',offerId:s.offer.id};
-    rewards.append(button('Decline reward',()=>review('Continue without claiming either reward?',decline)));
+    rewards.append(button('Decline reward',()=>review('Continue without claiming either reward?',decline),actions.inspectOnly));
     if (feats) {
       const launch=button('Choose feats',()=>openFeats('dungeon-feat-reward'),false,'dungeon-feat-reward');
       launch.className='dungeon-feat-entry'; launch.setAttribute('aria-haspopup','dialog');
@@ -284,10 +290,10 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
           const result=preview.ok?`${hero.heroId} will have ${preview.hp}/${hero.maxHp} HP.`:`${hero.heroId} cannot use this item (${preview.reason}).`;
           review(`Use ${def.label} on ${hero.heroId}? ${result}`,
             {...dungeonBoundary(s),type:'useItem',itemId:def.id,heroId:hero.heroId});
-        },!select.value||!['ready','reward'].includes(s.phase),`dungeon-use-${itemKey}`));
+        },actions.inspectOnly||!select.value||!['ready','reward'].includes(s.phase),`dungeon-use-${itemKey}`));
       }
       else if(def.kind==='equipment'){row.dataset.instanceId=entry.instanceId;const instanceId=entry.instanceId,assignment=s.ownership.assignments.find(a=>a.instanceId===instanceId);
-        row.append(button(assignment?`Unequip ${def.label}`:`Equip ${def.label}`,()=>review(`${assignment?'Unequip':'Equip'} ${def.label}?`,{...dungeonBoundary(s),type:assignment?'unequipItem':'equipItem',instanceId,heroId:assignment?.heroId??select.value as HeroId,slot:def.slot}),(!assignment&&!select.value)||!['ready','reward'].includes(s.phase),`dungeon-equip-${itemKey}`));}
+        row.append(button(assignment?`Unequip ${def.label}`:`Equip ${def.label}`,()=>review(`${assignment?'Unequip':'Equip'} ${def.label}?`,{...dungeonBoundary(s),type:assignment?'unequipItem':'equipItem',instanceId,heroId:assignment?.heroId??select.value as HeroId,slot:def.slot}),actions.inspectOnly||(!assignment&&!select.value)||!['ready','reward'].includes(s.phase),`dungeon-equip-${itemKey}`));}
       if('instanceId'in entry){
         const command:DungeonItemCommand={...dungeonBoundary(s),type:'discardEquipment',instanceId:entry.instanceId};
         const assignment=s.ownership.assignments.find(a=>a.instanceId===entry.instanceId);
@@ -295,7 +301,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
         row.append(button(`Discard ${def.label}`,()=>dialogs.showChoices('Discard charm?',`Permanently discard ${def.label}${assignment?` and unequip it from ${assignment.heroId}`:''}? No item or currency is received.`,[
           {id:'dungeon-discard-cancel',label:'Cancel',run:focus},
           {id:'dungeon-discard-confirm',label:'Discard charm',run:async()=>{await session.dispatch(command);focus();}},
-        ],focus),!['ready','reward'].includes(s.phase),`dungeon-discard-${itemKey}`));
+        ],focus),actions.inspectOnly||!['ready','reward'].includes(s.phase),`dungeon-discard-${itemKey}`));
       }
       inventory.append(row);
     }
@@ -314,9 +320,9 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     );
     after.append(travel);
     if(actions.recover)after.append(button('Save recovery',actions.recover,false,'dungeon-recovery'));
-    after.append(button('Start new dungeon',actions.restart,false,'dungeon-restart'));
+    if(actions.restart)after.append(button('Start new dungeon',actions.restart,false,'dungeon-restart'));
     if(actions.end)after.append(button('End Run',actions.end,false,'dungeon-end-run'));
-    const nav=el('nav');for(const [path,label] of [['run','Three-battle scenario'],['battle','Single battle'],['map','Map prototype']]){const a=el('a',label);a.href=`${import.meta.env.BASE_URL}${path}`;a.id=`dungeon-link-${path}`;nav.append(a);}after.append(nav);
+    if(!actions.inspectOnly){const nav=el('nav');for(const [path,label] of [['run','Three-battle scenario'],['battle','Single battle'],['map','Map prototype']]){const a=el('a',label);a.href=`${import.meta.env.BASE_URL}${path}`;a.id=`dungeon-link-${path}`;nav.append(a);}after.append(nav);}
   }
   mapView.fitPendingViewport();
   if (active && focusId && (document.activeElement !== active || active.matches(':disabled'))) {

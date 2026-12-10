@@ -154,18 +154,28 @@ export function admitClassFeatCombatOption(admission: LocalScope | null, context
  * caller, active-battle reader, save/replay certification or gate issuer here.
  */
 export function projectClassFeatBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return projectBattle(admission, source, base);
+  return isEntryPhase(source) ? projectBattle(admission, source, base) : null;
+}
+
+/** Character-sheet projection may inspect a saved reward without admitting combat. */
+export function projectLocalDungeonFeatParty(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
+  if (source.context.mode !== 'local-dungeon' || (source.phase !== 'ready' && source.phase !== 'reward')) return null;
+  return projectRoster(admission, source, base, false)?.party ?? null;
 }
 
 /** Explicit synthetic mechanics witness only; never use this for normal battle admission. */
 export function projectSyntheticFrostSnareBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return projectBattle(admission, source, base, true);
+  return isEntryPhase(source) ? projectBattle(admission, source, base, true) : null;
 }
 
-function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, syntheticFrost = false) {
+function isEntryPhase(source: BattleSource) {
+  return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
+}
+
+function projectRoster(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, syntheticFrost: boolean) {
   const { context } = source;
   if (!admission || !sameScope(admission, context) || !admission.checkpoint || admission.checkpoint !== source.checkpoint ||
-      source.hasActiveBattle !== false || source.phase !== (context.mode === 'local-dungeon' ? 'ready' : 'preparation') ||
+      source.hasActiveBattle !== false ||
       Object.hasOwn(base, 'classFeatBattle') || Object.hasOwn(base, 'classFeatPassive')) return null;
   const saved = decodeClassFeatSave(source.featText, context);
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
@@ -195,6 +205,14 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     party.push({ ...row, learned: learned.sort() });
   }
   if (syntheticFrost && !projectedSynthetic) return null;
+  return { party, pointBlank };
+}
+
+function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, syntheticFrost = false) {
+  const roster = projectRoster(admission, source, base, syntheticFrost);
+  if (!roster) return null;
+  const { party, pointBlank } = roster;
+  const { context } = source;
   const projected = projectProgression(party, base);
   const abilities = { ...projected.abilities };
   const l4Profiles = FIGHTER_L4.filter(([, profile]) => party[0].learned.includes(profile.id));

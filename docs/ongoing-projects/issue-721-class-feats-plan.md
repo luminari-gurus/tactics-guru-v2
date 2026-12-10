@@ -221,13 +221,30 @@ checkpoint or lost grant leaves the last resting save alone. A duplicate
 victory cannot award twice; after an uncertain writer result a future host
 must reread the tagged checkpoint before offering a retry. No live start,
 public flag, ranked identity, active save/resume or browser journey is added.
-The next host should hide/invalidate the Party entry while it owns any active
-preview and while a write is pending, then render from the newly decoded
-resting checkpoint and supply the existing Party launcher and chooser with
-that exact authority. On a reload before commit, resume the previous resting
-checkpoint, not an active fight or staged movement. The real launcher and
-single shared browser journey remain separate increments. Mage's incomplete
-pair stays unavailable without withholding the Fighter/Ranger offers.
+
+### Isolated local Party and chooser
+
+The explicit [development host](../../src/app/localDungeonFeatParty.ts) mounts
+the existing Dungeon Party, character sheet and chooser from the freshly
+decoded tagged checkpoint. It accepts one mount per issued disposable store;
+the exact grant/seed and resting state are required. It suppresses choices
+throughout an encounter preview and pending writes, checks the exact reviewed
+checkpoint again on Confirm and under the existing writer locks, and renders
+the result from storage. Defer is read-only. Character sheets show only
+confirmed active actions and starting signatures, not legacy auto-unlocks or
+design candidates. Mage's incomplete pair stays unavailable without
+withholding the complete Fighter/Ranger level-two pairs.
+
+The common Party/reward launcher port uses the actual saved phase; a reward
+can supply a character sheet but not a combat start. The first-floor proof
+currently produces ground loot, so the earned DOM witness exercises the
+reachable Party and sheet paths, not a fabricated pending reward. The host's
+map and legacy item/navigation actions are inspect-only; an injected dev
+controller supplies the existing cardinal-approach/encounter preview. Closing
+that uncommitted preview or remounting resumes the last resting checkpoint,
+not active combat. No URL flag, public entry or live storage is introduced.
+One shared browser journey remains to verify native dialog/focus, keyboard
+traversal and touch reachability using the genuine earned path.
 
 ## Fighter mechanics, first increment
 

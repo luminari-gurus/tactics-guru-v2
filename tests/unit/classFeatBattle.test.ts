@@ -2,7 +2,7 @@ import { afterEach, assert, it, expect, vi } from 'vitest';
 import { HERO_IDS } from '../../src/content/constants';
 import type { AbilityId, ContentCatalog } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFrostSnareBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle, projectLocalDungeonFeatParty, projectSyntheticFrostSnareBattle } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { CLASS_FEAT_PROGRESSION_VERSION, chooseClassFeatCandidate, freshClassFeatLedger, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
@@ -581,6 +581,13 @@ it('confirms, reloads and executes only the selected Total Defense with no roll'
   expect(projectClassFeatBattle({...admission,checkpoint:'other'},source,base)).toBeNull();
   expect(projectClassFeatBattle(admission,{...source,phase:'reward'},base)).toBeNull();
   const view=projectClassFeatBattle(admission,source,base); assert(view);
+  // Character sheet presentation may show exactly the learned roster at a
+  // reward screen; that is not admission to start or resume combat there.
+  const reward={...source,phase:'reward' as const};
+  expect(projectLocalDungeonFeatParty(admission,reward,base)).toEqual(view.party);
+  expect(projectLocalDungeonFeatParty({...admission,checkpoint:'other'},reward,base)).toBeNull();
+  expect(projectLocalDungeonFeatParty(admission,{...reward,hasActiveBattle:true},base)).toBeNull();
+  expect(projectLocalDungeonFeatParty(admission,{...reward,phase:'battle'},base)).toBeNull();
   const {catalog}=view,{initial,fighter,log,advance}=preparedBattle(view);
   expect(view.party[0].learned).toEqual(['ability:basic_attack','ability:guarded_strike','ability:second_wind','ability:total_defense']);
   expect(catalog.abilities[power.abilityId]).toBeUndefined();

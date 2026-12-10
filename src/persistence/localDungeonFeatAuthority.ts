@@ -62,7 +62,19 @@ export async function provisionLocalDungeonFeatTestRun(storage: LocalFeatStorage
 export function localDungeonFeatAuthority(storage: LocalFeatStorage,
   expected: LocalDungeonFeatScope, admission: Admission): ClassFeatChoiceAuthority {
   const scope = { ...expected };
-  const writer = localDungeonFeatRevisions(storage, scope);
+  return choiceAuthority(localDungeonFeatRevisions(storage, scope), scope, admission);
+}
+
+/** Use the issued dev handle for both the advisory read and the locked choice mutation. */
+export function localDungeonFeatTestChoiceAuthority(storage: LocalFeatStorage,
+  expected: LocalDungeonFeatScope, admission: Admission): ClassFeatChoiceAuthority | null {
+  const scope = Object.freeze({ ...expected });
+  const writer = localDungeonFeatTestRevisions(storage, scope);
+  return writer && choiceAuthority(writer, scope, admission);
+}
+
+function choiceAuthority(writer: ReturnType<typeof localDungeonFeatRevisions>, scope: LocalDungeonFeatScope,
+  admission: Admission): ClassFeatChoiceAuthority {
   return {
     async read() {
       if (!admission.localOnly(scope)) return null;
