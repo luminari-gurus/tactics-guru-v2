@@ -630,6 +630,25 @@ ledger, and resolves only that option during the next victory. The existing
 synthetic incoming-caster witness retains the split/all-blocked missile proof.
 No public start, saved active fight, legacy or ranked identity is changed.
 
+### Mage L4: Scorching Ray mechanics
+
+F2a follows the [3.5e SRD spell](https://www.d20srd.org/srd/spells/scorchingRay.htm)
+for one standard action, a close-range ray with an attack roll, and 4d6 fire
+on a hit, without a saving throw. The initial game adaptation uses one cast
+per encounter against one living hostile at Manhattan range 1–4 with line of
+sight. It uses regular AC and the existing accuracy, elevation, Mark, and
+natural-1/natural-20 rules instead of touch AC. It spends no movement. The
+single ray deals no damage on a miss, which still spends the use. A hit rolls
+exactly four seeded d6 in order; a critical doubles that total. Flat Power and
+height damage do not add to the spell, and this increment adds no resistance
+rules, extra rays, or split targeting.
+
+The witness requires an exact previously selected L4 Ray in a synthetic local
+Dungeon ledger with a valid L2 Mage pick. It keeps the Mage's selected L2
+spell and existing Magic Missile level scaling. An unpicked Mage cannot cast
+it. This does not add a choice or a new battle entry point; Mage L4 remains
+unavailable until False Life is implemented and both options qualify together.
+
 ## Compatibility and rollout boundary
 
 1. Create an explicit new progression policy and separate legacy admission/projection **before** enabling the catalog. Existing active local/short-run games must continue with their old saves, learned actions, XP cap and legal commands. Preserve primary/backup bytes and recovery/export on read/validation failure; never "repair" by removing earned actions or auto-choosing replacements. New standing records, direct standalone starts and old ranked replays do not share a mutable global policy.

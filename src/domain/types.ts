@@ -25,6 +25,8 @@ export type UnitState = {
   /** Scoped Mage cast with its one encounter use, including after expiry. */
   readonly mageShield?: { readonly castRound: number; readonly remaining: 0 | 1 | 2 };
   readonly secondWindUsed?: true;
+  /** Present only after the one scoped Scorching Ray cast in this encounter. */
+  readonly scorchingRayUsed?: true;
   /** Present on Shamans in capped dungeon battles, including when exhausted. */
   readonly healGoblinRemaining?: number;
   /** One living opposing Fighter; expires after this unit's next accepted endTurn. */

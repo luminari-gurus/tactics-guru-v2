@@ -74,6 +74,12 @@ export function previewText(preview: ActionPreview): string {
       preview.push ? ` · push blocked (${preview.push.reason})` : '';
     return `Hit ${chance}% · attack ${accuracy} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${push} · uses action${breakdown}`;
   }
+  if ('kind' in preview && preview.kind==='scorchingRay') {
+    const {dice,sides,damageType}=preview.scorchingRay, {bonus,armorClass,bonusBreakdown}=preview.roll;
+    const chance = hitPercent(bonus,armorClass);
+    const breakdown = attackBonusText(bonusBreakdown, ' (consumed on roll)');
+    return `Hit ${chance}% · attack ${signedAccuracy(bonus)} vs AC ${armorClass} · ${dice}d${sides} ${damageType} damage (double on critical) · uses action and 1 battle use${breakdown}`;
+  }
   if ('missileCount' in preview) return preview.blockedMissiles
     ? `Shield blocks ${preview.blockedMissiles.length} of ${preview.missileCount} · ${preview.minDamage}–${preview.maxDamage} force damage per unblocked missile · uses action`
     : `Automatic hit · ${preview.missileCount} ${preview.missileCount===1?'missile':'missiles'} · ${preview.minDamage}–${preview.maxDamage} force damage each · uses action`;
