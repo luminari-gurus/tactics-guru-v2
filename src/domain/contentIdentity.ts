@@ -31,6 +31,7 @@ export function hashJson(value: unknown): string {
 /** Hash an already serialized canonical JSON document. */
 export function hashCanonical(json: string): string {
   // Save envelopes are predominantly ASCII, which is already its UTF-8 byte sequence.
+  // oxlint-disable-next-line no-control-regex -- intentional ASCII fast-path check
   const binary = /[^\x00-\x7f]/.test(json)
     ? encodeURIComponent(json).replace(/%([0-9A-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
     : json;
