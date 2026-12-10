@@ -20,6 +20,8 @@ Keep one formatter because two live renderers need the same item-defined wording
 
 ## Proof and estimate
 
-Use `npm run build`, then select and run only the two named Revive Kit cases in `playwright.regression.config.ts` with `--project=desktop --project=portrait-webkit` (start with `--list` and confirm both profiles and both tests are selected). If qualifying a later implementation PR, follow [the verification policy](../verification-policy.md) for the required aggregate check and record the tested revision. This handoff changes documentation only; no gameplay implementation or browser verification is claimed.
+Run `npm run verify:pr` for the required aggregate. Select the two Revive Kit cases with `-g "Revive Kit"`: desktop Chromium uses `playwright.regression.config.ts --project=desktop`; portrait WebKit uses `playwright.exploration.config.ts --project=portrait-webkit`. The regression config does not itself define WebKit projects.
+
+Implementation is in place under [the OpenSpec change](../../openspec/changes/issue-758-dungeon-revive-kit-copy/proposal.md). A legal domain replay identified seed 5 for the all-standing owned-kit scenario; seed 13 remains the legacy reward/fallen Mage witness. Browser and PR verification are pending. On the Windows worktree, WSL uses Windows Git for commit identity because Linux Git cannot read the worktree pointer's drive-letter path.
 
 Estimated agent implementation and focused verification: **45–75 minutes**, assuming dependencies and both browsers are installed. CI queue time is separate. **Open questions:** None requiring a product decision; choose the smallest valid all-standing fixture during implementation.
