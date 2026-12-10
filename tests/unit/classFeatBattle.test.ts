@@ -737,7 +737,15 @@ it('refuses unsupported prior picks, pair drift and forged or stale Ranger selec
   const prior=await rangerL4Fixture(undefined,rangerIds[0],{unsupportedMage:true});
   expect(await commitClassFeatChoice(prior.authority(),{...prior.request,candidateId:pointBlank}))
     .toEqual({ok:false,reason:'optionNotActive'});
+  expect(await commitClassFeatChoice(prior.authority(),{...prior.request,candidateId:rangerIds[1]}))
+    .toEqual({ok:false,reason:'optionNotActive'});
   const blockedLedger=decodeClassFeatSave(prior.source.featText,prior.source.context); assert(blockedLedger.ok);
+  const carried=chooseClassFeatCandidate(blockedLedger.ledgers[1],{heroId:'ranger',earnedTier:4,candidateId:rangerIds[1]});
+  assert(carried.ok);
+  const carriedPatch=encodeClassFeatSave([blockedLedger.ledgers[0],carried.ledger,blockedLedger.ledgers[2]],
+    {...prior.source.context,revision:6}); assert(carriedPatch.ok);
+  expect(await prior.authority().compareAndSwap(prior.source.checkpoint,{revision:6,featText:carriedPatch.text},
+    {...prior.request,candidateId:rangerIds[1]})).toBe('failed');
   const proposed=chooseClassFeatCandidate(blockedLedger.ledgers[1],{heroId:'ranger',earnedTier:4,candidateId:pointBlank});
   assert(proposed.ok);
   const patchedPrior=encodeClassFeatSave([blockedLedger.ledgers[0],proposed.ledger,blockedLedger.ledgers[2]],

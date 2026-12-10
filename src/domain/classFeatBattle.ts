@@ -124,15 +124,23 @@ function projectedFrostSnare(base: ContentCatalog, heroId: HeroId, candidateId: 
 export function admitClassFeatCombatOption(admission: LocalScope | null, context: ClassFeatSaveContext, base: ContentCatalog,
   heroId: HeroId, candidateId: string, featText?: string): ReturnType<ClassFeatChoiceAuthority['admitOption']> {
   if (!sameScope(admission, context)) return 'inactive';
-  if (heroId === 'ranger' && isRangerL4(candidateId)) {
-    if (!rangerL4Available(context.mode,base)) return 'unimplemented';
-    const prior = decodeClassFeatSave(featText,context);
-    if (!prior.ok ||
-        !nextClassFeatOffer(prior.ledgers[HERO_IDS.indexOf('ranger')])?.options.some(option=>option.id===candidateId) ||
-        !prior.ledgers.every(ledger=>ledger.picks.every(({candidateId})=>
-          (ledger.heroId === 'ranger' && candidateId === POINT_BLANK_SHOT.id) ||
-          implementedAction(context.mode,base,ledger.heroId,candidateId) !== null))) return 'inactive';
-    return 'admitted';
+  if (heroId === 'ranger') {
+    const l4Candidate = isRangerL4(candidateId);
+    if (l4Candidate && !rangerL4Available(context.mode,base)) return 'unimplemented';
+    if (l4Candidate || (context.mode === 'local-dungeon' && featText !== undefined)) {
+      const prior = decodeClassFeatSave(featText,context);
+      if (!prior.ok) return 'inactive';
+      const offer = nextClassFeatOffer(prior.ledgers[HERO_IDS.indexOf('ranger')]);
+      // A carried L2 option still spends the newer slot and must not write
+      // into a prior roster that the qualified battle projection cannot load.
+      if (l4Candidate || (offer?.earnedTier ?? 0) >= 4) {
+        if (!offer?.options.some(option=>option.id===candidateId) ||
+            !prior.ledgers.every(ledger=>ledger.picks.every(({candidateId})=>
+              (ledger.heroId === 'ranger' && candidateId === POINT_BLANK_SHOT.id && rangerL4Available(context.mode,base)) ||
+              implementedAction(context.mode,base,ledger.heroId,candidateId) !== null))) return 'inactive';
+      }
+      if (l4Candidate) return 'admitted';
+    }
   }
   return implementedAction(context.mode, base, heroId, candidateId) ? 'admitted' : 'unimplemented';
 }
