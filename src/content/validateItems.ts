@@ -1,7 +1,7 @@
-import { HERO_IDS } from './constants';
-import { ITEM_BOUNDS, isEquipmentSlot, type ItemCatalog, type ItemDef, type ItemId } from './itemTypes';
-import { isIntegerIn } from '../domain/rng';
-import { hasShape, isDenseArray, isPlainRecord } from '../domain/validation';
+import { HERO_IDS } from './constants.ts';
+import { ITEM_BOUNDS, isEquipmentSlot, type ItemCatalog, type ItemDef, type ItemId } from './itemTypes.ts';
+import { isIntegerIn } from '../domain/rng.ts';
+import { hasShape, isDenseArray, isPlainRecord } from '../domain/validation.ts';
 
 export interface ItemError { readonly path: string; readonly message: string }
 export type ItemValidation = { readonly ok: true; readonly catalog: ItemCatalog } |

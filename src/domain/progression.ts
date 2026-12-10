@@ -1,8 +1,8 @@
-import { HERO_PROGRESSION as rules } from '../content/progression';
-import { HERO_IDS } from '../content/constants';
-import type { AbilityId, ContentCatalog, HeroId } from '../content/types';
-import { hasShape, isDenseArray } from './validation';
-import { isIntegerIn } from './rng';
+import { HERO_PROGRESSION as rules } from '../content/progression.ts';
+import { HERO_IDS } from '../content/constants.ts';
+import type { AbilityId, ContentCatalog, HeroId } from '../content/types.ts';
+import { hasShape, isDenseArray } from './validation.ts';
+import { isIntegerIn } from './rng.ts';
 
 export interface ProgressHero {
   readonly heroId: HeroId; readonly hp: number; readonly xp: number;

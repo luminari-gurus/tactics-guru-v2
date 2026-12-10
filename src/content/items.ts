@@ -1,6 +1,6 @@
-import { HERO_IDS } from './constants';
-import type { ItemCatalog } from './itemTypes';
-import { validateItems } from './validateItems';
+import { HERO_IDS } from './constants.ts';
+import type { ItemCatalog } from './itemTypes.ts';
+import { validateItems } from './validateItems.ts';
 
 export const HEALING_DRAUGHT_ID = 'item:healing_draught';
 export const HEALING_DRAUGHT_HP = 6;

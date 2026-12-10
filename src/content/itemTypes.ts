@@ -1,4 +1,4 @@
-import type { HeroId } from './types';
+import type { HeroId } from './types.ts';
 
 export type ItemId = `item:${string}`;
 export const EQUIPMENT_SLOTS = { charm: 'Charm' } as const;

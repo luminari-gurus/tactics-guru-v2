@@ -1,8 +1,8 @@
-import type { ContentCatalog, EntangleAbility, MapRecord } from '../content/types';
-import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
-import { manhattanDistance } from './targeting';
-import type { UnitState } from './types';
-import { hasShape } from './validation';
+import type { ContentCatalog, EntangleAbility, MapRecord } from '../content/types.ts';
+import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope.ts';
+import { manhattanDistance } from './targeting.ts';
+import type { UnitState } from './types.ts';
+import { hasShape } from './validation.ts';
 
 export const ENTANGLE_CANDIDATE = 'class-feat:ranger:entangle';
 export const ENTANGLE = Object.freeze({

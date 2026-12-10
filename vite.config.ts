@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import { battleAssets } from './src/content/assets.ts';
-import { regionalTerrainAssets } from './src/content/regionalTerrain';
+import { regionalTerrainAssets } from './src/content/regionalTerrain.ts';
 import { desertAssets } from './src/content/desertAssets.ts';
 import { forestBossAssets } from './src/content/forestBosses.ts';
 import { forestFamilyAssets } from './src/content/forestFamily.ts';

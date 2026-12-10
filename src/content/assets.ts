@@ -1,5 +1,5 @@
-import { TERRAIN_TEXTURE_SPEC } from './constants';
-import type { AssetId, AssetRecord } from './types';
+import { TERRAIN_TEXTURE_SPEC } from './constants.ts';
+import type { AssetId, AssetRecord } from './types.ts';
 
 export const battleAssets = {
   "asset:terrain_grass": {

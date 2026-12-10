@@ -1,4 +1,4 @@
-import type { MapRecord } from './types';
+import type { MapRecord } from './types.ts';
 
 /** Fixed crossing: water at y=5/6, two dry approaches at x=3/8, forest cover. */
 export const woodlandCrossing: MapRecord = {

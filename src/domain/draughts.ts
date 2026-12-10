@@ -1,10 +1,10 @@
-import { HERO_IDS } from '../content/constants';
-import { ITEM_BOUNDS, type ItemCatalog, type ItemOwnership } from '../content/itemTypes';
-import { HEALING_DRAUGHT_HP, HEALING_DRAUGHT_ID } from '../content/items';
-import type { HeroId } from '../content/types';
-import { isIntegerIn } from './rng';
-import type { BattleState, UnitState } from './types';
-import { hasShape } from './validation';
+import { HERO_IDS } from '../content/constants.ts';
+import { ITEM_BOUNDS, type ItemCatalog, type ItemOwnership } from '../content/itemTypes.ts';
+import { HEALING_DRAUGHT_HP, HEALING_DRAUGHT_ID } from '../content/items.ts';
+import type { HeroId } from '../content/types.ts';
+import { isIntegerIn } from './rng.ts';
+import type { BattleState, UnitState } from './types.ts';
+import { hasShape } from './validation.ts';
 
 /** Run/dungeon ownership is held at entry until the encounter settles. */
 export interface DraughtLedger {

@@ -1,6 +1,6 @@
-import { shieldBash } from './abilities';
-import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, MapRecord, SpawnRecord } from './types';
-import { woodlandCrossing } from './woodlandCrossing';
+import { shieldBash } from './abilities.ts';
+import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, MapRecord, SpawnRecord } from './types.ts';
+import { woodlandCrossing } from './woodlandCrossing.ts';
 
 const warrior = {
   id: 'hobgoblin_warrior', kind: 'enemy',
