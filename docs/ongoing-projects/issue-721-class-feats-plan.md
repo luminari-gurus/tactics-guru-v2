@@ -211,6 +211,38 @@ the existing short-run choice authority, reloads it and executes only the
 chosen action through shared preview and dispatch. The actual player/HUD
 journey remains required before rollout.
 
+## Ranger mechanics, first increment
+
+E1a under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)
+qualifies **Mark Target** and **Pinning Shot** together through the same reviewed
+local combat projection. They retain the existing
+[Ranger game effects](../signature-abilities.md#ranger-progression-164) rather
+than claiming new named SRD feats. The Ranger may choose either with an earned
+level-two pick and no preceding feat, attribute, spell rank or equipment
+requirement. High Shot remains the unchanged starting signature.
+
+Both options spend one action on a living hostile at Manhattan range 2–5
+with line of sight. Neither hits for damage, rolls dice, adds a use cap, or ends
+the turn. Reject invalid targets or spent actions without applying an effect.
+
+- **Mark Target:** one non-stacking Mark per enemy. The next accepted player
+  attack roll against that enemy gains +2 accuracy and consumes the Mark,
+  even on a miss. This can add up to two hit faces on a d20 attack,
+  but gain nothing from an automatic hit like Magic Missile. No turn countdown;
+  the original source/target defeat cleanup still applies.
+- **Pinning Shot:** block ordinary movement through the enemy's next accepted
+  turn end, or until source/target defeat. An already blocked target cannot be
+  refreshed or stacked. This can deny a melee approach for a turn, but does
+  not prevent legal in-place attacks or grant immunity to forced movement.
+
+Only the confirmed option joins the scoped combat catalog. Both approved
+profiles must still qualify when the choice is written; losing support for
+either refuses the pair rather than exposing a one-option decision. Legacy
+Mark remains an automatic level-two grant and legacy Pin stays at level
+three. The saved-confirmation/reload witness resolves both effects through
+the existing battle path, including Mark consumption and Pin expiry. No
+startup, HUD, active-battle save, or ranked integration is enabled.
+
 ## Compatibility and rollout boundary
 
 1. Create an explicit new progression policy and separate legacy admission/projection **before** enabling the catalog. Existing active local/short-run games must continue with their old saves, learned actions, XP cap and legal commands. Preserve primary/backup bytes and recovery/export on read/validation failure; never "repair" by removing earned actions or auto-choosing replacements. New standing records, direct standalone starts and old ranked replays do not share a mutable global policy.

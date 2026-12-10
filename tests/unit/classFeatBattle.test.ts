@@ -19,9 +19,11 @@ import { runContext } from '../helpers/runItemFixtures';
 
 const map = runContext.catalog.maps['map:forest_ruins'];
 const base = { ...runContext.catalog, maps: { ...runContext.catalog.maps, [map.id]: {
-  ...map, cells: map.cells.map(cell => ({ ...cell, terrainId: 'grass' as const })),
+  ...map, cells: map.cells.map(cell => ({ ...cell, terrainId: cell.x === 3 && cell.y === 6 ? 'forest' as const : 'grass' as const })),
   spawns: map.spawns.map(spawn => spawn.id === 4 ? { ...spawn, x: 1, y: 7 }
-    : spawn.id === 2 ? { ...spawn, x: 2, y: 7 } : spawn),
+    : spawn.id === 2 ? { ...spawn, x: 2, y: 7 }
+    : spawn.id === 5 ? { ...spawn, x: 5, y: 5 }
+    : spawn.id === 6 ? { ...spawn, x: 4, y: 7 } : spawn),
 } } };
 const scope = { policy:CLASS_FEAT_PROGRESSION_VERSION, mode:'short-run', runId:'fighter-pair' } as const;
 // Synthetic final preparation after two 30-XP victories; not proof of a completed run.
@@ -35,26 +37,30 @@ const ids = ['class-feat:fighter:second-wind','class-feat:fighter:taunt'] as con
 const wait = (unitId:number)=>({type:'endTurn',unitId} as const);
 afterEach(()=>vi.unstubAllGlobals());
 
-function fixture() {
-  const encoded=encodeClassFeatSave(pending,context); assert(encoded.ok);
+function fixture(runId: string = scope.runId) {
+  const expected = { ...scope, runId }, original = { ...context, runId };
+  const encoded=encodeClassFeatSave(pending,original); assert(encoded.ok);
   const text=encodeShortRunFeatSnapshot({ phase:'preparation', seed:17, revision:4, encounterIndex:2, party,
-    items:{ offer:null, ownership:emptyItemOwnership(), itemRevision:0 }, featText:encoded.text },scope,runContext);
+    items:{ offer:null, ownership:emptyItemOwnership(), itemRevision:0 }, featText:encoded.text },expected,runContext);
   assert(text);
   const memory = new Map<string,string>([[RUN_STORAGE_KEYS.primary,text]]);
   const storage = { getItem:(key:string)=>memory.get(key)??null, setItem:(key:string,text:string)=>void memory.set(key,text),
     removeItem:()=>{throw Error('not part of the feat confirmation');} };
-  vi.stubGlobal('navigator',{ locks:{ request:async (_key:string,_options:unknown,run:(lock:object)=>unknown)=>run({}) } });
-  const authority=()=>shortRunFeatAuthority(createRunStorage(runContext,()=>storage),scope,runContext,{
-    optedIn:()=>true, option:(ctx,heroId,id)=>admitClassFeatCombatOption(context,ctx,base,heroId,id),
+  let profile=base, onLock=()=>{};
+  vi.stubGlobal('navigator',{ locks:{ request:async (_key:string,_options:unknown,run:(lock:object)=>unknown)=>{
+    onLock(); return run({});
+  } } });
+  const authority=()=>shortRunFeatAuthority(createRunStorage(runContext,()=>storage),expected,runContext,{
+    optedIn:()=>true, option:(ctx,heroId,id)=>admitClassFeatCombatOption(original,ctx,profile,heroId,id),
   });
   const read=async()=>{
-    const saved=decodeShortRunFeatSnapshot(memory.get(RUN_STORAGE_KEYS.primary),scope,runContext);
+    const saved=decodeShortRunFeatSnapshot(memory.get(RUN_STORAGE_KEYS.primary),expected,runContext);
     const source=await authority().read(); assert(saved && source);
     const { checkpoint, context:{ revision } }=source;
-    const admission={ ...scope, checkpoint, revision };
+    const admission={ ...expected, checkpoint, revision };
     return { admission, source:{...source, party:saved.snapshot.party} };
   };
-  return {read, authority, text, memory};
+  return {read, authority, text, memory, replaceProfileOnLock:(next:typeof base)=>{onLock=()=>{profile=next;};}};
 }
 
 function preparedBattle(view: { readonly catalog: ContentCatalog; readonly party: readonly ProgressHero[] }) {
@@ -171,8 +177,8 @@ it('fails closed on inactive/mixed entry, wrong-class/unsupported options and in
   expect(projectClassFeatBattle(admission,{...source,featText:forged},base)).toBeNull();
 
   // A structurally valid design choice is not necessarily implemented yet.
-  const unsupported=encodeClassFeatSave([pending[0],{...pending[1],
-    picks:[{earnedTier:2,candidateId:'class-feat:ranger:mark-target'}]},pending[2]],context); assert(unsupported.ok);
+  const unsupported=encodeClassFeatSave([...pending.slice(0,2),{...pending[2],
+    picks:[{earnedTier:2,candidateId:'class-feat:mage:frost-snare'}]}],context); assert(unsupported.ok);
   expect(decodeClassFeatSave(unsupported.text,context).ok).toBe(true);
   expect(projectClassFeatBattle(admission,{...source,featText:unsupported.text},base)).toBeNull();
   expect(projectClassFeatBattle(admission,{...source,featText:encoded.text},incomplete)).toBeNull();
@@ -198,4 +204,93 @@ it('keeps only starting actions for a high-level Dungeon party with deferred cho
   expect(view.catalog.abilities['ability:magic_missile']).toMatchObject({casterLevel:20});
   const automatic: readonly AbilityId[] = [secondWind.abilityId,taunt.abilityId,'ability:mark_target','ability:pinning_shot','ability:frost_snare'];
   for (const id of automatic) expect(view.catalog.abilities[id]).toBeUndefined();
+});
+
+const mark = { type:'useAbility', unitId:2, abilityId:'ability:mark_target', target:{unitId:6} } as const;
+const pin = { ...mark, abilityId:'ability:pinning_shot' } as const;
+const highShot = { ...mark, abilityId:'ability:high_shot' } as const;
+const rangerIds = ['class-feat:ranger:mark-target','class-feat:ranger:pinning-shot'] as const;
+const rangerRun = 'ranger-pair';
+
+it.each(rangerIds)('confirms and reloads %s, admitting exactly that Ranger action', async candidateId=>{
+  const f=fixture(rangerRun), old=await f.read();
+  const starting=projectClassFeatBattle(old.admission,old.source,base); assert(starting);
+  expect(starting.party[1].learned).toEqual(['ability:basic_attack','ability:high_shot']);
+  const ready=preparedBattle(starting), ranger=ready.advance(ready.fighter,2);
+  expect(previewAbility(ranger,highShot,starting.catalog).ok).toBe(true);
+  for (const command of [mark,pin])
+    expect(dispatch(ranger,command,starting.catalog)).toEqual({ok:false,reason:'unknownAbility'});
+  expect(nextClassFeatOffer(pending[1])?.options.map(({id})=>id)).toEqual(rangerIds);
+  for (const id of rangerIds)
+    expect(admitClassFeatCombatOption(old.admission,old.source.context,base,'ranger',id)).toBe('admitted');
+
+  const request={ mode:scope.mode, runId:rangerRun, revision:4, heroId:'ranger', earnedTier:2, candidateId };
+  expect(await commitClassFeatChoice(f.authority(),{...request,heroId:'fighter'})).toEqual({ok:false,reason:'wrongHero'});
+  expect(await commitClassFeatChoice(f.authority(),request)).toEqual({ok:true,revision:5});
+  expect(f.memory.get(RUN_STORAGE_KEYS.backup)).toBe(f.text);
+  const {admission,source}=await f.read();
+  const view=projectClassFeatBattle(admission,source,base); assert(view);
+  const {catalog}=view, {initial,fighter,log,advance}=preparedBattle(view);
+  const active=advance(fighter,2), isMark=candidateId===rangerIds[0];
+  const command=isMark?mark:pin, other=isMark?pin:mark;
+  expect(projectClassFeatBattle(old.admission,source,base)).toBeNull();
+  expect(view.party[1].learned).toEqual(['ability:basic_attack','ability:high_shot',command.abilityId]);
+  expect(catalog.abilities[command.abilityId]?.requiredLevel).toBe(2);
+  expect(catalog.abilities['ability:high_shot']).toEqual(base.abilities['ability:high_shot']);
+  expect(dispatch(active,other,catalog)).toEqual({ok:false,reason:'unknownAbility'});
+  expect(dispatch(fighter,{...command,unitId:1},catalog)).toEqual({ok:false,reason:'abilityNotOwned'});
+
+  const before=structuredClone(active);
+  for (const [target,reason] of [[1,'sameSide'],[4,'outOfRange'],[5,'blockedLos']] as const) {
+    const invalid={...command,target:{unitId:target}};
+    expect(previewAbility(active,invalid,catalog)).toEqual({ok:false,reason});
+    expect(dispatch(active,invalid,catalog)).toEqual({ok:false,reason});
+  }
+  expect(previewAbility(active,command,catalog)).toMatchObject({ok:true,kind:isMark?'markTarget':'pinningShot',sourceId:2,targetId:6});
+  const cast=dispatch(active,command,catalog); assert(cast.ok);
+  expect(active).toEqual(before);
+  expect(cast.state.rng).toEqual(active.rng);
+  expect(cast.state.units.map(u=>u.hp)).toEqual(active.units.map(u=>u.hp));
+  expect(cast.events).toEqual([{type:'abilityUsed',unitId:2,abilityId:command.abilityId,target:command.target},
+    isMark?{type:'marked',unitId:6,sourceId:2}:{type:'movementBlocked',unitId:6,sourceId:2,abilityId:pin.abilityId}]);
+  expect(dispatch(cast.state,command,catalog)).toEqual({ok:false,reason:'alreadyActed'});
+  expect(replayCommandSequence(initial,[...log,command],catalog)).toMatchObject({ok:true,state:cast.state});
+
+  if (isMark) {
+    const next=advance(cast.state,2,true);
+    expect(previewAbility(next,highShot,catalog)).toMatchObject({ok:true,markBonus:2});
+    const hit=dispatch(next,highShot,catalog); assert(hit.ok);
+    expect(hit.events).toContainEqual({type:'markConsumed',unitId:6,sourceId:2});
+    expect(hit.state.units.find(unit=>unit.id===6)?.markedBy).toBeUndefined();
+  } else {
+    const next=advance(cast.state,6);
+    const move={type:'move',unitId:6,to:{x:4,y:8}} as const;
+    expect(dispatch(next,move,catalog)).toEqual({ok:false,reason:'immobilized'});
+    const expired=dispatch(next,wait(6),catalog); assert(expired.ok);
+    expect(expired.events).toContainEqual({type:'movementBlockExpired',unitId:6,sourceId:2,abilityId:pin.abilityId});
+    expect(dispatch(advance(expired.state,6),move,catalog).ok).toBe(true);
+  }
+
+  const oldParty=HERO_IDS.map(heroId=>progressHero(heroId,60,10,base)), legacy=projectProgression(oldParty,base);
+  expect(legacy.abilities[mark.abilityId]?.requiredLevel).toBe(2);
+  expect(legacy.abilities[pin.abilityId]).toBeUndefined();
+  expect(progressHero('ranger',180,10,base).learned).toContain(pin.abilityId);
+  expect(base.abilities[pin.abilityId]?.requiredLevel).toBe(3);
+});
+
+it('revokes a Ranger candidate before the existing writer can persist it',async()=>{
+  const f=fixture(rangerRun), {admission,source}=await f.read();
+  const profile=base.abilities[pin.abilityId]; assert(profile?.kind==='pinningShot');
+  const changed={...base,abilities:{...base.abilities,[pin.abilityId]:{...profile,rangeMin:1}}};
+  for (const candidateId of rangerIds)
+    expect(admitClassFeatCombatOption(admission,source.context,changed,'ranger',candidateId)).toBe('unimplemented');
+  expect(admitClassFeatCombatOption(admission,source.context,changed,'fighter',ids[0])).toBe('admitted');
+
+  f.replaceProfileOnLock(changed);
+  const result=await commitClassFeatChoice(f.authority(),{
+    mode:scope.mode,runId:rangerRun,revision:4,heroId:'ranger',earnedTier:2,candidateId:rangerIds[0],
+  });
+  expect(result).toEqual({ok:false,reason:'writeFailed'});
+  expect(f.memory.get(RUN_STORAGE_KEYS.primary)).toBe(f.text);
+  expect(f.memory.has(RUN_STORAGE_KEYS.backup)).toBe(false);
 });
