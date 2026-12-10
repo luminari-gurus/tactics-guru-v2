@@ -30,11 +30,22 @@ export function readFeatEntry(port: FeatEntryPort | undefined, boundary: EntryBo
         entry.revision !== boundary.revision || entry.phase !== boundary.phase) return null;
     const heroes = new Set<HeroId>();
     const offers: FeatPickerOffer[] = [];
+    // Fresh short runs can reach only the first feat tier before the boss.
+    const maxTier = boundary.mode === 'short-run' ? 2 : 20;
     for (const offer of entry.offers) {
       if (offer.mode !== boundary.mode || offer.runId !== boundary.runId || offer.revision !== boundary.revision ||
-          !HERO_IDS.includes(offer.heroId) || heroes.has(offer.heroId) || !Number.isSafeInteger(offer.remaining) || offer.remaining < 1 || offer.remaining > 10 ||
-          !Number.isSafeInteger(offer.tier) || offer.tier < 2 || offer.tier > 20 || offer.tier % 2 ||
-          offer.cards.some(card=>!Number.isSafeInteger(card.tier) || card.tier < 2 || card.tier > offer.tier || card.tier % 2)) return null;
+          !HERO_IDS.includes(offer.heroId) || heroes.has(offer.heroId) ||
+          !Number.isSafeInteger(offer.tier) || offer.tier < 2 || offer.tier > maxTier || offer.tier % 2 ||
+          !Number.isSafeInteger(offer.remaining) || offer.remaining < 1 ||
+          offer.remaining > 1 + (maxTier - offer.tier) / 2) return null;
+      // The picker identifies previews and commits by ID; two display cards
+      // must never point to one indistinguishable choice.
+      const ids = new Set<string>();
+      for (const card of offer.cards) {
+        if (!Number.isSafeInteger(card.tier) || card.tier < 2 || card.tier > offer.tier || card.tier % 2 ||
+            typeof card.id !== 'string' || !card.id.trim() || ids.has(card.id)) return null;
+        ids.add(card.id);
+      }
       heroes.add(offer.heroId);
       if (offer.cards.length) offers.push(offer);
     }

@@ -45,6 +45,21 @@ describe('trusted resting feat entry',()=>{
     expect(readFeatEntry(setup([offer,{...offer,tier:4}]).port,boundary)).toBeNull();
   });
 
+  it('rejects ambiguous card IDs and impossible pending counts before they reach the picker',()=>{
+    const duplicated={...offer,cards:[offer.cards[0],{...offer.cards[0],label:'Different displayed feat'}]};
+    const emptyId={...offer,cards:[{...offer.cards[0],id:''}]};
+    for(const bad of [duplicated,emptyId,{...offer,tier:20,remaining:2}])
+      expect(readFeatEntry(setup([bad]).port,boundary)).toBeNull();
+    const valid={...offer,tier:20,remaining:1};
+    expect(readFeatEntry(setup([valid]).port,boundary)).toEqual({pending:1,offers:[valid]});
+    const short={...boundary,mode:'short-run',phase:'preparation'} as const;
+    const f=setup();
+    for(const bad of [{...offer,remaining:2},{...offer,tier:4,remaining:1}]){
+      f.replace({...short,kind:'opt-in-local-feats',offers:[{...bad,mode:short.mode}]});
+      expect(readFeatEntry(f.port,short)).toBeNull();
+    }
+  });
+
   it('opens the same grouped optional Party/reward UI and re-reads before choosing a hero',()=>{
     const f=setup(), resolve=vi.fn(()=>null);
     let current=boundary as {mode:'local-dungeon';phase:'ready'|'reward';runId:string;revision:number};
