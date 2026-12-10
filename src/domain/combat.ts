@@ -13,6 +13,7 @@ import { POWER_ATTACK, isScopedPowerAttack } from './powerAttack';
 import { pointBlankShotBonus } from './pointBlankShot';
 import { rollDie } from './rng';
 import { RAPID_SHOT } from './rapidShot';
+import { SCORCHING_RAY, scopedScorchingRayProfile } from './scorchingRay';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
 import { scopedTotalDefenseProfile } from './totalDefense';
 import type { BattleEvent, BattleState, Command, CommandResult, Entangled, Rejection, UnitState } from './types';
@@ -20,31 +21,43 @@ import type { BattleEvent, BattleState, Command, CommandResult, Entangled, Rejec
 const stats = (catalog: ContentCatalog, u: UnitState) => u.side === 'player' ? catalog.heroes[u.defId].stats : catalog.enemies[u.defId].stats;
 const elevation = (catalog: ContentCatalog, state: BattleState, u: UnitState) =>
   catalog.maps[state.mapId].cells.find(c => c.x === u.cell.x && c.y === u.cell.y)!.elevation;
-export type AttackPreview = { readonly ok: true; readonly command: Extract<Command, { type: 'useAbility' }>; readonly targetId: number;
-  readonly bonus: number; readonly armorClass: number; readonly damage: number; readonly criticalDamage: number; readonly markBonus?: number;
-  readonly formationBonus?: number; readonly push?: ReturnType<typeof previewPush>;
+type AttackPreviewBase = { readonly ok: true; readonly command: Extract<Command, { type: 'useAbility' }>; readonly targetId: number;
+  readonly bonus: number; readonly armorClass: number; readonly markBonus?: number;
+  readonly formationBonus?: number; readonly push?: ReturnType<typeof previewPush> };
+export type AttackPreview = AttackPreviewBase & { readonly damage: number; readonly criticalDamage: number;
   readonly rapidShot?: { readonly shots:2; readonly followUpBonus:number };
   readonly manyshot?: { readonly arrows:2 } };
-/** Legality and every number resolution uses; no RNG access. Target checks follow TargetingService.gd:28-49. */
+type ScorchingRayPreview = AttackPreviewBase & { readonly scorchingRay: { readonly dice:4; readonly sides:6; readonly damageType:'fire' } };
+type HostileAttackPreview = AttackPreview | ScorchingRayPreview;
+/** Fixed-damage attack preview for weapon consumers (including enemy AI). */
 export function previewAttack(state: unknown, input: unknown, catalog: ContentCatalog): AttackPreview | Rejection {
+  const preview=previewHostileAttack(state,input,catalog);
+  return preview.ok && 'scorchingRay' in preview ? {ok:false,reason:'wrongTargetKind'} : preview;
+}
+
+/** Common legality and attack-roll math; no RNG access. */
+function previewHostileAttack(state: unknown, input: unknown, catalog: ContentCatalog): HostileAttackPreview | Rejection {
   const intent = previewCommand(state, input, catalog); if (!intent.ok) return intent;
   if (intent.command.type !== 'useAbility') return { ok: false, reason: 'malformedCommand' };
   const checked = readBattleState(state, catalog); if (!checked.ok) return checked;
   return previewValidatedAttack(checked.state,intent.command,catalog);
 }
-function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['command'], catalog: ContentCatalog): AttackPreview | Rejection {
+function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['command'], catalog: ContentCatalog): HostileAttackPreview | Rejection {
   const actor = snapshot.units.find(u => u.id === command.unitId)!;
   if (actor.hasActed) return { ok: false, reason: 'alreadyActed' };
   if (!Object.hasOwn(catalog.abilities, command.abilityId)) return { ok: false, reason: 'unknownAbility' };
   const profile = catalog.abilities[command.abilityId];
-  if (profile.kind !== 'attack' && profile.kind !== 'guardedAttack' && profile.kind !== 'shieldBash' && profile.kind !== 'powerAttack' && profile.kind !== 'rapidShot' && profile.kind !== 'manyshot')
+  if (profile.kind !== 'attack' && profile.kind !== 'guardedAttack' && profile.kind !== 'shieldBash' && profile.kind !== 'powerAttack' && profile.kind !== 'rapidShot' && profile.kind !== 'manyshot' && profile.kind !== 'scorchingRay')
     return { ok: false, reason: 'wrongTargetKind' };
   if (profile.kind === 'powerAttack' && (command.abilityId !== POWER_ATTACK.id || !isScopedPowerAttack(catalog, profile)))
     return { ok: false, reason: 'unknownAbility' };
   if (profile.kind === 'manyshot' && (command.abilityId !== MANYSHOT.id || profile !== scopedManyshotProfile(catalog)))
     return {ok:false,reason:'unknownAbility'};
   if (profile.kind === 'rapidShot' && command.abilityId !== RAPID_SHOT.id) return {ok:false,reason:'unknownAbility'};
+  if (profile.kind === 'scorchingRay' && (command.abilityId !== SCORCHING_RAY.id || profile !== scopedScorchingRayProfile(catalog)))
+    return {ok:false,reason:'unknownAbility'};
   if (!profile.owners.includes(actor.defId)) return { ok: false, reason: 'abilityNotOwned' };
+  if (profile.kind === 'scorchingRay' && actor.scorchingRayUsed) return {ok:false,reason:'useExhausted'};
   if (profile.kind === 'rapidShot' && actor.hasMoved) return {ok:false,reason:'alreadyMoved'};
   if (!('unitId' in command.target)) return { ok: false, reason: 'wrongTargetKind' };
   const targetId = command.target.unitId;
@@ -61,35 +74,45 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
   const height = rise > 0 ? HEIGHT_ATTACK_MODIFIER : rise < 0 ? -HEIGHT_ATTACK_MODIFIER : 0;
   const trade = profile.kind === 'powerAttack' ? profile.trade : 0;
   const closeShot = pointBlankShotBonus(catalog, actor, command.abilityId, profile, distance);
-  const damage = Math.max(MIN_HIT_DAMAGE, profile.baseDamage + stats(catalog, actor).power + (rise > 0 ? profile.uphillDamage : 0) + trade + closeShot);
   const marker = actor.side === 'player' ? markSource(target, snapshot.units) : undefined;
   const markProfile = marker && Object.values(catalog.abilities).find(a => a.kind === 'markTarget' && a.owners.includes(marker.defId));
   const markBonus = markProfile?.kind === 'markTarget' ? markProfile.accuracyBonus : 0;
   const formationBonus = formationAccuracy(actor, snapshot.units);
   const bonus = combatStats(actor, catalog, profile.kind === 'guardedAttack').accuracy + height + markBonus + formationBonus - trade +
     closeShot - (profile.kind === 'rapidShot' || profile.kind === 'manyshot' ? profile.attackPenalty : 0);
-  return { ok: true, command, targetId, bonus,
+  const common = {ok:true as const,command,targetId,bonus,
+    ...(formationBonus ? {formationBonus} : {}), ...(markBonus ? {markBonus} : {}),
+    armorClass:combatStats(target,catalog).armorClass};
+  if (profile.kind==='scorchingRay') return {...common,
+    scorchingRay:{dice:profile.damageDice,sides:profile.damageDie,damageType:profile.damageType}};
+  const damage = Math.max(MIN_HIT_DAMAGE, profile.baseDamage + stats(catalog, actor).power + (rise > 0 ? profile.uphillDamage : 0) + trade + closeShot);
+  return { ...common,
     ...(profile.kind === 'manyshot' ? {manyshot:{arrows:profile.arrows}} : {}),
     ...(profile.kind === 'rapidShot' ? { rapidShot:{shots:2 as const,followUpBonus:bonus-markBonus} } : {}),
-    ...(formationBonus ? { formationBonus } : {}),
     ...(profile.kind === 'shieldBash' ? { push: previewPush(snapshot, actor, target, catalog) } : {}),
-    ...(markBonus ? { markBonus } : {}),
-    armorClass: combatStats(target, catalog).armorClass,
     damage, criticalDamage: damage * CRITICAL_DAMAGE_MULTIPLIER };
 }
 function attackResult(natural:number,total:number,armorClass:number): 'critical' | 'hit' | 'miss' {
   return natural === NATURAL_CRITICAL ? 'critical' : natural !== NATURAL_AUTO_MISS && total >= armorClass ? 'hit' : 'miss';
 }
 
-function rollStrike(snapshot: BattleState, preview: AttackPreview, rng: BattleState['rng']) {
+function rollStrike(snapshot: BattleState, preview: HostileAttackPreview, rng: BattleState['rng']) {
   const roll=rollDie(rng,D20_SIDES), total=roll.value+preview.bonus;
   const result=attackResult(roll.value,total,preview.armorClass);
-  const damage=result==='critical'?preview.criticalDamage:result==='hit'?preview.damage:0;
+  let damage=0, nextRng=roll.rng;
+  if (result!=='miss') {
+    if ('scorchingRay' in preview) {
+      for (let i=0;i<preview.scorchingRay.dice;i++) {
+        const die=rollDie(nextRng,preview.scorchingRay.sides); damage+=die.value; nextRng=die.rng;
+      }
+      if (result==='critical') damage*=CRITICAL_DAMAGE_MULTIPLIER;
+    } else damage=result==='critical'?preview.criticalDamage:preview.damage;
+  }
   const hp=Math.max(RULE_BOUNDS.hp.min,snapshot.units.find(unit=>unit.id===preview.targetId)!.hp-damage);
-  return {preview,roll,total,result,damage,hp};
+  return {preview,roll,total,result,damage,hp,rng:nextRng};
 }
 
-/** Ordinary swings use one d20 and never end a turn; a scoped Cleave may follow a kill. */
+/** Ordinary attacks never end a turn. Scoped Ray damage or a Cleave follow-up is staged before committing. */
 export function resolveAttack(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
   const intent = previewCommand(state, input, catalog);
   if (!intent.ok) return intent;
@@ -109,14 +132,16 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveControlAbility(state, input, catalog);
   if (intent.command.type === 'useAbility' && ['weakeningHex','healGoblin'].includes(catalog.abilities[intent.command.abilityId]?.kind))
     return resolveSupportAbility(state, input, catalog);
-  const preview = previewAttack(state, input, catalog); if (!preview.ok) return preview;
+  const preview = previewHostileAttack(state, input, catalog); if (!preview.ok) return preview;
   const checked = readBattleState(state, catalog); if (!checked.ok) return checked;
   const snapshot = checked.state; const { command } = preview;
-  if (preview.manyshot) return resolveManyshot(snapshot,preview);
-  if (preview.rapidShot) return resolveRapidShot(snapshot,preview,preview.rapidShot.followUpBonus);
+  if ('damage' in preview) {
+    if (preview.manyshot) return resolveManyshot(snapshot,preview);
+    if (preview.rapidShot) return resolveRapidShot(snapshot,preview,preview.rapidShot.followUpBonus);
+  }
   let first: ReturnType<typeof rollStrike>, followUp: ReturnType<typeof rollStrike> | undefined;
-  // Stage required rolls before spending anything so an exhausted follow-up
-  // draw rejects the whole command, not just its second strike.
+  // An exhausted damage or follow-up draw rejects the whole command, even
+  // when its attack die has already been staged.
   try {
     first=rollStrike(snapshot,preview,snapshot.rng);
     const actor=first.hp===0 ? snapshot.units.find(unit=>unit.id===command.unitId) : undefined;
@@ -134,14 +159,15 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
             manhattanDistance(actor.cell,target.cell)!==CLEAVE.range) continue;
         const next=previewValidatedAttack(betweenStrikes,{...command,target:{unitId:target.id}},catalog);
         if (!next.ok) continue;
-        followUp=rollStrike(betweenStrikes,next,first.roll.rng);
+        followUp=rollStrike(betweenStrikes,next,first.rng);
         break; // Even a second kill cannot chain.
       }
     }
   } catch { return { ok: false, reason: 'invalidState' }; }
   const grantsGuard = catalog.abilities[command.abilityId].kind === 'guardedAttack';
   let units = snapshot.units.map(u => clearDefeatedDefenses(u.id === command.unitId
-    ? (grantsGuard ? grantGuard({ ...u, hasActed: true }) : { ...u, hasActed: true })
+    ? (grantsGuard ? grantGuard({ ...u, hasActed: true }) : { ...u, hasActed: true,
+      ...('scorchingRay' in preview ? {scorchingRayUsed:true as const} : {}) })
     : u.id===preview.targetId ? {...u,hp:first.hp} : u));
   const events: BattleEvent[] = [{ type: 'abilityUsed', unitId: command.unitId, abilityId: command.abilityId, target: command.target }];
   for (const strike of followUp?[first,followUp]:[first]) {
@@ -169,7 +195,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   units = clearDefeatedControlEffects(units, events);
   units = releaseTerminalMageShields(units,outcome);
   if (outcome !== 'ongoing') events.push({ type: 'battleEnded', outcome });
-  return { ok: true, state: { ...snapshot, rng: (followUp??first).roll.rng, units, outcome, commandCount: snapshot.commandCount + 1 }, events };
+  return { ok: true, state: { ...snapshot, rng: (followUp??first).rng, units, outcome, commandCount: snapshot.commandCount + 1 }, events };
 }
 
 /** Simultaneous arrows share one roll; only the first packet can use critical damage. */
@@ -519,9 +545,18 @@ function resolveEntangle(state: unknown, input: unknown, catalog: ContentCatalog
   return {ok:true,state:{...snapshot,units,rng,commandCount:snapshot.commandCount+1},events};
 }
 
+function previewScorchingRay(state: unknown,input: Command,catalog: ContentCatalog) {
+  const preview=previewHostileAttack(state,input,catalog);
+  if (!preview.ok) return preview;
+  if (!('scorchingRay' in preview)) return {ok:false,reason:'wrongTargetKind'} as const;
+  const {command,targetId,bonus,armorClass,markBonus,formationBonus,scorchingRay}=preview;
+  return {ok:true,kind:'scorchingRay',command,targetId,scorchingRay,roll:{bonus,armorClass,markBonus,formationBonus}} as const;
+}
+
 export function previewAbility(state: unknown, input: Command, catalog: ContentCatalog) {
   const kind=input.type==='useAbility'?catalog.abilities[input.abilityId]?.kind:undefined;
   return kind==='magicMissile'?previewMagicMissile(state,input,catalog):
+    kind==='scorchingRay'?previewScorchingRay(state,input,catalog):
     kind==='entangle'?previewEntangle(state,input,catalog):
     kind==='drivingBash'?previewDrivingBash(state,input,catalog):
     kind==='mageShield'?previewMageShield(state,input,catalog):

@@ -39,6 +39,11 @@ export function previewText(preview: ActionPreview): string {
       preview.push ? ` · push blocked (${preview.push.reason})` : '';
     return `Hit ${hits*100/D20_SIDES}% · attack ${preview.bonus>=0?'+':''}${preview.bonus} vs AC ${preview.armorClass}${preview.markBonus?` · Mark +${preview.markBonus} (consumed on roll)`:''} · damage ${preview.damage} (${preview.criticalDamage} critical)${formation}${push} · uses action`;
   }
+  if ('kind' in preview && preview.kind==='scorchingRay') {
+    const {dice,sides,damageType}=preview.scorchingRay, {bonus,armorClass,markBonus}=preview.roll;
+    const hits=Array.from({length:D20_SIDES},(_,i)=>i+1).filter(n=>n===NATURAL_CRITICAL || n!==NATURAL_AUTO_MISS && n+bonus>=armorClass).length;
+    return `Hit ${hits*100/D20_SIDES}% · attack ${bonus>=0?'+':''}${bonus} vs AC ${armorClass}${markBonus?` · Mark +${markBonus} (consumed on roll)`:''} · ${dice}d${sides} ${damageType} damage (double on critical) · uses action and 1 battle use`;
+  }
   if ('missileCount' in preview) return preview.blockedMissiles
     ? `Shield blocks ${preview.blockedMissiles.length} of ${preview.missileCount} · ${preview.minDamage}–${preview.maxDamage} force damage per unblocked missile · uses action`
     : `Automatic hit · ${preview.missileCount} ${preview.missileCount===1?'missile':'missiles'} · ${preview.minDamage}–${preview.maxDamage} force damage each · uses action`;

@@ -68,6 +68,12 @@ export interface MageShieldAbility {
   readonly requiredLevel: number; readonly rangeMin: number; readonly rangeMax: number;
   readonly target: 'self'; readonly shieldBonus: 4; readonly turns: 2; readonly usesPerBattle: 1;
 }
+export interface ScorchingRayAbility {
+  readonly id: AbilityId; readonly kind: 'scorchingRay'; readonly owners: readonly UnitId[];
+  readonly requiredLevel: number; readonly rangeMin: number; readonly rangeMax: number;
+  readonly target: 'hostile'; readonly usesPerBattle: 1;
+  readonly damageDice: 4; readonly damageDie: 6; readonly damageType: 'fire';
+}
 export interface DrivingBashAbility {
   readonly id: AbilityId; readonly kind: 'drivingBash'; readonly owners: readonly UnitId[];
   readonly requiredLevel: number; readonly rangeMin: number; readonly rangeMax: number;
@@ -79,7 +85,7 @@ export interface EntangleAbility {
   readonly radius: 1; readonly dc: 12; readonly usesPerBattle: 1;
   readonly terrain: readonly ['grass','grass_path']; readonly duration: 'targetTurnEnd';
 }
-export type Ability = AttackAbility | MagicMissileAbility | FighterAbility | RangerAbility | FrostSnareAbility | ShamanAbility | TotalDefenseAbility | MageShieldAbility | DrivingBashAbility | EntangleAbility;
+export type Ability = AttackAbility | MagicMissileAbility | FighterAbility | RangerAbility | FrostSnareAbility | ShamanAbility | TotalDefenseAbility | MageShieldAbility | ScorchingRayAbility | DrivingBashAbility | EntangleAbility;
 export type EffectImmunity = 'weakened' | 'debuff';
 /** `void` is open air: never walkable and never drawn (e.g. around the Q*bert pyramid). */
 export type TerrainId = typeof FIRST_MAP_TERRAIN_IDS[number] | typeof OPTIONAL_TERRAIN_IDS[number];
