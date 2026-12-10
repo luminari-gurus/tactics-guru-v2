@@ -17,14 +17,22 @@ export function formationAccuracy(unit: UnitState, units: readonly UnitState[]):
     manhattanDistance(unit.cell, ally.cell) === 1) ? 1 : 0;
 }
 
-/** Catalog stats already include equipment. Prospective Guarded Strike and active guard apply once. */
+/** Prospective Guarded Strike and active guard apply the same penalty once. */
+export function attackAccuracyModifiers(unit: UnitState, guarding = false) {
+  return {
+    guardedStrike: guardedEffect(unit) || guarding ? -GUARDED_STRIKE_TRADEOFF.attackPenalty : 0,
+    weakened: unit.hp > 0 && unit.weakenedBy !== undefined ? -2 : 0,
+  };
+}
+
+/** Catalog stats already include equipment. */
 export function combatStats(unit: UnitState, catalog: ContentCatalog, guarding = false) {
   const stats = unit.side === 'player' ? catalog.heroes[unit.defId].stats : catalog.enemies[unit.defId].stats;
   const guard = guardedEffect(unit) !== null;
   const defense = unit.totalDefense === true && unit.hp > 0 && unit.side === 'player' && unit.defId === 'fighter'
     ? scopedTotalDefenseProfile(catalog)?.dodgeBonus : undefined;
-  return { accuracy: stats.accuracy - (guard || guarding ? GUARDED_STRIKE_TRADEOFF.attackPenalty : 0) -
-    (unit.hp > 0 && unit.weakenedBy !== undefined ? 2 : 0),
+  const { guardedStrike, weakened } = attackAccuracyModifiers(unit, guarding);
+  return { accuracy: stats.accuracy + guardedStrike + weakened,
     armorClass: stats.armorClass + (defense ?? (guard ? GUARDED_STRIKE_TRADEOFF.armorClassBonus : 0)) +
       (activeMageShield(unit,catalog)?.shieldBonus ?? 0) };
 }

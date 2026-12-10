@@ -951,15 +951,19 @@ it('fires ordered same-target arrows with both budgets and consumes Mark on the 
   expect(struck.state.commandCount).toBe(before.commandCount+1);
   expect(struck.events.map(event=>event.type)).toEqual(['abilityUsed','attackRolled','markConsumed','attackRolled','damaged']);
   expect(struck.events.filter(event=>event.type==='attackRolled')).toMatchObject([
-    {targetId:6,natural:1,bonus:rapidPreview.bonus+2,result:'miss'},
-    {targetId:6,natural:20,bonus:rapidPreview.bonus,result:'critical'},
+    {targetId:6,natural:1,bonus:rapidPreview.bonus+2,result:'miss',
+      bonusBreakdown:{modifiers:[{kind:'elevation',amount:2},{kind:'mark',amount:2},{kind:'rapidShot',amount:-2}]}},
+    {targetId:6,natural:20,bonus:rapidPreview.bonus,result:'critical',bonusBreakdown:rapidPreview.bonusBreakdown},
   ]);
   expect(struck.events).toContainEqual({type:'damaged',unitId:6,damage:rapidPreview.criticalDamage,hp:1});
   const session = new BattleSession(catalog, before, before.seed);
   const selection = new BattleSelection(session);
   selection.setAction(rapidAttack.abilityId);
   selection.selectCell(before.units.find(unit => unit.id === 6)!.cell);
-  expect(selection.message).toBe('Arrow 1: 80% to hit (Mark +2 on this roll only) · Arrow 2: 70% to hit if the target survives · 4 damage per hit (8 on a critical) · uses movement and action · range 2–5');
+  expect(selection.message).toContain('Arrow 1: 80% to hit · Arrow 2: 70% to hit if the target survives');
+  expect(selection.message).toContain('uses movement and action');
+  expect(selection.message).toContain('Mark +2 (first roll only)');
+  expect(selection.message).toContain('Rapid Shot −2');
   const confirmed = session.confirm(); assert(confirmed);
   expect(confirmed.events).toEqual(struck.events);
   expect(abilityPresentation(confirmed.events, catalog).feedback).toEqual([

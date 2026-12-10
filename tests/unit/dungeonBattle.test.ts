@@ -370,7 +370,13 @@ it('preserves the baseline Elite save, zero-command entry and third heal through
   expect(full.state).toEqual(continued.state);
   expect(full.events).toEqual([...prefix.events, ...continued.events]);
   expect(full.state.outcome).toBe(record.outcome);
-  expect(hashJson({ state: full.state, events: full.events })).toBe(record.resultHash);
+  // The legacy fingerprint predates the display metadata on attack rolls.
+  const events = full.events.map(event => {
+    if (event.type !== 'attackRolled') return event;
+    const { bonusBreakdown, ...roll } = event;
+    return roll;
+  });
+  expect(hashJson({ state: full.state, events })).toBe(record.resultHash);
 
   const completed = acceptDungeonBattle(snapshot, continued.state);
   assert(completed.ok);

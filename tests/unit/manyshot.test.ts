@@ -160,11 +160,14 @@ it.each([1,12,20])('resolves one shared d20 (%s), separate damage, and a single 
   const before={...start,rng:seedFace(face)}, copy=structuredClone(before);
   const planned=previewAbility(before,shot,catalog);
   expect(planned).toMatchObject({ok:true,bonus:close.bonus+2,markBonus:2});
+  assert(planned.ok && 'bonusBreakdown' in planned);
+  expect(previewText(planned)).toContain('Mark +2 (consumed on roll) · Point-Blank Shot +1 · Manyshot −4');
   const accepted=use(before,shot,catalog);
   expect(before).toEqual(copy);
   expect(accepted.state.rng).toEqual(rollDie(before.rng,D20_SIDES).rng);
   expect(accepted.events.filter(event=>event.type==='attackRolled')).toMatchObject([
-    {targetId:4,natural:face,bonus:close.bonus+2,manyshot:true,result:face===20?'critical':face===1?'miss':'hit'},
+    {targetId:4,natural:face,bonus:close.bonus+2,manyshot:true,result:face===20?'critical':face===1?'miss':'hit',
+      bonusBreakdown:planned.bonusBreakdown},
   ]);
   expect(accepted.events.filter(event=>event.type==='markConsumed')).toEqual([{type:'markConsumed',unitId:4,sourceId:2}]);
   expect(unit(accepted.state,4)).not.toHaveProperty('markedBy');
