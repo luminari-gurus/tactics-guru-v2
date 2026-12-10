@@ -3,7 +3,7 @@ import { BattleSession } from '../../src/app/BattleSession';
 import type { ContentCatalog, MapRecord, MapId } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
 import { resolveBattlefield } from '../../src/domain/battlefield';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticRangerEntangleBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { previewEntangle } from '../../src/domain/combat';
@@ -60,7 +60,7 @@ function tagged(picked=true) {
     featText:loaded.snapshot.featText,party:loaded.snapshot.party} as const;
 }
 function selected(base=fixture()) {
-  const result=projectSyntheticRangerEntangleBattle(grant,tagged(),base);
+  const result=projectClassFeatBattle(grant,tagged(),base);
   assert(result);
   return result.catalog;
 }
@@ -92,20 +92,19 @@ function mixedReflexRng() {
   throw Error('Expected deterministic failed/saved/failed Reflex dice');
 }
 
-it('requires the exact picked, isolated synthetic scope and never exposes either L6 choice',()=>{
+it('requires the exact picked, isolated local scope and only issues the selected choice',()=>{
   const pending=tagged(false), chosen=tagged(), base=fixture();
   for(const id of [ENTANGLE_CANDIDATE,MANYSHOT_CANDIDATE])
-    expect(admitClassFeatCombatOption(grant,pending.context,base,'ranger',id,pending.featText)).toBe('unimplemented');
-  expect(projectClassFeatBattle(grant,chosen,base)).toBeNull();
+    expect(admitClassFeatCombatOption(grant,pending.context,base,'ranger',id,pending.featText)).toBe('admitted');
   const neutral=projectClassFeatBattle(grant,pending,base);assert(neutral);
   expect(dispatch(begin(neutral.catalog).ranger,cast,neutral.catalog)).toEqual({ok:false,reason:'unknownAbility'});
   for(const admission of [null,{...grant,checkpoint:'other'},{...grant,revision:5},{...grant,runId:'foreign'}])
-    expect(projectSyntheticRangerEntangleBattle(admission,chosen,base)).toBeNull();
-  for(const source of [pending,{...chosen,phase:'reward' as const},{...chosen,hasActiveBattle:true},
+    expect(projectClassFeatBattle(admission,chosen,base)).toBeNull();
+  for(const source of [{...chosen,phase:'reward' as const},{...chosen,hasActiveBattle:true},
     {...chosen,context:{...chosen.context,mode:'short-run' as const}}])
-    expect(projectSyntheticRangerEntangleBattle(grant,source,base)).toBeNull();
-  expect(projectSyntheticRangerEntangleBattle(grant,chosen,{...base,abilities:{...base.abilities,[ENTANGLE.id]:ENTANGLE}})).toBeNull();
-  const view=projectSyntheticRangerEntangleBattle(grant,chosen,base);assert(view);
+    expect(projectClassFeatBattle(grant,source,base)).toBeNull();
+  expect(projectClassFeatBattle(grant,chosen,{...base,abilities:{...base.abilities,[ENTANGLE.id]:ENTANGLE}})).toBeNull();
+  const view=projectClassFeatBattle(grant,chosen,base);assert(view);
   const {catalog}=view,{initial,ranger,log}=begin(catalog);
   expect(view.party[1].learned).toEqual(['ability:basic_attack','ability:entangle','ability:high_shot','ability:pinning_shot']);
   expect(scopedEntangleProfile(catalog)).toBe(ENTANGLE);

@@ -7,6 +7,8 @@ import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { CLASS_FEAT_PROGRESSION_VERSION, chooseClassFeatCandidate, freshClassFeatLedger, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { CLEAVE_CANDIDATE, ownsCleaveCatalog } from '../../src/domain/cleave';
+import { ENTANGLE, ENTANGLE_CANDIDATE } from '../../src/domain/entangle';
+import { MANYSHOT, MANYSHOT_CANDIDATE } from '../../src/domain/manyshot';
 import { DRIVING_BASH, DRIVING_BASH_CANDIDATE, scopedDrivingBashProfile } from '../../src/domain/drivingBash';
 import { previewAbility } from '../../src/domain/combat';
 import { combatStats } from '../../src/domain/effects';
@@ -589,7 +591,7 @@ it('confirms, reloads and executes only the selected Total Defense with no roll'
   // Character sheet presentation may show exactly the learned roster at a
   // reward screen; that is not admission to start or resume combat there.
   const reward={...source,phase:'reward' as const};
-  expect(projectLocalDungeonFeatParty(admission,reward,base)).toEqual({party:view.party,cleave:false});
+  expect(projectLocalDungeonFeatParty(admission,reward,base)).toEqual({party:view.party,cleave:false,pointBlank:false});
   expect(projectLocalDungeonFeatParty({...admission,checkpoint:'other'},reward,base)).toBeNull();
   expect(projectLocalDungeonFeatParty(admission,{...reward,hasActiveBattle:true},base)).toBeNull();
   expect(projectLocalDungeonFeatParty(admission,{...reward,phase:'battle'},base)).toBeNull();
@@ -676,12 +678,13 @@ it('adds exactly four dodge AC until the Fighter starts a new turn; automatic hi
 const pointBlank='class-feat:ranger:point-blank-shot', rapid='class-feat:ranger:rapid-shot';
 const rangerL4Scope={...fighterL4Scope,runId:'ranger-level-four'};
 async function rangerL4Fixture(selected?: typeof pointBlank | typeof rapid, prior=rangerIds[0] as typeof rangerIds[number],
-  {xp=360, unsupportedMage=false, mageXp=0}:{xp?:number;unsupportedMage?:boolean;mageXp?:number} = {}) {
+  {xp=360, unsupportedMage=false, mageXp=0, l4Prior}:{xp?:number;unsupportedMage?:boolean;mageXp?:number;
+    l4Prior?:typeof pointBlank|typeof rapid} = {}) {
   const scope=rangerL4Scope, fresh=freshLocalDungeonFeatSnapshot(scope.runId,17);
   const party=fresh.party.map(hero=>hero.heroId==='ranger'?{...hero,xp}:hero.heroId==='mage'?{...hero,xp:unsupportedMage?360:mageXp}:hero);
   const context={...scope,revision:5,party:party.map(({heroId,xp})=>({heroId,xp}))};
   const ledgers=party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,picks:heroId==='ranger'?
-    [{earnedTier:2,candidateId:prior}] :unsupportedMage&&heroId==='mage'?
+    [{earnedTier:2,candidateId:prior}, ...(l4Prior?[{earnedTier:4,candidateId:l4Prior}]:[])] :unsupportedMage&&heroId==='mage'?
       [{earnedTier:2,candidateId:shieldCandidate},{earnedTier:4,candidateId:frostCandidate}]:[]}));
   const featText=encodeClassFeatSave(ledgers,context); assert(featText.ok);
   const text=encodeLocalDungeonFeatSnapshot({...fresh,party,world:{...fresh.world,revision:context.revision},featText:featText.text},scope);
@@ -709,7 +712,7 @@ async function rangerL4Fixture(selected?: typeof pointBlank | typeof rapid, prio
     return {admission:{...scope,revision:allowedRevision,checkpoint:source.checkpoint},source:{...source,party:loaded.snapshot.party}};
   };
   const request={mode:scope.mode,runId:scope.runId,revision:context.revision,heroId:'ranger',earnedTier:4} as const;
-  const confirm=async(candidateId:typeof pointBlank|typeof rapid|typeof rangerIds[number], earnedTier:4|6=4)=>{
+  const confirm=async(candidateId:typeof pointBlank|typeof rapid|typeof rangerIds[number]|typeof MANYSHOT_CANDIDATE|typeof ENTANGLE_CANDIDATE, earnedTier:4|6=4)=>{
     const result=await commitClassFeatChoice(authority(),{...request,revision:allowedRevision,candidateId,earnedTier}); assert(result.ok);
     allowedRevision=result.revision;
     return read();
@@ -1167,4 +1170,73 @@ it('will not write a half-qualified L6 pair, unsupported prior roster, or a prem
   expect(await commitClassFeatChoice(older.authority(),request)).toEqual({ok:false,reason:'wrongTier'});
   const early=await fighterL4Fixture({xp:839,l4Prior:powerId});
   expect(await commitClassFeatChoice(early.authority(),request)).toEqual({ok:false,reason:'noPendingPick'});
+});
+
+it('requires a complete Ranger L6 pair and prior roster again under the Dungeon writer lock',async()=>{
+  const choices=[MANYSHOT_CANDIDATE,ENTANGLE_CANDIDATE] as const;
+  const f=await rangerL4Fixture(undefined,rangerIds[0],{xp:840,l4Prior:pointBlank});
+  const request={...f.request,earnedTier:6,candidateId:MANYSHOT_CANDIDATE} as const;
+  const {admission,source}=f;
+  const read=decodeClassFeatSave(source.featText,source.context);assert(read.ok);
+  const offer=nextClassFeatOffer(read.ledgers[1]);assert(offer && offer.earnedTier===6);
+  const options=[rangerIds[1],rapid,...choices];
+  expect(offer.options.map(option=>option.id)).toEqual(options);
+  for(const id of options)
+    expect(admitClassFeatCombatOption(admission,source.context,base,'ranger',id,source.featText)).toBe('admitted');
+  for(const id of choices) {
+    const short={...source.context,mode:'short-run' as const};
+    expect(admitClassFeatCombatOption(short,short,base,'ranger',id,source.featText)).toBe('unimplemented');
+    expect(admitClassFeatCombatOption({...admission,runId:'foreign'},source.context,base,'ranger',id,source.featText)).toBe('inactive');
+    expect(admitClassFeatCombatOption(admission,source.context,base,'ranger',id)).toBe('inactive');
+  }
+  for (const profile of [MANYSHOT,ENTANGLE]) {
+    const occupied={...base,abilities:{...base.abilities,[profile.id]:profile}};
+    for(const id of options)
+      expect(admitClassFeatCombatOption(admission,source.context,occupied,'ranger',id,source.featText)).toBe('unimplemented');
+  }
+  const other=chooseClassFeatCandidate(read.ledgers[1],{heroId:'ranger',earnedTier:6,candidateId:ENTANGLE_CANDIDATE});assert(other.ok);
+  const patch=encodeClassFeatSave([read.ledgers[0],other.ledger,read.ledgers[2]],{...source.context,revision:6});assert(patch.ok);
+  expect(await f.authority().compareAndSwap(source.checkpoint,{revision:6,featText:patch.text},request)).toBe('failed');
+  f.changeBaseOnLock({...base,abilities:{...base.abilities,[ENTANGLE.id]:ENTANGLE}});
+  expect(await commitClassFeatChoice(f.authority(),request)).toEqual({ok:false,reason:'writeFailed'});
+  expect(f.writes).toEqual([]);
+
+  const unsupported=await rangerL4Fixture(undefined,rangerIds[0],{xp:840,l4Prior:pointBlank,unsupportedMage:true});
+  for (const id of options) expect(await commitClassFeatChoice(unsupported.authority(),{...request,candidateId:id}))
+    .toEqual({ok:false,reason:'optionNotActive'});
+  expect(unsupported.writes).toEqual([]);
+  const tooEarly=await rangerL4Fixture(undefined,rangerIds[0],{xp:839,l4Prior:pointBlank});
+  expect(await commitClassFeatChoice(tooEarly.authority(),request)).toEqual({ok:false,reason:'noPendingPick'});
+  const olderSlot=await rangerL4Fixture(undefined,rangerIds[0],{xp:840});
+  expect(await commitClassFeatChoice(olderSlot.authority(),{...request,earnedTier:4})).toEqual({ok:false,reason:'futureCandidate'});
+});
+
+it('can carry an earlier Ranger option into L6 without granting a new action free',async()=>{
+  const f=await rangerL4Fixture(undefined,rangerIds[0],{xp:840,l4Prior:pointBlank});
+  const selected=await f.confirm(rangerIds[1],6), view=projectClassFeatBattle(selected.admission,selected.source,base);assert(view);
+  expect(view.party[1].learned).toEqual(['ability:basic_attack','ability:high_shot','ability:mark_target','ability:pinning_shot']);
+  for(const profile of [MANYSHOT,ENTANGLE]) expect(view.catalog.abilities[profile.id]).toBeUndefined();
+  expect(await commitClassFeatChoice(f.authority(),{...f.request,earnedTier:6,candidateId:MANYSHOT_CANDIDATE}))
+    .toEqual({ok:false,reason:'stale'});
+  expect(await commitClassFeatChoice(f.authority(),{...f.request,revision:6,earnedTier:6,candidateId:ENTANGLE_CANDIDATE}))
+    .toEqual({ok:false,reason:'noPendingPick'});
+  const future=await rangerL4Fixture(undefined,rangerIds[0],{xp:1320,l4Prior:pointBlank});
+  const learned=await future.confirm(MANYSHOT_CANDIDATE,6), read=decodeClassFeatSave(learned.source.featText,learned.source.context);
+  assert(read.ok);
+  const extra=chooseClassFeatCandidate(read.ledgers[1],{heroId:'ranger',earnedTier:8,candidateId:ENTANGLE_CANDIDATE});assert(extra.ok);
+  const forged=encodeClassFeatSave([read.ledgers[0],extra.ledger,read.ledgers[2]],learned.source.context);assert(forged.ok);
+  expect(projectClassFeatBattle(learned.admission,{...learned.source,featText:forged.text},base)).toBeNull();
+});
+
+it('does not spend or reload a carried Ranger L2 choice in an unqualified L4 slot',async()=>{
+  const f=await rangerL4Fixture(), carry={...f.request,candidateId:rangerIds[1]};
+  const blocked={...base,abilities:{...base.abilities,'ability:rapid_shot':{...base.abilities[highShot.abilityId],id:'ability:rapid_shot' as const}}};
+  const chosen=await f.confirm(rangerIds[1]);
+  expect(projectClassFeatBattle(chosen.admission,chosen.source,base)).not.toBeNull();
+  expect(projectClassFeatBattle(chosen.admission,chosen.source,blocked)===null).toBe(true);
+
+  const pending=await rangerL4Fixture();
+  pending.changeBaseOnLock(blocked);
+  expect(await commitClassFeatChoice(pending.authority(),carry)).toEqual({ok:false,reason:'writeFailed'});
+  expect(pending.writes).toEqual([]);
 });

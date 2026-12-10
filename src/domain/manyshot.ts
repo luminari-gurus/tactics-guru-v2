@@ -13,7 +13,7 @@ export const MANYSHOT = Object.freeze({
 
 const issued = new WeakSet<ContentCatalog>();
 
-/** Only the selected-ledger synthetic projection issues this exact immutable catalog. */
+/** Only the selected-ledger local projection issues this exact immutable catalog. */
 export function bindManyshotCatalog(catalog: ContentCatalog & { readonly classFeatBattle?: unknown }) {
   const scope=catalog.classFeatBattle;
   if (Object.isFrozen(catalog) && Object.isFrozen(catalog.abilities) && Object.hasOwn(catalog.abilities,MANYSHOT.id) &&
