@@ -2,7 +2,7 @@ import { HERO_PROGRESSION } from '../content/progression';
 import { dungeonIdentity, previousDungeonIdentity } from '../content/dungeon';
 import { previousItemCatalog } from '../content/items';
 import { canonical, hashCanonical, hashJson } from './contentIdentity';
-import { DUNGEON_VICTORY_RECOVERY, readDungeon, type DungeonResult, type DungeonState } from './dungeon';
+import { DUNGEON_VICTORY_RECOVERY, SURVIVOR_VICTORY_RECOVERY, readDungeon, type DungeonResult, type DungeonState } from './dungeon';
 import { reveal, WALL_SIGHT_VERSION } from './exploration';
 import { hasShape, isDenseArray } from './validation';
 export const DUNGEON_SAVE_MAX_BYTES = 1024 * 1024;
@@ -25,7 +25,10 @@ const FINAL_REWARD_IDENTITY = hashJson({ dungeonIdentity, progression: HERO_PROG
 const ENCOUNTER_ENTRY_IDENTITY = hashJson({ dungeonIdentity, progression: HERO_PROGRESSION, rewardsPerFloor: 3, encounterEntry: 'origin-contact-v1' });
 const GROUND_LOOT_IDENTITY = hashJson({ dungeonIdentity, progression: HERO_PROGRESSION, rewardsPerFloor: 3,
   encounterEntry: 'origin-contact-v1', loot: 'one-seeded-item-in-completion-order-v1' });
-const VICTORY_RECOVERY_IDENTITY = hashJson({ dungeon: GROUND_LOOT_IDENTITY, victoryRecovery: DUNGEON_VICTORY_RECOVERY });
+const recoveryIdentities = {
+  [SURVIVOR_VICTORY_RECOVERY]: hashJson({ dungeon: GROUND_LOOT_IDENTITY, victoryRecovery: SURVIVOR_VICTORY_RECOVERY }),
+  [DUNGEON_VICTORY_RECOVERY]: hashJson({ dungeon: GROUND_LOOT_IDENTITY, victoryRecovery: DUNGEON_VICTORY_RECOVERY }),
+};
 
 export function requiresFinalRewardSupport(state: DungeonState): boolean {
   return (state.phase === 'reward' && state.floors[state.depth - 1].completed >= 3) ||
@@ -50,7 +53,7 @@ export function encodeDungeonWithState(input: unknown): { ok: true; text: string
     : state.stats ? (hasWallSight(state) ? WALL_SIGHT_STATS_SAVE_FORMAT : STATS_DUNGEON_SAVE_FORMAT)
     : hasWallSight(state) ? (draughts ? WALL_SIGHT_DRAUGHT_SAVE_FORMAT : WALL_SIGHT_DUNGEON_SAVE_FORMAT)
     : draughts ? DRAUGHT_DUNGEON_SAVE_FORMAT : DUNGEON_SAVE_FORMAT;
-  const identity = state.victoryRecovery ? VICTORY_RECOVERY_IDENTITY
+  const identity = state.victoryRecovery ? recoveryIdentities[state.victoryRecovery]
     : groundLoot ? GROUND_LOOT_IDENTITY
     : state.encounterEntry ? ENCOUNTER_ENTRY_IDENTITY
     : requiresFinalRewardSupport(state) ? FINAL_REWARD_IDENTITY : CURRENT_IDENTITY;
@@ -111,7 +114,9 @@ export function decodeDungeon(text: string): DungeonResult {
     const previous = input.format === 9 && input.identity === PREVIOUS_IDENTITY;
     const encounterEntry = input.format === ENCOUNTER_ENTRY_SAVE_FORMAT && input.identity === ENCOUNTER_ENTRY_IDENTITY;
     const groundLoot = input.format === GROUND_LOOT_SAVE_FORMAT && input.identity === GROUND_LOOT_IDENTITY;
-    const recovery = input.format === VICTORY_RECOVERY_SAVE_FORMAT && input.identity === VICTORY_RECOVERY_IDENTITY;
+    const recovery = input.format === VICTORY_RECOVERY_SAVE_FORMAT
+      ? Object.entries(recoveryIdentities).find(([, identity]) => identity === input.identity)?.[0]
+      : undefined;
     // Earlier #370 previews wrote 12/13 with wall-sight floors and no stats.
     // Accept those payloads for recovery. New wall-sight writes use 14/15.
     const payloadStats = typeof input.payload === 'object' && input.payload !== null && 'stats' in input.payload;
@@ -130,7 +135,7 @@ export function decodeDungeon(text: string): DungeonResult {
     if (!read.ok) return read;
     // Older clients equate the party's cell with the encounter cell. New entry
     // semantics must never be passed off as one of those older formats.
-    if (recovery !== (read.state.victoryRecovery !== undefined) ||
+    if (recovery !== read.state.victoryRecovery ||
         !recovery && (groundLoot !== hasGroundLoot(read.state) || !groundLoot && encounterEntry !== (read.state.encounterEntry !== undefined)))
       return { ok: false, reason: 'incompatible' };
     if (encounterEntry || groundLoot || recovery) {
