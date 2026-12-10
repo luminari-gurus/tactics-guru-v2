@@ -139,6 +139,24 @@ describe('isolated class feat progression v1', () => {
     ]) expect(readClassFeatLedger(tampered)).toBeNull();
   });
 
+  it('does not let a caller mutate version-pinned eligibility or source through an offer', () => {
+    const banked = gain(fighter, 60);
+    const candidate = nextClassFeatOffer(banked)?.options[0];
+    assert(candidate?.source.kind === 'rule');
+    const original = { tier: candidate.tier, page: candidate.source.page };
+    try {
+      Reflect.set(candidate, 'tier', 20);
+      Reflect.set(candidate.source, 'page', 'feat');
+      expect(nextClassFeatOffer(banked)?.options[0]).toMatchObject({
+        id: wind.candidateId, tier: 2, source: { page: 'fighterLegacy' },
+      });
+      expect(chooseClassFeatCandidate(banked, wind).ok).toBe(true);
+    } finally {
+      Reflect.set(candidate, 'tier', original.tier);
+      Reflect.set(candidate.source, 'page', original.page);
+    }
+  });
+
   it('reconstructs the same candidate-only state from the same accepted transitions', () => {
     const replay = () => {
       let ledger = gain(freshClassFeatLedger('fighter'), 360);

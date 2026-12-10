@@ -97,8 +97,11 @@ export function nextClassFeatOffer(input: unknown): ClassFeatOffer | null {
   const earnedTier = earnedTiers(ledger.xp)[ledger.picks.length];
   if (earnedTier === undefined) return null;
   const chosen = new Set(ledger.picks.map(pick => pick.candidateId));
-  return { earnedTier, options: classFeatCandidates.filter(candidate =>
-    candidate.heroId === ledger.heroId && candidate.tier <= earnedTier && !chosen.has(candidate.id)) };
+  // The offer is a view, not a mutable reference into pinned validation data.
+  const options = classFeatCandidates
+    .filter(candidate => candidate.heroId === ledger.heroId && candidate.tier <= earnedTier && !chosen.has(candidate.id))
+    .map(candidate => ({ ...candidate, source: { ...candidate.source } }));
+  return { earnedTier, options };
 }
 
 /**
