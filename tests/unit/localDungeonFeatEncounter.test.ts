@@ -1,23 +1,18 @@
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
 import { HERO_PROGRESSION } from '../../src/content/progression';
-import type { ContentCatalog } from '../../src/content/types';
-import { runEnemyTurn } from '../../src/domain/ai';
 import { admitClassFeatCombatOption } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { CLASS_FEAT_PROGRESSION_VERSION, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
 import { decodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { clearedDungeonSlots, dungeonSeed } from '../../src/domain/dungeon';
 import { decodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
-import { decodeLocalDungeonFeatSnapshot, type LocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
-import { progressHero } from '../../src/domain/progression';
-import { dispatch } from '../../src/domain/turns';
-import type { BattleState, Command } from '../../src/domain/types';
+import { decodeLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
 import { createDungeonStorage, createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
 import { localDungeonFeatAuthority, provisionLocalDungeonFeatTestRun } from '../../src/persistence/localDungeonFeatAuthority';
 import { openLocalDungeonFeatTestEncounter } from '../../src/persistence/localDungeonFeatEncounter';
-import { walkWitness } from '../helpers/dungeonFixtures';
-import { playerDecision, rangerDecision } from '../helpers/playerPolicy';
+import { approachLocalFeatEncounter as approach, playLocalFeatEncounter as play } from '../helpers/localDungeonFeatJourney';
+import { rangerDecision } from '../helpers/playerPolicy';
 
 const scope = { mode:'local-dungeon', policy:CLASS_FEAT_PROGRESSION_VERSION, runId:'earned-local-feats' } as const;
 const seed = 34;
@@ -35,32 +30,6 @@ function locks(atPrimary: () => void = () => {}) {
     },
   }});
   return requests;
-}
-
-function approach(snapshot: LocalDungeonFeatSnapshot) {
-  const path: number[] = [];
-  const entry = walkWitness({ ...snapshot.world, party: snapshot.party.map(hero =>
-    progressHero(hero.heroId, hero.xp, hero.hp, dungeonContent.catalog)) }, destination => path.push(destination));
-  return { path, entry };
-}
-
-type Encounter = NonNullable<ReturnType<typeof openLocalDungeonFeatTestEncounter>>;
-function play(encounter: Encounter, decide: (state: BattleState, catalog: ContentCatalog, finishTargets: boolean) => Command = playerDecision) {
-  const { catalog } = encounter;
-  let state = encounter.initial;
-  const commands: Command[] = [];
-  for (let i=0; i<160 && state.outcome==='ongoing';i++) {
-    const active = state.units.find(unit=>unit.id===state.initiative[state.activeIndex])!;
-    if (active.side==='enemy') {
-      const ai = runEnemyTurn(state,active.id,catalog); assert(ai.ok); state = ai.state;
-    } else {
-      const command=decide(state,catalog,true);
-      const result=dispatch(state,command,catalog); assert(result.ok);
-      commands.push(command); state = result.state;
-    }
-  }
-  expect(state.outcome).not.toBe('ongoing');
-  return {commands,state};
 }
 
 async function provision(dungeonSeed = seed) {

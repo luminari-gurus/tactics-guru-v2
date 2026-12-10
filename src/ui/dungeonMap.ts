@@ -107,6 +107,7 @@ export class DungeonMap {
   constructor(
     private readonly move: (command: ExplorationCommand, invoker: HTMLElement, label: string | undefined) => void,
     private readonly locked: () => boolean,
+    persistKeyboardPreference = true,
   ) {
     const el = <K extends keyof HTMLElementTagNameMap>(tag:K,text='') => { const n=document.createElement(tag);n.textContent=text;return n; };
     const signal = this.abort.signal;
@@ -121,10 +122,10 @@ export class DungeonMap {
     const wasd = el('input');
     wasd.type = 'checkbox';
     wasd.checked = true;
-    try { wasd.checked = localStorage.getItem(WASD_PREFERENCE_KEY) !== 'off'; }
+    try { if (persistKeyboardPreference) wasd.checked = localStorage.getItem(WASD_PREFERENCE_KEY) !== 'off'; }
     catch { /* Storage can be unavailable in a sandbox. */ }
     wasd.addEventListener('change', () => {
-      try { localStorage.setItem(WASD_PREFERENCE_KEY, wasd.checked ? 'on' : 'off'); }
+      try { if (persistKeyboardPreference) localStorage.setItem(WASD_PREFERENCE_KEY, wasd.checked ? 'on' : 'off'); }
       catch { /* The checkbox still applies for this visit. */ }
       this.updateKeyboardLabel();
     }, {signal});
