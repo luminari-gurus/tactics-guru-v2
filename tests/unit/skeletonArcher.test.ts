@@ -102,7 +102,7 @@ it('uses Bone Arrow range and chooses the better typed damage target without rol
     const archer = initial.state.units[1];
     const state = { ...initial.state, activeIndex:initial.state.initiative.indexOf(archer.id),
       units:initial.state.units.map(u => u.id === archer.id ? { ...u,hasMoved:true } : u.id === 4 ? { ...u,cell:{x:4,y:0} } : u) };
-    const command = { type:'useAbility',unitId:archer.id,abilityId:boneArrow.id,target:{unitId:naturalTarget} };
+    const command = { type:'useAbility',unitId:archer.id,abilityId:boneArrow.id,target:{unitId:naturalTarget} } as const;
     const before = structuredClone(state);
     expect(planEnemyTurn(state,archer.id,catalog)).toEqual({ ok:true, commands:[command,{ type:'endTurn',unitId:archer.id }] });
     for (const distance of [1,2,3,4,5]) {
