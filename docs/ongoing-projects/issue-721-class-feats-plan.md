@@ -1,0 +1,65 @@
+# Class feats through level 20
+
+**Implementation plan, not shipped rules.** [Tracker #721](https://github.com/luminari-gurus/tactics-guru-v2/issues/721).
+Baseline: [hero progression](../hero-progression.md), [signatures](../signature-abilities.md),
+[XP definitions](../../src/content/progression.ts) and [projection/reader](../../src/domain/progression.ts)
+at `af01c7a9`. Today XP determines all learned actions; merely extending the level validator
+would give heroes every eligible ability and make old saves disagree with the reader.
+
+## Player contract
+
+- Fresh Fighter, Ranger and Mage keep Guarded Strike, High Shot and Magic Missile respectively, alongside their ordinary commands. No level-1 choice. On the new rules, replace later automatic grants, do not add choices on top. The five former grants appear as choices, not retroactive freebies.
+- Each hero earns one run-only pick at **2, 4, 6, 8, 10, 12, 14, 16, 18, 20**. At each milestone add two distinct, more capable class options. Retain unchosen earlier options and exclude already learned ones. Picking on time means two choices at L2, three at L4, up to eleven at L20. A fully advanced hero has chosen ten of twenty, not all twenty.
+- Earn on the accepted victory transition for living participants, not from opening a modal or claiming loot. Store a tier-ordered choice ledger independently for each hero. A deferred L2 pick is still limited to L2 options even if the hero is now L8. Offer the oldest outstanding pick first. No duplicates, auto-selection, respec, cross-hero transfer or persistent account unlocks.
+- Offer after combat and from a safe party/preparation screen. Explain each option, what changes, and whether it is an action or passive. Selection previews only; Confirm commits exactly once against the current revision. Cancel/Not now and Continue leave pending choices intact. Never change the catalog mid-battle, spend combat RNG for selection or replay a level-up on load.
+- Keep current awards (normal 30 / elite 55 / vault 70 / boss 90) and L1–5 cumulative thresholds (0, 60, 180, 360, 600). Proposed pacing above L5: add 240 for each level, reaching **4,200 XP** at L20. Cap hero XP and advancement there; do not terminate or otherwise cap dungeon play. Three required v7 encounters yield 175 XP per floor; optional vault adds 70. A surviving hero reaches L20 after 24 no-vault floors, or during floor 18 if every floor had a cleared vault. These are bounds, not a playtest result. The short run's 30+30+90 reaches L2; standalone stays L1.
+- Keep ordinary HP growth/heal and defeated-hero XP rules. At L20 unequipped base max HP is 132/107/87 for Fighter/Ranger/Mage; Magic Missile reaches five missiles at L9 and stays there. No change here to global attack/save progressions, class attributes, enemy scaling or actions per turn. Link, do not close, [#185](https://github.com/luminari-gurus/tactics-guru-v2/issues/185).
+
+## Candidate class catalog
+
+These are **candidates, not an approved spell implementation or a promise of tabletop parity**. Preserve the three starting signatures and ten tiers; refine or replace a candidate with a same-tier, source-linked alternative in its class issue if it cannot support legal choices, useful counterplay or a bounded implementation. "Better" means an increase in meaningful impact, scope or tactical flexibility, not a strictly superior replacement in every situation.
+
+| Hero level | Fighter | Ranger | Mage (Wizard) |
+| --- | --- | --- | --- |
+| 2 | Second Wind / Taunt | Mark Target / Pinning Shot | Frost Snare / Shield |
+| 4 | Power Attack / Total Defense | Point Blank Shot / Rapid Shot | Scorching Ray / False Life |
+| 6 | Cleave / Driving Bash (bull rush) | Manyshot / Entangle | Fireball / Haste |
+| 8 | Weapon Specialization / Tripping Strike | Barkskin / Spike Growth | Ice Storm / Solid Fog |
+| 10 | Improved Critical / Spring Attack | Evasion / Cure Light Wounds | Cone of Cold / Wall of Force |
+| 12 | Greater Weapon Specialization / Disarming Strike | Improved Precise Shot / Cure Moderate Wounds | Chain Lightning / Greater Heroism |
+| 14 | Great Cleave / Combat Reflexes | Camouflage / Wind Wall | Delayed Blast Fireball / Spell Turning |
+| 16 | Whirlwind Attack / Overrunning Assault | Freedom of Movement / Cure Serious Wounds | Polar Ray / Greater Shout |
+| 18 | Relentless Assault / Readied Intercept | Hide in Plain Sight / Summon Nature's Ally IV | Meteor Swarm / Foresight |
+| 20 | Fourfold Assault / Guardian Circle | Master Volley / Master Hunter | Time Stop / Prismatic Sphere |
+
+**Rules sources and adjustments:**
+
+- [Fighter](https://www.d20srd.org/srd/classes/fighter.htm), [feats](https://www.d20srd.org/srd/feats.htm), [special attacks](https://www.d20srd.org/srd/combat/specialAttacks.htm), [full attacks and total defense](https://www.d20srd.org/srd/combat/actionsInCombat.htm), [readying an action](https://www.d20srd.org/srd/combat/specialInitiativeActions.htm). Driving Bash, Tripping Strike, Disarming Strike and Overrunning Assault adapt bull rush, trip, disarm and overrun. Relentless/Fourfold Assault adapt stationary iterative attacks with declining attack bonuses; they do not grant extra turns. Readied Intercept and Guardian Circle are game designs based on readying and threatened squares, not named SRD feats.
+- [Ranger class and combat style](https://www.d20srd.org/srd/classes/ranger.htm), [Ranger spells](https://www.d20srd.org/srd/spellLists/rangerSpells.htm) and [Greater Manyshot](https://www.d20srd.org/srd/psionic/psionicFeats.htm#greaterManyshot). Master Volley adapts Greater Manyshot; Master Hunter adapts the level-20 favored-enemy improvement. Use Ranger, not Wizard, spell ranks and caster-level progression for its spells. Do not add tracking, unseen enemies, a general summoning engine or stat allocation implicitly.
+- [Wizard class](https://www.d20srd.org/srd/classes/sorcererWizard.htm) and [spell levels and schools](https://www.d20srd.org/srd/spellLists/sorcererWizardSpells.htm). L2–18 progress from 1st- to 9th-level spell concepts; L20 offers additional 9th-level options, not epic spells. For example, [Shield](https://www.d20srd.org/srd/spells/shield.htm) is not just extra HP; [Time Stop](https://www.d20srd.org/srd/spells/timeStop.htm) is not free direct damage to frozen enemies. Fireball can contribute to [#406](https://github.com/luminari-gurus/tactics-guru-v2/issues/406), but only verified area targeting, preview, cancellation and damage satisfy that independent issue.
+- The two-level pick cadence is a game rule for all three classes. Second Wind, Taunt, Mark Target, Pinning Shot, Frost Snare and existing signatures retain their documented game identities; do not relabel them as exact SRD feats. Default to class + minimum tier eligibility, not an invented Strength score or mandatory prior pick. Where a higher technique draws on a feat chain, implement its bounded effect without silently granting predecessor feats, stacking the same bonus twice or offering a permanently disabled option.
+- Before coding each pair, record source, prerequisites and spell rank vs. class level, in-game effect and action cost, target/LOS/range, dice/saves/friendly fire, resource and duration caps, timing/stacking and cancellation. Explicitly distinguish tabletop spell slots, rests, armor restrictions, round lengths and grid scale from encounter-based adaptations. Quantify a representative benefit and counterexample against earlier picks; late area, summon and reaction abilities need explicit target/actor/event bounds. Do not copy SRD prose into the player UI. Preserve existing RNG/action behavior outside accepted new actions.
+
+## Compatibility and rollout boundary
+
+1. Create an explicit new progression policy and separate legacy admission/projection **before** enabling the catalog. Existing active local/short-run games must continue with their old saves, learned actions, XP cap and legal commands. Preserve primary/backup bytes and recovery/export on read/validation failure; never "repair" by removing earned actions or auto-choosing replacements. New standing records, direct standalone starts and old ranked replays do not share a mutable global policy.
+2. The current [dungeon envelopes](../../src/domain/dungeonSaveEnvelope.ts) derive identities from content/progression. The [ranked verifier](../../src/domain/rankedDungeonReplay.ts) also compares its *built* versions to the [v1/v2 pins](../../src/domain/rankedDungeonVersions.ts). Changing a version string alone cannot preserve the old simulation. Freeze/select compatible content, reducers, identity and checkpoint validation end to end; prove old inputs produce identical results. Version new saves and ranked input/capture/admission explicitly.
+3. Record the earned-tier/hero/option decision, not UI navigation or client-computed stats. Both client and worker derive entitlement from prior verified history. Reject missing, future, duplicated, tampered or wrong-version picks atomically; allow intentionally deferred picks. Test old and new pending-finish outboxes, replay bounds, contention, backup/import and stale tabs using fixtures, never live scores.
+4. Initially keep new rules opt-in for development/tests. Enable only complete, verified catalogs for fresh unranked starts. New ranked admission is a separate release gate: API, client and worker must agree, leaderboards must not compare incompatible scores, old pins must continue verifying, and rollback must stop new starts without stranding active attempts. Do not deploy, modify infrastructure or submit live scores as implementation tests. If actual rollout evidence or approval is unavailable, leave new ranked admission off and report the gate.
+
+## Issues, incremental PRs and acceptance
+
+Create linked implementation issues when their prerequisites are ready. Every issue has more than one safe-to-merge increment; separate high-impact mechanics further rather than combining a class rewrite in one PR. Independent primitives remain unexposed until tested with a real consumer.
+
+| Issue slice | PR sequence / dependency | Evidence before closing |
+| --- | --- | --- |
+| A. Rules and catalog contract | A1 this design; A2 separate inactive catalog schema, structural checks and test data. | Validate ten bands and distinct options per class as each catalog becomes complete; existing runtime/IDs unchanged. |
+| B. Progression and storage (after A) | B1 pure XP/choice projection and legacy-policy selection; B2 versioned run/dungeon encoders, reader, atomic choose command and compatibility fixtures. | Threshold neighbors, multi-level awards, cap/revival, no auto-learn; old bytes and new ledger round trips, stale writes and duplicate inputs. |
+| C. Choice and inspection (after B) | C1 safe picker and sheet; C2 learned action/passive HUD and resume witnesses in the opt-in mode. | Actual Dungeon keyboard, touch and WebKit flows: earn, preview, defer, confirm, reload, use. No mid-combat learning. |
+| D/E/F. Fighter, Ranger, Mage (after A/B) | One issue per class. Five PR bands per issue: L2/4, 6/8, 10/12, 14/16 and 18/20. Split each band by pair, engine primitive or effect if needed; shared primitives land once, with an identified consumer. | Both options at every tier usable without any particular prior pick; preview and resolution agree. Legal HUD encounter, representative high-level fixture, seeded balance/control checks, old-mode regressions. |
+| G. Ranked replay (after B; qualification after D/E/F) | G1 lock legacy v1/v2 replay results and isolate old simulation; G2 new pinned choice inputs and worker checkpoints; G3 admission/capability, standings separation and rollback rehearsal, new routing off. | Old attempts, outboxes and archived scores stay valid; new choice ordering and exact hashes survive reload/worker continuation. No live score. |
+| H. Release (after C–F and compatibility) | H1 fresh unranked activation and regression receipts; H2 separate new ranked activation only after G and matched deployed verifier proof or release-owner coordination. | Complete local journey and old-save fixture gates; exact-head CI, peer review and policy-approved ranked rollout. |
+
+For every increment use `Refs #<issue>` until its last acceptance criterion passes.
+Follow [AGENTS.md](../../AGENTS.md) and the [verification policy](../verification-policy.md).
+Open a draft if independent review or verification is outstanding; send the actual PR to a **separate reviewer** to review, fix and re-review each changed head until ready. Do not label or otherwise trigger early auto-merge, bypass branch protections or substitute an agent for a required maintainer approval. Merge the verified increment when permitted and rebase the next on merged main. Docs-only: check paths, links, tables and numerical claims. Gameplay changes: run focused unit/content, both types/builds and the affected real HUD/encounter/browser journeys; save/engine changes also require the policy's lifecycle, old/new resume and exact-head replay checks. Record failures and limitations, and do not claim that a green fast PR check alone verifies all sixty options.
