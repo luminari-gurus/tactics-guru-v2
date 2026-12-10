@@ -71,6 +71,23 @@ describe('feat picker controller',()=>{
     expect(f.latest()).toMatchObject({phase:'ready',offer:null});
   });
 
+  it('keeps the durable receipt and rejects a spent tier even when the returned revision advanced',async()=>{
+    const read=vi.fn<FeatPickerPort['read']>().mockRejectedValueOnce(Error('offline'))
+      .mockResolvedValueOnce({...offer,revision:20})
+      .mockResolvedValueOnce({...offer,revision:21,tier:4});
+    const f=fixture({read});
+    f.picker.pick('second-wind');
+    await f.picker.confirm();
+    expect(f.latest()).toMatchObject({phase:'unverified',draft:null,message:expect.stringContaining('Learned Second Wind.')});
+    await f.picker.check();
+    expect(f.latest()).toMatchObject({phase:'unverified',draft:null,message:expect.stringContaining('Learned Second Wind.')});
+    f.picker.pick('taunt');
+    await f.picker.confirm();
+    expect(f.confirm).toHaveBeenCalledTimes(1);
+    await f.picker.check();
+    expect(f.latest()).toMatchObject({phase:'ready',offer:{revision:21,tier:4},draft:null,message:'Learned Second Wind.'});
+  });
+
   it('keeps a refused choice for an explicit retry',async()=>{
     const f=fixture({confirm:async()=> 'refused'});
     f.picker.pick('second-wind');

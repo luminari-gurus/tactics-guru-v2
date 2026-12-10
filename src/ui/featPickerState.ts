@@ -43,7 +43,8 @@ function qualifies(before: FeatPickerOffer | null, after: FeatPickerOffer | null
 export function createFeatPickerState(initial: FeatPickerOffer | null, port: FeatPickerPort,
   render: (state: FeatPickerState) => void) {
   let state: FeatPickerState = { offer: initial, draft: null, phase: 'ready', message: initial ? '' : 'No feat pick is available.' };
-  let closed = false, acceptedRevision = 0;
+  let closed = false;
+  let accepted: { readonly revision: number; readonly tier: number; readonly label: string } | null = null;
   function publish(next: FeatPickerState) {
     state = next;
     if (!closed) render(state);
@@ -53,20 +54,25 @@ export function createFeatPickerState(initial: FeatPickerOffer | null, port: Fea
     if (closed || state.phase !== 'ready' || !state.offer?.cards.some(card => card.id === id)) return;
     publish({ ...state, draft: id });
   };
-  async function refresh(trigger: 'saved' | 'stale' | 'uncertain', learned?: string) {
+  async function refresh() {
     const { offer: before, draft: oldDraft } = state;
+    const learned = accepted?.label;
     publish({ ...state, phase: 'checking', message: learned ? `Learned ${learned}. Checking for another pick…` : 'Checking the saved choices…' });
     try {
       const updated = await port.read();
       const offer = before && updated && updated.mode === before.mode && updated.runId === before.runId &&
         updated.heroId === before.heroId ? updated : null;
-      if (before && offer && offer.revision < Math.max(before.revision, acceptedRevision))
+      // A higher revision alone is insufficient: a confirmed tier cannot be
+      // offered again to this hero, even after a failed read and explicit retry.
+      if (before && offer && (offer.revision < before.revision || accepted &&
+          (offer.revision < accepted.revision || offer.tier <= accepted.tier)))
         throw Error('Save projection is not current');
-      const draft = trigger !== 'saved' && qualifies(before, offer, oldDraft) ? oldDraft : null;
+      const draft = !accepted && qualifies(before, offer, oldDraft) ? oldDraft : null;
       const message = learned ? `Learned ${learned}.`
         : draft ? 'Save checked. Review your selection before confirming again.'
         : offer ? 'The previous selection is no longer available. Choose from the current options.'
         : 'No feat pick is currently available.';
+      accepted = null;
       publish({ offer, draft, phase: 'ready', message });
     } catch {
       publish({ ...state, phase: 'unverified', message: learned ? `Learned ${learned}. Could not refresh; check the save again.`
@@ -85,15 +91,15 @@ export function createFeatPickerState(initial: FeatPickerOffer | null, port: Fea
     if (closed) return;
     if (outcome === 'saved') {
       // A confirmed next offer must start unselected even if the same option reappears.
-      acceptedRevision = offer.revision + 1;
+      accepted = { revision: offer.revision + 1, tier: offer.tier, label: card.label };
       state = { ...state, draft: null };
-      return refresh('saved', card.label);
+      return refresh();
     }
-    if (outcome === 'stale') return refresh('stale');
+    if (outcome === 'stale') return refresh();
     if (outcome === 'refused') publish({ ...state, phase: 'ready', message: 'Could not save. Your choice remains unconfirmed.' });
     else publish({ ...state, phase: 'unverified', message: 'Could not verify the save. Check it before retrying.' });
   }
 
-  return { redraw: () => { if (!closed) render(state); }, pick, confirm, check: () => !closed && state.phase === 'unverified' ? refresh('uncertain') : undefined,
+  return { redraw: () => { if (!closed) render(state); }, pick, confirm, check: () => !closed && state.phase === 'unverified' ? refresh() : undefined,
     canDismiss: () => !busy(), close: () => { closed = true; } };
 }
