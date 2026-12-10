@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { previewCommand } from '../../src/domain/battle';
 import { hashJson } from '../../src/domain/contentIdentity';
@@ -39,14 +39,46 @@ function domainFiles(entries: readonly string[]): string[] {
   }
   return files;
 }
-it('pure domain/content/geometry/map modules have no entropy, wall-clock or non-relative imports', () => {
+// Keep this guard dependency-free (including when using the native TypeScript compiler).
+// It is a static regression check, not a sandbox for arbitrary JavaScript.
+const nondeterministic = /\b(?:new\s+Date\b|Math\s*(?:\.\s*random\b|\[\s*['"\x60]random['"\x60]\s*\])|(?:Date|performance)\s*(?:\.\s*now\b|\[\s*['"\x60]now['"\x60]\s*\])|crypto\s*(?:\.\s*(?:randomUUID|getRandomValues)\b|\[\s*['"\x60](?:randomUUID|getRandomValues)['"\x60]\s*\]))/;
+function boundaryViolations(source: string, file: string, allowed: ReadonlySet<string>): string[] {
+  const violations: string[] = [];
+  if (nondeterministic.test(source)) violations.push('entropy or wall-clock access');
+  const imports = /(?:\b(?:from|import)\s+|\b(?:import|require)\s*\(\s*)(['"\x60])([^'"\x60]+)\1/g;
+  for (const match of source.matchAll(imports)) {
+    const specifier = match[2];
+    if (!/^\.{1,2}\//.test(specifier)) {
+      violations.push('non-relative import: ' + specifier);
+      continue;
+    }
+    const target = resolve(dirname(file), specifier);
+    const candidates = [target, target + '.ts', target.replace(/\.js$/, '.ts'), resolve(target, 'index.ts')];
+    if (!candidates.some(candidate => allowed.has(candidate))) violations.push('import outside pure modules: ' + specifier);
+  }
+  return violations;
+}
+it('rejects common entropy and import boundary bypasses', () => {
+  const file = resolve('src/domain/example.ts');
+  const allowed = new Set([file, resolve('src/map/movement.ts')]);
+  for (const source of [
+    "Math['random']()", 'new Date', 'Date.now()', 'performance["now"]()',
+    'crypto["randomUUID"]()', 'crypto.getRandomValues(bytes)',
+    "import( 'node:crypto')", "import 'node:fs'", "export { x } from '../app/session'",
+    "import type { X } from '../app/session'", "import('../map/view')",
+  ]) expect(boundaryViolations(source, file, allowed), source).not.toEqual([]);
+  for (const source of [
+    "import { move } from '../map/movement'", "import('../map/movement.js')",
+    "import type { X } from './example'", 'Math.floor(3.5)',
+  ]) expect(boundaryViolations(source, file, allowed), source).toEqual([]);
+});
+it('pure domain/content/geometry/map modules have no entropy, wall-clock or out-of-boundary imports', () => {
   const config = JSON.parse(readFileSync(resolve('tsconfig.domain.json'), 'utf8'));
   const files = domainFiles(config.include);
   expect(files.length).toBeGreaterThan(0);
+  const allowed = new Set(files);
   for (const file of files) {
-    const source = readFileSync(file, 'utf8');
-    expect(source, file).not.toMatch(/\b(?:Math\s*\.\s*random|Date\s*\.\s*now|new\s+Date|performance\s*\.\s*now|crypto\s*\.\s*(?:randomUUID|getRandomValues))\s*\(/);
-    for (const match of source.matchAll(/(?:(?:from|import)\s+|import\s*\()['"]([^'"]+)['"]/g)) expect(match[1], file).toMatch(/^\.\.?\//);
+    expect(boundaryViolations(readFileSync(file, 'utf8'), file, allowed), file).toEqual([]);
   }
 });
 it('mechanically typechecks domain/content without DOM or Node ambient types', () => {
