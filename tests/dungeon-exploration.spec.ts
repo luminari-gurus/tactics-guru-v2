@@ -214,7 +214,9 @@ test('live markers follow current sight across movement, art changes and reload'
   const accessibleMap = page.getByRole('application', { name: /Floor 1 map/ });
   const label = slot === 2 ? 'Guardian · Goblins' : `encounter ${slot + 1}`;
   const check = async (state: DungeonState, visible: boolean) => {
-   const floor = currentFloor(state), cells = await floorTreatment(page);
+   const floor = currentFloor(state);
+   await expect(accessibleMap).toHaveAttribute('data-position', String(floor.position));
+   const cells = await floorTreatment(page);
    expect(cells.map(c => c.index)).toEqual(floor.exploration.revealed);
    expect(cells.filter(c => c.light).map(c => c.index)).toEqual(currentSight(floor.position, map));
    for (const { index, light } of cells.filter(c => c.light)) {
