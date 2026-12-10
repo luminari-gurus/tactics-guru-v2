@@ -1,4 +1,5 @@
 import { CLASS_FEAT_CANDIDATE_VERSION } from '../content/classFeatCandidates';
+import type { ItemId, ItemOwnership } from '../content/itemTypes';
 import { HERO_IDS } from '../content/constants';
 import { HERO_PROGRESSION, SHORT_RUN_KINDS } from '../content/progression';
 import { contentVersion } from './battle';
@@ -8,7 +9,7 @@ import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveE
 import { RNG_VERSION, RULES_VERSION, RULE_BOUNDS } from './constants';
 import { canonical, hashJson } from './contentIdentity';
 import { isIntegerIn } from './rng';
-import { itemCatalogIdentity, rewardOffer } from './rewards';
+import { itemCatalogIdentity, REWARD_POLICY, rewardOffer } from './rewards';
 import { deriveRunSeed, RUN_FORMAT_VERSION } from './run';
 import { RUN_SAVE_MAX_CODE_UNITS, readRunSnapshot, type RunSaveContext, type RunSnapshot } from './runSaveEnvelope';
 import { hasShape, isDenseArray } from './validation';
@@ -42,6 +43,37 @@ function identity(context: RunSaveContext) {
     definition: context.definition, encounters: context.encounters, policy: CLASS_FEAT_PROGRESSION_VERSION,
     candidates: CLASS_FEAT_CANDIDATE_VERSION, levels: CLASS_FEAT_XP_THRESHOLDS, hpPerLevel: HERO_PROGRESSION.hpPerLevel,
     awards: SHORT_RUN_KINDS.map(kind => HERO_PROGRESSION.awards[kind]) });
+}
+
+function validPriorOwnership(ownership: ItemOwnership, runId: string, seed: number, encounterIndex: number, context: RunSaveContext) {
+  const offers = Array.from({ length: encounterIndex }, (_, index) =>
+    rewardOffer({ id: `${runId}:reward:${index}`, seed: deriveRunSeed(seed, 'reward', index) }, context.items));
+  const claimed = new Set<number>();
+  for (const equipment of ownership.equipment) {
+    const [,, rewardIndex, , ordinal] = equipment.instanceId.split(':');
+    const index = Number(rewardIndex);
+    if (claimed.has(index) || offers[index]?.options[Number(ordinal)]?.itemId !== equipment.itemId) return false;
+    claimed.add(index);
+  }
+
+  // Remaining stock must fit distinct acknowledged offers not already used for
+  // equipment. Unused offers here can represent consumed items. There are at
+  // most two acknowledged offers, so a small backtracking match is sufficient.
+  const count = ownership.consumables.reduce((sum, stack) => sum + stack.quantity, 0);
+  if (count > offers.length - claimed.size) return false;
+  const remaining: ItemId[] = ownership.consumables.flatMap(({ itemId, quantity }) =>
+    Array.from({ length: quantity }, () => itemId));
+  function match(position: number): boolean {
+    if (position === remaining.length) return true;
+    return offers.some((offer, index) => {
+      if (claimed.has(index) || !offer?.options.some(option => option.itemId === remaining[position])) return false;
+      claimed.add(index);
+      const matched = match(position + 1);
+      claimed.delete(index);
+      return matched;
+    });
+  }
+  return match(0);
 }
 
 function readSnapshot(value: unknown, scope: ShortRunFeatScope, context: RunSaveContext) {
@@ -83,17 +115,10 @@ function readSnapshot(value: unknown, scope: ShortRunFeatScope, context: RunSave
   } }, activeBattle:null, battlefield:null, ...(tracked ? { stats: value.stats } : {}) }, context);
   if (!checked.ok) return null;
   const { run: _discard, ...items } = checked.state.items;
-  // Only acknowledged reward boundaries precede the current encounter. One
-  // selected item can survive from each; an outstanding offer grants nothing.
-  const claimed = new Set<string>();
-  for (const equipment of items.ownership.equipment) {
-    const [,, rewardIndex, , ordinal] = equipment.instanceId.split(':');
-    const index = Number(rewardIndex);
-    const rewardId = `${scope.runId}:reward:${rewardIndex}`;
-    if (index >= encounterIndex || claimed.has(rewardId) ||
-        rewardOffer({ id: rewardId, seed: deriveRunSeed(seed, 'reward', index) }, context.items)?.options[Number(ordinal)]?.itemId !== equipment.itemId) return null;
-    claimed.add(rewardId);
-  }
+  // The shared reader also accepts a previous reward format for legacy saves.
+  // A fresh tagged run belongs only to the current policy and seeded catalog.
+  if (items.offer && items.offer.version !== REWARD_POLICY.version ||
+      !validPriorOwnership(items.ownership, scope.runId, seed, encounterIndex, context)) return null;
 
   const snapshot: ShortRunFeatSnapshot = { seed, encounterIndex, phase, revision, items, party, featText: value.featText,
     ...(checked.state.stats ? { stats: checked.state.stats } : {}) };

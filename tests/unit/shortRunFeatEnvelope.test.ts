@@ -1,3 +1,4 @@
+import { previousItemCatalog } from '../../src/content/items';
 import { assert, describe, expect, it } from 'vitest';
 import { CLASS_FEAT_PROGRESSION_VERSION, chooseClassFeatCandidate, freshClassFeatLedger, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
@@ -5,7 +6,7 @@ import { canonical, hashJson } from '../../src/domain/contentIdentity';
 import { decodeShortRunFeatSnapshot as read, encodeShortRunFeatSnapshot as write,
   type ShortRunFeatSnapshot } from '../../src/domain/shortRunFeatEnvelope';
 import { decodeRunSave, encodeRunSave, RUN_SAVE_MAX_CODE_UNITS } from '../../src/domain/runSaveEnvelope';
-import { createRewardOffer, rewardOffer } from '../../src/domain/rewards';
+import { createRewardOffer, previousItemCatalogIdentity, rewardOffer } from '../../src/domain/rewards';
 import { createRun, deriveRunSeed, runBoundaryId, transitionRun, type RunState } from '../../src/domain/run';
 import { emptyItemOwnership } from '../../src/domain/items';
 import { activeSnapshot, preparedSnapshot, rewardSnapshot, runContext } from '../helpers/runItemFixtures';
@@ -120,6 +121,39 @@ describe('opt-in short-run resting snapshot', () => {
     const valid = {...s,items:setEquipment(equipment.instanceId)}, text = encode(valid); assert(text);
     expect(parsed(text)?.snapshot.items.ownership).toEqual(valid.items.ownership);
     expect(encode({...s,items:setEquipment(`${prepared.id}:reward:1:option:${ordinal}`)})).toBeNull();
+  });
+
+  it('admits only stocks obtainable from unclaimed prior seeded offers, not from pending or spent choices', () => {
+    const s = resting(preparedSnapshot().items.run);
+    const id = `${scope.runId}:reward:0`;
+    const seed = Array.from({length: 32}, (_, i) => i).find(seed => {
+      const offer = rewardOffer({id, seed: deriveRunSeed(seed, 'reward', 0)}, runContext.items)!;
+      return new Set(offer.options.map(({itemId}) => runContext.items[itemId].kind)).size === 2;
+    });
+    assert(seed !== undefined);
+    const offer = rewardOffer({id, seed: deriveRunSeed(seed, 'reward', 0)}, runContext.items)!;
+    const ordinal = offer.options.findIndex(({itemId}) => runContext.items[itemId].kind === 'equipment');
+    const equipment = [{ instanceId:`${id}:option:${ordinal}`, itemId:offer.options[ordinal].itemId }];
+    const itemId = offer.options[1 - ordinal].itemId;
+    const stock = { itemId, quantity:1 };
+    const owned = s.items.ownership;
+    const withStock = { ...s, seed, items:{ ...s.items, ownership:{ ...owned, consumables:[stock] } } };
+    expect(encode(withStock)).not.toBeNull();
+    expect(encode({...withStock, items:{ ...s.items, ownership:{ ...owned, consumables:[] } }})).not.toBeNull();
+    expect(encode({...withStock, items:{ ...s.items, ownership:{ ...owned, consumables:[{...stock, quantity:2}] } }})).toBeNull();
+    expect(encode({...withStock, items:{ ...s.items, ownership:{ ...owned, consumables:[stock], equipment } }})).toBeNull();
+    const fresh = createRun(scope.runId, seed, runContext.definition, runContext.catalog); assert(fresh.ok);
+    const before = resting(fresh.state);
+    expect(encode({...before,items:{...before.items,ownership:{...owned,consumables:[stock]}}})).toBeNull();
+  });
+
+  it('does not admit a legacy reward policy inside a fresh feat snapshot', () => {
+    const run = rewardSnapshot().items.run;
+    assert(run.pendingReward);
+    const s = resting(run);
+    const legacy = rewardOffer(run.pendingReward, previousItemCatalog); assert(legacy);
+    const offer = { ...legacy, version:1 as const, catalogIdentity:previousItemCatalogIdentity };
+    expect(encode({...s,items:{...s.items,offer}})).toBeNull();
   });
 
   it('keeps existing legacy fixture bytes and admission independent of the tagged format', () => {
