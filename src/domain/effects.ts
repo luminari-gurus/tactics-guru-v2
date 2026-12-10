@@ -1,7 +1,7 @@
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants';
 import type { ContentCatalog, HeroId } from '../content/types';
 import { manhattanDistance } from './targeting';
-import { syntheticTotalDefenseProfile } from './totalDefense';
+import { scopedTotalDefenseProfile } from './totalDefense';
 import type { BattleEvent, UnitState } from './types';
 
 /** Supported runtime case only. Source and target are the same Fighter instance. */
@@ -20,7 +20,7 @@ export function combatStats(unit: UnitState, catalog: ContentCatalog, guarding =
   const stats = unit.side === 'player' ? catalog.heroes[unit.defId].stats : catalog.enemies[unit.defId].stats;
   const guard = guardedEffect(unit) !== null;
   const defense = unit.totalDefense === true && unit.hp > 0 && unit.side === 'player' && unit.defId === 'fighter'
-    ? syntheticTotalDefenseProfile(catalog)?.dodgeBonus : undefined;
+    ? scopedTotalDefenseProfile(catalog)?.dodgeBonus : undefined;
   return { accuracy: stats.accuracy - (guard || guarding ? GUARDED_STRIKE_TRADEOFF.attackPenalty : 0) -
     (unit.hp > 0 && unit.weakenedBy !== undefined ? 2 : 0),
     armorClass: stats.armorClass + (defense ?? (guard ? GUARDED_STRIKE_TRADEOFF.armorClassBonus : 0)) };

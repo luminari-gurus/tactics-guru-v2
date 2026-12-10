@@ -4,10 +4,10 @@ import { HEAL_GOBLIN_IDS, MAGIC_MISSILE } from '../content/constants';
 import { previewCommand, readBattleState } from './battle';
 import { CRITICAL_DAMAGE_MULTIPLIER, D20_SIDES, HEIGHT_ATTACK_MODIFIER, MIN_HIT_DAMAGE, NATURAL_AUTO_MISS, NATURAL_CRITICAL, RULE_BOUNDS } from './constants';
 import { previewPush } from './forcedMovement';
-import { POWER_ATTACK, isSyntheticPowerAttack } from './powerAttack';
+import { POWER_ATTACK, isScopedPowerAttack } from './powerAttack';
 import { rollDie } from './rng';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
-import { syntheticTotalDefenseProfile } from './totalDefense';
+import { scopedTotalDefenseProfile } from './totalDefense';
 import type { BattleEvent, BattleState, Command, CommandResult, Rejection, UnitState } from './types';
 
 const stats = (catalog: ContentCatalog, u: UnitState) => u.side === 'player' ? catalog.heroes[u.defId].stats : catalog.enemies[u.defId].stats;
@@ -28,7 +28,7 @@ export function previewAttack(state: unknown, input: unknown, catalog: ContentCa
   const profile = catalog.abilities[command.abilityId];
   if (profile.kind !== 'attack' && profile.kind !== 'guardedAttack' && profile.kind !== 'shieldBash' && profile.kind !== 'powerAttack')
     return { ok: false, reason: 'wrongTargetKind' };
-  if (profile.kind === 'powerAttack' && (command.abilityId !== POWER_ATTACK.id || !isSyntheticPowerAttack(catalog, profile)))
+  if (profile.kind === 'powerAttack' && (command.abilityId !== POWER_ATTACK.id || !isScopedPowerAttack(catalog, profile)))
     return { ok: false, reason: 'unknownAbility' };
   if (!profile.owners.includes(actor.defId)) return { ok: false, reason: 'abilityNotOwned' };
   if (!('unitId' in command.target)) return { ok: false, reason: 'wrongTargetKind' };
@@ -216,7 +216,7 @@ export function previewTotalDefense(state: unknown, input: unknown, catalog: Con
   const checked = readBattleState(state,catalog); if (!checked.ok) return checked;
   const actor = checked.state.units.find(unit=>unit.id===command.unitId)!;
   if (actor.hasActed) return { ok:false,reason:'alreadyActed' };
-  const profile = syntheticTotalDefenseProfile(catalog);
+  const profile = scopedTotalDefenseProfile(catalog);
   if (!profile || command.abilityId !== profile.id) return { ok:false,reason:'unknownAbility' };
   if (actor.side !== 'player' || actor.defId !== 'fighter') return { ok:false,reason:'abilityNotOwned' };
   if (!('unitId' in command.target)) return { ok:false,reason:'wrongTargetKind' };

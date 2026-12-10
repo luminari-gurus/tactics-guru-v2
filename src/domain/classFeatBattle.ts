@@ -5,18 +5,24 @@ import type { ClassFeatChoiceAuthority, ClassFeatChoiceSnapshot } from './classF
 import { projectClassFeatHero, type ClassFeatHeroRow } from './classFeatHeroProjection';
 import { CLASS_FEAT_PROGRESSION_VERSION } from './classFeatProgression';
 import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
+import { bindFighterL4Catalog, LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
 import { projectProgression, type ProgressHero } from './progression';
-import { bindSyntheticPowerAttackCatalog, POWER_ATTACK, POWER_ATTACK_PREVIEW } from './powerAttack';
-import { bindSyntheticTotalDefenseCatalog, TOTAL_DEFENSE, TOTAL_DEFENSE_PREVIEW } from './totalDefense';
+import { POWER_ATTACK } from './powerAttack';
+import { TOTAL_DEFENSE } from './totalDefense';
 import { isDenseArray } from './validation';
 
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticMechanic = 'frost-snare' | 'power-attack' | 'total-defense';
 const FIGHTER_L2 = [
   ['class-feat:fighter:second-wind', attackAbilities['ability:second_wind']],
   ['class-feat:fighter:taunt', attackAbilities['ability:taunt']],
+] as const;
+// The narrow local pair is backed by two exact engine profiles, not entries
+// from the design catalog or authored content supplied by a caller.
+const FIGHTER_L4 = [
+  ['class-feat:fighter:power-attack', POWER_ATTACK],
+  ['class-feat:fighter:total-defense', TOTAL_DEFENSE],
 ] as const;
 const RANGER_L2 = [
   ['class-feat:ranger:mark-target', attackAbilities['ability:mark_target']],
@@ -27,7 +33,6 @@ const INITIAL = {
   ranger: ['ability:basic_attack', 'ability:high_shot'],
   mage: ['ability:basic_attack', 'ability:magic_missile'],
 } as const satisfies Readonly<Record<HeroId, readonly AbilityId[]>>;
-const BATTLE_PREVIEW_VERSION = 'local-class-feat-combat-preview-v1';
 
 function sameScope(admitted: LocalScope | null, current: ClassFeatSaveContext): boolean {
   return admitted !== null && admitted.policy === CLASS_FEAT_PROGRESSION_VERSION && admitted.policy === current.policy &&
@@ -49,9 +54,17 @@ function rangerAction(base: ContentCatalog, candidateId: string): AbilityId | nu
   return complete ? RANGER_L2.find(([id]) => id === candidateId)?.[1].id ?? null : null;
 }
 
-function implementedAction(base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
+function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
   if (heroId === 'ranger') return rangerAction(base, candidateId);
   if (heroId !== 'fighter') return null;
+  const l4 = FIGHTER_L4.find(([id]) => id === candidateId);
+  if (l4) {
+    // A custom profile occupying either reserved action ID makes the pair
+    // unavailable, not half available. Leave existing custom content alone.
+    const ready = mode === 'local-dungeon' && !Object.hasOwn(base, 'classFeatBattle') &&
+      FIGHTER_L4.every(([, profile]) => !Object.hasOwn(base.abilities, profile.id));
+    return ready ? l4[1].id : null;
+  }
   // Admit the pair together. The trusted, unprojected catalog must carry both
   // existing effect profiles; a candidate label by itself grants nothing.
   const complete = FIGHTER_L2.every(([, expected]) => {
@@ -89,7 +102,7 @@ function projectedFrostSnare(base: ContentCatalog, heroId: HeroId, candidateId: 
 export function admitClassFeatCombatOption(admission: LocalScope | null, context: ClassFeatSaveContext, base: ContentCatalog,
   heroId: HeroId, candidateId: string): ReturnType<ClassFeatChoiceAuthority['admitOption']> {
   if (!sameScope(admission, context)) return 'inactive';
-  return implementedAction(base, heroId, candidateId) ? 'admitted' : 'unimplemented';
+  return implementedAction(context.mode, base, heroId, candidateId) ? 'admitted' : 'unimplemented';
 }
 
 /**
@@ -106,24 +119,14 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
 
 /** Explicit synthetic mechanics witness only; never use this for normal battle admission. */
 export function projectSyntheticFrostSnareBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return projectBattle(admission, source, base, 'frost-snare');
+  return projectBattle(admission, source, base, true);
 }
 
-/** Explicit synthetic mechanics witness only; the incomplete L4 tier cannot be chosen. */
-export function projectSyntheticPowerAttackBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return projectBattle(admission, source, base, 'power-attack');
-}
-
-/** Explicit synthetic mechanics witness only; the L4 choice authority remains closed. */
-export function projectSyntheticTotalDefenseBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return projectBattle(admission, source, base, 'total-defense');
-}
-
-function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, synthetic?: SyntheticMechanic) {
+function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, syntheticFrost = false) {
   const { context } = source;
   if (!admission || !sameScope(admission, context) || !admission.checkpoint || admission.checkpoint !== source.checkpoint ||
       source.hasActiveBattle !== false || source.phase !== (context.mode === 'local-dungeon' ? 'ready' : 'preparation') ||
-      Object.hasOwn(base, 'classFeatBattle') || ((synthetic === 'power-attack' || synthetic === 'total-defense') && context.mode !== 'local-dungeon')) return null;
+      Object.hasOwn(base, 'classFeatBattle')) return null;
   const saved = decodeClassFeatSave(source.featText, context);
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
   const party: ProgressHero[] = [];
@@ -134,12 +137,8 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     if (!hero || hero.xp !== ledger.xp || !initial.every(id => hero.initialAbilities.includes(id))) return null;
     const learned = [...initial];
     for (const { candidateId } of ledger.picks) {
-      const regularAction = implementedAction(base, heroId, candidateId);
-      const witnessAction = synthetic === 'frost-snare' ? projectedFrostSnare(base, heroId, candidateId)
-        : synthetic === 'power-attack' && heroId === 'fighter' && candidateId === 'class-feat:fighter:power-attack'
-          ? POWER_ATTACK.id
-          : synthetic === 'total-defense' && heroId === 'fighter' && candidateId === 'class-feat:fighter:total-defense'
-            ? TOTAL_DEFENSE.id : null;
+      const regularAction = implementedAction(context.mode, base, heroId, candidateId);
+      const witnessAction = syntheticFrost && !regularAction ? projectedFrostSnare(base, heroId, candidateId) : null;
       const action = regularAction ?? witnessAction;
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
@@ -150,11 +149,19 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     const { initialAbilities: _, ...row } = hero;
     party.push({ ...row, learned: learned.sort() });
   }
-  if (synthetic && !projectedSynthetic) return null;
+  if (syntheticFrost && !projectedSynthetic) return null;
   const projected = projectProgression(party, base);
   const abilities = { ...projected.abilities };
-  if (synthetic === 'power-attack') abilities[POWER_ATTACK.id] = POWER_ATTACK;
-  if (synthetic === 'total-defense') abilities[TOTAL_DEFENSE.id] = TOTAL_DEFENSE;
+  const l4Profiles = FIGHTER_L4.filter(([, profile]) => party[0].learned.includes(profile.id));
+  // The isolated Mage prototype cannot mint or carry a real Fighter scope.
+  if (syntheticFrost && l4Profiles.length > 0) return null;
+  for (const [, profile] of l4Profiles) abilities[profile.id] = profile;
+  if (l4Profiles.length > 0) {
+    // These hero/stat copies belong to this projection. Keep the issued hash
+    // stable without freezing data owned by the caller's base catalog.
+    for (const hero of Object.values(projected.heroes)) { Object.freeze(hero.stats); Object.freeze(hero); }
+    Object.freeze(projected.heroes);
+  }
   // These approved profiles used to unlock at L3; only the separately
   // scoped, learned-only copies advertise the new L2 requirement.
   const taunt = abilities['ability:taunt'];
@@ -165,13 +172,11 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (frostSnare?.kind === 'frostSnare') abilities[frostSnare.id] = { ...frostSnare, requiredLevel: 2 };
   // Protect the owned grant table after it becomes a cached content identity.
   for (const ability of Object.values(abilities)) { Object.freeze(ability.owners); Object.freeze(ability); }
-  const version = synthetic === 'frost-snare' ? 'synthetic-frost-snare-combat-preview-v1'
-    : synthetic === 'power-attack' ? POWER_ATTACK_PREVIEW : synthetic === 'total-defense' ? TOTAL_DEFENSE_PREVIEW : BATTLE_PREVIEW_VERSION;
+  const version = syntheticFrost ? 'synthetic-frost-snare-combat-preview-v1' : LOCAL_CLASS_FEAT_BATTLE_PREVIEW;
   const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),
     // rulesContent incorporates this new-only tag. Even identical action sets
     // must not be accepted by legacy or by a different mode/run/revision.
     classFeatBattle: Object.freeze({ version, mode: context.mode, runId: context.runId, revision: context.revision }) });
-  if (synthetic === 'power-attack') bindSyntheticPowerAttackCatalog(catalog);
-  if (synthetic === 'total-defense') bindSyntheticTotalDefenseCatalog(catalog);
+  if (!syntheticFrost && l4Profiles.length > 0) bindFighterL4Catalog(catalog);
   return { catalog, party };
 }
