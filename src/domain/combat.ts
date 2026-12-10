@@ -1,9 +1,10 @@
 import { clearDefeatedDefenses, clearDefeatedTaunts, clearDefeatedControlEffects, combatStats, formationAccuracy, grantGuard, markSource, removeMark, tauntSource, weakenedImmune } from './effects';
-import type { ContentCatalog } from '../content/types';
+import type { CellPosition, ContentCatalog } from '../content/types';
 import { HEAL_GOBLIN_IDS, MAGIC_MISSILE } from '../content/constants';
 import { previewCommand, readBattleState } from './battle';
 import { canCleave, CLEAVE } from './cleave';
 import { CRITICAL_DAMAGE_MULTIPLIER, D20_SIDES, HEIGHT_ATTACK_MODIFIER, MIN_HIT_DAMAGE, NATURAL_AUTO_MISS, NATURAL_CRITICAL, RULE_BOUNDS } from './constants';
+import { entangleCells, isEntangleVegetation, scopedEntangleProfile } from './entangle';
 import { scopedDrivingBashProfile } from './drivingBash';
 import { previewPush } from './forcedMovement';
 import { MANYSHOT, scopedManyshotProfile } from './manyshot';
@@ -14,7 +15,7 @@ import { rollDie } from './rng';
 import { RAPID_SHOT } from './rapidShot';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
 import { scopedTotalDefenseProfile } from './totalDefense';
-import type { BattleEvent, BattleState, Command, CommandResult, Rejection, UnitState } from './types';
+import type { BattleEvent, BattleState, Command, CommandResult, Entangled, Rejection, UnitState } from './types';
 
 const stats = (catalog: ContentCatalog, u: UnitState) => u.side === 'player' ? catalog.heroes[u.defId].stats : catalog.enemies[u.defId].stats;
 const elevation = (catalog: ContentCatalog, state: BattleState, u: UnitState) =>
@@ -98,6 +99,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveTotalDefense(state, input, catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'mageShield')
     return resolveMageShield(state, input, catalog);
+  if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'entangle')
+    return resolveEntangle(state, input, catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'drivingBash')
     return resolveDrivingBash(state, input, catalog);
   if (intent.command.type === 'useAbility' && ['secondWind','taunt'].includes(catalog.abilities[intent.command.abilityId]?.kind))
@@ -454,9 +457,72 @@ function resolveDrivingBash(state: unknown, input: unknown, catalog: ContentCata
   ]};
 }
 
+type EntanglePreview = { readonly ok:true; readonly kind:'entangle'; readonly command:AttackPreview['command'];
+  readonly cells:readonly CellPosition[]; readonly dc:number; readonly targets:readonly {
+    readonly unitId:number; readonly defId:UnitState['defId']; readonly side:UnitState['side'];
+    readonly modifier:number; readonly savedFaces:number; readonly failedSaveFaces:number;
+  }[] };
+
+/** Legal foliage and affected occupants at this checkpoint; no dice or mutation. */
+export function previewEntangle(state: unknown, input: unknown, catalog: ContentCatalog): EntanglePreview | Rejection {
+  const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
+  const {command}=intent;
+  if (command.type!=='useAbility') return {ok:false,reason:'malformedCommand'};
+  const profile=scopedEntangleProfile(catalog);
+  if (!profile || command.abilityId!==profile.id) return {ok:false,reason:'unknownAbility'};
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, caster=snapshot.units.find(unit=>unit.id===command.unitId)!;
+  if (caster.side!=='player' || caster.defId!=='ranger') return {ok:false,reason:'abilityNotOwned'};
+  if (caster.hasActed) return {ok:false,reason:'alreadyActed'};
+  if (caster.entangleUsed) return {ok:false,reason:'useExhausted'};
+  if (!('cell' in command.target)) return {ok:false,reason:'wrongTargetKind'};
+  const {cell}=command.target, map=catalog.maps[snapshot.mapId];
+  const center=map.cells.find(tile=>tile.x===cell.x && tile.y===cell.y);
+  if (!center) return {ok:false,reason:'outOfBounds'};
+  const range=manhattanDistance(caster.cell,cell);
+  if (range<profile.rangeMin || range>profile.rangeMax) return {ok:false,reason:'outOfRange'};
+  if (lineOfSightBlocked(catalog,snapshot.mapId,caster.cell,cell)) return {ok:false,reason:'blockedLos'};
+  if (!isEntangleVegetation(center.terrainId)) return {ok:false,reason:'noVegetation'};
+  const cells=entangleCells(map,cell), {dc}=profile;
+  const targets=snapshot.units.filter(unit=>unit.hp>0 && cells.some(tile=>manhattanDistance(tile,unit.cell)===0))
+    .map(unit=>{
+      const modifier=stats(catalog,unit).dexterity;
+      return {unitId:unit.id,defId:unit.defId,side:unit.side,modifier,...saveFaceCounts(modifier,dc)};
+    });
+  return targets.length ? {ok:true,kind:'entangle',command,cells,dc,targets} : {ok:false,reason:'noEntangleTargets'};
+}
+
+function resolveEntangle(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
+  const preview=previewEntangle(state,input,catalog); if (!preview.ok) return preview;
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, {command,dc,targets}=preview, sourceId=command.unitId;
+  const affected=new Map<number,Entangled>();
+  const events:BattleEvent[]=[{type:'abilityUsed',unitId:sourceId,abilityId:command.abilityId,target:command.target}];
+  let rng=snapshot.rng;
+  // Unit IDs are sorted by the shared reader. Stage every result before
+  // changing action/use/status/board state, even if the final draw fails.
+  try {
+    for (const {unitId,modifier} of targets) {
+      const roll=rollDie(rng,D20_SIDES), total=roll.value+modifier, saved=total>=dc;
+      rng=roll.rng;
+      const status:Entangled={sourceId,effect:saved?'slowed':'restrained'};
+      affected.set(unitId,status);
+      events.push({type:'saveRolled',saveKind:'reflex',unitId,natural:roll.value,modifier,total,dc,saved},
+        {type:'entangled',unitId,...status});
+    }
+  } catch { return {ok:false,reason:'invalidState'}; }
+  const units=snapshot.units.map((unit):UnitState=>{
+    const entangled=affected.get(unit.id);
+    return unit.id===sourceId ? {...unit,...(entangled?{entangled}:{}),hasActed:true,entangleUsed:true}
+      : entangled ? {...unit,entangled} : unit;
+  });
+  return {ok:true,state:{...snapshot,units,rng,commandCount:snapshot.commandCount+1},events};
+}
+
 export function previewAbility(state: unknown, input: Command, catalog: ContentCatalog) {
   const kind=input.type==='useAbility'?catalog.abilities[input.abilityId]?.kind:undefined;
   return kind==='magicMissile'?previewMagicMissile(state,input,catalog):
+    kind==='entangle'?previewEntangle(state,input,catalog):
     kind==='drivingBash'?previewDrivingBash(state,input,catalog):
     kind==='mageShield'?previewMageShield(state,input,catalog):
     kind==='totalDefense'?previewTotalDefense(state,input,catalog):

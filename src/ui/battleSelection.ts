@@ -3,7 +3,7 @@ import type { BattleSession } from '../app/BattleSession';
 import type { Command } from '../domain/types';
 import { previewMovement } from '../domain/grid';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
-import { actionCommand, actionTargets, friendlyFire, ownedAbilities, type Action } from './battleActions';
+import { actionCommand, actionTargets, entangleCenters, friendlyFire, ownedAbilities, type Action } from './battleActions';
 import { previewText, displayName } from './hud';
 import { targetOverlays } from './targetPreview';
 import type { RadialSliceId } from './radialGesture';
@@ -59,7 +59,7 @@ function specialHasFollowUp(session: BattleSession, abilityId: AbilityId, planMo
   if (!ability) return false;
   const cells = ability.kind === 'secondWind'
     ? [session.active.cell]
-    : actionTargets(session, abilityId).map(unit => unit.cell);
+    : entangleCenters(session,abilityId,planMove.to) ?? actionTargets(session, abilityId).map(unit => unit.cell);
   return cells.some(cell => previewAction(session, abilityId, cell, planMove).preview?.ok === true);
 }
 
@@ -157,7 +157,7 @@ export class BattleSelection {
     if (command.type !== 'useAbility') return text;
     const ability = this.session.catalog.abilities[command.abilityId];
     const effect = ability.kind === 'guardedAttack' ? ` · −${ability.attackPenalty} attack / +${ability.armorClassBonus} AC until your next turn` : '';
-    return `${friendlyFire(this.session, command)}${text} · range ${ability.rangeMin}–${ability.rangeMax}${effect}`;
+    return `${friendlyFire(this.session, command, this.planning ? this.planMove : null)}${text} · range ${ability.rangeMin}–${ability.rangeMax}${effect}`;
   }
 
   rememberSpecial(id: AbilityId): void { this.lastSpecial.set(this.session.active.id, id); }

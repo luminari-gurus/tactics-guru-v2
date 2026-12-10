@@ -2,6 +2,7 @@ import { GUARDED_STRIKE_TRADEOFF } from '../content/constants';
 import type { ContentCatalog, HeroId } from '../content/types';
 import { manhattanDistance } from './targeting';
 import { scopedTotalDefenseProfile } from './totalDefense';
+import { entangleSource, removeEntangled } from './entangle';
 import { activeMageShield, clearDefeatedMageShield } from './mageShield';
 import type { BattleEvent, UnitState } from './types';
 
@@ -106,6 +107,11 @@ export function clearDefeatedControlEffects(units: readonly UnitState[], events:
     if (unit.movementBlock !== undefined && !movementBlockSource(unit, units)) {
       events.push({ type: 'movementBlockExpired', unitId: unit.id, ...unit.movementBlock });
       unit = removeMovementBlock(unit);
+    }
+    if (unit.entangled && (!entangleSource(unit,units) ||
+        !units.some(u=>u.hp>0 && u.side==='player') || !units.some(u=>u.hp>0 && u.side==='enemy'))) {
+      events.push({type:'entangleExpired',unitId:unit.id,...unit.entangled});
+      unit=removeEntangled(unit);
     }
     return unit;
   });

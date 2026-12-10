@@ -5,6 +5,7 @@ import type { Ability, AbilityId, ContentCatalog, HeroId } from '../content/type
 import type { ClassFeatChoiceAuthority, ClassFeatChoiceSnapshot } from './classFeatChoice';
 import { bindCleaveCatalog, CLEAVE, CLEAVE_CANDIDATE } from './cleave';
 import { bindDrivingBashCatalog, DRIVING_BASH, DRIVING_BASH_CANDIDATE } from './drivingBash';
+import { bindEntangleCatalog, ENTANGLE, ENTANGLE_CANDIDATE } from './entangle';
 import { projectClassFeatHero, type ClassFeatHeroRow } from './classFeatHeroProjection';
 import { CLASS_FEAT_PROGRESSION_VERSION, nextClassFeatOffer } from './classFeatProgression';
 import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
@@ -23,7 +24,7 @@ import { isDenseArray } from './validation';
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticFeat = 'frost-snare' | 'shield' | 'manyshot';
+type SyntheticFeat = 'frost-snare' | 'shield' | 'manyshot' | 'entangle';
 type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
 const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
@@ -250,6 +251,12 @@ export function projectSyntheticRangerManyshotBattle(admission: BattleAdmission 
     ? projectBattle(admission,source,base,'manyshot') : null;
 }
 
+/** Mechanics witness only; the ordinary writer still refuses both Ranger L6 options. */
+export function projectSyntheticRangerEntangleBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
+  return isEntryPhase(source) && rangerL4Available(source.context.mode,base) && !Object.hasOwn(base.abilities,ENTANGLE.id)
+    ? projectBattle(admission,source,base,'entangle') : null;
+}
+
 const isSyntheticMage = (feat: SyntheticFeat | undefined) => feat==='frost-snare' || feat==='shield';
 
 function isEntryPhase(source: BattleSource) {
@@ -265,11 +272,13 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
   const party: ProgressHero[] = [];
   let projectedSynthetic = false, pointBlank = false, cleave = false;
+  const rangerWitness = synthetic==='manyshot' ? {candidate:MANYSHOT_CANDIDATE,action:MANYSHOT.id} :
+    synthetic==='entangle' ? {candidate:ENTANGLE_CANDIDATE,action:ENTANGLE.id} : null;
   for (const [index, heroId] of HERO_IDS.entries()) {
     if (!hasStarterActions(base,heroId)) return null;
     const hero = projectClassFeatHero(source.party[index], heroId, base);
     const ledger = saved.ledgers[index];
-    if (!hero || hero.xp !== ledger.xp || (synthetic==='manyshot' && heroId==='ranger' && ledger.picks.length!==3)) return null;
+    if (!hero || hero.xp !== ledger.xp || (rangerWitness && heroId==='ranger' && ledger.picks.length!==3)) return null;
     const learned: AbilityId[] = [...INITIAL[heroId]];
     for (const { candidateId, earnedTier } of ledger.picks) {
       if (!implementedEarnedSlot(heroId,earnedTier)) return null;
@@ -284,8 +293,8 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
         pointBlank = true;
         continue; // The passive deliberately never appears in the action list.
       }
-      if (synthetic==='manyshot' && heroId==='ranger' && candidateId===MANYSHOT_CANDIDATE && earnedTier===6) {
-        learned.push(MANYSHOT.id);
+      if (rangerWitness && heroId==='ranger' && candidateId===rangerWitness.candidate && earnedTier===6) {
+        learned.push(rangerWitness.action);
         projectedSynthetic = true;
         continue;
       }
@@ -318,7 +327,8 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   // A detached encounter returns scoped catalogs to its host. Preserve the
   // exact issued object and keep the entire reachable graph immutable.
   const manyshot = party[HERO_IDS.indexOf('ranger')].learned.includes(MANYSHOT.id);
-  const detached = shield || cleave || drivingBash || manyshot || !!loadout && (l4Profiles.length > 0 || rangerL4);
+  const entangle = party[HERO_IDS.indexOf('ranger')].learned.includes(ENTANGLE.id);
+  const detached = shield || cleave || drivingBash || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
   const authored: ContentCatalog = detached ? JSON.parse(JSON.stringify(base)) : base;
   const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
   const abilities = { ...projected.abilities };
@@ -329,6 +339,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   for (const [, profile] of l4Profiles) abilities[profile.id] = profile;
   if (rapidShot) abilities[RAPID_SHOT.id] = RAPID_SHOT;
   if (manyshot) abilities[MANYSHOT.id] = MANYSHOT;
+  if (entangle) abilities[ENTANGLE.id] = ENTANGLE;
   if (l4Profiles.length > 0 || rangerL4) {
     // These hero/stat copies belong to this projection. Keep the issued hash
     // stable without freezing data owned by the caller's base catalog.
@@ -360,6 +371,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (cleave) bindCleaveCatalog(catalog);
   if (drivingBash) bindDrivingBashCatalog(catalog);
   if (manyshot) bindManyshotCatalog(catalog);
+  if (entangle) bindEntangleCatalog(catalog);
   return { catalog, party };
 }
 
