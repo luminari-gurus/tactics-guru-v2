@@ -112,10 +112,22 @@ the expected run/phase and the exact selected option's admission, then commit th
 revision and updated component
 together. Known refusals preserve the pending choice; uncertain readback requires
 a fresh read before retrying and never counts as success. B2b proves this with
-one fake atomic writer. B2c still needs to integrate and qualify the actual
-opt-in adapter on the existing save authority, including its lock/backup/readback
-behavior. Do not add a parallel writable slot or activate the chooser on a
-legacy, ranked, standalone or active-combat path.
+one fake atomic writer.
+
+B2c1 adds a [Dungeon reviewed-write seam](../../src/persistence/reviewedDungeonRevision.ts):
+the exact reviewed primary, backup and restored rollback checkpoint are checked
+under both existing Dungeon locks, then the existing writer handles rotation
+and readback. Dungeon snapshots currently use localStorage under these locks;
+the account IndexedDB store is not a game-save authority. The seam has no
+production caller or opt-in issuer. Its unit witnesses use synthetic, existing
+codec snapshots and a test-only admission, not persisted feat choices.
+
+B2c2 still needs a separately tagged enclosing Dungeon snapshot and validated
+new-rules party projection. The enclosing codec must keep legacy decoding,
+content identities, ranked replay pins, and rollback semantics intact, and commit
+the feat component with the new snapshot through the same writer. B2c3 must
+qualify the short-run adapter separately. Do not add a parallel writable slot or
+activate the chooser on a legacy, ranked, standalone or active-combat path.
 
 ## Compatibility and rollout boundary
 
@@ -131,7 +143,7 @@ Create linked implementation issues when their prerequisites are ready. Every is
 | Issue slice | PR sequence / dependency | Evidence before closing |
 | --- | --- | --- |
 | A. Rules and catalog contract | A1 this design; A2 separate inactive catalog schema, structural checks and test data. | Validate ten bands and distinct options per class as each catalog becomes complete; existing runtime/IDs unchanged. |
-| B. Progression and storage (after A) | B1 pure XP/choice projection and legacy-policy selection; B2a tagged codec and compatibility fixtures; B2b isolated atomic choice transaction; B2c opt-in run/dungeon adapter on the existing save authority. | Threshold neighbors, multi-level awards, cap/revival, no auto-learn; old bytes and new ledger round trips, stale writes and duplicate inputs. |
+| B. Progression and storage (after A) | B1 pure XP/choice projection and legacy-policy selection; B2a tagged codec and compatibility fixtures; B2b isolated atomic choice transaction; B2c1 Dungeon writer seam; B2c2 separately tagged Dungeon snapshot and opt-in adapter; B2c3 short-run adapter. | Threshold neighbors, multi-level awards, cap/revival, no auto-learn; old bytes and new ledger round trips, stale writes and duplicate inputs. |
 | C. Choice and inspection (after B) | C1 safe picker and sheet; C2 learned action/passive HUD and resume witnesses in the opt-in mode. | Use the focused unit and shared browser coverage above; keep active combat inspection read-only. |
 | D/E/F. Fighter, Ranger, Mage (after A/B) | One issue per class. Five PR bands per issue: L2/4, 6/8, 10/12, 14/16 and 18/20. Split each band by pair, engine primitive or effect if needed; shared primitives land once, with an identified consumer. | Both options at every tier usable without any particular prior pick; preview and resolution agree. Representative high-level fixtures, seeded balance and old-mode regressions; reuse a legal HUD witness for changed browser behavior where policy calls for it. |
 | G. Ranked replay (after B; qualification after D/E/F) | G1 lock legacy v1/v2 replay results and isolate old simulation; G2 new pinned choice inputs and worker checkpoints; G3 admission/capability, standings separation and rollback rehearsal, new routing off. | Old attempts, outboxes and archived scores stay valid; new choice ordering and exact hashes survive reload/worker continuation. No live score. |
