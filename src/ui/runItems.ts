@@ -22,7 +22,8 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
   let renderAbort = new AbortController();
   dialogs.element.classList.add('run-item-dialog');
   root.classList.add('run-items');
-  const focus = () => root.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
+  // Ordinary item dialogs must not return focus to the optional feat launcher.
+  const focus = () => root.querySelector<HTMLElement>('button:not(:disabled):not(#short-run-feat-entry)')?.focus();
   const button = (label: string, run: () => void) => {
     const node = element('button', label); node.type = 'button';
     node.addEventListener('click', run, { signal: renderAbort.signal }); return node;

@@ -50,12 +50,19 @@ class NodeStub extends EventTarget {
   constructor(readonly tag:string) {super();}
   textContent=''; id=''; disabled=false; readonly children:NodeStub[]=[];
   readonly classList={add:vi.fn(),remove:vi.fn()};
+  readonly focus=vi.fn();
   setAttribute() {}
   append(...nodes:NodeStub[]) {this.children.push(...nodes);}
   replaceChildren(...nodes:NodeStub[]) {this.children.splice(0,this.children.length,...nodes);}
   get options() { return this.children; }
   *tree():Generator<NodeStub> {yield this; for (const c of this.children) yield* c.tree();}
-  querySelector(selector:string) {return [...this.tree()].find(n=>selector==='#'+n.id || selector===n.tag)??null;}
+  querySelector(selector:string) {
+    return [...this.tree()].find(n=>{
+      if (selector.startsWith('button:not(:disabled)'))
+        return n.tag==='button' && !n.disabled && (!selector.endsWith(':not(#short-run-feat-entry)') || n.id!=='short-run-feat-entry');
+      return selector==='#'+n.id || selector===n.tag;
+    })??null;
+  }
 }
 afterEach(()=>vi.unstubAllGlobals());
 it('keeps loot independent and reopens the current hero from Party before the third encounter',()=>{
@@ -84,6 +91,9 @@ it('keeps loot independent and reopens the current hero from Party before the th
   const claim=[...root.tree()].find(n=>n.tag==='button'&&n.textContent.startsWith('Claim '))!;
   claim.dispatchEvent(new Event('click'));
   expect(dialogs.showChoices.mock.lastCall?.[0]).toBe('Review item choice');
+  dialogs.showChoices.mock.lastCall![2].find(c=>c.id==='item-cancel')!.run();
+  expect(claim.focus).toHaveBeenCalledOnce();
+  expect(launch()!.focus).not.toHaveBeenCalled();
   const prep={...resting,phase:'preparation',encounterIndex:2,revision:10} as const;
   port.readBoundary.mockReturnValue(prep);
   port.read.mockReturnValue({...scope,revision:10,kind:'opt-in-local-feats',phase:'preparation',offers:[{...offer,revision:10}]});
