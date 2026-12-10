@@ -44,6 +44,24 @@ export type DungeonWrite = { ok: true } | { ok: false; reason: string };
 type EncodedRevision<T> = { readonly id: string; readonly seed: number; readonly revision: number; readonly state: T };
 type RevisionCodec<T> = (text: string) => EncodedRevision<T> | null;
 type EncodedWrite = 'committed' | 'stale' | 'failed' | 'uncertain';
+type EncodedStart = Exclude<EncodedWrite, 'stale'> | 'occupied' | 'notAdmitted';
+
+const isolatedProvisioning = new WeakMap<RunStorageAccess, () => number>();
+
+/**
+ * A disposable store for controlled dev/test provision. Seed bytes are copied,
+ * not adopted, and no browser storage or caller-provided storage methods are used.
+ */
+export function createIsolatedDungeonProvisioningStorage(initial: ReadonlyMap<string,string> = new Map()) {
+  const bytes = new Map(initial);
+  const access: RunStorageAccess = Object.freeze({
+    getItem: (key:string) => bytes.get(key) ?? null,
+    setItem: (key:string, text:string) => { bytes.set(key,text); },
+    removeItem: (key:string) => { bytes.delete(key); },
+  });
+  isolatedProvisioning.set(access, () => bytes.size);
+  return { storage:createDungeonStorage(() => access), inspectBytes:() => new Map(bytes) };
+}
 
 function writeAndVerify(storage: RunStorageAccess, key: string, text: string) {
   storage.setItem(key, text);
@@ -461,10 +479,10 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
   }
 
   /**
-   * A codec-bound revision handle, not a replacement/import path. Both physical
-   * slots must already be compatible snapshots of the same run, except a missing
-   * backup. Refuse legacy rollback sidecars rather than erase or reinterpret them.
-   * The legacy reader, routing and backup policy are intentionally unchanged.
+   * A codec-bound revision handle, not a replacement/import path. Updates
+   * require compatible snapshots of the same run. Initialization is only for
+   * an explicitly admitted disposable store. Never reinterpret legacy sidecars;
+   * the live reader, routing and backup policy are intentionally unchanged.
    */
   function encodedRevisions<T>(decode: RevisionCodec<T>) {
     function slots(storage: RunStorageAccess) {
@@ -520,7 +538,33 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       });
     }
 
-    return { read, commit };
+    /** One cold-start primary write, never an import, backup rotation or replacement. */
+    function initialize(text: string, stillAdmitted: (initial: EncodedRevision<T>) => boolean): Promise<EncodedStart> {
+      if (import.meta.env.DEV !== true) return Promise.resolve('notAdmitted');
+      return new Promise(resolve => {
+        serializeBrowserDungeonWrite(() => {
+          let attempted = false;
+          try {
+            const storage = provider(), size = storage && isolatedProvisioning.get(storage);
+            if (!storage || !size) return resolve('notAdmitted');
+            if (uncertain) return resolve('uncertain');
+            const initial = decode(text);
+            if (!initial || initial.revision !== 0) return resolve('failed');
+            if (stillAdmitted(initial) !== true) return resolve('notAdmitted');
+            // Only a total-empty owned store is eligible, including auxiliary keys.
+            // The predicate and this final check run synchronously under both locks.
+            if (size() !== 0) return resolve('occupied');
+            attempted = uncertain = true;
+            if (!writeAndVerify(storage, DUNGEON_KEYS.primary, text) || size() !== 1) return resolve('uncertain');
+            uncertain = false;
+            lastWritten = text;
+            resolve('committed');
+          } catch { resolve(attempted ? 'uncertain' : 'failed'); }
+        }, () => resolve('failed'), { waitForPrimary: false });
+      });
+    }
+
+    return { read, commit, initialize };
   }
 
   return { inspect, save, replace, remove, end, ended, endReceiptStatus, acknowledgeEndRecord, acknowledge, matchesRankedPrimary, clockCheckpoint, clearClockCheckpoint, encodedRevisions, lastSavedText: () => lastWritten };

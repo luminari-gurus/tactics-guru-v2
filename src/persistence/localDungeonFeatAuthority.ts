@@ -2,7 +2,7 @@ import { HERO_IDS } from '../content/constants';
 import type { ClassFeatChoiceAuthority } from '../domain/classFeatChoice';
 import { chooseClassFeatCandidate } from '../domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave, type ClassFeatSaveContext } from '../domain/classFeatSaveEnvelope';
-import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot,
+import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot, freshLocalDungeonFeatSnapshot,
   type LocalDungeonFeatScope, type LocalDungeonFeatSnapshot } from '../domain/localDungeonFeatEnvelope';
 import type { createDungeonStorage } from './dungeonStorage';
 
@@ -16,14 +16,40 @@ function context(scope: LocalDungeonFeatScope, state: LocalDungeonFeatSnapshot):
   return { ...scope, revision: state.world.revision, party: state.party.map(({ heroId, xp }) => ({ heroId, xp })) };
 }
 
-/** Not registered with any game/session. The authority has no initial writer. */
-export function localDungeonFeatAuthority(storage: Pick<ReturnType<typeof createDungeonStorage>, 'encodedRevisions'>,
-  expected: LocalDungeonFeatScope, admission: Admission): ClassFeatChoiceAuthority {
-  const scope = { ...expected };
-  const writer = storage.encodedRevisions(text => {
+type LocalFeatStorage = Pick<ReturnType<typeof createDungeonStorage>, 'encodedRevisions'>;
+
+function featRevisions(storage: LocalFeatStorage, scope: LocalDungeonFeatScope) {
+  return storage.encodedRevisions(text => {
     const loaded = decodeLocalDungeonFeatSnapshot(text, scope);
     return loaded && { id: loaded.snapshot.world.id, seed: loaded.snapshot.world.seed, revision: loaded.snapshot.world.revision, state: loaded.snapshot };
   });
+}
+
+/**
+ * Dev/test provisioning only. The trusted host supplies the local scope and
+ * admission independently of storage/URLs. The storage handle requires a
+ * disposable store and the writer rechecks the same grant under both locks.
+ * This never accepts an existing save or publishes an active battle.
+ */
+export async function provisionLocalDungeonFeatTestRun(storage: LocalFeatStorage, expected: LocalDungeonFeatScope,
+  seed: number, localTestOnly?: (scope: LocalDungeonFeatScope, seed: number) => boolean) {
+  if (import.meta.env.DEV !== true || !localTestOnly) return 'notAdmitted' as const;
+  try {
+    const scope = Object.freeze({ ...expected });
+    if (localTestOnly(scope, seed) !== true) return 'notAdmitted' as const;
+    const fresh = freshLocalDungeonFeatSnapshot(scope.runId, seed);
+    const text = encodeLocalDungeonFeatSnapshot(fresh, scope);
+    if (!text) return 'failed' as const;
+    return await featRevisions(storage, scope).initialize(text, initial =>
+      initial.id === scope.runId && initial.seed === seed && localTestOnly(scope, seed) === true);
+  } catch { return 'failed' as const; }
+}
+
+/** Not registered with any game/session. Use the separate explicit test start to create a slot. */
+export function localDungeonFeatAuthority(storage: LocalFeatStorage,
+  expected: LocalDungeonFeatScope, admission: Admission): ClassFeatChoiceAuthority {
+  const scope = { ...expected };
+  const writer = featRevisions(storage, scope);
   return {
     async read() {
       if (!admission.localOnly(scope)) return null;
