@@ -740,7 +740,9 @@ it('adds only the selected Ranger passive at High Shot range 2–3, with no extr
   expect(plainPreview).toMatchObject({bonus:catalog.heroes.ranger.stats.accuracy+2,damage:2+catalog.heroes.ranger.stats.power+2});
   const unissued={...catalog,classFeatBattle:{...catalog.classFeatBattle}};
   expect(contentVersion(unissued)).toBe(contentVersion(catalog));
-  expect(previewAbility(active,highShot,unissued)).toEqual(plainPreview);
+  expect(readBattleState(active,unissued).ok).toBe(false);
+  expect(previewAbility(active,highShot,unissued)).toEqual({ok:false,reason:'invalidState'});
+  expect(replayCommandSequence(combat.initial,[...combat.log,highShot],unissued).ok).toBe(false);
 
   const markMove={...highShot,abilityId:mark.abilityId};
   const marked=dispatch(active,markMove,catalog); assert(marked.ok);

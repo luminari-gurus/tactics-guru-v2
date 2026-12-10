@@ -6,6 +6,7 @@ import type { BattleState, Command, CommandPreview, Replay, UnitState, Versions 
 import { hashJson, rulesContent } from './contentIdentity';
 import { movementBlockSource, weakenedImmune, weakenedSource } from './effects';
 import { isDraughtLedger } from './draughts';
+import { ownsSyntheticPointBlankShot } from './pointBlankShot';
 import { scopedTotalDefenseProfile } from './totalDefense';
 
 import { hasShape as shape, isDenseArray } from './validation';
@@ -35,6 +36,8 @@ export function hasHealGoblinCap(units: readonly UnitState[]): boolean {
 /** Untrusted snapshot validation, using only runtime-relevant references in a trusted catalog. */
 export function readBattleState(input: unknown, catalog: ContentCatalog): StateRead {
   const bad = { ok: false, reason: 'invalidState' } as const;
+  // A passive cannot silently disappear when a copied scope has the same hash.
+  if (Object.hasOwn(catalog,'classFeatPassive') && !ownsSyntheticPointBlankShot(catalog)) return bad;
   const keys = ['format','versions','seed','rng','mapId','units','initiative','activeIndex','round','outcome','commandCount'];
   if (input !== null && typeof input === 'object' && Object.hasOwn(input, 'draughts')) keys.push('draughts');
   if (!shape(input, keys) ||

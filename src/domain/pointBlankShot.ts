@@ -26,15 +26,19 @@ export function bindSyntheticPointBlankShot(catalog: PointBlankCatalog): void {
   issued.set(catalog.classFeatBattle,contentVersion(catalog));
 }
 
+export function ownsSyntheticPointBlankShot(catalog: ContentCatalog): boolean {
+  if (!Object.hasOwn(catalog,'classFeatBattle') || !Object.hasOwn(catalog,'classFeatPassive')) return false;
+  const {classFeatBattle} = catalog as ContentCatalog & {readonly classFeatBattle:unknown};
+  return hasShape(classFeatBattle,['version','mode','runId','revision']) &&
+    classFeatBattle.version === POINT_BLANK_SHOT_PREVIEW && classFeatBattle.mode === 'local-dungeon' &&
+    issued.get(classFeatBattle) === contentVersion(catalog);
+}
+
 /** A named bow profile, not every attack that happens to have a long range. */
 export function syntheticPointBlankBonus(catalog: ContentCatalog, actor: UnitState, abilityId: string,
   profile: Ability, distance: number): 0 | 1 {
   if (actor.side !== 'player' || actor.defId !== POINT_BLANK_SHOT.owner || abilityId !== POINT_BLANK_SHOT.abilityId ||
       distance < POINT_BLANK_SHOT.minDistance || distance > POINT_BLANK_SHOT.maxDistance ||
-      !Object.hasOwn(catalog,'classFeatBattle') || !Object.hasOwn(catalog,'classFeatPassive') || !supportsPointBlankShot(profile))
-    return 0;
-  const {classFeatBattle} = catalog as ContentCatalog & {readonly classFeatBattle:unknown};
-  return hasShape(classFeatBattle,['version','mode','runId','revision']) &&
-    classFeatBattle.version === POINT_BLANK_SHOT_PREVIEW && classFeatBattle.mode === 'local-dungeon' &&
-    issued.get(classFeatBattle) === contentVersion(catalog) ? POINT_BLANK_SHOT.bonus : 0;
+      !supportsPointBlankShot(profile) || !ownsSyntheticPointBlankShot(catalog)) return 0;
+  return POINT_BLANK_SHOT.bonus;
 }
