@@ -1227,3 +1227,16 @@ it('can carry an earlier Ranger option into L6 without granting a new action fre
   const forged=encodeClassFeatSave([read.ledgers[0],extra.ledger,read.ledgers[2]],learned.source.context);assert(forged.ok);
   expect(projectClassFeatBattle(learned.admission,{...learned.source,featText:forged.text},base)).toBeNull();
 });
+
+it('does not spend or reload a carried Ranger L2 choice in an unqualified L4 slot',async()=>{
+  const f=await rangerL4Fixture(), carry={...f.request,candidateId:rangerIds[1]};
+  const blocked={...base,abilities:{...base.abilities,'ability:rapid_shot':{...base.abilities[highShot.abilityId],id:'ability:rapid_shot' as const}}};
+  const chosen=await f.confirm(rangerIds[1]);
+  expect(projectClassFeatBattle(chosen.admission,chosen.source,base)).not.toBeNull();
+  expect(projectClassFeatBattle(chosen.admission,chosen.source,blocked)===null).toBe(true);
+
+  const pending=await rangerL4Fixture();
+  pending.changeBaseOnLock(blocked);
+  expect(await commitClassFeatChoice(pending.authority(),carry)).toEqual({ok:false,reason:'writeFailed'});
+  expect(pending.writes).toEqual([]);
+});

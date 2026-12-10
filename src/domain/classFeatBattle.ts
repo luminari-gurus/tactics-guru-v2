@@ -93,6 +93,9 @@ function rangerL6Available(mode: LocalScope['mode'], base: ContentCatalog): bool
     !Object.hasOwn(base,'classFeatCleave') &&
     Object.values(RANGER_L6).every(profile=>!Object.hasOwn(base.abilities,profile.id));
 }
+function rangerEarnedPairAvailable(mode: LocalScope['mode'], base: ContentCatalog, tier: number): boolean {
+  return tier === 4 ? rangerL4Available(mode,base) : tier === 6 ? rangerL6Available(mode,base) : tier === 2;
+}
 function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
   if (heroId==='mage') {
     if (!mageL2Available(mode,base)) return null;
@@ -179,6 +182,7 @@ const implementedEarnedSlot = (heroId: HeroId, tier: number) =>
 function implementedLedger(mode: LocalScope['mode'],base: ContentCatalog,ledgers: Extract<ReturnType<typeof decodeClassFeatSave>,{ok:true}>['ledgers']) {
   return ledgers.every(ledger=>hasStarterActions(base,ledger.heroId) && ledger.picks.every(({candidateId,earnedTier})=>
     implementedEarnedSlot(ledger.heroId,earnedTier) &&
+    (ledger.heroId!=='ranger' || rangerEarnedPairAvailable(mode,base,earnedTier)) &&
     ((ledger.heroId==='fighter' && candidateId===CLEAVE_CANDIDATE && fighterL6Available(mode,base)) ||
       (ledger.heroId==='ranger' && candidateId===POINT_BLANK_SHOT.id && rangerL4Available(mode,base)) ||
       implementedAction(mode,base,ledger.heroId,candidateId)!==null)));
@@ -209,7 +213,7 @@ export function admitClassFeatCombatOption(admission: LocalScope | null, context
       if ((l6Candidate && tier!==6) || tier>6) return 'inactive';
       if (l4Candidate || l6Candidate || tier>=4) {
         if (!offer?.options.some(option=>option.id===candidateId) || !implementedLedger(context.mode,base,prior.ledgers)) return 'inactive';
-        if (tier===6 && !rangerL6Available(context.mode,base)) return 'unimplemented';
+        if (!rangerEarnedPairAvailable(context.mode,base,tier)) return 'unimplemented';
       }
       if (l4Candidate || l6Candidate) return 'admitted';
     }
@@ -283,7 +287,8 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
     if (!hero || hero.xp !== ledger.xp) return null;
     const learned: AbilityId[] = [...INITIAL[heroId]];
     for (const { candidateId, earnedTier } of ledger.picks) {
-      if (!implementedEarnedSlot(heroId,earnedTier)) return null;
+      if (!implementedEarnedSlot(heroId,earnedTier) ||
+          (heroId==='ranger' && !rangerEarnedPairAvailable(context.mode,base,earnedTier))) return null;
       if (heroId === CLEAVE.owner && candidateId === CLEAVE_CANDIDATE) {
         if (!fighterL6Available(context.mode,base)) return null;
         cleave = true;
