@@ -470,6 +470,33 @@ catalogs; the issued scope is required to use or replay those effects.
 No game startup, short-run L4 unlock, raw content rules, or ranked admission
 changes are included.
 
+### Ranger L6: Manyshot mechanics only
+
+E2a under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)
+adapts the [3.5e SRD’s Manyshot](https://www.d20srd.org/srd/feats.htm#manyshot)
+at the first archery-style tier. Two normal bow arrows target the same living
+hostile, with clear LOS and the established close band of 2–3 Manhattan
+tiles. The game has no universal feet-to-tile scale. Spend one standard
+action, keeping normal movement, and roll one d20 at −4 accuracy for both
+arrows. By comparison, Rapid Shot uses both budgets for two rolls at −2,
+can reach 4–5 tiles, and either arrow can hit when the other misses.
+
+Use ordinary bow power, elevation accuracy and two separate damage packets.
+No High Shot signature height damage applies. On a critical roll only arrow
+one uses the ordinary critical multiplier; arrow two deals regular damage.
+Both are released simultaneously, so even a first packet that depletes HP
+does not cancel or redirect the other. Resolve target defeat and any terminal
+battle outcome once. An existing Mark applies to and is consumed by the one
+roll, even on a miss; separately selected Point Blank Shot adds +1 to that
+roll and +1 to each arrow’s damage. No variable base attack bonus, precision
+or damage reduction system is added, and later tiers do not increase this
+arrow count. A valid L6 choice stands in for tabletop stat and feat
+prerequisites; no earlier choice is required.
+
+Only the exact issued synthetic selected-ledger catalog admits this effect.
+No ordinary writer, player entry, short-run or ranked path is enabled; the
+L6 offer remains closed until Entangle and whole-pair qualification.
+
 ## Mage mechanics, first increment
 
 F1a under [#744](https://github.com/luminari-gurus/tactics-guru-v2/issues/744)

@@ -22,6 +22,7 @@ export type AttackAbility = AttackFields & (
   | { readonly kind: 'shieldBash' }
   | { readonly kind: 'powerAttack'; readonly trade: 2 }
   | { readonly kind: 'rapidShot'; readonly attackPenalty: 2 }
+  | { readonly kind: 'manyshot'; readonly attackPenalty: 4; readonly arrows: 2 }
   | { readonly kind: 'guardedAttack'; readonly attackPenalty: 2; readonly armorClassBonus: 2 }
 );
 export interface MagicMissileAbility {

@@ -28,9 +28,15 @@ export function abilityPresentation(events: readonly BattleEvent[]) {
   } : null;
   const feedback: CombatFeedback[] = [];
   if (attack) {
-    const damage = events.find((e): e is Extract<BattleEvent,{type:'damaged'}> => e.type === 'damaged' && e.unitId === attack.targetId);
     const result = attack.result === 'critical' ? 'Critical' : attack.result === 'hit' ? 'Hit' : 'Miss';
-    feedback.push({unitId: attack.targetId, kind: 'result', text: result + (damage ? ` · −${damage.damage}` : '')});
+    if (attack.manyshot) {
+      const amount=events.reduce((sum,event)=>event.type==='damaged' && event.unitId===attack.targetId ? sum+event.damage : sum,0);
+      const volley=attack.result==='critical' ? 'First arrow critical' : 'Both arrows hit';
+      feedback.push({unitId:attack.targetId,kind:'result',text:amount ? `${volley} · −${amount} total` : 'Both arrows miss'});
+    } else {
+      const damage = events.find((e): e is Extract<BattleEvent,{type:'damaged'}> => e.type === 'damaged' && e.unitId === attack.targetId);
+      feedback.push({unitId: attack.targetId, kind: 'result', text: result + (damage ? ` · −${damage.damage}` : '')});
+    }
   }
   for (const event of events) {
     if (event.type === 'damaged' && event.unitId !== attack?.targetId)

@@ -65,7 +65,7 @@ export type BattleEvent =
   | { readonly type: 'pushed'; readonly unitId: number; readonly path: readonly [CellPosition, CellPosition] }
   | { readonly type: 'moveUndone'; readonly unitId: number; readonly path: readonly CellPosition[] }
   | { readonly type: 'abilityUsed'; readonly unitId: number; readonly abilityId: AbilityId; readonly target: Extract<Command, {type:'useAbility'}>['target'] }
-  | { readonly type: 'attackRolled'; readonly unitId: number; readonly targetId: number; readonly natural: number; readonly bonus: number; readonly total: number; readonly armorClass: number; readonly result: 'miss' | 'hit' | 'critical' }
+  | { readonly type: 'attackRolled'; readonly unitId: number; readonly targetId: number; readonly natural: number; readonly bonus: number; readonly total: number; readonly armorClass: number; readonly result: 'miss' | 'hit' | 'critical'; readonly manyshot?: true }
   | { readonly type: 'saveRolled'; readonly unitId: number; readonly natural: number; readonly modifier: number; readonly total: number; readonly dc: number; readonly saved: boolean }
   | { readonly type: 'pushContested'; readonly unitId:number; readonly targetId:number; readonly attack:number;
       readonly defense:number; readonly attackerPower:number; readonly defenderPower:number; readonly won:boolean }

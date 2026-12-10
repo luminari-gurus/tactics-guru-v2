@@ -6,6 +6,7 @@ import { canCleave, CLEAVE } from './cleave';
 import { CRITICAL_DAMAGE_MULTIPLIER, D20_SIDES, HEIGHT_ATTACK_MODIFIER, MIN_HIT_DAMAGE, NATURAL_AUTO_MISS, NATURAL_CRITICAL, RULE_BOUNDS } from './constants';
 import { scopedDrivingBashProfile } from './drivingBash';
 import { previewPush } from './forcedMovement';
+import { MANYSHOT, scopedManyshotProfile } from './manyshot';
 import { activeMageShield, removeMageShield, scopedMageShieldProfile } from './mageShield';
 import { POWER_ATTACK, isScopedPowerAttack } from './powerAttack';
 import { pointBlankShotBonus } from './pointBlankShot';
@@ -21,7 +22,8 @@ const elevation = (catalog: ContentCatalog, state: BattleState, u: UnitState) =>
 export type AttackPreview = { readonly ok: true; readonly command: Extract<Command, { type: 'useAbility' }>; readonly targetId: number;
   readonly bonus: number; readonly armorClass: number; readonly damage: number; readonly criticalDamage: number; readonly markBonus?: number;
   readonly formationBonus?: number; readonly push?: ReturnType<typeof previewPush>;
-  readonly rapidShot?: { readonly shots:2; readonly followUpBonus:number } };
+  readonly rapidShot?: { readonly shots:2; readonly followUpBonus:number };
+  readonly manyshot?: { readonly arrows:2 } };
 /** Legality and every number resolution uses; no RNG access. Target checks follow TargetingService.gd:28-49. */
 export function previewAttack(state: unknown, input: unknown, catalog: ContentCatalog): AttackPreview | Rejection {
   const intent = previewCommand(state, input, catalog); if (!intent.ok) return intent;
@@ -34,10 +36,12 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
   if (actor.hasActed) return { ok: false, reason: 'alreadyActed' };
   if (!Object.hasOwn(catalog.abilities, command.abilityId)) return { ok: false, reason: 'unknownAbility' };
   const profile = catalog.abilities[command.abilityId];
-  if (profile.kind !== 'attack' && profile.kind !== 'guardedAttack' && profile.kind !== 'shieldBash' && profile.kind !== 'powerAttack' && profile.kind !== 'rapidShot')
+  if (profile.kind !== 'attack' && profile.kind !== 'guardedAttack' && profile.kind !== 'shieldBash' && profile.kind !== 'powerAttack' && profile.kind !== 'rapidShot' && profile.kind !== 'manyshot')
     return { ok: false, reason: 'wrongTargetKind' };
   if (profile.kind === 'powerAttack' && (command.abilityId !== POWER_ATTACK.id || !isScopedPowerAttack(catalog, profile)))
     return { ok: false, reason: 'unknownAbility' };
+  if (profile.kind === 'manyshot' && (command.abilityId !== MANYSHOT.id || profile !== scopedManyshotProfile(catalog)))
+    return {ok:false,reason:'unknownAbility'};
   if (profile.kind === 'rapidShot' && command.abilityId !== RAPID_SHOT.id) return {ok:false,reason:'unknownAbility'};
   if (!profile.owners.includes(actor.defId)) return { ok: false, reason: 'abilityNotOwned' };
   if (profile.kind === 'rapidShot' && actor.hasMoved) return {ok:false,reason:'alreadyMoved'};
@@ -62,8 +66,9 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
   const markBonus = markProfile?.kind === 'markTarget' ? markProfile.accuracyBonus : 0;
   const formationBonus = formationAccuracy(actor, snapshot.units);
   const bonus = combatStats(actor, catalog, profile.kind === 'guardedAttack').accuracy + height + markBonus + formationBonus - trade +
-    closeShot - (profile.kind === 'rapidShot' ? profile.attackPenalty : 0);
+    closeShot - (profile.kind === 'rapidShot' || profile.kind === 'manyshot' ? profile.attackPenalty : 0);
   return { ok: true, command, targetId, bonus,
+    ...(profile.kind === 'manyshot' ? {manyshot:{arrows:profile.arrows}} : {}),
     ...(profile.kind === 'rapidShot' ? { rapidShot:{shots:2 as const,followUpBonus:bonus-markBonus} } : {}),
     ...(formationBonus ? { formationBonus } : {}),
     ...(profile.kind === 'shieldBash' ? { push: previewPush(snapshot, actor, target, catalog) } : {}),
@@ -104,6 +109,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   const preview = previewAttack(state, input, catalog); if (!preview.ok) return preview;
   const checked = readBattleState(state, catalog); if (!checked.ok) return checked;
   const snapshot = checked.state; const { command } = preview;
+  if (preview.manyshot) return resolveManyshot(snapshot,preview);
   if (preview.rapidShot) return resolveRapidShot(snapshot,preview,preview.rapidShot.followUpBonus);
   let first: ReturnType<typeof rollStrike>, followUp: ReturnType<typeof rollStrike> | undefined;
   // Stage required rolls before spending anything so an exhausted follow-up
@@ -161,6 +167,39 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   units = releaseTerminalMageShields(units,outcome);
   if (outcome !== 'ongoing') events.push({ type: 'battleEnded', outcome });
   return { ok: true, state: { ...snapshot, rng: (followUp??first).roll.rng, units, outcome, commandCount: snapshot.commandCount + 1 }, events };
+}
+
+/** Simultaneous arrows share one roll; only the first packet can use critical damage. */
+function resolveManyshot(snapshot: BattleState, preview: AttackPreview): CommandResult {
+  let first: ReturnType<typeof rollStrike>;
+  try { first=rollStrike(snapshot,preview,snapshot.rng); }
+  catch { return {ok:false,reason:'invalidState'}; }
+  const {command,targetId,bonus,armorClass}=preview, {roll,total,result}=first;
+  const events:BattleEvent[]=[
+    {type:'abilityUsed',unitId:command.unitId,abilityId:command.abilityId,target:command.target},
+    {type:'attackRolled',unitId:command.unitId,targetId,natural:roll.value,bonus,total,armorClass,result,manyshot:true},
+  ];
+  let target=snapshot.units.find(unit=>unit.id===targetId)!;
+  if (preview.markBonus) {
+    events.push({type:'markConsumed',unitId:targetId,sourceId:target.markedBy!});
+    target=removeMark(target);
+  }
+  if (result!=='miss') {
+    // Both arrows were released at the same target. The second packet does
+    // not roll again, critical, retarget, or get cancelled by the first.
+    const hp=Math.max(0,first.hp-preview.damage);
+    events.push({type:'damaged',unitId:targetId,damage:first.damage,hp:first.hp},
+      {type:'damaged',unitId:targetId,damage:preview.damage,hp});
+    target={...target,hp};
+    if (hp===0) events.push({type:'defeated',unitId:targetId});
+  }
+  let units=snapshot.units.map(unit=>clearDefeatedDefenses(unit.id===command.unitId
+    ? {...unit,hasActed:true} : unit.id===targetId?target:unit));
+  units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
+  const outcome=units.some(unit=>unit.side==='enemy' && unit.hp>0)?'ongoing':'playerWin';
+  units=releaseTerminalMageShields(units,outcome);
+  if (outcome!=='ongoing') events.push({type:'battleEnded',outcome});
+  return {ok:true,state:{...snapshot,units,outcome,rng:roll.rng,commandCount:snapshot.commandCount+1},events};
 }
 
 /** Reserve both rolls before spending anything; never redirect an unused second arrow. */
