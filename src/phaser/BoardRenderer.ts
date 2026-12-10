@@ -420,7 +420,7 @@ export class BoardRenderer {
   /** Tween view objects only; snapshots and command results remain unchanged. */
   animate(before: BattleState, after: BattleState, events: readonly BattleEvent[]): { done: Promise<void>; cancel: () => void } {
     const move = events.find((e): e is Extract<BattleEvent,{type:'moved' | 'pushed'}> => e.type==='moved' || e.type==='pushed');
-    const {signature, feedback} = abilityPresentation(events);
+    const {signature, feedback} = abilityPresentation(events, this.catalog);
     const criticals = criticalImpacts(events);
     const criticalTargets = new Set(criticals.map(impact => impact.targetId));
     // Preferences take effect on the next action, never midway through this tween.
