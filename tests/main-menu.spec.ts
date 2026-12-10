@@ -466,8 +466,16 @@ test('main menu: records concurrent confirmed dungeon replacements retain one im
 });
 test('main menu: New Game starts immediately when no dungeon save exists',async({page})=>{
  await page.addInitScript(({keys})=>{localStorage.setItem(keys.battle.primary,'battle sentinel');localStorage.setItem(keys.run.primary,'run sentinel');},{keys});
- await page.goto('./');await page.getByRole('button',{name:'New Game',exact:true}).click();
+ await page.goto('./');
+ const otherModes = page.getByRole('navigation', {name:'Other modes'});
+ const run = await otherModes.getByRole('link',{name:'Three-encounter run'}).getAttribute('href');
+ const battle = await otherModes.getByRole('link',{name:'Standalone battle'}).getAttribute('href');
+ const map = await otherModes.getByRole('link',{name:'Map inspection'}).getAttribute('href');
+ await page.getByRole('button',{name:'New Game',exact:true}).click();
  await expect(page.locator('#dungeon-screen')).toContainText('Floor 1');
+ await expect(page.getByRole('link',{name:'Three-battle scenario'})).toHaveAttribute('href',run!);
+ await expect(page.getByRole('link',{name:'Single battle'})).toHaveAttribute('href',battle!);
+ await expect(page.getByRole('link',{name:'Map prototype'})).toHaveAttribute('href',map!);
  await expect(page.locator('dialog')).not.toBeVisible();
  await expect.poll(()=>page.evaluate(key=>localStorage.getItem(key),keys.dungeon.primary)).not.toBeNull();
  expect(await page.evaluate(key=>localStorage.getItem(key),keys.battle.primary)).toBe('battle sentinel');

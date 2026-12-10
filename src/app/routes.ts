@@ -40,6 +40,9 @@ export function routeHref(route: AppRoute, base = '/'): string {
 export function menuGameHref(mode: GameMode, base = '/', intent?: EntryIntent): string {
   return `${routeHref('menu', base)}?game=${mode}${intent ? `&entry=${intent}` : ''}`;
 }
+export function otherModeHref(mode: 'run' | 'battle' | 'map', base: string): string {
+  return mode === 'map' ? routeHref(mode, base) : menuGameHref(mode, base, 'new');
+}
 /** Remove the dungeon request from history before using it; reloading cannot repeat it.
  * Unknown `entry` values are consumed and ignored so startup is unchanged. */
 export function consumeEntryIntent(): EntryIntent | null {
