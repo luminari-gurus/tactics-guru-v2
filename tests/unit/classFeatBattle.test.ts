@@ -1,6 +1,7 @@
 import { afterEach, assert, it, expect, vi } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
-import { BattleSelection } from '../../src/ui/battleSelection';
+import { actionCommand, actionTargets, friendlyFire, isIssuedPersonalTarget } from '../../src/ui/battleActions';
+import { BattleSelection, previewAction, selectableSpecials } from '../../src/ui/battleSelection';
 import { abilityPresentation } from '../../src/phaser/abilityPresentation';
 import { HERO_IDS } from '../../src/content/constants';
 import type { AbilityId, ContentCatalog } from '../../src/content/types';
@@ -583,6 +584,34 @@ const friendlyMissile = {type:'useAbility',unitId:3,abilityId:'ability:magic_mis
 function patchFighter(state:BattleState, patch:Partial<BattleState['units'][number]>) {
   return {...state,units:state.units.map(unit=>unit.id===1?{...unit,...patch} as typeof unit:unit)};
 }
+
+it('uses the same checked personal control for issued Total Defense',async()=>{
+  const f=await fighterL4Fixture();
+  const {admission,source}=await f.confirm(defenseId);
+  const view=projectClassFeatBattle(admission,source,base);assert(view);
+  const {catalog}=view, {fighter}=preparedBattle(view);
+  const session=new BattleSession(catalog,fighter,fighter.seed), caster=session.active;
+  const ally=session.state.units.find(u=>u.id===2)!;
+  const move={type:'move',unitId:caster.id,to:{x:0,y:8}} as const;
+  expect(actionTargets(session,defend.abilityId)).toEqual([caster]);
+  expect(actionCommand(session,defend.abilityId,caster.cell)).toEqual(defend);
+  expect(friendlyFire(session,defend)).toBe('');
+  expect(previewAction(session,defend.abilityId,ally.cell).preview).toEqual({ok:false,reason:'selfTargetRequired'});
+  expect(selectableSpecials(session,ally.cell).some(a=>a.id===defend.abilityId)).toBe(false);
+  expect(selectableSpecials(session,ally.cell,{...move,to:ally.cell}).some(a=>a.id===defend.abilityId)).toBe(false);
+  expect(selectableSpecials(session,move.to,move).some(a=>a.id===defend.abilityId)).toBe(true);
+  const controls=new BattleSelection(session);
+  controls.startPlan();expect(controls.choosePlanDestination(move.to)).toBe(true);
+  expect(controls.commitSpecial(move.to,defend.abilityId)).toMatchObject({ok:true,commit:true});
+  expect(controls.overlays()).toEqual([{cell:caster.cell,valid:true,selected:true,reason:null}]);
+  expect(session.pendingPlan).toEqual({move,ability:defend});
+  const prefix=session.confirmPlan();assert(prefix);session.finishPresentation(prefix.token);
+  const protectedTurn=session.confirmPlannedAbility();assert(protectedTurn);
+  expect(protectedTurn.events).toEqual([{type:'abilityUsed',unitId:caster.id,abilityId:defend.abilityId,target:{unitId:caster.id}}]);
+  expect(session.active).toMatchObject({totalDefense:true,hasMoved:true,hasActed:true,cell:move.to});
+  const forged={...catalog,classFeatBattle:{...catalog.classFeatBattle}};
+  expect(isIssuedPersonalTarget(forged,defend.abilityId)).toBe(false);
+});
 
 it('confirms, reloads and executes only the selected Total Defense with no roll',async()=>{
   const f=await fighterL4Fixture();

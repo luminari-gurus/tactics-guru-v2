@@ -1,4 +1,5 @@
 import { assert, expect, it } from 'vitest';
+import { BattleSession } from '../../src/app/BattleSession';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
@@ -14,6 +15,9 @@ import { MAGE_SHIELD, MAGE_SHIELD_CANDIDATE } from '../../src/domain/mageShield'
 import { decodeBattleSave, encodeBattleSave } from '../../src/domain/saveEnvelope';
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
+import { actionCommand, actionTargets, friendlyFire, isIssuedPersonalTarget, ownedAbilities } from '../../src/ui/battleActions';
+import { BattleSelection, previewAction, selectableSpecials } from '../../src/ui/battleSelection';
+import { targetOverlays } from '../../src/ui/targetPreview';
 import { eventText, previewText } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
 
@@ -217,4 +221,64 @@ it('rejects malformed status, releases protection on defeat and terminal victory
   expect(decodeBattleSave(scopedSave.text,catalog).ok).toBe(true);
   expect(decodeBattleSave(scopedSave.text,{...catalog}).ok).toBe(false);
   expect(decodeBattleSave(scopedSave.text,base).ok).toBe(false);
+});
+
+it('offers issued Shield only on its caster and commits a legal move plus self cast from the control model',()=>{
+  const {admission,source}=witness();
+  // Use ordinary selected local L2 projection, not the synthetic enemy-caster scope.
+  const trusted={...base,abilities:{...base.abilities,[missileId]:originalMissile}};
+  const view=projectClassFeatBattle(admission,source,trusted);assert(view);
+  const {catalog}=view;
+  const initial=initializeDungeonBattle(mapId,19,catalog,view.party,emptyItemOwnership(),true);assert(initial);
+  const ready=until(initial,3,catalog);
+  const session=new BattleSession(catalog,ready,ready.seed);
+  const caster=session.active, ally=session.state.units.find(u=>u.id===2)!;
+  const plan={type:'move',unitId:caster.id,to:{x:2,y:1}} as const;
+  expect(actionTargets(session,MAGE_SHIELD.id)).toEqual([caster]);
+  expect(actionCommand(session,MAGE_SHIELD.id,caster.cell)).toEqual(shield);
+  expect(friendlyFire(session,shield)).toBe('');
+  expect(targetOverlays(session,MAGE_SHIELD.id,caster.cell)).toEqual([
+    {cell:caster.cell,valid:true,selected:true,reason:null},
+  ]);
+  expect(previewAction(session,MAGE_SHIELD.id,ally.cell).preview).toEqual({ok:false,reason:'selfTargetRequired'});
+  expect(selectableSpecials(session,ally.cell).some(a=>a.id===MAGE_SHIELD.id)).toBe(false);
+  expect(selectableSpecials(session,plan.to,plan).some(a=>a.id===MAGE_SHIELD.id)).toBe(true);
+  const occupied={...plan,to:ally.cell};
+  expect(selectableSpecials(session,occupied.to,occupied).some(a=>a.id===MAGE_SHIELD.id)).toBe(false);
+
+  const controls=new BattleSelection(session);
+  controls.startPlan();
+  expect(controls.choosePlanDestination(ally.cell)).toBe(false);
+  expect(controls.choosePlanDestination(plan.to)).toBe(true);
+  expect(controls.slices(plan.to).find(slice=>slice.id==='special')?.disabled).toBe(false);
+  expect(controls.commitSpecial(plan.to,MAGE_SHIELD.id)).toMatchObject({ok:true,commit:true});
+  expect(controls.overlays()).toEqual([{cell:caster.cell,valid:true,selected:true,reason:null}]);
+  expect(controls.message).toContain('Shield');
+  expect(controls.message).not.toContain('Friendly fire');
+  expect(session.pendingPlan).toEqual({move:plan,ability:shield});
+  expect(session.state).toEqual(ready);
+  const relocation=session.confirmPlan();assert(relocation);
+  session.finishPresentation(relocation.token);
+  const ward=session.confirmPlannedAbility();assert(ward);
+  expect(session.active).toMatchObject({cell:plan.to,hasMoved:true,hasActed:true,mageShield:{remaining:2}});
+  expect(ward.after.rng).toEqual(ready.rng);
+  expect(ward.events).toEqual([{type:'abilityUsed',unitId:3,abilityId:MAGE_SHIELD.id,target:{unitId:3}}]);
+  session.finishPresentation(ward.token);
+  expect(selectableSpecials(session,plan.to).some(a=>a.id===MAGE_SHIELD.id)).toBe(false);
+  const spent=until(session.state,3,catalog,[],true);
+  const next=new BattleSession(catalog,spent,ready.seed);
+  expect(previewAction(next,MAGE_SHIELD.id,next.active.cell).preview).toEqual({ok:false,reason:'useExhausted'});
+  expect(targetOverlays(next,MAGE_SHIELD.id,next.active.cell)[0]).toMatchObject({valid:false,reason:'useExhausted'});
+  const otherTurn=until(ready,2,catalog);
+  const ranger=new BattleSession(catalog,otherTurn,ready.seed);
+  expect(actionTargets(ranger,MAGE_SHIELD.id)).toEqual([]);
+  expect(actionCommand(ranger,MAGE_SHIELD.id,ranger.active.cell)).toBeNull();
+  const unissued={...catalog};
+  expect(isIssuedPersonalTarget(unissued,MAGE_SHIELD.id)).toBe(false);
+  expect(BattleSession.fromSnapshot(unissued,ready).ok).toBe(false);
+  const pending=witness(false), unpicked=projectClassFeatBattle(pending.admission,pending.source,trusted);assert(unpicked);
+  const ordinary=initializeDungeonBattle(mapId,19,unpicked.catalog,unpicked.party,emptyItemOwnership(),true);assert(ordinary);
+  const without=new BattleSession(unpicked.catalog,until(ordinary,3,unpicked.catalog),19);
+  expect(ownedAbilities(without).some(a=>a.id===MAGE_SHIELD.id)).toBe(false);
+  expect(selectableSpecials(without,without.active.cell).some(a=>a.id===MAGE_SHIELD.id)).toBe(false);
 });
