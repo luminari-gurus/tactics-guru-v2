@@ -1,7 +1,7 @@
-import type { ContentCatalog, MageShieldAbility } from '../content/types';
-import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
-import type { UnitState } from './types';
-import { hasShape } from './validation';
+import type { ContentCatalog, MageShieldAbility } from '../content/types.ts';
+import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope.ts';
+import type { UnitState } from './types.ts';
+import { hasShape } from './validation.ts';
 
 export const MAGE_SHIELD_CANDIDATE = 'class-feat:mage:shield';
 export const SYNTHETIC_MAGE_SHIELD = 'synthetic-mage-shield-combat-preview-v1';

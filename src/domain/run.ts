@@ -1,14 +1,14 @@
-import { awardHero, progressHero, projectProgression, readProgressHero, type ProgressHero } from './progression';
-import { encounterHpLimit } from './effects';
-import { draughtHealing, type DraughtLedger } from './draughts';
-import { HERO_PROGRESSION, SHORT_RUN_KINDS } from '../content/progression';
-import { HERO_IDS } from '../content/constants';
-import type { ContentCatalog } from '../content/types';
-import { contentVersion } from './battle';
-import { RULE_BOUNDS, RNG_VERSION, RULES_VERSION } from './constants';
-import { isIntegerIn, nextUint32, seedRng } from './rng';
-import type { Versions } from './types';
-import { hasShape, isDenseArray } from './validation';
+import { awardHero, progressHero, projectProgression, readProgressHero, type ProgressHero } from './progression.ts';
+import { encounterHpLimit } from './effects.ts';
+import { draughtHealing, type DraughtLedger } from './draughts.ts';
+import { HERO_PROGRESSION, SHORT_RUN_KINDS } from '../content/progression.ts';
+import { HERO_IDS } from '../content/constants.ts';
+import type { ContentCatalog } from '../content/types.ts';
+import { contentVersion } from './battle.ts';
+import { RULE_BOUNDS, RNG_VERSION, RULES_VERSION } from './constants.ts';
+import { isIntegerIn, nextUint32, seedRng } from './rng.ts';
+import type { Versions } from './types.ts';
+import { hasShape, isDenseArray } from './validation.ts';
 
 export const RUN_FORMAT_VERSION = 2;
 export const RUN_MAX_REVISION = 16;

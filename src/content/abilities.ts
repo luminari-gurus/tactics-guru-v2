@@ -1,5 +1,5 @@
-import type { AbilityId, Ability } from './types';
-import { GUARDED_STRIKE_TRADEOFF } from './constants';
+import type { AbilityId, Ability } from './types.ts';
+import { GUARDED_STRIKE_TRADEOFF } from './constants.ts';
 
 // Baseline ranges/damage: docs/tech_design.phaser4.draft.md §6.2.
 // Guarded Strike uses a fixed Combat Expertise-inspired tradeoff; Magic Missile uses the 3.5E automatic-hit damage rules.

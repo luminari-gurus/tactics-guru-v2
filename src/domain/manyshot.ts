@@ -1,7 +1,7 @@
-import { attackAbilities } from '../content/abilities';
-import type { AttackAbility, ContentCatalog } from '../content/types';
-import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
-import { hasShape } from './validation';
+import { attackAbilities } from '../content/abilities.ts';
+import type { AttackAbility, ContentCatalog } from '../content/types.ts';
+import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope.ts';
+import { hasShape } from './validation.ts';
 
 const bow = attackAbilities['ability:high_shot'];
 export const MANYSHOT_CANDIDATE = 'class-feat:ranger:manyshot';

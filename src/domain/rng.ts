@@ -1,5 +1,5 @@
-import { RNG_WARMUP_DRAWS, RULE_BOUNDS, UINT32_RANGE } from './constants';
-import { hasShape, isDenseArray } from './validation';
+import { RNG_WARMUP_DRAWS, RULE_BOUNDS, UINT32_RANGE } from './constants.ts';
+import { hasShape, isDenseArray } from './validation.ts';
 
 export interface RngState {
   readonly words: readonly [number, number, number, number];

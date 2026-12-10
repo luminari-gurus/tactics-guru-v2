@@ -1,6 +1,6 @@
-import type { ContentCatalog } from '../content/types';
-import { contentVersion } from './battle';
-import { hasShape } from './validation';
+import type { ContentCatalog } from '../content/types.ts';
+import { contentVersion } from './battle.ts';
+import { hasShape } from './validation.ts';
 
 export const LOCAL_CLASS_FEAT_BATTLE_PREVIEW = 'local-class-feat-combat-preview-v1';
 const issued = new WeakMap<object, string>();

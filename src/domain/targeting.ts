@@ -1,4 +1,4 @@
-import type { CellPosition, ContentCatalog, MapId } from '../content/types';
+import type { CellPosition, ContentCatalog, MapId } from '../content/types.ts';
 
 export function manhattanDistance(a: CellPosition, b: CellPosition): number {
   return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);

@@ -1,5 +1,5 @@
-import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants';
-import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types';
+import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants.ts';
+import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types.ts';
 
 export const GOBLIN_FAMILY_IDS = ['bramble_goblin', 'goblin_snarehand', 'mire_goblin', 'coal_goblin', 'ruin_lookout'] as const;
 export const GOBLIN_FAMILY_MELEE_IDS = ['bramble_goblin', 'goblin_snarehand', 'mire_goblin', 'coal_goblin'] as const;

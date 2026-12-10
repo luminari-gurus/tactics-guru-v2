@@ -1,4 +1,4 @@
-import { projectTile, tileDepth, type Bounds, type Tile } from './iso';
+import { projectTile, tileDepth, type Bounds, type Tile } from './iso.ts';
 
 /** Ordinary unit source/runtime canvas. Board display is 5/8 of these pixels (40×50). */
 export const UNIT_SPRITE_CANVAS = { width: 64, height: 80, anchor: { x: 32, y: 76 } } as const;

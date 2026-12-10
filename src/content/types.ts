@@ -1,4 +1,4 @@
-import type { ENEMY_IDS, FIRST_MAP_TERRAIN_IDS, HERO_IDS, OPTIONAL_ENEMY_IDS, OPTIONAL_TERRAIN_IDS, ORIGINAL_TERRAIN_TEXTURE_SPEC, TERRAIN_TEXTURE_SPEC } from './constants';
+import type { ENEMY_IDS, FIRST_MAP_TERRAIN_IDS, HERO_IDS, OPTIONAL_ENEMY_IDS, OPTIONAL_TERRAIN_IDS, ORIGINAL_TERRAIN_TEXTURE_SPEC, TERRAIN_TEXTURE_SPEC } from './constants.ts';
 
 // Template prefixes prevent mixing map/unit/asset references without runtime wrappers.
 export type MapId = `map:${string}`;

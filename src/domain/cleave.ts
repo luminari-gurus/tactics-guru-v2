@@ -1,7 +1,7 @@
-import type { AbilityId, ContentCatalog } from '../content/types';
-import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
-import type { UnitState } from './types';
-import { hasShape } from './validation';
+import type { AbilityId, ContentCatalog } from '../content/types.ts';
+import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope.ts';
+import type { UnitState } from './types.ts';
+import { hasShape } from './validation.ts';
 
 export const CLEAVE_CANDIDATE = 'class-feat:fighter:cleave';
 export const CLEAVE = Object.freeze({ id:CLEAVE_CANDIDATE, owner:'fighter', range:1, followUps:1 } as const);
