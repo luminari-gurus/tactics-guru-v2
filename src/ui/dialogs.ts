@@ -6,6 +6,8 @@ export class BattleDialogs {
   private returnFocus:(()=>HTMLElement|null)|null=null;
   private choices:readonly DialogChoice[]=[];
   private cancel:(()=>void)|null=null;
+  private canCancel:(()=>boolean)|null=null;
+  private focusCycle:((controls:readonly HTMLElement[])=>readonly HTMLElement[])|null=null;
   constructor(private readonly transition:()=>void, private readonly restart:()=>void, private readonly fallbackFocus?:()=>void) {
     this.element.id='battle-dialog';this.element.setAttribute('aria-labelledby','battle-dialog-title');
     this.element.setAttribute('aria-describedby','battle-dialog-message');
@@ -20,10 +22,11 @@ export class BattleDialogs {
       const choice=this.choices.find(c=>c.id===button?.id);
       if(choice){if(choice.keepOpen)choice.run();else this.close(choice.run);}
     },{signal});
-    this.element.addEventListener('cancel',e=>{e.preventDefault();if(this.cancel)this.close(this.cancel);},{signal});
+    this.element.addEventListener('cancel',e=>{e.preventDefault();this.dismiss();},{signal});
     this.element.addEventListener('keydown',e=>{
       if(e.key!=='Tab')return;
-      const controls=[...this.element.querySelectorAll<HTMLElement>('button:not(:disabled):not([hidden]), input:not(:disabled):not([hidden])')];
+      const available=[...this.element.querySelectorAll<HTMLElement>('button:not(:disabled):not([hidden]), input:not(:disabled):not([hidden])')];
+      const controls=this.focusCycle?.(available)??available;
       if(!controls.length){e.preventDefault();return;}
       // WebKit's native Tab policy can skip buttons and leave the document.
       // Own the complete cycle, including focus initially on the dialog itself.
@@ -42,13 +45,15 @@ export class BattleDialogs {
     this.showChoices(title,message,choices,cancel??(()=>{}));
   }
   showChoices(title:string,message:string|HTMLElement,choices:readonly DialogChoice[],cancel:(()=>void)|null=null,
-    options:{focusTitle?:boolean; returnFocus?:()=>HTMLElement|null}={}) {
+    options:{focusTitle?:boolean; returnFocus?:()=>HTMLElement|null; canCancel?:()=>boolean;
+      focusCycle?:(controls:readonly HTMLElement[])=>readonly HTMLElement[]}={}) {
     if(options.returnFocus)this.returnFocus=options.returnFocus;
     else if(!this.open){
       const prior=document.activeElement as HTMLElement|null;
       this.returnFocus=()=>prior;
     }
     this.choices=choices;this.cancel=cancel;
+    this.canCancel=options.canCancel??null;this.focusCycle=options.focusCycle??null;
     const heading=this.element.querySelector<HTMLHeadingElement>('#battle-dialog-title')!;
     heading.textContent=title;
     heading.toggleAttribute('autofocus', options.focusTitle === true);
@@ -65,11 +70,11 @@ export class BattleDialogs {
     else if(options.focusTitle)heading.focus();
     else this.element.querySelector('button')?.focus();
   }
-  dismiss(){if(this.cancel)this.close(this.cancel);}
+  dismiss(){if(this.cancel && (!this.canCancel || this.canCancel()))this.close(this.cancel);}
   close(callback:(()=>void)|null=null){
     const returnFocus=this.returnFocus;
     this.returnFocus=null;
-    this.choices=[];this.cancel=null;this.element.close();this.transition();
+    this.choices=[];this.cancel=null;this.canCancel=null;this.focusCycle=null;this.element.close();this.transition();
     callback?.();
     // The callback can disable the invoker or open a replacement modal.
     if(this.open)return;
@@ -86,5 +91,5 @@ export class BattleDialogs {
     if(this.fallbackFocus)this.fallbackFocus();
     else document.querySelector<HTMLElement>('#fit-restart')?.focus();
   }
-  dispose(){this.abort.abort();this.element.close();this.element.remove();this.choices=[];this.cancel=null;}
+  dispose(){this.abort.abort();this.element.close();this.element.remove();this.choices=[];this.cancel=null;this.canCancel=null;this.focusCycle=null;}
 }

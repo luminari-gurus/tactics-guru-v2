@@ -46,6 +46,15 @@ do not add a separate browser journey per class, card or rules permutation.
 Repository-required checks and any genuinely new affected browser behavior
 remain in scope.
 
+C1a under [#736](https://github.com/luminari-gurus/tactics-guru-v2/issues/736)
+adds the isolated [shared picker](../../src/ui/featPicker.ts). Its dialog
+options apply only while the picker is open: Tab enters its radio group once,
+arrows preview without committing, and Escape cannot dismiss an in-flight write.
+A rejected save can be retried explicitly; an uncertain save must be checked
+before retry. Nothing opens the picker from a live game yet. Route-specific
+Party/reward entry points, pending badges and the shared browser witness remain
+C1b; learned actions and passives remain C2.
+
 ## Candidate class catalog
 
 The [candidate ledger](../../src/content/classFeatCandidates.ts) gives these concepts

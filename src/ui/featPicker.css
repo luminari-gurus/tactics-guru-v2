@@ -1,0 +1,24 @@
+.feat-picker fieldset {
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
+  padding: 0;
+}
+
+.feat-picker-card {
+  align-items: start;
+  border: 1px solid currentColor;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: grid;
+  gap: 0.25rem 0.5rem;
+  grid-template-columns: auto minmax(0, 1fr);
+  margin-block: 0.4rem;
+  min-block-size: 44px;
+  overflow-wrap: anywhere;
+  padding: 0.5rem;
+}
+
+.feat-picker-card span { grid-column: 2; }
+.feat-picker-card:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+#battle-dialog:has(.feat-picker) .fit-controls button { min-block-size: 44px; min-inline-size: 44px; }
