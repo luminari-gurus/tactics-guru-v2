@@ -2,7 +2,7 @@ import { afterEach, assert, it, expect, vi } from 'vitest';
 import { HERO_IDS } from '../../src/content/constants';
 import type { AbilityId, ContentCatalog } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFrostSnareBattle } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
@@ -319,11 +319,13 @@ it('admits neither Mage L2 option while the pair is incomplete',async()=>{
 
 it('resolves only a selected Frost Snare in a reviewed synthetic Mage ledger',async()=>{
   const f=fixture(mageRun,frostCandidate), {admission,source}=await f.read();
-  expect(projectClassFeatBattle(null,source,base)).toBeNull();
-  expect(projectClassFeatBattle({...admission,revision:4},source,base)).toBeNull();
-  const view=projectClassFeatBattle(admission,source,base); assert(view);
+  expect(projectSyntheticFrostSnareBattle(null,source,base)).toBeNull();
+  expect(projectSyntheticFrostSnareBattle({...admission,revision:4},source,base)).toBeNull();
+  expect(projectClassFeatBattle(admission,source,base)).toBeNull();
+  const view=projectSyntheticFrostSnareBattle(admission,source,base); assert(view);
   expect(view.party[2].learned).toEqual(['ability:basic_attack','ability:frost_snare','ability:magic_missile']);
   expect(view.catalog.abilities[snare.abilityId]?.requiredLevel).toBe(2);
+  expect(view.catalog.classFeatBattle.version).toBe('synthetic-frost-snare-combat-preview-v1');
   const {catalog}=view, {initial,fighter,log,advance}=preparedBattle(view);
   const active=advance(fighter,3);
   expect(previewAbility(active,missile,catalog)).toMatchObject({ok:true,missileCount:1});
@@ -347,7 +349,7 @@ it('resolves only a selected Frost Snare in a reviewed synthetic Mage ledger',as
 
   const profile=base.abilities[snare.abilityId]; assert(profile?.kind==='frostSnare');
   const altered={...base,abilities:{...base.abilities,[snare.abilityId]:{...profile,rangeMax:5}}};
-  expect(projectClassFeatBattle(admission,source,altered)).toBeNull();
+  expect(projectSyntheticFrostSnareBattle(admission,source,altered)).toBeNull();
   expect(profile.requiredLevel).toBe(3);
   expect(progressHero('mage',60,10,base).learned).not.toContain(snare.abilityId);
   const legacyParty=HERO_IDS.map(id=>progressHero(id,180,10,base));

@@ -257,9 +257,11 @@ opponent, but provides no protection against an enemy already in attack range.
 Magic Missile remains the unchanged starting spell.
 
 An unpicked Mage receives no Frost Snare from level alone under the new policy,
-and both Mage L2 options remain unadmitted by the write authority. The witness
-does not authorize a choice, provide a picker or start a real game. Legacy
-Frost Snare still unlocks automatically at L3. A separate increment will define
+and both Mage L2 options remain unadmitted by the write authority. Normal
+combat projection also refuses this incomplete tier; the explicit synthetic
+witness has a separate content identity. It does not authorize a choice,
+provide a picker, or start a real game. Legacy Frost Snare still unlocks
+automatically at L3. A separate increment will define
 Shield and verify the complete two-option tier before either can be offered or
 persisted as a new player choice. No Shield duration or behavior is assumed here.
 

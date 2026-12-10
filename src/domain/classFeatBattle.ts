@@ -98,6 +98,15 @@ export function admitClassFeatCombatOption(admission: LocalScope | null, context
  * caller, active-battle reader, save/replay certification or gate issuer here.
  */
 export function projectClassFeatBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
+  return projectBattle(admission, source, base, false);
+}
+
+/** Explicit synthetic mechanics witness only; never use this for normal battle admission. */
+export function projectSyntheticFrostSnareBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
+  return projectBattle(admission, source, base, true);
+}
+
+function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, syntheticFrost: boolean) {
   const { context } = source;
   if (!admission || !sameScope(admission, context) || !admission.checkpoint || admission.checkpoint !== source.checkpoint ||
       source.hasActiveBattle !== false || source.phase !== (context.mode === 'local-dungeon' ? 'ready' : 'preparation') ||
@@ -105,13 +114,17 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
   const saved = decodeClassFeatSave(source.featText, context);
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
   const party: ProgressHero[] = [];
+  let projectedSyntheticFrost = false;
   for (const [index, heroId] of HERO_IDS.entries()) {
     const hero = projectClassFeatHero(source.party[index], heroId, base);
     const ledger = saved.ledgers[index], initial: readonly AbilityId[] = INITIAL[heroId];
     if (!hero || hero.xp !== ledger.xp || !initial.every(id => hero.initialAbilities.includes(id))) return null;
     const learned = [...initial];
     for (const { candidateId } of ledger.picks) {
-      const action = implementedAction(base, heroId, candidateId) ?? projectedFrostSnare(base, heroId, candidateId);
+      const regularAction = implementedAction(base, heroId, candidateId);
+      const witnessAction = syntheticFrost && !regularAction ? projectedFrostSnare(base, heroId, candidateId) : null;
+      const action = regularAction ?? witnessAction;
+      if (witnessAction) projectedSyntheticFrost = true;
       // Unknown implementations must not make a saved choice disappear; new
       // entry remains disabled until the exact saved roster is supported.
       if (!action || learned.includes(action)) return null;
@@ -120,6 +133,7 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
     const { initialAbilities: _, ...row } = hero;
     party.push({ ...row, learned: learned.sort() });
   }
+  if (syntheticFrost && !projectedSyntheticFrost) return null;
   const projected = projectProgression(party, base);
   const abilities = { ...projected.abilities };
   // These approved profiles used to unlock at L3; only the separately
@@ -135,6 +149,6 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
   const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),
     // rulesContent incorporates this new-only tag. Even identical action sets
     // must not be accepted by legacy or by a different mode/run/revision.
-    classFeatBattle: Object.freeze({ version: BATTLE_PREVIEW_VERSION, mode: context.mode, runId: context.runId, revision: context.revision }) });
+    classFeatBattle: Object.freeze({ version: syntheticFrost ? 'synthetic-frost-snare-combat-preview-v1' : BATTLE_PREVIEW_VERSION, mode: context.mode, runId: context.runId, revision: context.revision }) });
   return { catalog, party };
 }
