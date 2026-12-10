@@ -41,6 +41,15 @@ export function hasSavedDungeonDefeat(review: DungeonInspection, id: string): bo
     slot.status === 'valid' && slot.state.id === id && slot.state.phase === 'defeat');
 }
 export type DungeonWrite = { ok: true } | { ok: false; reason: string };
+type EncodedRevision<T> = { readonly id: string; readonly seed: number; readonly revision: number; readonly state: T };
+type RevisionCodec<T> = (text: string) => EncodedRevision<T> | null;
+type EncodedWrite = 'committed' | 'stale' | 'failed' | 'uncertain';
+
+function writeAndVerify(storage: RunStorageAccess, key: string, text: string) {
+  storage.setItem(key, text);
+  return storage.getItem(key) === text;
+}
+
 type DungeonEndWrite = { status: 'committed' } | { status: 'uncertain'; writeCompleted: boolean } | { status: 'refused'; reason: string };
 /** True only when both slots are missing. Unavailable, backup-only, and unreadable saves are not empty. */
 export function bothDungeonSlotsMissing(review: DungeonInspection): boolean {
@@ -230,8 +239,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       // Verify their new primary before rotating the preceding primary into backup.
       if (expectedBackup) {
         uncertain = true;
-        storage.setItem(DUNGEON_KEYS.primary, encoded.text);
-        if (storage.getItem(DUNGEON_KEYS.primary) !== encoded.text) return { ok: false, reason: 'uncertainWrite' };
+        if (!writeAndVerify(storage, DUNGEON_KEYS.primary, encoded.text)) return { ok: false, reason: 'uncertainWrite' };
       }
       if (backup !== null) {
         if (checkpoint !== null) {
@@ -452,7 +460,70 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     catch { return false; }
   }
 
-  return { inspect, save, replace, remove, end, ended, endReceiptStatus, acknowledgeEndRecord, acknowledge, matchesRankedPrimary, clockCheckpoint, clearClockCheckpoint, lastSavedText: () => lastWritten };
+  /**
+   * A codec-bound revision handle, not a replacement/import path. Both physical
+   * slots must already be compatible snapshots of the same run, except a missing
+   * backup. Refuse legacy rollback sidecars rather than erase or reinterpret them.
+   * The legacy reader, routing and backup policy are intentionally unchanged.
+   */
+  function encodedRevisions<T>(decode: RevisionCodec<T>) {
+    function slots(storage: RunStorageAccess) {
+      const primary = storage.getItem(DUNGEON_KEYS.primary);
+      const backup = storage.getItem(DUNGEON_KEYS.backup);
+      if (primary === null || storage.getItem(DUNGEON_BACKUP_CHECKPOINT_KEY) !== null ||
+          storage.getItem(DUNGEON_RECENT_BACKUP_KEY) !== null) return null;
+      const value = decode(primary), previous = backup === null ? null : decode(backup);
+      if (!value || isDungeonEnded(storage, value.id) ||
+          backup !== null && (!previous || previous.id !== value.id || previous.seed !== value.seed ||
+            previous.revision > value.revision || previous.revision === value.revision && backup !== primary)) return null;
+      return { primary, backup, value, checkpoint: hashJson([primary, backup]) };
+    }
+    function read() {
+      const storage = provider();
+      const result = storage && slots(storage);
+      return result ? { ...result.value, checkpoint: result.checkpoint } : null;
+    }
+
+    function commit(checkpoint: string, prepare: (current: EncodedRevision<T>) => string | null,
+      stillAdmitted: (current: EncodedRevision<T>) => boolean): Promise<EncodedWrite> {
+      return new Promise(resolve => {
+        serializeBrowserDungeonWrite(() => {
+          let attempted = false;
+          try {
+            if (uncertain) return resolve('uncertain');
+            const storage = provider();
+            if (!storage) return resolve('failed');
+            const source = slots(storage);
+            if (!source || source.checkpoint !== checkpoint) return resolve('stale');
+            const next = prepare(source.value);
+            const parsed = next === null ? null : decode(next);
+            if (next === null || !parsed || parsed.id !== source.value.id ||
+                parsed.seed !== source.value.seed || parsed.revision !== source.value.revision + 1 || !Number.isSafeInteger(parsed.revision) ||
+                !stillAdmitted(source.value)) return resolve('failed');
+            if (storage.getItem(DUNGEON_KEYS.primary) !== source.primary || storage.getItem(DUNGEON_KEYS.backup) !== source.backup ||
+                storage.getItem(DUNGEON_BACKUP_CHECKPOINT_KEY) !== null || storage.getItem(DUNGEON_RECENT_BACKUP_KEY) !== null ||
+                isDungeonEnded(storage, source.value.id)) return resolve('stale');
+            // As with the reviewed legacy writer, verify the single complete new
+            // primary before rotating the prior primary into backup.
+            attempted = uncertain = true;
+            if (!writeAndVerify(storage, DUNGEON_KEYS.primary, next) ||
+                storage.getItem(DUNGEON_KEYS.backup) !== source.backup ||
+                !writeAndVerify(storage, DUNGEON_KEYS.backup, source.primary) ||
+                storage.getItem(DUNGEON_KEYS.primary) !== next ||
+                storage.getItem(DUNGEON_BACKUP_CHECKPOINT_KEY) !== null || storage.getItem(DUNGEON_RECENT_BACKUP_KEY) !== null ||
+                isDungeonEnded(storage, source.value.id)) return resolve('uncertain');
+            uncertain = false;
+            lastWritten = next;
+            resolve('committed');
+          } catch { resolve(attempted ? 'uncertain' : 'failed'); }
+        }, () => resolve('failed'), { waitForPrimary: false });
+      });
+    }
+
+    return { read, commit };
+  }
+
+  return { inspect, save, replace, remove, end, ended, endReceiptStatus, acknowledgeEndRecord, acknowledge, matchesRankedPrimary, clockCheckpoint, clearClockCheckpoint, encodedRevisions, lastSavedText: () => lastWritten };
 }
 
 // Keep requests from one document in order. A second document must not join the
