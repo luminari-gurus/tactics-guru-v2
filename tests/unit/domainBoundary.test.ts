@@ -62,7 +62,7 @@ function boundaryViolations(source: string, file: string, allowed: ReadonlySet<s
 }
 it('rejects common entropy and import boundary bypasses', () => {
   const file = resolve('src/domain/example.ts');
-  const allowed = new Set([file, resolve('src/map/movement.ts')]);
+  const allowed = new Set([file, resolve('src/map/movement.ts'), resolve('src/terrain/materials.ts')]);
   for (const source of [
     "Math['random']()", 'new Date', 'Date.now()', 'performance["now"]()',
     'crypto["randomUUID"]()', 'crypto.getRandomValues(bytes)',
@@ -72,6 +72,7 @@ it('rejects common entropy and import boundary bypasses', () => {
   ]) expect(boundaryViolations(source, file, allowed), source).not.toEqual([]);
   for (const source of [
     "import { move } from '../map/movement'", "import('../map/movement.js')",
+    "import type { TerrainId } from '../terrain/materials'",
     "import type { X } from './example'", 'Math.floor(3.5)',
     '// Quarry `glass_squire` is a different unit from `glass_viper`.',
     '// Different unit from "glass_viper".',
@@ -82,9 +83,9 @@ it('pure domain/content/geometry/map modules have no entropy, wall-clock or out-
   const files = domainFiles(config.include);
   expect(files.length).toBeGreaterThan(0);
   const allowed = new Set(files);
-  for (const file of files) {
-    expect(boundaryViolations(readFileSync(file, 'utf8'), file, allowed), file).toEqual([]);
-  }
+  const violations = files.flatMap(file => boundaryViolations(readFileSync(file, 'utf8'), file, allowed)
+    .map(violation => `${file}: ${violation}`));
+  expect(violations.join('\n')).toBe('');
 });
 it('mechanically typechecks domain/content without DOM or Node ambient types', () => {
   const config=JSON.parse(readFileSync(resolve('tsconfig.domain.json'),'utf8'));
