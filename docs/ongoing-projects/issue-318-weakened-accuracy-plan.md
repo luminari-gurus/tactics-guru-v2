@@ -26,6 +26,16 @@ A Fighter with base accuracy +4 and Weakened −2 shows +2 in the unit HUD. A Ba
 - Fetched current `main` and created the dedicated worktree from it. The November branch contains one planning commit. Current `main` uses `docs/ongoing-projects/plan.md` for #758, so this file carries forward the #318 plan.
 - Implemented and traced standard, Cleave, Manyshot and Rapid Shot attack events through preview, roll, log rendering, audio and visual consumers. Ranked replay records command inputs instead of event text.
 - Focused Vitest run passed 135 tests across abilities, Cleave, class feat combat, Hobgoblin, Manyshot, combat, battle log and the ranked Dungeon verifier. After strengthening the AC 12 miss and Manyshot assertions, the repeated abilities and Manyshot run passed 60 tests.
-- Added a browser witness that resumes a legal Shaman journey checkpoint, selects Basic Attack through the HUD, checks the Weakened breakdown and confirms the attack before opening the log. Full PR verification and browser execution are pending.
+- Added a browser witness that resumes a legal Shaman journey checkpoint, selects Basic Attack through the HUD, checks the Weakened breakdown and confirms the attack before opening the log.
 - The initial `npm run verify:pr` on `e289c68d` passed tooling and 2,079 of 2,080 units. The legacy Elite Shaman golden test hashes the whole event payload and rejected the additional breakdown. The test now omits only the display field when comparing to the original fingerprint, and still checks equality of complete events between a full replay and a resumed replay. The original fixture and fingerprint are retained. See `verification-receipts/pr/1796932171284-2734823/`. The focused legacy test and both TypeScript scopes passed after the change.
-- [PR #777](https://github.com/luminari-gurus/tactics-guru-v2/pull/777) is tracking verification and review readiness.
+- [PR #777](https://github.com/luminari-gurus/tactics-guru-v2/pull/777) delivers all three issue criteria and is tracking review.
+
+## Verification results
+
+Tested clean source `d1bb15ad0b0a8de1519a26c7ff4f9463693549f3` on Ubuntu WSL2 x64, Node 24.15.0 and Playwright 1.64.1. The handoff update is documentation-only and reuses the tested source and bundle.
+
+- `CI=1 npm run verify:pr` passed in 303.8 seconds. All 2,080 units passed, including the legacy replay fingerprint and ranked Dungeon verifier. Tooling, both TypeScript scopes, leaderboard integration, both build paths, the production bundle and all five core Playwright journeys passed.
+- Targeted `playwright test` in `tests/dungeon.spec.ts` filtered by `Weakened attack explains` passed on desktop Chromium and native-touch landscape Chromium emulation with `playwright.regression.config.ts`. The portrait WebKit emulation passed using the exploration config with only the preview server port and matching base URL overridden to 4318. All three ran against the verified root production build with one worker and zero retries.
+- The first portrait WebKit attempt failed because another checkout took port 4173 during server startup. Its report is retained alongside the successful isolated run. The initial unit failure is retained separately.
+- Local receipts are in `verification-receipts/pr/1796932504149-2771648/`. See `summary.json`, `journeys.json`, `weakened-chromium.json`, `weakened-webkit.json` and `weakened-webkit-isolated.json`. The ignored `isolated-webkit.config.ts` in that receipt directory records the port override.
+- The branch merge tree against newer `main` at `4ac0578f97a11660fe56a326d3ff7534cd725e98` computed without conflicts. GitHub checks track the PR head separately.
