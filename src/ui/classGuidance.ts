@@ -23,7 +23,7 @@ function skillTip(ability: Ability, hero: HeroId, catalog: ContentCatalog): Clas
   switch (ability.kind) {
     case 'shieldBash': return null;
     case 'powerAttack':
-    case 'totalDefense': return null; // Synthetic-only; player guidance belongs with gated rollout.
+    case 'totalDefense': return null; // No public entry; player guidance belongs with gated rollout.
     case 'attack':
       text = ability.uphillDamage ? `Hits deal +${ability.uphillDamage} damage when you stand above the target.`
         : 'Attack an enemy with an attack roll; check the hit chance in the preview.';

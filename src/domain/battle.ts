@@ -6,7 +6,7 @@ import type { BattleState, Command, CommandPreview, Replay, UnitState, Versions 
 import { hashJson, rulesContent } from './contentIdentity';
 import { movementBlockSource, weakenedImmune, weakenedSource } from './effects';
 import { isDraughtLedger } from './draughts';
-import { syntheticTotalDefenseProfile } from './totalDefense';
+import { scopedTotalDefenseProfile } from './totalDefense';
 
 import { hasShape as shape, isDenseArray } from './validation';
 function cell(v: unknown): v is { x: number; y: number } {
@@ -60,7 +60,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
     if (!shape(u, unitKeys) || (Object.hasOwn(u, 'guarded') && (u.guarded !== true || u.side !== 'player' || u.defId !== 'fighter')) ||
       (Object.hasOwn(u, 'totalDefense') && (u.totalDefense !== true || u.side !== 'player' || u.defId !== 'fighter' ||
-        u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !syntheticTotalDefenseProfile(catalog))) ||
+        u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !scopedTotalDefenseProfile(catalog))) ||
       (Object.hasOwn(u, 'secondWindUsed') && (u.secondWindUsed !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         !Object.values(catalog.abilities).some(a=>a.kind==='secondWind' && a.owners.includes('fighter')))) ||
       (Object.hasOwn(u, 'healGoblinRemaining') && (u.side !== 'enemy' || u.defId !== 'goblin_shaman' ||

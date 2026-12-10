@@ -236,17 +236,20 @@ damage. The SRD excludes opportunity attacks while defending; the game has
 no opportunity-attack subsystem to modify here. It can protect against
 several attacks, but spends the turn's attack on defense.
 
-D1b1 under [#740](https://github.com/luminari-gurus/tactics-guru-v2/issues/740)
-implements Power Attack only in an explicit synthetic local Dungeon combat
-projection with a selected L4 ledger entry. It shares existing melee preview,
-action spending, deterministic resolution and replay. Normal combat
-projection and the choice writer continue to refuse both L4 candidates.
-D1b2 exercises selected Total Defense in its own synthetic local Dungeon
-scope. Only that issued catalog accepts a living Fighter's active defense
-marker; legacy battle/save hashes and schemas are unchanged. The marker
-clears on defeat or before that Fighter's next turn. Both L4 options still
-require separate pair qualification before either can be persisted via choice
-authority. These increments do not enable a production start.
+D1b1 and D1b2 under [#740](https://github.com/luminari-gurus/tactics-guru-v2/issues/740)
+proved the actions separately in synthetic local Dungeon catalogs while
+keeping selection disabled. D1b3 replaces those two witnesses with the same
+reviewed tagged local Dungeon choice and combat path used for L2. Both L4
+profiles must be available together: a custom catalog owning either reserved
+action ID disables the pair without overriding that catalog. The chooser's
+oldest earned tier and carry-forward rules still apply: an L4 pick can also
+select the remaining L2 option, and the other L4 option can be picked at L6.
+Only saved choices add actions. Both actions require an issued, version-bound
+catalog tied to the selected ledger; a serialized battle tag alone confers
+nothing. Unit witnesses confirm and reload each choice under both Dungeon
+writer locks, then use its original deterministic combat behavior. No app
+startup, short-run L4 access, production player UI, save migration or ranked
+admission is enabled.
 
 ## Ranger mechanics, first increment
 
