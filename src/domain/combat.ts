@@ -4,6 +4,7 @@ import { HEAL_GOBLIN_IDS, MAGIC_MISSILE } from '../content/constants';
 import { previewCommand, readBattleState } from './battle';
 import { CRITICAL_DAMAGE_MULTIPLIER, D20_SIDES, HEIGHT_ATTACK_MODIFIER, MIN_HIT_DAMAGE, NATURAL_AUTO_MISS, NATURAL_CRITICAL, RULE_BOUNDS } from './constants';
 import { previewPush } from './forcedMovement';
+import { activeMageShield, removeMageShield, scopedMageShieldProfile } from './mageShield';
 import { POWER_ATTACK, isScopedPowerAttack } from './powerAttack';
 import { pointBlankShotBonus } from './pointBlankShot';
 import { rollDie } from './rng';
@@ -77,6 +78,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveMagicMissile(state, input, catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'totalDefense')
     return resolveTotalDefense(state, input, catalog);
+  if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'mageShield')
+    return resolveMageShield(state, input, catalog);
   if (intent.command.type === 'useAbility' && ['secondWind','taunt'].includes(catalog.abilities[intent.command.abilityId]?.kind))
     return resolveFighterAbility(state, input, catalog);
   if (intent.command.type === 'useAbility' && ['markTarget','pinningShot','frostSnare'].includes(catalog.abilities[intent.command.abilityId]?.kind))
@@ -115,6 +118,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   if (grantsGuard) events.push({ type: 'guarded', unitId: command.unitId });
   units = clearDefeatedTaunts(units, events);
   units = clearDefeatedControlEffects(units, events);
+  units = releaseTerminalMageShields(units,outcome);
   if (outcome !== 'ongoing') events.push({ type: 'battleEnded', outcome });
   return { ok: true, state: { ...snapshot, rng: roll.rng, units, outcome, commandCount: snapshot.commandCount + 1 }, events };
 }
@@ -148,12 +152,15 @@ function resolveRapidShot(snapshot:BattleState, preview:AttackPreview, followUpB
     ? {...unit,hasActed:true,hasMoved:true} : unit.id===target.id?target:unit));
   units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
   const outcome=units.some(unit=>unit.side==='enemy' && unit.hp>0)?'ongoing':'playerWin';
+  units=releaseTerminalMageShields(units,outcome);
   if (outcome!=='ongoing') events.push({type:'battleEnded',outcome});
   return {ok:true,state:{...snapshot,units,outcome,rng:second.rng,commandCount:snapshot.commandCount+1},events};
 }
 
 export type MagicMissilePreview = { readonly ok: true; readonly command: Extract<Command, { type: 'useAbility' }>;
-  readonly targetIds: readonly number[]; readonly missileCount: number; readonly minDamage: 2; readonly maxDamage: 5 };
+  readonly targetIds: readonly number[]; readonly missileCount: number; readonly minDamage: 2; readonly maxDamage: 5;
+  /** One-based assignments negated by an already active scoped Shield, if any. */
+  readonly blockedMissiles?: readonly number[] };
 /** Assign every missile before drawing damage. An automatic hit still requires a living creature and clear line of effect. */
 export function previewMagicMissile(state: unknown, input: unknown, catalog: ContentCatalog): MagicMissilePreview | Rejection {
   const intent = previewCommand(state, input, catalog); if (!intent.ok) return intent;
@@ -186,7 +193,9 @@ export function previewMagicMissile(state: unknown, input: unknown, catalog: Con
       return { ok: false, reason: 'targetsTooFarApart' };
     targets.push(target);
   }
-  return { ok: true, command, targetIds, missileCount, minDamage: 2, maxDamage: 5 };
+  const blockedMissiles = targets.flatMap((target,index)=>activeMageShield(target,catalog)?[index+1]:[]);
+  return { ok: true, command, targetIds, missileCount, minDamage: 2, maxDamage: 5,
+    ...(blockedMissiles.length ? {blockedMissiles} : {}) };
 }
 export function resolveMagicMissile(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
   const preview = previewMagicMissile(state, input, catalog); if (!preview.ok) return preview;
@@ -194,7 +203,8 @@ export function resolveMagicMissile(state: unknown, input: unknown, catalog: Con
   const snapshot = checked.state;
   let rng = snapshot.rng;
   const rolls: ReturnType<typeof rollDie>[] = [];
-  // Draw all dice locally first: cursor exhaustion rejects the entire cast without partial damage.
+  // Reserve one die per assignment even when negated. Unblocked missile slots
+  // and later commands retain the same seeded rolls, and overflow is atomic.
   try { for (let i = 0; i < preview.missileCount; i++) { const roll = rollDie(rng, MAGIC_MISSILE.damageDie); rolls.push(roll); rng = roll.rng; } }
   catch { return { ok: false, reason: 'invalidState' }; }
   let units = snapshot.units.map(u => clearDefeatedDefenses(u.id === preview.command.unitId ? { ...u, hasActed: true } : u));
@@ -202,6 +212,10 @@ export function resolveMagicMissile(state: unknown, input: unknown, catalog: Con
     abilityId: preview.command.abilityId, target: preview.command.target }];
   rolls.forEach((roll, i) => {
     const targetId = preview.targetIds[i], target = units.find(u => u.id === targetId)!;
+    if (preview.blockedMissiles?.includes(i+1)) {
+      events.push({type:'missileBlocked',unitId:preview.command.unitId,targetId,missile:i+1});
+      return;
+    }
     const damage = roll.value + MAGIC_MISSILE.damageBonus, hp = Math.max(0, target.hp - damage);
     events.push({ type: 'missileRolled', unitId: preview.command.unitId, targetId, missile: i + 1, natural: roll.value, damage });
     if (target.hp > 0) {
@@ -214,8 +228,13 @@ export function resolveMagicMissile(state: unknown, input: unknown, catalog: Con
   units = clearDefeatedControlEffects(units, events);
   const outcome = !units.some(u => u.side === 'player' && u.hp > 0) ? 'playerLoss' :
     !units.some(u => u.side === 'enemy' && u.hp > 0) ? 'playerWin' : 'ongoing';
+  units = releaseTerminalMageShields(units,outcome);
   if (outcome !== 'ongoing') events.push({ type: 'battleEnded', outcome });
   return { ok: true, state: { ...snapshot, units, rng, outcome, commandCount: snapshot.commandCount + 1 }, events };
+}
+
+function releaseTerminalMageShields(units: UnitState[], outcome: BattleState['outcome']) {
+  return outcome!=='ongoing' && units.some(unit=>unit.mageShield) ? units.map(removeMageShield) : units;
 }
 
 export type FighterPreview = { readonly ok: true; readonly command: Extract<Command,{type:'useAbility'}>; readonly targetId: number } & (
@@ -281,9 +300,38 @@ function resolveTotalDefense(state: unknown, input: unknown, catalog: ContentCat
   ] };
 }
 
+type MageShieldPreview = { readonly ok:true; readonly kind:'mageShield'; readonly shieldBonus:4;
+  readonly turns:2; readonly command:Extract<Command,{type:'useAbility'}> };
+export function previewMageShield(state: unknown, input: unknown, catalog: ContentCatalog): MageShieldPreview | Rejection {
+  const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
+  const { command }=intent;
+  if (command.type!=='useAbility') return {ok:false,reason:'malformedCommand'};
+  const profile=scopedMageShieldProfile(catalog);
+  if (!profile || command.abilityId!==profile.id) return {ok:false,reason:'unknownAbility'};
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const caster=checked.state.units.find(unit=>unit.id===command.unitId)!;
+  if (caster.side!=='player' || caster.defId!=='mage') return {ok:false,reason:'abilityNotOwned'};
+  if (caster.hasActed) return {ok:false,reason:'alreadyActed'};
+  if (!('unitId' in command.target)) return {ok:false,reason:'wrongTargetKind'};
+  if (command.target.unitId!==caster.id) return {ok:false,reason:'selfTargetRequired'};
+  if (caster.mageShield) return {ok:false,reason:'useExhausted'};
+  return {ok:true,kind:'mageShield',shieldBonus:profile.shieldBonus,turns:profile.turns,command};
+}
+
+function resolveMageShield(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
+  const preview=previewMageShield(state,input,catalog); if (!preview.ok) return preview;
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, {command,turns}=preview;
+  return {ok:true,state:{...snapshot,commandCount:snapshot.commandCount+1,units:snapshot.units.map(unit=>unit.id===command.unitId
+    ? {...unit,hasActed:true,mageShield:{castRound:snapshot.round,remaining:turns}} : unit)},events:[
+    {type:'abilityUsed',unitId:command.unitId,abilityId:command.abilityId,target:command.target},
+  ]};
+}
+
 export function previewAbility(state: unknown, input: Command, catalog: ContentCatalog) {
   const kind=input.type==='useAbility'?catalog.abilities[input.abilityId]?.kind:undefined;
   return kind==='magicMissile'?previewMagicMissile(state,input,catalog):
+    kind==='mageShield'?previewMageShield(state,input,catalog):
     kind==='totalDefense'?previewTotalDefense(state,input,catalog):
     kind==='secondWind'||kind==='taunt'?previewFighterAbility(state,input,catalog):
     kind==='weakeningHex'||kind==='healGoblin'?previewSupportAbility(state,input,catalog):

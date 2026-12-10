@@ -62,7 +62,12 @@ export interface TotalDefenseAbility {
   readonly requiredLevel: number; readonly rangeMin: number; readonly rangeMax: number;
   readonly target: 'self'; readonly dodgeBonus: 4;
 }
-export type Ability = AttackAbility | MagicMissileAbility | FighterAbility | RangerAbility | FrostSnareAbility | ShamanAbility | TotalDefenseAbility;
+export interface MageShieldAbility {
+  readonly id: AbilityId; readonly kind: 'mageShield'; readonly owners: readonly UnitId[];
+  readonly requiredLevel: number; readonly rangeMin: number; readonly rangeMax: number;
+  readonly target: 'self'; readonly shieldBonus: 4; readonly turns: 2; readonly usesPerBattle: 1;
+}
+export type Ability = AttackAbility | MagicMissileAbility | FighterAbility | RangerAbility | FrostSnareAbility | ShamanAbility | TotalDefenseAbility | MageShieldAbility;
 export type EffectImmunity = 'weakened' | 'debuff';
 /** `void` is open air: never walkable and never drawn (e.g. around the Q*bert pyramid). */
 export type TerrainId = typeof FIRST_MAP_TERRAIN_IDS[number] | typeof OPTIONAL_TERRAIN_IDS[number];

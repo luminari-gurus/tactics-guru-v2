@@ -18,6 +18,8 @@ export type UnitState = {
   readonly guarded?: true;
   /** Scoped Total Defense is active until this Fighter's next turn; absence means inactive. */
   readonly totalDefense?: true;
+  /** Scoped Mage cast with its one encounter use, including after expiry. */
+  readonly mageShield?: { readonly castRound: number; readonly remaining: 0 | 1 | 2 };
   readonly secondWindUsed?: true;
   /** Present on Shamans in capped dungeon battles, including when exhausted. */
   readonly healGoblinRemaining?: number;
@@ -67,6 +69,7 @@ export type BattleEvent =
   | { readonly type: 'saveRolled'; readonly unitId: number; readonly natural: number; readonly modifier: number; readonly total: number; readonly dc: number; readonly saved: boolean }
   | { readonly type: 'weakened' | 'weakenedExpired'; readonly unitId: number; readonly sourceId: number }
   | { readonly type: 'missileRolled'; readonly unitId: number; readonly targetId: number; readonly missile: number; readonly natural: number; readonly damage: number }
+  | { readonly type: 'missileBlocked'; readonly unitId: number; readonly targetId: number; readonly missile: number }
   | { readonly type: 'damaged'; readonly unitId: number; readonly damage: number; readonly hp: number }
   | { readonly type: 'defeated'; readonly unitId: number }
   | { readonly type: 'guarded' | 'guardExpired'; readonly unitId: number }

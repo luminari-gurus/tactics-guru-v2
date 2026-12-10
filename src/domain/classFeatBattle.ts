@@ -6,6 +6,7 @@ import { projectClassFeatHero, type ClassFeatHeroRow } from './classFeatHeroProj
 import { CLASS_FEAT_PROGRESSION_VERSION, nextClassFeatOffer } from './classFeatProgression';
 import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
 import { bindFighterL4Catalog, LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
+import { bindSyntheticMageShieldCatalog, MAGE_SHIELD, MAGE_SHIELD_CANDIDATE, SYNTHETIC_MAGE_SHIELD } from './mageShield';
 import { projectProgression, type ProgressHero } from './progression';
 import { POWER_ATTACK } from './powerAttack';
 import { POINT_BLANK_SHOT, supportsPointBlankShot } from './pointBlankShot';
@@ -17,6 +18,7 @@ import { isDenseArray } from './validation';
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
+type SyntheticMage = 'frost-snare' | 'shield';
 const FIGHTER_L2 = [
   ['class-feat:fighter:second-wind', attackAbilities['ability:second_wind']],
   ['class-feat:fighter:taunt', attackAbilities['ability:taunt']],
@@ -160,19 +162,25 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
 /** Character-sheet projection may inspect a saved reward without admitting combat. */
 export function projectLocalDungeonFeatParty(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
   if (source.context.mode !== 'local-dungeon' || (source.phase !== 'ready' && source.phase !== 'reward')) return null;
-  return projectRoster(admission, source, base, false)?.party ?? null;
+  return projectRoster(admission, source, base)?.party ?? null;
 }
 
 /** Explicit synthetic mechanics witness only; never use this for normal battle admission. */
 export function projectSyntheticFrostSnareBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return isEntryPhase(source) ? projectBattle(admission, source, base, true) : null;
+  return isEntryPhase(source) ? projectBattle(admission, source, base, 'frost-snare') : null;
+}
+
+/** Separate mechanics witness, not an admission for a new Mage choice. */
+export function projectSyntheticMageShieldBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
+  return source.context.mode==='local-dungeon' && isEntryPhase(source) && !Object.hasOwn(base.abilities,MAGE_SHIELD.id)
+    ? projectBattle(admission,source,base,'shield') : null;
 }
 
 function isEntryPhase(source: BattleSource) {
   return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
 }
 
-function projectRoster(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, syntheticFrost: boolean) {
+function projectRoster(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, syntheticMage?: SyntheticMage) {
   const { context } = source;
   if (!admission || !sameScope(admission, context) || !admission.checkpoint || admission.checkpoint !== source.checkpoint ||
       source.hasActiveBattle !== false ||
@@ -193,7 +201,8 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
         pointBlank = true;
         continue; // The passive deliberately never appears in the action list.
       }
-      const witnessAction = syntheticFrost && !regularAction ? projectedFrostSnare(base, heroId, candidateId) : null;
+      const witnessAction = regularAction ? null : syntheticMage==='frost-snare' ? projectedFrostSnare(base,heroId,candidateId)
+        : syntheticMage==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : null;
       const action = regularAction ?? witnessAction;
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
@@ -204,12 +213,12 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
     const { initialAbilities: _, ...row } = hero;
     party.push({ ...row, learned: learned.sort() });
   }
-  if (syntheticFrost && !projectedSynthetic) return null;
+  if (syntheticMage && !projectedSynthetic) return null;
   return { party, pointBlank };
 }
 
-function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, syntheticFrost = false) {
-  const roster = projectRoster(admission, source, base, syntheticFrost);
+function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, syntheticMage?: SyntheticMage) {
+  const roster = projectRoster(admission, source, base, syntheticMage);
   if (!roster) return null;
   const { party, pointBlank } = roster;
   const { context } = source;
@@ -219,10 +228,11 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const rapidShot = party[HERO_IDS.indexOf('ranger')].learned.includes(RAPID_SHOT.id);
   const rangerL4 = pointBlank || rapidShot;
   // A mechanics-only prototype cannot mint or carry a qualified L4 scope.
-  if (syntheticFrost && (l4Profiles.length > 0 || rangerL4)) return null;
+  if (syntheticMage && (l4Profiles.length > 0 || rangerL4)) return null;
+  if (syntheticMage==='shield') abilities[MAGE_SHIELD.id] = MAGE_SHIELD;
   for (const [, profile] of l4Profiles) abilities[profile.id] = profile;
   if (rapidShot) abilities[RAPID_SHOT.id] = RAPID_SHOT;
-  if (l4Profiles.length > 0 || rangerL4) {
+  if (l4Profiles.length > 0 || rangerL4 || syntheticMage==='shield') {
     // These hero/stat copies belong to this projection. Keep the issued hash
     // stable without freezing data owned by the caller's base catalog.
     for (const hero of Object.values(projected.heroes)) { Object.freeze(hero.stats); Object.freeze(hero); }
@@ -238,7 +248,8 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (frostSnare?.kind === 'frostSnare') abilities[frostSnare.id] = { ...frostSnare, requiredLevel: 2 };
   // Protect the owned grant table after it becomes a cached content identity.
   for (const ability of Object.values(abilities)) { Object.freeze(ability.owners); Object.freeze(ability); }
-  const version = syntheticFrost ? 'synthetic-frost-snare-combat-preview-v1' : LOCAL_CLASS_FEAT_BATTLE_PREVIEW;
+  const version = syntheticMage==='shield' ? SYNTHETIC_MAGE_SHIELD :
+    syntheticMage==='frost-snare' ? 'synthetic-frost-snare-combat-preview-v1' : LOCAL_CLASS_FEAT_BATTLE_PREVIEW;
   const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),
     ...(pointBlank ? {classFeatPassive:POINT_BLANK_SHOT} : {}),
     // rulesContent incorporates this new-only tag. Even identical action sets
@@ -246,5 +257,6 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     classFeatBattle: Object.freeze({ version, mode: context.mode, runId: context.runId, revision: context.revision }) });
   if (rangerL4) bindRangerL4Catalog(catalog);
   if (l4Profiles.length > 0) bindFighterL4Catalog(catalog);
+  if (syntheticMage==='shield') bindSyntheticMageShieldCatalog(catalog);
   return { catalog, party };
 }

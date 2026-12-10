@@ -6,6 +6,7 @@ import type { BattleState, Command, CommandPreview, Replay, UnitState, Versions 
 import { hashJson, rulesContent } from './contentIdentity';
 import { movementBlockSource, weakenedImmune, weakenedSource } from './effects';
 import { isDraughtLedger } from './draughts';
+import { MAGE_SHIELD, mageShieldRemaining, scopedMageShieldProfile } from './mageShield';
 import { ownsScopedPointBlankShot } from './pointBlankShot';
 import { ownsScopedRapidShot, RAPID_SHOT } from './rapidShot';
 import { scopedTotalDefenseProfile } from './totalDefense';
@@ -40,6 +41,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   // A passive cannot silently disappear when a copied scope has the same hash.
   if (Object.hasOwn(catalog,'classFeatPassive') && !ownsScopedPointBlankShot(catalog)) return bad;
   if (catalog.abilities[RAPID_SHOT.id]?.kind === 'rapidShot' && !ownsScopedRapidShot(catalog)) return bad;
+  const shieldProfile = scopedMageShieldProfile(catalog);
+  if (catalog.abilities[MAGE_SHIELD.id]?.kind==='mageShield' && !shieldProfile) return bad;
   const keys = ['format','versions','seed','rng','mapId','units','initiative','activeIndex','round','outcome','commandCount'];
   if (input !== null && typeof input === 'object' && Object.hasOwn(input, 'draughts')) keys.push('draughts');
   if (!shape(input, keys) ||
@@ -53,6 +56,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     !isIntegerIn(input.round, RULE_BOUNDS.round) || !isIntegerIn(input.commandCount, RULE_BOUNDS.commandCount) ||
     !['ongoing','playerWin','playerLoss'].includes(input.outcome as string)) return bad;
   const map = catalog.maps[input.mapId as keyof typeof catalog.maps];
+  if (shieldProfile && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
   if (input.units.length !== map.spawns.length) return bad;
   const ids = new Set<number>(); const occupied = new Set<string>();
   let previous = 0;
@@ -62,10 +66,14 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'guarded')) unitKeys.push('guarded');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'secondWindUsed')) unitKeys.push('secondWindUsed');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'tauntedBy')) unitKeys.push('tauntedBy');
-    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
+    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
     if (!shape(u, unitKeys) || (Object.hasOwn(u, 'guarded') && (u.guarded !== true || u.side !== 'player' || u.defId !== 'fighter')) ||
       (Object.hasOwn(u, 'totalDefense') && (u.totalDefense !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !scopedTotalDefenseProfile(catalog))) ||
+      (Object.hasOwn(u,'mageShield') && (!shieldProfile || u.side!=='player' || u.defId!=='mage' ||
+        input.outcome!=='ongoing' || input.commandCount===0 || !shape(u.mageShield,['castRound','remaining']) ||
+        !isIntegerIn(u.mageShield.castRound,{min:RULE_BOUNDS.round.min,max:input.round}) ||
+        (u.mageShield.remaining!==0 && u.mageShield.remaining!==1 && u.mageShield.remaining!==2))) ||
       (Object.hasOwn(u, 'secondWindUsed') && (u.secondWindUsed !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         !Object.values(catalog.abilities).some(a=>a.kind==='secondWind' && a.owners.includes('fighter')))) ||
       (Object.hasOwn(u, 'healGoblinRemaining') && (u.side !== 'enemy' || u.defId !== 'goblin_shaman' ||
@@ -122,6 +130,12 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   const { initiative, activeIndex } = input;
   if (input.round === RULE_BOUNDS.round.min && units.some(unit =>
     unit.totalDefense && initiative.indexOf(unit.id) > activeIndex)) return bad;
+  for (const unit of units) if (unit.mageShield) {
+    const { castRound, remaining } = unit.mageShield, mageIndex = initiative.indexOf(unit.id);
+    const expected = mageShieldRemaining(castRound,input.round,activeIndex,mageIndex);
+    // The cast spent the action; only entering the Mage's next turn resets it.
+    if (expected===null || remaining!==(unit.hp===0?0:expected) || (expected===2 && !unit.hasActed)) return bad;
+  }
   const activeId = input.initiative[input.activeIndex];
   const active = units.find(u => u.id === activeId)!;
   const livingPlayer = units.some(u => u.side === 'player' && u.hp > 0);
