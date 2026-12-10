@@ -16,6 +16,7 @@ import { RAPID_SHOT } from './rapidShot';
 import { SCORCHING_RAY, scopedScorchingRayProfile } from './scorchingRay';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
 import { scopedTotalDefenseProfile } from './totalDefense';
+import { weaponSpecializationDamage } from './weaponSpecialization';
 import type { AttackBonusBreakdown, AttackModifier, BattleEvent, BattleState, Command, CommandResult, Entangled, PhysicalDamage, Rejection, UnitState } from './types';
 
 const stats = (catalog: ContentCatalog, u: UnitState) => u.side === 'player' ? catalog.heroes[u.defId].stats : catalog.enemies[u.defId].stats;
@@ -99,7 +100,8 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
     armorClass:combatStats(target,catalog).armorClass};
   if (profile.kind==='scorchingRay') return {...common,
     scorchingRay:{dice:profile.damageDice,sides:profile.damageDie,damageType:profile.damageType}};
-  const base = profile.baseDamage + power + (rise > 0 ? profile.uphillDamage : 0) + trade + closeShot;
+  const base = profile.baseDamage + power + (rise > 0 ? profile.uphillDamage : 0) + trade + closeShot +
+    weaponSpecializationDamage(catalog,actor,command.abilityId,profile);
   const defender = target.side === 'player' ? catalog.heroes[target.defId] : catalog.enemies[target.defId];
   const response = profile.damageType && defender.damageTraits?.[profile.damageType];
   const multiplier = response === 'resistant' ? 0.5 : response === 'vulnerable' ? 2 : 1;

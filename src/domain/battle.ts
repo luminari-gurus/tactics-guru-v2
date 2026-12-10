@@ -15,6 +15,7 @@ import { ownsScopedPointBlankShot } from './pointBlankShot.ts';
 import { ownsScopedRapidShot, RAPID_SHOT } from './rapidShot.ts';
 import { scopedTotalDefenseProfile } from './totalDefense.ts';
 import { SCORCHING_RAY, scopedScorchingRayProfile } from './scorchingRay.ts';
+import { ownsWeaponSpecializationCatalog } from './weaponSpecialization.ts';
 
 import { hasShape as shape, isDenseArray } from './validation.ts';
 function cell(v: unknown): v is { x: number; y: number } {
@@ -46,6 +47,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   // A passive cannot silently disappear when a copied scope has the same hash.
   if (Object.hasOwn(catalog,'classFeatPassive') && !ownsScopedPointBlankShot(catalog)) return bad;
   if (Object.hasOwn(catalog,'classFeatCleave') && !ownsCleaveCatalog(catalog)) return bad;
+  if (Object.hasOwn(catalog,'classFeatWeaponSpecialization') && !ownsWeaponSpecializationCatalog(catalog)) return bad;
   if (catalog.abilities[DRIVING_BASH.id]?.kind==='drivingBash' && !scopedDrivingBashProfile(catalog)) return bad;
   if (catalog.abilities[MANYSHOT.id]?.kind === 'manyshot' && !scopedManyshotProfile(catalog)) return bad;
   if (catalog.abilities[RAPID_SHOT.id]?.kind === 'rapidShot' && !ownsScopedRapidShot(catalog)) return bad;
