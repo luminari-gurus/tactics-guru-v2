@@ -10,6 +10,7 @@ import { isIntegerIn, rollDie, seedRng } from './rng';
 import type { BattleEvent, BattleState, Command, CommandResult, ReplayCommand, RejectionReason, UnitState } from './types';
 import { HEALING_DRAUGHT_HP } from '../content/items';
 import { draughtsSpent } from './draughts';
+import { onMageShieldTurn } from './mageShield';
 
 export type InitiativeEntry = { readonly unitId: number; readonly side: UnitState['side']; readonly natural: number; readonly dexterity: number };
 /** Legacy TurnManager.gd:101-108: total, Dexterity, player side, lower ID. IDs are unique, so the order is total. */
@@ -69,7 +70,7 @@ export function endTurn(state: unknown, input: unknown, catalog: ContentCatalog)
     units: snapshot.units.map(u => {
       if (u.id===intent.command.unitId) u=removeWeakened(removeMovementBlock(removeTaunt(u)));
       if (u.id !== next) return clearDefeatedDefenses(u);
-      return { ...removeDefenses(u), hasMoved: false, hasActed: false };
+      return { ...onMageShieldTurn(removeDefenses(u)), hasMoved: false, hasActed: false };
     }) },
     events: [{ type: 'turnEnded', unitId: intent.command.unitId },
       ...(tauntedBy!==undefined?[{type:'tauntExpired' as const,unitId:intent.command.unitId,sourceId:tauntedBy}]:[]),

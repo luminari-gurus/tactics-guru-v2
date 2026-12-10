@@ -423,9 +423,34 @@ and both Mage L2 options remain unadmitted by the write authority. Normal
 combat projection also refuses this incomplete tier; the explicit synthetic
 witness has a separate content identity. It does not authorize a choice,
 provide a picker, or start a real game. Legacy Frost Snare still unlocks
-automatically at L3. A separate increment will define
-Shield and verify the complete two-option tier before either can be offered or
-persisted as a new player choice. No Shield duration or behavior is assumed here.
+automatically at L3. The next increment defines Shield's mechanics; a separate
+qualification is still required before either is offered or persisted as a new
+player choice.
+
+### Mage L2: Shield mechanics
+
+F1b follows the 3.5e SRD's [Shield](https://www.d20srd.org/srd/spells/shield.htm)
+for a personal standard action, a non-stacking +4 shield bonus to AC, and
+negation of [Magic Missile](https://www.d20srd.org/srd/spells/magicMissile.htm)
+aimed at the protected Mage. The game adapts the tabletop duration to once per
+encounter, expiring at the start of the Mage's second subsequent turn. It
+spends the action, not movement or RNG. It never grants HP, cover, or a bonus
+to another unit. Defeat ends protection; the spent use lasts through an ongoing
+battle and the next encounter starts clean.
+
+The ordinary range, line-of-effect and living-target checks still apply to
+shielded targets. Negation is per missile; unprotected targets keep the damage
+roll from their original assignment. The game reserves one die per assigned
+missile to preserve deterministic slot order and later RNG, but a negated
+missile reports a block rather than a rolled result or damage. A synthetic
+enemy-caster fixture exercises the actual engine without giving any production
+enemy the spell.
+
+Only a separately issued synthetic selected-ledger battle can cast or read
+Shield state in this slice. The authored content and ranked identities remain
+unchanged. The ordinary local and short-run chooser do not offer either Mage
+option until the full pair is independently qualified; no runtime entry or
+active-save/replay rollout is implied by the mechanics witness.
 
 ## Compatibility and rollout boundary
 

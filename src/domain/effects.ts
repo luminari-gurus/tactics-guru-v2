@@ -2,6 +2,7 @@ import { GUARDED_STRIKE_TRADEOFF } from '../content/constants';
 import type { ContentCatalog, HeroId } from '../content/types';
 import { manhattanDistance } from './targeting';
 import { scopedTotalDefenseProfile } from './totalDefense';
+import { activeMageShield, clearDefeatedMageShield } from './mageShield';
 import type { BattleEvent, UnitState } from './types';
 
 /** Supported runtime case only. Source and target are the same Fighter instance. */
@@ -23,7 +24,8 @@ export function combatStats(unit: UnitState, catalog: ContentCatalog, guarding =
     ? scopedTotalDefenseProfile(catalog)?.dodgeBonus : undefined;
   return { accuracy: stats.accuracy - (guard || guarding ? GUARDED_STRIKE_TRADEOFF.attackPenalty : 0) -
     (unit.hp > 0 && unit.weakenedBy !== undefined ? 2 : 0),
-    armorClass: stats.armorClass + (defense ?? (guard ? GUARDED_STRIKE_TRADEOFF.armorClassBonus : 0)) };
+    armorClass: stats.armorClass + (defense ?? (guard ? GUARDED_STRIKE_TRADEOFF.armorClassBonus : 0)) +
+      (activeMageShield(unit,catalog)?.shieldBonus ?? 0) };
 }
 export function removeGuard(unit: UnitState): UnitState {
   if (!unit.guarded) return unit;
@@ -41,7 +43,7 @@ export function removeDefenses(unit: UnitState): UnitState {
 }
 /** Historic inert Guarded flags still clear only on an accepted damage or turn transition. */
 export function clearDefeatedDefenses(unit: UnitState): UnitState {
-  return unit.hp === 0 ? removeDefenses(unit) : unit;
+  return unit.hp === 0 ? clearDefeatedMageShield(removeDefenses(unit)) : unit;
 }
 
 export function tauntSource(unit: UnitState, units: readonly UnitState[]): UnitState | undefined {

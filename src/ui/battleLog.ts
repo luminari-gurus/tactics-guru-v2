@@ -179,6 +179,7 @@ const categoryByEvent = {
   battleEnded: 'actions',
   attackRolled: 'damageHealing',
   missileRolled: 'damageHealing',
+  missileBlocked: 'statusSaves',
   damaged: 'damageHealing',
   defeated: 'damageHealing',
   healed: 'damageHealing',
