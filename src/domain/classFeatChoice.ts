@@ -21,6 +21,7 @@ export interface ClassFeatChoiceSnapshot {
 }
 type CommitOutcome = 'committed' | 'stale' | 'failed' | 'uncertain';
 type OptionAdmission = 'admitted' | 'inactive' | 'unimplemented';
+type ChoiceCommitGuard = Omit<ChoiceRequest, 'candidateId'> & { readonly candidateId: CandidateId };
 export interface ClassFeatChoiceAuthority {
   /** Read a validated outer snapshot from the existing authority, or null for a non-opt-in/unavailable snapshot. */
   read(): Promise<ClassFeatChoiceSnapshot | null>;
@@ -30,12 +31,16 @@ export interface ClassFeatChoiceAuthority {
    */
   admitOption(context: ClassFeatSaveContext, heroId: HeroId, id: CandidateId): OptionAdmission;
   /**
-   * Under the existing writer's lock/transaction, recheck the exact checkpoint and
-   * atomically update ONE enclosing snapshot with both values, preserving all other fields.
-   * Never use another storage key. A stale/failed return guarantees nothing was written;
-   * if commit cannot be determined, return uncertain (including a failed verification/readback).
+   * Under the existing writer's lock/transaction, recheck the exact checkpoint,
+   * safe phase/policy, expected mode/run/revision and the selected hero/tier/option's
+   * current admission. The earlier admitOption result is only an advisory check.
+   * Atomically update ONE enclosing snapshot with both values, preserving all other
+   * fields. Never use another storage key. A stale/failed return guarantees nothing
+   * was written; if commit cannot be determined, return uncertain (including a failed
+   * verification/readback).
    */
-  compareAndSwap(checkpoint: string, patch: { readonly revision: number; readonly featText: string }): Promise<CommitOutcome>;
+  compareAndSwap(checkpoint: string, patch: { readonly revision: number; readonly featText: string },
+    expected: ChoiceCommitGuard): Promise<CommitOutcome>;
 }
 
 type ChoiceRequest = {
@@ -90,8 +95,9 @@ export async function commitClassFeatChoice(authority: ClassFeatChoiceAuthority,
     return fail(selection.reason === 'invalidLedger' || selection.reason === 'invalidChoice' ? 'invalidSnapshot' : selection.reason);
 
   // Membership in a valid design ledger is not permission to execute the option.
+  const selectedId = selection.ledger.picks.at(-1)!.candidateId;
   try {
-    if (authority.admitOption(context, heroId, selection.ledger.picks.at(-1)!.candidateId) !== 'admitted')
+    if (authority.admitOption(context, heroId, selectedId) !== 'admitted')
       return fail('optionNotActive');
   } catch { return fail('unavailable'); }
 
@@ -102,7 +108,8 @@ export async function commitClassFeatChoice(authority: ClassFeatChoiceAuthority,
   if (!encoded.ok) return fail('invalidSnapshot');
 
   try {
-    switch (await authority.compareAndSwap(checkpoint, { revision, featText: encoded.text })) {
+    switch (await authority.compareAndSwap(checkpoint, { revision, featText: encoded.text },
+      { ...request, candidateId: selectedId })) {
       case 'committed': return { ok: true, revision };
       case 'stale': return fail('stale');
       case 'failed': return fail('writeFailed');

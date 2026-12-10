@@ -26,6 +26,7 @@ function fixture() {
   let outcome: Outcome = 'committed';
   let throws = false;
   let admission: Admission = 'admitted';
+  let currentlyImplemented = true;
   let beforeCompare: () => void = () => {};
   const currentCheckpoint = () => hashJson({ state, admission });
   const authority: ClassFeatChoiceAuthority = {
@@ -34,12 +35,19 @@ function fixture() {
       return { ...source, checkpoint: currentCheckpoint() };
     },
     admitOption(_context, hero, id) {
-      return hero === pick.heroId && id === pick.candidateId ? admission : 'unimplemented';
+      return currentlyImplemented && hero === pick.heroId && id === pick.candidateId ? admission : 'unimplemented';
     },
-    async compareAndSwap(checkpoint, patch) {
+    async compareAndSwap(checkpoint, patch, expected) {
       compareCalls++;
       beforeCompare();
       if (checkpoint !== currentCheckpoint()) return 'stale';
+      if (!currentlyImplemented || state.context.policy !== CLASS_FEAT_PROGRESSION_VERSION ||
+          expected.mode !== state.context.mode || expected.runId !== state.context.runId ||
+          expected.revision !== state.context.revision || patch.revision !== expected.revision + 1 ||
+          expected.heroId !== pick.heroId || expected.earnedTier !== pick.earnedTier ||
+          expected.candidateId !== pick.candidateId || admission !== 'admitted' || state.hasActiveBattle ||
+          !(state.phase === 'reward' || state.phase === (state.context.mode === 'short-run' ? 'preparation' : 'ready')))
+        return 'stale';
       if (outcome === 'failed') return outcome;
       state = { ...state, context: { ...state.context, revision: patch.revision }, featText: patch.featText };
       writes++;
@@ -52,6 +60,7 @@ function fixture() {
     patch: (partial: Partial<Outer>) => { state = { ...state, ...partial }; },
     setOutcome: (next: Outcome) => { outcome = next; },
     throwAfterWrite: () => { throws = true; },
+    dropImplementation: () => { currentlyImplemented = false; },
     setAdmission: (next: Admission) => { admission = next; },
     onCompare: (fn: () => void) => { beforeCompare = fn; },
   };
@@ -168,6 +177,15 @@ describe('isolated class-feat choice transaction', () => {
     expect(revoked.writes()).toBe(0);
   });
 
+  it('rechecks the exact option under the writer lock even when snapshot bytes have not changed', async () => {
+    const f = fixture();
+    const before = f.bytes();
+    f.onCompare(() => f.dropImplementation());
+    expect(await commitClassFeatChoice(f.authority, pick)).toEqual({ ok: false, reason: 'stale' });
+    expect(f.bytes()).toBe(before);
+    expect(f.writes()).toBe(0);
+  });
+
   it('preserves the exact pending choice across a known refusal and allows an explicit retry after reload', async () => {
     const f = fixture();
     const before = f.bytes();
@@ -201,6 +219,23 @@ describe('isolated class-feat choice transaction', () => {
       expect(await commitClassFeatChoice(f.authority, pick)).toEqual({ ok: false, reason: 'stale' });
       expect(f.writes()).toBe(1);
     }
+  });
+
+  it('reconciles an uncertain non-commit as still pending before an explicit retry', async () => {
+    const f = fixture();
+    const before = f.bytes();
+    const unavailableReadback: ClassFeatChoiceAuthority = {
+      ...f.authority, compareAndSwap: async () => 'uncertain',
+    };
+    expect(await commitClassFeatChoice(unavailableReadback, pick)).toEqual({ ok: false, reason: 'writeUncertain' });
+    const restored = await f.authority.read();
+    assert(restored);
+    const decoded = decodeClassFeatSave(restored.featText, restored.context);
+    assert(decoded.ok);
+    expect(nextClassFeatOffer(decoded.ledgers[0])?.earnedTier).toBe(4);
+    expect(f.bytes()).toBe(before);
+    expect(await commitClassFeatChoice(f.authority, pick)).toEqual({ ok: true, revision: 43 });
+    expect(f.writes()).toBe(1);
   });
 
   it('fails closed without an available authority and at the revision limit', async () => {

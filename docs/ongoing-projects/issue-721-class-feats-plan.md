@@ -107,7 +107,9 @@ The [choice transaction](../../src/domain/classFeatChoice.ts) validates the
 current safe phase, run, revision, hero and oldest pending pick against a trusted
 snapshot. An independent admission check must affirm that the option is implemented
 and active. Its compare-and-swap adapter must bind the exact enclosing snapshot and
-admission policy to a checkpoint, then commit the revision and updated component
+admission policy to a checkpoint. Under the writer lock, recheck that checkpoint,
+the expected run/phase and the exact selected option's admission, then commit the
+revision and updated component
 together. Known refusals preserve the pending choice; uncertain readback requires
 a fresh read before retrying and never counts as success. B2b proves this with
 one fake atomic writer. B2c still needs to integrate and qualify the actual
