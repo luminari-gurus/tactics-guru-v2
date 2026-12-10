@@ -134,6 +134,9 @@ it.each(ids)('confirms and reloads %s as the only new Fighter action, then actua
   expect(legacy.abilities[taunt.abilityId]).toBeUndefined();
   expect(contentVersion(catalog)).not.toBe(contentVersion(legacy));
   expect(readBattleState(result.state,legacy).ok).toBe(false);
+  const { classFeatBattle: _, ...untagged } = catalog;
+  expect(contentVersion(untagged)).not.toBe(contentVersion(catalog));
+  expect(readBattleState(result.state,untagged).ok).toBe(false);
   const legacyL3=projectProgression(HERO_IDS.map(heroId=>progressHero(heroId,180,10,base)),base);
   expect(legacyL3.abilities[taunt.abilityId]?.requiredLevel).toBe(3);
   const original=preparedBattle({catalog:legacyL3,party:view.party});
@@ -155,6 +158,10 @@ it('fails closed on inactive/mixed entry, wrong-class/unsupported options and in
   const incomplete={...base,abilities:{...base.abilities}};
   delete incomplete.abilities[taunt.abilityId];
   expect(admitClassFeatCombatOption(admission,context,incomplete,'fighter',ids[0])).toBe('unimplemented');
+  const alteredTaunt=base.abilities[taunt.abilityId]; assert(alteredTaunt?.kind==='taunt');
+  const mismatched={...base,abilities:{...base.abilities,[taunt.abilityId]:{...alteredTaunt,rangeMax:2}}};
+  expect(admitClassFeatCombatOption(admission,context,mismatched,'fighter',ids[0])).toBe('unimplemented');
+  expect(admitClassFeatCombatOption(admission,context,mismatched,'fighter',ids[1])).toBe('unimplemented');
 
   const chosen=[{...pending[0],picks:[{earnedTier:2 as const,candidateId:ids[0]}]},...pending.slice(1)];
   const duplicate=[{...chosen[0],picks:[...chosen[0].picks,...chosen[0].picks]},...pending.slice(1)];
@@ -169,6 +176,7 @@ it('fails closed on inactive/mixed entry, wrong-class/unsupported options and in
   expect(decodeClassFeatSave(unsupported.text,context).ok).toBe(true);
   expect(projectClassFeatBattle(admission,{...source,featText:unsupported.text},base)).toBeNull();
   expect(projectClassFeatBattle(admission,{...source,featText:encoded.text},incomplete)).toBeNull();
+  expect(projectClassFeatBattle(admission,{...source,featText:encoded.text},mismatched)).toBeNull();
 });
 
 it('keeps only starting actions for a high-level Dungeon party with deferred choices',()=>{

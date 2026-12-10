@@ -34,8 +34,15 @@ function implementedAction(base: ContentCatalog, heroId: HeroId, candidateId: st
   // existing effect profiles; a candidate label by itself grants nothing.
   const complete = FIGHTER_L2.every(([, expected]) => {
     const ability = Object.hasOwn(base.abilities, expected.id) && base.abilities[expected.id];
-    return ability && ability.id === expected.id && ability.kind === expected.kind &&
-      ability.owners.length === 1 && ability.owners[0] === 'fighter';
+    if (!ability || ability.id !== expected.id || ability.kind !== expected.kind ||
+        ability.owners.length !== 1 || ability.owners[0] !== 'fighter' ||
+        ability.requiredLevel !== expected.requiredLevel ||
+        ability.rangeMin !== expected.rangeMin || ability.rangeMax !== expected.rangeMax) return false;
+    return ability.kind === 'secondWind' && expected.kind === 'secondWind'
+      ? ability.target === expected.target && ability.healBase === expected.healBase &&
+        ability.usesPerBattle === expected.usesPerBattle
+      : ability.kind === 'taunt' && expected.kind === 'taunt' &&
+        ability.target === expected.target && ability.duration === expected.duration;
   });
   return complete ? FIGHTER_L2.find(([id]) => id === candidateId)?.[1].id ?? null : null;
 }
