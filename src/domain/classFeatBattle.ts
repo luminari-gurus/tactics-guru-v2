@@ -22,11 +22,12 @@ import { TOTAL_DEFENSE } from './totalDefense';
 import { RAPID_SHOT, RAPID_SHOT_CANDIDATE } from './rapidShot';
 import { bindScorchingRayCatalog, SCORCHING_RAY, SCORCHING_RAY_CANDIDATE, SYNTHETIC_SCORCHING_RAY } from './scorchingRay';
 import { isDenseArray } from './validation';
+import { bindWeaponSpecializationCatalog, WEAPON_SPECIALIZATION } from './weaponSpecialization';
 
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticFeat = 'frost-snare' | 'shield' | 'scorching-ray';
+type SyntheticFeat = 'frost-snare' | 'shield' | 'scorching-ray' | 'weapon-specialization';
 type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
 const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
@@ -275,6 +276,12 @@ export function projectSyntheticScorchingRayBattle(admission: BattleAdmission | 
     ? projectBattle(admission,source,base,'scorching-ray') : null;
 }
 
+/** Mechanics-only witness; neither Fighter L8 option is admitted to normal choices. */
+export function projectSyntheticWeaponSpecializationBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
+  return isEntryPhase(source) && fighterL6Available(source.context.mode,base)
+    ? projectBattle(admission,source,base,'weapon-specialization') : null;
+}
+
 function isEntryPhase(source: BattleSource) {
   return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
 }
@@ -283,11 +290,12 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
   const { context } = source;
   if (!admission || !sameScope(admission, context) || !admission.checkpoint || admission.checkpoint !== source.checkpoint ||
       source.hasActiveBattle !== false ||
-      Object.hasOwn(base, 'classFeatBattle') || Object.hasOwn(base, 'classFeatPassive') || Object.hasOwn(base,'classFeatCleave')) return null;
+      Object.hasOwn(base, 'classFeatBattle') || Object.hasOwn(base, 'classFeatPassive') || Object.hasOwn(base,'classFeatCleave') ||
+      Object.hasOwn(base,'classFeatWeaponSpecialization')) return null;
   const saved = decodeClassFeatSave(source.featText, context);
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
   const party: ProgressHero[] = [];
-  let projectedSynthetic = false, pointBlank = false, cleave = false;
+  let projectedSynthetic = false, pointBlank = false, cleave = false, weaponSpecialization = false;
   for (const [index, heroId] of HERO_IDS.entries()) {
     if (!hasStarterActions(base,heroId)) return null;
     const hero = projectClassFeatHero(source.party[index], heroId, base);
@@ -295,6 +303,11 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
     if (!hero || hero.xp !== ledger.xp) return null;
     const learned: AbilityId[] = [...INITIAL[heroId]];
     for (const { candidateId, earnedTier } of ledger.picks) {
+      if (synthetic==='weapon-specialization' && heroId===WEAPON_SPECIALIZATION.owner && earnedTier===8 && candidateId===WEAPON_SPECIALIZATION.id) {
+        weaponSpecialization = true;
+        projectedSynthetic = true;
+        continue; // A passive never appears in the action list.
+      }
       const rayPick = synthetic==='scorching-ray' && heroId==='mage' && earnedTier===4 && candidateId===SCORCHING_RAY_CANDIDATE;
       if ((!rayPick && !implementedEarnedSlot(heroId,earnedTier)) ||
           (heroId==='ranger' && !rangerEarnedPairAvailable(context.mode,base,earnedTier))) return null;
@@ -312,7 +325,7 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
       const witnessAction = synthetic==='frost-snare' ? projectedFrostSnare(base,heroId,candidateId)
         : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id
         : rayPick ? SCORCHING_RAY.id : null;
-      const keepsQualifiedActions = heroId!=='mage' || !synthetic || synthetic==='scorching-ray';
+      const keepsQualifiedActions = heroId!=='mage' || !synthetic || synthetic==='scorching-ray' || synthetic==='weapon-specialization';
       const action = witnessAction ?? (keepsQualifiedActions ? regularAction : null);
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
@@ -324,13 +337,13 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
     party.push({ ...row, learned: learned.sort() });
   }
   if (synthetic && !projectedSynthetic) return null;
-  return { party, pointBlank, cleave };
+  return { party, pointBlank, cleave, weaponSpecialization };
 }
 
 function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, synthetic?: SyntheticFeat, loadout?: BattleLoadout) {
   const roster = projectRoster(admission, source, base, synthetic);
   if (!roster) return null;
-  const { party, pointBlank, cleave } = roster;
+  const { party, pointBlank, cleave, weaponSpecialization } = roster;
   const { context } = source;
   const mage = party[HERO_IDS.indexOf('mage')];
   const shield = mage.learned.includes(MAGE_SHIELD.id);
@@ -343,12 +356,12 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   // exact issued object and keep the entire reachable graph immutable.
   const manyshot = party[HERO_IDS.indexOf('ranger')].learned.includes(MANYSHOT.id);
   const entangle = party[HERO_IDS.indexOf('ranger')].learned.includes(ENTANGLE.id);
-  const detached = shield || scorchingRay || cleave || drivingBash || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
+  const detached = weaponSpecialization || shield || scorchingRay || cleave || drivingBash || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
   const authored: ContentCatalog = detached ? JSON.parse(JSON.stringify(base)) : base;
   const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
   const abilities = { ...projected.abilities };
   // A mechanics-only Mage prototype cannot mint other qualified scopes.
-  if (synthetic && (l4Profiles.length > 0 || rangerL4 || cleave || drivingBash || manyshot || entangle)) return null;
+  if (synthetic && synthetic!=='weapon-specialization' && (l4Profiles.length > 0 || rangerL4 || cleave || drivingBash || manyshot || entangle)) return null;
   if (shield) abilities[MAGE_SHIELD.id] = MAGE_SHIELD;
   if (scorchingRay) abilities[SCORCHING_RAY.id] = SCORCHING_RAY;
   if (drivingBash) abilities[DRIVING_BASH.id] = DRIVING_BASH;
@@ -378,6 +391,8 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),
     ...(pointBlank ? {classFeatPassive:POINT_BLANK_SHOT} : {}),
     ...(cleave ? {classFeatCleave:CLEAVE} : {}),
+    ...(weaponSpecialization ? {classFeatWeaponSpecialization:Object.freeze({profile:WEAPON_SPECIALIZATION,
+      checkpointDigest:hashJson(source.checkpoint)})} : {}),
     // rulesContent incorporates this new-only tag. Even identical action sets
     // must not be accepted by legacy or by a different mode/run/revision.
     classFeatBattle: Object.freeze({ version, mode: context.mode, runId: context.runId, revision: context.revision,
@@ -391,6 +406,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (drivingBash) bindDrivingBashCatalog(catalog);
   if (manyshot) bindManyshotCatalog(catalog);
   if (entangle) bindEntangleCatalog(catalog);
+  if (weaponSpecialization) bindWeaponSpecializationCatalog(catalog);
   return { catalog, party };
 }
 

@@ -403,9 +403,32 @@ isolated dev Party compares a passive with an active action and lists
 learned Cleave separately from battle actions. The qualification units
 use a canonical L6 resting fixture in a disposable store, then confirm and
 reload through the actual chooser/writer and exercise each selected effect
-through seeded legal combat. The dev encounter witness still stops before
-L5; this does **not** certify earning L6 from a fresh run or change any
-public, short-run or ranked mode.
+through seeded legal combat. The dev encounter witness stops at L5; this does
+**not** certify earning L6 from a fresh run or change any public, short-run
+or ranked mode.
+
+### Fighter L8: Weapon Specialization mechanics
+
+D2a under [#740](https://github.com/luminari-gurus/tactics-guru-v2/issues/740)
+adapts [3.5e Weapon Specialization](https://www.d20srd.org/srd/feats.htm#weaponSpecialization)
+to the Fighter's existing sword. There is no weapon slot or Weapon Focus tree;
+the L8 choice stands in for the prerequisites, without requiring an earlier
+feat. The same adjacent sword strikes recognized for Cleave qualify: Fighter
+Basic Attack, Guarded Strike and Power Attack if learned. An actual Cleave
+follow-up is another strike with the same sword. Other units' copies of Basic
+Attack, control/push actions and spells do not qualify.
+
+Add +2 to the damage of a hit before the existing critical and applicable
+physical modifiers, without changing damage type. There is no accuracy bonus,
+extra critical rule, extra die, action, charge or stacking with itself. Power
+Attack's trade remains unchanged. The passive has no command or new equipment.
+Later Greater Weapon Specialization must not double-count the earlier choice.
+
+The mechanics witness uses an explicitly staged, decoded L8 selected ledger
+and a distinct issued local catalog. It retains supported earlier choices but
+does not offer either L8 choice, grant L8 from the current earned journey or
+open any public, short-run or ranked mode. Pair qualification must wait for
+Tripping Strike and a separate review.
 
 ## Ranger mechanics, first increment
 
