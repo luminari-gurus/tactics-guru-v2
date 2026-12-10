@@ -660,7 +660,7 @@ test('map input stays inert while hidden and retains discovery through resize an
  const player=page.locator('#dungeon-map [data-player]');
  await expect(player).toHaveAttribute('data-light','source');
  await expect(player).toHaveCSS('background-image','none');
- expect(await player.evaluate(cell=>getComputedStyle(cell,'::before').backgroundImage)).toContain('gradient');
+ expect(await player.evaluate(cell=>getComputedStyle(cell).boxShadow)).toContain('255, 194, 99');
  await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:true}));await page.locator('#dungeon-map').focus();await page.keyboard.press('ArrowRight');expect(await dungeonSnapshot(page)).toEqual(before);
  await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:false}));const size=page.viewportSize()!;await page.setViewportSize({width:size.height,height:size.width});expect(await dungeonSnapshot(page)).toEqual(before);
  await page.screenshot({path:test.info().outputPath('exploration-rotated-fallback.png'),fullPage:true});
