@@ -283,6 +283,31 @@ three. The saved-confirmation/reload witness resolves both effects through
 the existing battle path, including Mark consumption and Pin expiry. No
 startup, HUD, active-battle save, or ranked integration is enabled.
 
+### Ranger L4: Point Blank Shot / Rapid Shot
+
+The 3.5E SRD's [Point Blank Shot](https://www.d20srd.org/srd/feats.htm#pointBlankShot)
+improves ranged attack and damage rolls by one within 30 feet. This game uses
+Manhattan range bands, not a universal physical distance per tile (see the
+[Magic Missile range adaptation](../signature-abilities.md#magic-missile-replaces-ember-burst)).
+For High Shot's existing range of 2–5, call the nearer half **2–3 tiles**.
+This trades safer range at 4–5 for a one-point close-shot improvement. It
+does not waive bow minimum range, hostile targeting, clear LOS or action cost.
+
+Point Blank Shot is a Ranger-only passive, not a command or additional roll.
+On a legal close High Shot, add +1 accuracy before the existing d20 and
++1 damage on a hit, using the existing critical multiplier. High Shot still
+gets its own elevation modifiers. Mark contributes its existing one-time
++2 accuracy independently and is consumed on the accepted attack roll.
+Do not add the bonus to melee, automatic-hit spells or no-roll controls such
+as Mark Target and Pinning Shot. The bonus never stacks with itself.
+
+E1b1 under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)
+proves this passive from an already-selected synthetic local Dungeon ledger.
+The real choice writer and ordinary battle projection do not admit either L4
+candidate yet; [Rapid Shot](https://www.d20srd.org/srd/feats.htm#rapidShot)
+will be implemented and qualified separately before any two-option tier is
+enabled. No new gameplay route, changes to raw content, or ranked admission.
+
 ## Mage mechanics, first increment
 
 F1a under [#744](https://github.com/luminari-gurus/tactics-guru-v2/issues/744)

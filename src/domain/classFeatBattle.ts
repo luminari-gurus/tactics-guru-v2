@@ -8,12 +8,14 @@ import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveE
 import { bindFighterL4Catalog, LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
 import { projectProgression, type ProgressHero } from './progression';
 import { POWER_ATTACK } from './powerAttack';
+import { bindSyntheticPointBlankShot, POINT_BLANK_SHOT, POINT_BLANK_SHOT_PREVIEW, supportsPointBlankShot } from './pointBlankShot';
 import { TOTAL_DEFENSE } from './totalDefense';
 import { isDenseArray } from './validation';
 
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
+type SyntheticMechanic = 'frost-snare' | 'point-blank-shot';
 const FIGHTER_L2 = [
   ['class-feat:fighter:second-wind', attackAbilities['ability:second_wind']],
   ['class-feat:fighter:taunt', attackAbilities['ability:taunt']],
@@ -122,14 +124,20 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
 
 /** Explicit synthetic mechanics witness only; never use this for normal battle admission. */
 export function projectSyntheticFrostSnareBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return projectBattle(admission, source, base, true);
+  return projectBattle(admission, source, base, 'frost-snare');
 }
 
-function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, syntheticFrost = false) {
+/** Explicit synthetic mechanics witness only; no Ranger L4 choice admission. */
+export function projectSyntheticPointBlankBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
+  return projectBattle(admission, source, base, 'point-blank-shot');
+}
+
+function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, synthetic?: SyntheticMechanic) {
   const { context } = source;
   if (!admission || !sameScope(admission, context) || !admission.checkpoint || admission.checkpoint !== source.checkpoint ||
       source.hasActiveBattle !== false || source.phase !== (context.mode === 'local-dungeon' ? 'ready' : 'preparation') ||
-      Object.hasOwn(base, 'classFeatBattle')) return null;
+      Object.hasOwn(base, 'classFeatBattle') || Object.hasOwn(base, 'classFeatPassive') ||
+      (synthetic === 'point-blank-shot' && context.mode !== 'local-dungeon')) return null;
   const saved = decodeClassFeatSave(source.featText, context);
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
   const party: ProgressHero[] = [];
@@ -141,7 +149,12 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     const learned = [...initial];
     for (const { candidateId } of ledger.picks) {
       const regularAction = implementedAction(context.mode, base, heroId, candidateId);
-      const witnessAction = syntheticFrost && !regularAction ? projectedFrostSnare(base, heroId, candidateId) : null;
+      if (synthetic === 'point-blank-shot' && heroId === POINT_BLANK_SHOT.owner && candidateId === POINT_BLANK_SHOT.id) {
+        if (!supportsPointBlankShot(base.abilities[POINT_BLANK_SHOT.abilityId])) return null;
+        projectedSynthetic = true;
+        continue; // The passive deliberately never appears in the action list.
+      }
+      const witnessAction = synthetic === 'frost-snare' && !regularAction ? projectedFrostSnare(base, heroId, candidateId) : null;
       const action = regularAction ?? witnessAction;
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
@@ -152,14 +165,14 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     const { initialAbilities: _, ...row } = hero;
     party.push({ ...row, learned: learned.sort() });
   }
-  if (syntheticFrost && !projectedSynthetic) return null;
+  if (synthetic && !projectedSynthetic) return null;
   const projected = projectProgression(party, base);
   const abilities = { ...projected.abilities };
   const l4Profiles = FIGHTER_L4.filter(([, profile]) => party[0].learned.includes(profile.id));
-  // The isolated Mage prototype cannot mint or carry a real Fighter scope.
-  if (syntheticFrost && l4Profiles.length > 0) return null;
+  // A mechanics-only prototype cannot mint or carry a real Fighter scope.
+  if (synthetic && l4Profiles.length > 0) return null;
   for (const [, profile] of l4Profiles) abilities[profile.id] = profile;
-  if (l4Profiles.length > 0) {
+  if (l4Profiles.length > 0 || synthetic === 'point-blank-shot') {
     // These hero/stat copies belong to this projection. Keep the issued hash
     // stable without freezing data owned by the caller's base catalog.
     for (const hero of Object.values(projected.heroes)) { Object.freeze(hero.stats); Object.freeze(hero); }
@@ -175,11 +188,17 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (frostSnare?.kind === 'frostSnare') abilities[frostSnare.id] = { ...frostSnare, requiredLevel: 2 };
   // Protect the owned grant table after it becomes a cached content identity.
   for (const ability of Object.values(abilities)) { Object.freeze(ability.owners); Object.freeze(ability); }
-  const version = syntheticFrost ? 'synthetic-frost-snare-combat-preview-v1' : LOCAL_CLASS_FEAT_BATTLE_PREVIEW;
+  const version = synthetic === 'frost-snare' ? 'synthetic-frost-snare-combat-preview-v1'
+    : synthetic === 'point-blank-shot' ? POINT_BLANK_SHOT_PREVIEW : LOCAL_CLASS_FEAT_BATTLE_PREVIEW;
   const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),
     // rulesContent incorporates this new-only tag. Even identical action sets
     // must not be accepted by legacy or by a different mode/run/revision.
     classFeatBattle: Object.freeze({ version, mode: context.mode, runId: context.runId, revision: context.revision }) });
-  if (!syntheticFrost && l4Profiles.length > 0) bindFighterL4Catalog(catalog);
+  if (synthetic === 'point-blank-shot') {
+    const passiveCatalog = Object.freeze({ ...catalog, classFeatPassive:POINT_BLANK_SHOT });
+    bindSyntheticPointBlankShot(passiveCatalog);
+    return { catalog:passiveCatalog, party };
+  }
+  if (l4Profiles.length > 0) bindFighterL4Catalog(catalog);
   return { catalog, party };
 }
