@@ -16,6 +16,8 @@ export type UnitState = {
   readonly hasMoved: boolean; readonly hasActed: boolean;
   /** Guarded Strike is active until this unit's next turn; absence means inactive. */
   readonly guarded?: true;
+  /** Scoped Total Defense is active until this Fighter's next turn; absence means inactive. */
+  readonly totalDefense?: true;
   readonly secondWindUsed?: true;
   /** Present on Shamans in capped dungeon battles, including when exhausted. */
   readonly healGoblinRemaining?: number;

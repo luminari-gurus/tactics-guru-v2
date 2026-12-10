@@ -1,6 +1,7 @@
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants';
 import type { ContentCatalog, HeroId } from '../content/types';
 import { manhattanDistance } from './targeting';
+import { syntheticTotalDefenseProfile } from './totalDefense';
 import type { BattleEvent, UnitState } from './types';
 
 /** Supported runtime case only. Source and target are the same Fighter instance. */
@@ -18,9 +19,11 @@ export function formationAccuracy(unit: UnitState, units: readonly UnitState[]):
 export function combatStats(unit: UnitState, catalog: ContentCatalog, guarding = false) {
   const stats = unit.side === 'player' ? catalog.heroes[unit.defId].stats : catalog.enemies[unit.defId].stats;
   const guard = guardedEffect(unit) !== null;
+  const defense = unit.totalDefense === true && unit.hp > 0 && unit.side === 'player' && unit.defId === 'fighter'
+    ? syntheticTotalDefenseProfile(catalog)?.dodgeBonus : undefined;
   return { accuracy: stats.accuracy - (guard || guarding ? GUARDED_STRIKE_TRADEOFF.attackPenalty : 0) -
     (unit.hp > 0 && unit.weakenedBy !== undefined ? 2 : 0),
-    armorClass: stats.armorClass + (guard ? GUARDED_STRIKE_TRADEOFF.armorClassBonus : 0) };
+    armorClass: stats.armorClass + (defense ?? (guard ? GUARDED_STRIKE_TRADEOFF.armorClassBonus : 0)) };
 }
 export function removeGuard(unit: UnitState): UnitState {
   if (!unit.guarded) return unit;
@@ -30,9 +33,15 @@ export function removeGuard(unit: UnitState): UnitState {
 export function grantGuard(unit: UnitState): UnitState {
   return unit.hp > 0 ? { ...unit, guarded: true } : removeGuard(unit);
 }
-/** Readers retain historic inert flags until an accepted damage or turn transition. */
-export function clearDefeatedGuard(unit: UnitState): UnitState {
-  return unit.hp === 0 ? removeGuard(unit) : unit;
+export function removeDefenses(unit: UnitState): UnitState {
+  const unguarded = removeGuard(unit);
+  if (!unguarded.totalDefense) return unguarded;
+  const { totalDefense, ...rest } = unguarded;
+  return rest;
+}
+/** Historic inert Guarded flags still clear only on an accepted damage or turn transition. */
+export function clearDefeatedDefenses(unit: UnitState): UnitState {
+  return unit.hp === 0 ? removeDefenses(unit) : unit;
 }
 
 export function tauntSource(unit: UnitState, units: readonly UnitState[]): UnitState | undefined {

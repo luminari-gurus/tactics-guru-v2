@@ -7,12 +7,13 @@ import { CLASS_FEAT_PROGRESSION_VERSION } from './classFeatProgression';
 import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
 import { projectProgression, type ProgressHero } from './progression';
 import { bindSyntheticPowerAttackCatalog, POWER_ATTACK, POWER_ATTACK_PREVIEW } from './powerAttack';
+import { bindSyntheticTotalDefenseCatalog, TOTAL_DEFENSE, TOTAL_DEFENSE_PREVIEW } from './totalDefense';
 import { isDenseArray } from './validation';
 
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticMechanic = 'frost-snare' | 'power-attack';
+type SyntheticMechanic = 'frost-snare' | 'power-attack' | 'total-defense';
 const FIGHTER_L2 = [
   ['class-feat:fighter:second-wind', attackAbilities['ability:second_wind']],
   ['class-feat:fighter:taunt', attackAbilities['ability:taunt']],
@@ -113,11 +114,16 @@ export function projectSyntheticPowerAttackBattle(admission: BattleAdmission | n
   return projectBattle(admission, source, base, 'power-attack');
 }
 
+/** Explicit synthetic mechanics witness only; the L4 choice authority remains closed. */
+export function projectSyntheticTotalDefenseBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
+  return projectBattle(admission, source, base, 'total-defense');
+}
+
 function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, synthetic?: SyntheticMechanic) {
   const { context } = source;
   if (!admission || !sameScope(admission, context) || !admission.checkpoint || admission.checkpoint !== source.checkpoint ||
       source.hasActiveBattle !== false || source.phase !== (context.mode === 'local-dungeon' ? 'ready' : 'preparation') ||
-      Object.hasOwn(base, 'classFeatBattle') || (synthetic === 'power-attack' && context.mode !== 'local-dungeon')) return null;
+      Object.hasOwn(base, 'classFeatBattle') || ((synthetic === 'power-attack' || synthetic === 'total-defense') && context.mode !== 'local-dungeon')) return null;
   const saved = decodeClassFeatSave(source.featText, context);
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
   const party: ProgressHero[] = [];
@@ -131,7 +137,9 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
       const regularAction = implementedAction(base, heroId, candidateId);
       const witnessAction = synthetic === 'frost-snare' ? projectedFrostSnare(base, heroId, candidateId)
         : synthetic === 'power-attack' && heroId === 'fighter' && candidateId === 'class-feat:fighter:power-attack'
-          ? POWER_ATTACK.id : null;
+          ? POWER_ATTACK.id
+          : synthetic === 'total-defense' && heroId === 'fighter' && candidateId === 'class-feat:fighter:total-defense'
+            ? TOTAL_DEFENSE.id : null;
       const action = regularAction ?? witnessAction;
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
@@ -146,6 +154,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const projected = projectProgression(party, base);
   const abilities = { ...projected.abilities };
   if (synthetic === 'power-attack') abilities[POWER_ATTACK.id] = POWER_ATTACK;
+  if (synthetic === 'total-defense') abilities[TOTAL_DEFENSE.id] = TOTAL_DEFENSE;
   // These approved profiles used to unlock at L3; only the separately
   // scoped, learned-only copies advertise the new L2 requirement.
   const taunt = abilities['ability:taunt'];
@@ -157,11 +166,12 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   // Protect the owned grant table after it becomes a cached content identity.
   for (const ability of Object.values(abilities)) { Object.freeze(ability.owners); Object.freeze(ability); }
   const version = synthetic === 'frost-snare' ? 'synthetic-frost-snare-combat-preview-v1'
-    : synthetic === 'power-attack' ? POWER_ATTACK_PREVIEW : BATTLE_PREVIEW_VERSION;
+    : synthetic === 'power-attack' ? POWER_ATTACK_PREVIEW : synthetic === 'total-defense' ? TOTAL_DEFENSE_PREVIEW : BATTLE_PREVIEW_VERSION;
   const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),
     // rulesContent incorporates this new-only tag. Even identical action sets
     // must not be accepted by legacy or by a different mode/run/revision.
     classFeatBattle: Object.freeze({ version, mode: context.mode, runId: context.runId, revision: context.revision }) });
   if (synthetic === 'power-attack') bindSyntheticPowerAttackCatalog(catalog);
+  if (synthetic === 'total-defense') bindSyntheticTotalDefenseCatalog(catalog);
   return { catalog, party };
 }

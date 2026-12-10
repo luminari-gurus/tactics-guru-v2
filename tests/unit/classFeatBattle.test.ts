@@ -2,16 +2,18 @@ import { afterEach, assert, it, expect, vi } from 'vitest';
 import { HERO_IDS } from '../../src/content/constants';
 import type { AbilityId, ContentCatalog } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFrostSnareBattle, projectSyntheticPowerAttackBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFrostSnareBattle, projectSyntheticPowerAttackBattle, projectSyntheticTotalDefenseBattle } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { previewAbility } from '../../src/domain/combat';
+import { combatStats } from '../../src/domain/effects';
 import { emptyItemOwnership } from '../../src/domain/items';
 import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot, freshLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
 import { rollDie, seedRng } from '../../src/domain/rng';
 import { progressHero, projectProgression, type ProgressHero } from '../../src/domain/progression';
 import { decodeShortRunFeatSnapshot, encodeShortRunFeatSnapshot } from '../../src/domain/shortRunFeatEnvelope';
+import { decodeBattleSave, encodeBattleSave } from '../../src/domain/saveEnvelope';
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
 import { createDungeonStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
@@ -473,4 +475,97 @@ it('trades accuracy before the roll for bounded damage from an exact synthetic F
   expect(dispatch(forged.fighter,power,altered)).toEqual({ok:false,reason:'unknownAbility'});
   expect(readBattleState(accepted.state,untagged).ok).toBe(false);
   expect(base.abilities[power.abilityId]).toBeUndefined();
+});
+
+const defend = {type:'useAbility',unitId:1,abilityId:'ability:total_defense',target:{unitId:1}} as const;
+const enemyStrike = {type:'useAbility',unitId:4,abilityId:'ability:basic_attack',target:{unitId:1}} as const;
+const friendlyMissile = {type:'useAbility',unitId:3,abilityId:'ability:magic_missile',target:{unitId:1}} as const;
+function patchFighter(state:BattleState, patch:Partial<BattleState['units'][number]>) {
+  return {...state,units:state.units.map(unit=>unit.id===1?{...unit,...patch} as typeof unit:unit)};
+}
+
+it('scopes Total Defense to the selected L4 fixture and spends one self action with no roll',async()=>{
+  const pending=await fighterL4Fixture(), normal=projectClassFeatBattle(pending.admission,pending.source,base); assert(normal);
+  expect(projectSyntheticTotalDefenseBattle(pending.admission,pending.source,base)).toBeNull();
+  expect(dispatch(preparedBattle(normal).fighter,defend,normal.catalog)).toEqual({ok:false,reason:'unknownAbility'});
+  const other=await fighterL4Fixture(powerId);
+  expect(projectSyntheticTotalDefenseBattle(other.admission,other.source,base)).toBeNull();
+  const f=await fighterL4Fixture(defenseId);
+  expect(projectClassFeatBattle(f.admission,f.source,base)).toBeNull();
+  expect(projectSyntheticTotalDefenseBattle({...f.admission,checkpoint:'other'},f.source,base)).toBeNull();
+  expect(projectSyntheticTotalDefenseBattle(f.admission,{...f.source,phase:'reward'},base)).toBeNull();
+  const view=projectSyntheticTotalDefenseBattle(f.admission,f.source,base); assert(view);
+  const {catalog}=view,{initial,fighter,log,advance}=preparedBattle(view);
+  expect(view.party[0].learned).toEqual(['ability:basic_attack','ability:guarded_strike','ability:second_wind','ability:total_defense']);
+  expect(catalog.abilities[power.abilityId]).toBeUndefined();
+  expect(dispatch(fighter,{...defend,target:{unitId:2}},catalog)).toEqual({ok:false,reason:'selfTargetRequired'});
+  expect(dispatch(fighter,{...defend,target:{cell:{x:1,y:8}}},catalog)).toEqual({ok:false,reason:'wrongTargetKind'});
+  expect(dispatch(fighter,{...defend,unitId:2},catalog)).toEqual({ok:false,reason:'notActiveUnit'});
+  expect(previewAbility(fighter,defend,catalog)).toMatchObject({ok:true,kind:'totalDefense',dodgeBonus:4});
+  const chosen=dispatch(fighter,defend,catalog); assert(chosen.ok);
+  expect(chosen.events).toEqual([{type:'abilityUsed',unitId:1,abilityId:defend.abilityId,target:defend.target}]);
+  expect(chosen.state).toEqual(patchFighter({...fighter,commandCount:fighter.commandCount+1},{totalDefense:true,hasActed:true}));
+  expect(fighter.units.find(unit=>unit.id===1)).not.toHaveProperty('totalDefense');
+  expect(replayCommandSequence(initial,[...log,defend],catalog)).toMatchObject({ok:true,state:chosen.state});
+  expect(dispatch(chosen.state,defend,catalog)).toEqual({ok:false,reason:'alreadyActed'});
+  expect(dispatch(chosen.state,guarded,catalog)).toEqual({ok:false,reason:'alreadyActed'});
+  const moved=dispatch(chosen.state,{type:'move',unitId:1,to:{x:0,y:8}},catalog); assert(moved.ok);
+  expect(moved.state.units.find(unit=>unit.id===1)).toMatchObject({totalDefense:true,hasMoved:true,hasActed:true});
+  const rival=advance(chosen.state,2);
+  expect(dispatch(rival,{...defend,unitId:2,target:{unitId:2}},catalog)).toEqual({ok:false,reason:'abilityNotOwned'});
+
+  const save=encodeBattleSave(chosen.state,catalog); assert(save.ok);
+  expect(decodeBattleSave(save.text,catalog)).toEqual({ok:true,state:chosen.state});
+  const forged={...catalog,classFeatBattle:{...catalog.classFeatBattle}};
+  expect(contentVersion(forged)).toBe(contentVersion(catalog));
+  expect(decodeBattleSave(save.text,forged).ok).toBe(false);
+  expect(dispatch(fighter,defend,forged)).toEqual({ok:false,reason:'unknownAbility'});
+  expect(readBattleState(patchFighter(chosen.state,{guarded:true}),catalog).ok).toBe(false);
+  expect(readBattleState(patchFighter(chosen.state,{hasActed:false}),catalog).ok).toBe(false);
+  expect(readBattleState(patchFighter(chosen.state,{hp:0}),catalog).ok).toBe(false);
+  expect(readBattleState({...chosen.state,commandCount:0},catalog).ok).toBe(false);
+  expect(readBattleState({...chosen.state,units:chosen.state.units.map(unit=>unit.id===4?
+    {...unit,totalDefense:true,hasActed:true}:unit)},catalog).ok).toBe(false);
+  const legacy=projectProgression(view.party,base), old=preparedBattle({catalog:legacy,party:view.party}).fighter;
+  expect(dispatch(old,defend,legacy)).toEqual({ok:false,reason:'unknownAbility'});
+  expect(readBattleState(patchFighter({...old,commandCount:1},{hasActed:true,totalDefense:true}),legacy).ok).toBe(false);
+  const custom={...legacy,abilities:{...legacy.abilities,[defend.abilityId]:{...legacy.abilities[basic.abilityId],id:defend.abilityId}}};
+  const customActor=preparedBattle({catalog:custom,party:view.party}).fighter;
+  const ordinaryNamedLikeDefense=dispatch(customActor,{...basic,abilityId:defend.abilityId},custom); assert(ordinaryNamedLikeDefense.ok);
+  expect(ordinaryNamedLikeDefense.events.some(event=>event.type==='attackRolled')).toBe(true);
+  expect(ordinaryNamedLikeDefense.state.units.find(unit=>unit.id===1)).not.toHaveProperty('totalDefense');
+});
+
+it('adds exactly four dodge AC until the Fighter starts a new turn; automatic hits still land',async()=>{
+  const f=await fighterL4Fixture(defenseId,ids[1]);
+  const view=projectSyntheticTotalDefenseBattle(f.admission,f.source,base); assert(view);
+  const {catalog}=view,{fighter,advance}=preparedBattle(view);
+  const defending=dispatch(fighter,defend,catalog); assert(defending.ok);
+  const attacking=advance(defending.state,4), undefended=advance(fighter,4);
+  const normal=previewAbility(undefended,enemyStrike,catalog), protectedAttack=previewAbility(attacking,enemyStrike,catalog);
+  assert(normal.ok && 'bonus' in normal && protectedAttack.ok && 'bonus' in protectedAttack);
+  expect(protectedAttack).toMatchObject({armorClass:normal.armorClass+4,bonus:normal.bonus,damage:normal.damage});
+  const rng=seededFace(normal.armorClass-normal.bonus);
+  const hit=dispatch({...undefended,rng},enemyStrike,catalog), missed=dispatch({...attacking,rng},enemyStrike,catalog);
+  assert(hit.ok && missed.ok);
+  expect(hit.events.find(event=>event.type==='attackRolled')).toMatchObject({result:'hit'});
+  expect(missed.events.find(event=>event.type==='attackRolled')).toMatchObject({result:'miss'});
+  expect(missed.state.rng).toEqual(hit.state.rng);
+  expect(missed.state.units.find(unit=>unit.id===1)?.totalDefense).toBe(true);
+  const start=advance(missed.state,1), fighterReady=start.units.find(unit=>unit.id===1)!;
+  expect(fighterReady).not.toHaveProperty('totalDefense');
+  expect(fighterReady).toMatchObject({hasActed:false});
+  expect(combatStats(fighterReady,catalog).armorClass).toBe(normal.armorClass);
+  const renewed=dispatch(start,defend,catalog); assert(renewed.ok);
+  expect(combatStats(renewed.state.units.find(unit=>unit.id===1)!,catalog).armorClass).toBe(normal.armorClass+4);
+
+  // The exact defense never prevents automatic-hit damage. Both damage paths
+  // remove its marker on defeat immediately, rather than waiting a dead turn.
+  const mage=advance(defending.state,3);
+  for (const [snapshot,command] of [[mage,friendlyMissile],[{...attacking,rng:seededFace(20)},enemyStrike]] as const) {
+    const lethal=dispatch(patchFighter(snapshot,{hp:1}),command,catalog); assert(lethal.ok);
+    expect(lethal.state.units.find(unit=>unit.id===1)).toMatchObject({hp:0});
+    expect(lethal.state.units.find(unit=>unit.id===1)).not.toHaveProperty('totalDefense');
+    expect(readBattleState(lethal.state,catalog).ok).toBe(true);
+  }
 });
