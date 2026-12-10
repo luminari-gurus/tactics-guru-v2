@@ -345,6 +345,28 @@ passive. No new battle state or public content is authored. Neither this nor
 Driving Bash is offered in the normal L6 picker until the companion and full
 pair qualification are complete.
 
+### Fighter L6: Driving Bash mechanics only
+
+D1c2 adapts [3.5e Bull Rush](https://www.d20srd.org/srd/combat/specialAttacks.htm#bullRush)
+as a damage-free standard action on a living cardinal-adjacent hostile.
+There is no charge or entry into the occupied cell: the Fighter can approach
+using ordinary movement, stays put while bashing, and keeps any unspent move.
+The game has no separate Strength, size, charge, stability, or opportunity
+attack rules. Use opposed **d20 + each unit's own Power**, attacker first,
+with ties resisting. A legal attempt spends the standard action even when
+resisted; natural 1/20 do not override contest totals.
+
+On a win, shared forced movement pushes the target one cell straight away.
+An edge, non-walkable or occupied destination, uphill step, or drop of more
+than one level rejects before spending dice or the action. No collision or
+fall damage, shove chain, extra movement, hazard effects, or new battle
+state. Resolve both draws atomically before updating either unit; this
+control check does not consume Mark or trigger Cleave.
+
+The skill is issued only by an exact synthetic selected-ledger local battle
+and cannot be executed with a copied catalog. The ordinary L6 chooser stays
+closed to both options until their pair qualifies together.
+
 ## Ranger mechanics, first increment
 
 E1a under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)

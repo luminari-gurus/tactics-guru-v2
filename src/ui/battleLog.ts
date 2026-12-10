@@ -36,6 +36,8 @@ function resultFor(event: BattleEvent) {
       return { outcome: event.result, natural: event.natural, bonus: event.bonus, total: event.total, armorClass: event.armorClass };
     case 'saveRolled':
       return { saved: event.saved, natural: event.natural, modifier: event.modifier, total: event.total, dc: event.dc };
+    case 'pushContested':
+      return { won:event.won, attack:event.attack, attackerPower:event.attackerPower, defense:event.defense, defenderPower:event.defenderPower };
     case 'missileRolled':
       return { missile: event.missile, natural: event.natural, damage: event.damage };
     case 'damaged': return { damage: event.damage, hp: event.hp };
@@ -184,6 +186,7 @@ const categoryByEvent = {
   defeated: 'damageHealing',
   healed: 'damageHealing',
   saveRolled: 'statusSaves',
+  pushContested: 'statusSaves',
   weakened: 'statusSaves',
   weakenedExpired: 'statusSaves',
   guarded: 'statusSaves',

@@ -4,6 +4,7 @@ import type { ItemCatalog, ItemOwnership } from '../content/itemTypes';
 import type { Ability, AbilityId, ContentCatalog, HeroId } from '../content/types';
 import type { ClassFeatChoiceAuthority, ClassFeatChoiceSnapshot } from './classFeatChoice';
 import { bindCleaveCatalog, CLEAVE, CLEAVE_CANDIDATE } from './cleave';
+import { bindDrivingBashCatalog, DRIVING_BASH, DRIVING_BASH_CANDIDATE } from './drivingBash';
 import { projectClassFeatHero, type ClassFeatHeroRow } from './classFeatHeroProjection';
 import { CLASS_FEAT_PROGRESSION_VERSION, nextClassFeatOffer } from './classFeatProgression';
 import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
@@ -21,7 +22,7 @@ import { isDenseArray } from './validation';
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticFeat = 'frost-snare' | 'shield' | 'cleave';
+type SyntheticFeat = 'frost-snare' | 'shield' | 'cleave' | 'driving-bash';
 type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
 const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
@@ -215,6 +216,14 @@ export function projectSyntheticFighterCleaveBattle(admission: BattleAdmission |
   return source.context.mode==='local-dungeon' && isEntryPhase(source) ? projectBattle(admission,source,base,'cleave') : null;
 }
 
+/** Mechanics witness only: the ordinary writer cannot offer either Fighter L6 choice. */
+export function projectSyntheticFighterDrivingBashBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
+  return source.context.mode==='local-dungeon' && isEntryPhase(source) && !Object.hasOwn(base.abilities,DRIVING_BASH.id)
+    ? projectBattle(admission,source,base,'driving-bash') : null;
+}
+
+const isSyntheticMage = (feat: SyntheticFeat | undefined) => feat==='frost-snare' || feat==='shield';
+
 function isEntryPhase(source: BattleSource) {
   return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
 }
@@ -240,6 +249,11 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
         projectedSynthetic=cleave=true;
         continue;
       }
+      if (synthetic==='driving-bash' && heroId==='fighter' && candidateId===DRIVING_BASH_CANDIDATE && earnedTier===6) {
+        projectedSynthetic=true;
+        learned.push(DRIVING_BASH.id);
+        continue;
+      }
       const regularAction = implementedAction(context.mode, base, heroId, candidateId);
       if (heroId === POINT_BLANK_SHOT.owner && candidateId === POINT_BLANK_SHOT.id) {
         if (!rangerL4Available(context.mode,base)) return null;
@@ -248,7 +262,7 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
       }
       const witnessAction = synthetic==='frost-snare' ? projectedFrostSnare(base,heroId,candidateId)
         : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : null;
-      const action = heroId==='mage' && synthetic && synthetic!=='cleave' ? witnessAction : regularAction;
+      const action = heroId==='mage' && isSyntheticMage(synthetic) ? witnessAction : regularAction;
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
       // entry remains disabled until the exact saved roster is supported.
@@ -268,18 +282,21 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const { party, pointBlank, cleave } = roster;
   const { context } = source;
   const shield = party[HERO_IDS.indexOf('mage')].learned.includes(MAGE_SHIELD.id);
-  // Shield and Cleave grants depend on the exact catalog object. Detach before adding
+  const drivingBash = party[0].learned.includes(DRIVING_BASH.id);
+  // These grants depend on the exact catalog object. Detach before adding
   // gear/scoped abilities, so the final immutable catalog may be shown by the
   // dev host without freezing the caller's maps or accepting mutable clones.
-  const authored: ContentCatalog = shield || cleave ? JSON.parse(JSON.stringify(base)) : base;
+  const detached = shield || cleave || drivingBash;
+  const authored: ContentCatalog = detached ? JSON.parse(JSON.stringify(base)) : base;
   const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
   const abilities = { ...projected.abilities };
   const l4Profiles = FIGHTER_L4.filter(([, profile]) => party[0].learned.includes(profile.id));
   const rapidShot = party[HERO_IDS.indexOf('ranger')].learned.includes(RAPID_SHOT.id);
   const rangerL4 = pointBlank || rapidShot;
   // A mechanics-only prototype cannot mint or carry a qualified L4 scope.
-  if (synthetic && synthetic!=='cleave' && (l4Profiles.length > 0 || rangerL4)) return null;
+  if (isSyntheticMage(synthetic) && (l4Profiles.length > 0 || rangerL4)) return null;
   if (shield) abilities[MAGE_SHIELD.id] = MAGE_SHIELD;
+  if (drivingBash) abilities[DRIVING_BASH.id] = DRIVING_BASH;
   for (const [, profile] of l4Profiles) abilities[profile.id] = profile;
   if (rapidShot) abilities[RAPID_SHOT.id] = RAPID_SHOT;
   if (l4Profiles.length > 0 || rangerL4) {
@@ -306,11 +323,12 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     // rulesContent incorporates this new-only tag. Even identical action sets
     // must not be accepted by legacy or by a different mode/run/revision.
     classFeatBattle: Object.freeze({ version, mode: context.mode, runId: context.runId, revision: context.revision }) });
-  if (shield || cleave) freezeCatalogGraph(catalog);
+  if (detached) freezeCatalogGraph(catalog);
   if (rangerL4) bindRangerL4Catalog(catalog);
   if (l4Profiles.length > 0) bindFighterL4Catalog(catalog);
   if (shield) bindMageShieldCatalog(catalog);
   if (cleave) bindCleaveCatalog(catalog);
+  if (drivingBash) bindDrivingBashCatalog(catalog);
   return { catalog, party };
 }
 

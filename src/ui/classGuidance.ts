@@ -25,6 +25,7 @@ function skillTip(ability: Ability, hero: HeroId, catalog: ContentCatalog): Clas
     case 'rapidShot':
     case 'powerAttack':
     case 'mageShield':
+    case 'drivingBash':
     case 'totalDefense': return null; // No public entry; player guidance belongs with gated rollout.
     case 'attack':
       text = ability.uphillDamage ? `Hits deal +${ability.uphillDamage} damage when you stand above the target.`
