@@ -18,10 +18,8 @@ import { BattleSession } from '../../src/app/BattleSession';
 import { playerDecision } from '../helpers/playerPolicy';
 import { encodeDungeon,decodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { dungeonContent } from '../../src/content/dungeon';
-import { resolveBattlefield } from '../../src/domain/battlefield';
 import { dispatch, replayCommandSequence } from '../../src/domain/turns';
 import { EXPANDED_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
-import { priorDungeonEnvelope } from '../helpers/dungeonFixtures';
 import { freshExploration } from '../../src/domain/exploration';
 import { createDungeonStorage, DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
 

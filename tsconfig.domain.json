@@ -1,5 +1,13 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "lib": ["ES2022"], "types": [] },
-  "include": ["src/domain", "src/content", "src/map/generate.ts", "src/map/state.ts"]
+  "include": [
+    "src/domain",
+    "src/content",
+    "src/geometry",
+    "src/map/biomes.ts",
+    "src/map/generate.ts",
+    "src/map/movement.ts",
+    "src/map/state.ts"
+  ]
 }

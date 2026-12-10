@@ -14,7 +14,6 @@ export const WINTER_TUNDRA_FAMILY_MELEE_IDS = [
 ] as const;
 export const WINTER_TUNDRA_BOSS_IDS = ['hroth_whitehorn_king'] as const;
 type FamilyId = typeof WINTER_TUNDRA_FAMILY_IDS[number];
-type Illustrated = { readonly origin: 'canonical'; readonly repository: string; readonly revision: string; readonly rightsNote: string };
 
 const rightsNote = 'Canonical project artwork from owner repository. No per-file third-party license or generation method recorded; no third-party license asserted.';
 const illustrated = {

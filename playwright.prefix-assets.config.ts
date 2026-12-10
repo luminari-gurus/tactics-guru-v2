@@ -5,7 +5,7 @@ import base from './playwright.regression.config';
 export default defineConfig({
   ...base,
   testMatch: '**/public-asset-base.spec.ts',
-  projects: base.projects
+  projects: (base.projects ?? [])
     .filter(project => project.name !== 'mobile-landscape')
     .map(project => project.name === 'mobile-portrait' ? { ...project, grep: /@touch-audio/ } : project),
 });

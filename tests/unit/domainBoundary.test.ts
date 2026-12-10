@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { previewCommand } from '../../src/domain/battle';
@@ -25,11 +25,28 @@ it('command validation rejects getter fields without evaluating them', () => {
     expect(previewCommand(null,command,catalogFixture)).toEqual({ok:false,reason:'malformedCommand'});
   }
 });
-it('pure domain/content have no entropy source or browser/Node imports', () => {
-  for (const dir of ['src/domain','src/content']) for (const filename of readdirSync(resolve(dir)).filter(p=>p.endsWith('.ts'))) {
-    const source=readFileSync(resolve(dir,filename),'utf8');
-    expect(source).not.toMatch(/\b(?:Math\s*\.\s*random|Date\s*\.\s*now)\s*\(/);
-    for (const match of source.matchAll(/(?:from\s+|import\s*\()['"]([^'"]+)['"]/g)) expect(match[1]).toMatch(/^\.\.?\//);
+function domainFiles(entries: readonly string[]): string[] {
+  const files: string[] = [];
+  for (const entry of entries) {
+    const full = resolve(entry);
+    if (statSync(full).isDirectory()) {
+      for (const item of readdirSync(full, { withFileTypes: true })) {
+        const next = resolve(full, item.name);
+        if (item.isDirectory()) files.push(...domainFiles([next]));
+        else if (item.name.endsWith('.ts')) files.push(next);
+      }
+    } else if (full.endsWith('.ts')) files.push(full);
+  }
+  return files;
+}
+it('pure domain/content/geometry/map modules have no entropy, wall-clock or non-relative imports', () => {
+  const config = JSON.parse(readFileSync(resolve('tsconfig.domain.json'), 'utf8'));
+  const files = domainFiles(config.include);
+  expect(files.length).toBeGreaterThan(0);
+  for (const file of files) {
+    const source = readFileSync(file, 'utf8');
+    expect(source, file).not.toMatch(/\b(?:Math\s*\.\s*random|Date\s*\.\s*now|new\s+Date|performance\s*\.\s*now|crypto\s*\.\s*(?:randomUUID|getRandomValues))\s*\(/);
+    for (const match of source.matchAll(/(?:(?:from|import)\s+|import\s*\()['"]([^'"]+)['"]/g)) expect(match[1], file).toMatch(/^\.\.?\//);
   }
 });
 it('mechanically typechecks domain/content without DOM or Node ambient types', () => {

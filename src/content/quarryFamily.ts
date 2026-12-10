@@ -16,7 +16,6 @@ export const QUARRY_FAMILY_MELEE_IDS = [
 ] as const;
 export const QUARRY_BOSS_IDS = ['grimgor', 'gorrak_the_breaker', 'mirror_knight'] as const;
 type FamilyId = typeof QUARRY_FAMILY_IDS[number];
-type Illustrated = { readonly origin: 'canonical'; readonly repository: string; readonly revision: string; readonly rightsNote: string };
 
 const rightsNote = 'Canonical project artwork from owner repository. No per-file third-party license or generation method recorded; no third-party license asserted.';
 const illustrated = {

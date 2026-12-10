@@ -7,7 +7,7 @@ import {
   dungeonOffer, floorMap, readDungeon, startDungeonBattle, stepDungeon, type DungeonLoot, type DungeonState,
 } from '../../src/domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
-import { neighbors, poiCell } from '../../src/domain/exploration';
+import { neighbors } from '../../src/domain/exploration';
 import { freshRunStats } from '../../src/domain/runStats';
 import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
 import { atCell, atStairApproach, checkedDungeon, dungeonContactApproach, dungeonGroundPileFixture, dungeonGroundVictoryBoundary } from '../helpers/dungeonFixtures';
