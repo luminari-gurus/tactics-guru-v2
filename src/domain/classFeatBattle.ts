@@ -15,6 +15,10 @@ const FIGHTER_L2 = [
   ['class-feat:fighter:second-wind', attackAbilities['ability:second_wind']],
   ['class-feat:fighter:taunt', attackAbilities['ability:taunt']],
 ] as const;
+const RANGER_L2 = [
+  ['class-feat:ranger:mark-target', attackAbilities['ability:mark_target']],
+  ['class-feat:ranger:pinning-shot', attackAbilities['ability:pinning_shot']],
+] as const;
 const INITIAL = {
   fighter: ['ability:basic_attack', 'ability:guarded_strike'],
   ranger: ['ability:basic_attack', 'ability:high_shot'],
@@ -28,7 +32,22 @@ function sameScope(admitted: LocalScope | null, current: ClassFeatSaveContext): 
     admitted.runId === current.runId && admitted.revision === current.revision;
 }
 
+function rangerAction(base: ContentCatalog, candidateId: string): AbilityId | null {
+  const complete = RANGER_L2.every(([, expected]) => {
+    const ability = Object.hasOwn(base.abilities, expected.id) && base.abilities[expected.id];
+    if (!ability || ability.id !== expected.id || ability.owners.length !== 1 || ability.owners[0] !== 'ranger' ||
+        ability.requiredLevel !== expected.requiredLevel ||
+        ability.rangeMin !== expected.rangeMin || ability.rangeMax !== expected.rangeMax) return false;
+    return ability.kind === 'markTarget' && expected.kind === 'markTarget'
+      ? ability.target === expected.target && ability.duration === expected.duration && ability.accuracyBonus === expected.accuracyBonus
+      : ability.kind === 'pinningShot' && expected.kind === 'pinningShot' &&
+        ability.target === expected.target && ability.duration === expected.duration;
+  });
+  return complete ? RANGER_L2.find(([id]) => id === candidateId)?.[1].id ?? null : null;
+}
+
 function implementedAction(base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
+  if (heroId === 'ranger') return rangerAction(base, candidateId);
   if (heroId !== 'fighter') return null;
   // Admit the pair together. The trusted, unprojected catalog must carry both
   // existing effect profiles; a candidate label by itself grants nothing.
@@ -86,9 +105,13 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
     party.push({ ...row, learned: learned.sort() });
   }
   const projected = projectProgression(party, base);
-  const taunt = projected.abilities['ability:taunt'];
-  const abilities = taunt?.kind === 'taunt' ? { ...projected.abilities, [taunt.id]: { ...taunt, requiredLevel: 2 } }
-    : projected.abilities;
+  const abilities = { ...projected.abilities };
+  // These approved profiles used to unlock at L3; only the separately
+  // scoped, learned-only copies advertise the new L2 requirement.
+  const taunt = abilities['ability:taunt'];
+  if (taunt?.kind === 'taunt') abilities[taunt.id] = { ...taunt, requiredLevel: 2 };
+  const pin = abilities['ability:pinning_shot'];
+  if (pin?.kind === 'pinningShot') abilities[pin.id] = { ...pin, requiredLevel: 2 };
   // Protect the owned grant table after it becomes a cached content identity.
   for (const ability of Object.values(abilities)) { Object.freeze(ability.owners); Object.freeze(ability); }
   const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),
