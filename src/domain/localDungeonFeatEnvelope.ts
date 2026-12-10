@@ -1,9 +1,9 @@
 import { HERO_IDS } from '../content/constants';
 import { dungeonContent, dungeonIdentity } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
-import type { AbilityId, HeroId } from '../content/types';
 import { CLASS_FEAT_CANDIDATE_VERSION } from '../content/classFeatCandidates';
-import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS, classFeatLevel, freshClassFeatLedger } from './classFeatProgression';
+import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS, freshClassFeatLedger } from './classFeatProgression';
+import { projectClassFeatHero, type ClassFeatHeroRow, type ClassFeatProjectedHero } from './classFeatHeroProjection';
 import { decodeClassFeatSave, encodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
 import { canonical, hashCanonical, hashJson } from './contentIdentity';
 import { DUNGEON_VICTORY_RECOVERY, freshLocalDungeon, readDungeon, type DungeonState, type FloorDescriptor } from './dungeon';
@@ -18,16 +18,12 @@ const FORMAT = 1;
 const IDENTITY = hashJson({ dungeonIdentity, policy: CLASS_FEAT_PROGRESSION_VERSION,
   candidates: CLASS_FEAT_CANDIDATE_VERSION, levels: CLASS_FEAT_XP_THRESHOLDS, hpPerLevel: HERO_PROGRESSION.hpPerLevel,
   encounterPolicy: CURRENT_DUNGEON_ENCOUNTER_POLICY, recovery: DUNGEON_VICTORY_RECOVERY });
-interface HeroRow { readonly heroId: HeroId; readonly xp: number; readonly hp: number }
-interface ProjectedHero extends HeroRow {
-  readonly level: number; readonly maxHp: number; readonly initialAbilities: readonly AbilityId[];
-}
 type RestWorld = Omit<DungeonState, 'party' | 'phase' | 'activeBattle' | 'battlefield'> & {
   readonly phase: 'ready' | 'reward'; readonly activeBattle: null; readonly battlefield: null;
 };
 export interface LocalDungeonFeatSnapshot {
   readonly world: RestWorld;
-  readonly party: readonly HeroRow[];
+  readonly party: readonly ClassFeatHeroRow[];
   readonly featText: string;
 }
 export type LocalDungeonFeatScope = Pick<ClassFeatSaveContext, 'policy' | 'runId'> & { readonly mode: 'local-dungeon' };
@@ -37,18 +33,7 @@ function validScope(scope: unknown): scope is LocalDungeonFeatScope {
     scope.policy === CLASS_FEAT_PROGRESSION_VERSION && typeof scope.runId === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(scope.runId);
 }
 
-/** Project only initial actions from the immutable baseline. Chosen IDs remain inert ledger entries. */
-function projectHero(row: unknown, heroId: HeroId): ProjectedHero | null {
-  if (!hasShape(row, ['heroId','xp','hp']) || row.heroId !== heroId || typeof row.xp !== 'number' || typeof row.hp !== 'number') return null;
-  const level = classFeatLevel(row.xp);
-  if (level === null) return null;
-  const baseline = progressHero(heroId, 0, 0, dungeonContent.catalog);
-  const maxHp = baseline.maxHp + (level - 1) * HERO_PROGRESSION.hpPerLevel[heroId];
-  if (!Number.isSafeInteger(row.hp) || row.hp < 0 || row.hp > maxHp) return null;
-  return { heroId, xp: row.xp, hp: row.hp, level, maxHp, initialAbilities: baseline.learned };
-}
-
-function contextFor(scope: LocalDungeonFeatScope, revision: number, heroes: readonly HeroRow[]): ClassFeatSaveContext {
+function contextFor(scope: LocalDungeonFeatScope, revision: number, heroes: readonly ClassFeatHeroRow[]): ClassFeatSaveContext {
   return { ...scope, revision, party: heroes.map(({ heroId, xp }) => ({ heroId, xp })) };
 }
 
@@ -71,9 +56,9 @@ function readSnapshot(value: unknown, scope: LocalDungeonFeatScope) {
       world.encounterPolicy !== CURRENT_DUNGEON_ENCOUNTER_POLICY || world.victoryRecovery !== DUNGEON_VICTORY_RECOVERY ||
       !Object.hasOwn(world, 'stats') || !(world.phase === 'ready' || world.phase === 'reward') ||
       world.activeBattle !== null || world.battlefield !== null) return null;
-  const heroes: ProjectedHero[] = [];
+  const heroes: ClassFeatProjectedHero[] = [];
   for (const [i, row] of value.party.entries()) {
-    const hero = projectHero(row, HERO_IDS[i]);
+    const hero = projectClassFeatHero(row, HERO_IDS[i], dungeonContent.catalog);
     if (!hero) return null;
     heroes.push(hero);
   }
