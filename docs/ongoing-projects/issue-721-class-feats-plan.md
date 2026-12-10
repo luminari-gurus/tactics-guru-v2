@@ -243,8 +243,10 @@ map and legacy item/navigation actions are inspect-only; an injected dev
 controller supplies the existing cardinal-approach/encounter preview. Closing
 that uncommitted preview or remounting resumes the last resting checkpoint,
 not active combat. No URL flag, public entry or live storage is introduced.
-One shared browser journey remains to verify native dialog/focus, keyboard
-traversal and touch reachability using the genuine earned path.
+The [shared browser witness](../qa/issue-736-local-feat-picker-browser.md)
+verified dialog focus, keyboard traversal, touch defer/confirm and remount
+through the genuinely earned local Party path in Chromium mobile emulation.
+It does not qualify a production launch or persisted active combat.
 
 ## Fighter mechanics, first increment
 
