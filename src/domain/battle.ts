@@ -133,8 +133,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   for (const unit of units) if (unit.mageShield) {
     const { castRound, remaining } = unit.mageShield, mageIndex = initiative.indexOf(unit.id);
     const expected = mageShieldRemaining(castRound,input.round,activeIndex,mageIndex);
-    if (expected===null || remaining!==(unit.hp===0?0:expected) ||
-        castRound===input.round && activeIndex===mageIndex && !unit.hasActed) return bad;
+    // The cast spent the action; only entering the Mage's next turn resets it.
+    if (expected===null || remaining!==(unit.hp===0?0:expected) || (expected===2 && !unit.hasActed)) return bad;
   }
   const activeId = input.initiative[input.activeIndex];
   const active = units.find(u => u.id === activeId)!;

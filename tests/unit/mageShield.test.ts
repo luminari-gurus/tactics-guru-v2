@@ -128,6 +128,9 @@ it('casts on self for one standard action, lasts through the first later Mage tu
   expect(dispatch(cast.state,shield,catalog)).toEqual({ok:false,reason:'alreadyActed'});
   const incoming=until(cast.state,4,catalog,history);
   expect(previewAttack(incoming,melee,catalog)).toMatchObject({armorClass:initialArmor+4});
+  expect(mage(incoming)).toMatchObject({hasActed:true,mageShield:{remaining:2}});
+  const reopenedAction={ ...incoming, units:incoming.units.map(unit=>unit.id===3?{...unit,hasActed:false}:unit) };
+  expect(readBattleState(reopenedAction,catalog).ok).toBe(false);
   const next=until(incoming,3,catalog,history);
   expect(next.round).toBe(before.round+1);
   expect(mage(next)).toMatchObject({hasActed:false,mageShield:{remaining:1}});
