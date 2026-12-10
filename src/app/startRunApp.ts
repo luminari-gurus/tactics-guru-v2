@@ -9,7 +9,7 @@ import { runSaveContext as context } from './runContext';
 import { freshRunSnapshot } from '../domain/runBattle';
 import { RunItemSession } from './RunItemSession';
 import { BattleDialogs } from '../ui/dialogs';
-import { mountRunItems } from '../ui/runItems';
+import { mountRunItems, runEncounterLabel } from '../ui/runItems';
 import { BattleScene, type RunBattleHost } from '../phaser/BattleScene';
 import { createGame } from '../phaser/start';
 import { diagnosticsSnapshot } from '../diagnostics/browser';
@@ -95,8 +95,7 @@ function restartRun() {
  startup=false;stopBattle();render();screen.querySelector<HTMLElement>('h1')?.focus();
 }
 function renderProgress() {
- const run=controller.snapshot.items.run;
- const label=`Encounter ${run.encounterIndex+1} of 3 · ${run.encounters[run.encounterIndex].replace('encounter:','').replaceAll('_',' ')}`;
+ const label=runEncounterLabel(controller.snapshot.items.run);
  progress.textContent=label;
  document.querySelector<HTMLElement>('#battle-heading h1')!.textContent=label;
 }

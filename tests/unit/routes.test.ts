@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { classifyRoute, consumeEntryIntent, menuGameHref, resolveAppEntry, routeHref } from '../../src/app/routes';
+import { classifyRoute, consumeEntryIntent, menuGameHref, otherModeHref, resolveAppEntry, routeHref } from '../../src/app/routes';
 afterEach(() => vi.unstubAllGlobals());
 describe('base-aware menu routing', () => {
   for (const base of ['/', '/prototype/']) {
+    it(`builds the secondary mode destinations at ${base}`, () => {
+      expect(otherModeHref('run', base)).toBe(`${base}?game=run&entry=new`);
+      expect(otherModeHref('battle', base)).toBe(`${base}?game=battle&entry=new`);
+      expect(otherModeHref('map', base)).toBe(`${base}map`);
+    });
     it(`keeps supported paths and scene diagnostics at ${base}`, () => {
       expect(classifyRoute(base, '', base)).toBe('menu');
       expect(classifyRoute(base, '?debug=1', base)).toBe('menu');
