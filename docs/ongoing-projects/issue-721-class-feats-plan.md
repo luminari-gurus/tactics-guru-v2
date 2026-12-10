@@ -294,9 +294,10 @@ This trades safer range at 4–5 for a one-point close-shot improvement. It
 does not waive bow minimum range, hostile targeting, clear LOS or action cost.
 
 Point Blank Shot is a Ranger-only passive, not a command or additional roll.
-On a legal close High Shot, add +1 accuracy before the existing d20 and
-+1 damage on a hit, using the existing critical multiplier. High Shot still
-gets its own elevation modifiers. Mark contributes its existing one-time
+On a legal close High Shot, or on each close Rapid Shot arrow if both feats
+are learned, add +1 accuracy before the d20 and +1 damage on a hit, using
+the existing critical multiplier. High Shot still gets its own elevation
+modifiers. Mark contributes its existing one-time
 +2 accuracy independently and is consumed on the accepted attack roll.
 Do not add the bonus to melee, automatic-hit spells or no-roll controls such
 as Mark Target and Pinning Shot. The bonus never stacks with itself.
@@ -321,10 +322,18 @@ Preflight both seeded d20s before consuming a budget or changing the board.
 Mark bonuses apply once, to arrow one, and a miss still consumes Mark. If
 arrow one defeats the target, do not retarget, damage, log another attack, or
 duplicate the defeat; the second reserved draw remains consumed. If the RNG
-cannot supply both rolls, reject the entire command unchanged. Neither this
-nor the Point Blank Shot witness admits a real L4 selection; a separate
-qualification will prove the implemented pair and any later coexistence.
-No gameplay route, raw content rules, or ranked admission are changed.
+cannot supply both rolls, reject the entire command unchanged.
+
+E1b3 replaces the isolated Ranger witnesses with the reviewed tagged local
+Dungeon path. Both L4 mechanics and the exact L2 predecessor profiles must
+qualify together. An unsupported previously saved choice blocks a Ranger L4
+write, including the writer's independent recheck under both locks. The oldest
+earned tier and carry-forward rules still apply: an unchosen L2 option can
+use the L4 pick, or a remaining L4 option can be taken at L6. There is never
+a Point Blank Shot command. Only confirmed selections affect scoped combat
+catalogs; the issued scope is required to use or replay those effects.
+No game startup, short-run L4 unlock, raw content rules, or ranked admission
+changes are included.
 
 ## Mage mechanics, first increment
 

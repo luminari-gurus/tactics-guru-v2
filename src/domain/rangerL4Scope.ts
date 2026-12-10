@@ -1,0 +1,19 @@
+import type { ContentCatalog } from '../content/types';
+import { contentVersion } from './battle';
+import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
+import { hasShape } from './validation';
+
+const issued = new WeakMap<object, string>();
+
+/** Only the reviewed selected-ledger projection can issue this live catalog capability. */
+export function bindRangerL4Catalog(catalog: ContentCatalog & { readonly classFeatBattle:object }): void {
+  issued.set(catalog.classFeatBattle,contentVersion(catalog));
+}
+
+export function ownsRangerL4Catalog(catalog: ContentCatalog): boolean {
+  if (!Object.hasOwn(catalog,'classFeatBattle')) return false;
+  const {classFeatBattle} = catalog as ContentCatalog & {readonly classFeatBattle:unknown};
+  return hasShape(classFeatBattle,['version','mode','runId','revision']) &&
+    classFeatBattle.version === LOCAL_CLASS_FEAT_BATTLE_PREVIEW && classFeatBattle.mode === 'local-dungeon' &&
+    issued.get(classFeatBattle) === contentVersion(catalog);
+}

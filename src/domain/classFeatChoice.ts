@@ -27,9 +27,10 @@ export interface ClassFeatChoiceAuthority {
   read(): Promise<ClassFeatChoiceSnapshot | null>;
   /**
    * Derived from implemented effects and active ruleset grants, never the candidate
-   * catalog or request itself. A changed admission policy invalidates the checkpoint.
+   * catalog or request itself. The reviewed component may be needed to check
+   * compatibility of prior picks. A changed policy invalidates the checkpoint.
    */
-  admitOption(context: ClassFeatSaveContext, heroId: HeroId, id: CandidateId): OptionAdmission;
+  admitOption(context: ClassFeatSaveContext, heroId: HeroId, id: CandidateId, featText?: string): OptionAdmission;
   /**
    * Under the existing writer's lock/transaction, recheck the exact checkpoint,
    * safe phase/policy, expected mode/run/revision and the selected hero/tier/option's
@@ -97,7 +98,7 @@ export async function commitClassFeatChoice(authority: ClassFeatChoiceAuthority,
   // Membership in a valid design ledger is not permission to execute the option.
   const selectedId = selection.ledger.picks.at(-1)!.candidateId;
   try {
-    if (authority.admitOption(context, heroId, selectedId) !== 'admitted')
+    if (authority.admitOption(context, heroId, selectedId, source.featText) !== 'admitted')
       return fail('optionNotActive');
   } catch { return fail('unavailable'); }
 
