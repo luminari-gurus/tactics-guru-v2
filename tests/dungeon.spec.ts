@@ -1877,22 +1877,54 @@ test('confirmed charm discard frees full capacity without cancelling or duplicat
  const prepared=await acceptedDungeonSnapshot(page,claimed);expect(prepared.phase).toBe('ready');expect(prepared.ownership.equipment).toHaveLength(5);
 });
 
+const reviveKitEffect = 'Revive a fallen hero at 35% HP (rounded down, minimum 1)';
+
+function reviveKitReward(seed: number) {
+ const witness = dungeonVictoryBoundary(seed);
+ if (!witness) throw Error('Missing victory witness');
+ const { snapshot: entry, command } = witness;
+ const result = dispatch(entry.activeBattle!, command, dungeonBattle(entry)!.catalog);
+ if (!result.ok) throw Error(result.reason);
+ const victory = checkedDungeon(acceptDungeonBattle(entry, result.state));
+ if (!victory.offer?.options.some(option => option.itemId === 'item:revive_kit')) throw Error('Missing Revive Kit reward');
+ return victory;
+}
+
+test('Dungeon explains an owned Revive Kit when everyone is standing', { tag: '@desktop-chromium-portrait-webkit' }, async ({page}) => {
+ const victory = reviveKitReward(5);
+ expect(victory.party.every(hero => hero.hp > 0)).toBe(true);
+ const owned = checkedDungeon(dungeonItem(victory, {
+   ...dungeonBoundary(victory), type: 'claimReward', offerId: victory.offer!.id, itemId: 'item:revive_kit',
+ }));
+ await openSavedDungeon(page, owned);
+ await openDungeonInventory(page);
+ const inventory = page.locator('#dungeon-inventory');
+ await expect(inventory.getByText(reviveKitEffect, { exact: true })).toBeVisible();
+ await expect(inventory.getByRole('button', { name: 'Use Revive Kit', exact: true })).toBeDisabled();
+});
+
 test('a claimed Revive Kit restores a fallen dungeon hero across Continue', { tag: '@desktop-chromium-portrait-webkit' }, async({page,isMobile})=>{
- const witness=dungeonVictoryBoundary(13);if(!witness)throw Error('Missing victory witness');
- const {snapshot:entry,command}=witness;
- const result=dispatch(entry.activeBattle,command,dungeonBattle(entry)!.catalog);if(!result.ok)throw Error(result.reason);
- const victory=acceptDungeonBattle(entry,result.state);if(!victory.ok)throw Error(victory.reason);
- expect(victory.state.party[2].hp).toBe(0);
- await openSavedDungeon(page,victory.state);
+ const victory = reviveKitReward(13);
+ expect(victory.party.find(hero => hero.heroId === 'mage')?.hp).toBe(0);
+ await openSavedDungeon(page,victory);
  const mageHealth = page.locator('meter[aria-label="Mage health"]');
  await expect(mageHealth).toHaveAttribute('aria-valuetext','0 of 11 hit points, defeated');
  await expect(page.locator('#dungeon-hero-mage')).toBeEnabled();
  const activate=async(name:string)=>{const button=page.getByRole('button',{name,exact:true});if(isMobile)await button.tap();else await button.click();};
+ const rewards = page.getByRole('region', { name: 'Rewards', exact: true });
+ await expect(rewards.getByText(reviveKitEffect, { exact: true })).toBeVisible();
+ await expect(rewards.getByRole('button', { name: 'Claim Revive Kit', exact: true })).toHaveAccessibleDescription(reviveKitEffect);
  await activate('Claim Revive Kit');await activate('Confirm');
  await openDungeonInventory(page);
- await expect(page.getByRole('combobox',{name:'Revive Kit target'})).toHaveValue('mage');
+ const inventory = page.locator('#dungeon-inventory');
+ await expect(inventory.getByText(reviveKitEffect, { exact: true })).toBeVisible();
+ await expect(inventory.getByRole('combobox',{name:'Revive Kit target'})).toHaveValue('mage');
  await activate('Use Revive Kit');
  await expect(page.getByRole('dialog')).toContainText('mage will have 3/11 HP');
+ await activate('Cancel');
+ await expect(mageHealth).toHaveAttribute('aria-valuetext','0 of 11 hit points, defeated');
+ await expect(inventory.getByText('Revive Kit ×1', { exact: true })).toBeVisible();
+ await activate('Use Revive Kit');
  await activate('Confirm');
  await expect(mageHealth).toHaveAttribute('aria-valuetext','3 of 11 hit points, injured');
  await page.reload();await expectDungeonResumed(page);

@@ -9,6 +9,7 @@ import { EQUIPMENT_SLOTS, ITEM_BOUNDS } from '../content/itemTypes';
 import type { HeroId } from '../content/types';
 import { preparationItemTarget, projectOwnedCatalog } from '../domain/items';
 import { BattleDialogs } from './dialogs';
+import { itemEffectText } from './itemEffectText';
 import { publicAssetUrl } from './publicAssetUrl';
 import fighterSheet from './dungeonPortraits/fighter.webp?url';
 import rangerSheet from './dungeonPortraits/ranger.webp?url';
@@ -248,7 +249,18 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   const inventory = reuseInventory ? previousInventory : disclosure('dungeon-inventory','Owned items');
   if(s.offer){const rewards=el('section');rewards.setAttribute('aria-label','Rewards');rewards.append(el('h2','Saved reward choice'));
     const nextStep = remaining === 0 ? 'unlock descent' : 'prepare the next encounter';
-    for(const o of s.offer.options){const command:DungeonItemCommand={...dungeonBoundary(s),type:'claimReward',offerId:s.offer.id,itemId:o.itemId};rewards.append(button(`Claim ${dungeonContent.items[o.itemId].label}`,()=>review(`Claim ${dungeonContent.items[o.itemId].label} and ${nextStep}?`,command),actions.inspectOnly));}
+    for (const option of s.offer.options) {
+      const def = dungeonContent.items[option.itemId];
+      const command: DungeonItemCommand = { ...dungeonBoundary(s), type: 'claimReward', offerId: s.offer.id, itemId: def.id };
+      const claim = button(`Claim ${def.label}`, () => review(`Claim ${def.label} and ${nextStep}?`, command), actions.inspectOnly);
+      if (def.effect.kind === 'revive') {
+        const description = el('p', itemEffectText(def));
+        description.id = 'dungeon-reward-revive-effect';
+        claim.setAttribute('aria-describedby', description.id);
+        rewards.append(description);
+      }
+      rewards.append(claim);
+    }
     const decline:DungeonItemCommand={...dungeonBoundary(s),type:'declineReward',offerId:s.offer.id};
     rewards.append(button('Decline reward',()=>review('Continue without claiming either reward?',decline),actions.inspectOnly));
     if (feats) {
@@ -281,7 +293,9 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
       select.id = `dungeon-target-${itemKey}`;
       const enabledOptions = [...select.options].filter(option => !option.disabled);
       select.value = (enabledOptions.find(option => option.value === itemTargets.get(select.id)) ?? enabledOptions[0])?.value ?? '';
-      row.append(el('p',`${def.label}${'quantity'in entry?` ×${entry.quantity}`:''}`),select);
+      row.append(el('p',`${def.label}${'quantity'in entry?` ×${entry.quantity}`:''}`));
+      if (def.effect.kind === 'revive') row.append(el('p', itemEffectText(def)));
+      row.append(select);
       if('quantity'in entry){
         row.append(button(`Use ${def.label}`,()=>{
           const hero=s.party.find(h=>h.heroId===select.value);

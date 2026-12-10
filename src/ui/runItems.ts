@@ -1,5 +1,6 @@
 import type { HeroId } from '../content/types';
 import type { ItemDef } from '../content/itemTypes';
+import { itemEffectText } from './itemEffectText';
 import type { ItemCommand } from '../domain/items';
 import { progressionLabel } from '../domain/progression';
 import { preparationItemTarget, projectItemCatalog } from '../domain/items';
@@ -13,9 +14,7 @@ const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '') => {
 };
 const heroLabel = (id: HeroId) => id[0].toUpperCase() + id.slice(1);
 const encounterLabel = (id: string) => id.split(':').at(-1)!.split('_').map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
-const effect = (def: ItemDef) => def.effect.kind === 'restoreHp' ? `Restore ${def.effect.amount} HP` :
-  def.effect.kind === 'revive' ? `Revive a fallen hero at ${def.effect.percent}% HP (rounded down, minimum 1)` :
-    `+${def.effect.amount} ${def.effect.stat === 'armorClass' ? 'armor class' : 'accuracy'}`;
+
 /** Mount once per flow, dispose before replacement. Caller owns the sole modal instance. */
 export function mountRunItems(root: HTMLElement, session: RunItemSession, dialogs: BattleDialogs, featEntry?: ShortRunFeatEntryPort) {
   const abort = new AbortController();
@@ -87,7 +86,7 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
         const command: ItemCommand = { ...session.boundary(), type: 'claimReward', offerId: items.offer.id, itemId: def.id };
         const claim = button(`Claim ${def.label}`, () => review(`Claim ${def.label}? This advances to the next encounter's preparation.`, command));
         claim.disabled = !allowed;
-        const row = element('div'); row.append(element('p', `${def.label} · ${effect(def)}`), claim); rewards.append(row);
+        const row = element('div'); row.append(element('p', `${def.label} · ${itemEffectText(def)}`), claim); rewards.append(row);
       }
     }
     const inventory = element('section'); inventory.setAttribute('aria-label', 'Owned items'); inventory.append(element('h2', 'Owned items'));
@@ -116,7 +115,7 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
           { ...session.boundary(), type: 'useItem', itemId: def.id, heroId: hero.heroId });
       });
       use.disabled = select.disabled;
-      row.append(element('p', `${def.label} ×${stack.quantity} · ${effect(def)}`), select, use);
+      row.append(element('p', `${def.label} ×${stack.quantity} · ${itemEffectText(def)}`), select, use);
       if (!select.value) row.append(element('p', def.effect.kind === 'revive' ? 'No eligible fallen hero.' : 'No eligible living target with missing HP.'));
       inventory.append(row);
     }
@@ -129,7 +128,7 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
         { ...session.boundary(), type: assignment ? 'unequipItem' : 'equipItem', instanceId: instance.instanceId,
           heroId: assignment?.heroId ?? select.value as HeroId, slot: def.slot }));
       equip.disabled = !allowed || (assignment ? run.party.find(h => h.heroId === assignment.heroId)!.hp === 0 : select.disabled);
-      row.append(element('p', `${def.label} · ${effect(def)} · ${def.slot}${assignment ? ` · ${heroLabel(assignment.heroId)}` : ''}`));
+      row.append(element('p', `${def.label} · ${itemEffectText(def)} · ${def.slot}${assignment ? ` · ${heroLabel(assignment.heroId)}` : ''}`));
       if (!assignment) row.append(select);
       row.append(equip); inventory.append(row);
     }
