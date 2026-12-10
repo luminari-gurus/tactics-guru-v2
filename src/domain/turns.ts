@@ -1,4 +1,4 @@
-import { clearDefeatedGuard, guardedEffect, removeGuard, removeMovementBlock, removeTaunt, removeWeakened } from './effects';
+import { clearDefeatedDefenses, guardedEffect, removeDefenses, removeMovementBlock, removeTaunt, removeWeakened } from './effects';
 import type { ContentCatalog, MapId } from '../content/types';
 import { contentVersion, previewCommand, readBattleState, readReplay, type ReplayRead } from './battle';
 import { resolveAttack } from './combat';
@@ -68,8 +68,8 @@ export function endTurn(state: unknown, input: unknown, catalog: ContentCatalog)
   return { ok: true, state: { ...snapshot, activeIndex: index, round, commandCount: snapshot.commandCount + 1,
     units: snapshot.units.map(u => {
       if (u.id===intent.command.unitId) u=removeWeakened(removeMovementBlock(removeTaunt(u)));
-      if (u.id !== next) return clearDefeatedGuard(u);
-      return { ...removeGuard(u), hasMoved: false, hasActed: false };
+      if (u.id !== next) return clearDefeatedDefenses(u);
+      return { ...removeDefenses(u), hasMoved: false, hasActed: false };
     }) },
     events: [{ type: 'turnEnded', unitId: intent.command.unitId },
       ...(tauntedBy!==undefined?[{type:'tauntExpired' as const,unitId:intent.command.unitId,sourceId:tauntedBy}]:[]),

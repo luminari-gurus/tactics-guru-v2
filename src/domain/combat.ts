@@ -1,4 +1,4 @@
-import { clearDefeatedGuard, clearDefeatedTaunts, clearDefeatedControlEffects, combatStats, formationAccuracy, grantGuard, markSource, removeMark, tauntSource, weakenedImmune } from './effects';
+import { clearDefeatedDefenses, clearDefeatedTaunts, clearDefeatedControlEffects, combatStats, formationAccuracy, grantGuard, markSource, removeMark, tauntSource, weakenedImmune } from './effects';
 import type { ContentCatalog } from '../content/types';
 import { HEAL_GOBLIN_IDS, MAGIC_MISSILE } from '../content/constants';
 import { previewCommand, readBattleState } from './battle';
@@ -7,6 +7,7 @@ import { previewPush } from './forcedMovement';
 import { POWER_ATTACK, isSyntheticPowerAttack } from './powerAttack';
 import { rollDie } from './rng';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
+import { syntheticTotalDefenseProfile } from './totalDefense';
 import type { BattleEvent, BattleState, Command, CommandResult, Rejection, UnitState } from './types';
 
 const stats = (catalog: ContentCatalog, u: UnitState) => u.side === 'player' ? catalog.heroes[u.defId].stats : catalog.enemies[u.defId].stats;
@@ -62,6 +63,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   if (!intent.ok) return intent;
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'magicMissile')
     return resolveMagicMissile(state, input, catalog);
+  if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'totalDefense')
+    return resolveTotalDefense(state, input, catalog);
   if (intent.command.type === 'useAbility' && ['secondWind','taunt'].includes(catalog.abilities[intent.command.abilityId]?.kind))
     return resolveFighterAbility(state, input, catalog);
   if (intent.command.type === 'useAbility' && ['markTarget','pinningShot','frostSnare'].includes(catalog.abilities[intent.command.abilityId]?.kind))
@@ -79,7 +82,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   const damage = result === 'critical' ? preview.criticalDamage : result === 'hit' ? preview.damage : 0;
   const hp = Math.max(RULE_BOUNDS.hp.min, snapshot.units.find(u => u.id === targetId)!.hp - damage);
   const grantsGuard = catalog.abilities[command.abilityId].kind === 'guardedAttack';
-  let units = snapshot.units.map(u => clearDefeatedGuard(u.id === command.unitId
+  let units = snapshot.units.map(u => clearDefeatedDefenses(u.id === command.unitId
     ? (grantsGuard ? grantGuard({ ...u, hasActed: true }) : { ...u, hasActed: true })
     : u.id === targetId ? { ...u, hp } : u));
   const outcome = !units.some(u => u.side === 'player' && u.hp > 0) ? 'playerLoss' : !units.some(u => u.side === 'enemy' && u.hp > 0) ? 'playerWin' : 'ongoing';
@@ -148,7 +151,7 @@ export function resolveMagicMissile(state: unknown, input: unknown, catalog: Con
   // Draw all dice locally first: cursor exhaustion rejects the entire cast without partial damage.
   try { for (let i = 0; i < preview.missileCount; i++) { const roll = rollDie(rng, MAGIC_MISSILE.damageDie); rolls.push(roll); rng = roll.rng; } }
   catch { return { ok: false, reason: 'invalidState' }; }
-  let units = snapshot.units.map(u => clearDefeatedGuard(u.id === preview.command.unitId ? { ...u, hasActed: true } : u));
+  let units = snapshot.units.map(u => clearDefeatedDefenses(u.id === preview.command.unitId ? { ...u, hasActed: true } : u));
   const events: BattleEvent[] = [{ type: 'abilityUsed', unitId: preview.command.unitId,
     abilityId: preview.command.abilityId, target: preview.command.target }];
   rolls.forEach((roll, i) => {
@@ -156,7 +159,7 @@ export function resolveMagicMissile(state: unknown, input: unknown, catalog: Con
     const damage = roll.value + MAGIC_MISSILE.damageBonus, hp = Math.max(0, target.hp - damage);
     events.push({ type: 'missileRolled', unitId: preview.command.unitId, targetId, missile: i + 1, natural: roll.value, damage });
     if (target.hp > 0) {
-      units = units.map(u => u.id === targetId ? clearDefeatedGuard({ ...u, hp }) : u);
+      units = units.map(u => u.id === targetId ? clearDefeatedDefenses({ ...u, hp }) : u);
       events.push({ type: 'damaged', unitId: targetId, damage, hp });
       if (hp === 0) events.push({ type: 'defeated', unitId: targetId });
     }
@@ -202,9 +205,40 @@ export function previewFighterAbility(state: unknown, input: unknown, catalog: C
   if(lineOfSightBlocked(catalog,snapshot.mapId,actor.cell,target.cell))return {ok:false,reason:'blockedLos'};
   return {ok:true,kind:'taunt',command,targetId:target.id,sourceId:actor.id};
 }
+export type TotalDefensePreview = { readonly ok: true; readonly kind: 'totalDefense'; readonly dodgeBonus: 4;
+  readonly command: Extract<Command, { type:'useAbility' }> };
+
+/** A standard action, self only. The scoped profile cannot be supplied by command data. */
+export function previewTotalDefense(state: unknown, input: unknown, catalog: ContentCatalog): TotalDefensePreview | Rejection {
+  const intent = previewCommand(state,input,catalog); if (!intent.ok) return intent;
+  const { command } = intent;
+  if (command.type !== 'useAbility') return { ok:false,reason:'malformedCommand' };
+  const checked = readBattleState(state,catalog); if (!checked.ok) return checked;
+  const actor = checked.state.units.find(unit=>unit.id===command.unitId)!;
+  if (actor.hasActed) return { ok:false,reason:'alreadyActed' };
+  const profile = syntheticTotalDefenseProfile(catalog);
+  if (!profile || command.abilityId !== profile.id) return { ok:false,reason:'unknownAbility' };
+  if (actor.side !== 'player' || actor.defId !== 'fighter') return { ok:false,reason:'abilityNotOwned' };
+  if (!('unitId' in command.target)) return { ok:false,reason:'wrongTargetKind' };
+  if (command.target.unitId !== actor.id) return { ok:false,reason:'selfTargetRequired' };
+  if (actor.guarded || actor.totalDefense) return { ok:false,reason:'invalidState' };
+  return { ok:true,kind:'totalDefense',dodgeBonus:profile.dodgeBonus,command };
+}
+
+function resolveTotalDefense(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
+  const preview = previewTotalDefense(state,input,catalog); if (!preview.ok) return preview;
+  const checked = readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot = checked.state, { command } = preview;
+  return { ok:true, state:{ ...snapshot, commandCount:snapshot.commandCount+1, units:snapshot.units.map(unit=>unit.id===command.unitId
+    ? { ...unit, hasActed:true, totalDefense:true } : unit) }, events:[
+    { type:'abilityUsed', unitId:command.unitId, abilityId:command.abilityId, target:command.target },
+  ] };
+}
+
 export function previewAbility(state: unknown, input: Command, catalog: ContentCatalog) {
   const kind=input.type==='useAbility'?catalog.abilities[input.abilityId]?.kind:undefined;
   return kind==='magicMissile'?previewMagicMissile(state,input,catalog):
+    kind==='totalDefense'?previewTotalDefense(state,input,catalog):
     kind==='secondWind'||kind==='taunt'?previewFighterAbility(state,input,catalog):
     kind==='weakeningHex'||kind==='healGoblin'?previewSupportAbility(state,input,catalog):
     kind==='markTarget'||kind==='pinningShot'||kind==='frostSnare'?previewControlAbility(state,input,catalog):previewAttack(state,input,catalog);

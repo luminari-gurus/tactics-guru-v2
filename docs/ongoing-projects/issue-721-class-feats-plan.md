@@ -241,8 +241,12 @@ implements Power Attack only in an explicit synthetic local Dungeon combat
 projection with a selected L4 ledger entry. It shares existing melee preview,
 action spending, deterministic resolution and replay. Normal combat
 projection and the choice writer continue to refuse both L4 candidates.
-D1b2 will implement Total Defense and prove the actual pair before any L4
-choice is eligible. Neither increment enables a production start.
+D1b2 exercises selected Total Defense in its own synthetic local Dungeon
+scope. Only that issued catalog accepts a living Fighter's active defense
+marker; legacy battle/save hashes and schemas are unchanged. The marker
+clears on defeat or before that Fighter's next turn. Both L4 options still
+require separate pair qualification before either can be persisted via choice
+authority. These increments do not enable a production start.
 
 ## Ranger mechanics, first increment
 
