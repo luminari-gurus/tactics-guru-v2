@@ -484,7 +484,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
    * an explicitly admitted disposable store. Never reinterpret legacy sidecars;
    * the live reader, routing and backup policy are intentionally unchanged.
    */
-  function encodedRevisions<T>(decode: RevisionCodec<T>) {
+  function encodedRevisions<T>(decode: RevisionCodec<T>, { isolatedDevOnly = false } = {}) {
     function slots(storage: RunStorageAccess) {
       const primary = storage.getItem(DUNGEON_KEYS.primary);
       const backup = storage.getItem(DUNGEON_KEYS.backup);
@@ -496,8 +496,14 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
             previous.revision > value.revision || previous.revision === value.revision && backup !== primary)) return null;
       return { primary, backup, value, checkpoint: hashJson([primary, backup]) };
     }
-    function read() {
+    function store() {
+      if (isolatedDevOnly && import.meta.env.DEV !== true) return null;
       const storage = provider();
+      if (isolatedDevOnly && (!storage || !isolatedProvisioning.has(storage))) return null;
+      return storage;
+    }
+    function read() {
+      const storage = store();
       const result = storage && slots(storage);
       return result ? { ...result.value, checkpoint: result.checkpoint } : null;
     }
@@ -509,7 +515,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
           let attempted = false;
           try {
             if (uncertain) return resolve('uncertain');
-            const storage = provider();
+            const storage = store();
             if (!storage) return resolve('failed');
             const source = slots(storage);
             if (!source || source.checkpoint !== checkpoint) return resolve('stale');

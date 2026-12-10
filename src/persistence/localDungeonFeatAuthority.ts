@@ -12,17 +12,28 @@ type Admission = {
   option: ClassFeatChoiceAuthority['admitOption'];
 };
 
-function context(scope: LocalDungeonFeatScope, state: LocalDungeonFeatSnapshot): ClassFeatSaveContext {
+export function localDungeonFeatContext(scope: LocalDungeonFeatScope, state: LocalDungeonFeatSnapshot): ClassFeatSaveContext {
   return { ...scope, revision: state.world.revision, party: state.party.map(({ heroId, xp }) => ({ heroId, xp })) };
 }
 
-type LocalFeatStorage = Pick<ReturnType<typeof createDungeonStorage>, 'encodedRevisions'>;
+export type LocalFeatStorage = Pick<ReturnType<typeof createDungeonStorage>, 'encodedRevisions'>;
+export type LocalFeatTestGrant = (scope: LocalDungeonFeatScope, seed: number) => boolean;
+const freshTestStarts = new WeakMap<LocalFeatStorage, { readonly scope: LocalDungeonFeatScope; readonly seed: number }>();
 
-function featRevisions(storage: LocalFeatStorage, scope: LocalDungeonFeatScope) {
+function localDungeonFeatRevisions(storage: LocalFeatStorage, scope: LocalDungeonFeatScope, isolatedSeed?: number) {
   return storage.encodedRevisions(text => {
     const loaded = decodeLocalDungeonFeatSnapshot(text, scope);
-    return loaded && { id: loaded.snapshot.world.id, seed: loaded.snapshot.world.seed, revision: loaded.snapshot.world.revision, state: loaded.snapshot };
-  });
+    if (!loaded || isolatedSeed !== undefined && loaded.snapshot.world.seed !== isolatedSeed) return null;
+    return { id: loaded.snapshot.world.id, seed: loaded.snapshot.world.seed, revision: loaded.snapshot.world.revision, state: loaded.snapshot };
+  }, { isolatedDevOnly: isolatedSeed !== undefined });
+}
+
+/** Trusted encounter proofs require the same handle that completed the canonical cold start. */
+export function localDungeonFeatTestRevisions(storage: LocalFeatStorage, scope: LocalDungeonFeatScope) {
+  const issued = freshTestStarts.get(storage);
+  if (import.meta.env.DEV !== true || !issued || issued.scope.runId !== scope.runId ||
+      issued.scope.policy !== scope.policy || issued.scope.mode !== scope.mode) return null;
+  return localDungeonFeatRevisions(storage, scope, issued.seed);
 }
 
 /**
@@ -32,7 +43,7 @@ function featRevisions(storage: LocalFeatStorage, scope: LocalDungeonFeatScope) 
  * This never accepts an existing save or publishes an active battle.
  */
 export async function provisionLocalDungeonFeatTestRun(storage: LocalFeatStorage, expected: LocalDungeonFeatScope,
-  seed: number, localTestOnly?: (scope: LocalDungeonFeatScope, seed: number) => boolean) {
+  seed: number, localTestOnly?: LocalFeatTestGrant) {
   if (import.meta.env.DEV !== true || !localTestOnly) return 'notAdmitted' as const;
   try {
     const scope = Object.freeze({ ...expected });
@@ -40,8 +51,10 @@ export async function provisionLocalDungeonFeatTestRun(storage: LocalFeatStorage
     const fresh = freshLocalDungeonFeatSnapshot(scope.runId, seed);
     const text = encodeLocalDungeonFeatSnapshot(fresh, scope);
     if (!text) return 'failed' as const;
-    return await featRevisions(storage, scope).initialize(text, initial =>
+    const result = await localDungeonFeatRevisions(storage, scope).initialize(text, initial =>
       initial.id === scope.runId && initial.seed === seed && localTestOnly(scope, seed) === true);
+    if (result === 'committed') freshTestStarts.set(storage, { scope, seed });
+    return result;
   } catch { return 'failed' as const; }
 }
 
@@ -49,22 +62,22 @@ export async function provisionLocalDungeonFeatTestRun(storage: LocalFeatStorage
 export function localDungeonFeatAuthority(storage: LocalFeatStorage,
   expected: LocalDungeonFeatScope, admission: Admission): ClassFeatChoiceAuthority {
   const scope = { ...expected };
-  const writer = featRevisions(storage, scope);
+  const writer = localDungeonFeatRevisions(storage, scope);
   return {
     async read() {
       if (!admission.localOnly(scope)) return null;
       const current = writer.read();
       if (!current) return null;
       const { checkpoint, state } = current;
-      return { checkpoint, context: context(scope, state), phase: state.world.phase, hasActiveBattle: false, featText: state.featText };
+      return { checkpoint, context: localDungeonFeatContext(scope, state), phase: state.world.phase, hasActiveBattle: false, featText: state.featText };
     },
     admitOption: (ctx, heroId, id, featText) => admission.option(ctx, heroId, id, featText),
     compareAndSwap(checkpoint, patch, guard) {
       const admitted = ({ state }: { state: LocalDungeonFeatSnapshot }) =>
-        admission.localOnly(scope) && admission.option(context(scope, state), guard.heroId, guard.candidateId, state.featText) === 'admitted';
+        admission.localOnly(scope) && admission.option(localDungeonFeatContext(scope, state), guard.heroId, guard.candidateId, state.featText) === 'admitted';
       return writer.commit(checkpoint, ({ state, revision, id }) => {
         if (guard.mode !== scope.mode || guard.runId !== id || guard.revision !== revision || patch.revision !== revision + 1) return null;
-        const ctx = context(scope, state), original = decodeClassFeatSave(state.featText, ctx);
+        const ctx = localDungeonFeatContext(scope, state), original = decodeClassFeatSave(state.featText, ctx);
         if (!original.ok) return null;
         const position = HERO_IDS.indexOf(guard.heroId);
         const next = chooseClassFeatCandidate(original.ledgers[position],

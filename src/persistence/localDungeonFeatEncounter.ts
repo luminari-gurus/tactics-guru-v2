@@ -1,0 +1,137 @@
+import { dungeonContent } from '../content/dungeon';
+import { HERO_PROGRESSION } from '../content/progression';
+import type { ContentCatalog } from '../content/types';
+import { runEnemyTurn } from '../domain/ai';
+import { projectClassFeatBattle } from '../domain/classFeatBattle';
+import { projectClassFeatHero } from '../domain/classFeatHeroProjection';
+import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
+import { decodeClassFeatSave, encodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
+import { dungeonBattle, initializeDungeonBattle, settleWonDungeonEncounter, stepDungeon, type DungeonState } from '../domain/dungeon';
+import { encounterBattleCatalog } from '../domain/dungeonEncounters';
+import { projectOwnedCatalog, settleDraughts } from '../domain/items';
+import { encodeLocalDungeonFeatSnapshot, type LocalDungeonFeatScope, type LocalDungeonFeatSnapshot } from '../domain/localDungeonFeatEnvelope';
+import { progressHero } from '../domain/progression';
+import { dispatch } from '../domain/turns';
+import type { BattleState } from '../domain/types';
+import { isDenseArray } from '../domain/validation';
+import { localDungeonFeatContext, localDungeonFeatTestRevisions, type LocalFeatStorage, type LocalFeatTestGrant } from './localDungeonFeatAuthority';
+
+const maxApproachSteps = 128, maxPlayerCommands = 512;
+const firstUnsupportedXp = CLASS_FEAT_XP_THRESHOLDS[2];
+
+function approach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown) {
+  if (snapshot.world.phase !== 'ready' || snapshot.world.depth !== 1 || snapshot.party.some(h => h.xp >= firstUnsupportedXp) ||
+      !isDenseArray(destinations, maxApproachSteps) || !destinations.length) return null;
+  // A legacy-shaped view is used exclusively for shared overworld/entry geometry.
+  // At L1/L2 the HP curves match. Its learned actions never enter the adjudication.
+  let entry: DungeonState = { ...snapshot.world, party: snapshot.party.map(hero =>
+    progressHero(hero.heroId, hero.xp, hero.hp, dungeonContent.catalog)) };
+  for (const destination of destinations) {
+    if (typeof destination !== 'number' || !Number.isSafeInteger(destination)) return null;
+    const { id, depth, revision } = entry;
+    const moved = stepDungeon(entry, { id, depth, revision, destination });
+    if (!moved.ok || moved.state.depth !== 1) return null;
+    entry = moved.state;
+  }
+  return entry.phase === 'battle' && entry.encounterEntry ? entry : null;
+}
+
+function replayVictory(initial: BattleState, catalog: ContentCatalog, commands: unknown): BattleState | null {
+  if (!isDenseArray(commands, maxPlayerCommands) || !commands.length) return null;
+  let state = initial;
+  const active = () => state.units.find(unit => unit.id === state.initiative[state.activeIndex])!;
+  // The host submits player intents only. Every enemy turn is regenerated using
+  // the same deterministic policy, not chosen by the supplied transcript.
+  const enemies = () => {
+    while (state.outcome === 'ongoing' && active().side === 'enemy') {
+      const next = runEnemyTurn(state, active().id, catalog);
+      if (!next.ok || next.state.commandCount <= state.commandCount) return false;
+      state = next.state;
+    }
+    return true;
+  };
+  if (!enemies()) return null;
+  for (const intent of commands) {
+    if (state.outcome !== 'ongoing' || active().side !== 'player') return null;
+    const result = dispatch(state, intent, catalog);
+    if (!result.ok) return null;
+    state = result.state;
+    if (!enemies()) return null;
+  }
+  return state.outcome === 'playerWin' ? state : null;
+}
+
+function restingVictory(scope: LocalDungeonFeatScope, snapshot: LocalDungeonFeatSnapshot, entry: DungeonState, battle: BattleState, xp: number) {
+  const context = localDungeonFeatContext(scope, snapshot);
+  const prior = decodeClassFeatSave(snapshot.featText, context);
+  const ownership = settleDraughts(entry.ownership, battle.draughts);
+  if (!prior.ok || !ownership) return null;
+  const ledgers = [], party = [];
+  for (const [index, hero] of snapshot.party.entries()) {
+    const hp = battle.units.find(unit => unit.side === 'player' && unit.defId === hero.heroId)?.hp ?? 0;
+    const before = projectClassFeatHero(hero, hero.heroId, dungeonContent.catalog);
+    const award = awardClassFeatXp(prior.ledgers[index], xp, hp > 0);
+    if (!before || !award.ok || award.ledger.xp >= firstUnsupportedXp) return null;
+    const after = projectClassFeatHero({ heroId: hero.heroId, xp: award.ledger.xp, hp }, hero.heroId, dungeonContent.catalog);
+    if (!after) return null;
+    const recovered = hp === 0 ? 0 : after.level > before.level ? after.maxHp : hp + Math.ceil((after.maxHp - hp) / 4);
+    ledgers.push(award.ledger);
+    party.push({ heroId: hero.heroId, xp: after.xp, hp: recovered });
+  }
+  // Only world/loot are reused. The tagged ledger and the scoped battle outcome
+  // determine all XP/HP; an untagged accepted combat state is never submitted.
+  const settled = settleWonDungeonEncounter(entry, battle, entry.party, ownership);
+  if (!settled.ok || settled.state.phase !== 'ready') return null;
+  const { party: _, ...world } = settled.state;
+  const revision = context.revision + 1; // The full approach/victory is one durable mutation.
+  const feats = encodeClassFeatSave(ledgers, { ...context, revision, party: party.map(({heroId, xp}) => ({heroId, xp})) });
+  return feats.ok ? encodeLocalDungeonFeatSnapshot({ world: {...world, revision}, party, featText: feats.text }, scope) : null;
+}
+
+/**
+ * Detached, disposable dev witness for a real first-floor encounter. The
+ * source has to be provisioned in this isolated store, still resting, and
+ * independently admitted. Active state does not survive a reload; only a
+ * fully adjudicated victory may publish a new resting checkpoint.
+ */
+export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScope,
+  checkpoint: string, destinations: unknown, localTestOnly?: LocalFeatTestGrant) {
+  if (import.meta.env.DEV !== true || !localTestOnly) return null;
+  try {
+    const scope = Object.freeze({ ...expected });
+    const writer = localDungeonFeatTestRevisions(storage, scope);
+    if (!writer) return null;
+    const current = writer.read();
+    if (!current || current.checkpoint !== checkpoint || localTestOnly(scope, current.seed) !== true) return null;
+    const entry = approach(current.state, destinations);
+    const ordinary = entry && dungeonBattle(entry);
+    if (!entry || !ordinary) return null;
+    const xp = HERO_PROGRESSION.awards[ordinary.selection.kind];
+    if (current.state.party.some(hero => hero.hp > 0 && hero.xp + xp >= firstUnsupportedXp)) return null;
+    const context = localDungeonFeatContext(scope, current.state);
+    const source = { checkpoint, context, phase: current.state.world.phase, hasActiveBattle: false, featText: current.state.featText, party: current.state.party };
+    const projected = projectClassFeatBattle({ ...scope, revision: current.revision, checkpoint }, source,
+      encounterBattleCatalog(ordinary.selection));
+    if (!projected) return null;
+    const catalog = projectOwnedCatalog(entry.ownership, projected.party, {
+      ...projected.catalog, maps: ordinary.catalog.maps, enemies: ordinary.catalog.enemies,
+    }, dungeonContent.items);
+    const initial = initializeDungeonBattle(ordinary.state.mapId, ordinary.state.seed, catalog, projected.party, entry.ownership, true);
+    if (!initial) return null;
+    return {
+      initial: structuredClone(initial),
+      catalog: structuredClone(catalog),
+      kind: ordinary.selection.kind,
+      async finish(commands: unknown) {
+        try {
+          if (import.meta.env.DEV !== true || localTestOnly(scope, current.seed) !== true) return 'notAdmitted' as const;
+          if (writer.read()?.checkpoint !== checkpoint) return 'stale' as const;
+          const victory = replayVictory(initial, catalog, commands);
+          const text = victory && restingVictory(scope, current.state, entry, victory, xp);
+          if (!text) return 'invalidVictory' as const;
+          return await writer.commit(checkpoint, () => text, ({ seed }) => localTestOnly(scope, seed) === true);
+        } catch { return 'failed' as const; }
+      },
+    };
+  } catch { return null; }
+}

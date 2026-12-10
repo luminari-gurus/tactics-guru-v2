@@ -5,7 +5,7 @@ import { freshArrivalExploration, freshExploration, readExploration, movableExpl
 import { freshSafeExploration, safeEncounterPois, vaultFloorGeometry } from './dungeonSpawn';
 import { HERO_IDS } from '../content/constants';
 import { dungeonContent, DUNGEON_TEMPLATE } from '../content/dungeon';
-import type { ContentCatalog } from '../content/types';
+import type { ContentCatalog, MapId } from '../content/types';
 import type { ItemCatalog, ItemId, ItemOwnership } from '../content/itemTypes';
 import { generateFrozenMap, type GeneratedMap } from '../map/generate';
 import { applyBiome, BIOMES } from '../map/biomes';
@@ -246,15 +246,22 @@ function buildDungeonBattle(s: DungeonState, cappedHealing: boolean) {
   const projected = projectOwnedCatalog(s.ownership, s.party, baseline, dungeonContent.items);
   const map = { ...resolved.map, spawns: resolved.map.spawns.filter(p => p.side === 'enemies' || living.has(p.unitId)) };
   const catalog: ContentCatalog = { ...projected, maps: { ...projected.maps, [map.id]: map } };
-  const created = createBattle(map.id, dungeonSeed(s.seed, s.depth, 'battle', slot), catalog);
+  const state = initializeDungeonBattle(map.id, dungeonSeed(s.seed, s.depth, 'battle', slot), catalog, s.party, s.ownership, cappedHealing);
+  return state ? { state, catalog, battlefield: resolved.descriptor, selection: plan.selection } : null;
+}
+
+/** Common seeded entry, with the already issued encounter catalog and persisted HP/stock. */
+export function initializeDungeonBattle(mapId: MapId, seed: number, catalog: ContentCatalog,
+  party: readonly Pick<RunHero, 'heroId' | 'hp'>[], ownership: ItemOwnership, cappedHealing: boolean) {
+  const created = createBattle(mapId, seed, catalog);
   if (!created.ok) return null;
   const units = created.state.units.map(unit => {
-    if (unit.side === 'player') return { ...unit, hp: s.party.find(hero => hero.heroId === unit.defId)!.hp };
+    if (unit.side === 'player') return { ...unit, hp: party.find(hero => hero.heroId === unit.defId)!.hp };
     if (cappedHealing && unit.defId === 'goblin_shaman') return { ...unit, healGoblinRemaining: HEAL_GOBLIN_CAST_LIMIT };
     return unit;
   });
-  const checked = readBattleState({ ...created.state, ...enterWithDraughts(s.ownership, dungeonContent.items), units }, catalog);
-  return checked.ok ? { state: checked.state, catalog, battlefield: resolved.descriptor, selection: plan.selection } : null;
+  const checked = readBattleState({ ...created.state, ...enterWithDraughts(ownership, dungeonContent.items), units }, catalog);
+  return checked.ok ? checked.state : null;
 }
 /** Validate unknown save data before it can reach generation or battle construction. */
 export function readDungeon(input: unknown, items: ItemCatalog = dungeonContent.items): DungeonResult {
@@ -496,15 +503,13 @@ export function acceptDungeonBattle(s: DungeonState, battle: BattleState): Dunge
   const ownership = settleDraughts(s.ownership, battle.draughts);
   if (!ownership) return fail('invalidBattle');
   const party = s.party.map(h => ({ ...h, hp: battle.units.find(u => u.side === 'player' && u.defId === h.heroId)?.hp ?? 0 }));
-  const floors = [...s.floors], f = currentFloor(s), selected = activeDungeonSlot(s);
-  const exploration = movableExploration(f.exploration, f.descriptor.seed, f.completed, s.phase);
+  const f = currentFloor(s), selected = activeDungeonSlot(s);
   if (battle.outcome === 'playerLoss') {
+    const floors = [...s.floors], exploration = movableExploration(f.exploration, f.descriptor.seed, f.completed, s.phase);
     floors[s.depth-1] = {...f,exploration:{...exploration,active:null}};
     const { encounterEntry: _, ...settled } = s;
     return advance(settled, { floors, party, ownership, phase: 'defeat', activeBattle: null, battlefield: null });
   }
-  floors[s.depth - 1] = { ...f, completed: f.completed + 1,
-    exploration:{...exploration,cleared:[...exploration.cleared!,selected].sort((a,b)=>a-b),active:selected} };
   const awarded = party.map(h => awardHero(h, HERO_PROGRESSION.awards[f.descriptor.encounters[selected].selection.kind], dungeonContent.catalog));
   const recovery: { heroId: RunHero['heroId']; hp: number }[] = [];
   const recovered = s.victoryRecovery === DUNGEON_VICTORY_RECOVERY ? awarded.map(hero => {
@@ -513,18 +518,27 @@ export function acceptDungeonBattle(s: DungeonState, battle: BattleState): Dunge
     recovery.push({ heroId: hero.heroId, hp });
     return { ...hero, hp: hero.hp + hp };
   }) : awarded;
-  const patch = { floors, party: recovered, ownership, activeBattle: null, battlefield: null };
-  let result: DungeonResult;
+  const result = settleWonDungeonEncounter(s, battle, recovered, ownership);
+  return result.ok && recovery.length ? { ...result, recovery } : result;
+}
+
+/** Settle the shared world/loot after adjudication; callers own the battle result and party rules. */
+export function settleWonDungeonEncounter(s: DungeonState, winner: BattleState, party: DungeonState['party'], ownership: ItemOwnership): DungeonResult {
+  if (s.phase !== 'battle' || !s.activeBattle || winner.outcome !== 'playerWin' ||
+      winner.seed !== s.activeBattle.seed || winner.mapId !== s.activeBattle.mapId) return fail('staleBoundary');
+  const floors = [...s.floors], f = currentFloor(s), selected = activeDungeonSlot(s);
+  const exploration = movableExploration(f.exploration, f.descriptor.seed, f.completed, s.phase);
+  floors[s.depth - 1] = { ...f, completed: f.completed + 1,
+    exploration:{...exploration,cleared:[...exploration.cleared!,selected].sort((a,b)=>a-b),active:selected} };
+  const patch = { floors, party, ownership, activeBattle: null, battlefield: null };
   if (s.encounterEntry) {
     const loot = dungeonLootReward(s, f.completed, selected, s.encounterEntry.contact);
     floors[s.depth - 1] = { ...floors[s.depth - 1], loot: [...(f.loot ?? []), loot],
       exploration: { ...floors[s.depth - 1].exploration, active: null } };
     const { encounterEntry: _, ...settled } = s;
-    result = advance(settled, { ...patch, phase: 'ready', offer: null });
-  } else {
-    result = advance(s, { ...patch, phase: 'reward', offer: dungeonOffer({ ...s, floors }) });
+    return advance(settled, { ...patch, phase: 'ready', offer: null });
   }
-  return result.ok && recovery.length ? { ...result, recovery } : result;
+  return advance(s, { ...patch, phase: 'reward', offer: dungeonOffer({ ...s, floors }) });
 }
 export type DungeonItemCommand = ItemCommand | (ReturnType<typeof dungeonBoundary> & (
   { readonly type: 'discardEquipment'; readonly instanceId: string } |
