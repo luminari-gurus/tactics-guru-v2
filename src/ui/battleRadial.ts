@@ -1,7 +1,7 @@
 import type { AbilityId, CellPosition } from '../content/types';
 import type { Point } from '../geometry/iso';
 import { displayName, previewText, shortcutHint } from './hud';
-import { BATTLE_KEYS, ownedAbilities, type Action } from './battleActions';
+import { BATTLE_KEYS, isUiSelfTarget, ownedAbilities, type Action } from './battleActions';
 import { BattleSelection, previewAction, selectableSpecials, type RadialSliceView } from './battleSelection';
 import { CARDINAL_SLICE, type RadialSliceId, cardinalFromVector, hubContains, specialSliceActivation } from './radialGesture';
 import { fitRadialLabels, stripUnavailablePrefix, uniqueHubLines } from './radialLabels';
@@ -307,7 +307,7 @@ export class BattleRadial {
   }
 
   private specialReview(abilityId: AbilityId) {
-    const self = this.selection.session.catalog.abilities[abilityId]?.kind === 'secondWind';
+    const self = isUiSelfTarget(this.selection.session.catalog.abilities[abilityId]?.kind);
     const needsTarget = Boolean(this.selection.planning && this.selection.planMove && !self);
     const {command, preview} = needsTarget ? {command:null,preview:null} : previewAction(this.selection.session, abilityId,
       self ? this.selection.session.active.cell : this.cell!, this.selection.planMove);

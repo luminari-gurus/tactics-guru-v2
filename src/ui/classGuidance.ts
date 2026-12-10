@@ -27,6 +27,7 @@ function skillTip(ability: Ability, hero: HeroId, catalog: ContentCatalog): Clas
     case 'entangle':
     case 'powerAttack':
     case 'mageShield':
+    case 'falseLife':
     case 'scorchingRay':
     case 'drivingBash':
     case 'totalDefense': return null; // No public entry; player guidance belongs with gated rollout.

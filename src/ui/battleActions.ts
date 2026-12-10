@@ -1,4 +1,4 @@
-import type { AbilityId, CellPosition } from '../content/types';
+import type { Ability, AbilityId, CellPosition } from '../content/types';
 import type { BattleSession } from '../app/BattleSession';
 import { previewEntangle } from '../domain/combat';
 import { ENTANGLE, isEntangleVegetation, scopedEntangleProfile } from '../domain/entangle';
@@ -22,9 +22,12 @@ export function actionCommand(session: BattleSession, action: Action, cell: Cell
   const target=session.state.units.find(u=>u.hp>0 && u.cell.x===cell.x && u.cell.y===cell.y);
   return target?{type:'useAbility',unitId:actor.id,abilityId,target:{unitId:target.id}}:null;
 }
+export function isUiSelfTarget(kind: Ability['kind']|undefined): boolean {
+  return kind==='secondWind' || kind==='falseLife';
+}
 export function actionTargets(session: BattleSession, action: Action) {
   const ability=session.catalog.abilities[action==='basic'?'ability:basic_attack':action as AbilityId];
-  return session.state.units.filter(u=>u.hp>0 && (ability?.kind==='secondWind'?u.id===session.active.id:ability?.kind==='magicMissile' || u.side!==session.active.side));
+  return session.state.units.filter(u=>u.hp>0 && (isUiSelfTarget(ability?.kind)?u.id===session.active.id:ability?.kind==='magicMissile' || u.side!==session.active.side));
 }
 /** Only an issued ground spell takes this path; other action targets stay unit-based. */
 export function entangleCenters(session:BattleSession,action:Action,origin=session.active.cell): CellPosition[] | null {
@@ -49,7 +52,7 @@ export function friendlyFire(session: BattleSession, command: Command,
   move: Extract<Command,{type:'move'}> | null = session.pendingPlan?.move ?? null): string {
   if(command.type!=='useAbility')return '';
   const kind=session.catalog.abilities[command.abilityId]?.kind;
-  if(kind==='secondWind')return '';
+  if(isUiSelfTarget(kind))return '';
   if(kind==='entangle')
     return previewEntangleArea(session,command,move)?.targets.some(target=>target.side===session.active.side)
       ? 'Friendly fire: Entangle also affects allies or the caster. ' : '';

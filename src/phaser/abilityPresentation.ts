@@ -20,6 +20,8 @@ function rapidShotText(events: readonly BattleEvent[], targetId: number): string
   for (const event of events) {
     if (event.type === 'attackRolled' && event.targetId === targetId) {
       arrows.push(`${arrows.length + 1}: ${attackLabels[event.result]}`);
+    } else if (event.type==='temporaryHpAbsorbed' && event.unitId===targetId && arrows.length>0) {
+      arrows[arrows.length-1]+=` · ${event.amount} absorbed`;
     } else if (event.type === 'damaged' && event.unitId === targetId) {
       arrows[arrows.length - 1] += ` −${event.damage}`;
     }
@@ -43,19 +45,30 @@ export function abilityPresentation(events: readonly BattleEvent[], catalog: Con
   } : null;
   const feedback: CombatFeedback[] = [];
   if (attack) {
+    const absorbed=events.reduce((sum,event)=>event.type==='temporaryHpAbsorbed' && event.unitId===attack.targetId ? sum+event.amount : sum,0);
+    const absorptionText=absorbed ? ` · ${absorbed} absorbed (False Life)` : '';
     if (used && catalog.abilities[used.abilityId]?.kind === 'rapidShot') {
       feedback.push({unitId: attack.targetId, kind: 'result', text: rapidShotText(events, attack.targetId)});
     } else if (attack.manyshot) {
       const amount=events.reduce((sum,event)=>event.type==='damaged' && event.unitId===attack.targetId ? sum+event.damage : sum,0);
       const volley=attack.result==='critical' ? 'First arrow critical' : 'Both arrows hit';
-      feedback.push({unitId:attack.targetId,kind:'result',text:amount ? `${volley} · −${amount} total` : 'Both arrows miss'});
+      feedback.push({unitId:attack.targetId,kind:'result',text:amount || absorbed ? `${volley}${amount?` · −${amount} total`:''}${absorptionText}` : 'Both arrows miss'});
     } else {
       const damage = events.find((e): e is Extract<BattleEvent,{type:'damaged'}> => e.type === 'damaged' && e.unitId === attack.targetId);
-      feedback.push({unitId: attack.targetId, kind: 'result', text: attackLabels[attack.result] + (damage ? ` · −${damage.damage}` : '')});
+      feedback.push({unitId: attack.targetId, kind: 'result', text: attackLabels[attack.result] + (damage ? ` · −${damage.damage}` : '') + absorptionText});
     }
   }
+  const absorbedElsewhere = new Set(events.flatMap(event=>event.type==='temporaryHpAbsorbed' && event.unitId!==attack?.targetId ? [event.unitId] : []));
+  const displayed = new Set<number>();
   for (const event of events) {
-    if (event.type === 'damaged' && event.unitId !== attack?.targetId)
+    if (event.type==='temporaryHpGained') feedback.push({unitId:event.unitId,kind:'guard',text:`+${event.amount} temporary HP`});
+    if (event.type==='temporaryHpAbsorbed' && absorbedElsewhere.has(event.unitId) && !displayed.has(event.unitId)) {
+      displayed.add(event.unitId);
+      const absorbed=events.reduce((sum,item)=>item.type==='temporaryHpAbsorbed' && item.unitId===event.unitId ? sum+item.amount : sum,0);
+      const damage=events.reduce((sum,item)=>item.type==='damaged' && item.unitId===event.unitId ? sum+item.damage : sum,0);
+      feedback.push({unitId:event.unitId,kind:'result',text:`${damage?`−${damage} HP · `:''}${absorbed} absorbed (False Life)`});
+    }
+    if (event.type === 'damaged' && event.unitId !== attack?.targetId && !absorbedElsewhere.has(event.unitId))
       feedback.push({unitId: event.unitId, kind: 'result', text: `−${event.damage}`});
     if (event.type === 'defeated') feedback.push({unitId: event.unitId, kind: 'defeat', text: 'Defeated'});
     if (event.type === 'guarded') feedback.push({unitId: event.unitId, kind: 'guard', text: 'Guarded'});

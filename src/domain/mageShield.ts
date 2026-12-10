@@ -1,4 +1,5 @@
 import type { ContentCatalog, MageShieldAbility } from '../content/types.ts';
+import { scopedFalseLifeBonus } from './falseLife.ts';
 import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope.ts';
 import { scopedScorchingRayProfile } from './scorchingRay.ts';
 import type { UnitState } from './types.ts';
@@ -18,7 +19,7 @@ export function bindMageShieldCatalog(catalog: ContentCatalog) {
   if (!Object.isFrozen(catalog) || !Object.isFrozen(catalog.abilities) || !Object.hasOwn(catalog.abilities,MAGE_SHIELD.id) ||
       catalog.abilities[MAGE_SHIELD.id] !== MAGE_SHIELD) return;
   const {classFeatBattle} = catalog as ContentCatalog & { readonly classFeatBattle?: unknown };
-  if (scopedScorchingRayProfile(catalog) || (Object.isFrozen(classFeatBattle) && hasShape(classFeatBattle,['version','mode','runId','revision']) &&
+  if (scopedScorchingRayProfile(catalog) || scopedFalseLifeBonus(catalog)!==undefined || (Object.isFrozen(classFeatBattle) && hasShape(classFeatBattle,['version','mode','runId','revision']) &&
       (classFeatBattle.version===SYNTHETIC_MAGE_SHIELD || classFeatBattle.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW) &&
       classFeatBattle.mode==='local-dungeon')) issued.add(catalog);
 }

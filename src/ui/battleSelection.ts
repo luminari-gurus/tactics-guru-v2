@@ -3,7 +3,7 @@ import type { BattleSession } from '../app/BattleSession';
 import type { Command } from '../domain/types';
 import { previewMovement } from '../domain/grid';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
-import { actionCommand, actionTargets, entangleCenters, friendlyFire, ownedAbilities, type Action } from './battleActions';
+import { actionCommand, actionTargets, entangleCenters, friendlyFire, isUiSelfTarget, ownedAbilities, type Action } from './battleActions';
 import { previewText, displayName } from './hud';
 import { targetOverlays } from './targetPreview';
 import type { RadialSliceId } from './radialGesture';
@@ -57,7 +57,7 @@ export function legalSpecials(session: BattleSession, cell: CellPosition, planMo
 function specialHasFollowUp(session: BattleSession, abilityId: AbilityId, planMove: Extract<Command, { type: 'move' }>): boolean {
   const ability = session.catalog.abilities[abilityId];
   if (!ability) return false;
-  const cells = ability.kind === 'secondWind'
+  const cells = isUiSelfTarget(ability.kind)
     ? [session.active.cell]
     : entangleCenters(session,abilityId,planMove.to) ?? actionTargets(session, abilityId).map(unit => unit.cell);
   return cells.some(cell => previewAction(session, abilityId, cell, planMove).preview?.ok === true);
@@ -287,13 +287,13 @@ export class BattleSelection {
     if (!legal) return { ok: false, message: 'Unavailable', commit: false };
     this.selectedCell = cell;
     const ability = this.session.catalog.abilities[abilityId];
-    if (this.planning && this.planMove && ability?.kind !== 'secondWind') {
+    if (this.planning && this.planMove && !isUiSelfTarget(ability?.kind)) {
       this.armFollowUp(abilityId);
       this.rememberSpecial(abilityId);
       return { ok: true, message: this.message, commit: false };
     }
     this.selectedAction = abilityId;
-    this.applyCell(ability?.kind === 'secondWind' ? this.session.active.cell : cell);
+    this.applyCell(isUiSelfTarget(ability?.kind) ? this.session.active.cell : cell);
     if (this.canConfirm()) this.rememberSpecial(abilityId);
     return { ok: this.canConfirm(), message: this.message, commit: this.canConfirm() };
   }

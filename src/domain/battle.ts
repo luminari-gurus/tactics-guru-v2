@@ -6,6 +6,7 @@ import type { BattleState, Command, CommandPreview, Replay, UnitState, Versions 
 import { hashJson, rulesContent } from './contentIdentity.ts';
 import { movementBlockSource, weakenedImmune, weakenedSource } from './effects.ts';
 import { isDraughtLedger } from './draughts.ts';
+import { FALSE_LIFE, scopedFalseLifeBonus } from './falseLife.ts';
 import { MAGE_SHIELD, mageShieldRemaining, scopedMageShieldProfile } from './mageShield.ts';
 import { ownsCleaveCatalog } from './cleave.ts';
 import { DRIVING_BASH, scopedDrivingBashProfile } from './drivingBash.ts';
@@ -57,6 +58,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (catalog.abilities[MAGE_SHIELD.id]?.kind==='mageShield' && !shieldProfile) return bad;
   const scorchingRay = scopedScorchingRayProfile(catalog);
   if (catalog.abilities[SCORCHING_RAY.id]?.kind==='scorchingRay' && !scorchingRay) return bad;
+  const falseLifeBonus=scopedFalseLifeBonus(catalog);
+  if (catalog.abilities[FALSE_LIFE.id]?.kind==='falseLife' && falseLifeBonus===undefined) return bad;
   const keys = ['format','versions','seed','rng','mapId','units','initiative','activeIndex','round','outcome','commandCount'];
   if (input !== null && typeof input === 'object' && Object.hasOwn(input, 'draughts')) keys.push('draughts');
   if (!shape(input, keys) ||
@@ -70,7 +73,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     !isIntegerIn(input.round, RULE_BOUNDS.round) || !isIntegerIn(input.commandCount, RULE_BOUNDS.commandCount) ||
     !['ongoing','playerWin','playerLoss'].includes(input.outcome as string)) return bad;
   const map = catalog.maps[input.mapId as keyof typeof catalog.maps];
-  if ((shieldProfile || scorchingRay) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
+  if ((shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
   if (entangle && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
   if (input.units.length !== map.spawns.length) return bad;
   const ids = new Set<number>(); const occupied = new Set<string>();
@@ -81,7 +84,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'guarded')) unitKeys.push('guarded');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'secondWindUsed')) unitKeys.push('secondWindUsed');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'tauntedBy')) unitKeys.push('tauntedBy');
-    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
+    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','falseLifeHp']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
     if (!shape(u, unitKeys) || (Object.hasOwn(u, 'guarded') && (u.guarded !== true || u.side !== 'player' || u.defId !== 'fighter')) ||
       (Object.hasOwn(u, 'totalDefense') && (u.totalDefense !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !scopedTotalDefenseProfile(catalog))) ||
@@ -90,6 +93,9 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
         !isIntegerIn(u.mageShield.castRound,{min:RULE_BOUNDS.round.min,max:input.round}) ||
         (u.mageShield.remaining!==0 && u.mageShield.remaining!==1 && u.mageShield.remaining!==2))) ||
       (Object.hasOwn(u,'scorchingRayUsed') && (!scorchingRay || u.scorchingRayUsed!==true || u.side!=='player' || u.defId!=='mage' || input.commandCount===0)) ||
+      (Object.hasOwn(u,'falseLifeHp') && (falseLifeBonus===undefined || u.side!=='player' || u.defId!=='mage' ||
+        input.commandCount===0 || input.outcome!=='ongoing' || !isIntegerIn(u.falseLifeHp,{min:0,max:FALSE_LIFE.die+falseLifeBonus}) ||
+        (u.hp===0 && u.falseLifeHp!==0))) ||
       (Object.hasOwn(u,'entangleUsed') && (!entangle || u.entangleUsed!==true || u.side!=='player' || u.defId!=='ranger' || input.commandCount===0)) ||
       (Object.hasOwn(u,'entangled') && (!entangle || input.outcome!=='ongoing' || u.hp===0 || input.commandCount===0 ||
         !shape(u.entangled,['sourceId','effect']) || !unitId(u.entangled.sourceId) ||
@@ -153,8 +159,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   // Neither scoped effect can exist before its owner has acted.
   const { initiative, activeIndex } = input;
   if (input.round === RULE_BOUNDS.round.min && units.some(unit =>
-    ((unit.totalDefense || unit.scorchingRayUsed) && initiative.indexOf(unit.id) > activeIndex) ||
-    (unit.scorchingRayUsed && !unit.hasActed))) return bad;
+    ((unit.totalDefense || unit.scorchingRayUsed || unit.falseLifeHp!==undefined) && initiative.indexOf(unit.id) > activeIndex) ||
+    ((unit.scorchingRayUsed || unit.falseLifeHp!==undefined) && !unit.hasActed))) return bad;
   for (const unit of units) if (unit.mageShield) {
     const { castRound, remaining } = unit.mageShield, mageIndex = initiative.indexOf(unit.id);
     const expected = mageShieldRemaining(castRound,input.round,activeIndex,mageIndex);
