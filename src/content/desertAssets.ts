@@ -1,4 +1,4 @@
-import type { AssetId, AssetRecord } from './types';
+import type { AssetId, AssetRecord } from './types.ts';
 export const desertAssets = {
   "asset:terrain_sand": {
     "id": "asset:terrain_sand",

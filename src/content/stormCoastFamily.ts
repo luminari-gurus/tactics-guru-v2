@@ -1,6 +1,6 @@
-import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants';
-import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types';
-import { BOSS_SPRITE_CANVAS } from '../geometry/canopy';
+import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants.ts';
+import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types.ts';
+import { BOSS_SPRITE_CANVAS } from '../geometry/canopy.ts';
 
 export const STORM_COAST_FAMILY_IDS = [
   'salt_rat', 'tide_crab', 'gull_harrier', 'net_caster', 'stormcaller_acolyte',

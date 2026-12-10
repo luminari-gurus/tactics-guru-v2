@@ -1,7 +1,7 @@
-import type { AbilityId, CellPosition, EnemyId, HeroId, MapId } from '../content/types';
-import type { RngState } from './rng';
-import type { RNG_VERSION, RULES_VERSION, STATE_FORMAT_VERSION, BASE_REPLAY_FORMAT_VERSION, REPLAY_FORMAT_VERSION, DRAUGHT_REPLAY_FORMAT_VERSION } from './constants';
-import type { DraughtLedger } from './draughts';
+import type { AbilityId, CellPosition, EnemyId, HeroId, MapId } from '../content/types.ts';
+import type { RngState } from './rng.ts';
+import type { RNG_VERSION, RULES_VERSION, STATE_FORMAT_VERSION, BASE_REPLAY_FORMAT_VERSION, REPLAY_FORMAT_VERSION, DRAUGHT_REPLAY_FORMAT_VERSION } from './constants.ts';
+import type { DraughtLedger } from './draughts.ts';
 export interface Versions {
   readonly rules: typeof RULES_VERSION;
   readonly rng: typeof RNG_VERSION;
@@ -49,7 +49,7 @@ export interface BattleState {
   readonly draughts?: DraughtLedger;
 }
 /** Ability identities are syntactic intent; validated content defines available profiles. */
-export type { AbilityId } from '../content/types';
+export type { AbilityId } from '../content/types.ts';
 export type Command =
   | { readonly type: 'move'; readonly unitId: number; readonly to: CellPosition }
   | { readonly type: 'drinkDraught'; readonly unitId: number }

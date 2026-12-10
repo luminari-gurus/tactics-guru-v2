@@ -1,6 +1,6 @@
-import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants';
-import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types';
-import { BOSS_SPRITE_CANVAS } from '../geometry/canopy';
+import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants.ts';
+import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types.ts';
+import { BOSS_SPRITE_CANVAS } from '../geometry/canopy.ts';
 
 export const WINTER_TUNDRA_FAMILY_IDS = [
   'frost_gnawer', 'icebound_raider', 'snowblind_crow', 'drift_archer', 'rime_shaman',

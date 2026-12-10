@@ -1,6 +1,6 @@
-import { ORIGINAL_TERRAIN_TEXTURE_SPEC } from './constants';
-import type { GeneratedBattlefieldSource } from './battlefieldTypes';
-import type { AssetRecord, ContentCatalog, TerrainRecord } from './types';
+import { ORIGINAL_TERRAIN_TEXTURE_SPEC } from './constants.ts';
+import type { GeneratedBattlefieldSource } from './battlefieldTypes.ts';
+import type { AssetRecord, ContentCatalog, TerrainRecord } from './types.ts';
 
 function material(id: 'mud' | 'ash' | 'lava', sourceSha256: string, prompt: string): AssetRecord {
   const textureSpec = ORIGINAL_TERRAIN_TEXTURE_SPEC;

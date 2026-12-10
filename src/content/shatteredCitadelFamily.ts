@@ -1,6 +1,6 @@
-import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants';
-import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types';
-import { BOSS_SPRITE_CANVAS } from '../geometry/canopy';
+import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants.ts';
+import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types.ts';
+import { BOSS_SPRITE_CANVAS } from '../geometry/canopy.ts';
 
 export const SHATTERED_CITADEL_FAMILY_IDS = [
   'ruin_squire', 'crossbow_levy', 'rubble_imp', 'gate_warden', 'siege_engineer',

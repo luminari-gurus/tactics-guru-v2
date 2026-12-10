@@ -1,6 +1,6 @@
-import type { ContentCatalog, DrivingBashAbility } from '../content/types';
-import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
-import { hasShape } from './validation';
+import type { ContentCatalog, DrivingBashAbility } from '../content/types.ts';
+import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope.ts';
+import { hasShape } from './validation.ts';
 
 export const DRIVING_BASH_CANDIDATE = 'class-feat:fighter:driving-bash';
 export const DRIVING_BASH = Object.freeze({

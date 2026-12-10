@@ -1,4 +1,4 @@
-import type { AppRoute } from '../app/routes';
+import type { AppRoute } from '../app/routes.ts';
 
 export const APPLICATION_LOAD_FAILURE_EVENT = 'tactics:application-load-failure';
 export const APPLICATION_LOAD_FILES_META = 'tactics-application-load-files';

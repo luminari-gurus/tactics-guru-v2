@@ -1,21 +1,21 @@
-import { CONTENT_BOUNDS, ENEMY_IDS, HERO_IDS } from '../content/constants';
-import type { ContentCatalog } from '../content/types';
-import { RNG_VERSION, RNG_WARMUP_DRAWS, RULES_VERSION, RULE_BOUNDS, STATE_FORMAT_VERSION, BASE_REPLAY_FORMAT_VERSION, REPLAY_FORMAT_VERSION, DRAUGHT_REPLAY_FORMAT_VERSION, HEAL_GOBLIN_CAST_LIMIT, UINT32_RANGE } from './constants';
-import { isIntegerIn, isRngState } from './rng';
-import type { BattleState, Command, CommandPreview, Replay, UnitState, Versions } from './types';
-import { hashJson, rulesContent } from './contentIdentity';
-import { movementBlockSource, weakenedImmune, weakenedSource } from './effects';
-import { isDraughtLedger } from './draughts';
-import { MAGE_SHIELD, mageShieldRemaining, scopedMageShieldProfile } from './mageShield';
-import { ownsCleaveCatalog } from './cleave';
-import { DRIVING_BASH, scopedDrivingBashProfile } from './drivingBash';
-import { MANYSHOT, scopedManyshotProfile } from './manyshot';
-import { ENTANGLE, entangleSource, scopedEntangleProfile } from './entangle';
-import { ownsScopedPointBlankShot } from './pointBlankShot';
-import { ownsScopedRapidShot, RAPID_SHOT } from './rapidShot';
-import { scopedTotalDefenseProfile } from './totalDefense';
+import { CONTENT_BOUNDS, ENEMY_IDS, HERO_IDS } from '../content/constants.ts';
+import type { ContentCatalog } from '../content/types.ts';
+import { RNG_VERSION, RNG_WARMUP_DRAWS, RULES_VERSION, RULE_BOUNDS, STATE_FORMAT_VERSION, BASE_REPLAY_FORMAT_VERSION, REPLAY_FORMAT_VERSION, DRAUGHT_REPLAY_FORMAT_VERSION, HEAL_GOBLIN_CAST_LIMIT, UINT32_RANGE } from './constants.ts';
+import { isIntegerIn, isRngState } from './rng.ts';
+import type { BattleState, Command, CommandPreview, Replay, UnitState, Versions } from './types.ts';
+import { hashJson, rulesContent } from './contentIdentity.ts';
+import { movementBlockSource, weakenedImmune, weakenedSource } from './effects.ts';
+import { isDraughtLedger } from './draughts.ts';
+import { MAGE_SHIELD, mageShieldRemaining, scopedMageShieldProfile } from './mageShield.ts';
+import { ownsCleaveCatalog } from './cleave.ts';
+import { DRIVING_BASH, scopedDrivingBashProfile } from './drivingBash.ts';
+import { MANYSHOT, scopedManyshotProfile } from './manyshot.ts';
+import { ENTANGLE, entangleSource, scopedEntangleProfile } from './entangle.ts';
+import { ownsScopedPointBlankShot } from './pointBlankShot.ts';
+import { ownsScopedRapidShot, RAPID_SHOT } from './rapidShot.ts';
+import { scopedTotalDefenseProfile } from './totalDefense.ts';
 
-import { hasShape as shape, isDenseArray } from './validation';
+import { hasShape as shape, isDenseArray } from './validation.ts';
 function cell(v: unknown): v is { x: number; y: number } {
   return shape(v, ['x','y']) && isIntegerIn(v.x, CONTENT_BOUNDS.coordinate) && isIntegerIn(v.y, CONTENT_BOUNDS.coordinate);
 }
