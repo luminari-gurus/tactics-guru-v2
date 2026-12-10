@@ -2,17 +2,20 @@ import { afterEach, assert, it, expect, vi } from 'vitest';
 import { HERO_IDS } from '../../src/content/constants';
 import type { AbilityId, ContentCatalog } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFrostSnareBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFrostSnareBattle, projectSyntheticPowerAttackBattle } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { previewAbility } from '../../src/domain/combat';
 import { emptyItemOwnership } from '../../src/domain/items';
 import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot, freshLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
+import { rollDie, seedRng } from '../../src/domain/rng';
 import { progressHero, projectProgression, type ProgressHero } from '../../src/domain/progression';
 import { decodeShortRunFeatSnapshot, encodeShortRunFeatSnapshot } from '../../src/domain/shortRunFeatEnvelope';
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
+import { createDungeonStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
+import { localDungeonFeatAuthority } from '../../src/persistence/localDungeonFeatAuthority';
 import { createRunStorage, RUN_STORAGE_KEYS } from '../../src/persistence/runStorage';
 import { shortRunFeatAuthority } from '../../src/persistence/shortRunFeatAuthority';
 import { runContext } from '../helpers/runItemFixtures';
@@ -355,4 +358,111 @@ it('resolves only a selected Frost Snare in a reviewed synthetic Mage ledger',as
   const legacyParty=HERO_IDS.map(id=>progressHero(id,180,10,base));
   const legacy=projectProgression(legacyParty,base), original=preparedBattle({catalog:legacy,party:legacyParty});
   expect(dispatch(original.advance(original.fighter,3),snare,legacy).ok).toBe(true);
+});
+
+const power = { ...guarded, abilityId:'ability:power_attack' } as const;
+const basic = { ...guarded, abilityId:'ability:basic_attack' } as const;
+const powerId = 'class-feat:fighter:power-attack', defenseId = 'class-feat:fighter:total-defense';
+const fighterL4Scope = { ...scope, mode:'local-dungeon', runId:'fighter-level-four' } as const;
+
+async function fighterL4Fixture(selected?: typeof powerId | typeof defenseId, prior:typeof ids[number]=ids[0]) {
+  const scope=fighterL4Scope, fresh=freshLocalDungeonFeatSnapshot(scope.runId,17);
+  const party=fresh.party.map(hero=>hero.heroId==='fighter'?{...hero,xp:360}:hero);
+  const context={...scope,revision:selected?6:5,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const featText=encodeClassFeatSave(party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,picks:heroId==='fighter'
+    ? [{earnedTier:2,candidateId:prior},...(selected?[{earnedTier:4,candidateId:selected}]:[])] : []})),context);
+  assert(featText.ok);
+  const text=encodeLocalDungeonFeatSnapshot({...fresh,party,world:{...fresh.world,revision:context.revision},featText:featText.text},scope);
+  assert(text);
+  const writes:string[]=[];
+  const store={getItem:(key:string)=>key===DUNGEON_KEYS.primary?text:null,
+    setItem:(key:string)=>{writes.push(key);},removeItem:()=>{throw Error('not part of a denied choice');}};
+  const authority=localDungeonFeatAuthority(createDungeonStorage(()=>store),scope,{
+    localOnly:()=>true,option:(ctx,heroId,id)=>admitClassFeatCombatOption(context,ctx,base,heroId,id),
+  });
+  const saved=decodeLocalDungeonFeatSnapshot(text,scope); const source=await authority.read(); assert(saved && source);
+  return { authority, writes, admission:{...scope,revision:context.revision,checkpoint:source.checkpoint},
+    source:{...source,party:saved.snapshot.party} };
+}
+
+it('blocks both Fighter L4 choices, forbidding a one-option tier and unselected strikes',async()=>{
+  const f=await fighterL4Fixture();
+  const view=projectClassFeatBattle(f.admission,f.source,base); assert(view);
+  expect(projectSyntheticPowerAttackBattle(f.admission,f.source,base)).toBeNull();
+  expect(view.party[0].learned).toEqual(['ability:basic_attack','ability:guarded_strike','ability:second_wind']);
+  expect(dispatch(preparedBattle(view).fighter,power,view.catalog)).toEqual({ok:false,reason:'unknownAbility'});
+  for (const candidateId of [powerId,defenseId]) {
+    expect(await commitClassFeatChoice(f.authority,{
+      mode:fighterL4Scope.mode,runId:fighterL4Scope.runId,revision:5,heroId:'fighter',earnedTier:4,candidateId,
+    })).toEqual({ok:false,reason:'optionNotActive'});
+  }
+  expect(f.writes).toEqual([]);
+  const defense=await fighterL4Fixture(defenseId);
+  expect(projectSyntheticPowerAttackBattle(defense.admission,defense.source,base)).toBeNull();
+  expect(projectClassFeatBattle(defense.admission,defense.source,base)).toBeNull();
+});
+
+function seededFace(face:number) {
+  for (let seed=0;seed<1_000;seed++) {
+    const rng=seedRng(seed);
+    if (rollDie(rng,20).value===face) return rng;
+  }
+  throw Error('No test seed found for this face');
+}
+
+it('trades accuracy before the roll for bounded damage from an exact synthetic Fighter L4 pick',async()=>{
+  const f=await fighterL4Fixture(powerId,ids[1]);
+  expect(projectClassFeatBattle(f.admission,f.source,base)).toBeNull();
+  expect(projectSyntheticPowerAttackBattle({...f.admission,revision:5},f.source,base)).toBeNull();
+  const view=projectSyntheticPowerAttackBattle(f.admission,f.source,base); assert(view);
+  const { catalog }=view, {initial,fighter,log,advance}=preparedBattle(view);
+  expect(view.party[0].learned).toEqual(['ability:basic_attack','ability:guarded_strike','ability:power_attack','ability:taunt']);
+  const ordinary=previewAbility(fighter,basic,catalog), paid=previewAbility(fighter,power,catalog);
+  assert(ordinary.ok && 'bonus' in ordinary && paid.ok && 'bonus' in paid);
+  expect(paid).toMatchObject({bonus:ordinary.bonus-2,armorClass:ordinary.armorClass,
+    damage:ordinary.damage+2,criticalDamage:ordinary.criticalDamage+4});
+  expect(previewAbility(fighter,guarded,catalog)).toMatchObject({ok:true,damage:ordinary.damage});
+
+  const sameSide={...power,target:{unitId:2}}, distant={...power,target:{unitId:5}}, cell={...power,target:{cell:{x:1,y:7}}};
+  expect(dispatch(fighter,sameSide,catalog)).toEqual({ok:false,reason:'sameSide'});
+  expect(dispatch(fighter,distant,catalog)).toEqual({ok:false,reason:'outOfRange'});
+  expect(dispatch(fighter,cell,catalog)).toEqual({ok:false,reason:'wrongTargetKind'});
+  const ranger=advance(fighter,2);
+  expect(dispatch(ranger,{...power,unitId:2},catalog)).toEqual({ok:false,reason:'abilityNotOwned'});
+
+  const threshold=ordinary.armorClass-ordinary.bonus;
+  for (const [face,result,damage] of [[1,'miss',0],[threshold,'miss',0],
+    [threshold+2,'hit',paid.damage],[20,'critical',paid.criticalDamage]] as const) {
+    const snapshot={...fighter,rng:seededFace(face)}, before=structuredClone(snapshot);
+    expect(previewAbility(snapshot,power,catalog)).toEqual(paid);
+    const struck=dispatch(snapshot,power,catalog); assert(struck.ok);
+    expect(struck.events.find(event=>event.type==='attackRolled')).toMatchObject({natural:face,bonus:paid.bonus,result});
+    expect(struck.events.find(event=>event.type==='damaged')).toEqual(damage===0?undefined:
+      {type:'damaged',unitId:4,damage,hp:Math.max(0,snapshot.units.find(unit=>unit.id===4)!.hp-damage)});
+    expect(struck.state.rng).toEqual(rollDie(snapshot.rng,20).rng);
+    expect(struck.state.units.find(unit=>unit.id===1)).toMatchObject({hasActed:true});
+    expect(struck.state.units.find(unit=>unit.id===1)?.guarded).toBeUndefined();
+    expect(dispatch(struck.state,power,catalog)).toEqual({ok:false,reason:'alreadyActed'});
+    expect(snapshot).toEqual(before);
+    if (face===threshold) {
+      const normal=dispatch(snapshot,basic,catalog); assert(normal.ok);
+      expect(normal.events.find(event=>event.type==='attackRolled')).toMatchObject({result:'hit'});
+    }
+  }
+
+  const {log:replayLog}=preparedBattle(view);
+  const accepted=dispatch(fighter,power,catalog); assert(accepted.ok);
+  expect(replayCommandSequence(initial,[...replayLog,power],catalog)).toMatchObject({ok:true,state:accepted.state});
+  const {classFeatBattle:_,...untagged}=catalog;
+  const disabled=preparedBattle({catalog:untagged,party:view.party});
+  expect(dispatch(disabled.fighter,power,untagged)).toEqual({ok:false,reason:'unknownAbility'});
+  const profile=catalog.abilities[power.abilityId]; assert(profile?.kind==='powerAttack');
+  const copied={...catalog,abilities:{...catalog.abilities,[power.abilityId]:{...profile,owners:[...profile.owners]}}};
+  expect(contentVersion(copied)).toBe(contentVersion(catalog));
+  expect(dispatch(fighter,power,copied)).toEqual(accepted);
+  const altered={...catalog,abilities:{...catalog.abilities,[power.abilityId]:{...profile,rangeMax:2}}};
+  const forged=preparedBattle({catalog:altered,party:view.party});
+  expect(dispatch(forged.fighter,power,altered)).toEqual({ok:false,reason:'unknownAbility'});
+  expect(readBattleState(accepted.state,untagged).ok).toBe(false);
+  expect(base.abilities[power.abilityId]).toBeUndefined();
 });

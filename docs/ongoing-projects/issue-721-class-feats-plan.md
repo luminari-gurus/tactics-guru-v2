@@ -211,6 +211,39 @@ the existing short-run choice authority, reloads it and executes only the
 chosen action through shared preview and dispatch. The actual player/HUD
 journey remains required before rollout.
 
+### Fighter L4: Power Attack / Total Defense
+
+The 3.5E SRD's [Power Attack](https://www.d20srd.org/srd/feats.htm#powerAttack)
+declares a melee attack penalty before rolling and adds the same amount to
+melee damage, bounded by base attack bonus. It requires Strength 13 and has
+different weapon-grip and light-weapon rules. This game has no corresponding
+attributes, base attack bonus, grip or melee weapon categories. The Fighter's
+L4 pick stands in for those unavailable prerequisites; either L2 pick can
+precede it. Use one standard melee action against one living adjacent enemy
+with ordinary targeting. Choosing Power Attack fixes the trade at **−2
+accuracy / +2 damage** before the existing d20 roll. The existing critical
+multiplier applies to the resulting damage. No toggle, unpenalized bonus,
+additional roll, persistent modifier, or weapon-specific multiplier. Basic
+Attack and Guarded Strike remain distinct choices: the two-point trade can
+lose a hit near the AC boundary, but adds two damage when both strikes hit.
+
+The SRD's [Total Defense](https://www.d20srd.org/srd/combat/actionsInCombat.htm#totalDefense)
+is one standard action, self only, giving **+4 dodge AC** immediately for one
+round. Translate that to until the start of the Fighter's next turn, or defeat
+if earlier, not the global round counter. It consumes the attack action,
+does not stack with Guarded Strike, and neither heals nor stops automatic-hit
+damage. The SRD excludes opportunity attacks while defending; the game has
+no opportunity-attack subsystem to modify here. It can protect against
+several attacks, but spends the turn's attack on defense.
+
+D1b1 under [#740](https://github.com/luminari-gurus/tactics-guru-v2/issues/740)
+implements Power Attack only in an explicit synthetic local Dungeon combat
+projection with a selected L4 ledger entry. It shares existing melee preview,
+action spending, deterministic resolution and replay. Normal combat
+projection and the choice writer continue to refuse both L4 candidates.
+D1b2 will implement Total Defense and prove the actual pair before any L4
+choice is eligible. Neither increment enables a production start.
+
 ## Ranger mechanics, first increment
 
 E1a under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)
