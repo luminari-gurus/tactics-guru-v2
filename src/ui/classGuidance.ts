@@ -22,6 +22,7 @@ function skillTip(ability: Ability, hero: HeroId, catalog: ContentCatalog): Clas
   let text: string;
   switch (ability.kind) {
     case 'shieldBash': return null;
+    case 'rapidShot':
     case 'powerAttack':
     case 'totalDefense': return null; // No public entry; player guidance belongs with gated rollout.
     case 'attack':

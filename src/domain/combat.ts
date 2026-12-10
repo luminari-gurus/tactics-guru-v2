@@ -7,6 +7,7 @@ import { previewPush } from './forcedMovement';
 import { POWER_ATTACK, isScopedPowerAttack } from './powerAttack';
 import { syntheticPointBlankBonus } from './pointBlankShot';
 import { rollDie } from './rng';
+import { RAPID_SHOT } from './rapidShot';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
 import { scopedTotalDefenseProfile } from './totalDefense';
 import type { BattleEvent, BattleState, Command, CommandResult, Rejection, UnitState } from './types';
@@ -16,7 +17,8 @@ const elevation = (catalog: ContentCatalog, state: BattleState, u: UnitState) =>
   catalog.maps[state.mapId].cells.find(c => c.x === u.cell.x && c.y === u.cell.y)!.elevation;
 export type AttackPreview = { readonly ok: true; readonly command: Extract<Command, { type: 'useAbility' }>; readonly targetId: number;
   readonly bonus: number; readonly armorClass: number; readonly damage: number; readonly criticalDamage: number; readonly markBonus?: number;
-  readonly formationBonus?: number; readonly push?: ReturnType<typeof previewPush> };
+  readonly formationBonus?: number; readonly push?: ReturnType<typeof previewPush>;
+  readonly rapidShot?: { readonly shots:2; readonly followUpBonus:number } };
 /** Legality and every number resolution uses; no RNG access. Target checks follow TargetingService.gd:28-49. */
 export function previewAttack(state: unknown, input: unknown, catalog: ContentCatalog): AttackPreview | Rejection {
   const intent = previewCommand(state, input, catalog); if (!intent.ok) return intent;
@@ -27,11 +29,13 @@ export function previewAttack(state: unknown, input: unknown, catalog: ContentCa
   if (actor.hasActed) return { ok: false, reason: 'alreadyActed' };
   if (!Object.hasOwn(catalog.abilities, command.abilityId)) return { ok: false, reason: 'unknownAbility' };
   const profile = catalog.abilities[command.abilityId];
-  if (profile.kind !== 'attack' && profile.kind !== 'guardedAttack' && profile.kind !== 'shieldBash' && profile.kind !== 'powerAttack')
+  if (profile.kind !== 'attack' && profile.kind !== 'guardedAttack' && profile.kind !== 'shieldBash' && profile.kind !== 'powerAttack' && profile.kind !== 'rapidShot')
     return { ok: false, reason: 'wrongTargetKind' };
   if (profile.kind === 'powerAttack' && (command.abilityId !== POWER_ATTACK.id || !isScopedPowerAttack(catalog, profile)))
     return { ok: false, reason: 'unknownAbility' };
+  if (profile.kind === 'rapidShot' && command.abilityId !== RAPID_SHOT.id) return {ok:false,reason:'unknownAbility'};
   if (!profile.owners.includes(actor.defId)) return { ok: false, reason: 'abilityNotOwned' };
+  if (profile.kind === 'rapidShot' && actor.hasMoved) return {ok:false,reason:'alreadyMoved'};
   if (!('unitId' in command.target)) return { ok: false, reason: 'wrongTargetKind' };
   const targetId = command.target.unitId;
   const target = snapshot.units.find(u => u.id === targetId);
@@ -52,14 +56,20 @@ export function previewAttack(state: unknown, input: unknown, catalog: ContentCa
   const markProfile = marker && Object.values(catalog.abilities).find(a => a.kind === 'markTarget' && a.owners.includes(marker.defId));
   const markBonus = markProfile?.kind === 'markTarget' ? markProfile.accuracyBonus : 0;
   const formationBonus = formationAccuracy(actor, snapshot.units);
-  return { ok: true, command, targetId, bonus: combatStats(actor, catalog, profile.kind === 'guardedAttack').accuracy + height + markBonus + formationBonus - trade + closeShot,
+  const bonus = combatStats(actor, catalog, profile.kind === 'guardedAttack').accuracy + height + markBonus + formationBonus - trade +
+    closeShot - (profile.kind === 'rapidShot' ? profile.attackPenalty : 0);
+  return { ok: true, command, targetId, bonus,
+    ...(profile.kind === 'rapidShot' ? { rapidShot:{shots:2 as const,followUpBonus:bonus-markBonus} } : {}),
     ...(formationBonus ? { formationBonus } : {}),
     ...(profile.kind === 'shieldBash' ? { push: previewPush(snapshot, actor, target, catalog) } : {}),
     ...(markBonus ? { markBonus } : {}),
     armorClass: combatStats(target, catalog).armorClass,
     damage, criticalDamage: damage * CRITICAL_DAMAGE_MULTIPLIER };
 }
-/** One d20 from the snapshot RNG; acting never ends the turn. The target was living, so HP 0 here is its one defeat. */
+function attackResult(natural:number,total:number,armorClass:number) {
+  return natural === NATURAL_CRITICAL ? 'critical' : natural !== NATURAL_AUTO_MISS && total >= armorClass ? 'hit' : 'miss';
+}
+/** One d20 for ordinary attacks; acting never ends the turn. A newly defeated target emits one defeat. */
 export function resolveAttack(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
   const intent = previewCommand(state, input, catalog);
   if (!intent.ok) return intent;
@@ -76,11 +86,12 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   const preview = previewAttack(state, input, catalog); if (!preview.ok) return preview;
   const checked = readBattleState(state, catalog); if (!checked.ok) return checked;
   const snapshot = checked.state; const { command, targetId } = preview;
+  if (preview.rapidShot) return resolveRapidShot(snapshot,preview,preview.rapidShot.followUpBonus);
   let roll: ReturnType<typeof rollDie>;
   // A validated RNG throws only when its cursor runs out, which a redraw can reach one step early.
   try { roll = rollDie(snapshot.rng, D20_SIDES); } catch { return { ok: false, reason: 'invalidState' }; }
   const total = roll.value + preview.bonus;
-  const result = roll.value === NATURAL_CRITICAL ? 'critical' : roll.value !== NATURAL_AUTO_MISS && total >= preview.armorClass ? 'hit' : 'miss';
+  const result = attackResult(roll.value,total,preview.armorClass);
   const damage = result === 'critical' ? preview.criticalDamage : result === 'hit' ? preview.damage : 0;
   const hp = Math.max(RULE_BOUNDS.hp.min, snapshot.units.find(u => u.id === targetId)!.hp - damage);
   const grantsGuard = catalog.abilities[command.abilityId].kind === 'guardedAttack';
@@ -106,6 +117,39 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   units = clearDefeatedControlEffects(units, events);
   if (outcome !== 'ongoing') events.push({ type: 'battleEnded', outcome });
   return { ok: true, state: { ...snapshot, rng: roll.rng, units, outcome, commandCount: snapshot.commandCount + 1 }, events };
+}
+
+/** Reserve both rolls before spending anything; never redirect an unused second arrow. */
+function resolveRapidShot(snapshot:BattleState, preview:AttackPreview, followUpBonus:number): CommandResult {
+  let first:ReturnType<typeof rollDie>, second:ReturnType<typeof rollDie>;
+  try { first=rollDie(snapshot.rng,D20_SIDES); second=rollDie(first.rng,D20_SIDES); }
+  catch { return {ok:false,reason:'invalidState'}; }
+  const {command,targetId,armorClass}=preview;
+  const events:BattleEvent[]=[{type:'abilityUsed',unitId:command.unitId,abilityId:command.abilityId,target:command.target}];
+  let target=snapshot.units.find(unit=>unit.id===targetId)!;
+  for (const [index,roll] of [first,second].entries()) {
+    if (target.hp===0) break;
+    const bonus=index===0?preview.bonus:followUpBonus, total=roll.value+bonus;
+    const result=attackResult(roll.value,total,armorClass);
+    events.push({type:'attackRolled',unitId:command.unitId,targetId,natural:roll.value,bonus,total,armorClass,result});
+    if (index===0 && preview.markBonus) {
+      events.push({type:'markConsumed',unitId:targetId,sourceId:target.markedBy!});
+      target=removeMark(target);
+    }
+    const damage=result==='critical'?preview.criticalDamage:result==='hit'?preview.damage:0;
+    if (damage>0) {
+      const hp=Math.max(0,target.hp-damage);
+      target={...target,hp};
+      events.push({type:'damaged',unitId:targetId,damage,hp});
+      if (hp===0) events.push({type:'defeated',unitId:targetId});
+    }
+  }
+  let units=snapshot.units.map(unit=>clearDefeatedDefenses(unit.id===command.unitId
+    ? {...unit,hasActed:true,hasMoved:true} : unit.id===target.id?target:unit));
+  units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
+  const outcome=units.some(unit=>unit.side==='enemy' && unit.hp>0)?'ongoing':'playerWin';
+  if (outcome!=='ongoing') events.push({type:'battleEnded',outcome});
+  return {ok:true,state:{...snapshot,units,outcome,rng:second.rng,commandCount:snapshot.commandCount+1},events};
 }
 
 export type MagicMissilePreview = { readonly ok: true; readonly command: Extract<Command, { type: 'useAbility' }>;

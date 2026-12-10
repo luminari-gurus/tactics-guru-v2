@@ -7,6 +7,7 @@ import { hashJson, rulesContent } from './contentIdentity';
 import { movementBlockSource, weakenedImmune, weakenedSource } from './effects';
 import { isDraughtLedger } from './draughts';
 import { ownsSyntheticPointBlankShot } from './pointBlankShot';
+import { ownsSyntheticRapidShot, RAPID_SHOT } from './rapidShot';
 import { scopedTotalDefenseProfile } from './totalDefense';
 
 import { hasShape as shape, isDenseArray } from './validation';
@@ -38,6 +39,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   const bad = { ok: false, reason: 'invalidState' } as const;
   // A passive cannot silently disappear when a copied scope has the same hash.
   if (Object.hasOwn(catalog,'classFeatPassive') && !ownsSyntheticPointBlankShot(catalog)) return bad;
+  if (catalog.abilities[RAPID_SHOT.id]?.kind === 'rapidShot' && !ownsSyntheticRapidShot(catalog)) return bad;
   const keys = ['format','versions','seed','rng','mapId','units','initiative','activeIndex','round','outcome','commandCount'];
   if (input !== null && typeof input === 'object' && Object.hasOwn(input, 'draughts')) keys.push('draughts');
   if (!shape(input, keys) ||

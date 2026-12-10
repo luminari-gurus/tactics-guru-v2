@@ -2,12 +2,13 @@ import { afterEach, assert, it, expect, vi } from 'vitest';
 import { HERO_IDS } from '../../src/content/constants';
 import type { AbilityId, ContentCatalog } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFrostSnareBattle, projectSyntheticPointBlankBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFrostSnareBattle, projectSyntheticPointBlankBattle, projectSyntheticRapidShotBattle } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { CLASS_FEAT_PROGRESSION_VERSION, chooseClassFeatCandidate, freshClassFeatLedger, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { previewAbility } from '../../src/domain/combat';
 import { combatStats } from '../../src/domain/effects';
+import { RNG_WARMUP_DRAWS, RULE_BOUNDS, UINT32_RANGE } from '../../src/domain/constants';
 import { emptyItemOwnership } from '../../src/domain/items';
 import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot, freshLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
 import { rollDie, seedRng } from '../../src/domain/rng';
@@ -774,4 +775,123 @@ it('does not change selected Pinning Shot into an attack or a damage bonus',asyn
   expect(cast.state.rng).toEqual(ranger.rng);
   expect(cast.state.units.map(u=>u.hp)).toEqual(ranger.units.map(u=>u.hp));
   expect(cast.events).toContainEqual({type:'movementBlocked',unitId:6,sourceId:2,abilityId:pin.abilityId});
+});
+
+const rapidAttack = { ...highShot, abilityId:'ability:rapid_shot' } as const;
+const rangerMove = { type:'move', unitId:2, to:{x:2,y:6} } as const;
+function seededArrows(firstFace:number, secondFace:number) {
+  for (let seed=0;seed<5_000;seed++) {
+    const rng=seedRng(seed), first=rollDie(rng,20), second=rollDie(first.rng,20);
+    if (first.value===firstFace && second.value===secondFace) return rng;
+  }
+  throw Error('No seed for the ordered pair');
+}
+
+it('keeps Rapid Shot scoped to the selected Ranger witness and fails closed on unissued replay catalogs',async()=>{
+  const pending=await rangerL4Fixture(), passive=await rangerL4Fixture(pointBlank), choice=await rangerL4Fixture(rapid);
+  expect(projectSyntheticRapidShotBattle(pending.admission,pending.source,base)).toBeNull();
+  expect(projectSyntheticRapidShotBattle(passive.admission,passive.source,base)).toBeNull();
+  expect(projectClassFeatBattle(choice.admission,choice.source,base)).toBeNull();
+  expect(projectSyntheticRapidShotBattle(choice.admission,{...choice.source,phase:'reward'},base)).toBeNull();
+  expect(projectSyntheticRapidShotBattle({...choice.admission,revision:5},choice.source,base)).toBeNull();
+  for (const id of [pointBlank,rapid])
+    expect(await commitClassFeatChoice(pending.authority,{
+      mode:rangerL4Scope.mode,runId:rangerL4Scope.runId,revision:5,heroId:'ranger',earnedTier:4,candidateId:id,
+    })).toEqual({ok:false,reason:'optionNotActive'});
+  expect(pending.writes).toEqual([]);
+
+  const view=projectSyntheticRapidShotBattle(choice.admission,choice.source,base); assert(view);
+  const {catalog}=view, {fighter,advance,initial,log}=preparedBattle(view), ranger=advance(fighter,2);
+  expect(view.party[1].learned).toEqual(['ability:basic_attack','ability:high_shot','ability:mark_target','ability:rapid_shot']);
+  expect(catalog).not.toHaveProperty('classFeatPassive');
+  const unissued={...catalog,classFeatBattle:{...catalog.classFeatBattle}};
+  expect(contentVersion(unissued)).toBe(contentVersion(catalog));
+  expect(readBattleState(initial,unissued).ok).toBe(false);
+  expect(replayCommandSequence(initial,[...log,highShot],unissued)).toMatchObject({ok:false,reason:'invalidReplay'});
+  const copy={...catalog,abilities:{...catalog.abilities}};
+  const accepted=dispatch(ranger,rapidAttack,catalog); assert(accepted.ok);
+  expect(dispatch(ranger,rapidAttack,copy)).toEqual(accepted);
+  expect(replayCommandSequence(initial,[...log,rapidAttack],catalog)).toMatchObject({ok:true,state:accepted.state});
+
+  // A previously legal custom attack sharing the reserved name still behaves
+  // as an ordinary attack; it cannot be overwritten by the synthetic grant.
+  const custom={...base,abilities:{...base.abilities,[rapidAttack.abilityId]:{
+    ...base.abilities[highShot.abilityId],id:rapidAttack.abilityId}}};
+  expect(projectSyntheticRapidShotBattle(choice.admission,choice.source,custom)).toBeNull();
+  const old=preparedBattle({catalog:custom,party:view.party});
+  const oldRanger=old.advance(old.fighter,2), shot=dispatch(oldRanger,rapidAttack,custom); assert(shot.ok);
+  expect(shot.events.filter(event=>event.type==='attackRolled')).toHaveLength(1);
+  expect(shot.state.units.find(unit=>unit.id===2)).toMatchObject({hasMoved:false,hasActed:true});
+});
+
+it('fires ordered same-target arrows with both budgets and consumes Mark on the first miss only',async()=>{
+  const f=await rangerL4Fixture(rapid);
+  const mapBase=(base as ContentCatalog).maps[map.id];
+  const raised={...base,maps:{...base.maps,[map.id]:{...mapBase,
+    cells:mapBase.cells.map(cell=>({...cell,elevation:cell.x===2&&cell.y===7?1:0}))}}};
+  const view=projectSyntheticRapidShotBattle(f.admission,f.source,raised); assert(view);
+  const {catalog}=view, battle=preparedBattle(view), active=battle.advance(battle.fighter,2);
+  const rapidPreview=previewAbility(active,rapidAttack,catalog), highPreview=previewAbility(active,highShot,catalog);
+  assert(rapidPreview.ok && 'bonus' in rapidPreview && highPreview.ok && 'bonus' in highPreview);
+  expect(rapidPreview).toMatchObject({bonus:highPreview.bonus-2, damage:highPreview.damage-2,
+    rapidShot:{shots:2,followUpBonus:highPreview.bonus-2}});
+
+  const moved=dispatch(active,rangerMove,catalog); assert(moved.ok);
+  expect(dispatch(moved.state,rapidAttack,catalog)).toEqual({ok:false,reason:'alreadyMoved'});
+  expect(dispatch(active,{...rapidAttack,target:{unitId:4}},catalog)).toEqual({ok:false,reason:'outOfRange'});
+  expect(dispatch(active,{...rapidAttack,target:{unitId:5}},catalog)).toEqual({ok:false,reason:'blockedLos'});
+  expect(dispatch(active,{...rapidAttack,target:{unitId:1}},catalog)).toEqual({ok:false,reason:'sameSide'});
+  expect(dispatch(active,{...rapidAttack,target:{missileTargets:[6,4]}},catalog)).toEqual({ok:false,reason:'wrongTargetKind'});
+  expect(dispatch(battle.fighter,{...rapidAttack,unitId:1},catalog)).toEqual({ok:false,reason:'abilityNotOwned'});
+
+  const marked=dispatch(active,mark,catalog); assert(marked.ok);
+  const markedTurn=battle.advance(marked.state,2,true), rng=seededArrows(1,20);
+  const before={...markedTurn,rng}, original=structuredClone(before);
+  const preview=previewAbility(before,rapidAttack,catalog);
+  expect(preview).toMatchObject({ok:true,bonus:rapidPreview.bonus+2,markBonus:2,
+    rapidShot:{shots:2,followUpBonus:rapidPreview.bonus}});
+  expect(before).toEqual(original);
+  const struck=dispatch(before,rapidAttack,catalog); assert(struck.ok);
+  expect(before).toEqual(original);
+  expect(struck.state.rng).toEqual(rollDie(rollDie(rng,20).rng,20).rng);
+  const actorBefore=before.units.find(unit=>unit.id===2)!, actor=struck.state.units.find(unit=>unit.id===2)!;
+  expect(actor).toEqual({...actorBefore,hasMoved:true,hasActed:true});
+  expect(struck.state.commandCount).toBe(before.commandCount+1);
+  expect(struck.events.map(event=>event.type)).toEqual(['abilityUsed','attackRolled','markConsumed','attackRolled','damaged']);
+  expect(struck.events.filter(event=>event.type==='attackRolled')).toMatchObject([
+    {targetId:6,natural:1,bonus:rapidPreview.bonus+2,result:'miss'},
+    {targetId:6,natural:20,bonus:rapidPreview.bonus,result:'critical'},
+  ]);
+  expect(struck.events).toContainEqual({type:'damaged',unitId:6,damage:rapidPreview.criticalDamage,hp:1});
+  expect(struck.state.units.find(unit=>unit.id===6)?.markedBy).toBeUndefined();
+  expect(dispatch(struck.state,rapidAttack,catalog)).toEqual({ok:false,reason:'alreadyActed'});
+  expect(dispatch(struck.state,rangerMove,catalog)).toEqual({ok:false,reason:'alreadyMoved'});
+  const next=battle.advance(struck.state,2,true).units.find(unit=>unit.id===2);
+  expect(next).toMatchObject({hasActed:false,hasMoved:false});
+});
+
+it('reserves both seeded rolls without redirecting or duplicating defeat, and rejects exhaustion atomically',async()=>{
+  const f=await rangerL4Fixture(rapid), view=projectSyntheticRapidShotBattle(f.admission,f.source,base); assert(view);
+  const {catalog}=view, battle=preparedBattle(view), active=battle.advance(battle.fighter,2);
+  const marked=dispatch(active,mark,catalog); assert(marked.ok);
+  const markTurn=battle.advance(marked.state,2,true), rng=seededFace(20);
+  const fragile={...markTurn,rng,units:markTurn.units.map(unit=>unit.id===6?{...unit,hp:1}:unit)};
+  const struck=dispatch(fragile,rapidAttack,catalog); assert(struck.ok);
+  expect(struck.state.rng).toEqual(rollDie(rollDie(rng,20).rng,20).rng);
+  expect(struck.events.map(event=>event.type)).toEqual(['abilityUsed','attackRolled','markConsumed','damaged','defeated']);
+  expect(struck.events).toContainEqual({type:'defeated',unitId:6});
+  expect(struck.state.units.filter(unit=>unit.id!==6 && unit.side==='enemy'))
+    .toEqual(fragile.units.filter(unit=>unit.id!==6 && unit.side==='enemy'));
+  const last={...fragile,units:fragile.units.map(unit=>unit.side==='enemy' && unit.id!==6?{...unit,hp:0}:unit)};
+  const win=dispatch(last,rapidAttack,catalog); assert(win.ok);
+  expect(win.events.filter(event=>event.type==='battleEnded')).toEqual([{type:'battleEnded',outcome:'playerWin'}]);
+  expect(win.events.filter(event=>event.type==='attackRolled')).toHaveLength(1);
+
+  const cursor=RULE_BOUNDS.cursor.max-1;
+  const oneLeft={cursor,words:[0,0,0,(cursor%UINT32_RANGE+RNG_WARMUP_DRAWS+1)%UINT32_RANGE] as const};
+  expect(rollDie(oneLeft,20).rng.cursor).toBe(RULE_BOUNDS.cursor.max);
+  const exhausted={...fragile,rng:oneLeft}, before=structuredClone(exhausted);
+  expect(readBattleState(exhausted,catalog).ok).toBe(true);
+  expect(dispatch(exhausted,rapidAttack,catalog)).toEqual({ok:false,reason:'invalidState'});
+  expect(exhausted).toEqual(before);
 });
