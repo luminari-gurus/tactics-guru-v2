@@ -460,6 +460,14 @@ it('trades accuracy before the roll for bounded damage from an exact synthetic F
   const copied={...catalog,abilities:{...catalog.abilities,[power.abilityId]:{...profile,owners:[...profile.owners]}}};
   expect(contentVersion(copied)).toBe(contentVersion(catalog));
   expect(dispatch(fighter,power,copied)).toEqual(accepted);
+  const unissued={...copied,classFeatBattle:{...copied.classFeatBattle}};
+  expect(contentVersion(unissued)).toBe(contentVersion(catalog));
+  expect(dispatch(fighter,power,unissued)).toEqual({ok:false,reason:'unknownAbility'});
+  const hero=catalog.heroes.fighter;
+  const differentRules={...copied,heroes:{...copied.heroes,
+    fighter:{...hero,stats:{...hero.stats,accuracy:hero.stats.accuracy+1}}}};
+  const changed=preparedBattle({catalog:differentRules,party:view.party});
+  expect(dispatch(changed.fighter,power,differentRules)).toEqual({ok:false,reason:'unknownAbility'});
   const altered={...catalog,abilities:{...catalog.abilities,[power.abilityId]:{...profile,rangeMax:2}}};
   const forged=preparedBattle({catalog:altered,party:view.party});
   expect(dispatch(forged.fighter,power,altered)).toEqual({ok:false,reason:'unknownAbility'});

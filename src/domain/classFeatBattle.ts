@@ -6,7 +6,7 @@ import { projectClassFeatHero, type ClassFeatHeroRow } from './classFeatHeroProj
 import { CLASS_FEAT_PROGRESSION_VERSION } from './classFeatProgression';
 import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
 import { projectProgression, type ProgressHero } from './progression';
-import { POWER_ATTACK, POWER_ATTACK_PREVIEW } from './powerAttack';
+import { bindSyntheticPowerAttackCatalog, POWER_ATTACK, POWER_ATTACK_PREVIEW } from './powerAttack';
 import { isDenseArray } from './validation';
 
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
@@ -162,5 +162,6 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     // rulesContent incorporates this new-only tag. Even identical action sets
     // must not be accepted by legacy or by a different mode/run/revision.
     classFeatBattle: Object.freeze({ version, mode: context.mode, runId: context.runId, revision: context.revision }) });
+  if (synthetic === 'power-attack') bindSyntheticPowerAttackCatalog(catalog);
   return { catalog, party };
 }

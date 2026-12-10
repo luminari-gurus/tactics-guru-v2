@@ -1,4 +1,5 @@
 import type { AttackAbility, ContentCatalog } from '../content/types';
+import { contentVersion } from './battle';
 import { hasShape, isDenseArray } from './validation';
 
 // An isolated projected profile, not a member of the authored catalog or
@@ -8,6 +9,13 @@ export const POWER_ATTACK = Object.freeze({
   requiredLevel: 4, rangeMin: 1, rangeMax: 1, baseDamage: 2, uphillDamage: 0, trade: 2,
 } as const satisfies AttackAbility);
 export const POWER_ATTACK_PREVIEW = 'synthetic-power-attack-combat-preview-v1';
+
+const issuedScopes = new WeakMap<object, string>();
+
+/** Bind only a completed, selected-ledger projection. The serialized tag is not authority. */
+export function bindSyntheticPowerAttackCatalog(catalog: ContentCatalog & { readonly classFeatBattle: object }): void {
+  issuedScopes.set(catalog.classFeatBattle, contentVersion(catalog));
+}
 
 /** No altered or untagged authored profile grants this test-only action. */
 export function isSyntheticPowerAttack(catalog: ContentCatalog, profile: AttackAbility): boolean {
@@ -20,5 +28,6 @@ export function isSyntheticPowerAttack(catalog: ContentCatalog, profile: AttackA
       profile.trade !== POWER_ATTACK.trade) return false;
   const { classFeatBattle } = catalog as ContentCatalog & { readonly classFeatBattle: unknown };
   return hasShape(classFeatBattle, ['version','mode','runId','revision']) &&
-    classFeatBattle.version === POWER_ATTACK_PREVIEW && classFeatBattle.mode === 'local-dungeon';
+    classFeatBattle.version === POWER_ATTACK_PREVIEW && classFeatBattle.mode === 'local-dungeon' &&
+    issuedScopes.get(classFeatBattle) === contentVersion(catalog);
 }
