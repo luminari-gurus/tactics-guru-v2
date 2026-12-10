@@ -12,6 +12,7 @@ it('scopes picker focus and cancellation overrides to a single modal and resolve
     id = '';
     textContent = '';
     readonly scrollIntoView = vi.fn();
+    // oxlint-disable-next-line typescript/no-this-alias -- records focused stub element
     focus() { active = this; }
     setAttribute() {}
     toggleAttribute() {}

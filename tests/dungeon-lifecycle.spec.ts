@@ -123,11 +123,10 @@ test('dungeon victory recovery survives a refused save, Continue, and the next e
  const fixture = dungeonVictoryBoundary(seed, 0, true, freshLocalDungeon('victory-recovery-browser', seed));
  if (!fixture) throw Error('Missing legal local victory fixture');
  const { snapshot: entry, command } = fixture;
- const battle = entry.activeBattle!;
- const ranger = battle.units.find(unit => unit.defId === 'ranger')!;
- expect(ranger.hp).toBeGreaterThanOrEqual(5);
- const activeBattle = { ...battle, units: battle.units.map(unit => unit === ranger ? { ...unit, hp: 5 } : unit) };
- await openSavedDungeon(page, { ...entry, activeBattle });
+ const activeBattle = entry.activeBattle!;
+ expect(activeBattle.units.find(unit => unit.defId === 'ranger')?.hp).toBe(8);
+ expect(activeBattle.units.find(unit => unit.defId === 'mage')?.hp).toBe(0);
+ await openSavedDungeon(page, entry);
  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
  const activate = (control: Locator) => isMobile ? control.tap() : control.click();
  const persisted = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).payload as DungeonState, DUNGEON_KEYS.primary);
@@ -142,26 +141,34 @@ test('dungeon victory recovery survives a refused save, Continue, and the next e
  }, { primary: DUNGEON_KEYS.primary, autoCollect: AUTO_COLLECT_LOOT_KEY });
  await playCommand(page, command, activeBattle, activate);
  const notice = page.locator('#dungeon-screen .dungeon-status');
- await expect(notice).toContainText('Ranger recovered 2 HP.', { timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
+ await expect(notice).toContainText('Ranger recovered 1 HP.', { timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
+ await expect(notice).toContainText('Mage revived at 1 HP.');
+ const mageHealth = page.getByRole('region', { name: 'Party', exact: true }).getByRole('meter', { name: 'Mage health' });
+ await expect(mageHealth).toHaveAttribute('aria-valuetext', '1 of 11 hit points, injured');
  await expect(notice).toContainText('Progress unsaved');
  const healed = (await snapshot(page)).party.find(hero => hero.heroId === 'ranger');
- expect(healed).toMatchObject({ hp: 7, maxHp: 12 });
+ expect(healed).toMatchObject({ hp: 9, maxHp: 12 });
  expect((await persisted()).phase).toBe('battle');
  await page.evaluate(() => window.dispatchEvent(new Event('allow-victory-save')));
  await activate(page.getByRole('button', { name: 'Save recovery', exact: true }));
  await activate(page.getByRole('button', { name: 'Retry saving current progress' }));
  await expect(notice).toContainText('Dungeon saved on this device');
- await expect(notice).toContainText('Ranger recovered 2 HP.');
+ await expect(notice).toContainText('Ranger recovered 1 HP.');
+ await expect(notice).toContainText('Mage revived at 1 HP.');
+ expect((await persisted()).party.find(hero => hero.heroId === 'mage')).toMatchObject({ hp: 1, xp: 0 });
  expect((await persisted()).party.find(hero => hero.heroId === 'ranger')).toEqual(healed);
 
  await page.reload();
  await expectDungeonResumed(page);
  await expect(notice).not.toContainText('recovered');
+ await expect(notice).not.toContainText('revived');
+ await expect(mageHealth).toHaveAttribute('aria-valuetext', '1 of 11 hit points, injured');
  expect((await snapshot(page)).party.find(hero => hero.heroId === 'ranger')).toEqual(healed);
  await walkDungeon(page, undefined, isMobile ? 'touch' : 'keyboard');
  const next = await snapshot(page);
  expect(next.phase).toBe('battle');
- expect(next.activeBattle?.units.find(unit => unit.defId === 'ranger')?.hp).toBe(7);
+ expect(next.activeBattle?.units.find(unit => unit.defId === 'ranger')?.hp).toBe(9);
+ expect(next.activeBattle?.units.find(unit => unit.defId === 'mage')?.hp).toBe(1);
 });
 
 test('retrying a stale victory requires confirmation before replacing another tab’s save', async ({page, context, isMobile}) => {

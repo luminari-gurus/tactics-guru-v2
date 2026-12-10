@@ -231,3 +231,26 @@ it('keeps Magic Missile unchanged at L4 and keeps its existing L5 third missile'
   const level5=selected({level5:true});
   expect(previewAbility(begin(level5).mage,missile,level5)).toMatchObject({ok:true,missileCount:3});
 });
+
+it('shows the applied Weakened modifier in both Ray forecast and ordinary AC attack result',()=>{
+  const base=baseAt(), map=base.maps[mapId];
+  const withShaman={...base,maps:{...base.maps,[mapId]:{...map,
+    spawns:map.spawns.map(spawn=>spawn.id===5 && spawn.side==='enemies' ? {...spawn,unitId:'goblin_shaman' as const} : spawn),
+  }}};
+  const catalog=selected(undefined,withShaman);
+  const {initial,mage}=begin(catalog);
+  const plain=previewAbility(mage,ray,catalog);
+  assert(plain.ok && 'kind' in plain && plain.kind==='scorchingRay');
+  const shaman=until(initial,5,catalog);
+  const hex={type:'useAbility',unitId:5,abilityId:'ability:weakening_hex',target:{unitId:3}} as const;
+  const cursed=use({...shaman,rng:seededFace(1)},hex,catalog).state;
+  const ready=until(cursed,3,catalog), weakened=previewAbility(ready,ray,catalog);
+  assert(weakened.ok && 'kind' in weakened && weakened.kind==='scorchingRay');
+  expect(weakened.roll).toMatchObject({bonus:plain.roll.bonus-2,armorClass:plain.roll.armorClass});
+  expect(weakened.roll.bonusBreakdown?.modifiers).toContainEqual({kind:'weakened',amount:-2});
+  expect(previewText(weakened)).toContain('Weakened −2');
+  const result=use({...ready,rng:seededFace(20)},ray,catalog);
+  expect(result.events.find(event=>event.type==='attackRolled')).toMatchObject({
+    bonus:weakened.roll.bonus,armorClass:weakened.roll.armorClass,bonusBreakdown:weakened.roll.bonusBreakdown,
+  });
+});

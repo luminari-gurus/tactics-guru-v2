@@ -1,4 +1,4 @@
-import { clearDefeatedDefenses, clearDefeatedTaunts, clearDefeatedControlEffects, combatStats, formationAccuracy, grantGuard, markSource, removeMark, tauntSource, weakenedImmune } from './effects';
+import { attackAccuracyModifiers, clearDefeatedDefenses, clearDefeatedTaunts, clearDefeatedControlEffects, combatStats, formationAccuracy, grantGuard, markSource, removeMark, tauntSource, weakenedImmune } from './effects';
 import type { CellPosition, ContentCatalog } from '../content/types';
 import { HEAL_GOBLIN_IDS, MAGIC_MISSILE } from '../content/constants';
 import { previewCommand, readBattleState } from './battle';
@@ -16,14 +16,14 @@ import { RAPID_SHOT } from './rapidShot';
 import { SCORCHING_RAY, scopedScorchingRayProfile } from './scorchingRay';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
 import { scopedTotalDefenseProfile } from './totalDefense';
-import type { BattleEvent, BattleState, Command, CommandResult, Entangled, Rejection, UnitState } from './types';
+import type { AttackBonusBreakdown, AttackModifier, BattleEvent, BattleState, Command, CommandResult, Entangled, Rejection, UnitState } from './types';
 
 const stats = (catalog: ContentCatalog, u: UnitState) => u.side === 'player' ? catalog.heroes[u.defId].stats : catalog.enemies[u.defId].stats;
 const elevation = (catalog: ContentCatalog, state: BattleState, u: UnitState) =>
   catalog.maps[state.mapId].cells.find(c => c.x === u.cell.x && c.y === u.cell.y)!.elevation;
 type AttackPreviewBase = { readonly ok: true; readonly command: Extract<Command, { type: 'useAbility' }>; readonly targetId: number;
   readonly bonus: number; readonly armorClass: number; readonly markBonus?: number;
-  readonly formationBonus?: number; readonly push?: ReturnType<typeof previewPush> };
+  readonly formationBonus?: number; readonly bonusBreakdown?: AttackBonusBreakdown; readonly push?: ReturnType<typeof previewPush> };
 export type AttackPreview = AttackPreviewBase & { readonly damage: number; readonly criticalDamage: number;
   readonly rapidShot?: { readonly shots:2; readonly followUpBonus:number };
   readonly manyshot?: { readonly arrows:2 } };
@@ -74,18 +74,31 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
   const height = rise > 0 ? HEIGHT_ATTACK_MODIFIER : rise < 0 ? -HEIGHT_ATTACK_MODIFIER : 0;
   const trade = profile.kind === 'powerAttack' ? profile.trade : 0;
   const closeShot = pointBlankShotBonus(catalog, actor, command.abilityId, profile, distance);
+  const { accuracy: baseAccuracy, power } = stats(catalog, actor);
   const marker = actor.side === 'player' ? markSource(target, snapshot.units) : undefined;
   const markProfile = marker && Object.values(catalog.abilities).find(a => a.kind === 'markTarget' && a.owners.includes(marker.defId));
   const markBonus = markProfile?.kind === 'markTarget' ? markProfile.accuracyBonus : 0;
   const formationBonus = formationAccuracy(actor, snapshot.units);
-  const bonus = combatStats(actor, catalog, profile.kind === 'guardedAttack').accuracy + height + markBonus + formationBonus - trade +
-    closeShot - (profile.kind === 'rapidShot' || profile.kind === 'manyshot' ? profile.attackPenalty : 0);
+  const { guardedStrike, weakened } = attackAccuracyModifiers(actor, profile.kind === 'guardedAttack');
+  const adjustments: AttackModifier[] = [
+    { kind: 'guardedStrike', amount: guardedStrike },
+    { kind: 'weakened', amount: weakened },
+    { kind: 'elevation', amount: height },
+    { kind: 'mark', amount: markBonus },
+    { kind: 'formation', amount: formationBonus },
+    { kind: 'powerAttack', amount: -trade },
+    { kind: 'pointBlankShot', amount: closeShot },
+  ];
+  if (profile.kind === 'rapidShot' || profile.kind === 'manyshot') adjustments.push({kind:profile.kind,amount:-profile.attackPenalty});
+  const modifiers = adjustments.filter(modifier => modifier.amount !== 0);
+  const bonus = modifiers.reduce((total, modifier) => total + modifier.amount, baseAccuracy);
   const common = {ok:true as const,command,targetId,bonus,
+    ...(modifiers.length ? { bonusBreakdown: { baseAccuracy, modifiers } } : {}),
     ...(formationBonus ? {formationBonus} : {}), ...(markBonus ? {markBonus} : {}),
     armorClass:combatStats(target,catalog).armorClass};
   if (profile.kind==='scorchingRay') return {...common,
     scorchingRay:{dice:profile.damageDice,sides:profile.damageDie,damageType:profile.damageType}};
-  const damage = Math.max(MIN_HIT_DAMAGE, profile.baseDamage + stats(catalog, actor).power + (rise > 0 ? profile.uphillDamage : 0) + trade + closeShot);
+  const damage = Math.max(MIN_HIT_DAMAGE, profile.baseDamage + power + (rise > 0 ? profile.uphillDamage : 0) + trade + closeShot);
   return { ...common,
     ...(profile.kind === 'manyshot' ? {manyshot:{arrows:profile.arrows}} : {}),
     ...(profile.kind === 'rapidShot' ? { rapidShot:{shots:2 as const,followUpBonus:bonus-markBonus} } : {}),
@@ -171,8 +184,9 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     : u.id===preview.targetId ? {...u,hp:first.hp} : u));
   const events: BattleEvent[] = [{ type: 'abilityUsed', unitId: command.unitId, abilityId: command.abilityId, target: command.target }];
   for (const strike of followUp?[first,followUp]:[first]) {
-    const {preview:{targetId,bonus,armorClass,markBonus,push},roll,total,result,damage,hp}=strike;
-    events.push({ type:'attackRolled',unitId:command.unitId,targetId,natural:roll.value,bonus,total,armorClass,result });
+    const {preview:{targetId,bonus,armorClass,markBonus,push,bonusBreakdown},roll,total,result,damage,hp}=strike;
+    events.push({ type:'attackRolled',unitId:command.unitId,targetId,natural:roll.value,bonus,total,armorClass,result,
+      ...(bonusBreakdown ? { bonusBreakdown } : {}) });
     if (strike!==first) units=units.map(unit=>unit.id===targetId?clearDefeatedDefenses({...unit,hp}):unit);
     if (markBonus) {
       events.push({ type:'markConsumed',unitId:targetId,sourceId:snapshot.units.find(unit=>unit.id===targetId)!.markedBy! });
@@ -203,10 +217,11 @@ function resolveManyshot(snapshot: BattleState, preview: AttackPreview): Command
   let first: ReturnType<typeof rollStrike>;
   try { first=rollStrike(snapshot,preview,snapshot.rng); }
   catch { return {ok:false,reason:'invalidState'}; }
-  const {command,targetId,bonus,armorClass}=preview, {roll,total,result}=first;
+  const {command,targetId,bonus,armorClass,bonusBreakdown}=preview, {roll,total,result}=first;
   const events:BattleEvent[]=[
     {type:'abilityUsed',unitId:command.unitId,abilityId:command.abilityId,target:command.target},
-    {type:'attackRolled',unitId:command.unitId,targetId,natural:roll.value,bonus,total,armorClass,result,manyshot:true},
+    {type:'attackRolled',unitId:command.unitId,targetId,natural:roll.value,bonus,total,armorClass,result,manyshot:true,
+      ...(bonusBreakdown ? { bonusBreakdown } : {})},
   ];
   let target=snapshot.units.find(unit=>unit.id===targetId)!;
   if (preview.markBonus) {
@@ -243,7 +258,12 @@ function resolveRapidShot(snapshot:BattleState, preview:AttackPreview, followUpB
     if (target.hp===0) break;
     const bonus=index===0?preview.bonus:followUpBonus, total=roll.value+bonus;
     const result=attackResult(roll.value,total,armorClass);
-    events.push({type:'attackRolled',unitId:command.unitId,targetId,natural:roll.value,bonus,total,armorClass,result});
+    const firstBreakdown = preview.bonusBreakdown;
+    const bonusBreakdown = index > 0 && preview.markBonus && firstBreakdown
+      ? { ...firstBreakdown, modifiers: firstBreakdown.modifiers.filter(modifier => modifier.kind !== 'mark') }
+      : firstBreakdown;
+    events.push({type:'attackRolled',unitId:command.unitId,targetId,natural:roll.value,bonus,total,armorClass,result,
+      ...(bonusBreakdown?.modifiers.length ? { bonusBreakdown } : {})});
     if (index===0 && preview.markBonus) {
       events.push({type:'markConsumed',unitId:targetId,sourceId:target.markedBy!});
       target=removeMark(target);
@@ -549,8 +569,8 @@ function previewScorchingRay(state: unknown,input: Command,catalog: ContentCatal
   const preview=previewHostileAttack(state,input,catalog);
   if (!preview.ok) return preview;
   if (!('scorchingRay' in preview)) return {ok:false,reason:'wrongTargetKind'} as const;
-  const {command,targetId,bonus,armorClass,markBonus,formationBonus,scorchingRay}=preview;
-  return {ok:true,kind:'scorchingRay',command,targetId,scorchingRay,roll:{bonus,armorClass,markBonus,formationBonus}} as const;
+  const {command,targetId,bonus,armorClass,markBonus,formationBonus,bonusBreakdown,scorchingRay}=preview;
+  return {ok:true,kind:'scorchingRay',command,targetId,scorchingRay,roll:{bonus,armorClass,markBonus,formationBonus,bonusBreakdown}} as const;
 }
 
 export function previewAbility(state: unknown, input: Command, catalog: ContentCatalog) {

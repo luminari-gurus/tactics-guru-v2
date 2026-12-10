@@ -65,6 +65,15 @@ export type RejectionReason = 'malformedCommand' | 'invalidState' | 'battleOver'
   'fullHealth' | 'useExhausted' | 'selfTargetRequired' | 'tauntedTargetRequired' | 'alreadyImmobilized' | 'immobilized' | 'ineligibleAlly' | 'immune' | 'noDraught';
 export type Rejection = { readonly ok: false; readonly reason: RejectionReason };
 export type CommandPreview = { readonly ok: true; readonly command: Command } | Rejection;
+export type AttackModifier = {
+  readonly kind: 'guardedStrike' | 'weakened' | 'elevation' | 'mark' | 'formation' |
+    'powerAttack' | 'pointBlankShot' | 'rapidShot' | 'manyshot';
+  readonly amount: number;
+};
+export interface AttackBonusBreakdown {
+  readonly baseAccuracy: number;
+  readonly modifiers: readonly AttackModifier[];
+}
 /** Events are data contracts, not implementations of combat or turn flow. */
 export type BattleEvent =
   | { readonly type: 'initiativeRolled'; readonly unitId: number; readonly natural: number; readonly total: number }
@@ -74,7 +83,7 @@ export type BattleEvent =
   | { readonly type: 'pushed'; readonly unitId: number; readonly path: readonly [CellPosition, CellPosition] }
   | { readonly type: 'moveUndone'; readonly unitId: number; readonly path: readonly CellPosition[] }
   | { readonly type: 'abilityUsed'; readonly unitId: number; readonly abilityId: AbilityId; readonly target: Extract<Command, {type:'useAbility'}>['target'] }
-  | { readonly type: 'attackRolled'; readonly unitId: number; readonly targetId: number; readonly natural: number; readonly bonus: number; readonly total: number; readonly armorClass: number; readonly result: 'miss' | 'hit' | 'critical'; readonly manyshot?: true }
+  | { readonly type: 'attackRolled'; readonly unitId: number; readonly targetId: number; readonly natural: number; readonly bonus: number; readonly total: number; readonly armorClass: number; readonly result: 'miss' | 'hit' | 'critical'; readonly manyshot?: true; readonly bonusBreakdown?: AttackBonusBreakdown }
   | { readonly type: 'saveRolled'; readonly unitId: number; readonly natural: number; readonly modifier: number; readonly total: number; readonly dc: number; readonly saved: boolean; readonly saveKind?: 'reflex' }
   | { readonly type: 'pushContested'; readonly unitId:number; readonly targetId:number; readonly attack:number;
       readonly defense:number; readonly attackerPower:number; readonly defenderPower:number; readonly won:boolean }

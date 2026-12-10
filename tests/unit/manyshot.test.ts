@@ -121,7 +121,7 @@ it('issues only the exact scoped saved selection and not the unpicked option',()
   expect(projectClassFeatBattle(grant,chosen,custom)).toBeNull();
   const ordinary=use(begin(custom).ranger,shot,custom);
   expect(ordinary.events.filter(event=>event.type==='attackRolled')).toHaveLength(1);
-  expect(abilityPresentation(ordinary.events).feedback[0]?.text).not.toContain('arrows');
+  expect(abilityPresentation(ordinary.events, custom).feedback[0]?.text).not.toContain('arrows');
 });
 
 it('enforces close bow targeting and permits one ordinary move before or after the standard action',()=>{
@@ -160,18 +160,21 @@ it.each([1,12,20])('resolves one shared d20 (%s), separate damage, and a single 
   const before={...start,rng:seedFace(face)}, copy=structuredClone(before);
   const planned=previewAbility(before,shot,catalog);
   expect(planned).toMatchObject({ok:true,bonus:close.bonus+2,markBonus:2});
+  assert(planned.ok && 'bonusBreakdown' in planned);
+  expect(previewText(planned)).toContain('Mark +2 (consumed on roll) · Point-Blank Shot +1 · Manyshot −4');
   const accepted=use(before,shot,catalog);
   expect(before).toEqual(copy);
   expect(accepted.state.rng).toEqual(rollDie(before.rng,D20_SIDES).rng);
   expect(accepted.events.filter(event=>event.type==='attackRolled')).toMatchObject([
-    {targetId:4,natural:face,bonus:close.bonus+2,manyshot:true,result:face===20?'critical':face===1?'miss':'hit'},
+    {targetId:4,natural:face,bonus:close.bonus+2,manyshot:true,result:face===20?'critical':face===1?'miss':'hit',
+      bonusBreakdown:planned.bonusBreakdown},
   ]);
   expect(accepted.events.filter(event=>event.type==='markConsumed')).toEqual([{type:'markConsumed',unitId:4,sourceId:2}]);
   expect(unit(accepted.state,4)).not.toHaveProperty('markedBy');
   const first=face===20?close.criticalDamage:close.damage, damage=face===1?[]:[first,close.damage];
   expect(accepted.events.flatMap(event=>event.type==='damaged'?[event.damage]:[])).toEqual(damage);
   expect(unit(accepted.state,4).hp).toBe(40-damage.reduce((sum,d)=>sum+d,0));
-  expect(abilityPresentation(accepted.events).feedback[0]?.text).toBe(face===1?'Both arrows miss':
+  expect(abilityPresentation(accepted.events, catalog).feedback[0]?.text).toBe(face===1?'Both arrows miss':
     `${face===20?'First arrow critical':'Both arrows hit'} · −${first+close.damage} total`);
 });
 

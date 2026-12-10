@@ -399,7 +399,10 @@ export class DungeonSession {
       }
       const feedback = levelUpFeedback(this.current.party, next.state.party);
       if (session.state.outcome === 'playerWin') {
-        const recovery = next.recovery?.map(({ heroId, hp }) => `${heroId[0].toUpperCase()}${heroId.slice(1)} recovered ${hp} HP.`) ?? [];
+        const recovery = next.recovery?.map(({ heroId, hp, revived }) => {
+          const name = heroId[0].toUpperCase() + heroId.slice(1);
+          return revived ? `${name} revived at ${hp} HP.` : `${name} recovered ${hp} HP.`;
+        }) ?? [];
         this.victoryNotice = ['Victory! Encounter cleared.', ...recovery].join(' ');
       }
       const previous = this.current;
