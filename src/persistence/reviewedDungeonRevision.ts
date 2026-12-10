@@ -4,8 +4,9 @@ import { sameDungeonSlot, serializeBrowserDungeonWrite, type createDungeonStorag
 
 type SnapshotWriter = Pick<ReturnType<typeof createDungeonStorage>, 'inspect' | 'save'>;
 interface LocalRevision {
-  /** Projected by the trusted owner from a validated enclosing save and ranked authority. */
+  /** Synchronous, side-effect-free projection from the validated enclosing save and current ranked authority. */
   admit(current: DungeonState): 'local-opt-in' | 'legacy' | 'ranked' | 'unavailable';
+  /** Compute a proposal without mutating the input, storage, or re-entering the serializer. */
   prepare(current: DungeonState): DungeonState | null;
 }
 type ReviewedWriteOutcome = 'committed' | 'stale' | 'notAdmitted' | 'invalidNext' | 'contended' |
@@ -21,8 +22,8 @@ function reviewStamp(slot: DungeonInspection['primary']): ReviewedDungeonSlot {
  * primary AND backup under the existing writer locks, then use the existing
  * save path (including backup/readback). This does not admit or convert a
  * save format. The caller must supply independent opt-in/ranked/option
- * admission in the synchronous transition callbacks; DungeonState alone cannot
- * distinguish a local game from an admitted ranked game.
+ * admission in the synchronous, non-reentrant transition callbacks; DungeonState
+ * alone cannot distinguish a local game from an admitted ranked game.
  *
  * No retry here: after an attempted save, a failure other than changed can
  * leave durable state uncertain. The owner must inspect before trying again.
@@ -52,6 +53,8 @@ export function commitReviewedDungeonRevision(
         if (revision === Number.MAX_SAFE_INTEGER || proposal.id !== id || proposal.seed !== seed ||
             proposal.revision !== revision + 1 || proposal.depth !== depth || proposal.encounterPolicy !== encounterPolicy ||
             proposal.phase !== phase || proposal.activeBattle !== null) return resolve('invalidNext');
+        // The proposed revision cannot carry forward a stale admission decision.
+        if (transition.admit(state) !== 'local-opt-in') return resolve('notAdmitted');
         next = proposal;
       } catch { return resolve('unavailable'); }
 

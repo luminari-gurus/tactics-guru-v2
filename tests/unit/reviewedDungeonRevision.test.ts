@@ -84,7 +84,7 @@ it('uses both actual writer locks and the existing writer to save and rotate exa
   };
   expect(await commitReviewedDungeonRevision(f.store, reviewed, transition)).toBe('committed');
   expect(lock.requests).toEqual(fullLock);
-  expect(transition.admit).toHaveBeenCalledTimes(1);
+  expect(transition.admit).toHaveBeenCalledTimes(2);
   expect(transition.prepare).toHaveBeenCalledTimes(1);
   expect(f.writes.sort()).toEqual([DUNGEON_KEYS.primary, DUNGEON_KEYS.backup].sort());
   const saved = f.store.inspect();
@@ -151,6 +151,25 @@ it('rejects legacy, ranked, unqualified and active-battle sources under lock', a
   f.values.set(DUNGEON_KEYS.primary, encode(battle.state));
   expect(await commitReviewedDungeonRevision(f.store, f.store.inspect(), { ...local, prepare })).toBe('notAdmitted');
   expect(prepare).not.toHaveBeenCalled();
+  expect(f.writes).toEqual([]);
+});
+
+it('refuses if opt-in admission is revoked during proposal preparation under the writer locks', async () => {
+  const lock = locks(), f = fixture({ lock });
+  const reviewed = f.store.inspect();
+  let admitted = true;
+  const admit = vi.fn(() => {
+    expect(lock.held).toEqual(fullLock);
+    return admitted ? 'local-opt-in' as const : 'ranked' as const;
+  });
+  const prepare = vi.fn((current: DungeonState) => {
+    admitted = false;
+    return increment(current);
+  });
+  expect(await commitReviewedDungeonRevision(f.store, reviewed, { admit, prepare })).toBe('notAdmitted');
+  expect(admit).toHaveBeenCalledTimes(2);
+  expect(prepare).toHaveBeenCalledTimes(1);
+  expect(f.store.inspect()).toEqual(reviewed);
   expect(f.writes).toEqual([]);
 });
 

@@ -115,9 +115,11 @@ a fresh read before retrying and never counts as success. B2b proves this with
 one fake atomic writer.
 
 B2c1 adds a [Dungeon reviewed-write seam](../../src/persistence/reviewedDungeonRevision.ts):
-the exact reviewed primary, backup and restored rollback checkpoint are checked
-under both existing Dungeon locks, then the existing writer handles rotation
-and readback. Dungeon snapshots currently use localStorage under these locks;
+the exact reviewed primary, effective backup and restored rollback checkpoint
+(if exposed by inspection) are checked under both existing Dungeon locks. The
+trusted caller must confirm local admission before and after preparing the
+proposal, using synchronous, non-reentrant callbacks. The existing writer
+handles rotation and readback, including underlying backup sidecars. Dungeon snapshots currently use localStorage under these locks;
 the account IndexedDB store is not a game-save authority. The seam has no
 production caller or opt-in issuer. Its unit witnesses use synthetic, existing
 codec snapshots and a test-only admission, not persisted feat choices.
