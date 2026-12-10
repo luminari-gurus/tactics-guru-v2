@@ -10,6 +10,7 @@ import { MAGE_SHIELD, mageShieldRemaining, scopedMageShieldProfile } from './mag
 import { ownsCleaveCatalog } from './cleave';
 import { DRIVING_BASH, scopedDrivingBashProfile } from './drivingBash';
 import { MANYSHOT, scopedManyshotProfile } from './manyshot';
+import { ENTANGLE, entangleSource, scopedEntangleProfile } from './entangle';
 import { ownsScopedPointBlankShot } from './pointBlankShot';
 import { ownsScopedRapidShot, RAPID_SHOT } from './rapidShot';
 import { scopedTotalDefenseProfile } from './totalDefense';
@@ -47,6 +48,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (catalog.abilities[DRIVING_BASH.id]?.kind==='drivingBash' && !scopedDrivingBashProfile(catalog)) return bad;
   if (catalog.abilities[MANYSHOT.id]?.kind === 'manyshot' && !scopedManyshotProfile(catalog)) return bad;
   if (catalog.abilities[RAPID_SHOT.id]?.kind === 'rapidShot' && !ownsScopedRapidShot(catalog)) return bad;
+  const entangle = scopedEntangleProfile(catalog);
+  if (catalog.abilities[ENTANGLE.id]?.kind==='entangle' && !entangle) return bad;
   const shieldProfile = scopedMageShieldProfile(catalog);
   if (catalog.abilities[MAGE_SHIELD.id]?.kind==='mageShield' && !shieldProfile) return bad;
   const keys = ['format','versions','seed','rng','mapId','units','initiative','activeIndex','round','outcome','commandCount'];
@@ -63,6 +66,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     !['ongoing','playerWin','playerLoss'].includes(input.outcome as string)) return bad;
   const map = catalog.maps[input.mapId as keyof typeof catalog.maps];
   if (shieldProfile && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
+  if (entangle && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
   if (input.units.length !== map.spawns.length) return bad;
   const ids = new Set<number>(); const occupied = new Set<string>();
   let previous = 0;
@@ -72,7 +76,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'guarded')) unitKeys.push('guarded');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'secondWindUsed')) unitKeys.push('secondWindUsed');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'tauntedBy')) unitKeys.push('tauntedBy');
-    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
+    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
     if (!shape(u, unitKeys) || (Object.hasOwn(u, 'guarded') && (u.guarded !== true || u.side !== 'player' || u.defId !== 'fighter')) ||
       (Object.hasOwn(u, 'totalDefense') && (u.totalDefense !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !scopedTotalDefenseProfile(catalog))) ||
@@ -80,6 +84,10 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
         input.outcome!=='ongoing' || input.commandCount===0 || !shape(u.mageShield,['castRound','remaining']) ||
         !isIntegerIn(u.mageShield.castRound,{min:RULE_BOUNDS.round.min,max:input.round}) ||
         (u.mageShield.remaining!==0 && u.mageShield.remaining!==1 && u.mageShield.remaining!==2))) ||
+      (Object.hasOwn(u,'entangleUsed') && (!entangle || u.entangleUsed!==true || u.side!=='player' || u.defId!=='ranger' || input.commandCount===0)) ||
+      (Object.hasOwn(u,'entangled') && (!entangle || input.outcome!=='ongoing' || u.hp===0 || input.commandCount===0 ||
+        !shape(u.entangled,['sourceId','effect']) || !unitId(u.entangled.sourceId) ||
+        (u.entangled.effect!=='restrained' && u.entangled.effect!=='slowed'))) ||
       (Object.hasOwn(u, 'secondWindUsed') && (u.secondWindUsed !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         !Object.values(catalog.abilities).some(a=>a.kind==='secondWind' && a.owners.includes('fighter')))) ||
       (Object.hasOwn(u, 'healGoblinRemaining') && (u.side !== 'enemy' || u.defId !== 'goblin_shaman' ||
@@ -125,6 +133,10 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     const profile = Object.hasOwn(catalog.abilities, u.movementBlock.abilityId) ? catalog.abilities[u.movementBlock.abilityId] : undefined;
     const kind = u.movementBlock.abilityId === 'ability:pinning_shot' ? 'pinningShot' : 'frostSnare';
     if (!source || !profile || profile.id !== u.movementBlock.abilityId || profile.kind !== kind || !profile.owners.includes(source.defId)) return bad;
+  }
+  if (entangle) {
+    const entangled=units.filter(u=>u.entangled);
+    if (entangled.length>1+4*entangle.radius || entangled.some(u=>!entangleSource(u,units))) return bad;
   }
   for (const u of units) if (u.weakenedBy !== undefined) {
     const source = weakenedSource(u, units);

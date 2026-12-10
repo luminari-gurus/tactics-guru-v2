@@ -497,6 +497,38 @@ Only the exact issued synthetic selected-ledger catalog admits this effect.
 No ordinary writer, player entry, short-run or ranked path is enabled; the
 L6 offer remains closed until Entangle and whole-pair qualification.
 
+### Ranger L6: Entangle mechanics only
+
+E2b under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)
+adapts [3.5e Entangle](https://www.d20srd.org/srd/spells/entangle.htm), a first-rank
+Ranger spell with a partial Reflex save. Spend one standard action and one
+use per encounter. Choose visible grass or grass-path ground at Manhattan
+range 1–4. The center and its eligible cardinal neighbors form a cross of
+at most five cells. The caster, allies and enemies occupying that foliage
+are all affected. Preview the exact cells and every affected creature, and
+warn before committing if the caster or allies are included.
+
+Roll one d20 + the recipient’s existing Dexterity, DC 12, in ascending
+unit ID order; equality saves, with no special natural faces under the
+game’s save convention. A failed save blocks ordinary movement; a save
+halves move points rounded down. Effects are movement-only and expire on
+that recipient’s next accepted end turn, on source/target defeat or on
+battle end. Attacks, normal action availability and forced movement are
+unchanged. There is no continuing plant zone, terrain replacement, spell
+slot engine, recurring check, separate escape action or effect on units
+entering after the cast. Pinning Shot and Frost Snare remain separate,
+enemy-only movement blocks. Exact replay stages all the saves before
+spending the action/use or changing a unit.
+
+Future card limit: **Requires vegetation. A battlefield with no grass or
+grass path (including generated sand/rock desert) offers no legal cast;
+no action, use or dice are spent.** Empty foliage (no living creature in
+the affected cross) also rejects without spending. The Manyshot/Entangle
+pair remains unavailable to the ordinary choice writer until separate
+qualification. This action and its optional state exist only in the exact
+issued synthetic selected-ledger scope, with no change to legacy or ranked
+content and save identities.
+
 ## Mage mechanics, first increment
 
 F1a under [#744](https://github.com/luminari-gurus/tactics-guru-v2/issues/744)

@@ -11,6 +11,10 @@ export interface MovementBlock {
   readonly sourceId: number;
   readonly abilityId: 'ability:pinning_shot' | 'ability:frost_snare';
 }
+export interface Entangled {
+  readonly sourceId: number;
+  readonly effect: 'restrained' | 'slowed';
+}
 export type UnitState = {
   readonly id: number; readonly cell: CellPosition; readonly hp: number;
   readonly hasMoved: boolean; readonly hasActed: boolean;
@@ -29,6 +33,9 @@ export type UnitState = {
   readonly markedBy?: number;
   /** Blocks ordinary movement until this target ends its next turn. */
   readonly movementBlock?: MovementBlock;
+  /** Scoped Entangle: independent of Pinning Shot/Frost Snare. */
+  readonly entangled?: Entangled;
+  readonly entangleUsed?: true;
   /** One living opposing Shaman; expires at this target's next accepted turn end. */
   readonly weakenedBy?: number;
 } & ({ readonly side: 'player'; readonly defId: HeroId } | { readonly side: 'enemy'; readonly defId: EnemyId });
@@ -52,7 +59,7 @@ export type Command =
 export type RejectionReason = 'malformedCommand' | 'invalidState' | 'battleOver' | 'commandLimit' | 'unknownUnit' |
   'unitDefeated' | 'notActiveUnit' | 'alreadyMoved' | 'outOfBounds' | 'sameCell' | 'notWalkable' |
   'occupied' | 'unreachable' | 'unsafePushElevation' | 'alreadyActed' | 'unknownAbility' | 'abilityNotOwned' |
-  'wrongTargetKind' | 'missingTarget' | 'targetDefeated' | 'sameSide' | 'outOfRange' | 'blockedLos' | 'wrongMissileCount' | 'targetsTooFarApart' |
+  'wrongTargetKind' | 'missingTarget' | 'targetDefeated' | 'sameSide' | 'outOfRange' | 'blockedLos' | 'noVegetation' | 'noEntangleTargets' | 'wrongMissileCount' | 'targetsTooFarApart' |
   'fullHealth' | 'useExhausted' | 'selfTargetRequired' | 'tauntedTargetRequired' | 'alreadyImmobilized' | 'immobilized' | 'ineligibleAlly' | 'immune' | 'noDraught';
 export type Rejection = { readonly ok: false; readonly reason: RejectionReason };
 export type CommandPreview = { readonly ok: true; readonly command: Command } | Rejection;
@@ -66,7 +73,7 @@ export type BattleEvent =
   | { readonly type: 'moveUndone'; readonly unitId: number; readonly path: readonly CellPosition[] }
   | { readonly type: 'abilityUsed'; readonly unitId: number; readonly abilityId: AbilityId; readonly target: Extract<Command, {type:'useAbility'}>['target'] }
   | { readonly type: 'attackRolled'; readonly unitId: number; readonly targetId: number; readonly natural: number; readonly bonus: number; readonly total: number; readonly armorClass: number; readonly result: 'miss' | 'hit' | 'critical'; readonly manyshot?: true }
-  | { readonly type: 'saveRolled'; readonly unitId: number; readonly natural: number; readonly modifier: number; readonly total: number; readonly dc: number; readonly saved: boolean }
+  | { readonly type: 'saveRolled'; readonly unitId: number; readonly natural: number; readonly modifier: number; readonly total: number; readonly dc: number; readonly saved: boolean; readonly saveKind?: 'reflex' }
   | { readonly type: 'pushContested'; readonly unitId:number; readonly targetId:number; readonly attack:number;
       readonly defense:number; readonly attackerPower:number; readonly defenderPower:number; readonly won:boolean }
   | { readonly type: 'weakened' | 'weakenedExpired'; readonly unitId: number; readonly sourceId: number }
@@ -79,6 +86,7 @@ export type BattleEvent =
   | { readonly type: 'taunted' | 'tauntExpired'; readonly unitId: number; readonly sourceId: number }
   | { readonly type: 'marked' | 'markConsumed' | 'markExpired'; readonly unitId: number; readonly sourceId: number }
   | { readonly type: 'movementBlocked' | 'movementBlockExpired'; readonly unitId: number; readonly sourceId: number; readonly abilityId: MovementBlock['abilityId'] }
+  | ({ readonly type: 'entangled' | 'entangleExpired'; readonly unitId: number } & Entangled)
   | { readonly type: 'battleEnded'; readonly outcome: Exclude<BattleState['outcome'], 'ongoing'> };
 export type CommandResult = { readonly ok: true; readonly state: BattleState; readonly events: readonly BattleEvent[] } | Rejection;
 export type ReplayCommand = Command | {readonly type:'undoMove';readonly unitId:number};

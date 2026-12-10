@@ -11,7 +11,7 @@ import type { BattleAudioSnapshot } from '../phaser/BattleAudio';
 import { publicAssetUrl } from './publicAssetUrl';
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants';
 
-import { BATTLE_KEYS, ownedAbilities, actionCommand, actionTargets, friendlyFire, type Action } from './battleActions';
+import { BATTLE_KEYS, ownedAbilities, actionCommand, actionTargets, entangleCenters, friendlyFire, type Action } from './battleActions';
 import { mountCombatControlsPreference, type CombatSkin } from './combatControls';
 import { draughtsSpent } from '../domain/draughts';
 import { BattleTurnQueue } from './battleTurnQueue';
@@ -27,6 +27,8 @@ export function shortcutHint(control: HTMLElement, key: string, label: string) {
   control.title=`${label} (${hint})`;
 }
 export function previewText(preview: ActionPreview): string {
+  if (!preview.ok && preview.reason==='noVegetation') return 'Unavailable: choose a vegetated tile';
+  if (!preview.ok && preview.reason==='noEntangleTargets') return 'Unavailable: no living units in the vegetated area';
   if (!preview.ok) return `Unavailable: ${displayName(preview.reason.replace(/([A-Z])/g,' $1'))}`;
   if ('path' in preview) return `Move ${preview.path.length-1} steps · cost ${preview.cost} · uses movement`;
   if ('bonus' in preview) {
@@ -44,6 +46,11 @@ export function previewText(preview: ActionPreview): string {
   if ('failedSaveFaces' in preview) return `Will save ${preview.savedFaces*5}% (${preview.savedFaces}/20 faces) · Weakened ${preview.failedSaveFaces*5}% (${preview.failedSaveFaces}/20 faces) · d20 + ${preview.modifier} vs DC ${preview.dc} · −2 accuracy until target ends its next turn or source/target defeat · uses action`;
   if ('kind' in preview && preview.kind === 'totalDefense') return `Total Defense · +${preview.dodgeBonus} dodge AC until your next turn · uses action · no roll`;
   if ('kind' in preview && preview.kind === 'mageShield') return `Shield · +${preview.shieldBonus} shield AC and blocks Magic Missile · uses action and 1 battle use · no roll`;
+  if ('kind' in preview && preview.kind==='entangle') {
+    const tiles=preview.cells.map(({x,y})=>`(${x}, ${y})`).join(', ');
+    const units=preview.targets.map(target=>`${displayName(target.defId)} #${target.unitId}${target.unitId===preview.command.unitId?' (self)':target.side==='player'?' (ally)':''}: ${target.failedSaveFaces*5}% restrained`).join('; ');
+    return `Entangle · tiles ${tiles} · ${units} · Dexterity save DC ${preview.dc}; success halves movement · until each unit ends its turn · uses action and 1 battle use`;
+  }
   if ('kind' in preview && preview.kind==='drivingBash') return `Driving Bash · d20 + ${preview.attackerPower} vs d20 + ${preview.defenderPower} · push to (${preview.push.to.x}, ${preview.push.to.y}) on a win · no damage · uses action`;
   if ('kind' in preview && preview.kind === 'taunt') return `Taunt · only target Fighter #${preview.sourceId} until target ends its next turn · uses action · no roll`;
   if ('kind' in preview && preview.kind === 'markTarget') return 'Mark Target · next player attack roll gains +2 accuracy and consumes Mark, including a miss · uses action · no damage or roll';
@@ -60,7 +67,7 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'pushed': return `${name(event.unitId)} is pushed to (${event.path[1].x}, ${event.path[1].y})`;
     case 'abilityUsed': return `${name(event.unitId)} uses ${displayName(event.abilityId)}`;
     case 'attackRolled': return `${name(event.unitId)}: ${event.result} (${event.natural} + ${event.bonus} vs AC ${event.armorClass}) against ${name(event.targetId)}`;
-    case 'saveRolled': return `${name(event.unitId)} Will save ${event.saved ? 'succeeds' : 'fails'} (${event.natural} + ${event.modifier} = ${event.total} vs DC ${event.dc} · ${saveFaceCounts(event.modifier,event.dc).savedFaces*5}% save chance)`;
+    case 'saveRolled': return `${name(event.unitId)} ${event.saveKind==='reflex'?'Reflex':'Will'} save ${event.saved ? 'succeeds' : 'fails'} (${event.natural} + ${event.modifier} = ${event.total} vs DC ${event.dc} · ${saveFaceCounts(event.modifier,event.dc).savedFaces*5}% save chance)`;
     case 'pushContested': return `${name(event.targetId)} ${event.won?'is driven back':'resists Driving Bash'} (${event.attack} + ${event.attackerPower} vs ${event.defense} + ${event.defenderPower})`;
     case 'weakened': return `${name(event.unitId)} Weakened by ${name(event.sourceId)} (−2 accuracy until its next turn ends or source/target defeat)`;
     case 'weakenedExpired': return `${name(event.unitId)} Weakened expires`;
@@ -75,6 +82,8 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'markConsumed': return `${name(event.unitId)} Mark consumed`;
     case 'markExpired': return `${name(event.unitId)} Mark expires`;
     case 'movementBlocked': return `${name(event.unitId)} ${event.abilityId === 'ability:frost_snare' ? 'Snared' : 'Pinned'} by ${name(event.sourceId)} until its next turn ends or source/target defeat · no damage or roll`;
+    case 'entangled': return `${name(event.unitId)} is ${event.effect} by Entangle until its turn ends`;
+    case 'entangleExpired': return `${name(event.unitId)} breaks free from Entangle`;
     case 'movementBlockExpired': return `${name(event.unitId)} ${event.abilityId === 'ability:frost_snare' ? 'Snare' : 'Pin'} expires`;
     case 'missileRolled': return `Missile ${event.missile}: ${event.damage} force damage to ${name(event.targetId)}`;
     case 'missileBlocked': return `Missile ${event.missile}: blocked by ${name(event.targetId)}’s Shield`;
@@ -93,6 +102,7 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
     ...(source?[`Taunted by ${displayName(source.defId)} #${source.id} (only offensive target; expires after this unit’s next turn ends)`]:[]),
     ...(marker?[`Marked by Ranger #${marker.id} (+2 on next player attack roll; consumed even on miss; expires on source/target defeat)`]:[]),
     ...(pinner?[`${unit.movementBlock!.abilityId === 'ability:frost_snare' ? 'Snared by Mage' : 'Pinned by Ranger'} #${pinner.id} (movement blocked; no damage or roll; expires after this unit’s next turn ends or source/target defeat)`]:[]),
+    ...(unit.entangled?[`Entangle: ${unit.entangled.effect==='restrained'?'movement blocked':'half movement'} until this turn ends or source/target defeat`]:[]),
     ...(weakener?[`Weakened by Goblin Shaman #${weakener.id} (−2 accuracy; expires after this unit’s next turn ends or source/target defeat)`]:[]),
     ...(unit.defId==='fighter' && Object.values(session.catalog.abilities).some(a=>a.kind==='secondWind' && a.owners.includes(unit.defId))?[`Second Wind ${unit.secondWindUsed?'0':'1'}/1 use this battle`]:[])];
   const healCasts = unit.healGoblinRemaining === undefined ? '' :
@@ -475,22 +485,33 @@ export class BattleHud {
     this.root.querySelector('#battle-preview-text')!.textContent = previewTextContent.slice(inlineWarning.length);
     this.root.querySelector('#battle-friendly-warning')!.textContent = warning.trimEnd();
     const options: {cell:CellPosition;label:string}[]=[];
+    const ground=enabled&&action?entangleCenters(s,action,planMove?.to):null;
     if(enabled && action==='move') {if(movement?.ok) for(const c of movement.cells.filter(c=>c.cost>0)) options.push({cell:c.cell,label:`(${c.cell.x}, ${c.cell.y}) · cost ${c.cost}`});}
-    else if(enabled && action) for(const u of actionTargets(s,action)) {
-      const command=actionCommand(s,action,u.cell);
-      const preview=command && (planMove && command.type==='useAbility'
-        ? previewTacticalPlan(s.state,planMove,command,s.catalog) : s.preview(command));
-      const reason=preview && !preview.ok ? ` · ${previewText(preview)}` : '';
-      const ally=u.side===actor.side && u.id!==actor.id ? ' · Ally' : '';
-      options.push({cell:u.cell,label:`${unitLabel(s,u)}${ally}${reason}`});
+    else if(enabled && action) {
+      if (ground) for (const cell of ground) {
+        const command=actionCommand(s,action,cell);
+        if (command?.type!=='useAbility') continue;
+        const preview=planMove ? previewTacticalPlan(s.state,planMove,command,s.catalog) : s.preview(command);
+        if (preview.ok) options.push({cell,label:`(${cell.x}, ${cell.y}) · Entangle`});
+      }
+      else for(const u of actionTargets(s,action)) {
+        const command=actionCommand(s,action,u.cell);
+        const preview=command && (planMove && command.type==='useAbility'
+          ? previewTacticalPlan(s.state,planMove,command,s.catalog) : s.preview(command));
+        const reason=preview && !preview.ok ? ` · ${previewText(preview)}` : '';
+        const ally=u.side===actor.side && u.id!==actor.id ? ' · Ally' : '';
+        options.push({cell:u.cell,label:`${unitLabel(s,u)}${ally}${reason}`});
+      }
     }
     const selectedValue=selected?`${selected.x},${selected.y}`:'';
     const targetOptions=options.map(o=>new Option(o.label,`${o.cell.x},${o.cell.y}`));
     // Board inspection may select an illegal destination. Keep it visible with
     // its authoritative rejection instead of leaving the dropdown blank.
     if(selected && !targetOptions.some(o=>o.value===selectedValue)) {
-      const command=action==='move'?{type:'move' as const,unitId:actor.id,to:selected}:null;
-      const preview=command?s.preview(command):null;
+      const command=action==='move'?{type:'move' as const,unitId:actor.id,to:selected}
+        : action && ground ? actionCommand(s,action,selected) : null;
+      const preview=command ? ground && planMove && command.type==='useAbility'
+        ? previewTacticalPlan(s.state,planMove,command,s.catalog) : s.preview(command) : null;
       const reason=preview && !preview.ok?previewText(preview):'Unavailable target';
       const option=new Option(`(${selected.x}, ${selected.y}) · ${reason}`,selectedValue);
       option.disabled=true;targetOptions.push(option);
