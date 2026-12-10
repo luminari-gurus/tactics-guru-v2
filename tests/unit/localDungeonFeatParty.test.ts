@@ -172,3 +172,26 @@ it('cannot mount from an ordinary provider, copied bytes, wrong scope, inactive 
   expect(grant).not.toHaveBeenCalled();
   expect(ui.root.children).toHaveLength(0);
 });
+
+it('revokes queued settlement and leaves a replacement Party mounted when the old host closes',async()=>{
+  const ui=setup(), {target,read}=await fresh();
+  const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,()=>true);
+  const old=mount(); assert(old);
+  const before=read(), witness=old.beginEncounter(approachLocalFeatEncounter(before.snapshot).path); assert(witness);
+  const victory=playLocalFeatEncounter(witness);
+  expect(victory.state.outcome).toBe('playerWin');
+  const release=ui.hold(), settling=witness.finish(victory.commands);
+  try {
+    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    old.dispose();
+    const replacement=mount(); assert(replacement);
+    try {
+      release();
+      expect(await settling).toBe('failed');
+      expect(read().text).toBe(before.text);
+      expect(ui.root.textContent).toContain('Party');
+      expect(old.refresh()).toBe(false);
+      expect(ui.root.textContent).toContain('Party');
+    } finally { replacement.dispose(); }
+  } finally { release(); old.dispose(); }
+});

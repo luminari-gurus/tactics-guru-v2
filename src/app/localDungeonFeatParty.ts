@@ -159,6 +159,8 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     dispatch:async()=>false,
   };
   function render() {
+    // A queued continuation from this mount must not touch a replacement view.
+    if (activity === 'closed') return false;
     const read = current();
     const input = read && source(read);
     const party = input && projectLocalDungeonFeatParty({ ...scope, revision:input.context.revision, checkpoint:input.checkpoint },input,catalog);
@@ -183,7 +185,8 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     beginEncounter(destinations: unknown) {
       if (activity!=='resting' || dialogs.open) return null;
       const read = current();
-      const encounter = read && openLocalDungeonFeatTestEncounter(storage,scope,read.checkpoint,destinations,granted);
+      const encounter = read && openLocalDungeonFeatTestEncounter(storage,scope,read.checkpoint,destinations,
+        (requested, requestedSeed) => activity !== 'closed' && granted(requested, requestedSeed));
       if (!encounter) return null;
       setActivity('preview');
       render();
