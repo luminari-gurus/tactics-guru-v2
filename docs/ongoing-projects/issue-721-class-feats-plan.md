@@ -321,6 +321,30 @@ writer locks, then use its original deterministic combat behavior. No app
 startup, short-run L4 access, production player UI, save migration or ranked
 admission is enabled.
 
+### Fighter L6: Cleave mechanics only
+
+D1c1 under [#740](https://github.com/luminari-gurus/tactics-guru-v2/issues/740)
+adapts the 3.5e SRD's [Cleave](https://www.d20srd.org/srd/feats.htm#cleave): an
+immediate extra melee strike after the Fighter personally defeats a creature.
+An earned L6 pick stands in for tabletop Strength/Power Attack prerequisites;
+Cleave works with Basic Attack, Guarded Strike, or an independently learned
+Power Attack. There is no added command, weapon switch, movement between the
+strikes, or opportunity-attack subsystem. The existing one-action Fighter
+turn bounds the effect to one trigger per round; a second kill never chains.
+
+If a hit defeats the first target, the lowest-ID living hostile on a legal
+cardinal-adjacent tile to the Fighter receives the follow-up. Use the same
+weapon profile, tradeoffs and d20 damage rules; recalculate any target-specific
+height, Mark or AC from that foe. Guarded Strike grants its stance only once.
+A miss, nonlethal hit, or lack of a second legal target consumes no extra die.
+When a follow-up is owed, draw in first-then-second order and commit both or
+neither if the random stream is exhausted. Settle victory after both strikes.
+
+Only an exact issued synthetic selected-ledger catalog currently runs this
+passive. No new battle state or public content is authored. Neither this nor
+Driving Bash is offered in the normal L6 picker until the companion and full
+pair qualification are complete.
+
 ## Ranger mechanics, first increment
 
 E1a under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)

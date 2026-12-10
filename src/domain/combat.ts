@@ -2,6 +2,7 @@ import { clearDefeatedDefenses, clearDefeatedTaunts, clearDefeatedControlEffects
 import type { ContentCatalog } from '../content/types';
 import { HEAL_GOBLIN_IDS, MAGIC_MISSILE } from '../content/constants';
 import { previewCommand, readBattleState } from './battle';
+import { canCleave, CLEAVE } from './cleave';
 import { CRITICAL_DAMAGE_MULTIPLIER, D20_SIDES, HEIGHT_ATTACK_MODIFIER, MIN_HIT_DAMAGE, NATURAL_AUTO_MISS, NATURAL_CRITICAL, RULE_BOUNDS } from './constants';
 import { previewPush } from './forcedMovement';
 import { activeMageShield, removeMageShield, scopedMageShieldProfile } from './mageShield';
@@ -67,10 +68,19 @@ export function previewAttack(state: unknown, input: unknown, catalog: ContentCa
     armorClass: combatStats(target, catalog).armorClass,
     damage, criticalDamage: damage * CRITICAL_DAMAGE_MULTIPLIER };
 }
-function attackResult(natural:number,total:number,armorClass:number) {
+function attackResult(natural:number,total:number,armorClass:number): 'critical' | 'hit' | 'miss' {
   return natural === NATURAL_CRITICAL ? 'critical' : natural !== NATURAL_AUTO_MISS && total >= armorClass ? 'hit' : 'miss';
 }
-/** One d20 for ordinary attacks; acting never ends the turn. A newly defeated target emits one defeat. */
+
+function rollStrike(snapshot: BattleState, preview: AttackPreview, rng: BattleState['rng']) {
+  const roll=rollDie(rng,D20_SIDES), total=roll.value+preview.bonus;
+  const result=attackResult(roll.value,total,preview.armorClass);
+  const damage=result==='critical'?preview.criticalDamage:result==='hit'?preview.damage:0;
+  const hp=Math.max(RULE_BOUNDS.hp.min,snapshot.units.find(unit=>unit.id===preview.targetId)!.hp-damage);
+  return {preview,roll,total,result,damage,hp};
+}
+
+/** Ordinary swings use one d20 and never end a turn; a scoped Cleave may follow a kill. */
 export function resolveAttack(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
   const intent = previewCommand(state, input, catalog);
   if (!intent.ok) return intent;
@@ -88,39 +98,54 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveSupportAbility(state, input, catalog);
   const preview = previewAttack(state, input, catalog); if (!preview.ok) return preview;
   const checked = readBattleState(state, catalog); if (!checked.ok) return checked;
-  const snapshot = checked.state; const { command, targetId } = preview;
+  const snapshot = checked.state; const { command } = preview;
   if (preview.rapidShot) return resolveRapidShot(snapshot,preview,preview.rapidShot.followUpBonus);
-  let roll: ReturnType<typeof rollDie>;
-  // A validated RNG throws only when its cursor runs out, which a redraw can reach one step early.
-  try { roll = rollDie(snapshot.rng, D20_SIDES); } catch { return { ok: false, reason: 'invalidState' }; }
-  const total = roll.value + preview.bonus;
-  const result = attackResult(roll.value,total,preview.armorClass);
-  const damage = result === 'critical' ? preview.criticalDamage : result === 'hit' ? preview.damage : 0;
-  const hp = Math.max(RULE_BOUNDS.hp.min, snapshot.units.find(u => u.id === targetId)!.hp - damage);
+  let first: ReturnType<typeof rollStrike>, followUp: ReturnType<typeof rollStrike> | undefined;
+  // Stage required rolls before spending anything so an exhausted follow-up
+  // draw rejects the whole command, not just its second strike.
+  try {
+    first=rollStrike(snapshot,preview,snapshot.rng);
+    const actor=first.hp===0 ? snapshot.units.find(unit=>unit.id===command.unitId) : undefined;
+    if (actor && canCleave(catalog,actor,command.abilityId)) {
+      // Validated units are in ascending ID order. Use the same weapon and
+      // attack calculator, but evaluate the new target's own AC/terrain/Mark.
+      for (const target of snapshot.units) {
+        if (target.id===preview.targetId || target.side===actor.side || target.hp===0 ||
+            manhattanDistance(actor.cell,target.cell)!==CLEAVE.range) continue;
+        const next=previewAttack(snapshot,{...command,target:{unitId:target.id}},catalog);
+        if (!next.ok) continue;
+        followUp=rollStrike(snapshot,next,first.roll.rng);
+        break; // Even a second kill cannot chain.
+      }
+    }
+  } catch { return { ok: false, reason: 'invalidState' }; }
   const grantsGuard = catalog.abilities[command.abilityId].kind === 'guardedAttack';
   let units = snapshot.units.map(u => clearDefeatedDefenses(u.id === command.unitId
     ? (grantsGuard ? grantGuard({ ...u, hasActed: true }) : { ...u, hasActed: true })
-    : u.id === targetId ? { ...u, hp } : u));
+    : u.id===preview.targetId ? {...u,hp:first.hp} : u));
+  const events: BattleEvent[] = [{ type: 'abilityUsed', unitId: command.unitId, abilityId: command.abilityId, target: command.target }];
+  for (const strike of followUp?[first,followUp]:[first]) {
+    const {preview:{targetId,bonus,armorClass,markBonus,push},roll,total,result,damage,hp}=strike;
+    events.push({ type:'attackRolled',unitId:command.unitId,targetId,natural:roll.value,bonus,total,armorClass,result });
+    if (strike!==first) units=units.map(unit=>unit.id===targetId?clearDefeatedDefenses({...unit,hp}):unit);
+    if (markBonus) {
+      events.push({ type:'markConsumed',unitId:targetId,sourceId:snapshot.units.find(unit=>unit.id===targetId)!.markedBy! });
+      units=units.map(unit=>unit.id===targetId?removeMark(unit):unit);
+    }
+    if (damage>0) events.push({type:'damaged',unitId:targetId,damage,hp});
+    if (hp===0) events.push({type:'defeated',unitId:targetId});
+    if (damage>0 && hp>0 && push?.ok) {
+      units=units.map(unit=>unit.id===targetId?{...unit,cell:push.to}:unit);
+      events.push({type:'pushed',unitId:targetId,path:[push.from,push.to]});
+    }
+  }
   const outcome = !units.some(u => u.side === 'player' && u.hp > 0) ? 'playerLoss' : !units.some(u => u.side === 'enemy' && u.hp > 0) ? 'playerWin' : 'ongoing';
-  const events: BattleEvent[] = [{ type: 'abilityUsed', unitId: command.unitId, abilityId: command.abilityId, target: command.target },
-    { type: 'attackRolled', unitId: command.unitId, targetId, natural: roll.value, bonus: preview.bonus, total, armorClass: preview.armorClass, result }];
-  if (preview.markBonus) {
-    events.push({ type: 'markConsumed', unitId: targetId, sourceId: snapshot.units.find(u => u.id === targetId)!.markedBy! });
-    units = units.map(u => u.id === targetId ? removeMark(u) : u);
-  }
-  if (damage > 0) events.push({ type: 'damaged', unitId: targetId, damage, hp });
-  if (hp === 0) events.push({ type: 'defeated', unitId: targetId });
-  const push = preview.push;
-  if (damage > 0 && hp > 0 && push?.ok) {
-    units = units.map(u => u.id === targetId ? { ...u, cell: push.to } : u);
-    events.push({ type: 'pushed', unitId: targetId, path: [push.from, push.to] });
-  }
   if (grantsGuard) events.push({ type: 'guarded', unitId: command.unitId });
   units = clearDefeatedTaunts(units, events);
   units = clearDefeatedControlEffects(units, events);
   units = releaseTerminalMageShields(units,outcome);
   if (outcome !== 'ongoing') events.push({ type: 'battleEnded', outcome });
-  return { ok: true, state: { ...snapshot, rng: roll.rng, units, outcome, commandCount: snapshot.commandCount + 1 }, events };
+  return { ok: true, state: { ...snapshot, rng: (followUp??first).roll.rng, units, outcome, commandCount: snapshot.commandCount + 1 }, events };
 }
 
 /** Reserve both rolls before spending anything; never redirect an unused second arrow. */
