@@ -6,6 +6,8 @@ import { admitClassFeatCombatOption, projectClassFeatBattle, projectLocalDungeon
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { CLASS_FEAT_PROGRESSION_VERSION, chooseClassFeatCandidate, freshClassFeatLedger, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
+import { CLEAVE_CANDIDATE, ownsCleaveCatalog } from '../../src/domain/cleave';
+import { DRIVING_BASH, DRIVING_BASH_CANDIDATE, scopedDrivingBashProfile } from '../../src/domain/drivingBash';
 import { previewAbility } from '../../src/domain/combat';
 import { combatStats } from '../../src/domain/effects';
 import { RNG_WARMUP_DRAWS, RULE_BOUNDS, UINT32_RANGE } from '../../src/domain/constants';
@@ -368,13 +370,16 @@ const basic = { ...guarded, abilityId:'ability:basic_attack' } as const;
 const powerId = 'class-feat:fighter:power-attack', defenseId = 'class-feat:fighter:total-defense';
 const fighterL4Scope = { ...scope, mode:'local-dungeon', runId:'fighter-level-four' } as const;
 
-async function fighterL4Fixture({ xp=360, prior=ids[0] as typeof ids[number] | null } = {}) {
+async function fighterL4Fixture({ xp=360, prior=ids[0] as typeof ids[number] | null,
+  l4Prior, unsupportedMage=false }:{xp?:number; prior?:typeof ids[number]|null;
+    l4Prior?:typeof powerId|typeof defenseId; unsupportedMage?:boolean} = {}) {
   const scope=fighterL4Scope, fresh=freshLocalDungeonFeatSnapshot(scope.runId,17);
   // Trusted resting fixture only. It is not a claim of a legally played L4/L6 run.
-  const party=fresh.party.map(hero=>hero.heroId==='fighter'?{...hero,xp}:hero);
+  const party=fresh.party.map(hero=>hero.heroId==='fighter'?{...hero,xp}:hero.heroId==='mage'&&unsupportedMage?{...hero,xp:360}:hero);
   const context={...scope,revision:5,party:party.map(({heroId,xp})=>({heroId,xp}))};
   const ledgers=party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,picks:heroId==='fighter' && prior
-    ? [{earnedTier:2 as const,candidateId:prior}] : []}));
+    ? [{earnedTier:2 as const,candidateId:prior}, ...(l4Prior ? [{earnedTier:4 as const,candidateId:l4Prior}] : [])]
+    : heroId==='mage'&&unsupportedMage ? [{earnedTier:2,candidateId:shieldCandidate},{earnedTier:4,candidateId:frostCandidate}] : []}));
   const featText=encodeClassFeatSave(ledgers,context); assert(featText.ok);
   const text=encodeLocalDungeonFeatSnapshot({...fresh,party,world:{...fresh.world,revision:context.revision},featText:featText.text},scope);
   assert(text);
@@ -393,7 +398,7 @@ async function fighterL4Fixture({ xp=360, prior=ids[0] as typeof ids[number] | n
     try { return await run({name}); } finally { held.pop(); }
   }}});
   const authority=()=>localDungeonFeatAuthority(createDungeonStorage(()=>store),scope,{
-    localOnly:()=>true,option:(ctx,heroId,id)=>admitClassFeatCombatOption({...scope,revision:allowedRevision},ctx,currentBase,heroId,id),
+    localOnly:()=>true,option:(ctx,heroId,id,text)=>admitClassFeatCombatOption({...scope,revision:allowedRevision},ctx,currentBase,heroId,id,text),
   });
   const read=async()=>{
     const saved=decodeLocalDungeonFeatSnapshot(memory.get(DUNGEON_KEYS.primary),scope);
@@ -401,9 +406,9 @@ async function fighterL4Fixture({ xp=360, prior=ids[0] as typeof ids[number] | n
     return {admission:{...scope,revision:allowedRevision,checkpoint:source.checkpoint},source:{...source,party:saved.snapshot.party}};
   };
   const request={mode:scope.mode,runId:scope.runId,revision:context.revision,heroId:'fighter',earnedTier:4} as const;
-  const confirm=async(candidateId:typeof powerId | typeof defenseId | typeof ids[number], earnedTier:4|6=4)=>{
+  const confirm=async(candidateId:typeof powerId | typeof defenseId | typeof ids[number] | typeof CLEAVE_CANDIDATE | typeof DRIVING_BASH_CANDIDATE, earnedTier:4|6=4)=>{
     const result=await commitClassFeatChoice(authority(),{...request,revision:allowedRevision,candidateId,earnedTier});
-    assert(result.ok);
+    assert(result.ok,JSON.stringify(result));
     allowedRevision=result.revision; // A trusted host observes the exact successful write.
     return read();
   };
@@ -584,7 +589,7 @@ it('confirms, reloads and executes only the selected Total Defense with no roll'
   // Character sheet presentation may show exactly the learned roster at a
   // reward screen; that is not admission to start or resume combat there.
   const reward={...source,phase:'reward' as const};
-  expect(projectLocalDungeonFeatParty(admission,reward,base)).toEqual(view.party);
+  expect(projectLocalDungeonFeatParty(admission,reward,base)).toEqual({party:view.party,cleave:false});
   expect(projectLocalDungeonFeatParty({...admission,checkpoint:'other'},reward,base)).toBeNull();
   expect(projectLocalDungeonFeatParty(admission,{...reward,hasActiveBattle:true},base)).toBeNull();
   expect(projectLocalDungeonFeatParty(admission,{...reward,phase:'battle'},base)).toBeNull();
@@ -1026,4 +1031,140 @@ it('refuses a Mage L2 write if a party starter disappears under the Dungeon lock
     .toEqual({ok:false,reason:'writeFailed'});
   expect(f.writes).toEqual([]);
   expect(f.memory.get(DUNGEON_KEYS.primary)).toBe(f.text);
+});
+
+const fighterL6Ids=[CLEAVE_CANDIDATE,DRIVING_BASH_CANDIDATE] as const;
+const bash={type:'useAbility',unitId:1,abilityId:DRIVING_BASH.id,target:{unitId:4}} as const;
+const melee={...bash,abilityId:'ability:basic_attack'} as const;
+
+function cleaveAndBashCatalog(): ContentCatalog {
+  return {...base,maps:{...base.maps,[map.id]:{...map, cells:map.cells.map(cell=>({...cell,elevation:0,terrainId:'grass' as const})),
+    spawns:[
+      {id:1,side:'heroes',unitId:'fighter',x:3,y:3},
+      {id:2,side:'heroes',unitId:'ranger',x:5,y:4},
+      {id:3,side:'heroes',unitId:'mage',x:1,y:4},
+      {id:4,side:'enemies',unitId:'goblin_grunt',x:3,y:4},
+      {id:5,side:'enemies',unitId:'goblin_grunt',x:4,y:3},
+    ],
+  }},enemies:{...base.enemies,goblin_grunt:{...base.enemies.goblin_grunt,
+    stats:{...base.enemies.goblin_grunt.stats,maxHp:1}}}};
+}
+
+it.each(fighterL6Ids)('qualifies, persists and reloads only %s, then replays its deterministic effect',async candidateId=>{
+  const fixture=await fighterL4Fixture({xp:840,l4Prior:powerId});
+  const before=await fixture.read();
+  const base=cleaveAndBashCatalog(), loadout={ownership:emptyItemOwnership(),items:runContext.items};
+  const unpicked=projectClassFeatBattle(before.admission,before.source,base,loadout); assert(unpicked);
+  expect(ownsCleaveCatalog(unpicked.catalog)).toBe(false);
+  expect(unpicked.catalog.abilities[DRIVING_BASH.id]).toBeUndefined();
+  const offer=nextClassFeatOffer(fixture.ledgers[0]); assert(offer);
+  expect(offer.earnedTier).toBe(6);
+  expect(offer.options.filter(({id})=>admitClassFeatCombatOption(before.admission,before.source.context,base,
+    'fighter',id,before.source.featText)==='admitted').map(({id})=>id)).toEqual([ids[1],defenseId,...fighterL6Ids]);
+
+  const {admission,source}=await fixture.confirm(candidateId,6);
+  const reloaded=decodeClassFeatSave(source.featText,source.context); assert(reloaded.ok);
+  expect(reloaded.ledgers[0].picks).toEqual([...fixture.ledgers[0].picks,{earnedTier:6,candidateId}]);
+  expect(fixture.writes).toEqual([DUNGEON_KEYS.primary,DUNGEON_KEYS.backup]);
+  expect(fixture.memory.get(DUNGEON_KEYS.backup)).toBe(fixture.text);
+  expect(projectClassFeatBattle(before.admission,source,base,loadout)).toBeNull();
+  expect(projectClassFeatBattle(admission,{...source,hasActiveBattle:true},base,loadout)).toBeNull();
+  expect(projectClassFeatBattle(admission,{...source,phase:'reward'},base,loadout)).toBeNull();
+
+  const chosen=projectClassFeatBattle(admission,source,base,loadout); assert(chosen);
+  const isCleave=candidateId===CLEAVE_CANDIDATE, {catalog}=chosen;
+  expect(chosen.party[0].learned).toEqual(isCleave?unpicked.party[0].learned:
+    ['ability:basic_attack','ability:driving_bash','ability:guarded_strike','ability:power_attack','ability:second_wind']);
+  expect(ownsCleaveCatalog(catalog)).toBe(isCleave);
+  expect(scopedDrivingBashProfile(catalog)).toBe(isCleave?null:DRIVING_BASH);
+  expect(catalog.abilities[DRIVING_BASH.id]).toBe(isCleave?undefined:DRIVING_BASH);
+  expect(Object.isFrozen(catalog.heroes.fighter.stats)).toBe(true);
+  expect(Object.isFrozen(base.heroes.fighter.stats)).toBe(false);
+
+  // A new seeded fight on ordinary geometry, using only legal commands.
+  let accepted: ReturnType<typeof dispatch> | null=null;
+  for (let seed=1;seed<=5_000;seed++) {
+    const created=createBattle(map.id,seed,catalog); assert(created.ok);
+    const initial=created.state, commands:Command[]=[];
+    const first=rollDie(initial.rng,20), second=rollDie(first.rng,20);
+    if (isCleave ? first.value!==20 || second.value!==20 : first.value!==20 || second.value!==1) continue;
+    let start=initial;
+    while (start.initiative[start.activeIndex]!==1) {
+      const command=wait(start.initiative[start.activeIndex]), stepped=dispatch(start,command,catalog); assert(stepped.ok);
+      commands.push(command); start=stepped.state;
+    }
+    const action=isCleave?melee:bash;
+    expect(previewAbility(start,guarded,catalog).ok).toBe(true);
+    if (isCleave) expect(dispatch(start,bash,catalog)).toEqual({ok:false,reason:'unknownAbility'});
+    else {
+      const ordinary=dispatch(start,melee,catalog); assert(ordinary.ok);
+      expect(ordinary.events.filter(event=>event.type==='attackRolled')).toHaveLength(1);
+    }
+    accepted=dispatch(start,action,catalog); assert(accepted.ok);
+    expect(accepted.state.rng).toEqual(second.rng);
+    if (isCleave) expect(accepted.events.filter(event=>event.type==='defeated')).toEqual([
+      {type:'defeated',unitId:4},{type:'defeated',unitId:5}]);
+    else {
+      expect(accepted.events).toContainEqual({type:'pushed',unitId:4,path:[{x:3,y:4},{x:3,y:5}]});
+      expect(accepted.state.units.map(unit=>unit.hp)).toEqual(start.units.map(unit=>unit.hp));
+    }
+    expect(replayCommandSequence(initial,[...commands,action],catalog)).toMatchObject({ok:true,state:accepted.state});
+    const unissued={...catalog};
+    expect(contentVersion(unissued)).toEqual(contentVersion(catalog));
+    expect(replayCommandSequence(initial,[...commands,action],unissued).ok).toBe(false);
+    break;
+  }
+  expect(accepted?.ok).toBe(true);
+  expect(await commitClassFeatChoice(fixture.authority(),{...fixture.request,earnedTier:6,candidateId})).toEqual({ok:false,reason:'stale'});
+  expect(await commitClassFeatChoice(fixture.authority(),{...fixture.request,revision:6,earnedTier:6,
+    candidateId:isCleave?DRIVING_BASH_CANDIDATE:CLEAVE_CANDIDATE})).toEqual({ok:false,reason:'noPendingPick'});
+});
+
+it('will not write a half-qualified L6 pair, unsupported prior roster, or a premature or forged selection',async()=>{
+  const f=await fighterL4Fixture({xp:840,l4Prior:powerId}), {admission,source}=await f.read();
+  const request={...f.request,earnedTier:6,candidateId:CLEAVE_CANDIDATE} as const;
+  const occupied={...base,abilities:{...base.abilities,[DRIVING_BASH.id]:DRIVING_BASH}};
+  const wrongStarter={...base,abilities:{...base.abilities,
+    [guarded.abilityId]:{...base.abilities[guarded.abilityId],rangeMax:2}}};
+  for (const blocked of [occupied,wrongStarter]) for (const id of [...fighterL6Ids,ids[1],defenseId])
+    expect(admitClassFeatCombatOption(admission,source.context,blocked,'fighter',id,source.featText)).toBe('unimplemented');
+  for (const candidateId of fighterL6Ids) {
+    const short={...source.context,mode:'short-run' as const};
+    expect(admitClassFeatCombatOption(short,short,base,'fighter',candidateId,source.featText)).toBe('unimplemented');
+    expect(admitClassFeatCombatOption(admission,source.context,base,'fighter',candidateId)).toBe('inactive');
+    expect(admitClassFeatCombatOption({...admission,runId:'other'},source.context,base,'fighter',candidateId,source.featText)).toBe('inactive');
+  }
+  const other=chooseClassFeatCandidate(f.ledgers[0],{heroId:'fighter',earnedTier:6,candidateId:DRIVING_BASH_CANDIDATE}); assert(other.ok);
+  const patch=encodeClassFeatSave([other.ledger,...f.ledgers.slice(1)],{...source.context,revision:6}); assert(patch.ok);
+  expect(await f.authority().compareAndSwap(source.checkpoint,{revision:6,featText:patch.text},request)).toBe('failed');
+  expect(await commitClassFeatChoice(f.authority(),{...request,candidateId:DRIVING_BASH.id})).toEqual({ok:false,reason:'unknownCandidate'});
+  f.changeBaseOnLock(occupied);
+  expect(await commitClassFeatChoice(f.authority(),request)).toEqual({ok:false,reason:'writeFailed'});
+  expect(f.writes).toEqual([]);
+
+  const prior=await fighterL4Fixture({xp:840,l4Prior:powerId,unsupportedMage:true});
+  for (const id of [...fighterL6Ids,ids[1],defenseId]) expect(await commitClassFeatChoice(prior.authority(),{...request,candidateId:id}))
+    .toEqual({ok:false,reason:'optionNotActive'});
+  expect(prior.writes).toEqual([]);
+
+  const future=await fighterL4Fixture({xp:1320,l4Prior:powerId});
+  const picked=await future.confirm(CLEAVE_CANDIDATE,6);
+  const ledgers=decodeClassFeatSave(picked.source.featText,picked.source.context); assert(ledgers.ok);
+  const futureSlot=chooseClassFeatCandidate(ledgers.ledgers[0],
+    {heroId:'fighter',earnedTier:8,candidateId:DRIVING_BASH_CANDIDATE}); assert(futureSlot.ok);
+  const unqualified=encodeClassFeatSave([futureSlot.ledger,...ledgers.ledgers.slice(1)],picked.source.context); assert(unqualified.ok);
+  expect(projectClassFeatBattle(picked.admission,{...picked.source,featText:unqualified.text},base)).toBeNull();
+  expect(admitClassFeatCombatOption(picked.admission,picked.source.context,base,'fighter',ids[1],picked.source.featText)).toBe('inactive');
+
+  const carried=await fighterL4Fixture({xp:840,l4Prior:powerId});
+  const olderPick=await carried.confirm(ids[1],6);
+  const carries=projectClassFeatBattle(olderPick.admission,olderPick.source,base); assert(carries);
+  expect(carries.party[0].learned).toContain(taunt.abilityId);
+  expect(ownsCleaveCatalog(carries.catalog)).toBe(false);
+  expect(carries.catalog.abilities[DRIVING_BASH.id]).toBeUndefined();
+
+  const older=await fighterL4Fixture({xp:840});
+  expect(await commitClassFeatChoice(older.authority(),request)).toEqual({ok:false,reason:'wrongTier'});
+  const early=await fighterL4Fixture({xp:839,l4Prior:powerId});
+  expect(await commitClassFeatChoice(early.authority(),request)).toEqual({ok:false,reason:'noPendingPick'});
 });

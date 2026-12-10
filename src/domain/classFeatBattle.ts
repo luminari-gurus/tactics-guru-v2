@@ -22,7 +22,7 @@ import { isDenseArray } from './validation';
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticFeat = 'frost-snare' | 'shield' | 'cleave' | 'driving-bash';
+type SyntheticFeat = 'frost-snare' | 'shield';
 type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
 const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
@@ -88,9 +88,14 @@ function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroI
     return rangerL2Available(base) ? RANGER_L2.find(([id]) => id === candidateId)?.[1].id ?? null : null;
   }
   if (heroId !== 'fighter') return null;
-  // Admit the pair together. The trusted, unprojected catalog must carry both
-  // existing effect profiles; a candidate label by itself grants nothing.
-  const complete = FIGHTER_L2.every(([, expected]) => {
+  if (candidateId === DRIVING_BASH_CANDIDATE) return fighterL6Available(mode,base) ? DRIVING_BASH.id : null;
+  const l4 = FIGHTER_L4.find(([id]) => id === candidateId);
+  if (l4) return fighterL4Available(mode,base) ? l4[1].id : null;
+  return fighterL2Available(base) ? FIGHTER_L2.find(([id]) => id === candidateId)?.[1].id ?? null : null;
+}
+
+function fighterL2Available(base: ContentCatalog): boolean {
+  return FIGHTER_L2.every(([, expected]) => {
     const ability = Object.hasOwn(base.abilities, expected.id) && base.abilities[expected.id];
     if (!ability || ability.id !== expected.id || ability.kind !== expected.kind ||
         ability.owners.length !== 1 || ability.owners[0] !== 'fighter' ||
@@ -102,18 +107,25 @@ function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroI
       : ability.kind === 'taunt' && expected.kind === 'taunt' &&
         ability.target === expected.target && ability.duration === expected.duration;
   });
-  // Reaching an L4 slot requires a saved L2 choice. If the earlier profiles
-  // drift, combat cannot project that ledger; do not let the next write land.
-  if (!complete) return null;
-  const l4 = FIGHTER_L4.find(([id]) => id === candidateId);
-  if (l4) {
-    // A custom profile occupying either reserved action ID makes the pair
-    // unavailable, not half available. Leave existing custom content alone.
-    const ready = mode === 'local-dungeon' && !Object.hasOwn(base, 'classFeatBattle') &&
-      FIGHTER_L4.every(([, profile]) => !Object.hasOwn(base.abilities, profile.id));
-    return ready ? l4[1].id : null;
-  }
-  return FIGHTER_L2.find(([id]) => id === candidateId)?.[1].id ?? null;
+}
+
+function fighterL4Available(mode: LocalScope['mode'], base: ContentCatalog): boolean {
+  // Never override a reserved action ID or break an earlier saved choice.
+  return mode === 'local-dungeon' && !Object.hasOwn(base, 'classFeatBattle') && fighterL2Available(base) &&
+    FIGHTER_L4.every(([, profile]) => !Object.hasOwn(base.abilities, profile.id));
+}
+
+const isFighterL6 = (candidateId: string) => candidateId === CLEAVE_CANDIDATE || candidateId === DRIVING_BASH_CANDIDATE;
+
+function fighterL6Available(mode: LocalScope['mode'], base: ContentCatalog): boolean {
+  if (!fighterL4Available(mode,base) || !hasStarterActions(base,'fighter') ||
+      Object.hasOwn(base,'classFeatPassive') || Object.hasOwn(base,'classFeatCleave') ||
+      Object.hasOwn(base.abilities,DRIVING_BASH.id)) return false;
+  // Both mechanics must be usable, including the starter strikes Cleave
+  // attaches to. A custom catalog cannot quietly turn Cleave into a dead pick.
+  const basic = base.abilities['ability:basic_attack'], guarded = base.abilities['ability:guarded_strike'];
+  return basic.kind === 'attack' && guarded.kind === 'guardedAttack' &&
+    [basic,guarded].every(strike=>strike.rangeMin === CLEAVE.range && strike.rangeMax === CLEAVE.range);
 }
 
 function projectedFrostSnare(base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
@@ -145,10 +157,14 @@ function hasStarterActions(base: ContentCatalog, heroId: HeroId): boolean {
   });
 }
 
+const implementedEarnedSlot = (heroId: HeroId, tier: number) =>
+  heroId === 'mage' ? tier === 2 : heroId !== 'fighter' || tier <= 6;
+
 function implementedLedger(mode: LocalScope['mode'],base: ContentCatalog,ledgers: Extract<ReturnType<typeof decodeClassFeatSave>,{ok:true}>['ledgers']) {
   return ledgers.every(ledger=>hasStarterActions(base,ledger.heroId) && ledger.picks.every(({candidateId,earnedTier})=>
-    (ledger.heroId!=='mage' || earnedTier===2) &&
-    ((ledger.heroId==='ranger' && candidateId===POINT_BLANK_SHOT.id && rangerL4Available(mode,base)) ||
+    implementedEarnedSlot(ledger.heroId,earnedTier) &&
+    ((ledger.heroId==='fighter' && candidateId===CLEAVE_CANDIDATE && fighterL6Available(mode,base)) ||
+      (ledger.heroId==='ranger' && candidateId===POINT_BLANK_SHOT.id && rangerL4Available(mode,base)) ||
       implementedAction(mode,base,ledger.heroId,candidateId)!==null)));
 }
 
@@ -178,6 +194,21 @@ export function admitClassFeatCombatOption(admission: LocalScope | null, context
       if (l4Candidate) return 'admitted';
     }
   }
+  if (heroId === 'fighter') {
+    const l6Candidate = isFighterL6(candidateId);
+    if (l6Candidate && !fighterL6Available(context.mode,base)) return 'unimplemented';
+    if (l6Candidate || (context.mode === 'local-dungeon' && featText !== undefined)) {
+      const prior = decodeClassFeatSave(featText,context);
+      if (!prior.ok) return 'inactive';
+      const offer = nextClassFeatOffer(prior.ledgers[HERO_IDS.indexOf(heroId)]);
+      if (l6Candidate || (offer?.earnedTier ?? 0) >= 6) {
+        if (offer?.earnedTier !== 6 || !offer.options.some(option=>option.id===candidateId) ||
+            !implementedLedger(context.mode,base,prior.ledgers)) return 'inactive';
+        if (!fighterL6Available(context.mode,base)) return 'unimplemented';
+        if (l6Candidate) return 'admitted';
+      }
+    }
+  }
   return implementedAction(context.mode, base, heroId, candidateId) ? 'admitted' : 'unimplemented';
 }
 
@@ -197,7 +228,8 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
 /** Character-sheet projection may inspect a saved reward without admitting combat. */
 export function projectLocalDungeonFeatParty(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
   if (source.context.mode !== 'local-dungeon' || (source.phase !== 'ready' && source.phase !== 'reward')) return null;
-  return projectRoster(admission, source, base)?.party ?? null;
+  const roster = projectRoster(admission, source, base);
+  return roster && { party:roster.party, cleave:roster.cleave };
 }
 
 /** Explicit synthetic mechanics witness only; never use this for normal battle admission. */
@@ -210,19 +242,6 @@ export function projectSyntheticMageShieldBattle(admission: BattleAdmission | nu
   return source.context.mode==='local-dungeon' && isEntryPhase(source) && !Object.hasOwn(base.abilities,MAGE_SHIELD.id)
     ? projectBattle(admission,source,base,'shield') : null;
 }
-
-/** Mechanics witness only: the ordinary writer cannot offer either Fighter L6 choice. */
-export function projectSyntheticFighterCleaveBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return source.context.mode==='local-dungeon' && isEntryPhase(source) ? projectBattle(admission,source,base,'cleave') : null;
-}
-
-/** Mechanics witness only: the ordinary writer cannot offer either Fighter L6 choice. */
-export function projectSyntheticFighterDrivingBashBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return source.context.mode==='local-dungeon' && isEntryPhase(source) && !Object.hasOwn(base.abilities,DRIVING_BASH.id)
-    ? projectBattle(admission,source,base,'driving-bash') : null;
-}
-
-const isSyntheticMage = (feat: SyntheticFeat | undefined) => feat==='frost-snare' || feat==='shield';
 
 function isEntryPhase(source: BattleSource) {
   return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
@@ -244,15 +263,11 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
     if (!hero || hero.xp !== ledger.xp) return null;
     const learned: AbilityId[] = [...INITIAL[heroId]];
     for (const { candidateId, earnedTier } of ledger.picks) {
-      if (heroId==='mage' && earnedTier!==2) return null;
-      if (synthetic==='cleave' && heroId===CLEAVE.owner && candidateId===CLEAVE_CANDIDATE && earnedTier===6) {
-        projectedSynthetic=cleave=true;
-        continue;
-      }
-      if (synthetic==='driving-bash' && heroId==='fighter' && candidateId===DRIVING_BASH_CANDIDATE && earnedTier===6) {
-        projectedSynthetic=true;
-        learned.push(DRIVING_BASH.id);
-        continue;
+      if (!implementedEarnedSlot(heroId,earnedTier)) return null;
+      if (heroId === CLEAVE.owner && candidateId === CLEAVE_CANDIDATE) {
+        if (!fighterL6Available(context.mode,base)) return null;
+        cleave = true;
+        continue; // A passive never appears in the action list.
       }
       const regularAction = implementedAction(context.mode, base, heroId, candidateId);
       if (heroId === POINT_BLANK_SHOT.owner && candidateId === POINT_BLANK_SHOT.id) {
@@ -262,7 +277,7 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
       }
       const witnessAction = synthetic==='frost-snare' ? projectedFrostSnare(base,heroId,candidateId)
         : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : null;
-      const action = heroId==='mage' && isSyntheticMage(synthetic) ? witnessAction : regularAction;
+      const action = heroId==='mage' && synthetic ? witnessAction : regularAction;
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
       // entry remains disabled until the exact saved roster is supported.
@@ -293,8 +308,8 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const l4Profiles = FIGHTER_L4.filter(([, profile]) => party[0].learned.includes(profile.id));
   const rapidShot = party[HERO_IDS.indexOf('ranger')].learned.includes(RAPID_SHOT.id);
   const rangerL4 = pointBlank || rapidShot;
-  // A mechanics-only prototype cannot mint or carry a qualified L4 scope.
-  if (isSyntheticMage(synthetic) && (l4Profiles.length > 0 || rangerL4)) return null;
+  // A mechanics-only Mage prototype cannot mint other qualified scopes.
+  if (synthetic && (l4Profiles.length > 0 || rangerL4 || cleave || drivingBash)) return null;
   if (shield) abilities[MAGE_SHIELD.id] = MAGE_SHIELD;
   if (drivingBash) abilities[DRIVING_BASH.id] = DRIVING_BASH;
   for (const [, profile] of l4Profiles) abilities[profile.id] = profile;

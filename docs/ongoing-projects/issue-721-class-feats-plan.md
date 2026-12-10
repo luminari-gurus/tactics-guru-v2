@@ -321,7 +321,7 @@ writer locks, then use its original deterministic combat behavior. No app
 startup, short-run L4 access, production player UI, save migration or ranked
 admission is enabled.
 
-### Fighter L6: Cleave mechanics only
+### Fighter L6: Cleave
 
 D1c1 under [#740](https://github.com/luminari-gurus/tactics-guru-v2/issues/740)
 adapts the 3.5e SRD's [Cleave](https://www.d20srd.org/srd/feats.htm#cleave): an
@@ -340,12 +340,10 @@ A miss, nonlethal hit, or lack of a second legal target consumes no extra die.
 When a follow-up is owed, draw in first-then-second order and commit both or
 neither if the random stream is exhausted. Settle victory after both strikes.
 
-Only an exact issued synthetic selected-ledger catalog currently runs this
-passive. No new battle state or public content is authored. Neither this nor
-Driving Bash is offered in the normal L6 picker until the companion and full
-pair qualification are complete.
+Only an exact issued selected-ledger catalog runs this passive. No new
+battle state or public content is authored.
 
-### Fighter L6: Driving Bash mechanics only
+### Fighter L6: Driving Bash
 
 D1c2 adapts [3.5e Bull Rush](https://www.d20srd.org/srd/combat/specialAttacks.htm#bullRush)
 as a damage-free standard action on a living cardinal-adjacent hostile.
@@ -363,9 +361,20 @@ fall damage, shove chain, extra movement, hazard effects, or new battle
 state. Resolve both draws atomically before updating either unit; this
 control check does not consume Mark or trigger Cleave.
 
-The skill is issued only by an exact synthetic selected-ledger local battle
-and cannot be executed with a copied catalog. The ordinary L6 chooser stays
-closed to both options until their pair qualifies together.
+The skill is issued only by an exact selected-ledger local battle and
+cannot be executed with a copied catalog.
+
+D1c3 qualifies both choices together under [#740](https://github.com/luminari-gurus/tactics-guru-v2/issues/740).
+The tagged local Dungeon writer rechecks the current slot, prior roster,
+starter strikes, earlier Fighter pairs and free reserved action ID before
+saving. An unused lower-tier option can spend the L6 slot instead. The
+isolated dev Party compares a passive with an active action and lists
+learned Cleave separately from battle actions. The qualification units
+use a canonical L6 resting fixture in a disposable store, then confirm and
+reload through the actual chooser/writer and exercise each selected effect
+through seeded legal combat. The dev encounter witness still stops before
+L3; this does **not** certify earning L6 from a fresh run or change any
+public, short-run or ranked mode.
 
 ## Ranger mechanics, first increment
 
