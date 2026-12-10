@@ -198,3 +198,26 @@ it('settles terminal victory after the extra kill and refuses exhaustion without
   expect(dispatch(exhausted,fighterStrike(basic),catalog)).toEqual({ok:false,reason:'invalidState'});
   expect(exhausted).toEqual(unchanged);
 });
+
+it('expires the felled shaman’s Weaken before calculating the follow-up',()=>{
+  const base=fixtureCatalog(), descriptor=base.maps[mapId];
+  const stage={...base,maps:{...base.maps,[mapId]:{...descriptor,
+    spawns:descriptor.spawns.map(spawn=>spawn.side==='enemies'&&spawn.id===4?{...spawn,unitId:'goblin_shaman' as const}:spawn),
+  }},enemies:{...base.enemies,goblin_shaman:{...base.enemies.goblin_shaman,
+    stats:{...base.enemies.goblin_shaman.stats,maxHp:1},
+  }}};
+  const view=projectSyntheticFighterCleaveBattle(grantScope,tagged(),stage);assert(view);
+  const {catalog}=view, {initial}=seeded(catalog,twoGood);
+  const ready=until(initial,1,catalog);
+  const weakened={...ready,units:ready.units.map(unit=>unit.id===1?{...unit,weakenedBy:4}:unit)};
+  expect(readBattleState(weakened,catalog).ok).toBe(true);
+  const primary=previewAttack(weakened,fighterStrike(basic),catalog);
+  const secondary=previewAttack(ready,fighterStrike(basic,5),catalog);
+  assert(primary.ok&&secondary.ok);
+  const result=use(weakened,fighterStrike(basic),catalog);
+  expect(result.events.filter(event=>['attackRolled','weakenedExpired'].includes(event.type))).toMatchObject([
+    {type:'attackRolled',targetId:4,bonus:primary.bonus},
+    {type:'weakenedExpired',unitId:1,sourceId:4},
+    {type:'attackRolled',targetId:5,bonus:secondary.bonus},
+  ]);
+});

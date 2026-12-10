@@ -26,7 +26,9 @@ export function previewAttack(state: unknown, input: unknown, catalog: ContentCa
   const intent = previewCommand(state, input, catalog); if (!intent.ok) return intent;
   if (intent.command.type !== 'useAbility') return { ok: false, reason: 'malformedCommand' };
   const checked = readBattleState(state, catalog); if (!checked.ok) return checked;
-  const snapshot = checked.state; const command = intent.command;
+  return previewValidatedAttack(checked.state,intent.command,catalog);
+}
+function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['command'], catalog: ContentCatalog): AttackPreview | Rejection {
   const actor = snapshot.units.find(u => u.id === command.unitId)!;
   if (actor.hasActed) return { ok: false, reason: 'alreadyActed' };
   if (!Object.hasOwn(catalog.abilities, command.abilityId)) return { ok: false, reason: 'unknownAbility' };
@@ -107,14 +109,20 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     first=rollStrike(snapshot,preview,snapshot.rng);
     const actor=first.hp===0 ? snapshot.units.find(unit=>unit.id===command.unitId) : undefined;
     if (actor && canCleave(catalog,actor,command.abilityId)) {
-      // Validated units are in ascending ID order. Use the same weapon and
-      // attack calculator, but evaluate the new target's own AC/terrain/Mark.
-      for (const target of snapshot.units) {
+      // Preview the same weapon against the board after the first defeat, so
+      // effects from the felled foe (for example Weakened) cannot still apply.
+      // Leave the real state's action/RNG/events untouched until both rolls fit.
+      const postDefeat = snapshot.units.map(unit => unit.id===preview.targetId
+        ? clearDefeatedDefenses({...unit,hp:first.hp}) : unit);
+      const betweenStrikes = { ...snapshot, units: clearDefeatedControlEffects(postDefeat,[]) };
+      // Validated units are in ascending ID order. The new target supplies its
+      // own AC/terrain/Mark.
+      for (const target of betweenStrikes.units) {
         if (target.id===preview.targetId || target.side===actor.side || target.hp===0 ||
             manhattanDistance(actor.cell,target.cell)!==CLEAVE.range) continue;
-        const next=previewAttack(snapshot,{...command,target:{unitId:target.id}},catalog);
+        const next=previewValidatedAttack(betweenStrikes,{...command,target:{unitId:target.id}},catalog);
         if (!next.ok) continue;
-        followUp=rollStrike(snapshot,next,first.roll.rng);
+        followUp=rollStrike(betweenStrikes,next,first.roll.rng);
         break; // Even a second kill cannot chain.
       }
     }
@@ -134,6 +142,10 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     }
     if (damage>0) events.push({type:'damaged',unitId:targetId,damage,hp});
     if (hp===0) events.push({type:'defeated',unitId:targetId});
+    if (strike===first && followUp) {
+      units=clearDefeatedTaunts(units,events);
+      units=clearDefeatedControlEffects(units,events);
+    }
     if (damage>0 && hp>0 && push?.ok) {
       units=units.map(unit=>unit.id===targetId?{...unit,cell:push.to}:unit);
       events.push({type:'pushed',unitId:targetId,path:[push.from,push.to]});
