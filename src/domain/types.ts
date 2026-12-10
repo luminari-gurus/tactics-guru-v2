@@ -1,4 +1,4 @@
-import type { AbilityId, CellPosition, EnemyId, HeroId, MapId } from '../content/types.ts';
+import type { AbilityId, CellPosition, DamageResponse, EnemyId, HeroId, MapId, PhysicalDamageType } from '../content/types.ts';
 import type { RngState } from './rng.ts';
 import type { RNG_VERSION, RULES_VERSION, STATE_FORMAT_VERSION, BASE_REPLAY_FORMAT_VERSION, REPLAY_FORMAT_VERSION, DRAUGHT_REPLAY_FORMAT_VERSION } from './constants.ts';
 import type { DraughtLedger } from './draughts.ts';
@@ -75,6 +75,10 @@ export interface AttackBonusBreakdown {
   readonly modifiers: readonly AttackModifier[];
 }
 /** Events are data contracts, not implementations of combat or turn flow. */
+export interface PhysicalDamage {
+  readonly type: PhysicalDamageType;
+  readonly response?: DamageResponse;
+}
 export type BattleEvent =
   | { readonly type: 'initiativeRolled'; readonly unitId: number; readonly natural: number; readonly total: number }
   | { readonly type: 'turnStarted'; readonly unitId: number; readonly round: number }
@@ -90,7 +94,7 @@ export type BattleEvent =
   | { readonly type: 'weakened' | 'weakenedExpired'; readonly unitId: number; readonly sourceId: number }
   | { readonly type: 'missileRolled'; readonly unitId: number; readonly targetId: number; readonly missile: number; readonly natural: number; readonly damage: number }
   | { readonly type: 'missileBlocked'; readonly unitId: number; readonly targetId: number; readonly missile: number }
-  | { readonly type: 'damaged'; readonly unitId: number; readonly damage: number; readonly hp: number }
+  | { readonly type: 'damaged'; readonly unitId: number; readonly damage: number; readonly hp: number; readonly physical?: PhysicalDamage }
   | { readonly type: 'defeated'; readonly unitId: number }
   | { readonly type: 'guarded' | 'guardExpired'; readonly unitId: number }
   | { readonly type: 'healed'; readonly unitId: number; readonly healing: number; readonly hp: number }

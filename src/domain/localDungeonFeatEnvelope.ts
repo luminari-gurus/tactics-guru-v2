@@ -7,7 +7,7 @@ import { projectClassFeatHero, type ClassFeatHeroRow, type ClassFeatProjectedHer
 import { decodeClassFeatSave, encodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
 import { canonical, hashCanonical, hashJson } from './contentIdentity';
 import { SURVIVOR_VICTORY_RECOVERY, freshLocalDungeon, readDungeon, type DungeonState, type FloorDescriptor } from './dungeon';
-import { CURRENT_DUNGEON_ENCOUNTER_POLICY } from './dungeonEncounters';
+import { OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY } from './dungeonEncounters';
 import { DUNGEON_SAVE_MAX_BYTES, utf8Bytes } from './dungeonSaveEnvelope';
 import { progressHero } from './progression';
 import { hasShape, isDenseArray, isPlainRecord } from './validation';
@@ -17,7 +17,7 @@ const KIND = 'tactics-guru:local-dungeon-class-feats';
 const FORMAT = 1;
 const IDENTITY = hashJson({ dungeonIdentity, policy: CLASS_FEAT_PROGRESSION_VERSION,
   candidates: CLASS_FEAT_CANDIDATE_VERSION, levels: CLASS_FEAT_XP_THRESHOLDS, hpPerLevel: HERO_PROGRESSION.hpPerLevel,
-  encounterPolicy: CURRENT_DUNGEON_ENCOUNTER_POLICY, recovery: SURVIVOR_VICTORY_RECOVERY });
+  encounterPolicy: OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, recovery: SURVIVOR_VICTORY_RECOVERY });
 type RestWorld = Omit<DungeonState, 'party' | 'phase' | 'activeBattle' | 'battlefield'> & {
   readonly phase: 'ready' | 'reward'; readonly activeBattle: null; readonly battlefield: null;
 };
@@ -39,7 +39,7 @@ function contextFor(scope: LocalDungeonFeatScope, revision: number, heroes: read
 
 /** Construct only from a new local run, never from an existing/legacy save. */
 export function freshLocalDungeonFeatSnapshot(runId: string, seed: number, layout?: FloorDescriptor['generator']): LocalDungeonFeatSnapshot {
-  const { party: initial, ...world } = freshLocalDungeon(runId, seed, layout);
+  const { party: initial, ...world } = freshLocalDungeon(runId, seed, layout, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY);
   const party = initial.map(({ heroId, hp }) => ({ heroId, hp, xp: 0 }));
   const scope = { mode: 'local-dungeon', policy: CLASS_FEAT_PROGRESSION_VERSION, runId } as const;
   const encoded = encodeClassFeatSave(HERO_IDS.map(freshClassFeatLedger), contextFor(scope, world.revision, party));
@@ -53,7 +53,7 @@ function readSnapshot(value: unknown, scope: LocalDungeonFeatScope) {
   const world = value.world;
   // Do not lose hidden keys or invoke getters when spreading an in-memory world into the shared reader.
   if (!isPlainRecord(world) || !hasShape(world, Object.keys(world)) || Object.hasOwn(world, 'party') || world.id !== scope.runId ||
-      world.encounterPolicy !== CURRENT_DUNGEON_ENCOUNTER_POLICY || world.victoryRecovery !== SURVIVOR_VICTORY_RECOVERY ||
+      world.encounterPolicy !== OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY || world.victoryRecovery !== SURVIVOR_VICTORY_RECOVERY ||
       !Object.hasOwn(world, 'stats') || !(world.phase === 'ready' || world.phase === 'reward') ||
       world.activeBattle !== null || world.battlefield !== null) return null;
   const heroes: ClassFeatProjectedHero[] = [];

@@ -1,6 +1,6 @@
 import { ATTACK_BOUNDS, BASIC_ATTACK_OPTIONAL_ENEMY_IDS, CONTENT_BOUNDS, CORE_ENEMY_IDS, ENEMY_IDS, GUARDED_STRIKE_TRADEOFF, FIRST_MAP_TERRAIN_IDS, HERO_IDS, OPTIONAL_ENEMY_IDS, OPTIONAL_TERRAIN_IDS, ORIGINAL_TERRAIN_TEXTURE_SPEC, SHORTBOW_OPTIONAL_ENEMY_IDS, TERRAIN_TEXTURE_SPEC } from './constants';
 import type { ContentCatalog } from './types';
-import { attackAbilities, shieldBash } from './abilities';
+import { attackAbilities, boneArrow, shieldBash } from './abilities';
 import { hasShape, isDenseArray, isPlainRecord, type JsonRecord } from '../domain/validation';
 
 export type ContentErrorCode = 'shape' | 'id' | 'duplicateId' | 'number' | 'reference' | 'cells' | 'duplicateCell' | 'coordinate' | 'walkability' | 'occupiedSpawn';
@@ -70,14 +70,24 @@ export function validateContent(input: unknown): ContentValidation {
       ability.kind === 'taunt' ? ['id','kind','owners','rangeMin','rangeMax','target','duration'] :
       controlEffect ? ['id','kind','owners','requiredLevel','rangeMin','rangeMax','target','duration',...(ability.kind==='markTarget'?['accuracyBonus']:[])] :
       ability.kind === 'magicMissile' ? ['id','kind','owners','casterLevel','rangeMin','rangeMax'] : ['id','kind','owners','rangeMin','rangeMax','baseDamage','uphillDamage'];
+    if ((ability.kind === 'attack' || ability.kind === 'shieldBash' || ability.kind === 'guardedAttack') && Object.hasOwn(ability, 'damageType')) {
+      keys.push('damageType');
+      if (ability.damageType !== 'piercing' && ability.damageType !== 'bludgeoning')
+        fail('shape', `${path}.damageType`, 'Expected a physical damage type.');
+    }
     if (Object.hasOwn(ability,'requiredLevel')) {
       if (!keys.includes('requiredLevel')) keys.push('requiredLevel');
       if (typeof ability.requiredLevel !== 'number' || !Number.isInteger(ability.requiredLevel) || ability.requiredLevel < 1 || ability.requiredLevel > 5 || !isDenseArray(ability.owners) || ability.owners.some(id => !HERO_IDS.includes(id as typeof HERO_IDS[number]))) fail('number', `${path}.requiredLevel`, 'Expected hero ability level 1–5.');
     }
     if (ability.kind === 'guardedAttack') keys.push('attackPenalty','armorClassBonus');
     if (!shape(ability, keys, path)) continue;
-    const expected = id === shieldBash.id ? shieldBash :
+    const expected = id === boneArrow.id ? boneArrow : id === shieldBash.id ? shieldBash :
       Object.hasOwn(attackAbilities, id) ? attackAbilities[id as keyof typeof attackAbilities] : undefined;
+    if (id === boneArrow.id) {
+      ref('skeleton_archer', 'enemies', `${path}.owners`, 'enemy');
+      if (Object.entries(boneArrow).some(([key, value]) => key !== 'owners' && ability[key] !== value))
+        fail('shape', path, 'Expected the approved piercing Bone Arrow profile.');
+    }
     if (id === shieldBash.id) {
       ref('hobgoblin_warrior', 'enemies', `${path}.owners`, 'enemy');
       if (ability.rangeMin !== 1 || ability.rangeMax !== 1) fail('number', path, 'Shield Bash requires cardinal contact.');
@@ -120,7 +130,8 @@ export function validateContent(input: unknown): ContentValidation {
       if (expected) {
         const extras = id === 'ability:basic_attack' ? BASIC_ATTACK_OPTIONAL_ENEMY_IDS
           : id === 'ability:shortbow_shot' ? SHORTBOW_OPTIONAL_ENEMY_IDS : [];
-        const extra = extras.filter(owner => Object.hasOwn(catalogs.enemies, owner));
+        const extra = extras.filter(owner => Object.hasOwn(catalogs.enemies, owner) &&
+          !(owner === 'skeleton_archer' && Object.hasOwn(catalogs.abilities, boneArrow.id)));
         const owners = extra.length ? [...expected.owners, ...extra] : expected.owners;
         if (ability.owners.length !== owners.length || ability.owners.some((owner, i) => owner !== owners[i]))
           fail('reference', `${path}.owners`, 'Expected the approved ability owners in their defined order.');
@@ -133,7 +144,20 @@ export function validateContent(input: unknown): ContentValidation {
   }
   for (const group of ['heroes', 'enemies'] as const) for (const [id, unit] of entries(group)) {
     const path = `${group}.${id}`;
-    if (!shape(unit, ['id','kind','stats','spriteAssetId','portraitAssetId', ...(Object.hasOwn(unit, 'immunities') ? ['immunities'] : [])], path)) continue;
+    const traitKeys = ['immunities','damageTraits'].filter(key => Object.hasOwn(unit, key));
+    if (!shape(unit, ['id','kind','stats','spriteAssetId','portraitAssetId', ...traitKeys], path)) continue;
+    if (Object.hasOwn(unit, 'damageTraits')) {
+      const traits = unit.damageTraits;
+      if (!isPlainRecord(traits) || !hasShape(traits, Object.keys(traits)) || !Object.keys(traits).length ||
+          Object.entries(traits).some(([type, response]) => (type !== 'piercing' && type !== 'bludgeoning') ||
+            (response !== 'resistant' && response !== 'vulnerable')))
+        fail('shape', `${path}.damageTraits`, 'Expected physical damage types with one resistance or vulnerability per type.');
+    }
+    if (id === 'skeleton_archer' && Object.hasOwn(catalogs.abilities, boneArrow.id) &&
+        (!hasShape(unit.damageTraits, ['piercing','bludgeoning']) || unit.damageTraits.piercing !== 'resistant' ||
+        unit.damageTraits.bludgeoning !== 'vulnerable' || !isDenseArray(unit.immunities, 2) ||
+        !unit.immunities.includes('weakened') || !unit.immunities.includes('debuff')))
+      fail('shape', path, 'Expected the Bone Arrow archer’s damage traits and status immunities.');
     if (id === 'hobgoblin_warrior') ref(shieldBash.id, 'abilities', path, 'shieldBash');
     if (Object.hasOwn(unit, 'immunities') && (!isDenseArray(unit.immunities, 2) || unit.immunities.length === 0 ||
       new Set(unit.immunities).size !== unit.immunities.length || unit.immunities.some(id => id !== 'weakened' && id !== 'debuff')))

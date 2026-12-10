@@ -2,7 +2,7 @@ import { assert, expect, it, vi } from 'vitest';
 import {
   currentFloor, dungeonBattle, dungeonSeed, floorDescriptor, floorMap, FloorCache, freshDungeon, freshLocalDungeon, readDungeon, stepDungeon, travelDungeon, type DungeonState,
 } from '../../src/domain/dungeon';
-import { ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY, hasOptionalVault, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
+import { CURRENT_DUNGEON_ENCOUNTER_POLICY, ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY, hasOptionalVault, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { DUNGEON_SPAWN_BUFFER, freshSafeExploration } from '../../src/domain/dungeonSpawn';
 import { encounterPois, freshExploration, neighbors, poiCell } from '../../src/domain/exploration';
@@ -171,7 +171,7 @@ it('uses deterministic fallback geometry when a vault cannot fit without blockin
 
 it.each([0, 1, 19, 0xffffffff])('retains a safe first step on first and newly descended floors for seed %i', seed => {
   const state = freshLocalDungeon('safe-spawn', seed);
-  expect(state.encounterPolicy).toBe(OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY);
+  expect(state.encounterPolicy).toBe(CURRENT_DUNGEON_ENCOUNTER_POLICY);
   assertSafeFirstStep(state);
   const floor = currentFloor(state);
   const cleared = atDownstairs({ ...state, floors: [{ ...floor, completed: 3,
@@ -231,7 +231,7 @@ it('rejects an original fixed-placement exploration payload under the new policy
 it.each([0, 1, 13, 19])('stages a legal cleared local floor fixture under current policy for seed %i', seed => {
   const { state, first, second } = clearedLocalFloorFixture(seed);
   const floor = currentFloor(state), map = floorMap(floor.descriptor);
-  expect(state.encounterPolicy).toBe(OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY);
+  expect(state.encounterPolicy).toBe(CURRENT_DUNGEON_ENCOUNTER_POLICY);
   expect(floor.position).toBe(first);
   expect(floor.completed).toBe(floor.descriptor.encounters.length);
   expect(floor.exploration.version).toBe('exploration-v2');

@@ -2,7 +2,7 @@ import type { Threat } from '../domain/threat';
 import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
 import { saveFaceCounts } from '../domain/combat';
 import type { AbilityId, CellPosition } from '../content/types';
-import type { AttackBonusBreakdown, AttackModifier, BattleEvent, BattleState, UnitState, Command } from '../domain/types';
+import type { AttackBonusBreakdown, AttackModifier, BattleEvent, BattleState, PhysicalDamage, UnitState, Command } from '../domain/types';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
 import { previewMovement } from '../domain/grid';
 import { D20_SIDES, HEAL_GOBLIN_CAST_LIMIT, NATURAL_AUTO_MISS, NATURAL_CRITICAL } from '../domain/constants';
@@ -25,6 +25,9 @@ export function shortcutHint(control: HTMLElement, key: string, label: string) {
   const hint=key==='Escape'?key:key.toUpperCase();
   control.setAttribute('aria-keyshortcuts',hint);
   control.title=`${label} (${hint})`;
+}
+function physicalDamageLabel(physical?: PhysicalDamage) {
+  return physical ? ` ${physical.type}${physical.response ? ` (target ${physical.response})` : ''}` : '';
 }
 const attackModifierLabels: Record<AttackModifier['kind'], string> = {
   guardedStrike: 'Guarded Strike',
@@ -64,12 +67,12 @@ export function previewText(preview: ActionPreview): string {
     if (preview.rapidShot) {
       const second = hitPercent(preview.rapidShot.followUpBonus, preview.armorClass);
       return `Arrow 1: ${chance}% to hit · Arrow 2: ${second}% to hit if the target survives` +
-        ` · ${preview.damage} damage per hit (${preview.criticalDamage} on a critical) · uses movement and action${breakdown}`;
+        ` · ${preview.damage}${physicalDamageLabel(preview.physical)} damage per hit (${preview.criticalDamage} on a critical) · uses movement and action${breakdown}`;
     }
-    if (preview.manyshot) return `Both arrows hit ${chance}% · one roll at ${accuracy} · damage ${preview.damage} each (${preview.criticalDamage} on first arrow only on a critical) · uses action${breakdown}`;
+    if (preview.manyshot) return `Both arrows hit ${chance}% · one roll at ${accuracy} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} each (${preview.criticalDamage} on first arrow only on a critical) · uses action${breakdown}`;
     const push = preview.push?.ok ? ` · pushes surviving target to (${preview.push.to.x}, ${preview.push.to.y}) on hit` :
       preview.push ? ` · push blocked (${preview.push.reason})` : '';
-    return `Hit ${chance}% · attack ${accuracy} · damage ${preview.damage} (${preview.criticalDamage} critical)${push} · uses action${breakdown}`;
+    return `Hit ${chance}% · attack ${accuracy} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${push} · uses action${breakdown}`;
   }
   if ('kind' in preview && preview.kind==='scorchingRay') {
     const {dice,sides,damageType}=preview.scorchingRay, {bonus,armorClass,bonusBreakdown}=preview.roll;
@@ -112,7 +115,7 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'pushContested': return `${name(event.targetId)} ${event.won?'is driven back':'resists Driving Bash'} (${event.attack} + ${event.attackerPower} vs ${event.defense} + ${event.defenderPower})`;
     case 'weakened': return `${name(event.unitId)} Weakened by ${name(event.sourceId)} (−2 accuracy until its next turn ends or source/target defeat)`;
     case 'weakenedExpired': return `${name(event.unitId)} Weakened expires`;
-    case 'damaged': return `${name(event.unitId)} takes ${event.damage} damage · ${event.hp} HP`;
+    case 'damaged': return `${name(event.unitId)} takes ${event.damage}${physicalDamageLabel(event.physical)} damage · ${event.hp} HP`;
     case 'defeated': return `${name(event.unitId)} defeated`;
     case 'guarded': return `${name(event.unitId)} Guarded (+2 AC)`;
     case 'guardExpired': return `${name(event.unitId)} Guarded expires`;
@@ -153,8 +156,14 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
     return `${displayName(u.defId)} #${u.id} ${weakenedImmune(u,session.catalog)?'immune to Weakened':`${saveFaceCounts(target.stats.will,10+def.stats.power).savedFaces*5}%`}`;
   }).join(', ')}. Heal Goblin range 1–4, clear LOS: injured living allied grunt, archer or Shaman, heal up to 4 HP, no revival/self heal, no roll. Each ability uses one action.${healCasts}` :
     unit.defId === 'hobgoblin_warrior' ? 'Shield Bash pushes a surviving target one tile directly away on a hit if the destination is clear. Formation Fighting grants +1 accuracy beside a living Hobgoblin.' : '';
+  const traits = Object.entries(def.damageTraits ?? {}).map(([type, response]) =>
+    response === 'resistant' ? `Takes half ${type} damage.` : `Takes double ${type} damage.`);
+  if (def.immunities?.includes('weakened')) traits.push('Immune to Weakened.');
+  if (def.immunities?.includes('debuff')) traits.push('Immune to debuff-tagged statuses.');
+  const weapon = Object.values(session.catalog.abilities).find(a => a.kind === 'attack' && a.damageType && a.owners.includes(unit.defId));
+  if (weapon?.kind === 'attack') traits.unshift(`${displayName(weapon.id)} deals ${weapon.damageType} damage at range ${weapon.rangeMin}–${weapon.rangeMax} with clear line of sight.`);
   const stats=combatStats(unit,session.catalog);
-  return {def,name:displayName(unit.defId),...stats,accuracy:stats.accuracy+formation,support,
+  return {def,name:displayName(unit.defId),...stats,accuracy:stats.accuracy+formation,support:[support,...traits].filter(Boolean).join(' '),
     status:unit.hp===0?'Defeated':statuses.join(' · ')||'No status effects'};
 }
 export function unitLabel(session:BattleSession, unit:UnitState) {

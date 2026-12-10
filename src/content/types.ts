@@ -8,7 +8,10 @@ export type EnemyId = typeof ENEMY_IDS[number];
 export type OptionalEnemyId = typeof OPTIONAL_ENEMY_IDS[number];
 export type UnitId = HeroId | EnemyId;
 export type AbilityId = `ability:${string}`;
+export type PhysicalDamageType = 'piercing' | 'bludgeoning';
+export type DamageResponse = 'resistant' | 'vulnerable';
 interface AttackFields {
+  readonly damageType?: PhysicalDamageType;
   readonly requiredLevel?: number;
   readonly id: AbilityId;
   readonly owners: readonly UnitId[];
@@ -105,14 +108,16 @@ export interface UnitArt {
   readonly spriteAssetId: AssetId;
   readonly portraitAssetId: AssetId;
 }
-export interface HeroRecord extends UnitArt {
+interface UnitTraits {
+  readonly damageTraits?: Readonly<Partial<Record<PhysicalDamageType, DamageResponse>>>;
   readonly immunities?: readonly EffectImmunity[];
+}
+export interface HeroRecord extends UnitArt, UnitTraits {
   readonly id: HeroId;
   readonly kind: 'hero';
   readonly stats: UnitStats;
 }
-export interface EnemyRecord extends UnitArt {
-  readonly immunities?: readonly EffectImmunity[];
+export interface EnemyRecord extends UnitArt, UnitTraits {
   readonly id: EnemyId;
   readonly kind: 'enemy';
   readonly stats: UnitStats;

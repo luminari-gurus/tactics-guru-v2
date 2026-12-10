@@ -8,6 +8,11 @@ export const shieldBash = {
   rangeMin: 1, rangeMax: 1, baseDamage: 2, uphillDamage: 0,
 } as const satisfies Ability;
 
+export const boneArrow = {
+  id: 'ability:bone_arrow', kind: 'attack', owners: ['skeleton_archer'],
+  rangeMin: 2, rangeMax: 4, baseDamage: 2, uphillDamage: 0, damageType: 'piercing',
+} as const satisfies Ability;
+
 export const attackAbilities = {
   'ability:basic_attack': { id: 'ability:basic_attack', kind: 'attack', owners: ['fighter', 'ranger', 'mage', 'goblin_grunt', 'goblin_shaman'],
     rangeMin: 1, rangeMax: 1, baseDamage: 2, uphillDamage: 0 },

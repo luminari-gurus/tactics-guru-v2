@@ -28,3 +28,15 @@ forward compatibility for existing saves. Older clients recognize formats 14 and
 Current sight is derived on display and is never stored. Floor transitions and
 battle returns use the committed floor and position. Art loading and style changes
 only repaint known terrain. Rejected commands leave both discovery and RNG unchanged.
+
+## Floor appearance
+
+A static amber lantern lights the party tile, its visible neighbors and the
+outer edge of the two-step sight footprint. A raised edge identifies a wall even
+when its face catches light. Remembered tiles keep their hatch and lose the glow.
+
+All eleven Dungeon biomes have shaded, plain and highlighted patches in Simple
+and Legacy 8-bit art. The view derives the patch at each coordinate from the
+floor seed, biome version and `dungeon-patches-v1`. Switching art or revisiting
+the floor reproduces the same patches. Failed tile loads show the Simple terrain
+under the same light and markers. [Design decisions](../openspec/changes/issue-262-dungeon-floor-treatment/design.md) and [verification](qa/issue-262/README.md).

@@ -197,6 +197,14 @@ test('map markers respect stair availability, discovery and saved floor state', 
  await page.screenshot({path:test.info().outputPath('floor-progress-narrow.png'),fullPage:true});
 });
 
+async function floorTreatment(page: Page) {
+ return page.locator('#dungeon-map [data-patch], #dungeon-map [data-light]').evaluateAll(cells =>
+  cells.map(cell => {
+   const { cell: index, patch, light } = (cell as HTMLElement).dataset;
+   return { index: Number(index), patch, light };
+  }).sort((a, b) => a.index - b.index));
+}
+
 test('live markers follow current sight across movement, art changes and reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }) => {
  for (const entering of [true, false]) {
   const { before, after, slot } = dungeonSightTransition(entering);
@@ -206,6 +214,16 @@ test('live markers follow current sight across movement, art changes and reload'
   const accessibleMap = page.getByRole('application', { name: /Floor 1 map/ });
   const label = slot === 2 ? 'Guardian · Goblins' : `encounter ${slot + 1}`;
   const check = async (state: DungeonState, visible: boolean) => {
+   const floor = currentFloor(state);
+   await expect(accessibleMap).toHaveAttribute('data-position', String(floor.position));
+   const cells = await floorTreatment(page);
+   expect(cells.map(c => c.index)).toEqual(floor.exploration.revealed);
+   expect(cells.filter(c => c.light).map(c => c.index)).toEqual(currentSight(floor.position, map));
+   for (const { index, light } of cells.filter(c => c.light)) {
+    const distance = Math.abs(index % map.width - floor.position % map.width)
+     + Math.abs(Math.floor(index / map.width) - Math.floor(floor.position / map.width));
+    expect(light).toBe(['source', 'near', 'rim'][distance]);
+   }
    await expect(marker).toHaveCount(visible ? 1 : 0);
    if (visible) {
     const index = encounterCell(state);
@@ -244,11 +262,18 @@ test('live markers follow current sight across movement, art changes and reload'
   if (remembered === undefined) throw Error('Missing remembered cell');
   const rememberedCell = page.locator(`#dungeon-map [data-cell="${remembered}"]`);
   await expect(rememberedCell).toHaveClass(/explore-remembered/);
+  const treatment = await floorTreatment(page);
+  const saved = await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary);
   await page.locator('#dungeon-art').selectOption('legacy-8bit');
+  await expect(page.locator('#dungeon-map-feedback')).not.toContainText('fallback');
+  expect(await floorTreatment(page)).toEqual(treatment);
+  expect(await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary)).toBe(saved);
+  if (entering) await page.locator('.dungeon-map-viewport').screenshot({ path: test.info().outputPath('lantern-legacy.png') });
   await check(after, entering);
   expectSameProgress(await dungeonSnapshot(page), after);
   await page.reload();
   await expectDungeonResumed(page);
+  expect(await floorTreatment(page)).toEqual(treatment);
   await check(after, entering);
   await expect(rememberedCell).toHaveClass(/explore-remembered/);
   expectSameProgress(await dungeonSnapshot(page), after);
@@ -289,6 +314,7 @@ test('stairs travel once per entry with keyboard, compass and cell controls, and
  await expect(travelHint).toContainText('Upstairs: available');
  expect(upper.position).toBe(upper.descriptor.upstairs);expect(second.party).toEqual(approach.party);expect(second.ownership).toEqual(approach.ownership);
  await expect(page.locator('#dungeon-map')).toHaveAttribute('data-position',String(upper.position));
+ const upperTreatment = await floorTreatment(page);
  await expect(page.locator('#dungeon-ascend, #dungeon-descend')).toHaveCount(0);
  await expect(travelHint).toContainText('Step off the upstairs and back onto it to ascend.');
  if(!isMobile){
@@ -313,6 +339,10 @@ test('stairs travel once per entry with keyboard, compass and cell controls, and
  await move(atStairApproach(first).floors[0].position,'wasd');
  await move(first.floors[0].descriptor.downstairs,'compass');
  const revisited=await dungeonSnapshot(page);expect(revisited.depth).toBe(2);
+ const revisitedCells = await floorTreatment(page);
+ // A return may remember extra cells, but the arrival footprint and original patches persist.
+ expect(revisitedCells.filter(c => c.light)).toEqual(upperTreatment.filter(c => c.light));
+ expect(revisitedCells).toEqual(expect.arrayContaining(upperTreatment));
  await move(atStairApproach(revisited,'ascend').floors[1].position,'arrows');
  await move(upper.descriptor.upstairs,'cell');expect((await dungeonSnapshot(page)).depth).toBe(1);
 });
@@ -626,10 +656,49 @@ test('cold progression-format Continue retains a long saved history within the s
 
 test('map input stays inert while hidden and retains discovery through resize and failed art',async({page})=>{
  await page.route('**/map-art/**',route=>route.abort());await page.goto('./?game=dungeon&entry=recovery');await page.getByRole('button',{name:'Play unsaved dungeon',exact:true}).click();
- const before=await dungeonSnapshot(page);await page.locator('#dungeon-art').selectOption('legacy-8bit');await expect(page.locator('#dungeon-map-feedback')).toContainText('fallback');expect(await dungeonSnapshot(page)).toEqual(before);
+ const before=await dungeonSnapshot(page), treatment=await floorTreatment(page);
+ await page.locator('#dungeon-art').selectOption('legacy-8bit');await expect(page.locator('#dungeon-map-feedback')).toContainText('fallback');expect(await dungeonSnapshot(page)).toEqual(before);
+ expect(await floorTreatment(page)).toEqual(treatment);
+ const player=page.locator('#dungeon-map [data-player]');
+ await expect(player).toHaveAttribute('data-light','source');
+ await expect(player).toHaveCSS('background-image','none');
+ expect(await player.evaluate(cell=>getComputedStyle(cell).boxShadow)).toContain('255, 194, 99');
  await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:true}));await page.locator('#dungeon-map').focus();await page.keyboard.press('ArrowRight');expect(await dungeonSnapshot(page)).toEqual(before);
  await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:false}));const size=page.viewportSize()!;await page.setViewportSize({width:size.height,height:size.width});expect(await dungeonSnapshot(page)).toEqual(before);
  await page.screenshot({path:test.info().outputPath('exploration-rotated-fallback.png'),fullPage:true});
+});
+
+test('finishing a tile decode after Dungeon disposal leaves the floor alone', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page }) => {
+ await openSavedDungeon(page, freshDungeon('late-map-art', 1));
+ const result = await page.evaluate(async () => {
+  const decode = HTMLImageElement.prototype.decode;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const pending: Promise<void>[] = [];
+  HTMLImageElement.prototype.decode = function () {
+   const decoded = decode.call(this);
+   if (!this.src.includes('/map-art/')) return decoded;
+   const held = decoded.then(() => gate);
+   pending.push(held);
+   return held;
+  };
+  try {
+   const select = document.querySelector<HTMLSelectElement>('#dungeon-art')!;
+   select.value = 'legacy-8bit';
+   select.dispatchEvent(new Event('change'));
+   window.dispatchEvent(new Event('pagehide'));
+   const grid = document.querySelector('#dungeon-map')!;
+   const before = grid.innerHTML;
+   release();
+   await Promise.all(pending);
+   return { count: pending.length, untouched: before === grid.innerHTML };
+  } finally {
+   release();
+   HTMLImageElement.prototype.decode = decode;
+  }
+ });
+ expect(result.count).toBeGreaterThan(0);
+ expect(result.untouched).toBe(true);
 });
 const acceptanceTimeoutMs = 5000;
 
