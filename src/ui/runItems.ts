@@ -5,6 +5,7 @@ import { progressionLabel } from '../domain/progression';
 import { preparationItemTarget, projectItemCatalog } from '../domain/items';
 import type { RunItemSession } from '../app/RunItemSession';
 import { BattleDialogs } from './dialogs';
+import { launchFeatEntry, pendingFeatLabel, readShortRunFeatEntry, type ShortRunFeatEntryPort } from './featPickerEntry';
 import './runItems.css';
 
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '') => {
@@ -16,7 +17,7 @@ const effect = (def: ItemDef) => def.effect.kind === 'restoreHp' ? `Restore ${de
   def.effect.kind === 'revive' ? `Revive a fallen hero at ${def.effect.percent}% HP (rounded down, minimum 1)` :
     `+${def.effect.amount} ${def.effect.stat === 'armorClass' ? 'armor class' : 'accuracy'}`;
 /** Mount once per flow, dispose before replacement. Caller owns the sole modal instance. */
-export function mountRunItems(root: HTMLElement, session: RunItemSession, dialogs: BattleDialogs) {
+export function mountRunItems(root: HTMLElement, session: RunItemSession, dialogs: BattleDialogs, featEntry?: ShortRunFeatEntryPort) {
   const abort = new AbortController();
   let renderAbort = new AbortController();
   dialogs.element.classList.add('run-item-dialog');
@@ -43,7 +44,8 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
   root.addEventListener('click', event => event.stopPropagation(), { signal: abort.signal });
   const render = () => {
     renderAbort.abort(); renderAbort = new AbortController();
-    const { items, activeBattle } = session.snapshot;
+    const snapshot = session.snapshot;
+    const { items, activeBattle } = snapshot;
     const { run, ownership } = items;
     const title = element('h1', run.phase === 'reward' ? 'Choose one reward' : 'Party items');
     title.tabIndex = -1;
@@ -53,6 +55,19 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
     const allowed = !activeBattle && (run.phase === 'reward' || run.phase === 'battle' && run.encounterIndex > 0);
     const unavailable = allowed ? '' : activeBattle ? 'Items are unavailable during a battle.' : 'Items are unavailable in this phase.';
     const party = element('section'); party.setAttribute('aria-label', 'Party');
+    const feats = readShortRunFeatEntry(featEntry, snapshot);
+    if (featEntry && feats) {
+      const latest = () => {
+        if (abort.signal.aborted) return null;
+        const current = session.snapshot;
+        return current.items.run.id === run.id && current.items.run.seed === run.seed ? readShortRunFeatEntry(featEntry,current) : null;
+      };
+      const launch = button('Choose feats', () => launchFeatEntry(dialogs,featEntry,latest,
+        () => root.querySelector<HTMLElement>('#short-run-feat-entry') ?? root.querySelector<HTMLElement>('h1')));
+      launch.id = 'short-run-feat-entry';
+      launch.setAttribute('aria-haspopup','dialog');
+      party.append(element('p',pendingFeatLabel(feats.pending)),launch);
+    }
     const projected = projectItemCatalog(items, session.context.definition, session.context.catalog, session.context.items);
     for (const hero of run.party) {
       const def = session.context.catalog.heroes[hero.heroId];
@@ -60,7 +75,8 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
       const assignment = ownership.assignments.find(a => a.heroId === hero.heroId);
       const owned = ownership.equipment.find(i => i.instanceId === assignment?.instanceId);
       const displayedHp = activeBattle ? activeBattle.units.find(u => u.side === 'player' && u.defId === hero.heroId)?.hp ?? 0 : hero.hp;
-      party.append(element('p', `${heroLabel(hero.heroId)}: ${displayedHp}/${stats.maxHp} HP · ${progressionLabel(hero)}${displayedHp === 0 ? ' · Defeated' : ''} · Accuracy ${stats.accuracy} · Armor class ${stats.armorClass} · Charm: ${owned ? session.context.items[owned.itemId].label : 'none'}`));
+      const pending = feats?.offers.find(offer => offer.heroId === hero.heroId)?.remaining;
+      party.append(element('p', `${heroLabel(hero.heroId)}: ${displayedHp}/${stats.maxHp} HP · ${progressionLabel(hero)}${displayedHp === 0 ? ' · Defeated' : ''} · Accuracy ${stats.accuracy} · Armor class ${stats.armorClass} · Charm: ${owned ? session.context.items[owned.itemId].label : 'none'}${pending ? ` · ${pendingFeatLabel(pending)}` : ''}`));
     }
     const rewards = element('section'); rewards.setAttribute('aria-label', 'Rewards');
     if (items.offer) {
