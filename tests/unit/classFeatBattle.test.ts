@@ -512,7 +512,7 @@ it('confirms, reloads and executes only the selected Power Attack with its origi
   expect(await commitClassFeatChoice(f.authority(),{...f.request,revision:6,candidateId:defenseId})).toEqual({ok:false,reason:'noPendingPick'});
   expect(f.writes).toEqual([DUNGEON_KEYS.primary,DUNGEON_KEYS.backup]);
   expect(view.catalog.abilities[defend.abilityId]).toBeUndefined();
-  const { catalog }=view, {initial,fighter,log,advance}=preparedBattle(view);
+  const { catalog }=view, {initial,fighter,advance}=preparedBattle(view);
   expect(view.party[0].learned).toEqual(['ability:basic_attack','ability:guarded_strike','ability:power_attack','ability:taunt']);
   const ordinary=previewAbility(fighter,basic,catalog), paid=previewAbility(fighter,power,catalog);
   assert(ordinary.ok && 'bonus' in ordinary && paid.ok && 'bonus' in paid);

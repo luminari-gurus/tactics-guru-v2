@@ -88,7 +88,7 @@ export function startMap(): () => void {
     decorate(document.querySelector<HTMLElement>('figcaption .map-wall')!, blocked);
     const walkable = map.cells.reduce<number>((total, cell) => total + cell, 0);
     const cells = document.createDocumentFragment();
-    for (const [index, terrain] of map.terrain.entries()) {
+    for (const terrain of map.terrain) {
       const cell = document.createElement('span');
       cell.className = terrain.endsWith('-open') ? 'map-floor' : 'map-wall';
       cell.dataset.terrain = terrain;

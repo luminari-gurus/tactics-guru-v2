@@ -5,7 +5,6 @@ export const FOREST_BOSS_IDS = [
   'hollow_root_matriarch', 'ironmaw_furnace_beast', 'green_warden',
 ] as const;
 type BossId = typeof FOREST_BOSS_IDS[number];
-type Illustrated = { readonly origin: 'canonical'; readonly repository: string; readonly revision: string; readonly rightsNote: string };
 
 const rightsNote = 'Canonical project artwork from owner repository. No per-file third-party license or generation method recorded; no third-party license asserted.';
 const illustrated = {

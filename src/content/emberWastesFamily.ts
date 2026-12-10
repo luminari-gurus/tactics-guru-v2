@@ -14,7 +14,6 @@ export const EMBER_WASTES_FAMILY_MELEE_IDS = [
 ] as const;
 export const EMBER_WASTES_BOSS_IDS = ['kiln_saint'] as const;
 type FamilyId = typeof EMBER_WASTES_FAMILY_IDS[number];
-type Illustrated = { readonly origin: 'canonical'; readonly repository: string; readonly revision: string; readonly rightsNote: string };
 
 const rightsNote = 'Canonical project artwork from owner repository. No per-file third-party license or generation method recorded; no third-party license asserted.';
 const illustrated = {
