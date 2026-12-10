@@ -27,7 +27,7 @@ it('maps frozen accepted signature events to affected units without changing sta
     const {catalog,state}=guardSetup(natural);
     const before=freeze(state),result=dispatch(before,guardedStrike,catalog);assert(result.ok);
     freeze(result);const copy=structuredClone({before,result}),next=rollDie(result.state.rng,20);
-    const view=abilityPresentation(result.events);
+    const view=abilityPresentation(result.events, catalog);
     expect(view.signature).toEqual({kind:'guarded_strike',actorId:1,targetId:4,missed:natural===1,guarded:true});
     expect(view.feedback).toEqual([
       {unitId:4,kind:'result',text:natural===1?'Miss':natural===20?'Critical · −10':'Hit · −5'},
@@ -40,7 +40,7 @@ it('maps frozen accepted signature events to affected units without changing sta
   for (const natural of [1, 20]) {
     const result = dispatch(freeze(naturalState(state, natural)), shot, catalog);
     assert(result.ok);
-    const view = abilityPresentation(freeze(result.events));
+    const view = abilityPresentation(freeze(result.events), catalog);
     expect(view.signature).toEqual({kind:'high_shot',actorId:2,targetId:4,missed:natural===1,guarded:false});
     expect(view.feedback).toEqual(natural===1 ? [{unitId:4,kind:'result',text:'Miss'}] :
       [{unitId:4,kind:'result',text:'Critical · −12'},{unitId:4,kind:'defeat',text:'Defeated'}]);
@@ -48,15 +48,16 @@ it('maps frozen accepted signature events to affected units without changing sta
   for(let seed=0;seed<12;seed++){
     const {catalog,state}=missileSetup();
     const result=dispatch(freeze({...state,rng:seedRng(seed)}),missile,catalog);assert(result.ok);freeze(result);
-    const copy=structuredClone(result),view=abilityPresentation(result.events);
+    const copy=structuredClone(result),view=abilityPresentation(result.events, catalog);
     const damage=result.events.find(e=>e.type==='damaged')!;
     expect(view.signature).toEqual({kind:'magic_missile',actorId:3,targetId:4,missed:false,guarded:false});
     expect(view.feedback).toEqual([{unitId:4,kind:'result',text:`−${damage.damage}`}]);
     expect(result).toEqual(copy);expect(result.events.some(e=>e.type==='attackRolled')).toBe(false);
   }
-  expect(abilityPresentation([])).toEqual({signature:null,feedback:[]});
-  const basic=dispatch(guardSetup(12).state,{...guardedStrike,abilityId:'ability:basic_attack'},guardSetup(12).catalog);
-  assert(basic.ok);expect(abilityPresentation(basic.events).signature).toBeNull();
+  expect(abilityPresentation([], catalog)).toEqual({signature:null,feedback:[]});
+  const guard=guardSetup(12);
+  const basic=dispatch(guard.state,{...guardedStrike,abilityId:'ability:basic_attack'},guard.catalog);
+  assert(basic.ok);expect(abilityPresentation(basic.events, guard.catalog).signature).toBeNull();
 });
 function setup(distance = 3, rise = 0) {
   const catalog = { ...battleCatalog, maps: { 'map:forest_ruins': { ...battleCatalog.maps['map:forest_ruins'],
@@ -104,9 +105,11 @@ function naturalState(state: BattleState, natural: number): BattleState {
 
 const hex = { type: 'useAbility', unitId: 6, abilityId: 'ability:weakening_hex', target: { unitId: 1 } } as const;
 const healGoblin = { ...hex, abilityId: 'ability:heal_goblin', target: { unitId: 4 } } as const;
-function shamanSetup(secondShaman = false) {
+function shamanSetup(secondShaman = false, elevationDifference = 0) {
   const source = battleCatalog.maps['map:forest_ruins'];
-  const map = { ...source, cells: source.cells.map(c => ({ ...c, elevation: 0, terrainId: 'grass' as const })),
+  const map = { ...source, cells: source.cells.map(c => ({ ...c,
+    elevation: c.y === 0 ? (c.x === 0 ? Math.max(0, -elevationDifference) : c.x === 1 ? Math.max(0, elevationDifference) : 0) : 0,
+    terrainId: 'grass' as const })),
     spawns: source.spawns.map(s => s.side === 'enemies' && (s.id === 6 || secondShaman && s.id === 5)
       ? { ...s, unitId: 'goblin_shaman' as const } : s) };
   const catalog = { ...battleCatalog, maps: { [map.id]: map } };
@@ -224,6 +227,46 @@ it('Weakened refreshes one source, preserves it on save, combines once with Guar
   expect(ended.events).toContainEqual({type:'weakenedExpired',unitId:1,sourceId:5});
   expect(ended.state.units[0].weakenedBy).toBeUndefined();
   expect(combatStats(ended.state.units[0],catalog).accuracy).toBe(2); // Guard remains until next turn start
+  expect(previewText(preview)).toContain('Guarded Strike −2 · Weakened −2 · Mark +2');
+  const strike = dispatch(active, attack, catalog);
+  assert(strike.ok);
+  const rolled = strike.events.find(event => event.type === 'attackRolled');
+  assert(rolled);
+  expect(eventText(rolled, String)).toContain('Guarded Strike −2 · Weakened −2 · Mark +2');
+});
+
+it.each([
+  { elevation: 0, unweakened: 4, weakened: 2, groundText: '' },
+  { elevation: 1, unweakened: 2, weakened: 0, groundText: ' · Low ground −2' },
+  { elevation: -1, unweakened: 6, weakened: 4, groundText: ' · High ground +2' },
+])('applies Weakened once to the Basic Attack preview and roll at target elevation $elevation', ({elevation, unweakened, weakened, groundText}) => {
+  const {catalog,state} = shamanSetup(false, elevation);
+  const adjacent = {...state, units: state.units.map(unit => unit.id === 4 ? {...unit,cell:{x:1,y:0}} : unit)};
+  const hexed = dispatch(naturalState(adjacent, 1), hex, catalog);
+  assert(hexed.ok);
+  const attack = {...hex,unitId:1,abilityId:'ability:basic_attack',target:{unitId:4}} as const;
+  const direct = naturalState(activate(adjacent, 1), 10);
+  const impaired = {...activate(hexed.state, 1),rng:direct.rng};
+  expect(combatStats(impaired.units[0], catalog).accuracy).toBe(2);
+
+  for (const [before, bonus] of [[direct, unweakened], [impaired, weakened]] as const) {
+    const preview = previewAttack(before, attack, catalog);
+    assert(preview.ok);
+    expect(preview.bonus).toBe(bonus);
+    const result = dispatch(before, attack, catalog);
+    assert(result.ok);
+    const roll = result.events.find(event => event.type === 'attackRolled');
+    assert(roll);
+    expect(preview.armorClass).toBe(12);
+    expect(roll).toMatchObject({natural:10,bonus,total:10+bonus,armorClass:12,result:bonus >= 2 ? 'hit' : 'miss'});
+    expect(result.state.rng).toEqual(rollDie(before.rng, 20).rng);
+    if (before === impaired) {
+      const breakdownText = `Base accuracy +4 · Weakened −2${groundText}`;
+      expect(previewText(preview)).toContain(breakdownText);
+      expect(eventText(roll, String)).toContain(breakdownText);
+      expect(roll.bonusBreakdown).toEqual(preview.bonusBreakdown);
+    }
+  }
 });
 it('Hex and healing reject invalid casts atomically, including immunity and exhausted RNG', () => {
   for (const ability of [hex,healGoblin]) {
@@ -345,7 +388,7 @@ it('Frost Snare uses one action and shared immobilization for both real goblins 
     expect(result.state.units.find(u=>u.id===3)).toMatchObject({hasActed:true,hasMoved:false});
     expect(result.state.units.find(u=>u.id===targetId)).toMatchObject({markedBy:2,movementBlock:{sourceId:3,abilityId:snare.abilityId}});
     expect(result.events).toEqual([{type:'abilityUsed',unitId:3,abilityId:snare.abilityId,target:input.target},{type:'movementBlocked',unitId:targetId,sourceId:3,abilityId:snare.abilityId}]);
-    expect(abilityPresentation(result.events)).toEqual({signature:null,feedback:[{unitId:targetId,kind:'guard',text:'Snared'}]});expect(battleCues(result.events,catalog)).toEqual([]);
+    expect(abilityPresentation(result.events, catalog)).toEqual({signature:null,feedback:[{unitId:targetId,kind:'guard',text:'Snared'}]});expect(battleCues(result.events,catalog)).toEqual([]);
     expect(unitFeedback(new BattleSession(catalog,result.state,result.state.seed),result.state.units.find(u=>u.id===targetId)!).status).toContain('Snared by Mage #3');
     const enemy=activate(result.state,targetId),cell=enemy.units.find(u=>u.id===targetId)!.cell;
     expect(previewMovement(enemy,targetId,catalog)).toEqual({ok:true,cells:[{cell,cost:0}]});
@@ -429,7 +472,7 @@ it('applies Mark and Pin through pure previews and dispatch without HP, movement
     expect(result.state.units.find(u=>u.id===2)).toMatchObject({hasActed:true,hasMoved:false});
     const event=command===mark?{type:'marked',unitId:targetId,sourceId:2}:{type:'movementBlocked',unitId:targetId,sourceId:2,abilityId:'ability:pinning_shot'};
     expect(result.events).toEqual([{type:'abilityUsed',unitId:2,abilityId:command.abilityId,target:{unitId:targetId}},event]);
-    expect(abilityPresentation(result.events)).toEqual({signature:null,feedback:[{unitId:targetId,kind:'guard',text:command===mark?'Marked':'Pinned'}]});
+    expect(abilityPresentation(result.events, catalog)).toEqual({signature:null,feedback:[{unitId:targetId,kind:'guard',text:command===mark?'Marked':'Pinned'}]});
     expect(battleCues(result.events,catalog)).toEqual([]);
     expect(readBattleState(result.state,catalog).ok).toBe(true);expect(state).toEqual(before);
   }
@@ -613,7 +656,7 @@ it('heals projected missing HP atomically once with no RNG and resets only in a 
     session.prepare(secondWind);const used=session.confirm();assert(used);expect(session.confirm()).toBeNull();
     expect(used.after.units.find(u=>u.id===1)).toMatchObject({hp:30-missing+Math.min(missing,9),hasActed:true,secondWindUsed:true});
     expect(used.after.rng).toEqual(state.rng);expect(used.events).toContainEqual({type:'healed',unitId:1,healing:Math.min(missing,9),hp:preview.hp});
-    expect(abilityPresentation(used.events).feedback).toContainEqual({unitId:1,kind:'result',text:`+${preview.healing} HP`});
+    expect(abilityPresentation(used.events, catalog).feedback).toContainEqual({unitId:1,kind:'result',text:`+${preview.healing} HP`});
     const resumed=BattleSession.fromSnapshot(catalog,used.after);assert(resumed.ok);expect(resumed.session.state).toEqual(used.after);
     let next=used.after;
     do {const ended=endTurn(next,{type:'endTurn',unitId:next.initiative[next.activeIndex]},catalog);assert(ended.ok);next=ended.state;}while(next.initiative[next.activeIndex]!==1);
@@ -846,7 +889,7 @@ it('presents lethal Magic Missile damage and defeat on the same target', () => {
   assert(result.ok);
   const damage = result.events.find(event => event.type === 'damaged');
   assert(damage);
-  expect(abilityPresentation(freeze(result.events)).feedback).toEqual([
+  expect(abilityPresentation(freeze(result.events), catalog).feedback).toEqual([
     { unitId: 4, kind: 'result', text: `−${damage.damage}` },
     { unitId: 4, kind: 'defeat', text: 'Defeated' },
   ]);

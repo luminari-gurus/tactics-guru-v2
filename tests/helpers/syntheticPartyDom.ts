@@ -67,6 +67,7 @@ export function syntheticPartyDom() {
     getAttribute(key:string) { return this.attributes.get(key) ?? (key==='name' ? this.name : null); }
     removeAttribute(key:string) { this.attributes.delete(key); }
     toggleAttribute(key:string,value:boolean) { if(value) this.setAttribute(key,''); else this.removeAttribute(key); }
+    // oxlint-disable-next-line typescript/no-this-alias -- records focused stub element
     focus() { if (this.isConnected && !this.disabled) active=this; }
     scrollIntoView() {}
     contains(node:unknown):boolean { return this===node || this.children.some(child=>child.contains(node)); }

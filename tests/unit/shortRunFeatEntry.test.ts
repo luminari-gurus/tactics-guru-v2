@@ -51,7 +51,8 @@ class NodeStub extends EventTarget {
   textContent=''; id=''; disabled=false; readonly children:NodeStub[]=[];
   readonly classList={add:vi.fn(),remove:vi.fn()};
   readonly focus=vi.fn();
-  setAttribute() {}
+  ariaLabel='';
+  setAttribute(name:string,value:string) {if(name==='aria-label')this.ariaLabel=value;}
   append(...nodes:NodeStub[]) {this.children.push(...nodes);}
   replaceChildren(...nodes:NodeStub[]) {this.children.splice(0,this.children.length,...nodes);}
   get options() { return this.children; }
@@ -72,8 +73,11 @@ it('keeps loot independent and reopens the current hero from Party before the th
   const dialogs={element:new NodeStub('dialog'),showChoices:vi.fn<BattleDialogs['showChoices']>(),close:vi.fn()};
   const launch=()=>root.querySelector('#short-run-feat-entry');
   const label=(s:string)=>[...root.tree()].find(n=>n.textContent.startsWith(s));
+  const sections=()=>root.children.filter(node=>node.tag==='section').map(node=>node.ariaLabel);
   const mount=(entry?:ShortRunFeatEntryPort)=>mountRunItems(root as unknown as HTMLElement,session,dialogs as unknown as BattleDialogs,entry);
   const withoutPort=mount();
+  expect(sections()).toEqual(['Party','Rewards','Owned items']);
+  expect(label('Encounter 2 of 3 · Woodland Crossing · Reward choice')).toBeDefined();
   expect(launch()).toBeNull();
   expect(label('Claim ')).toBeDefined();
   withoutPort();
@@ -99,6 +103,8 @@ it('keeps loot independent and reopens the current hero from Party before the th
   port.read.mockReturnValue({...scope,revision:10,kind:'opt-in-local-feats',phase:'preparation',offers:[{...offer,revision:10}]});
   dialogs.showChoices.mock.lastCall![2][0].run();
   expect(session.snapshot.items.run).toMatchObject({phase:'battle',encounterIndex:2});
+  expect(sections()).toEqual(['Party','Owned items']);
+  expect(label('Encounter 3 of 3 · Ruined Approach · Prepare party')).toBeDefined();
   expect(label('Party items')).toBeDefined();
   launch()!.dispatchEvent(new Event('click'));
   const reopened=dialogs.showChoices.mock.lastCall!;

@@ -45,10 +45,11 @@ export interface DungeonFloor {
 }
 /** The interrupted cardinal step, captured before an encounter moves the party. */
 export interface DungeonEncounterEntry { readonly origin: number; readonly contact: number; readonly slot: number }
-export const DUNGEON_VICTORY_RECOVERY = 'quarter-missing-hp-v1';
+export const SURVIVOR_VICTORY_RECOVERY = 'quarter-missing-hp-v1';
+export const DUNGEON_VICTORY_RECOVERY = 'quarter-missing-hp-revive-at-one-v2';
 export interface DungeonState {
   readonly stats?: RunStats;
-  readonly victoryRecovery?: typeof DUNGEON_VICTORY_RECOVERY;
+  readonly victoryRecovery?: typeof SURVIVOR_VICTORY_RECOVERY | typeof DUNGEON_VICTORY_RECOVERY;
   readonly encounterPolicy: DungeonEncounterPolicy;
   readonly id: string; readonly seed: number; readonly revision: number; readonly depth: number;
   readonly floors: readonly DungeonFloor[]; readonly party: readonly RunHero[]; readonly ownership: ItemOwnership;
@@ -58,7 +59,8 @@ export interface DungeonState {
   readonly encounterEntry?: DungeonEncounterEntry;
 }
 export type DungeonResult = { readonly ok: true; readonly state: DungeonState } | { readonly ok: false; readonly reason: string };
-type DungeonBattleResult = DungeonResult & { readonly recovery?: readonly { heroId: RunHero['heroId']; hp: number }[] };
+type HeroRecovery = { heroId: RunHero['heroId']; hp: number; revived: boolean };
+type DungeonBattleResult = DungeonResult & { readonly recovery?: readonly HeroRecovery[] };
 const fail = (reason: string): DungeonResult => ({ ok: false, reason });
 export const safeCount = (v: unknown, min = 0): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
 const seedOk = (v: unknown): v is number => safeCount(v) && v <= 0xffffffff;
@@ -274,7 +276,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
   const recovery = typeof input === 'object' && input !== null && Object.hasOwn(input, 'victoryRecovery');
   if (!hasShape(input, ['id','seed','revision','depth','floors','party','ownership','phase','offer','activeBattle','battlefield', 'encounterPolicy',
     ...(tracked ? ['stats'] : []), ...(entered ? ['encounterEntry'] : []), ...(recovery ? ['victoryRecovery'] : [])]) ||
-    recovery && input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY ||
+    recovery && input.victoryRecovery !== SURVIVOR_VICTORY_RECOVERY && input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY ||
     typeof input.id !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(input.id) || !seedOk(input.seed) || !safeCount(input.revision) || !safeCount(input.depth, 1) ||
     !isDenseArray(input.floors, MAX_DUNGEON_FLOORS) || !input.floors.length || input.depth > input.floors.length || !isDenseArray(input.party, 3) || input.party.length !== 3) return fail('invalidState');
   const stats = tracked ? readRunStats(input.stats) : null;
@@ -512,11 +514,12 @@ export function acceptDungeonBattle(s: DungeonState, battle: BattleState): Dunge
     return advance(settled, { floors, party, ownership, phase: 'defeat', activeBattle: null, battlefield: null });
   }
   const awarded = party.map(h => awardHero(h, HERO_PROGRESSION.awards[f.descriptor.encounters[selected].selection.kind], dungeonContent.catalog));
-  const recovery: { heroId: RunHero['heroId']; hp: number }[] = [];
-  const recovered = s.victoryRecovery === DUNGEON_VICTORY_RECOVERY ? awarded.map(hero => {
-    if (hero.hp === 0 || hero.hp === hero.maxHp) return hero;
-    const hp = Math.ceil((hero.maxHp - hero.hp) / 4);
-    recovery.push({ heroId: hero.heroId, hp });
+  const recovery: HeroRecovery[] = [];
+  const recovered = s.victoryRecovery ? awarded.map(hero => {
+    const revived = hero.hp === 0;
+    if (hero.hp === hero.maxHp || (revived && s.victoryRecovery !== DUNGEON_VICTORY_RECOVERY)) return hero;
+    const hp = revived ? 1 : Math.ceil((hero.maxHp - hero.hp) / 4);
+    recovery.push({ heroId: hero.heroId, hp, revived });
     return { ...hero, hp: hero.hp + hp };
   }) : awarded;
   const result = settleWonDungeonEncounter(s, battle, recovered, ownership);

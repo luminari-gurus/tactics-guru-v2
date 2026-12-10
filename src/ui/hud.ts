@@ -2,7 +2,7 @@ import type { Threat } from '../domain/threat';
 import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
 import { saveFaceCounts } from '../domain/combat';
 import type { AbilityId, CellPosition } from '../content/types';
-import type { BattleEvent, BattleState, PhysicalDamage, UnitState, Command } from '../domain/types';
+import type { AttackBonusBreakdown, AttackModifier, BattleEvent, BattleState, PhysicalDamage, UnitState, Command } from '../domain/types';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
 import { previewMovement } from '../domain/grid';
 import { D20_SIDES, HEAL_GOBLIN_CAST_LIMIT, NATURAL_AUTO_MISS, NATURAL_CRITICAL } from '../domain/constants';
@@ -29,18 +29,50 @@ export function shortcutHint(control: HTMLElement, key: string, label: string) {
 function physicalDamageLabel(physical?: PhysicalDamage) {
   return physical ? ` ${physical.type}${physical.response ? ` (target ${physical.response})` : ''}` : '';
 }
+const attackModifierLabels: Record<AttackModifier['kind'], string> = {
+  guardedStrike: 'Guarded Strike',
+  weakened: 'Weakened',
+  elevation: 'High ground',
+  mark: 'Mark',
+  formation: 'Formation',
+  powerAttack: 'Power Attack',
+  pointBlankShot: 'Point-Blank Shot',
+  rapidShot: 'Rapid Shot',
+  manyshot: 'Manyshot',
+};
+const signedAccuracy = (amount: number) => amount < 0 ? `−${Math.abs(amount)}` : `+${amount}`;
+function attackBonusText(breakdown: AttackBonusBreakdown | undefined, markNote = ''): string {
+  if (!breakdown) return '';
+  const modifiers = breakdown.modifiers.map(({kind, amount}) => {
+    const label = kind === 'elevation' && amount < 0 ? 'Low ground' : attackModifierLabels[kind];
+    return `${label} ${signedAccuracy(amount)}${kind === 'mark' ? markNote : ''}`;
+  });
+  return ` · Base accuracy ${signedAccuracy(breakdown.baseAccuracy)} · ${modifiers.join(' · ')}`;
+}
+function hitPercent(bonus: number, armorClass: number): number {
+  const hits = Array.from({length: D20_SIDES}, (_, i) => i + 1).filter(face =>
+    face === NATURAL_CRITICAL || (face !== NATURAL_AUTO_MISS && face + bonus >= armorClass)).length;
+  return hits * 100 / D20_SIDES;
+}
+
 export function previewText(preview: ActionPreview): string {
   if (!preview.ok && preview.reason==='noVegetation') return 'Unavailable: choose a vegetated tile';
   if (!preview.ok && preview.reason==='noEntangleTargets') return 'Unavailable: no living units in the vegetated area';
   if (!preview.ok) return `Unavailable: ${displayName(preview.reason.replace(/([A-Z])/g,' $1'))}`;
   if ('path' in preview) return `Move ${preview.path.length-1} steps · cost ${preview.cost} · uses movement`;
   if ('bonus' in preview) {
-    const hits = Array.from({length:D20_SIDES},(_,i)=>i+1).filter(n=>n===NATURAL_CRITICAL || n!==NATURAL_AUTO_MISS && n+preview.bonus>=preview.armorClass).length;
-    if (preview.manyshot) return `Both arrows hit ${hits*100/D20_SIDES}% · one roll at ${preview.bonus>=0?'+':''}${preview.bonus} vs AC ${preview.armorClass}${preview.markBonus?` · Mark +${preview.markBonus} (consumed on roll)`:''} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} each (${preview.criticalDamage} on first arrow only on a critical) · uses action`;
-    const formation = preview.formationBonus ? ' · Formation +1' : '';
+    const chance = hitPercent(preview.bonus, preview.armorClass);
+    const accuracy = `${signedAccuracy(preview.bonus)} vs AC ${preview.armorClass}`;
+    const breakdown = attackBonusText(preview.bonusBreakdown, preview.rapidShot ? ' (first roll only)' : ' (consumed on roll)');
+    if (preview.rapidShot) {
+      const second = hitPercent(preview.rapidShot.followUpBonus, preview.armorClass);
+      return `Arrow 1: ${chance}% to hit · Arrow 2: ${second}% to hit if the target survives` +
+        ` · ${preview.damage}${physicalDamageLabel(preview.physical)} damage per hit (${preview.criticalDamage} on a critical) · uses movement and action${breakdown}`;
+    }
+    if (preview.manyshot) return `Both arrows hit ${chance}% · one roll at ${accuracy} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} each (${preview.criticalDamage} on first arrow only on a critical) · uses action${breakdown}`;
     const push = preview.push?.ok ? ` · pushes surviving target to (${preview.push.to.x}, ${preview.push.to.y}) on hit` :
       preview.push ? ` · push blocked (${preview.push.reason})` : '';
-    return `Hit ${hits*100/D20_SIDES}% · attack ${preview.bonus>=0?'+':''}${preview.bonus} vs AC ${preview.armorClass}${preview.markBonus?` · Mark +${preview.markBonus} (consumed on roll)`:''} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${formation}${push} · uses action`;
+    return `Hit ${chance}% · attack ${accuracy} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${push} · uses action${breakdown}`;
   }
   if ('missileCount' in preview) return preview.blockedMissiles
     ? `Shield blocks ${preview.blockedMissiles.length} of ${preview.missileCount} · ${preview.minDamage}–${preview.maxDamage} force damage per unblocked missile · uses action`
@@ -69,7 +101,10 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'moved': { const cell=event.path.at(-1)!; return `${name(event.unitId)} moves to (${cell.x}, ${cell.y})`; }
     case 'pushed': return `${name(event.unitId)} is pushed to (${event.path[1].x}, ${event.path[1].y})`;
     case 'abilityUsed': return `${name(event.unitId)} uses ${displayName(event.abilityId)}`;
-    case 'attackRolled': return `${name(event.unitId)}: ${event.result} (${event.natural} + ${event.bonus} vs AC ${event.armorClass}) against ${name(event.targetId)}`;
+    case 'attackRolled': {
+      const bonus = event.bonus < 0 ? `− ${Math.abs(event.bonus)}` : `+ ${event.bonus}`;
+      return `${name(event.unitId)}: ${event.result} (${event.natural} ${bonus} vs AC ${event.armorClass}) against ${name(event.targetId)}${attackBonusText(event.bonusBreakdown)}`;
+    }
     case 'saveRolled': return `${name(event.unitId)} ${event.saveKind==='reflex'?'Reflex':'Will'} save ${event.saved ? 'succeeds' : 'fails'} (${event.natural} + ${event.modifier} = ${event.total} vs DC ${event.dc} · ${saveFaceCounts(event.modifier,event.dc).savedFaces*5}% save chance)`;
     case 'pushContested': return `${name(event.targetId)} ${event.won?'is driven back':'resists Driving Bash'} (${event.attack} + ${event.attackerPower} vs ${event.defense} + ${event.defenderPower})`;
     case 'weakened': return `${name(event.unitId)} Weakened by ${name(event.sourceId)} (−2 accuracy until its next turn ends or source/target defeat)`;
@@ -457,7 +492,7 @@ export class BattleHud {
       else {button.removeAttribute('aria-keyshortcuts');button.removeAttribute('title');}
     }
     this.root.querySelector('#battle-ability-info')!.textContent=chosen
-      ? `${!enabled?locked+' ':displayActor.hasActed?'Action spent. ':''}Range ${chosen.rangeMin}–${chosen.rangeMax} · ${chosen.kind==='weakeningHex'?`Hostile target · Will save vs DC ${10+displayInfo.def.stats.power} · −2 accuracy on failure until target turn end or source/target defeat`:chosen.kind==='healGoblin'?'Living injured goblin ally · heal up to 4 HP · no self heal or revival · no roll':chosen.kind==='secondWind'?`Self only · heal up to ${chosen.healBase+displayInfo.def.stats.power} HP · ${displayActor.secondWindUsed?'0':'1'}/1 use this battle · no roll`:chosen.kind==='taunt'?'Hostile target · forced target until its next turn ends · no roll':chosen.kind==='markTarget'?'Hostile target · +2 on next player attack roll, consumed even on miss · no damage or roll':chosen.kind==='pinningShot'||chosen.kind==='frostSnare'?'Hostile target · blocks movement until its next turn ends or source/target defeat · no damage or roll':chosen.kind==='magicMissile'?'Living target, including allies · automatic force damage':chosen.kind==='guardedAttack'?'Hostile target · −2 attack / +2 AC until next turn':'Hostile target · attack roll'}${chosen.requiredLevel?` · unlock level ${chosen.requiredLevel}`:''} · uses action`
+      ? `${!enabled?locked+' ':displayActor.hasActed?'Action spent. ':''}Range ${chosen.rangeMin}–${chosen.rangeMax} · ${chosen.kind==='weakeningHex'?`Hostile target · Will save vs DC ${10+displayInfo.def.stats.power} · −2 accuracy on failure until target turn end or source/target defeat`:chosen.kind==='healGoblin'?'Living injured goblin ally · heal up to 4 HP · no self heal or revival · no roll':chosen.kind==='secondWind'?`Self only · heal up to ${chosen.healBase+displayInfo.def.stats.power} HP · ${displayActor.secondWindUsed?'0':'1'}/1 use this battle · no roll`:chosen.kind==='taunt'?'Hostile target · forced target until its next turn ends · no roll':chosen.kind==='markTarget'?'Hostile target · +2 on next player attack roll, consumed even on miss · no damage or roll':chosen.kind==='pinningShot'||chosen.kind==='frostSnare'?'Hostile target · blocks movement until its next turn ends or source/target defeat · no damage or roll':chosen.kind==='magicMissile'?'Living target, including allies · automatic force damage':chosen.kind==='guardedAttack'?'Hostile target · −2 attack / +2 AC until next turn':chosen.kind==='rapidShot'?'Two rolls against one enemy · Mark applies to arrow 1 only':'Hostile target · attack roll'}${chosen.requiredLevel?` · unlock level ${chosen.requiredLevel}`:''} · uses ${chosen.kind==='rapidShot'?'movement and action':'action'}`
       : 'No owned abilities';
     if(displayActor.defId==='fighter')this.root.querySelector('#battle-ability-info')!.textContent+=' · Second Wind unlocks at level 2; Taunt at level 3';
     if(displayActor.defId==='ranger')this.root.querySelector('#battle-ability-info')!.textContent+=' · Mark Target unlocks at level 2; Pinning Shot at level 3';
@@ -467,10 +502,11 @@ export class BattleHud {
       const spent=b.dataset.action==='move'?actor.hasMoved:actor.hasActed;
       const ability=b.dataset.action?.startsWith('ability:')?s.catalog.abilities[b.dataset.action as AbilityId]:null;
       const healReason=ability?.kind==='secondWind'?(displayActor.secondWindUsed?'Use exhausted':displayActor.hp===displayInfo.def.stats.maxHp?'Full health':''):'';
-      const reason=!enabled?'Unavailable':spent?'Spent':healReason || (b.dataset.action==='move' && !movement?.ok?'Unavailable':'');
+      const needsMove=ability?.kind==='rapidShot';
+      const reason=!enabled?'Unavailable':spent?'Spent':needsMove && actor.hasMoved?'Movement spent':healReason || (b.dataset.action==='move' && !movement?.ok?'Unavailable':'');
       b.disabled=!!reason;
       b.setAttribute('aria-pressed',String(b.dataset.action===action));
-      b.querySelector('span')!.textContent=reason || (b.dataset.action==='move'?'Uses movement':'Uses action');
+      b.querySelector('span')!.textContent=reason || (b.dataset.action==='move'?'Uses movement':needsMove?'Uses movement and action':'Uses action');
     });
     this.root.querySelector('#battle-availability')!.textContent=locked || `${actor.hasMoved?'Movement spent. ':''}${actor.hasActed?'Action spent. ':''}Choose an action, then a target. Wait asks for confirmation if you can still move or have an unspent action.`;
     (this.root.querySelector('#battle-next') as HTMLButtonElement).disabled=!enabled;

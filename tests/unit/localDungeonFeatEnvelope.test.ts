@@ -4,8 +4,8 @@ import { HERO_IDS } from '../../src/content/constants';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { canonical, hashJson } from '../../src/domain/contentIdentity';
-import { acceptDungeonBattle, freshLocalDungeon, startDungeonBattle } from '../../src/domain/dungeon';
-import { OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
+import { acceptDungeonBattle, DUNGEON_VICTORY_RECOVERY, freshLocalDungeon, startDungeonBattle, SURVIVOR_VICTORY_RECOVERY } from '../../src/domain/dungeon';
+import { OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, SKELETON_ARCHER_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { decodeDungeon, DUNGEON_SAVE_MAX_BYTES } from '../../src/domain/dungeonSaveEnvelope';
 import { decodeLocalDungeonFeatSnapshot as read, encodeLocalDungeonFeatSnapshot as write,
   freshLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
@@ -37,6 +37,10 @@ describe('opt-in local Dungeon resting snapshot', () => {
     const text = write(snapshot, scope); assert(text);
     const decoded = read(text, scope); assert(decoded);
     expect(decoded.snapshot).toEqual(snapshot);
+    expect(decoded.snapshot.world).toMatchObject({ encounterPolicy: OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY,
+      victoryRecovery: SURVIVOR_VICTORY_RECOVERY });
+    const ordinary = freshLocalDungeon(scope.runId, 17);
+    expect(ordinary).toMatchObject({ encounterPolicy: SKELETON_ARCHER_ENCOUNTER_POLICY, victoryRecovery: DUNGEON_VICTORY_RECOVERY });
     expect(write(decoded.snapshot, scope)).toBe(text);
     expect(JSON.parse(text).digest).toMatchInlineSnapshot(`"sha256:e689c74bf76aa35141bff352809ec3b1811555591d10cf91474c3e57aad2bc79"`);
     expect(decoded.heroes.map(h => [h.level,h.maxHp,h.hp])).toEqual([[1,18,18],[1,12,12],[1,11,11]]);
@@ -58,12 +62,13 @@ describe('opt-in local Dungeon resting snapshot', () => {
   });
 
   it('retains an offered reward and its legal floor and ownership without resuming a battle', () => {
-    const entry = checkedDungeon(startDungeonBattle(atEncounter(freshLocalDungeon(scope.runId, 17, undefined, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY))));
+    const data = fresh();
+    const entry = checkedDungeon(startDungeonBattle(atEncounter({ ...data.world, party: freshLocalDungeon(scope.runId, 17).party })));
     const battle = entry.activeBattle!;
     const {party: _legacy, ...rest} = checkedDungeon(acceptDungeonBattle(entry, { ...battle, outcome:'playerWin',
       units:battle.units.map(u => u.side === 'enemy' ? {...u,hp:0} : u) }));
     assert(rest.phase === 'reward');
-    const data = fresh(), ledgers = HERO_IDS.map(freshClassFeatLedger);
+    const ledgers = HERO_IDS.map(freshClassFeatLedger);
     const cmp = encodeClassFeatSave(ledgers, { ...scope, revision:rest.revision, party:ledgers.map(({heroId,xp})=>({heroId,xp})) });
     assert(cmp.ok);
     const text = write({ ...data, world:rest, featText:cmp.text }, scope); assert(text);

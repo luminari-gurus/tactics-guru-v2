@@ -165,18 +165,24 @@ it('roundtrips versioned stats and rejects malformed, downgraded and future dung
 it('binds the local recovery rule to its save format in both directions', () => {
   const local = freshLocalDungeon('new-local-envelope', 13);
   const { victoryRecovery: _, ...prior } = local;
-  const encoded = encodeDungeon(local), legacy = encodeDungeon(prior);
-  assert(encoded.ok && legacy.ok);
+  const survivorOnly = { ...prior, victoryRecovery: 'quarter-missing-hp-v1' } as const;
+  const encoded = encodeDungeon(local), legacy = encodeDungeon(prior), oldLocal = encodeDungeon(survivorOnly);
+  assert(encoded.ok && legacy.ok && oldLocal.ok);
   const { digest: _digest, ...body } = JSON.parse(encoded.text);
   const { digest: _legacyDigest, ...legacyBody } = JSON.parse(legacy.text);
+  const { digest: _oldDigest, ...oldBody } = JSON.parse(oldLocal.text);
   const signed = (value: typeof body) => canonical({ ...value, digest: hashJson(value) });
   expect(body).toMatchObject({ format: 20, payload: { victoryRecovery: DUNGEON_VICTORY_RECOVERY } });
+  expect(oldBody).toMatchObject({ format: 20, identity: 'sha256:f768d33099c1b88f23ccc5f6af6d912e910a77bc2fdef4c1e8770ca178ec6b0e' });
+  expect(decodeDungeon(oldLocal.text)).toEqual({ ok: true, state: survivorOnly });
   expect(decodeDungeon(encoded.text)).toEqual({ ok: true, state: local });
   expect(decodeDungeon(legacy.text)).toEqual({ ok: true, state: prior });
   for (const input of [
     { ...legacyBody, payload: local },
     { ...body, payload: prior },
     { ...body, identity: legacyBody.identity },
+    { ...body, payload: survivorOnly },
+    { ...oldBody, payload: local },
     { ...body, payload: { ...local, victoryRecovery: 'future' } },
     { ...body, payload: { ...local, victoryRecovery: null } },
   ]) expect(decodeDungeon(signed(input)).ok).toBe(false);

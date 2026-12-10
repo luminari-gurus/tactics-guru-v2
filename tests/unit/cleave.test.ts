@@ -210,10 +210,14 @@ it('expires the felled shaman’s Weaken before calculating the follow-up',()=>{
   const primary=previewAttack(weakened,fighterStrike(basic),catalog);
   const secondary=previewAttack(ready,fighterStrike(basic,5),catalog);
   assert(primary.ok&&secondary.ok);
+  expect(primary.bonusBreakdown?.modifiers).toContainEqual({kind:'weakened',amount:-2});
+  expect(secondary.bonusBreakdown?.modifiers ?? []).not.toContainEqual({kind:'weakened',amount:-2});
   const result=use(weakened,fighterStrike(basic),catalog);
   expect(result.events.filter(event=>['attackRolled','weakenedExpired'].includes(event.type))).toMatchObject([
-    {type:'attackRolled',targetId:4,bonus:primary.bonus},
+    {type:'attackRolled',targetId:4,bonus:primary.bonus,bonusBreakdown:primary.bonusBreakdown},
     {type:'weakenedExpired',unitId:1,sourceId:4},
     {type:'attackRolled',targetId:5,bonus:secondary.bonus},
   ]);
+  expect(result.events.filter(event=>event.type==='attackRolled').map(event=>event.bonusBreakdown))
+    .toEqual([primary.bonusBreakdown,secondary.bonusBreakdown]);
 });

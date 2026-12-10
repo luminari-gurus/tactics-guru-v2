@@ -228,15 +228,24 @@ accepts the real unlocked downward stair step only as part of the bounded
 approach to a floor-two encounter. The crossing, new floor, settled loot,
 XP and preserved picks publish together only after the replayed victory,
 in one revision under the existing two locks. No travel-only snapshot,
-active save, ascent, third floor or L5 is admitted. In the seed-110
+active save or ascent is admitted. In the seed-110
 witness, floor one ends at 245 XP for the Fighter and Ranger; the first
 two floor-two wins give them 275 then 365 XP/L4. The Party preserves
 Second Wind and saves Total Defense. The same issued host remount uses
 Total Defense in the next vault victory and finishes floor two at 490 XP.
 The preview exposes only a deeply frozen exact issued catalog when a
 selected scoped L4 effect needs its live grant; the host cannot mutate
-adjudication content. This does not enable unsupported pairs or add new
-Ranger or Mage choice cards.
+adjudication content. This does not enable any unsupported pairs.
+
+The same earned journey now descends to floor three using the same atomic
+crossing and completes an elite (545 XP) and a boss (635 XP). The surviving
+Fighter reaches L5 at full 42 HP; the defeated Ranger stays at L4/545 XP.
+Reloaded Party shows the same Fighter choices, no new L5 choice, and XP toward
+L6 rather than the legacy 600-XP cap. The Mage can also be inspected at a
+supported L5 checkpoint; that does not qualify the incomplete Mage L4 pair.
+The bridge stops starting encounters as soon as any hero reaches L5. It does
+not start a fourth floor, publish travel alone, persist an active battle or
+earn L6. This is an isolated development witness, not a new playable route.
 
 An uncommitted preview is disposable. A malformed replay, defeat, stale
 checkpoint or lost grant leaves the last resting save alone. A duplicate

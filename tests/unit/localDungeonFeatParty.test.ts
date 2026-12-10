@@ -393,9 +393,9 @@ it('earns L3 in an actual vault-inclusive first floor, remounts and uses only sa
   host.dispose();
 });
 
-// Eight legal encounters, plus re-adjudicating the crossing after a revoked grant,
-// can exceed Vitest's 5-second default during the concurrent verification suite.
-it('atomically earns L4 on floor two via real stairs and persists only the saved Fighter choice',async()=>{
+// Ten legal encounters and one retried crossing can exceed the default
+// timeout while the rest of the verification suite runs in parallel.
+it('atomically earns L4 then L5 on real floors and retains only the saved Fighter choices',async()=>{
   const runSeed=110, ui=setup(), {target,read}=await fresh(runSeed), {button,dialogs}=ui;
   let allow=true;
   const grant:LocalFeatTestGrant=(request,seed)=>allow&&request.runId===scope.runId&&
@@ -512,12 +512,73 @@ it('atomically earns L4 on floor two via real stairs and persists only the saved
   const final=read();
   expect(final.heroes.map(({level,xp})=>[level,xp])).toEqual([[4,490],[4,490],[1,0]]);
   expect(final.ledgers[0].picks).toEqual(chosen.ledgers[0].picks);
-  const third=descendLocalFeatJourney(final.snapshot);
-  expect(third.snapshot.world.depth).toBe(3);
-  expect(host.beginEncounter([...third.path,...approachLocalFeatEncounter(third.snapshot).path])).toBeNull();
-  expect(read().text).toBe(final.text);
+  const third=descendLocalFeatJourney(final.snapshot), thirdBattle=approachLocalFeatEncounter(third.snapshot);
+  const thirdCross=[...third.path,...thirdBattle.path], beforeThird=target.inspectBytes();
+  expect(thirdBattle.entry.depth).toBe(3);
+  expect(host.beginEncounter(third.path)).toBeNull();
+  const thirdPreview=host.beginEncounter(thirdCross); assert(thirdPreview);
+  expect(thirdPreview.kind).toBe('elite');
+  expect(thirdPreview.initial.seed).toBe(dungeonSeed(runSeed,3,'battle',thirdBattle.entry.encounterEntry!.slot));
+  expect(target.inspectBytes()).toEqual(beforeThird);
+  await win(thirdPreview);
+  const thirdRest=read();
+  expect(thirdRest.snapshot.world).toMatchObject({depth:3,revision:final.snapshot.world.revision+1,phase:'ready',activeBattle:null,battlefield:null});
+  expect(thirdRest.snapshot.world.floors.map(({completed})=>completed)).toEqual([4,4,1]);
+  expect(thirdRest.heroes.map(({xp})=>xp)).toEqual([545,545,0]);
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(final.text);
+
+  await win(previewNext('boss'));
+  const l5=read(), checkpointL5=localDungeonFeatTestRevisions(target.storage,scope)?.read()?.checkpoint;
+  assert(checkpointL5);
+  expect(l5.heroes.map(({level,xp,hp})=>[level,xp,hp])).toEqual([[5,635,42],[4,545,0],[1,0,0]]);
+  expect(l5.snapshot.world).toMatchObject({depth:3,revision:thirdRest.snapshot.world.revision+1,phase:'ready',activeBattle:null,battlefield:null});
+  expect(l5.snapshot.world.floors.map(({completed})=>completed)).toEqual([4,4,2]);
+  expect(l5.ledgers.map(({picks})=>picks)).toEqual(thirdRest.ledgers.map(({picks})=>picks));
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(thirdRest.text);
+  expect(decodeDungeon(l5.text).ok).toBe(false);
   host.dispose();
-},12_000);
+  host=mount(); assert(host);
+  button('dungeon-hero-fighter')!.click();
+  const fighterSheet=dialog.querySelector('.dungeon-sheet')?.textContent;
+  expect(fighterSheet).toContain('Level 5 · XP 635/840 · Learned: basic attack, guarded strike, second wind, total defense');
+  expect(fighterSheet).not.toContain('Choose Fighter feat');
+  button('dungeon-sheet-close')!.click();
+  // Plan coordinates against the cleared L5 floor using a legal transient
+  // geometry roster; the real host still sees the untouched tagged L5 save.
+  const remaining=approachLocalFeatEncounter({...l5.snapshot,party:thirdRest.snapshot.party}).path;
+  const finalBytes=target.inspectBytes();
+  expect(host.beginEncounter(remaining)).toBeNull();
+  expect(openLocalDungeonFeatTestEncounter(target.storage,scope,checkpointL5,remaining,grant)).toBeNull();
+  expect(target.inspectBytes()).toEqual(finalBytes);
+  host.dispose();
+},15_000);
+
+it('inspects an L5 Mage without granting the unsupported L4 pair or further encounter entry',async()=>{
+  const ui=setup(), {target,read}=await fresh(), {button,dialogs}=ui;
+  const writer=localDungeonFeatTestRevisions(target.storage,scope); assert(writer);
+  const current=writer.read(); assert(current);
+  // A canonical staged checkpoint covers the other class's inspection guard;
+  // the seeded floor-three journey above is the actual L5 earning witness.
+  const fixture=read(), party=fixture.snapshot.party.map(hero=>hero.heroId==='mage'?{...hero,xp:635}:hero);
+  const context={...scope,revision:1,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const feats=encodeClassFeatSave(fixture.ledgers.map(ledger=>ledger.heroId==='mage'?{...ledger,xp:635,picks:[
+    {earnedTier:2,candidateId:'class-feat:mage:shield'},
+  ]}:ledger),context); assert(feats.ok);
+  const staged=encodeLocalDungeonFeatSnapshot({...fixture.snapshot,party,featText:feats.text,world:{...fixture.snapshot.world,revision:1}},scope);
+  assert(staged);
+  expect(await writer.commit(current.checkpoint,()=>staged,()=>true)).toBe('committed');
+  const host=mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,()=>true); assert(host);
+  expect(button('dungeon-feat-party')).toBeNull();
+  button('dungeon-hero-mage')!.click();
+  const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
+  const sheet=dialog.querySelector('.dungeon-sheet')?.textContent;
+  expect(sheet).toContain('Level 5 · XP 635/840 · Learned: basic attack, magic missile, shield');
+  expect(sheet).not.toContain('Choose Mage feat');
+  button('dungeon-sheet-close')!.click();
+  expect(host.beginEncounter(approachLocalFeatEncounter(fixture.snapshot).path)).toBeNull();
+  expect(read().text).toBe(staged);
+  host.dispose();
+});
 
 it.each([[MANYSHOT_CANDIDATE,'Manyshot',MANYSHOT.id],[ENTANGLE_CANDIDATE,'Entangle',ENTANGLE.id]] as const)(
   'qualifies both Ranger L6 cards, then saves, remounts and executes only %s', async(candidateId,label,abilityId)=>{

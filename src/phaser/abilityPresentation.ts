@@ -1,3 +1,4 @@
+import type { ContentCatalog } from '../content/types';
 import { movementBlockSource } from '../domain/effects';
 import type { BattleEvent, UnitState } from '../domain/types';
 
@@ -12,8 +13,22 @@ export interface CombatFeedback {
   kind: 'result' | 'defeat' | 'guard';
 }
 
-/** Read accepted events only. No rolls, rules, HP inference or snapshot mutation. */
-export function abilityPresentation(events: readonly BattleEvent[]) {
+const attackLabels = { hit: 'Hit', critical: 'Critical', miss: 'Miss' } as const;
+
+function rapidShotText(events: readonly BattleEvent[], targetId: number): string {
+  const arrows: string[] = [];
+  for (const event of events) {
+    if (event.type === 'attackRolled' && event.targetId === targetId) {
+      arrows.push(`${arrows.length + 1}: ${attackLabels[event.result]}`);
+    } else if (event.type === 'damaged' && event.unitId === targetId) {
+      arrows[arrows.length - 1] += ` −${event.damage}`;
+    }
+  }
+  return `Arrow ${arrows.join(' / ')}`;
+}
+
+/** The catalog identifies the ability. All displayed outcomes come from accepted events. */
+export function abilityPresentation(events: readonly BattleEvent[], catalog: ContentCatalog) {
   const used = events.find(e => e.type === 'abilityUsed');
   const attack = events.find(e => e.type === 'attackRolled');
   const missile = events.find(e => e.type === 'missileRolled');
@@ -28,14 +43,15 @@ export function abilityPresentation(events: readonly BattleEvent[]) {
   } : null;
   const feedback: CombatFeedback[] = [];
   if (attack) {
-    const result = attack.result === 'critical' ? 'Critical' : attack.result === 'hit' ? 'Hit' : 'Miss';
-    if (attack.manyshot) {
+    if (used && catalog.abilities[used.abilityId]?.kind === 'rapidShot') {
+      feedback.push({unitId: attack.targetId, kind: 'result', text: rapidShotText(events, attack.targetId)});
+    } else if (attack.manyshot) {
       const amount=events.reduce((sum,event)=>event.type==='damaged' && event.unitId===attack.targetId ? sum+event.damage : sum,0);
       const volley=attack.result==='critical' ? 'First arrow critical' : 'Both arrows hit';
       feedback.push({unitId:attack.targetId,kind:'result',text:amount ? `${volley} · −${amount} total` : 'Both arrows miss'});
     } else {
       const damage = events.find((e): e is Extract<BattleEvent,{type:'damaged'}> => e.type === 'damaged' && e.unitId === attack.targetId);
-      feedback.push({unitId: attack.targetId, kind: 'result', text: result + (damage ? ` · −${damage.damage}` : '')});
+      feedback.push({unitId: attack.targetId, kind: 'result', text: attackLabels[attack.result] + (damage ? ` · −${damage.damage}` : '')});
     }
   }
   for (const event of events) {
