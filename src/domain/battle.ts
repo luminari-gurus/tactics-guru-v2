@@ -113,6 +113,10 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
       a.kind === 'weakeningHex' && a.owners.includes(source.defId))) return bad;
   }
   if (input.initiative.some(id => !unitId(id) || !ids.has(id)) || new Set(input.initiative).size !== ids.size) return bad;
+  // Before this Fighter has had a turn, no command could have applied the stance.
+  const { initiative, activeIndex } = input;
+  if (input.round === RULE_BOUNDS.round.min && units.some(unit =>
+    unit.totalDefense && initiative.indexOf(unit.id) > activeIndex)) return bad;
   const activeId = input.initiative[input.activeIndex];
   const active = units.find(u => u.id === activeId)!;
   const livingPlayer = units.some(u => u.side === 'player' && u.hp > 0);

@@ -524,6 +524,10 @@ it('scopes Total Defense to the selected L4 fixture and spends one self action w
   expect(readBattleState(patchFighter(chosen.state,{hasActed:false}),catalog).ok).toBe(false);
   expect(readBattleState(patchFighter(chosen.state,{hp:0}),catalog).ok).toBe(false);
   expect(readBattleState({...chosen.state,commandCount:0},catalog).ok).toBe(false);
+  const beforeFighterTurn=dispatch(initial,wait(initial.initiative[initial.activeIndex]),catalog);
+  assert(beforeFighterTurn.ok);
+  expect(beforeFighterTurn.state.activeIndex).toBeLessThan(beforeFighterTurn.state.initiative.indexOf(1));
+  expect(readBattleState(patchFighter(beforeFighterTurn.state,{hasActed:true,totalDefense:true}),catalog).ok).toBe(false);
   expect(readBattleState({...chosen.state,units:chosen.state.units.map(unit=>unit.id===4?
     {...unit,totalDefense:true,hasActed:true}:unit)},catalog).ok).toBe(false);
   const legacy=projectProgression(view.party,base), old=preparedBattle({catalog:legacy,party:view.party}).fighter;
