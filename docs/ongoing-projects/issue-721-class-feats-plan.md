@@ -199,12 +199,12 @@ projection at L1: Fighter, Ranger and Mage keep their signatures, with zero
 XP, no picks, and no player-facing entry. This L1 start exposes no partially
 implemented feat tier and never connects to ranked or live storage.
 
-### First-floor encounter proof (isolated development only)
+### Bounded encounter proof (isolated development only)
 
 The canonical start issues an in-memory grant to the same isolated store
 handle. Copied/tagged bytes, including bytes written by a generic storage
 initializer, are not enough. From an exact resting checkpoint, the encounter
-proof replays a bounded cardinal approach on floor one, uses the real contact
+proof replays a bounded cardinal approach, uses the real contact
 and seeded map/roster, and rebuilds battle entry from the chosen-only catalog.
 It accepts player commands only and regenerates enemy turns with the existing
 deterministic policy. A caller cannot supply a terminal snapshot, XP, HP,
@@ -214,17 +214,29 @@ It records the real cleared slot and ground loot. Revision and ledger updates
 are one existing-writer transaction; the exact prior resting snapshot rotates
 to backup.
 
-The initial proof earned L2 and stopped before L3. The L3 bridge keeps the
-same authority and only allows a depth-one encounter with XP below the L4
-threshold. The three mandatory battles alone award 175 XP, short of L3
+The initial proof earned L2 and stopped before L3. The first-floor L3 bridge
+originally stopped below the L4 threshold. The three mandatory battles alone award 175 XP, short of L3
 (180 XP). In the reviewed seed-32 witness, the optional vault, normal
 encounter and boss give survivors 190 XP on the same floor. The remounted
 Party retains the Shield choice saved after the vault, while untaken legacy
 L3 actions do not appear. A fourth, seeded Elite encounter uses that saved
 Shield from the L3 roster and picks up existing ground loot during approach.
-Living heroes reach 245 XP; defeated heroes keep their prior XP. Crossing
-the unlocked stairs still cannot start or save an encounter through this
-bridge. It neither proves L4 nor opens unsupported tiers.
+Living heroes reach 245 XP; defeated heroes keep their prior XP.
+
+The floor-two bridge under [#726](https://github.com/luminari-gurus/tactics-guru-v2/issues/726)
+accepts the real unlocked downward stair step only as part of the bounded
+approach to a floor-two encounter. The crossing, new floor, settled loot,
+XP and preserved picks publish together only after the replayed victory,
+in one revision under the existing two locks. No travel-only snapshot,
+active save, ascent, third floor or L5 is admitted. In the seed-110
+witness, floor one ends at 245 XP for the Fighter and Ranger; the first
+two floor-two wins give them 275 then 365 XP/L4. The Party preserves
+Second Wind and saves Total Defense. The same issued host remount uses
+Total Defense in the next vault victory and finishes floor two at 490 XP.
+The preview exposes only a deeply frozen exact issued catalog when a
+selected scoped L4 effect needs its live grant; the host cannot mutate
+adjudication content. This does not enable unsupported pairs or add new
+Ranger or Mage choice cards.
 
 An uncommitted preview is disposable. A malformed replay, defeat, stale
 checkpoint or lost grant leaves the last resting save alone. A duplicate
@@ -246,7 +258,7 @@ design candidates. The original witness qualified Fighter/Ranger; F1c below
 adds the complete Mage pair to this same development-only path.
 
 The common Party/reward launcher port uses the actual saved phase; a reward
-can supply a character sheet but not a combat start. The first-floor proof
+can supply a character sheet but not a combat start. The current proof
 currently produces ground loot, so the earned DOM witness exercises the
 reachable Party and sheet paths, not a fabricated pending reward. The host's
 map and legacy item/navigation actions are inspect-only; an injected dev
@@ -383,7 +395,7 @@ learned Cleave separately from battle actions. The qualification units
 use a canonical L6 resting fixture in a disposable store, then confirm and
 reload through the actual chooser/writer and exercise each selected effect
 through seeded legal combat. The dev encounter witness still stops before
-L4; this does **not** certify earning L6 from a fresh run or change any
+L5; this does **not** certify earning L6 from a fresh run or change any
 public, short-run or ranked mode.
 
 ## Ranger mechanics, first increment

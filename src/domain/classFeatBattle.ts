@@ -312,17 +312,16 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const { context } = source;
   const shield = party[HERO_IDS.indexOf('mage')].learned.includes(MAGE_SHIELD.id);
   const drivingBash = party[0].learned.includes(DRIVING_BASH.id);
-  // These grants depend on the exact catalog object. Detach before adding
-  // gear/scoped abilities, so the final immutable catalog may be shown by the
-  // dev host without freezing the caller's maps or accepting mutable clones.
-  const manyshot = party[HERO_IDS.indexOf('ranger')].learned.includes(MANYSHOT.id);
-  const detached = shield || cleave || drivingBash || manyshot;
-  const authored: ContentCatalog = detached ? JSON.parse(JSON.stringify(base)) : base;
-  const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
-  const abilities = { ...projected.abilities };
   const l4Profiles = FIGHTER_L4.filter(([, profile]) => party[0].learned.includes(profile.id));
   const rapidShot = party[HERO_IDS.indexOf('ranger')].learned.includes(RAPID_SHOT.id);
   const rangerL4 = pointBlank || rapidShot;
+  // A detached encounter returns scoped catalogs to its host. Preserve the
+  // exact issued object and keep the entire reachable graph immutable.
+  const manyshot = party[HERO_IDS.indexOf('ranger')].learned.includes(MANYSHOT.id);
+  const detached = shield || cleave || drivingBash || manyshot || !!loadout && (l4Profiles.length > 0 || rangerL4);
+  const authored: ContentCatalog = detached ? JSON.parse(JSON.stringify(base)) : base;
+  const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
+  const abilities = { ...projected.abilities };
   // A mechanics-only Mage prototype cannot mint other qualified scopes.
   if (isSyntheticMage(synthetic) && (l4Profiles.length > 0 || rangerL4 || cleave || drivingBash)) return null;
   if (shield) abilities[MAGE_SHIELD.id] = MAGE_SHIELD;

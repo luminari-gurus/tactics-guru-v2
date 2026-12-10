@@ -7,10 +7,12 @@ import { projectClassFeatHero } from '../domain/classFeatHeroProjection';
 import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
 import { dungeonBattle, initializeDungeonBattle, settleWonDungeonEncounter, stepDungeon, type DungeonState } from '../domain/dungeon';
+import { ownsFighterL4Catalog } from '../domain/fighterL4Scope';
 import { encounterBattleCatalog } from '../domain/dungeonEncounters';
 import { settleDraughts } from '../domain/items';
 import { encodeLocalDungeonFeatSnapshot, type LocalDungeonFeatScope, type LocalDungeonFeatSnapshot } from '../domain/localDungeonFeatEnvelope';
 import { scopedMageShieldProfile } from '../domain/mageShield';
+import { ownsRangerL4Catalog } from '../domain/rangerL4Scope';
 import { progressHero } from '../domain/progression';
 import { dispatch } from '../domain/turns';
 import type { BattleState } from '../domain/types';
@@ -18,15 +20,19 @@ import { isDenseArray } from '../domain/validation';
 import { localDungeonFeatContext, localDungeonFeatTestRevisions, type LocalFeatStorage, type LocalFeatTestGrant } from './localDungeonFeatAuthority';
 
 const maxApproachSteps = 128, maxPlayerCommands = 512;
-// Floor one can reach L3 only by clearing its real optional vault. L4 and
-// cross-floor travel need a separate qualification before opening this ceiling.
-export const LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT = CLASS_FEAT_XP_THRESHOLDS[3];
+// Only two real floors (at most 490 XP), with a defensive pre-L5 ceiling.
+const maxDepth = 2;
+export const LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT = CLASS_FEAT_XP_THRESHOLDS[4];
+
+export function isLocalDungeonFeatTestDepth(world: LocalDungeonFeatSnapshot['world']) {
+  return world.depth >= 1 && world.depth <= maxDepth && world.depth === world.floors.length;
+}
 
 function approach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown) {
-  if (snapshot.world.phase !== 'ready' || snapshot.world.depth !== 1 || snapshot.party.some(h => h.xp >= LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT) ||
+  if (snapshot.world.phase !== 'ready' || !isLocalDungeonFeatTestDepth(snapshot.world) || snapshot.party.some(h => h.xp >= LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT) ||
       !isDenseArray(destinations, maxApproachSteps) || !destinations.length) return null;
   // A legacy-shaped view is used exclusively for shared overworld/entry geometry.
-  // Through L3 the HP curves match. L3 legacy auto-grants on this transient
+  // Through L4 the HP curves match. Legacy auto-grants on this transient
   // geometry view never enter the actual combat catalog or the tagged save.
   let entry: DungeonState = { ...snapshot.world, party: snapshot.party.map(hero =>
     progressHero(hero.heroId, hero.xp, hero.hp, dungeonContent.catalog)) };
@@ -34,7 +40,9 @@ function approach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown) {
     if (typeof destination !== 'number' || !Number.isSafeInteger(destination)) return null;
     const { id, depth, revision } = entry;
     const moved = stepDungeon(entry, { id, depth, revision, destination });
-    if (!moved.ok || moved.state.depth !== 1) return null;
+    // Only ordinary cardinal travel to a fresh second floor is eligible.
+    // Ascents, third-floor paths and a path ending on the stairs never write.
+    if (!moved.ok || moved.state.depth < depth || moved.state.depth > maxDepth) return null;
     entry = moved.state;
   }
   return entry.phase === 'battle' && entry.encounterEntry ? entry : null;
@@ -93,7 +101,7 @@ function restingVictory(scope: LocalDungeonFeatScope, snapshot: LocalDungeonFeat
 }
 
 /**
- * Detached, disposable dev witness for a real first-floor encounter. The
+ * Detached, disposable dev witness for a real encounter on floor one or two. The
  * source has to be provisioned in this isolated store, still resting, and
  * independently admitted. Active state does not survive a reload; only a
  * fully adjudicated victory may publish a new resting checkpoint.
@@ -125,7 +133,8 @@ export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, exp
       initial: structuredClone(initial),
       // This scope's detached catalog is recursively frozen before issuance;
       // cloning it would lose the capability needed for legal preview casts.
-      catalog: scopedMageShieldProfile(catalog) ? catalog : structuredClone(catalog),
+      catalog: scopedMageShieldProfile(catalog) || ownsFighterL4Catalog(catalog) || ownsRangerL4Catalog(catalog)
+        ? catalog : structuredClone(catalog),
       kind: ordinary.selection.kind,
       async finish(commands: unknown) {
         try {
