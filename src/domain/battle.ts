@@ -60,6 +60,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (catalog.abilities[SCORCHING_RAY.id]?.kind==='scorchingRay' && !scorchingRay) return bad;
   const falseLifeBonus=scopedFalseLifeBonus(catalog);
   if (catalog.abilities[FALSE_LIFE.id]?.kind==='falseLife' && falseLifeBonus===undefined) return bad;
+  if (Object.hasOwn(catalog,'classFeatMageL4') && !scorchingRay && falseLifeBonus===undefined) return bad;
   const keys = ['format','versions','seed','rng','mapId','units','initiative','activeIndex','round','outcome','commandCount'];
   if (input !== null && typeof input === 'object' && Object.hasOwn(input, 'draughts')) keys.push('draughts');
   if (!shape(input, keys) ||

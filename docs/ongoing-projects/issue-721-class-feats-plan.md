@@ -242,7 +242,7 @@ crossing and completes an elite (545 XP) and a boss (635 XP). The surviving
 Fighter reaches L5 at full 42 HP; the defeated Ranger stays at L4/545 XP.
 Reloaded Party shows the same Fighter choices, no new L5 choice, and XP toward
 L6 rather than the legacy 600-XP cap. The Mage can also be inspected at a
-supported L5 checkpoint; that does not qualify the incomplete Mage L4 pair.
+supported L5 checkpoint; the qualification of any Mage pair is separate.
 The bridge stops starting encounters as soon as any hero reaches L5. It does
 not start a fourth floor, publish travel alone, persist an active battle or
 earn L6. This is an isolated development witness, not a new playable route.
@@ -666,11 +666,10 @@ exactly four seeded d6 in order; a critical doubles that total. Flat Power and
 height damage do not add to the spell, and this increment adds no resistance
 rules, extra rays, or split targeting.
 
-The witness requires an exact previously selected L4 Ray in a synthetic local
-Dungeon ledger with a valid L2 Mage pick. It keeps the Mage's selected L2
+The initial mechanics witness required an exact previously selected L4 Ray in a
+synthetic local Dungeon ledger with a valid L2 Mage pick. It keeps the Mage's selected L2
 spell and existing Magic Missile level scaling. An unpicked Mage cannot cast
-it. This does not add a choice or a new battle entry point; Mage L4 remains
-unavailable until False Life is implemented and both options qualify together.
+it. That witness added no choice or battle entry point.
 
 ### Mage L4: False Life mechanics
 
@@ -691,9 +690,27 @@ all 6 from the first hit (2 left), then absorbs 2 from a 5-point hit and loses
 3 normal HP. Presentation reports absorption separately from a miss or Shield
 block. Legacy attacks retain their original state and event shapes.
 
-Only a synthetic selected ledger issues this combat state. The Mage L4 pair
-remains unavailable until a separate qualification of False Life and Scorching
-Ray; this is not a player start or a new active-save format.
+The initial witness used a synthetic selected ledger, not a player start or
+new active-save format.
+
+### Mage L4: qualified local Dungeon pair
+
+F2c qualifies **Scorching Ray** and **False Life** together through the existing
+isolated development Dungeon Party and its atomic tagged choice writer. It
+checks the exact scoped current slot and preceding party roster on read and
+again under both locks. A reserved profile collision or missing required
+predecessor refuses the full offer, including carried alternatives. An unused
+L2 spell can spend the L4 slot instead. The next L6 slot stays unqualified.
+
+An exact local battle catalog retains Magic Missile and the prior saved L2
+choice, and grants only the selected L4 spell. A separate hashed checkpoint
+marker binds the chosen L4 spell without replacing the ordinary local scope
+for existing abilities. The two canonical staged L4 witnesses each choose in
+Party, commit and remount, and use their distinct spell in a real seeded
+detached encounter and its accepted victory. The False Life witness also
+casts its previously chosen Shield, while the Ray witness retains previously
+chosen Frost Snare. This does not claim to earn Mage L4 from a fresh run or
+add active saves, public starts, short-run or ranked admission.
 
 ## Compatibility and rollout boundary
 

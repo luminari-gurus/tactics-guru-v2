@@ -1,7 +1,7 @@
 import { assert, expect, it } from 'vitest';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticScorchingRayBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { previewAbility } from '../../src/domain/combat';
@@ -56,7 +56,7 @@ function selectedSource({rayPick=true,falseLife=false,shield=true,marked=false,r
     featText:loaded.snapshot.featText,party:loaded.snapshot.party} as const;
 }
 function selected(options?:Parameters<typeof selectedSource>[0],base=baseAt()) {
-  const projection=projectSyntheticScorchingRayBattle(grant,selectedSource(options),base);assert(projection);
+  const projection=projectClassFeatBattle(grant,selectedSource(options),base);assert(projection);
   return projection.catalog;
 }
 function use(state:BattleState,command:Command,catalog:ContentCatalog,log:Command[] = []) {
@@ -86,29 +86,30 @@ function seededFace(face:number) {
   throw Error('Expected seeded d20 face');
 }
 
-it('projects an exact saved L4 Ray plus its L2 predecessor only in the issued synthetic battle',()=>{
+it('projects an exact saved L4 Ray plus its L2 predecessor only in the issued local battle',()=>{
   const base=baseAt(), pending=selectedSource({rayPick:false}), saved=selectedSource();
   const ordinary=projectClassFeatBattle(grant,pending,base);assert(ordinary);
   expect(ordinary.catalog.abilities[SCORCHING_RAY.id]).toBeUndefined();
   expect(dispatch(begin(ordinary.catalog).mage,ray,ordinary.catalog)).toEqual({ok:false,reason:'unknownAbility'});
-  expect(projectClassFeatBattle(grant,saved,base)).toBeNull();
   for (const id of [SCORCHING_RAY_CANDIDATE,'class-feat:mage:false-life'])
-    expect(admitClassFeatCombatOption(grant,pending.context,base,'mage',id,pending.featText)).toBe('unimplemented');
-  expect(projectSyntheticScorchingRayBattle(grant,pending,base)).toBeNull();
-  expect(projectSyntheticScorchingRayBattle(grant,selectedSource({falseLife:true}),base)).toBeNull();
+    expect(admitClassFeatCombatOption(grant,pending.context,base,'mage',id,pending.featText)).toBe('admitted');
+  const alternative=projectClassFeatBattle(grant,selectedSource({falseLife:true}),base);assert(alternative);
+  expect(alternative.catalog.abilities[SCORCHING_RAY.id]).toBeUndefined();
   for (const admission of [null,{...grant,checkpoint:'other'},{...grant,revision:1},{...grant,runId:'other'}])
-    expect(projectSyntheticScorchingRayBattle(admission,saved,base)).toBeNull();
+    expect(projectClassFeatBattle(admission,saved,base)).toBeNull();
   for (const source of [{...saved,phase:'reward' as const},{...saved,hasActiveBattle:true},
-    {...saved,context:{...saved.context,mode:'short-run' as const}},{...saved,featText:pending.featText}])
-    expect(projectSyntheticScorchingRayBattle(grant,source,base)).toBeNull();
+    {...saved,context:{...saved.context,mode:'short-run' as const}}])
+    expect(projectClassFeatBattle(grant,source,base)).toBeNull();
   const collision={...base,abilities:{...base.abilities,[SCORCHING_RAY.id]:SCORCHING_RAY}};
-  expect(projectSyntheticScorchingRayBattle(grant,saved,collision)).toBeNull();
+  expect(projectClassFeatBattle(grant,saved,collision)).toBeNull();
   const missing={...base,abilities:{...base.abilities}};
   delete missing.abilities['ability:frost_snare'];
-  expect(projectSyntheticScorchingRayBattle(grant,saved,missing)).toBeNull();
+  expect(projectClassFeatBattle(grant,saved,missing)).toBeNull();
   expect(createBattle(mapId,19,collision)).toEqual({ok:false,reason:'invalidState'});
+  const markerOnly={...base,classFeatMageL4:{abilityId:SCORCHING_RAY.id,checkpointDigest:'unissued'}};
+  expect(createBattle(mapId,19,markerOnly)).toEqual({ok:false,reason:'invalidState'});
 
-  const projection=projectSyntheticScorchingRayBattle(grant,saved,base);assert(projection);
+  const projection=projectClassFeatBattle(grant,saved,base);assert(projection);
   expect(projection.party[2].learned).toEqual(['ability:basic_attack','ability:magic_missile','ability:scorching_ray','ability:shield']);
   const {catalog}=projection, {initial,mage,log}=begin(catalog);
   expect(scopedScorchingRayProfile(catalog)).toBe(SCORCHING_RAY);
@@ -121,10 +122,10 @@ it('projects an exact saved L4 Ray plus its L2 predecessor only in the issued sy
   expect(contentVersion(copy)).toBe(contentVersion(catalog));
   expect(readBattleState(mage,copy).ok).toBe(false);
   expect(dispatch(mage,ray,copy)).toEqual({ok:false,reason:'invalidState'});
-  const next=projectSyntheticScorchingRayBattle({...grant,revision:5},selectedSource({revision:5}),base);assert(next);
+  const next=projectClassFeatBattle({...grant,revision:5},selectedSource({revision:5}),base);assert(next);
   expect(readBattleState(mage,next.catalog).ok).toBe(false);
   const other={...grant,checkpoint:'other-valid-checkpoint'};
-  const changed=projectSyntheticScorchingRayBattle(other,{...saved,checkpoint:other.checkpoint},base);assert(changed);
+  const changed=projectClassFeatBattle(other,{...saved,checkpoint:other.checkpoint},base);assert(changed);
   expect(readBattleState(mage,changed.catalog).ok).toBe(false);
   const selfShield={...ray,abilityId:MAGE_SHIELD.id,target:{unitId:3}} as const;
   const warded=use(mage,selfShield,catalog,log);

@@ -2,26 +2,30 @@ import { afterEach, assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
 import { mountLocalDungeonFeatTestParty } from '../../src/app/localDungeonFeatParty';
 import { CLASS_FEAT_PROGRESSION_VERSION } from '../../src/domain/classFeatProgression';
-import { projectClassFeatBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
+import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
+import { FALSE_LIFE, FALSE_LIFE_CANDIDATE, scopedFalseLifeBonus } from '../../src/domain/falseLife';
+import { previewMovement } from '../../src/domain/grid';
+import { SCORCHING_RAY, SCORCHING_RAY_CANDIDATE, scopedScorchingRayProfile } from '../../src/domain/scorchingRay';
 import { ENTANGLE, ENTANGLE_CANDIDATE, scopedEntangleProfile } from '../../src/domain/entangle';
 import { MANYSHOT, MANYSHOT_CANDIDATE, scopedManyshotProfile } from '../../src/domain/manyshot';
 import { POINT_BLANK_SHOT } from '../../src/domain/pointBlankShot';
 import { rollDie } from '../../src/domain/rng';
 import { dispatch, replayCommandSequence } from '../../src/domain/turns';
-import type { Command } from '../../src/domain/types';
+import type { AbilityId, BattleEvent, Command } from '../../src/domain/types';
 import { previewAbility } from '../../src/domain/combat';
 import { CLEAVE_CANDIDATE } from '../../src/domain/cleave';
 import { DRIVING_BASH_CANDIDATE } from '../../src/domain/drivingBash';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { clearedDungeonSlots, dungeonSeed, initializeDungeonBattle, stepDungeon } from '../../src/domain/dungeon';
 import { VAULT_DUNGEON_SLOT } from '../../src/domain/dungeonEncounters';
-import { MAGE_SHIELD, scopedMageShieldProfile } from '../../src/domain/mageShield';
+import { MAGE_SHIELD, MAGE_SHIELD_CANDIDATE, scopedMageShieldProfile } from '../../src/domain/mageShield';
 import { scopedTotalDefenseProfile, TOTAL_DEFENSE } from '../../src/domain/totalDefense';
 import { progressHero } from '../../src/domain/progression';
 import { decodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
 import { createDungeonStorage, createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
-import { localDungeonFeatContext, localDungeonFeatTestRevisions, provisionLocalDungeonFeatTestRun, type LocalFeatTestGrant } from '../../src/persistence/localDungeonFeatAuthority';
+import { localDungeonFeatContext, localDungeonFeatTestChoiceAuthority, localDungeonFeatTestRevisions, provisionLocalDungeonFeatTestRun, type LocalFeatTestGrant } from '../../src/persistence/localDungeonFeatAuthority';
 import { openLocalDungeonFeatTestEncounter } from '../../src/persistence/localDungeonFeatEncounter';
 import { BattleDialogs } from '../../src/ui/dialogs';
 import { approachLocalFeatEncounter, descendLocalFeatJourney, playLocalFeatEncounter } from '../helpers/localDungeonFeatJourney';
@@ -553,7 +557,7 @@ it('atomically earns L4 then L5 on real floors and retains only the saved Fighte
   host.dispose();
 },15_000);
 
-it('inspects an L5 Mage without granting the unsupported L4 pair or further encounter entry',async()=>{
+it('inspects an L5 Mage and its existing choices without granting further encounter entry',async()=>{
   const ui=setup(), {target,read}=await fresh(), {button,dialogs}=ui;
   const writer=localDungeonFeatTestRevisions(target.storage,scope); assert(writer);
   const current=writer.read(); assert(current);
@@ -568,16 +572,143 @@ it('inspects an L5 Mage without granting the unsupported L4 pair or further enco
   assert(staged);
   expect(await writer.commit(current.checkpoint,()=>staged,()=>true)).toBe('committed');
   const host=mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,()=>true); assert(host);
-  expect(button('dungeon-feat-party')).toBeNull();
+  expect(button('dungeon-feat-party')).not.toBeNull();
   button('dungeon-hero-mage')!.click();
   const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
   const sheet=dialog.querySelector('.dungeon-sheet')?.textContent;
   expect(sheet).toContain('Level 5 · XP 635/840 · Learned: basic attack, magic missile, shield');
-  expect(sheet).not.toContain('Choose Mage feat');
+  expect(sheet).toContain('Choose Mage feat');
+  expect(sheet).not.toContain('scorching ray');
+  expect(sheet).not.toContain('false life');
   button('dungeon-sheet-close')!.click();
   expect(host.beginEncounter(approachLocalFeatEncounter(fixture.snapshot).path)).toBeNull();
   expect(read().text).toBe(staged);
   host.dispose();
+});
+
+it.each([
+  [SCORCHING_RAY_CANDIDATE,'Scorching Ray',SCORCHING_RAY.id,'class-feat:mage:frost-snare','ability:frost_snare'],
+  [FALSE_LIFE_CANDIDATE,'False Life',FALSE_LIFE.id,MAGE_SHIELD_CANDIDATE,MAGE_SHIELD.id],
+] as const)('persists a real Party choice, remounts and executes only %s plus the selected L2 predecessor',async(candidateId,label,abilityId,prior,priorAbility)=>{
+  const ui=setup(), {target,read}=await fresh(), {button,dialogs}=ui;
+  const writer=localDungeonFeatTestRevisions(target.storage,scope);assert(writer);
+  const freshState=writer.read();assert(freshState);
+  // Canonical staged resting L4; neither this fixture nor the next encounter
+  // claims to earn Mage L4 from a fresh run.
+  const original=read(), party=original.snapshot.party.map(hero=>hero.heroId==='mage'?{...hero,xp:360,hp:23}:hero);
+  const context={...scope,revision:1,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const feats=encodeClassFeatSave(original.ledgers.map(ledger=>ledger.heroId==='mage'?{...ledger,xp:360,picks:[
+    {earnedTier:2,candidateId:prior},
+  ]}:ledger),context);assert(feats.ok);
+  const staged=encodeLocalDungeonFeatSnapshot({...original.snapshot,party,featText:feats.text,world:{...original.snapshot.world,revision:1}},scope);
+  assert(staged);
+  expect(await writer.commit(freshState.checkpoint,()=>staged,()=>true)).toBe('committed');
+  const admitted:LocalFeatTestGrant=(request,runSeed)=>request.runId===scope.runId && runSeed===seed;
+  const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,admitted);
+  const host=mount();assert(host);
+  const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
+  const ray=abilityId===SCORCHING_RAY.id, alternateId=ray?FALSE_LIFE_CANDIDATE:SCORCHING_RAY_CANDIDATE;
+  const alternateAbility=ray?FALSE_LIFE.id:SCORCHING_RAY.id;
+  const fighting=approachLocalFeatEncounter(read().snapshot).path;
+  const pending=host.beginEncounter(fighting);assert(pending);
+  expect(pending.catalog.abilities[SCORCHING_RAY.id]).toBeUndefined();
+  expect(pending.catalog.abilities[FALSE_LIFE.id]).toBeUndefined();
+  pending.discard();
+  button('dungeon-feat-party')!.click();
+  button('feat-entry-mage')!.click();
+  expect(dialog.textContent).toContain('Scorching Ray · Tier 4 · Active');
+  expect(dialog.textContent).toContain('False Life · Tier 4 · Active');
+  expect(dialog.textContent).toContain('A miss spends the cast.');
+  expect(dialog.textContent).toContain('Temporary HP cannot be healed.');
+  const options=dialog.querySelector('.feat-picker')!.querySelectorAll('input');
+  expect(options.map(input=>input.value)).toEqual([SCORCHING_RAY_CANDIDATE,FALSE_LIFE_CANDIDATE,
+    ray?MAGE_SHIELD_CANDIDATE:'class-feat:mage:frost-snare']);
+  const pick=options.find(input=>input.value===candidateId);assert(pick);
+  pick.checked=true;pick.dispatchEvent(new Event('change'));
+  const release=ui.hold();
+  button('feat-picker-confirm')!.click();
+  try {
+    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    expect(read().text).toBe(staged);
+  } finally { release(); }
+  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  const saved=read();
+  expect(saved.snapshot.world.revision).toBe(2);
+  expect(saved.snapshot.party).toEqual(party);
+  expect(saved.ledgers[2].picks).toEqual([{earnedTier:2,candidateId:prior},{earnedTier:4,candidateId}]);
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(staged);
+  button('feat-picker-defer')!.click();
+  host.dispose();
+
+  const remount=mount();assert(remount);
+  expect(read().text).toBe(saved.text);
+  expect(button('dungeon-feat-party')).toBeNull();
+  button('dungeon-hero-mage')!.click();
+  const sheet=dialog.querySelector('.dungeon-sheet')?.textContent;
+  expect(sheet).toContain(label.toLowerCase());
+  expect(sheet).toContain(priorAbility.substring('ability:'.length).replaceAll('_',' '));
+  expect(sheet).not.toContain(ray?'false life':'scorching ray');
+  button('dungeon-sheet-close')!.click();
+  const authority=localDungeonFeatTestChoiceAuthority(target.storage,scope,{localOnly:()=>true,option:(ctx,hero,id,text)=>
+    admitClassFeatCombatOption({...scope,revision:ctx.revision},ctx,dungeonContent.catalog,hero,id,text)});assert(authority);
+  const retry={...scope,revision:2,heroId:'mage',earnedTier:4,candidateId:alternateId};
+  const chooseAgain=({mode,runId,revision,heroId,earnedTier,candidateId}:typeof retry)=>
+    commitClassFeatChoice(authority,{mode,runId,revision,heroId,earnedTier,candidateId});
+  expect(await chooseAgain({...retry,revision:1})).toEqual({ok:false,reason:'stale'});
+  expect(await chooseAgain(retry)).toEqual({ok:false,reason:'noPendingPick'});
+  expect(read().text).toBe(saved.text);
+
+  const encounter=remount.beginEncounter(fighting);assert(encounter);
+  const {catalog}=encounter;
+  expect(catalog.abilities[alternateAbility]).toBeUndefined();
+  expect(catalog.abilities[priorAbility]).toBeDefined();
+  expect(catalog.abilities['ability:magic_missile']).toMatchObject({casterLevel:4});
+  expect(scopedScorchingRayProfile(catalog)).toBe(ray?SCORCHING_RAY:null);
+  expect(scopedFalseLifeBonus(catalog)).toBe(ray?undefined:4);
+  expect(scopedMageShieldProfile(catalog)).toBe(ray?null:MAGE_SHIELD);
+  expect(Object.isFrozen(catalog.maps[encounter.initial.mapId].cells[0])).toBe(true);
+  let cast=false, lower=false, checkedAlternate=false;
+  const accepted:BattleEvent[]=[];
+  const victory=playLocalFeatEncounter(encounter,(state,scoped,finishTargets)=>{
+    const unitId=state.initiative[state.activeIndex], unit=state.units.find(u=>u.id===unitId)!;
+    if (unit.defId!=='mage'||unit.hasActed) return playerDecision(state,scoped,finishTargets);
+    if (!checkedAlternate) {
+      const denied={type:'useAbility',unitId,abilityId:alternateAbility,target:{unitId}} as const;
+      expect(dispatch(state,denied,scoped)).toEqual({ok:false,reason:'unknownAbility'});
+      checkedAlternate=true;
+    }
+    const intent=(targetId:number,id:AbilityId=abilityId)=>({type:'useAbility',unitId,abilityId:id,target:{unitId:targetId}} as const);
+    if (!ray && !cast) {cast=true; return intent(unitId);}
+    if (!ray && !lower) {
+      const shield=intent(unitId,MAGE_SHIELD.id);
+      if (previewAbility(state,shield,scoped).ok) {lower=true;return shield;}
+    }
+    if (ray && !cast) {
+      const targets=state.units.filter(u=>u.side==='enemy'&&u.hp>0).map(u=>intent(u.id));
+      const ready=targets.find(candidate=>previewAbility(state,candidate,scoped).ok);
+      if (ready) {cast=true;return ready;}
+      const moves=previewMovement(state,unitId,scoped);
+      if (moves.ok) for (const cell of moves.cells.filter(c=>c.cost>0)) {
+        const move={type:'move',unitId,to:cell.cell} as const;
+        const moved=dispatch(state,move,scoped);
+        if (moved.ok && targets.some(candidate=>previewAbility(moved.state,candidate,scoped).ok)) return move;
+      }
+    }
+    return playerDecision(state,scoped,finishTargets);
+  },events=>accepted.push(...events));
+  expect(cast && checkedAlternate).toBe(true);
+  if (!ray) expect(lower).toBe(true);
+  expect(victory.state.outcome).toBe('playerWin');
+  expect(accepted).toContainEqual(expect.objectContaining({type:'abilityUsed',abilityId}));
+  if (!ray) {
+    expect(accepted).toContainEqual(expect.objectContaining({type:'temporaryHpGained'}));
+    expect(accepted).toContainEqual(expect.objectContaining({type:'abilityUsed',abilityId:MAGE_SHIELD.id}));
+  }
+  expect(read().text).toBe(saved.text);
+  expect(await encounter.finish(victory.commands)).toBe('committed');
+  expect(read().ledgers[2].picks).toEqual(saved.ledgers[2].picks);
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(saved.text);
+  remount.dispose();
 });
 
 it.each([[MANYSHOT_CANDIDATE,'Manyshot',MANYSHOT.id],[ENTANGLE_CANDIDATE,'Entangle',ENTANGLE.id]] as const)(

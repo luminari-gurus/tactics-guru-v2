@@ -14,7 +14,10 @@ import { CLEAVE_CANDIDATE, ownsCleaveCatalog } from '../../src/domain/cleave';
 import { ENTANGLE, ENTANGLE_CANDIDATE } from '../../src/domain/entangle';
 import { MANYSHOT, MANYSHOT_CANDIDATE } from '../../src/domain/manyshot';
 import { DRIVING_BASH, DRIVING_BASH_CANDIDATE, scopedDrivingBashProfile } from '../../src/domain/drivingBash';
+import { FALSE_LIFE, FALSE_LIFE_CANDIDATE } from '../../src/domain/falseLife';
+import { SCORCHING_RAY, SCORCHING_RAY_CANDIDATE, scopedScorchingRayProfile } from '../../src/domain/scorchingRay';
 import { previewAbility } from '../../src/domain/combat';
+import { ownsScopedPointBlankShot } from '../../src/domain/pointBlankShot';
 import { combatStats } from '../../src/domain/effects';
 import { RNG_WARMUP_DRAWS, RULE_BOUNDS, UINT32_RANGE } from '../../src/domain/constants';
 import { emptyItemOwnership } from '../../src/domain/items';
@@ -381,11 +384,12 @@ async function fighterL4Fixture({ xp=360, prior=ids[0] as typeof ids[number] | n
     l4Prior?:typeof powerId|typeof defenseId; unsupportedMage?:boolean} = {}) {
   const scope=fighterL4Scope, fresh=freshLocalDungeonFeatSnapshot(scope.runId,17);
   // Trusted resting fixture only. It is not a claim of a legally played L4/L6 run.
-  const party=fresh.party.map(hero=>hero.heroId==='fighter'?{...hero,xp}:hero.heroId==='mage'&&unsupportedMage?{...hero,xp:360}:hero);
+  const party=fresh.party.map(hero=>hero.heroId==='fighter'?{...hero,xp}:hero.heroId==='mage'&&unsupportedMage?{...hero,xp:840}:hero);
   const context={...scope,revision:5,party:party.map(({heroId,xp})=>({heroId,xp}))};
   const ledgers=party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,picks:heroId==='fighter' && prior
     ? [{earnedTier:2 as const,candidateId:prior}, ...(l4Prior ? [{earnedTier:4 as const,candidateId:l4Prior}] : [])]
-    : heroId==='mage'&&unsupportedMage ? [{earnedTier:2,candidateId:shieldCandidate},{earnedTier:4,candidateId:frostCandidate}] : []}));
+    : heroId==='mage'&&unsupportedMage ? [{earnedTier:2,candidateId:shieldCandidate},{earnedTier:4,candidateId:frostCandidate},
+        {earnedTier:6,candidateId:'class-feat:mage:fireball'}] : []}));
   const featText=encodeClassFeatSave(ledgers,context); assert(featText.ok);
   const text=encodeLocalDungeonFeatSnapshot({...fresh,party,world:{...fresh.world,revision:context.revision},featText:featText.text},scope);
   assert(text);
@@ -710,14 +714,15 @@ it('adds exactly four dodge AC until the Fighter starts a new turn; automatic hi
 const pointBlank='class-feat:ranger:point-blank-shot', rapid='class-feat:ranger:rapid-shot';
 const rangerL4Scope={...fighterL4Scope,runId:'ranger-level-four'};
 async function rangerL4Fixture(selected?: typeof pointBlank | typeof rapid, prior=rangerIds[0] as typeof rangerIds[number],
-  {xp=360, unsupportedMage=false, mageXp=0, l4Prior}:{xp?:number;unsupportedMage?:boolean;mageXp?:number;
-    l4Prior?:typeof pointBlank|typeof rapid} = {}) {
+  {xp=360, unsupportedMage=false, mageXp=0, magePrior, l4Prior}:{xp?:number;unsupportedMage?:boolean;mageXp?:number;
+    magePrior?:typeof frostCandidate|typeof shieldCandidate;l4Prior?:typeof pointBlank|typeof rapid} = {}) {
   const scope=rangerL4Scope, fresh=freshLocalDungeonFeatSnapshot(scope.runId,17);
-  const party=fresh.party.map(hero=>hero.heroId==='ranger'?{...hero,xp}:hero.heroId==='mage'?{...hero,xp:unsupportedMage?360:mageXp}:hero);
+  const party=fresh.party.map(hero=>hero.heroId==='ranger'?{...hero,xp}:hero.heroId==='mage'?{...hero,xp:unsupportedMage?840:mageXp}:hero);
   const context={...scope,revision:5,party:party.map(({heroId,xp})=>({heroId,xp}))};
   const ledgers=party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,picks:heroId==='ranger'?
     [{earnedTier:2,candidateId:prior}, ...(l4Prior?[{earnedTier:4,candidateId:l4Prior}]:[])] :unsupportedMage&&heroId==='mage'?
-      [{earnedTier:2,candidateId:shieldCandidate},{earnedTier:4,candidateId:frostCandidate}]:[]}));
+      [{earnedTier:2,candidateId:shieldCandidate},{earnedTier:4,candidateId:frostCandidate},
+        {earnedTier:6,candidateId:'class-feat:mage:fireball'}]:heroId==='mage'&&magePrior?[{earnedTier:2,candidateId:magePrior}]:[]}));
   const featText=encodeClassFeatSave(ledgers,context); assert(featText.ok);
   const text=encodeLocalDungeonFeatSnapshot({...fresh,party,world:{...fresh.world,revision:context.revision},featText:featText.text},scope);
   assert(text);
@@ -1105,6 +1110,54 @@ it('refuses a Mage L2 write if a party starter disappears under the Dungeon lock
   expect(f.writes).toEqual([]);
   expect(f.memory.get(DUNGEON_KEYS.primary)).toBe(f.text);
 });
+
+it('admits only the complete Mage L4 offer and rechecks both reserved IDs and the entire prior roster under lock',async()=>{
+  const pending=await rangerL4Fixture(undefined,rangerIds[0],{mageXp:360,magePrior:frostCandidate});
+  const {admission,source}=pending;
+  const admit=(candidateId:string,current=base)=>admitClassFeatCombatOption(admission,source.context,current,'mage',candidateId,source.featText);
+  const offer=decodeClassFeatSave(source.featText,source.context);assert(offer.ok);
+  expect(nextClassFeatOffer(offer.ledgers[2])?.options.map(({id})=>id)).toEqual([shieldCandidate,SCORCHING_RAY_CANDIDATE,FALSE_LIFE_CANDIDATE]);
+  const choices=[SCORCHING_RAY_CANDIDATE,FALSE_LIFE_CANDIDATE,shieldCandidate] as const;
+  for (const id of choices) expect(admit(id)).toBe('admitted');
+  const foreign={...source.context,mode:'short-run' as const};
+  expect(admitClassFeatCombatOption({...admission,mode:'short-run'},foreign,base,'mage',FALSE_LIFE_CANDIDATE,source.featText)).toBe('unimplemented');
+  const earlier=await rangerL4Fixture(undefined,rangerIds[0],{mageXp:180,magePrior:frostCandidate});
+  expect(admitClassFeatCombatOption(earlier.admission,earlier.source.context,base,'mage',FALSE_LIFE_CANDIDATE,earlier.source.featText)).toBe('inactive');
+  const noHighShot={...base,abilities:{...base.abilities}};
+  delete noHighShot.abilities[highShot.abilityId];
+  const noFrost={...base,abilities:{...base.abilities}};
+  delete noFrost.abilities['ability:frost_snare'];
+  for (const blocked of [noHighShot,noFrost,...[SCORCHING_RAY,FALSE_LIFE].map(profile=>
+    ({...base,abilities:{...base.abilities,[profile.id]:profile}}))]) {
+    // Use separate writers: the first lock attrition changes this fixture's live base.
+    const f=await rangerL4Fixture(undefined,rangerIds[0],{mageXp:360,magePrior:frostCandidate});
+    for (const id of choices)
+      expect(admitClassFeatCombatOption(f.admission,f.source.context,blocked,'mage',id,f.source.featText)).not.toBe('admitted');
+    const bytes=new Map(f.memory);
+    f.changeBaseOnLock(blocked);
+    expect(await commitClassFeatChoice(f.authority(),{...f.request,heroId:'mage',candidateId:FALSE_LIFE_CANDIDATE}))
+      .toEqual({ok:false,reason:'writeFailed'});
+    expect(f.writes).toEqual([]);
+    expect(f.memory).toEqual(bytes);
+  }
+  const carry=await rangerL4Fixture(undefined,rangerIds[0],{mageXp:840,magePrior:frostCandidate});
+  expect(await commitClassFeatChoice(carry.authority(),{...carry.request,heroId:'mage',candidateId:shieldCandidate})).toEqual({ok:true,revision:6});
+  const reread=await carry.read();
+  const renewed={...reread.admission,revision:reread.source.context.revision};
+  const carried=projectClassFeatBattle(renewed,reread.source,base);assert(carried);
+  expect(carried.party[2].learned).toEqual(['ability:basic_attack','ability:frost_snare','ability:magic_missile','ability:shield']);
+  for (const id of [SCORCHING_RAY_CANDIDATE,FALSE_LIFE_CANDIDATE])
+    expect(admitClassFeatCombatOption(renewed,reread.source.context,base,'mage',id,reread.source.featText)).toBe('inactive');
+
+  const mixed=await rangerL4Fixture(undefined,rangerIds[0],{mageXp:360,magePrior:shieldCandidate,l4Prior:pointBlank});
+  expect(await commitClassFeatChoice(mixed.authority(),{...mixed.request,heroId:'mage',candidateId:SCORCHING_RAY_CANDIDATE})).toEqual({ok:true,revision:6});
+  const both=await mixed.read();
+  const composed=projectClassFeatBattle({...both.admission,revision:both.source.context.revision},both.source,base);assert(composed);
+  expect(scopedScorchingRayProfile(composed.catalog)).toBe(SCORCHING_RAY);
+  expect(ownsScopedPointBlankShot(composed.catalog)).toBe(true);
+
+});
+
 
 const fighterL6Ids=[CLEAVE_CANDIDATE,DRIVING_BASH_CANDIDATE] as const;
 const bash={type:'useAbility',unitId:1,abilityId:DRIVING_BASH.id,target:{unitId:4}} as const;
