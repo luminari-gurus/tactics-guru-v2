@@ -100,10 +100,20 @@ revision and per-hero XP projection. Its 4 Ki-code-unit bound covers even all th
 picks at cap. Accept only the codec's canonical bytes; duplicate or shadowed
 JSON keys are invalid even if the parsed values match the checksum. The checksum
 detects corruption, not proof of a legal transition.
-The codec is not connected to live readers, storage keys or ranked pins. B2b must
-save the component atomically with the enclosing snapshot and qualify transactional
-choices, legacy admission boundaries and implemented options. No old run is
-migrated by decoding or by reaching its existing XP cap.
+The codec is not connected to live readers, storage keys or ranked pins. No old
+run is migrated by decoding or by reaching its existing XP cap.
+
+The [choice transaction](../../src/domain/classFeatChoice.ts) validates the
+current safe phase, run, revision, hero and oldest pending pick against a trusted
+snapshot. An independent admission check must affirm that the option is implemented
+and active. Its compare-and-swap adapter must bind the exact enclosing snapshot and
+admission policy to a checkpoint, then commit the revision and updated component
+together. Known refusals preserve the pending choice; uncertain readback requires
+a fresh read before retrying and never counts as success. B2b proves this with
+one fake atomic writer. B2c still needs to integrate and qualify the actual
+opt-in adapter on the existing save authority, including its lock/backup/readback
+behavior. Do not add a parallel writable slot or activate the chooser on a
+legacy, ranked, standalone or active-combat path.
 
 ## Compatibility and rollout boundary
 
@@ -119,7 +129,7 @@ Create linked implementation issues when their prerequisites are ready. Every is
 | Issue slice | PR sequence / dependency | Evidence before closing |
 | --- | --- | --- |
 | A. Rules and catalog contract | A1 this design; A2 separate inactive catalog schema, structural checks and test data. | Validate ten bands and distinct options per class as each catalog becomes complete; existing runtime/IDs unchanged. |
-| B. Progression and storage (after A) | B1 pure XP/choice projection and legacy-policy selection; B2 versioned run/dungeon encoders, reader, atomic choose command and compatibility fixtures. | Threshold neighbors, multi-level awards, cap/revival, no auto-learn; old bytes and new ledger round trips, stale writes and duplicate inputs. |
+| B. Progression and storage (after A) | B1 pure XP/choice projection and legacy-policy selection; B2a tagged codec and compatibility fixtures; B2b isolated atomic choice transaction; B2c opt-in run/dungeon adapter on the existing save authority. | Threshold neighbors, multi-level awards, cap/revival, no auto-learn; old bytes and new ledger round trips, stale writes and duplicate inputs. |
 | C. Choice and inspection (after B) | C1 safe picker and sheet; C2 learned action/passive HUD and resume witnesses in the opt-in mode. | Use the focused unit and shared browser coverage above; keep active combat inspection read-only. |
 | D/E/F. Fighter, Ranger, Mage (after A/B) | One issue per class. Five PR bands per issue: L2/4, 6/8, 10/12, 14/16 and 18/20. Split each band by pair, engine primitive or effect if needed; shared primitives land once, with an identified consumer. | Both options at every tier usable without any particular prior pick; preview and resolution agree. Representative high-level fixtures, seeded balance and old-mode regressions; reuse a legal HUD witness for changed browser behavior where policy calls for it. |
 | G. Ranked replay (after B; qualification after D/E/F) | G1 lock legacy v1/v2 replay results and isolate old simulation; G2 new pinned choice inputs and worker checkpoints; G3 admission/capability, standings separation and rollback rehearsal, new routing off. | Old attempts, outboxes and archived scores stay valid; new choice ordering and exact hashes survive reload/worker continuation. No live score. |
