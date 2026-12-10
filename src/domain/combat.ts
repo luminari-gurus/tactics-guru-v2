@@ -4,6 +4,7 @@ import { HEAL_GOBLIN_IDS, MAGIC_MISSILE } from '../content/constants';
 import { previewCommand, readBattleState } from './battle';
 import { CRITICAL_DAMAGE_MULTIPLIER, D20_SIDES, HEIGHT_ATTACK_MODIFIER, MIN_HIT_DAMAGE, NATURAL_AUTO_MISS, NATURAL_CRITICAL, RULE_BOUNDS } from './constants';
 import { previewPush } from './forcedMovement';
+import { POWER_ATTACK, isSyntheticPowerAttack } from './powerAttack';
 import { rollDie } from './rng';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
 import type { BattleEvent, BattleState, Command, CommandResult, Rejection, UnitState } from './types';
@@ -24,7 +25,10 @@ export function previewAttack(state: unknown, input: unknown, catalog: ContentCa
   if (actor.hasActed) return { ok: false, reason: 'alreadyActed' };
   if (!Object.hasOwn(catalog.abilities, command.abilityId)) return { ok: false, reason: 'unknownAbility' };
   const profile = catalog.abilities[command.abilityId];
-  if (profile.kind !== 'attack' && profile.kind !== 'guardedAttack' && profile.kind !== 'shieldBash') return { ok: false, reason: 'wrongTargetKind' };
+  if (profile.kind !== 'attack' && profile.kind !== 'guardedAttack' && profile.kind !== 'shieldBash' && profile.kind !== 'powerAttack')
+    return { ok: false, reason: 'wrongTargetKind' };
+  if (profile.kind === 'powerAttack' && (command.abilityId !== POWER_ATTACK.id || !isSyntheticPowerAttack(catalog, profile)))
+    return { ok: false, reason: 'unknownAbility' };
   if (!profile.owners.includes(actor.defId)) return { ok: false, reason: 'abilityNotOwned' };
   if (!('unitId' in command.target)) return { ok: false, reason: 'wrongTargetKind' };
   const targetId = command.target.unitId;
@@ -39,12 +43,13 @@ export function previewAttack(state: unknown, input: unknown, catalog: ContentCa
   if (lineOfSightBlocked(catalog, snapshot.mapId, actor.cell, target.cell)) return { ok: false, reason: 'blockedLos' };
   const rise = elevation(catalog, snapshot, actor) - elevation(catalog, snapshot, target);
   const height = rise > 0 ? HEIGHT_ATTACK_MODIFIER : rise < 0 ? -HEIGHT_ATTACK_MODIFIER : 0;
-  const damage = Math.max(MIN_HIT_DAMAGE, profile.baseDamage + stats(catalog, actor).power + (rise > 0 ? profile.uphillDamage : 0));
+  const trade = profile.kind === 'powerAttack' ? profile.trade : 0;
+  const damage = Math.max(MIN_HIT_DAMAGE, profile.baseDamage + stats(catalog, actor).power + (rise > 0 ? profile.uphillDamage : 0) + trade);
   const marker = actor.side === 'player' ? markSource(target, snapshot.units) : undefined;
   const markProfile = marker && Object.values(catalog.abilities).find(a => a.kind === 'markTarget' && a.owners.includes(marker.defId));
   const markBonus = markProfile?.kind === 'markTarget' ? markProfile.accuracyBonus : 0;
   const formationBonus = formationAccuracy(actor, snapshot.units);
-  return { ok: true, command, targetId, bonus: combatStats(actor, catalog, profile.kind === 'guardedAttack').accuracy + height + markBonus + formationBonus,
+  return { ok: true, command, targetId, bonus: combatStats(actor, catalog, profile.kind === 'guardedAttack').accuracy + height + markBonus + formationBonus - trade,
     ...(formationBonus ? { formationBonus } : {}),
     ...(profile.kind === 'shieldBash' ? { push: previewPush(snapshot, actor, target, catalog) } : {}),
     ...(markBonus ? { markBonus } : {}),
