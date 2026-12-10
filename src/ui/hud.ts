@@ -43,6 +43,7 @@ export function previewText(preview: ActionPreview): string {
   if ('failedSaveFaces' in preview) return `Will save ${preview.savedFaces*5}% (${preview.savedFaces}/20 faces) · Weakened ${preview.failedSaveFaces*5}% (${preview.failedSaveFaces}/20 faces) · d20 + ${preview.modifier} vs DC ${preview.dc} · −2 accuracy until target ends its next turn or source/target defeat · uses action`;
   if ('kind' in preview && preview.kind === 'totalDefense') return `Total Defense · +${preview.dodgeBonus} dodge AC until your next turn · uses action · no roll`;
   if ('kind' in preview && preview.kind === 'mageShield') return `Shield · +${preview.shieldBonus} shield AC and blocks Magic Missile · uses action and 1 battle use · no roll`;
+  if ('kind' in preview && preview.kind==='drivingBash') return `Driving Bash · d20 + ${preview.attackerPower} vs d20 + ${preview.defenderPower} · push to (${preview.push.to.x}, ${preview.push.to.y}) on a win · no damage · uses action`;
   if ('kind' in preview && preview.kind === 'taunt') return `Taunt · only target Fighter #${preview.sourceId} until target ends its next turn · uses action · no roll`;
   if ('kind' in preview && preview.kind === 'markTarget') return 'Mark Target · next player attack roll gains +2 accuracy and consumes Mark, including a miss · uses action · no damage or roll';
   if ('kind' in preview && (preview.kind === 'pinningShot' || preview.kind === 'frostSnare'))
@@ -59,6 +60,7 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'abilityUsed': return `${name(event.unitId)} uses ${displayName(event.abilityId)}`;
     case 'attackRolled': return `${name(event.unitId)}: ${event.result} (${event.natural} + ${event.bonus} vs AC ${event.armorClass}) against ${name(event.targetId)}`;
     case 'saveRolled': return `${name(event.unitId)} Will save ${event.saved ? 'succeeds' : 'fails'} (${event.natural} + ${event.modifier} = ${event.total} vs DC ${event.dc} · ${saveFaceCounts(event.modifier,event.dc).savedFaces*5}% save chance)`;
+    case 'pushContested': return `${name(event.targetId)} ${event.won?'is driven back':'resists Driving Bash'} (${event.attack} + ${event.attackerPower} vs ${event.defense} + ${event.defenderPower})`;
     case 'weakened': return `${name(event.unitId)} Weakened by ${name(event.sourceId)} (−2 accuracy until its next turn ends or source/target defeat)`;
     case 'weakenedExpired': return `${name(event.unitId)} Weakened expires`;
     case 'damaged': return `${name(event.unitId)} takes ${event.damage} damage · ${event.hp} HP`;

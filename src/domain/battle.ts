@@ -8,6 +8,7 @@ import { movementBlockSource, weakenedImmune, weakenedSource } from './effects';
 import { isDraughtLedger } from './draughts';
 import { MAGE_SHIELD, mageShieldRemaining, scopedMageShieldProfile } from './mageShield';
 import { ownsCleaveCatalog } from './cleave';
+import { DRIVING_BASH, scopedDrivingBashProfile } from './drivingBash';
 import { ownsScopedPointBlankShot } from './pointBlankShot';
 import { ownsScopedRapidShot, RAPID_SHOT } from './rapidShot';
 import { scopedTotalDefenseProfile } from './totalDefense';
@@ -42,6 +43,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   // A passive cannot silently disappear when a copied scope has the same hash.
   if (Object.hasOwn(catalog,'classFeatPassive') && !ownsScopedPointBlankShot(catalog)) return bad;
   if (Object.hasOwn(catalog,'classFeatCleave') && !ownsCleaveCatalog(catalog)) return bad;
+  if (catalog.abilities[DRIVING_BASH.id]?.kind==='drivingBash' && !scopedDrivingBashProfile(catalog)) return bad;
   if (catalog.abilities[RAPID_SHOT.id]?.kind === 'rapidShot' && !ownsScopedRapidShot(catalog)) return bad;
   const shieldProfile = scopedMageShieldProfile(catalog);
   if (catalog.abilities[MAGE_SHIELD.id]?.kind==='mageShield' && !shieldProfile) return bad;

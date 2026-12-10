@@ -4,6 +4,7 @@ import { HEAL_GOBLIN_IDS, MAGIC_MISSILE } from '../content/constants';
 import { previewCommand, readBattleState } from './battle';
 import { canCleave, CLEAVE } from './cleave';
 import { CRITICAL_DAMAGE_MULTIPLIER, D20_SIDES, HEIGHT_ATTACK_MODIFIER, MIN_HIT_DAMAGE, NATURAL_AUTO_MISS, NATURAL_CRITICAL, RULE_BOUNDS } from './constants';
+import { scopedDrivingBashProfile } from './drivingBash';
 import { previewPush } from './forcedMovement';
 import { activeMageShield, removeMageShield, scopedMageShieldProfile } from './mageShield';
 import { POWER_ATTACK, isScopedPowerAttack } from './powerAttack';
@@ -92,6 +93,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveTotalDefense(state, input, catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'mageShield')
     return resolveMageShield(state, input, catalog);
+  if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'drivingBash')
+    return resolveDrivingBash(state, input, catalog);
   if (intent.command.type === 'useAbility' && ['secondWind','taunt'].includes(catalog.abilities[intent.command.abilityId]?.kind))
     return resolveFighterAbility(state, input, catalog);
   if (intent.command.type === 'useAbility' && ['markTarget','pinningShot','frostSnare'].includes(catalog.abilities[intent.command.abilityId]?.kind))
@@ -365,9 +368,57 @@ function resolveMageShield(state: unknown, input: unknown, catalog: ContentCatal
   ]};
 }
 
+type DrivingBashPreview = { readonly ok:true; readonly kind:'drivingBash'; readonly command:AttackPreview['command'];
+  readonly targetId:number; readonly attackerPower:number; readonly defenderPower:number;
+  readonly push:Extract<ReturnType<typeof previewPush>,{ok:true}> };
+const blockedDriveReason = {direction:'outOfRange',edge:'outOfBounds',terrain:'notWalkable',occupied:'occupied',elevation:'unsafePushElevation'} as const;
+
+/** Prepare the whole non-damaging push; illegal geometry consumes no action or RNG. */
+export function previewDrivingBash(state: unknown, input: unknown, catalog: ContentCatalog): DrivingBashPreview | Rejection {
+  const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
+  const {command}=intent;
+  if (command.type!=='useAbility') return {ok:false,reason:'malformedCommand'};
+  const profile=scopedDrivingBashProfile(catalog);
+  if (!profile || command.abilityId!==profile.id) return {ok:false,reason:'unknownAbility'};
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, actor=snapshot.units.find(unit=>unit.id===command.unitId)!;
+  if (actor.side!=='player' || actor.defId!=='fighter') return {ok:false,reason:'abilityNotOwned'};
+  if (actor.hasActed) return {ok:false,reason:'alreadyActed'};
+  if (!('unitId' in command.target)) return {ok:false,reason:'wrongTargetKind'};
+  const {unitId:targetId}=command.target;
+  const target=snapshot.units.find(unit=>unit.id===targetId);
+  if (!target) return {ok:false,reason:'missingTarget'};
+  if (target.hp===0) return {ok:false,reason:'targetDefeated'};
+  if (target.side===actor.side) return {ok:false,reason:'sameSide'};
+  if (manhattanDistance(actor.cell,target.cell)!==profile.rangeMax) return {ok:false,reason:'outOfRange'};
+  if (lineOfSightBlocked(catalog,snapshot.mapId,actor.cell,target.cell)) return {ok:false,reason:'blockedLos'};
+  const push=previewPush(snapshot,actor,target,catalog);
+  if (!push.ok) return {ok:false,reason:blockedDriveReason[push.reason]};
+  return {ok:true,kind:'drivingBash',command,targetId:target.id,
+    attackerPower:stats(catalog,actor).power,defenderPower:stats(catalog,target).power,push};
+}
+
+function resolveDrivingBash(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
+  const preview=previewDrivingBash(state,input,catalog); if (!preview.ok) return preview;
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, {command,targetId,attackerPower,defenderPower,push}=preview;
+  let attack: ReturnType<typeof rollDie>, defense: ReturnType<typeof rollDie>;
+  try { attack=rollDie(snapshot.rng,D20_SIDES); defense=rollDie(attack.rng,D20_SIDES); }
+  catch { return {ok:false,reason:'invalidState'}; }
+  const won=attack.value+attackerPower>defense.value+defenderPower; // Ties resist; no attack-roll criticals.
+  return {ok:true,state:{...snapshot,rng:defense.rng,commandCount:snapshot.commandCount+1,
+    units:snapshot.units.map(unit=>unit.id===command.unitId?{...unit,hasActed:true}
+      : won && unit.id===targetId?{...unit,cell:push.to}:unit)},events:[
+    {type:'abilityUsed',unitId:command.unitId,abilityId:command.abilityId,target:command.target},
+    {type:'pushContested',unitId:command.unitId,targetId,attack:attack.value,defense:defense.value,attackerPower,defenderPower,won},
+    ...(won?[{type:'pushed' as const,unitId:targetId,path:[push.from,push.to] as const}]:[]),
+  ]};
+}
+
 export function previewAbility(state: unknown, input: Command, catalog: ContentCatalog) {
   const kind=input.type==='useAbility'?catalog.abilities[input.abilityId]?.kind:undefined;
   return kind==='magicMissile'?previewMagicMissile(state,input,catalog):
+    kind==='drivingBash'?previewDrivingBash(state,input,catalog):
     kind==='mageShield'?previewMageShield(state,input,catalog):
     kind==='totalDefense'?previewTotalDefense(state,input,catalog):
     kind==='secondWind'||kind==='taunt'?previewFighterAbility(state,input,catalog):
