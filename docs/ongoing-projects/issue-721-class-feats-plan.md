@@ -133,10 +133,15 @@ encounter, loot and reward checks with a non-persisted party liveness view; no
 active battle or ranked snapshot can be resumed through this path. The format
 is not a migration, storage key, replay proof or user-accessible entry point.
 
-B2c2b must bind opt-in admission and commit these enclosing bytes atomically
-through the existing authority, preserving backup/readback and old rollback
-semantics. Active-battle serialization and actual action qualification remain
-gated before any playable rollout. B2c3 must
+B2c2b binds the feat-choice transaction to a [codec-bound revision handle](../../src/persistence/localDungeonFeatAuthority.ts)
+on the existing Dungeon authority. Under both writer locks, it revalidates the
+exact primary and backup, local admission, and the selected choice; then it
+writes the entire new primary and verifies readback before rotating backup.
+No success is announced on an unverified write. Tests reload synthetic saves
+to reconcile pending or accepted picks. Only already-tagged compatible slots
+are supported; the legacy path, mixed slots, and retained rollback sidecars
+are not rewritten. Fresh-run storage entry, backup recovery UX, active-battle
+serialization and action qualification remain gated before playable rollout. B2c3 must
 qualify the short-run adapter separately. Do not add a parallel writable slot or
 activate the chooser on a legacy, ranked, standalone or active-combat path.
 
