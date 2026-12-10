@@ -25,7 +25,8 @@ import { journeyPreparation, shamanJourney } from './helpers/dungeonFixtures';
 import { dispatch } from '../src/domain/turns';
 import { previewAttack } from '../src/domain/combat';
 import { previewMovement } from '../src/domain/grid';
-import type { BattleState } from '../src/domain/types';
+import type { BattleEvent, BattleState, Command } from '../src/domain/types';
+import { poiCell } from '../src/domain/exploration';
 import { movementBlockSource } from '../src/domain/effects';
 import { expectDungeonMovementVisible } from './helpers/dungeonLayout';
 import { BattleSession } from '../src/app/BattleSession';
@@ -1095,6 +1096,75 @@ async function expectSavedBattle(page: Page, state: BattleState) {
   return saved.ok ? saved.state.activeBattle : null;
  }).toEqual(state);
 }
+
+const graveyardTest = test.extend({ pinDungeonSeed:128 });
+graveyardTest('Graveyard Skeleton Archer fires Bone Arrow and the battle continues after reload', {
+  tag:'@desktop-chromium-portrait-webkit',
+}, async ({ page, isMobile }, info) => {
+  test.setTimeout(180_000);
+  await page.addInitScript(key => localStorage.setItem(key,JSON.stringify({ version:1, pace:'fast' })),COMBAT_PACE_KEY);
+  await page.goto('./');
+  await page.getByRole('button',{ name:'New Game', exact:true }).click();
+  await expect(page.locator('#dungeon-map')).toHaveAttribute('data-biome','graveyard');
+  const dungeon = await snapshot(page);
+  expect(dungeon.seed).toBe(129);
+  const floor = dungeon.floors[0];
+  const patrol = floor.exploration.pois.find(p => p.encounterSlot === 0)!;
+  await walkDungeon(page,poiCell(patrol,floor.descriptor.size ?? 20),isMobile ? 'touch' : 'keyboard');
+  const game = page.locator('#game');
+  await expect(game).toHaveAttribute('data-phase','player',{ timeout:15_000 });
+  const entry = await snapshot(page);
+  const source = dungeonBattle(entry)!;
+  expect(source.selection).toMatchObject({ biome:'graveyard', compositionId:'graveyard_patrol_1' });
+  const archer = source.state.units.find(u => u.defId === 'skeleton_archer')!;
+  await (await battleTool(page,'#battle-party')).click();
+  await page.locator(`#inspect-unit-${archer.id}`).click();
+  const dialog = page.getByRole('dialog');
+  for (const detail of ['Bone Arrow deals piercing damage at range 2–4','Takes half piercing damage','Takes double bludgeoning damage',
+    'Immune to Weakened','Immune to debuff-tagged statuses']) await expect(dialog).toContainText(detail);
+  await page.screenshot({ path:info.outputPath('skeleton-archer-inspection.png') });
+  await page.locator('#inspection-close').click();
+
+  let prefix: Command[] | undefined;
+  for (let i = 0; i < 80; i++) {
+    if ((await snapshot(page)).phase !== 'battle') break;
+    await expect(game).toHaveAttribute('data-phase','player',{ timeout:15_000 });
+    const before = await readSession(page);
+    if (!prefix && before.events.some(e => e.type === 'abilityUsed' && e.unitId === archer.id && e.abilityId === 'ability:bone_arrow')) {
+      await (await battleTool(page,'#battle-log-open')).click();
+      await expect(page.getByRole('dialog')).toContainText('Bone Arrow');
+      await page.locator('#log-close').click();
+      prefix = before.replay!.commands.filter((command): command is Command => command.type !== 'undoMove');
+      expect(prefix).toHaveLength(before.replay!.commands.length);
+      await expectSavedBattle(page,before.state);
+      await page.reload();
+      await expectDungeonResumed(page);
+      await expect(game).toHaveAttribute('data-phase','player',{ timeout:15_000 });
+      expect((await readSession(page)).state).toEqual(before.state);
+    }
+    await playCommand(page,playerDecision(before.state,source.catalog),before.state);
+    await expect.poll(async () => {
+      const current = await snapshot(page);
+      return current.phase !== 'battle' || current.activeBattle!.commandCount > before.state.commandCount &&
+        await game.getAttribute('data-phase') === 'player';
+    }, { timeout:15_000 }).toBe(true);
+  }
+  expect(prefix).toBeDefined();
+  const record: { state: BattleState; continuation: { commands: Command[]; events: BattleEvent[] } } =
+    JSON.parse((await game.getAttribute('data-dungeon-battle-record'))!);
+  expect(record.state.outcome).toBe('playerWin');
+  let replayed = source.state;
+  const events: BattleEvent[] = [];
+  for (const command of [...prefix!, ...record.continuation.commands]) {
+    const result = dispatch(replayed,command,source.catalog);
+    if (!result.ok) throw Error(result.reason);
+    replayed = result.state;
+    events.push(...result.events);
+  }
+  expect(record.state).toEqual(replayed);
+  expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ type:'damaged',physical:{type:'piercing'} })]));
+  expect((await snapshot(page)).floors[0].completed).toBe(1);
+});
 
 async function inspectShaman(page: Page) {
  await (await battleTool(page, '#battle-party')).click();

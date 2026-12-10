@@ -1,4 +1,5 @@
 import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants.ts';
+import { boneArrow } from './abilities.ts';
 import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types.ts';
 import { BOSS_SPRITE_CANVAS } from '../geometry/canopy.ts';
 
@@ -138,5 +139,23 @@ export function graveyardFamilyBattleContent(baseline: ContentCatalog): ContentC
     },
     enemies: { ...baseline.enemies, ...graveyardFamilyEnemies },
     assets: { ...baseline.assets, ...graveyardFamilyAssets },
+  };
+}
+
+/** New Dungeon combat content. Earlier encounter policies retain the Shortbow catalog. */
+export function skeletonArcherBattleContent(baseline: ContentCatalog): ContentCatalog {
+  const bow = baseline.abilities['ability:shortbow_shot'];
+  return {
+    ...baseline,
+    abilities: {
+      ...baseline.abilities,
+      [bow.id]: { ...bow, owners: bow.owners.filter(id => id !== 'skeleton_archer') },
+      [boneArrow.id]: boneArrow,
+    },
+    enemies: { ...baseline.enemies, skeleton_archer: {
+      ...baseline.enemies.skeleton_archer,
+      damageTraits: { piercing: 'resistant', bludgeoning: 'vulnerable' },
+      immunities: ['weakened', 'debuff'],
+    } },
   };
 }

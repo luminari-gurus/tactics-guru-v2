@@ -15,7 +15,7 @@ import { rollDie } from './rng';
 import { RAPID_SHOT } from './rapidShot';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
 import { scopedTotalDefenseProfile } from './totalDefense';
-import type { AttackBonusBreakdown, AttackModifier, BattleEvent, BattleState, Command, CommandResult, Entangled, Rejection, UnitState } from './types';
+import type { AttackBonusBreakdown, AttackModifier, BattleEvent, BattleState, Command, CommandResult, Entangled, PhysicalDamage, Rejection, UnitState } from './types';
 
 const stats = (catalog: ContentCatalog, u: UnitState) => u.side === 'player' ? catalog.heroes[u.defId].stats : catalog.enemies[u.defId].stats;
 const elevation = (catalog: ContentCatalog, state: BattleState, u: UnitState) =>
@@ -23,6 +23,7 @@ const elevation = (catalog: ContentCatalog, state: BattleState, u: UnitState) =>
 export type AttackPreview = { readonly ok: true; readonly command: Extract<Command, { type: 'useAbility' }>; readonly targetId: number;
   readonly bonus: number; readonly armorClass: number; readonly damage: number; readonly criticalDamage: number; readonly markBonus?: number;
   readonly formationBonus?: number; readonly bonusBreakdown?: AttackBonusBreakdown; readonly push?: ReturnType<typeof previewPush>;
+  readonly physical?: PhysicalDamage;
   readonly rapidShot?: { readonly shots:2; readonly followUpBonus:number };
   readonly manyshot?: { readonly arrows:2 } };
 /** Legality and every number resolution uses; no RNG access. Target checks follow TargetingService.gd:28-49. */
@@ -62,7 +63,14 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
   const trade = profile.kind === 'powerAttack' ? profile.trade : 0;
   const closeShot = pointBlankShotBonus(catalog, actor, command.abilityId, profile, distance);
   const { accuracy: baseAccuracy, power } = stats(catalog, actor);
-  const damage = Math.max(MIN_HIT_DAMAGE, profile.baseDamage + power + (rise > 0 ? profile.uphillDamage : 0) + trade + closeShot);
+  const base = profile.baseDamage + power + (rise > 0 ? profile.uphillDamage : 0) + trade + closeShot;
+  const defender = target.side === 'player' ? catalog.heroes[target.defId] : catalog.enemies[target.defId];
+  const response = profile.damageType && defender.damageTraits?.[profile.damageType];
+  const multiplier = response === 'resistant' ? 0.5 : response === 'vulnerable' ? 2 : 1;
+  // Legacy weapons applied their minimum before doubling a critical. Typed packets apply it last.
+  const packet = (critical: number) => profile.damageType
+    ? Math.max(MIN_HIT_DAMAGE, Math.floor(base * critical * multiplier))
+    : Math.max(MIN_HIT_DAMAGE, base) * critical;
   const marker = actor.side === 'player' ? markSource(target, snapshot.units) : undefined;
   const markProfile = marker && Object.values(catalog.abilities).find(a => a.kind === 'markTarget' && a.owners.includes(marker.defId));
   const markBonus = markProfile?.kind === 'markTarget' ? markProfile.accuracyBonus : 0;
@@ -88,7 +96,12 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
     ...(profile.kind === 'shieldBash' ? { push: previewPush(snapshot, actor, target, catalog) } : {}),
     ...(markBonus ? { markBonus } : {}),
     armorClass: combatStats(target, catalog).armorClass,
-    damage, criticalDamage: damage * CRITICAL_DAMAGE_MULTIPLIER };
+    ...(profile.damageType ? { physical: { type: profile.damageType, ...(response ? { response } : {}) } } : {}),
+    damage: packet(1), criticalDamage: packet(CRITICAL_DAMAGE_MULTIPLIER) };
+}
+
+function damageEvent(preview: AttackPreview, damage: number, hp: number): BattleEvent {
+  return { type:'damaged', unitId:preview.targetId, damage, hp, ...(preview.physical ? { physical:preview.physical } : {}) };
 }
 function attackResult(natural:number,total:number,armorClass:number): 'critical' | 'hit' | 'miss' {
   return natural === NATURAL_CRITICAL ? 'critical' : natural !== NATURAL_AUTO_MISS && total >= armorClass ? 'hit' : 'miss';
@@ -166,7 +179,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
       events.push({ type:'markConsumed',unitId:targetId,sourceId:snapshot.units.find(unit=>unit.id===targetId)!.markedBy! });
       units=units.map(unit=>unit.id===targetId?removeMark(unit):unit);
     }
-    if (damage>0) events.push({type:'damaged',unitId:targetId,damage,hp});
+    if (damage>0) events.push(damageEvent(strike.preview,damage,hp));
     if (hp===0) events.push({type:'defeated',unitId:targetId});
     if (strike===first && followUp) {
       units=clearDefeatedTaunts(units,events);
@@ -206,8 +219,7 @@ function resolveManyshot(snapshot: BattleState, preview: AttackPreview): Command
     // Both arrows were released at the same target. The second packet does
     // not roll again, critical, retarget, or get cancelled by the first.
     const hp=Math.max(0,first.hp-preview.damage);
-    events.push({type:'damaged',unitId:targetId,damage:first.damage,hp:first.hp},
-      {type:'damaged',unitId:targetId,damage:preview.damage,hp});
+    events.push(damageEvent(preview,first.damage,first.hp), damageEvent(preview,preview.damage,hp));
     target={...target,hp};
     if (hp===0) events.push({type:'defeated',unitId:targetId});
   }
@@ -246,7 +258,7 @@ function resolveRapidShot(snapshot:BattleState, preview:AttackPreview, followUpB
     if (damage>0) {
       const hp=Math.max(0,target.hp-damage);
       target={...target,hp};
-      events.push({type:'damaged',unitId:targetId,damage,hp});
+      events.push(damageEvent(preview,damage,hp));
       if (hp===0) events.push({type:'defeated',unitId:targetId});
     }
   }

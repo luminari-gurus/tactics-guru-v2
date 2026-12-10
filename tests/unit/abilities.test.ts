@@ -297,7 +297,15 @@ it('Hex and healing reject invalid casts atomically, including immunity and exha
   for(const id of ['weakened','debuff'] as const) {
     const {catalog:base,state:initial}=shamanSetup(),catalog={...base,heroes:{...base.heroes,fighter:{...base.heroes.fighter,immunities:[id]}}};
     assert(validateContent(catalog).ok);const state={...initial,versions:{...initial.versions,content:contentVersion(catalog)}};
-    const before=structuredClone(state);expect(dispatch(freeze(state),hex,catalog)).toEqual({ok:false,reason:'immune'});expect(state).toEqual(before);
+    // Only the taunter is a legal hostile target. At distance two the Shaman would cast Hex.
+    const taunted = { ...state, units:state.units.map(u => u.id === 6 ? { ...u,tauntedBy:1,hasMoved:true } : u) };
+    const ordinary = { ...taunted, versions:initial.versions };
+    expect(planEnemyTurn(ordinary,6,base)).toMatchObject({ ok:true,commands:[hex,{ type:'endTurn',unitId:6 }] });
+    const before = structuredClone(taunted);
+    expect(previewAbility(taunted,hex,catalog)).toEqual({ok:false,reason:'immune'});
+    expect(dispatch(freeze(taunted),hex,catalog)).toEqual({ok:false,reason:'immune'});
+    expect(planEnemyTurn(taunted,6,catalog)).toEqual({ ok:true,commands:[{ type:'endTurn',unitId:6 }] });
+    expect(taunted).toEqual(before);
   }
   const {catalog,state}=shamanSetup();
   const cursor=RULE_BOUNDS.cursor.max,rng={...state.rng,cursor,words:[state.rng.words[0],state.rng.words[1],state.rng.words[2],(cursor%UINT32_RANGE+RNG_WARMUP_DRAWS+1)%UINT32_RANGE] as const};
