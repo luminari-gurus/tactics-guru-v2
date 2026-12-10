@@ -2,6 +2,7 @@ import { HERO_IDS } from '../content/constants';
 import type { HeroId } from '../content/types';
 import type { BattleDialogs, DialogChoice } from './dialogs';
 import type { FeatPickerOffer } from './featPickerState';
+import type { RunSnapshot } from '../domain/runSaveEnvelope';
 
 type EntryBoundary = Pick<FeatPickerOffer, 'mode' | 'runId' | 'revision'> & {
   readonly phase: 'ready' | 'reward' | 'preparation';
@@ -57,6 +58,28 @@ export function readDungeonFeatEntry(port: FeatEntryPort | undefined, state: { r
   readonly phase: string; readonly activeBattle: unknown }, ownsRanked: () => boolean): PickerEntry | null {
   if (!port || (state.phase !== 'ready' && state.phase !== 'reward') || state.activeBattle !== null || ownsRanked()) return null;
   return readFeatEntry(port, { mode:'local-dungeon', runId:state.id, revision:state.revision, phase:state.phase });
+}
+
+/** The tagged save revision is independent of the old encounter/loot counters. */
+export interface ShortRunFeatEntryPort extends FeatEntryPort {
+  readBoundary(): { readonly mode: 'short-run'; readonly runId: string; readonly seed: number; readonly encounterIndex: number;
+    readonly phase: 'preparation' | 'reward'; readonly revision: number } | null;
+}
+
+export function readShortRunFeatEntry(port: ShortRunFeatEntryPort | undefined, snapshot: RunSnapshot): PickerEntry | null {
+  if (!port || snapshot.activeBattle !== null) return null;
+  const { run } = snapshot.items;
+  // Only the second victory's reward, or preparation for the final encounter.
+  const phase = run.phase === 'reward' && run.encounterIndex === 1 ? 'reward'
+    : run.phase === 'battle' && run.encounterIndex === 2 ? 'preparation' : null;
+  if (!phase) return null;
+  try {
+    const boundary = port.readBoundary();
+    if (!boundary || boundary.mode !== 'short-run' || boundary.runId !== run.id || boundary.seed !== run.seed ||
+        boundary.encounterIndex !== run.encounterIndex || boundary.phase !== phase ||
+        !Number.isSafeInteger(boundary.revision) || boundary.revision < run.revision) return null;
+    return readFeatEntry(port, { mode:'short-run',runId:run.id,phase,revision:boundary.revision });
+  } catch { return null; }
 }
 
 export function pendingFeatLabel(count: number) { return `${count} pending feat ${count === 1 ? 'pick' : 'picks'}`; }

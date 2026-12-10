@@ -58,8 +58,11 @@ Party and reward actions reopen the current hero list; the sheet can open that
 hero directly, and focus returns to the current launcher or Party roster
 after a rerender. Normal reward and loot actions stay available.
 
-Dungeon app startup supplies no port. Short-run entry, an announcement driven
-by a real accepted victory (not reload), actual port provisioning after gated
+C1b2 adds the same optional chooser to the Party section of short-run **Choose one reward**
+and **Party items**. It is available only at the second victory reward or the preparation
+before encounter three, against an independently supplied tagged save revision.
+Neither game startup supplies a port. An announcement driven by a real accepted
+victory (not reload), actual port provisioning after gated
 new-run initialization, and the one shared browser witness remain separate.
 Learned actions and passives remain C2.
 
