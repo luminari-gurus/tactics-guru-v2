@@ -196,10 +196,38 @@ run, migrate, or pick a fallback slot.
 
 A unit reload supplies the ordinary tagged authority and shared combat
 projection at L1: Fighter, Ranger and Mage keep their signatures, with zero
-XP, no picks, and no player-facing entry. Progressing the controlled session,
-a real picker launch, active-battle save/resume and the shared browser
-witness are later increments. This L1 start exposes no partially implemented
-feat tier and never connects to ranked or live storage.
+XP, no picks, and no player-facing entry. This L1 start exposes no partially
+implemented feat tier and never connects to ranked or live storage.
+
+### First-floor encounter proof (isolated development only)
+
+The canonical start issues an in-memory grant to the same isolated store
+handle. Copied/tagged bytes, including bytes written by a generic storage
+initializer, are not enough. From an exact resting checkpoint, the encounter
+proof replays a bounded cardinal approach on floor one, uses the real contact
+and seeded map/roster, and rebuilds battle entry from the chosen-only catalog.
+It accepts player commands only and regenerates enemy turns with the existing
+deterministic policy. A caller cannot supply a terminal snapshot, XP, HP,
+reward, or any intermediate combat authority. This narrow proof stops before
+level three and uses ordinary reward XP, living-hero eligibility, level-up
+healing and quarter-missing-HP recovery. It records the real cleared slot and
+ground loot. Revision and ledger updates are one existing-writer transaction;
+the prior exact resting snapshot rotates to backup. The test earns level two,
+confirms only implemented Fighter/Ranger options after reload, and executes
+a selected feat in another seeded victory without losing earlier picks.
+
+An uncommitted preview is disposable. A malformed replay, defeat, stale
+checkpoint or lost grant leaves the last resting save alone. A duplicate
+victory cannot award twice; after an uncertain writer result a future host
+must reread the tagged checkpoint before offering a retry. No live start,
+public flag, ranked identity, active save/resume or browser journey is added.
+The next host should hide/invalidate the Party entry while it owns any active
+preview and while a write is pending, then render from the newly decoded
+resting checkpoint and supply the existing Party launcher and chooser with
+that exact authority. On a reload before commit, resume the previous resting
+checkpoint, not an active fight or staged movement. The real launcher and
+single shared browser journey remain separate increments. Mage's incomplete
+pair stays unavailable without withholding the Fighter/Ranger offers.
 
 ## Fighter mechanics, first increment
 
