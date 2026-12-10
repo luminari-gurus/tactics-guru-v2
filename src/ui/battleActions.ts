@@ -1,9 +1,11 @@
-import type { Ability, AbilityId, CellPosition } from '../content/types';
+import type { Ability, AbilityId, CellPosition, ContentCatalog } from '../content/types';
 import type { BattleSession } from '../app/BattleSession';
 import { previewEntangle } from '../domain/combat';
 import { ENTANGLE, isEntangleVegetation, scopedEntangleProfile } from '../domain/entangle';
+import { MAGE_SHIELD, scopedMageShieldProfile } from '../domain/mageShield';
 import { manhattanDistance } from '../domain/targeting';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
+import { scopedTotalDefenseProfile, TOTAL_DEFENSE } from '../domain/totalDefense';
 import type { Command } from '../domain/types';
 
 export type Action = 'move' | 'basic' | AbilityId;
@@ -17,17 +19,29 @@ export function actionCommand(session: BattleSession, action: Action, cell: Cell
   if(action==='move')return {type:'move',unitId:actor.id,to:cell};
   const abilityId=action==='basic'?'ability:basic_attack':action;
   const ability=session.catalog.abilities[abilityId];
-  if(!ability?.owners.includes(actor.defId))return null;
+  if(!ability?.owners.includes(actor.defId) || (needsIssuedPersonalTarget(ability) && !isIssuedPersonalTarget(session.catalog,abilityId)))return null;
   if(ability.kind==='entangle')return {type:'useAbility',unitId:actor.id,abilityId,target:{cell}};
   const target=session.state.units.find(u=>u.hp>0 && u.cell.x===cell.x && u.cell.y===cell.y);
   return target?{type:'useAbility',unitId:actor.id,abilityId,target:{unitId:target.id}}:null;
 }
-export function isUiSelfTarget(kind: Ability['kind']|undefined): boolean {
-  return kind==='secondWind' || kind==='falseLife';
+const needsIssuedPersonalTarget = (ability: Ability | undefined) => ability?.kind==='mageShield' || ability?.kind==='totalDefense';
+
+/** A profile's declared self target alone cannot expose a scoped action. */
+export function isIssuedPersonalTarget(catalog: ContentCatalog, id: AbilityId): boolean {
+  const ability=catalog.abilities[id];
+  return (id===MAGE_SHIELD.id && ability?.kind==='mageShield' && ability===scopedMageShieldProfile(catalog)) ||
+    (id===TOTAL_DEFENSE.id && ability?.kind==='totalDefense' && ability===scopedTotalDefenseProfile(catalog));
+}
+
+export function isUiSelfTarget(catalog: ContentCatalog, id: AbilityId): boolean {
+  const kind=catalog.abilities[id]?.kind;
+  return kind==='secondWind' || kind==='falseLife' || isIssuedPersonalTarget(catalog,id);
 }
 export function actionTargets(session: BattleSession, action: Action) {
-  const ability=session.catalog.abilities[action==='basic'?'ability:basic_attack':action as AbilityId];
-  return session.state.units.filter(u=>u.hp>0 && (isUiSelfTarget(ability?.kind)?u.id===session.active.id:ability?.kind==='magicMissile' || u.side!==session.active.side));
+  const id=action==='basic'?'ability:basic_attack':action as AbilityId;
+  const ability=session.catalog.abilities[id], self=isUiSelfTarget(session.catalog,id);
+  if (needsIssuedPersonalTarget(ability) && (!self || !ability?.owners.includes(session.active.defId))) return [];
+  return session.state.units.filter(u=>u.hp>0 && (self?u.id===session.active.id:ability?.kind==='magicMissile' || u.side!==session.active.side));
 }
 /** Only an issued ground spell takes this path; other action targets stay unit-based. */
 export function entangleCenters(session:BattleSession,action:Action,origin=session.active.cell): CellPosition[] | null {
@@ -52,7 +66,7 @@ export function friendlyFire(session: BattleSession, command: Command,
   move: Extract<Command,{type:'move'}> | null = session.pendingPlan?.move ?? null): string {
   if(command.type!=='useAbility')return '';
   const kind=session.catalog.abilities[command.abilityId]?.kind;
-  if(isUiSelfTarget(kind))return '';
+  if(isUiSelfTarget(session.catalog,command.abilityId))return '';
   if(kind==='entangle')
     return previewEntangleArea(session,command,move)?.targets.some(target=>target.side===session.active.side)
       ? 'Friendly fire: Entangle also affects allies or the caster. ' : '';

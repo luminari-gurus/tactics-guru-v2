@@ -307,7 +307,7 @@ export class BattleRadial {
   }
 
   private specialReview(abilityId: AbilityId) {
-    const self = isUiSelfTarget(this.selection.session.catalog.abilities[abilityId]?.kind);
+    const self = isUiSelfTarget(this.selection.session.catalog,abilityId);
     const needsTarget = Boolean(this.selection.planning && this.selection.planMove && !self);
     const {command, preview} = needsTarget ? {command:null,preview:null} : previewAction(this.selection.session, abilityId,
       self ? this.selection.session.active.cell : this.cell!, this.selection.planMove);

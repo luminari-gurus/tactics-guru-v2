@@ -3,7 +3,7 @@ import type { BattleSession } from '../app/BattleSession';
 import type { Command } from '../domain/types';
 import { previewMovement } from '../domain/grid';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
-import { actionCommand, actionTargets, entangleCenters, friendlyFire, isUiSelfTarget, ownedAbilities, type Action } from './battleActions';
+import { actionCommand, actionTargets, entangleCenters, friendlyFire, isIssuedPersonalTarget, isUiSelfTarget, ownedAbilities, type Action } from './battleActions';
 import { previewText, displayName } from './hud';
 import { targetOverlays } from './targetPreview';
 import type { RadialSliceId } from './radialGesture';
@@ -57,7 +57,7 @@ export function legalSpecials(session: BattleSession, cell: CellPosition, planMo
 function specialHasFollowUp(session: BattleSession, abilityId: AbilityId, planMove: Extract<Command, { type: 'move' }>): boolean {
   const ability = session.catalog.abilities[abilityId];
   if (!ability) return false;
-  const cells = isUiSelfTarget(ability.kind)
+  const cells = isUiSelfTarget(session.catalog,abilityId)
     ? [session.active.cell]
     : entangleCenters(session,abilityId,planMove.to) ?? actionTargets(session, abilityId).map(unit => unit.cell);
   return cells.some(cell => previewAction(session, abilityId, cell, planMove).preview?.ok === true);
@@ -286,14 +286,16 @@ export class BattleSelection {
     const legal = selectableSpecials(this.session, cell, this.planMove).some(ability => ability.id === abilityId);
     if (!legal) return { ok: false, message: 'Unavailable', commit: false };
     this.selectedCell = cell;
-    const ability = this.session.catalog.abilities[abilityId];
-    if (this.planning && this.planMove && !isUiSelfTarget(ability?.kind)) {
+    const self = isUiSelfTarget(this.session.catalog,abilityId);
+    if (this.planning && this.planMove && !self) {
       this.armFollowUp(abilityId);
       this.rememberSpecial(abilityId);
       return { ok: true, message: this.message, commit: false };
     }
     this.selectedAction = abilityId;
-    this.applyCell(isUiSelfTarget(ability?.kind) ? this.session.active.cell : cell);
+    const target = self ? this.session.active.cell : cell;
+    if (isIssuedPersonalTarget(this.session.catalog,abilityId)) this.selectedCell=target;
+    this.applyCell(target);
     if (this.canConfirm()) this.rememberSpecial(abilityId);
     return { ok: this.canConfirm(), message: this.message, commit: this.canConfirm() };
   }
