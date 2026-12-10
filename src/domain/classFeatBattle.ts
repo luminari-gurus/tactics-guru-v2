@@ -136,8 +136,15 @@ function mageL2Available(mode: LocalScope['mode'], base: ContentCatalog): boolea
     starter.owners.length===1 && starter.owners[0]==='mage' && !!basic && basic.owners.includes('mage') && (basic.requiredLevel??1)===1;
 }
 
+function hasStarterActions(base: ContentCatalog, heroId: HeroId): boolean {
+  return Object.hasOwn(base.heroes,heroId) && INITIAL[heroId].every(id=>{
+    const profile = Object.hasOwn(base.abilities,id) && base.abilities[id];
+    return !!profile && profile.id===id && profile.owners.includes(heroId) && (profile.requiredLevel??1)===1;
+  });
+}
+
 function implementedLedger(mode: LocalScope['mode'],base: ContentCatalog,ledgers: Extract<ReturnType<typeof decodeClassFeatSave>,{ok:true}>['ledgers']) {
-  return ledgers.every(ledger=>ledger.picks.every(({candidateId,earnedTier})=>
+  return ledgers.every(ledger=>hasStarterActions(base,ledger.heroId) && ledger.picks.every(({candidateId,earnedTier})=>
     (ledger.heroId!=='mage' || earnedTier===2) &&
     ((ledger.heroId==='ranger' && candidateId===POINT_BLANK_SHOT.id && rangerL4Available(mode,base)) ||
       implementedAction(mode,base,ledger.heroId,candidateId)!==null)));
@@ -216,10 +223,11 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
   const party: ProgressHero[] = [];
   let projectedSynthetic = false, pointBlank = false;
   for (const [index, heroId] of HERO_IDS.entries()) {
+    if (!hasStarterActions(base,heroId)) return null;
     const hero = projectClassFeatHero(source.party[index], heroId, base);
-    const ledger = saved.ledgers[index], initial: readonly AbilityId[] = INITIAL[heroId];
-    if (!hero || hero.xp !== ledger.xp || !initial.every(id => hero.initialAbilities.includes(id))) return null;
-    const learned = [...initial];
+    const ledger = saved.ledgers[index];
+    if (!hero || hero.xp !== ledger.xp) return null;
+    const learned: AbilityId[] = [...INITIAL[heroId]];
     for (const { candidateId, earnedTier } of ledger.picks) {
       if (heroId==='mage' && earnedTier!==2) return null;
       const regularAction = implementedAction(context.mode, base, heroId, candidateId);
