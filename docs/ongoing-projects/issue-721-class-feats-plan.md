@@ -30,14 +30,30 @@ Use a single picker design with route-specific launchers; these are proposed lab
 
 For keyboard, use a labelled dialog and semantic single-select group, with a clear initial focus, visible focus, reachable Confirm/Not now, bounded scroll and focus return. Announce changes in selected hero/tier, acceptance and failure without announcing every repaint. For touch, use full-width cards on narrow screens and minimum 44 × 44 CSS px actionable targets; keep the confirmation controls reachable in portrait and landscape without hiding descriptions or trapping page scroll. Check text-size/zoom wrapping and keep labels/status readable without relying on color. Prefer the existing character-sheet/reward conventions over introducing a second interaction style.
 
-Required browser witnesses through real controls:
+Use the existing test runners and dependencies. Prefer focused domain, session,
+storage and DOM tests for progression, option eligibility, summaries and passive
+inspection, cancellation, save/resume, duplicate confirmation, two-tab revision
+contention and retry. Cover route wiring in those tests too: the second short-run
+victory can earn L2, deferring leaves the third encounter available, and legacy
+and standalone runs never expose the chooser.
 
-- Desktop keyboard Dungeon: win → optional launch → compare and defer → confirm the victory/reward flow remains accessible → reload → reopen from Party → select and confirm once (including repeated activation) → verify count, focus and the chosen action in the next fight. Use a passive on a separate journey or fixture and show it on the sheet without a combat button.
-- Native touch in narrow portrait and landscape WebKit: scroll and read the card list, switch heroes, pick a card without committing, rotate, confirm or defer, and return to the same screen without losing access to Confirm/Not now. Prove that a pending choice survives dismissal and reload, and that the old legacy save still has no picker.
-- Short run actual reward → Party items → third encounter: earn L2 on the second clear, choose on either safe surface, then use only that choice in encounter three. Check deferring still allows starting encounter three; standalone stays L1 and exposes no picker.
-- Two tabs: A opens and previews; B confirms that tier. A must not spend twice, confirm at the next tier, or show two learned options from one entitlement. Simulate transient rejection separately and verify an explicit retry can confirm a still-legal draft exactly once.
+Keep Playwright to the minimum browser-only evidence the verification policy
+requires. Reuse one shared Dungeon picker path for real focus, keyboard and
+narrow touch/viewport behavior. Extend an existing resume journey for a representative
+deferred-choice reload only if lower-level fixtures cannot prove the browser
+integration. Reuse or parameterize the shared case on the affected profiles;
+do not add a separate browser journey per class, card or rules permutation.
+Repository-required checks and any genuinely new affected browser behavior
+remain in scope.
 
 ## Candidate class catalog
+
+The [candidate ledger](../../src/content/classFeatCandidates.ts) gives these concepts
+stable `class-feat:<class>:<slug>` IDs and source/adaptation notes. Its catalog
+version and IDs are independent of live abilities, save formats and replay pins.
+An entry marked `candidate` is not available to play and has no command or effect
+definition. Keep the ID stable if a name changes; changing the underlying concept
+requires explicitly reviewing its identity before any gameplay or save references it.
 
 These are **candidates, not an approved spell implementation or a promise of tabletop parity**. Preserve the three starting signatures and ten tiers; refine or replace a candidate with a same-tier, source-linked alternative in its class issue if it cannot support legal choices, useful counterplay or a bounded implementation. "Better" means an increase in meaningful impact, scope or tactical flexibility, not a strictly superior replacement in every situation.
 
@@ -77,8 +93,8 @@ Create linked implementation issues when their prerequisites are ready. Every is
 | --- | --- | --- |
 | A. Rules and catalog contract | A1 this design; A2 separate inactive catalog schema, structural checks and test data. | Validate ten bands and distinct options per class as each catalog becomes complete; existing runtime/IDs unchanged. |
 | B. Progression and storage (after A) | B1 pure XP/choice projection and legacy-policy selection; B2 versioned run/dungeon encoders, reader, atomic choose command and compatibility fixtures. | Threshold neighbors, multi-level awards, cap/revival, no auto-learn; old bytes and new ledger round trips, stale writes and duplicate inputs. |
-| C. Choice and inspection (after B) | C1 safe picker and sheet; C2 learned action/passive HUD and resume witnesses in the opt-in mode. | Execute the picker browser witnesses above on Dungeon and the short run; keep active combat inspection read-only. |
-| D/E/F. Fighter, Ranger, Mage (after A/B) | One issue per class. Five PR bands per issue: L2/4, 6/8, 10/12, 14/16 and 18/20. Split each band by pair, engine primitive or effect if needed; shared primitives land once, with an identified consumer. | Both options at every tier usable without any particular prior pick; preview and resolution agree. Legal HUD encounter, representative high-level fixture, seeded balance/control checks, old-mode regressions. |
+| C. Choice and inspection (after B) | C1 safe picker and sheet; C2 learned action/passive HUD and resume witnesses in the opt-in mode. | Use the focused unit and shared browser coverage above; keep active combat inspection read-only. |
+| D/E/F. Fighter, Ranger, Mage (after A/B) | One issue per class. Five PR bands per issue: L2/4, 6/8, 10/12, 14/16 and 18/20. Split each band by pair, engine primitive or effect if needed; shared primitives land once, with an identified consumer. | Both options at every tier usable without any particular prior pick; preview and resolution agree. Representative high-level fixtures, seeded balance and old-mode regressions; reuse a legal HUD witness for changed browser behavior where policy calls for it. |
 | G. Ranked replay (after B; qualification after D/E/F) | G1 lock legacy v1/v2 replay results and isolate old simulation; G2 new pinned choice inputs and worker checkpoints; G3 admission/capability, standings separation and rollback rehearsal, new routing off. | Old attempts, outboxes and archived scores stay valid; new choice ordering and exact hashes survive reload/worker continuation. No live score. |
 | H. Release (after C–F and compatibility) | H1 fresh unranked activation and regression receipts; H2 separate new ranked activation only after G and matched deployed verifier proof or release-owner coordination. | Complete local journey and old-save fixture gates; exact-head CI, peer review and policy-approved ranked rollout. |
 
@@ -86,4 +102,4 @@ Whenever implementation or review reveals a confirmed bug or a concrete enhancem
 
 For every increment use `Refs #<issue>` until its last acceptance criterion passes.
 Follow [AGENTS.md](../../AGENTS.md) and the [verification policy](../verification-policy.md).
-Open a draft if independent review or verification is outstanding; send the actual PR to a **separate reviewer** to review, fix and re-review each changed head until ready. Do not label or otherwise trigger early auto-merge, bypass branch protections or substitute an agent for a required maintainer approval. Merge the verified increment when permitted and rebase the next on merged main. Docs-only: check paths, links, tables and numerical claims. Gameplay changes: run focused unit/content, both types/builds and the affected real HUD/encounter/browser journeys; save/engine changes also require the policy's lifecycle, old/new resume and exact-head replay checks. Record failures and limitations, and do not claim that a green fast PR check alone verifies all sixty options.
+Open a draft if independent review or verification is outstanding; send the actual PR to a **separate reviewer** to review, fix and re-review each changed head until ready. Do not label or otherwise trigger early auto-merge, bypass branch protections or substitute an agent for a required maintainer approval. Merge the verified increment when permitted and rebase the next on merged main. Docs-only: check paths, links, tables and numerical claims. Gameplay changes: run focused unit/content, both type checks/builds and only the affected browser evidence required by the policy; save/engine changes also require the policy's lifecycle, old/new resume and exact-head replay checks. Record failures and limitations, and do not claim that a green fast PR check alone verifies all sixty options.
