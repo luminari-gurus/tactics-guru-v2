@@ -178,6 +178,29 @@ writes. There is no new writable location or initializer; app startup,
 qualified content and the player-facing entry/rollout remain gated. Do not add a parallel writable slot or
 activate the chooser on a legacy, ranked, standalone or active-combat path.
 
+### Isolated local Dungeon cold start
+
+The [test provisioning seam](../../src/persistence/localDungeonFeatAuthority.ts)
+builds the canonical revision-zero L1 world and empty ledgers from a pinned
+run ID and seed. It is default-off: a development build, independent host
+approval for that exact scope, and an owned disposable in-memory store are
+all required. The ordinary browser provider cannot use the initializer. No
+query parameter, saved tag, or old run supplies permission.
+
+The existing Dungeon writer's two nonwaiting locks protect one verified
+primary write, with no backup rotation or deletion. The approval is checked
+again after lock acquisition. Any existing byte in that isolated store blocks
+the start, including legacy/ranked data, backup-only or mixed slots and
+auxiliary receipts. This deliberately does not replace a reviewed existing
+run, migrate, or pick a fallback slot.
+
+A unit reload supplies the ordinary tagged authority and shared combat
+projection at L1: Fighter, Ranger and Mage keep their signatures, with zero
+XP, no picks, and no player-facing entry. Progressing the controlled session,
+a real picker launch, active-battle save/resume and the shared browser
+witness are later increments. This L1 start exposes no partially implemented
+feat tier and never connects to ranked or live storage.
+
 ## Fighter mechanics, first increment
 
 D1a under [#740](https://github.com/luminari-gurus/tactics-guru-v2/issues/740)
