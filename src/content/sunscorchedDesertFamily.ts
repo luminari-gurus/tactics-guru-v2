@@ -16,7 +16,6 @@ export const SUNSCORCHED_DESERT_FAMILY_MELEE_IDS = [
 ] as const;
 export const SUNSCORCHED_DESERT_BOSS_IDS = ['sirocco_jackal_king', 'saffron_colossus'] as const;
 type FamilyId = typeof SUNSCORCHED_DESERT_FAMILY_IDS[number];
-type Illustrated = { readonly origin: 'canonical'; readonly repository: string; readonly revision: string; readonly rightsNote: string };
 
 const rightsNote = 'Canonical project artwork from owner repository. No per-file third-party license or generation method recorded; no third-party license asserted.';
 const illustrated = {

@@ -6,7 +6,7 @@ import { generateMap } from '../../src/map/generate';
 import { encodeDungeon, decodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { legacyDungeonIdentity } from '../../src/content/dungeon';
 import { canonical, hashJson } from '../../src/domain/contentIdentity';
-import { atEncounter, atCell, dungeonSightTransition, atStairApproach, dungeonCapacityFixture, priorDungeonPayload } from '../helpers/dungeonFixtures';
+import { atEncounter, atCell, dungeonSightTransition, atStairApproach, priorDungeonPayload } from '../helpers/dungeonFixtures';
 import { LEGACY_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { DungeonSession } from '../../src/app/DungeonSession';
 import { createDungeonStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';

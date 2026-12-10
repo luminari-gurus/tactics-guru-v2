@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from 'vitest';
 import { authoredRun, runCatalog } from '../../src/content/encounters';
 import { itemCatalog } from '../../src/content/items';
-import type { ItemCatalog, ItemId, ItemOwnership } from '../../src/content/itemTypes';
+import type { ItemId, ItemOwnership } from '../../src/content/itemTypes';
 import type { ContentCatalog, HeroId } from '../../src/content/types';
 import { validateItems } from '../../src/content/validateItems';
 import { createRun, describeRunBattle, runBoundaryId, transitionRun, type RunState } from '../../src/domain/run';

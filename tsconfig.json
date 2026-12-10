@@ -11,6 +11,12 @@
     "strict": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noUncheckedSideEffectImports": true,
     "skipLibCheck": true,
     "types": [
       "vite/client",
@@ -20,12 +26,7 @@
   "include": [
     "src",
     "tests",
-    "playwright.config.ts",
-    "vitest.config.ts",
-    "vite.config.ts",
     "scripts",
-    "playwright.encounters.config.ts",
-    "vitest.build.config.ts",
-    "vitest.all.config.ts"
+    "*.config.ts"
   ]
 }

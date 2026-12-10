@@ -163,7 +163,7 @@ export function settleDraughts(ownership: ItemOwnership, ledger: DraughtLedger |
 }
 
 export function changePreparation(ownership: ItemOwnership, party: RunState['party'], command: Record<string, unknown>,
-  base: ContentCatalog, items: ItemCatalog): { readonly ok: true; readonly party: RunState['party']; readonly ownership: ItemOwnership; readonly events: readonly ItemEvent[] } | ItemFailure {
+  _base: ContentCatalog, items: ItemCatalog): { readonly ok: true; readonly party: RunState['party']; readonly ownership: ItemOwnership; readonly events: readonly ItemEvent[] } | ItemFailure {
   const common = ['type', 'runId', 'revision', 'encounterId', 'boundaryId', 'itemRevision'];
   const finish = (party: RunState['party'], ownership: ItemOwnership, events: readonly ItemEvent[]) => ({ ok: true as const, party, ownership, events });
   if (!heroId(command.heroId)) return failure('invalidTarget');

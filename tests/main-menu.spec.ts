@@ -331,7 +331,7 @@ test('main menu: post-mount dungeon failure remains visible and preserves saves'
 
 test('main menu: read-only root, separate artwork and isolated loading',async({page})=>{
  const requests:string[]=[];page.on('request',r=>requests.push(r.url()));
- await page.addInitScript(()=>{Storage.prototype.setItem=function(k,v){throw Error(`Unexpected menu write ${k}`);};});
+ await page.addInitScript(()=>{Storage.prototype.setItem=function(k,_v){throw Error(`Unexpected menu write ${k}`);};});
  await page.goto('./');
  await expect(page.locator('[data-menu-action]')).toHaveText(['Continue','New Game','Hall of Records','Settings']);
  await expect(page.getByText('A path through the forgotten realms')).toHaveCount(0);
