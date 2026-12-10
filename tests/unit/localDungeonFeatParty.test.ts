@@ -6,16 +6,18 @@ import { previewAbility } from '../../src/domain/combat';
 import { CLEAVE_CANDIDATE } from '../../src/domain/cleave';
 import { DRIVING_BASH_CANDIDATE } from '../../src/domain/drivingBash';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
-import { clearedDungeonSlots, dungeonSeed, floorMap, stepDungeon } from '../../src/domain/dungeon';
-import { neighbors } from '../../src/domain/exploration';
+import { clearedDungeonSlots, dungeonSeed, stepDungeon } from '../../src/domain/dungeon';
 import { VAULT_DUNGEON_SLOT } from '../../src/domain/dungeonEncounters';
 import { MAGE_SHIELD, scopedMageShieldProfile } from '../../src/domain/mageShield';
+import { scopedTotalDefenseProfile, TOTAL_DEFENSE } from '../../src/domain/totalDefense';
 import { progressHero } from '../../src/domain/progression';
+import { decodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
 import { createDungeonStorage, createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
-import { localDungeonFeatContext, localDungeonFeatTestRevisions, provisionLocalDungeonFeatTestRun } from '../../src/persistence/localDungeonFeatAuthority';
+import { localDungeonFeatContext, localDungeonFeatTestRevisions, provisionLocalDungeonFeatTestRun, type LocalFeatTestGrant } from '../../src/persistence/localDungeonFeatAuthority';
+import { openLocalDungeonFeatTestEncounter } from '../../src/persistence/localDungeonFeatEncounter';
 import { BattleDialogs } from '../../src/ui/dialogs';
-import { approachLocalFeatEncounter, playLocalFeatEncounter } from '../helpers/localDungeonFeatJourney';
+import { approachLocalFeatEncounter, descendLocalFeatJourney, playLocalFeatEncounter } from '../helpers/localDungeonFeatJourney';
 import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
 import { playerDecision } from '../helpers/playerPolicy';
 
@@ -376,31 +378,136 @@ it('earns L3 in an actual vault-inclusive first floor, remounts and uses only sa
     const survivor=!!victory.state.units.find(unit=>unit.defId===hero.heroId)?.hp;
     expect(hero).toMatchObject({level:3,xp:survivor?245:190});
   }
-  // Find an actual open cardinal route to the unlocked stairs. Ordinary
-  // Dungeon would travel; the isolated encounter bridge must refuse it.
-  const floor=final.snapshot.world.floors[0], map=floorMap(floor.descriptor), goal=floor.descriptor.downstairs;
-  const queue=[floor.position], parent=new Map<number,number>();
-  parent.set(floor.position,floor.position);
-  for(let index=0;index<queue.length&&!parent.has(goal);index++) {
-    const from=queue[index];
-    for (const cell of neighbors(from,map.width,map.height)) if (map.cells[cell] && !parent.has(cell)) {
-      parent.set(cell,from);
-      queue.push(cell);
-    }
-  }
-  expect(parent.has(goal)).toBe(true);
-  const stairPath:number[]=[];
-  for(let cell=goal;cell!==floor.position;cell=parent.get(cell)!) stairPath.unshift(cell);
-  expect(stairPath.length).toBeGreaterThan(0);
-  let outside:Parameters<typeof stepDungeon>[0]={...final.snapshot.world,party:final.snapshot.party.map(hero=>
-    progressHero(hero.heroId,hero.xp,hero.hp,dungeonContent.catalog))};
-  for(const destination of stairPath) {
-    const moved=stepDungeon(outside,{id:outside.id,depth:outside.depth,revision:outside.revision,destination});
-    assert(moved.ok);
-    outside=moved.state;
-  }
-  expect(outside.depth).toBe(2);
-  expect(host.beginEncounter(stairPath)).toBeNull();
+  // Ordinary Dungeon travels; the bridge does not persist travel alone.
+  const stairs=descendLocalFeatJourney(final.snapshot);
+  expect(stairs.snapshot.world.depth).toBe(2);
+  expect(host.beginEncounter(stairs.path)).toBeNull();
   expect(read().text).toBe(final.text);
   host.dispose();
 });
+
+// Eight legal encounters, plus re-adjudicating the crossing after a revoked grant,
+// can exceed Vitest's 5-second default during the concurrent verification suite.
+it('atomically earns L4 on floor two via real stairs and persists only the saved Fighter choice',async()=>{
+  const runSeed=110, ui=setup(), {target,read}=await fresh(runSeed), {button,dialogs}=ui;
+  let allow=true;
+  const grant:LocalFeatTestGrant=(request,seed)=>allow&&request.runId===scope.runId&&
+    request.policy===scope.policy&&request.mode===scope.mode&&seed===runSeed;
+  const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,grant);
+  let host=mount(); assert(host);
+  const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
+  const chooseFighter=async(candidate:string,label:string)=>{
+    button('dungeon-feat-party')!.click();
+    button('feat-entry-fighter')!.click();
+    const option=dialog.querySelector('.feat-picker')!.querySelectorAll('input').find(input=>input.value===candidate);
+    assert(option);
+    option.checked=true; option.dispatchEvent(new Event('change'));
+    button('feat-picker-confirm')!.click();
+    await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+    button('feat-picker-defer')!.click();
+  };
+  const previewNext=(kind:string)=>{
+    const before=read(), path=approachLocalFeatEncounter(before.snapshot).path;
+    const encounter=host!.beginEncounter(path); assert(encounter);
+    expect(encounter.kind).toBe(kind);
+    return encounter;
+  };
+  const win=async(encounter:ReturnType<typeof previewNext>, decide?:Parameters<typeof playLocalFeatEncounter>[1])=>{
+    const victory=playLocalFeatEncounter(encounter,decide);
+    expect(victory.state.outcome).toBe('playerWin');
+    expect(await encounter.finish(victory.commands)).toBe('committed');
+  };
+
+  expect(read().heroes.map(({xp})=>xp)).toEqual([0,0,0]);
+  for (const kind of ['vault','elite','boss','normal']) {
+    await win(previewNext(kind));
+    if (kind==='vault') await chooseFighter('class-feat:fighter:second-wind','Second Wind');
+  }
+  const before=read(), checkpoint=localDungeonFeatTestRevisions(target.storage,scope)?.read()?.checkpoint;
+  assert(checkpoint);
+  expect(before.heroes.map(({xp})=>xp)).toEqual([245,245,0]);
+  const stairs=descendLocalFeatJourney(before.snapshot), entry=approachLocalFeatEncounter(stairs.snapshot);
+  const cross=[...stairs.path,...entry.path], savedBytes=target.inspectBytes();
+  expect(entry.entry.depth).toBe(2);
+  expect(host.beginEncounter(stairs.path)).toBeNull();
+  const abandoned=host.beginEncounter(cross); assert(abandoned);
+  abandoned.discard();
+  expect(await abandoned.finish([])).toBe('stale');
+  const failed=host.beginEncounter(cross); assert(failed);
+  expect(await failed.finish([])).toBe('invalidVictory');
+  expect(target.inspectBytes()).toEqual(savedBytes);
+
+  const racing=openLocalDungeonFeatTestEncounter(target.storage,scope,checkpoint,cross,grant); assert(racing);
+  const staged=host.beginEncounter(cross); assert(staged);
+  expect(staged.kind).toBe('normal');
+  expect(staged.initial.seed).toBe(dungeonSeed(runSeed,2,'battle',entry.entry.encounterEntry!.slot));
+  expect(staged.catalog.abilities['ability:second_wind']).toBeDefined();
+  expect(staged.catalog.abilities[TOTAL_DEFENSE.id]).toBeUndefined();
+  const victory=playLocalFeatEncounter(staged);
+  expect(victory.state.outcome).toBe('playerWin');
+  const release=ui.hold(), settling=staged.finish(victory.commands);
+  try {
+    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    allow=false;
+  } finally { release(); }
+  expect(await settling).toBe('failed');
+  expect(target.inspectBytes()).toEqual(savedBytes);
+
+  allow=true; expect(host.refresh()).toBe(true);
+  const crossing=host.beginEncounter(cross); assert(crossing);
+  expect(read().snapshot.world.depth).toBe(1);
+  expect(await crossing.finish(victory.commands)).toBe('committed');
+  expect(await racing.finish(victory.commands)).toBe('stale');
+  const second=read();
+  expect(second.snapshot.world).toMatchObject({depth:2,revision:before.snapshot.world.revision+1,phase:'ready',activeBattle:null,battlefield:null});
+  expect(second.snapshot.world.floors.map(({completed})=>completed)).toEqual([4,1]);
+  expect(second.heroes.map(({xp})=>xp)).toEqual([275,275,0]);
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(before.text);
+  expect(decodeDungeon(second.text).ok).toBe(false);
+  await win(previewNext('boss'));
+  const earned=read();
+  expect(earned.heroes.map(({level,xp})=>[level,xp])).toEqual([[4,365],[4,365],[1,0]]);
+  expect(earned.ledgers[0].picks).toEqual([{earnedTier:2,candidateId:'class-feat:fighter:second-wind'}]);
+  button('dungeon-feat-party')!.click();
+  expect(button('feat-entry-fighter')).not.toBeNull();
+  expect(button('feat-entry-ranger')?.textContent).toContain('2 pending feat picks');
+  expect(button('feat-entry-mage')).toBeNull();
+  button('feat-entry-close')!.click();
+  await chooseFighter('class-feat:fighter:total-defense','Total Defense');
+  const chosen=read();
+  expect(chosen.ledgers[0].picks.at(-1)).toEqual({earnedTier:4,candidateId:'class-feat:fighter:total-defense'});
+  host.dispose();
+  host=mount(); assert(host);
+  button('dungeon-hero-fighter')!.click();
+  expect(dialog.querySelector('.dungeon-sheet')?.textContent).toContain(
+    'Level 4 · XP 365/600 · Learned: basic attack, guarded strike, second wind, total defense');
+  button('dungeon-sheet-close')!.click();
+
+  const vault=previewNext('vault');
+  expect(scopedTotalDefenseProfile(vault.catalog)).toBe(TOTAL_DEFENSE);
+  expect(Object.isFrozen(vault.catalog.maps[vault.initial.mapId].cells[0])).toBe(true);
+  expect(vault.catalog.abilities['ability:power_attack']).toBeUndefined();
+  expect(vault.catalog.abilities['ability:taunt']).toBeUndefined();
+  let defended=false, attackTurns=0;
+  await win(vault,(state,catalog,finishTargets)=>{
+    const unitId=state.initiative[state.activeIndex];
+    const stance={type:'useAbility',unitId,abilityId:TOTAL_DEFENSE.id,target:{unitId}} as const;
+    const plan=playerDecision(state,catalog,finishTargets);
+    // Finish the opening exchanges before spending the Fighter's action on defense.
+    if (!defended && plan.type==='useAbility' && previewAbility(state,stance,catalog).ok && ++attackTurns===5) {
+      defended=true;
+      return stance;
+    }
+    return plan;
+  });
+  expect(defended).toBe(true);
+  await win(previewNext('elite'));
+  const final=read();
+  expect(final.heroes.map(({level,xp})=>[level,xp])).toEqual([[4,490],[4,490],[1,0]]);
+  expect(final.ledgers[0].picks).toEqual(chosen.ledgers[0].picks);
+  const third=descendLocalFeatJourney(final.snapshot);
+  expect(third.snapshot.world.depth).toBe(3);
+  expect(host.beginEncounter([...third.path,...approachLocalFeatEncounter(third.snapshot).path])).toBeNull();
+  expect(read().text).toBe(final.text);
+  host.dispose();
+},12_000);
