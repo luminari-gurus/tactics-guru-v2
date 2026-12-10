@@ -2,7 +2,7 @@ import type { Threat } from '../domain/threat';
 import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
 import { saveFaceCounts } from '../domain/combat';
 import type { AbilityId, CellPosition } from '../content/types';
-import type { BattleEvent, BattleState, UnitState, Command } from '../domain/types';
+import type { BattleEvent, BattleState, PhysicalDamage, UnitState, Command } from '../domain/types';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
 import { previewMovement } from '../domain/grid';
 import { D20_SIDES, HEAL_GOBLIN_CAST_LIMIT, NATURAL_AUTO_MISS, NATURAL_CRITICAL } from '../domain/constants';
@@ -26,6 +26,9 @@ export function shortcutHint(control: HTMLElement, key: string, label: string) {
   control.setAttribute('aria-keyshortcuts',hint);
   control.title=`${label} (${hint})`;
 }
+function physicalDamageLabel(physical?: PhysicalDamage) {
+  return physical ? ` ${physical.type}${physical.response ? ` (target ${physical.response})` : ''}` : '';
+}
 export function previewText(preview: ActionPreview): string {
   if (!preview.ok && preview.reason==='noVegetation') return 'Unavailable: choose a vegetated tile';
   if (!preview.ok && preview.reason==='noEntangleTargets') return 'Unavailable: no living units in the vegetated area';
@@ -33,11 +36,11 @@ export function previewText(preview: ActionPreview): string {
   if ('path' in preview) return `Move ${preview.path.length-1} steps · cost ${preview.cost} · uses movement`;
   if ('bonus' in preview) {
     const hits = Array.from({length:D20_SIDES},(_,i)=>i+1).filter(n=>n===NATURAL_CRITICAL || n!==NATURAL_AUTO_MISS && n+preview.bonus>=preview.armorClass).length;
-    if (preview.manyshot) return `Both arrows hit ${hits*100/D20_SIDES}% · one roll at ${preview.bonus>=0?'+':''}${preview.bonus} vs AC ${preview.armorClass}${preview.markBonus?` · Mark +${preview.markBonus} (consumed on roll)`:''} · damage ${preview.damage} each (${preview.criticalDamage} on first arrow only on a critical) · uses action`;
+    if (preview.manyshot) return `Both arrows hit ${hits*100/D20_SIDES}% · one roll at ${preview.bonus>=0?'+':''}${preview.bonus} vs AC ${preview.armorClass}${preview.markBonus?` · Mark +${preview.markBonus} (consumed on roll)`:''} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} each (${preview.criticalDamage} on first arrow only on a critical) · uses action`;
     const formation = preview.formationBonus ? ' · Formation +1' : '';
     const push = preview.push?.ok ? ` · pushes surviving target to (${preview.push.to.x}, ${preview.push.to.y}) on hit` :
       preview.push ? ` · push blocked (${preview.push.reason})` : '';
-    return `Hit ${hits*100/D20_SIDES}% · attack ${preview.bonus>=0?'+':''}${preview.bonus} vs AC ${preview.armorClass}${preview.markBonus?` · Mark +${preview.markBonus} (consumed on roll)`:''} · damage ${preview.damage} (${preview.criticalDamage} critical)${formation}${push} · uses action`;
+    return `Hit ${hits*100/D20_SIDES}% · attack ${preview.bonus>=0?'+':''}${preview.bonus} vs AC ${preview.armorClass}${preview.markBonus?` · Mark +${preview.markBonus} (consumed on roll)`:''} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${formation}${push} · uses action`;
   }
   if ('missileCount' in preview) return preview.blockedMissiles
     ? `Shield blocks ${preview.blockedMissiles.length} of ${preview.missileCount} · ${preview.minDamage}–${preview.maxDamage} force damage per unblocked missile · uses action`
@@ -71,7 +74,7 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'pushContested': return `${name(event.targetId)} ${event.won?'is driven back':'resists Driving Bash'} (${event.attack} + ${event.attackerPower} vs ${event.defense} + ${event.defenderPower})`;
     case 'weakened': return `${name(event.unitId)} Weakened by ${name(event.sourceId)} (−2 accuracy until its next turn ends or source/target defeat)`;
     case 'weakenedExpired': return `${name(event.unitId)} Weakened expires`;
-    case 'damaged': return `${name(event.unitId)} takes ${event.damage} damage · ${event.hp} HP`;
+    case 'damaged': return `${name(event.unitId)} takes ${event.damage}${physicalDamageLabel(event.physical)} damage · ${event.hp} HP`;
     case 'defeated': return `${name(event.unitId)} defeated`;
     case 'guarded': return `${name(event.unitId)} Guarded (+2 AC)`;
     case 'guardExpired': return `${name(event.unitId)} Guarded expires`;
@@ -112,8 +115,14 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
     return `${displayName(u.defId)} #${u.id} ${weakenedImmune(u,session.catalog)?'immune to Weakened':`${saveFaceCounts(target.stats.will,10+def.stats.power).savedFaces*5}%`}`;
   }).join(', ')}. Heal Goblin range 1–4, clear LOS: injured living allied grunt, archer or Shaman, heal up to 4 HP, no revival/self heal, no roll. Each ability uses one action.${healCasts}` :
     unit.defId === 'hobgoblin_warrior' ? 'Shield Bash pushes a surviving target one tile directly away on a hit if the destination is clear. Formation Fighting grants +1 accuracy beside a living Hobgoblin.' : '';
+  const traits = Object.entries(def.damageTraits ?? {}).map(([type, response]) =>
+    response === 'resistant' ? `Takes half ${type} damage.` : `Takes double ${type} damage.`);
+  if (def.immunities?.includes('weakened')) traits.push('Immune to Weakened.');
+  if (def.immunities?.includes('debuff')) traits.push('Immune to debuff-tagged statuses.');
+  const weapon = Object.values(session.catalog.abilities).find(a => a.kind === 'attack' && a.damageType && a.owners.includes(unit.defId));
+  if (weapon?.kind === 'attack') traits.unshift(`${displayName(weapon.id)} deals ${weapon.damageType} damage at range ${weapon.rangeMin}–${weapon.rangeMax} with clear line of sight.`);
   const stats=combatStats(unit,session.catalog);
-  return {def,name:displayName(unit.defId),...stats,accuracy:stats.accuracy+formation,support,
+  return {def,name:displayName(unit.defId),...stats,accuracy:stats.accuracy+formation,support:[support,...traits].filter(Boolean).join(' '),
     status:unit.hp===0?'Defeated':statuses.join(' · ')||'No status effects'};
 }
 export function unitLabel(session:BattleSession, unit:UnitState) {

@@ -19,7 +19,7 @@ import { resolveBattlefield, sameBattlefield, layoutSeed, type BattlefieldDescri
 import { createBattle } from './turns';
 import { hasHealGoblinCap, readBattleState } from './battle';
 import type { BattleState } from './types';
-import { CURRENT_DUNGEON_ENCOUNTER_POLICY, DUNGEON_ENCOUNTER_POLICY, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, isSeededEncounterPolicy, LEGACY_ENCOUNTER_POLICY, dungeonBiome, hasOptionalVault, legacyDungeonEncounter, selectDungeonEncounter, readDungeonEncounterSelection, VAULT_DUNGEON_SLOT,
+import { CURRENT_DUNGEON_ENCOUNTER_POLICY, DUNGEON_ENCOUNTER_POLICY, supportsOptionalVault, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, isSeededEncounterPolicy, LEGACY_ENCOUNTER_POLICY, dungeonBiome, hasOptionalVault, legacyDungeonEncounter, selectDungeonEncounter, readDungeonEncounterSelection, VAULT_DUNGEON_SLOT,
   encounterBattleCatalog, projectDungeonEnemies, type EncounterSelection, type DungeonEncounterPolicy } from './dungeonEncounters';
 import { readBattlefieldDescriptor } from './battlefield';
 import { encounterHpLimit } from './effects';
@@ -171,7 +171,7 @@ function createDungeon(id: string, seed: number, encounterPolicy: DungeonEncount
   if (!/^[A-Za-z0-9-]{1,64}$/.test(id) || !seedOk(seed)) throw new RangeError('Invalid dungeon identity');
   if (encounterPolicy !== LEGACY_ENCOUNTER_POLICY && !isSeededEncounterPolicy(encounterPolicy)) throw new RangeError('Invalid encounter policy');
   const descriptor = floorDescriptor(seed, 1, undefined, encounterPolicy, startingLayout);
-  const explore = encounterPolicy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY ? freshSafeExploration : freshExploration;
+  const explore = supportsOptionalVault(encounterPolicy) ? freshSafeExploration : freshExploration;
   return { id, seed, encounterPolicy, revision: 0, depth: 1, floors: [{ descriptor, position: descriptor.upstairs, completed: 0, exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor), descriptor.encounters.length) }],
     party: HERO_IDS.map(heroId => progressHero(heroId, 0, dungeonContent.catalog.heroes[heroId].stats.maxHp, dungeonContent.catalog)),
     ownership: emptyItemOwnership(), phase: 'ready', offer: null, activeBattle: null, battlefield: null,
@@ -181,8 +181,9 @@ export function freshDungeon(id: string, seed: number, encounterPolicy: DungeonE
   return createDungeon(id, seed, encounterPolicy, tracking);
 }
 
-export function freshLocalDungeon(id: string, seed: number, startingLayout?: FloorDescriptor['generator']): DungeonState {
-  return { ...createDungeon(id, seed, CURRENT_DUNGEON_ENCOUNTER_POLICY, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY };
+export function freshLocalDungeon(id: string, seed: number, startingLayout?: FloorDescriptor['generator'],
+  policy: typeof CURRENT_DUNGEON_ENCOUNTER_POLICY | typeof OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY = CURRENT_DUNGEON_ENCOUNTER_POLICY): DungeonState {
+  return { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY };
 }
 export function dungeonBoundary(s: DungeonState) {
   const slot = dungeonSlot(s), encounterId = `${s.id}:floor:${s.depth}:encounter:${slot}`;
@@ -361,7 +362,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
     const exploration = readExploration(f.exploration, descriptor.seed, f.position, map, count, fixedPois);
     if (!exploration || (exploration.version === 'exploration-v2'
       ? exploration.cleared!.length !== f.completed
-      : policy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY)) return fail('invalidExploration');
+      : supportsOptionalVault(policy))) return fail('invalidExploration');
     if (exploration.version === 'exploration-v2' && i + 1 !== input.depth && exploration.active !== null) return fail('invalidExploration');
     let loot: DungeonLoot[] | undefined;
     if (looted) {
@@ -467,7 +468,7 @@ export function travelDungeon(s: DungeonState, direction: 'ascend' | 'descend', 
   floors[s.depth - 1] = { ...current, position: direction === 'descend' ? current.descriptor.downstairs : current.descriptor.upstairs };
   if (depth > floors.length) {
     const descriptor = floorDescriptor(s.seed, depth, undefined, s.encounterPolicy);
-    const explore = s.encounterPolicy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY ? freshSafeExploration : freshArrivalExploration;
+    const explore = supportsOptionalVault(s.encounterPolicy) ? freshSafeExploration : freshArrivalExploration;
     floors = [...floors, { descriptor, position: descriptor.upstairs, completed: 0, exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor), descriptor.encounters.length) }];
   }
   return advance(s, { depth, floors });
@@ -611,7 +612,7 @@ function moveDungeonEnemies(s: DungeonState, previousPlayer: number): DungeonSta
   // occupancy check (normally they represent cleared encounters).
   // Chasers can detect beyond the physical buffer. Pause pursuit during the
   // first accepted step on a fresh floor; the persisted cadence expires it.
-  const firstSafeStep = s.encounterPolicy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY && exploration.movement!.step === 0;
+  const firstSafeStep = supportsOptionalVault(s.encounterPolicy) && exploration.movement!.step === 0;
   const adjacent = neighbors(f.position, map.width, map.height);
   const held = exploration.pois.filter(p => !cleared.includes(p.encounterSlot) &&
     (adjacent.includes(poiCell(p, map.width)) ||

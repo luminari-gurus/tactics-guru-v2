@@ -5,6 +5,7 @@ import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { canonical, hashJson } from '../../src/domain/contentIdentity';
 import { acceptDungeonBattle, freshLocalDungeon, startDungeonBattle } from '../../src/domain/dungeon';
+import { OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { decodeDungeon, DUNGEON_SAVE_MAX_BYTES } from '../../src/domain/dungeonSaveEnvelope';
 import { decodeLocalDungeonFeatSnapshot as read, encodeLocalDungeonFeatSnapshot as write,
   freshLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
@@ -57,7 +58,7 @@ describe('opt-in local Dungeon resting snapshot', () => {
   });
 
   it('retains an offered reward and its legal floor and ownership without resuming a battle', () => {
-    const entry = checkedDungeon(startDungeonBattle(atEncounter(freshLocalDungeon(scope.runId, 17))));
+    const entry = checkedDungeon(startDungeonBattle(atEncounter(freshLocalDungeon(scope.runId, 17, undefined, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY))));
     const battle = entry.activeBattle!;
     const {party: _legacy, ...rest} = checkedDungeon(acceptDungeonBattle(entry, { ...battle, outcome:'playerWin',
       units:battle.units.map(u => u.side === 'enemy' ? {...u,hp:0} : u) }));

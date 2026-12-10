@@ -41,7 +41,7 @@ function resultFor(event: BattleEvent) {
       return { won:event.won, attack:event.attack, attackerPower:event.attackerPower, defense:event.defense, defenderPower:event.defenderPower };
     case 'missileRolled':
       return { missile: event.missile, natural: event.natural, damage: event.damage };
-    case 'damaged': return { damage: event.damage, hp: event.hp };
+    case 'damaged': return { damage: event.damage, hp: event.hp, ...(event.physical ? { physical:event.physical } : {}) };
     case 'healed': return { healing: event.healing, hp: event.hp };
     case 'battleEnded': return { outcome: event.outcome };
   }

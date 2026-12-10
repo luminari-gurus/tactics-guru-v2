@@ -33,7 +33,7 @@ Reapplication replaces/refreshes; a saved cast preserves an existing source.
 Target endTurn or source/target defeat expires it. It affects attack rolls, not
 Will, AC, movement or automatic Magic Missile. Preview/result/inspection expose
 the same exact twenty-face chance arithmetic. Immune effect-only casts reject
-before spending or RNG; production actors have no assigned immunities.
+before spending or RNG. Skeleton Archer uses both immunity IDs in new local Dungeon runs.
 
 Heal Goblin has allied range 1–4 and LOS, targets only living injured grunt,
 archer or Shaman, and applies `min(4, projectedMaxHp-hp)` with one action and no die roll.
@@ -77,6 +77,37 @@ roster and its catalog identity are stored with the encounter selection. Previou
 encounter identities still resolve against their original catalog, and only the
 Hobgoblin battle loads the additional combat content.
 
+### Skeleton Archer (#169)
+
+Fresh local Dungeon runs use encounter policy `dungeon-encounters-v8`. Existing
+Graveyard and Winter Tundra rosters place the same units on the same seed.
+Only Skeleton Archer trades Shortbow Shot for Bone Arrow, an ordinary hostile
+attack with clear line of sight, Manhattan range 2–4, base damage 2, and piercing
+damage. Inspection lists the weapon, half piercing damage, double bludgeoning
+damage, and immunity to Weakened and debuff-tagged statuses. Earlier policies,
+including both ranked rulesets, continue to use the original Shortbow catalog.
+
+For a typed hit, add power and profile modifiers, apply the packet’s critical
+multiplier, then halve resistance or double vulnerability. Floor once, enforce
+minimum 1, subtract from HP, and clamp HP at zero. A miss deals zero. Each packet
+uses its own critical eligibility and target. A cleave checks the new target.
+Simultaneous arrows share a roll and only the first can critical. Independent
+shots retain separate rolls. The existing untyped rules and automatic force
+missiles keep their formulas. Bone Arrow is the only newly typed weapon.
+
+Status immunity rejects a matching effect-only cast before any save roll,
+action cost, or event. Weakened is the shipped status tagged `debuff`. Other
+control abilities have no such tag. Status immunity has no effect on damage,
+including criticals. Future typed hazards should apply the same arithmetic per
+entry packet after movement and before defeat cleanup. They require an explicit
+type and critical policy. A future damage immunity would yield zero before the
+minimum and trigger no damage effects.
+
+The pinned original defines the weapon, class traits, and multipliers.
+[Bone Arrow](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/content/abilities/bone_arrow.tres) ·
+[Skeleton Archer](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/content/classes/skeleton_archer.tres) ·
+[DamageInteractionService](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/scripts/combat/DamageInteractionService.gd)
+
 ## Closed downstream contract — remaining cases are not enabled gameplay
 
 | Closed case | Enabled semantics / remaining consumer proposal | Owning issue / implementation gate |
@@ -104,7 +135,7 @@ Preflight complete command, targets, uses and immunity policy; project baseline/
 The Shaman consumer now implements Will saves with the exact arithmetic above;
 other save kinds still need their own reviewed consumers. Ordinary attacks remain
 untyped. Magic Missile retains automatic force hits, range 1–5, 1d4+1 per missile
-and existing count/spread. Resistance and additional movement/hazard triggers belong to downstream consumers #168 and #171.
+and existing count/spread. Skeleton Archer enables physical resistance and vulnerability. Additional movement and hazard triggers belong to #171.
 
 ## Persistence and acceptance gates
 
@@ -121,7 +152,7 @@ effects require reviewed versioning, source/lifetime/resource bounds and recover
 | #161 criterion | This increment | Remaining acceptance |
 | --- | --- | --- |
 | Minimal model | Closed contract; Guarded, Second Wind, Taunt, Mark, Pin/Snare and Shaman support | Additional real consumers |
-| Typed damage/save/immunity | Shaman Will save and bounded weakened/debuff immunity; current attacks preserved | Typed damage/resistance and #167–#169/#171 consumers |
+| Typed damage/save/immunity | Shaman Will save, weakened/debuff immunity, and Skeleton Archer physical damage responses | Additional downstream effect and hazard consumers |
 | Shared pure evaluation/preflight | Fighter/Ranger/Mage/Shaman combat, movement, support AI and UI projection | Same integration for each remaining kind |
 | Lifecycle/scope | Bounded guard/use/taunt/mark/movement-block/Weakened, target/source expiry and fresh-battle cleanup | Future stack/resource semantics |
 | Serialization/replay | Bounded enabled effects and continuation | Future effects/resources |
