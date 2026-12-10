@@ -124,10 +124,19 @@ the account IndexedDB store is not a game-save authority. The seam has no
 production caller or opt-in issuer. Its unit witnesses use synthetic, existing
 codec snapshots and a test-only admission, not persisted feat choices.
 
-B2c2 still needs a separately tagged enclosing Dungeon snapshot and validated
-new-rules party projection. The enclosing codec must keep legacy decoding,
-content identities, ranked replay pins, and rollback semantics intact, and commit
-the feat component with the new snapshot through the same writer. B2c3 must
+B2c2a adds an isolated [local Dungeon resting snapshot](../../src/domain/localDungeonFeatEnvelope.ts)
+for fresh feat-policy runs. One tagged document contains the world, ordered hero
+XP/current HP, and a feat component bound to that run ID, revision and party.
+Only the level-one action set is projected: the reader neither grants candidates
+nor invents past XP. Ready/reward world validation reuses the existing floor,
+encounter, loot and reward checks with a non-persisted party liveness view; no
+active battle or ranked snapshot can be resumed through this path. The format
+is not a migration, storage key, replay proof or user-accessible entry point.
+
+B2c2b must bind opt-in admission and commit these enclosing bytes atomically
+through the existing authority, preserving backup/readback and old rollback
+semantics. Active-battle serialization and actual action qualification remain
+gated before any playable rollout. B2c3 must
 qualify the short-run adapter separately. Do not add a parallel writable slot or
 activate the chooser on a legacy, ranked, standalone or active-combat path.
 
