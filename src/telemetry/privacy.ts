@@ -50,7 +50,7 @@ export function sanitizeEvent(event: CaptureResult, origin: string, release: str
         return [clean];
       } catch { return []; }
     });
-    properties.$exception_list = [{ type: errorTypes.includes(exception?.type!) ? exception!.type : 'Error',
+    properties.$exception_list = [{ type: exception?.type && errorTypes.includes(exception.type) ? exception.type : 'Error',
       value: allowed.failure.includes(input.failure) ? input.failure : 'runtime_error',
       mechanism: { handled: !['runtime_error','unhandled_rejection'].includes(input.failure as string), type: 'generic' },
       stacktrace: { type: 'raw', frames } }];

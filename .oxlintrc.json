@@ -1,0 +1,37 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc"],
+  "categories": {
+    "correctness": "error"
+  },
+  "ignorePatterns": ["dist", "tmp", "test-results*", "verification-receipts", "docs"],
+  "rules": {
+    "no-unused-vars": "off",
+    "unicorn/no-useless-spread": "off",
+    "eqeqeq": ["error", "always", { "null": "ignore" }],
+    "no-var": "error",
+    "no-eval": "error"
+  },
+  "overrides": [
+    {
+      "files": ["**/*.mjs", "**/*.js", "**/*.cjs"],
+      "rules": {
+        "no-unused-vars": [
+          "error",
+          {
+            "ignoreRestSiblings": true,
+            "argsIgnorePattern": "^_",
+            "varsIgnorePattern": "^_",
+            "caughtErrorsIgnorePattern": "^_"
+          }
+        ]
+      }
+    },
+    {
+      "files": ["tests/**"],
+      "rules": {
+        "unicorn/no-new-array": "off"
+      }
+    }
+  ]
+}
