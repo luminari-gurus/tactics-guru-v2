@@ -97,7 +97,9 @@ The [feat ledger codec](../../src/domain/classFeatSaveEnvelope.ts) has a separat
 and format for opt-in local dungeons and short runs. It validates exactly three
 class ledgers against an independently validated enclosing policy, mode, run ID,
 revision and per-hero XP projection. Its 4 Ki-code-unit bound covers even all thirty
-picks at cap. The checksum detects corruption, not proof of a legal transition.
+picks at cap. Accept only the codec's canonical bytes; duplicate or shadowed
+JSON keys are invalid even if the parsed values match the checksum. The checksum
+detects corruption, not proof of a legal transition.
 The codec is not connected to live readers, storage keys or ranked pins. B2b must
 save the component atomically with the enclosing snapshot and qualify transactional
 choices, legacy admission boundaries and implemented options. No old run is

@@ -92,6 +92,10 @@ export function decodeClassFeatSave(text: unknown, context: ClassFeatSaveContext
     return { ok: false, reason: 'incompatible' };
   const ledgers = readParty(payload.ledgers, context);
   if (!ledgers) return { ok: false, reason: 'invalidState' };
-  if (hashJson(body(ledgers, context)) !== input.digest) return { ok: false, reason: 'corrupt' };
+  const data = body(ledgers, context);
+  if (hashJson(data) !== input.digest) return { ok: false, reason: 'corrupt' };
+  // JSON.parse silently discards duplicate properties. Require the codec's
+  // canonical bytes so a second interpretation cannot hide under a valid digest.
+  if (canonical({ ...data, digest: input.digest }) !== text) return { ok: false, reason: 'invalidEnvelope' };
   return { ok: true, ledgers };
 }

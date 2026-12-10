@@ -103,6 +103,15 @@ describe('isolated class feat save component', () => {
       .toEqual({ ok: false, reason: 'corrupt' });
   });
 
+  it('rejects noncanonical bytes that JSON parsing would otherwise silently discard', () => {
+    const shadowedRevision = optIn.replace('"revision":42', '"revision":999,"revision":42');
+    const shadowedXp = optIn.replace('"xp":4200', '"xp":-1,"xp":4200');
+    for (const text of [shadowedRevision, shadowedXp, ' ' + optIn]) {
+      expect(text).not.toBe(optIn);
+      expect(decodeClassFeatSave(text, context)).toEqual({ ok: false, reason: 'invalidEnvelope' });
+    }
+  });
+
   it('fits three capped heroes and thirty spent picks within the encoded bound', () => {
     const ledgers = HERO_IDS.map(heroId => {
       const award = awardClassFeatXp(freshClassFeatLedger(heroId), Number.MAX_SAFE_INTEGER, true);
