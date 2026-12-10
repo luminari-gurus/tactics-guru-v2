@@ -148,8 +148,14 @@ confirmed level-two entitlement first appears after the second victory, and
 the enclosing save revision advances independently of the encounter boundary.
 Preparation/reward validate against the existing seeded offer and inventory
 rules without persisting a legacy hero projection or resuming active combat.
-B2c3b must qualify confirmation/backup writes through the existing short-run
-slots and origin lock; there is no new writable location or entry point. Do not add a parallel writable slot or
+B2c3b connects the [short-run choice authority](../../src/persistence/shortRunFeatAuthority.ts)
+to the existing short-run slots and origin lock. It admits only tagged resting
+saves, verifies the reviewed pair and selected option under the lock, and keeps
+the prior primary in backup before writing and verifying one complete new
+primary. Reward options, inventory and encounter boundary do not change.
+Test-only synthetic saves cover stale writers and reconciliation after uncertain
+writes. There is no new writable location or initializer; app startup,
+qualified content and the player-facing entry/rollout remain gated. Do not add a parallel writable slot or
 activate the chooser on a legacy, ranked, standalone or active-combat path.
 
 ## Compatibility and rollout boundary
