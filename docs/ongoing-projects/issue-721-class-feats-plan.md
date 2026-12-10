@@ -78,6 +78,19 @@ These are **candidates, not an approved spell implementation or a promise of tab
 - The two-level pick cadence is a game rule for all three classes. Second Wind, Taunt, Mark Target, Pinning Shot, Frost Snare and existing signatures retain their documented game identities; do not relabel them as exact SRD feats. Default to class + minimum tier eligibility, not an invented Strength score or mandatory prior pick. Where a higher technique draws on a feat chain, implement its bounded effect without silently granting predecessor feats, stacking the same bonus twice or offering a permanently disabled option.
 - Before coding each pair, record source, prerequisites and spell rank vs. class level, in-game effect and action cost, target/LOS/range, dice/saves/friendly fire, resource and duration caps, timing/stacking and cancellation. Explicitly distinguish tabletop spell slots, rests, armor restrictions, round lengths and grid scale from encounter-based adaptations. Quantify a representative benefit and counterexample against earlier picks; late area, summon and reaction abilities need explicit target/actor/event bounds. Do not copy SRD prose into the player UI. Preserve existing RNG/action behavior outside accepted new actions.
 
+## Isolated progression ledger
+
+The [pure ledger](../../src/domain/classFeatProgression.ts) under
+[#726](https://github.com/luminari-gurus/tactics-guru-v2/issues/726) pins a
+progression revision and a candidate catalog revision, then stores a hero ID,
+capped XP and the ordered prefix of spent tiers. It derives the level, oldest
+pending tier and candidate pool rather than storing them. The reader checks
+structural provenance; an authoritative session or replay must still prove XP
+and choices came from accepted transitions, enforce the current phase and
+revision, and qualify implemented abilities. These pure transitions can record
+candidate IDs in design fixtures only. They grant no live actions or effects,
+and are not an opt-in saved game or replay format.
+
 ## Compatibility and rollout boundary
 
 1. Create an explicit new progression policy and separate legacy admission/projection **before** enabling the catalog. Existing active local/short-run games must continue with their old saves, learned actions, XP cap and legal commands. Preserve primary/backup bytes and recovery/export on read/validation failure; never "repair" by removing earned actions or auto-choosing replacements. New standing records, direct standalone starts and old ranked replays do not share a mutable global policy.
