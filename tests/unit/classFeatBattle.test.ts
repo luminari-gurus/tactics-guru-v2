@@ -1,4 +1,7 @@
 import { afterEach, assert, it, expect, vi } from 'vitest';
+import { BattleSession } from '../../src/app/BattleSession';
+import { BattleSelection } from '../../src/ui/battleSelection';
+import { abilityPresentation } from '../../src/phaser/abilityPresentation';
 import { HERO_IDS } from '../../src/content/constants';
 import type { AbilityId, ContentCatalog } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
@@ -910,6 +913,7 @@ it('keeps Rapid Shot scoped to the selected Ranger witness and fails closed on u
   const oldRanger=old.advance(old.fighter,2), shot=dispatch(oldRanger,rapidAttack,custom); assert(shot.ok);
   expect(shot.events.filter(event=>event.type==='attackRolled')).toHaveLength(1);
   expect(shot.state.units.find(unit=>unit.id===2)).toMatchObject({hasMoved:false,hasActed:true});
+  expect(abilityPresentation(shot.events, custom).feedback[0].text).not.toContain('Arrow');
 });
 
 it('fires ordered same-target arrows with both budgets and consumes Mark on the first miss only',async()=>{
@@ -952,6 +956,19 @@ it('fires ordered same-target arrows with both budgets and consumes Mark on the 
     {targetId:6,natural:20,bonus:rapidPreview.bonus,result:'critical',bonusBreakdown:rapidPreview.bonusBreakdown},
   ]);
   expect(struck.events).toContainEqual({type:'damaged',unitId:6,damage:rapidPreview.criticalDamage,hp:1});
+  const session = new BattleSession(catalog, before, before.seed);
+  const selection = new BattleSelection(session);
+  selection.setAction(rapidAttack.abilityId);
+  selection.selectCell(before.units.find(unit => unit.id === 6)!.cell);
+  expect(selection.message).toContain('Arrow 1: 80% to hit · Arrow 2: 70% to hit if the target survives');
+  expect(selection.message).toContain('uses movement and action');
+  expect(selection.message).toContain('Mark +2 (first roll only)');
+  expect(selection.message).toContain('Rapid Shot −2');
+  const confirmed = session.confirm(); assert(confirmed);
+  expect(confirmed.events).toEqual(struck.events);
+  expect(abilityPresentation(confirmed.events, catalog).feedback).toEqual([
+    {unitId:6, kind:'result', text:'Arrow 1: Miss / 2: Critical −8'},
+  ]);
   expect(struck.state.units.find(unit=>unit.id===6)?.markedBy).toBeUndefined();
   expect(dispatch(struck.state,rapidAttack,catalog)).toEqual({ok:false,reason:'alreadyActed'});
   expect(dispatch(struck.state,rangerMove,catalog)).toEqual({ok:false,reason:'alreadyMoved'});
@@ -976,6 +993,11 @@ it('reserves both seeded rolls without redirecting or duplicating defeat, and re
   expect(win.events.filter(event=>event.type==='battleEnded')).toEqual([{type:'battleEnded',outcome:'playerWin'}]);
   expect(win.events.filter(event=>event.type==='attackRolled')).toHaveLength(1);
 
+  expect(abilityPresentation(win.events, catalog).feedback).toEqual([
+    {unitId:6,kind:'result',text:'Arrow 1: Critical −8'},
+    {unitId:6,kind:'defeat',text:'Defeated'},
+  ]);
+
   const cursor=RULE_BOUNDS.cursor.max-1;
   const oneLeft={cursor,words:[0,0,0,(cursor%UINT32_RANGE+RNG_WARMUP_DRAWS+1)%UINT32_RANGE] as const};
   expect(rollDie(oneLeft,20).rng.cursor).toBe(RULE_BOUNDS.cursor.max);
@@ -983,6 +1005,24 @@ it('reserves both seeded rolls without redirecting or duplicating defeat, and re
   expect(readBattleState(exhausted,catalog).ok).toBe(true);
   expect(dispatch(exhausted,rapidAttack,catalog)).toEqual({ok:false,reason:'invalidState'});
   expect(exhausted).toEqual(before);
+});
+
+it('shows each Rapid Shot roll with its own damage packet', async () => {
+  const fixture = await rangerL4Fixture(rapid);
+  const view = projectClassFeatBattle(fixture.admission, fixture.source, base); assert(view);
+  const battle = preparedBattle(view);
+  const ranger = battle.advance(battle.fighter, 2);
+  for (const [first, second, text] of [
+    [1, 19, 'Arrow 1: Miss / 2: Hit −4'],
+    [19, 18, 'Arrow 1: Hit −4 / 2: Hit −4'],
+    [20, 1, 'Arrow 1: Critical −8 / 2: Miss'],
+    [19, 20, 'Arrow 1: Hit −4 / 2: Critical −8'],
+  ] as const) {
+    const result = dispatch({...ranger, rng:seededArrows(first, second)}, rapidAttack, view.catalog);
+    assert(result.ok);
+    const feedback = abilityPresentation(result.events, view.catalog).feedback;
+    expect(feedback.filter(item => item.kind === 'result')).toEqual([{unitId:6, kind:'result', text}]);
+  }
 });
 
 it('allows carrying the other Ranger L4 option into L6 and applies Point Blank once to each close Rapid arrow',async()=>{

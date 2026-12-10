@@ -7,13 +7,14 @@ import { showsSnareBadge } from '../../src/phaser/abilityPresentation';
 import { HERO_PROGRESSION } from '../../src/content/progression';
 import { progressHero } from '../../src/domain/progression';
 import { atDownstairs, atStairApproach, atEncounter, checkedDungeon, guardianFirstRewardFixture, savedBiomeEncounter, snaredDefeatBoundary, stagedMageAbility, withLegacySight } from '../helpers/dungeonFixtures';
-import { freshDungeon, floorDescriptor, floorMap, startDungeonBattle, readDungeon, travelDungeon, stepDungeon } from '../../src/domain/dungeon';
+import { freshDungeon, freshLocalDungeon, floorDescriptor, floorMap, startDungeonBattle, readDungeon, travelDungeon, stepDungeon } from '../../src/domain/dungeon';
 import { guardedBoundary } from '../helpers/guardedBoundary';
 import { combatStats } from '../../src/domain/effects';
 import { assert,expect,it } from 'vitest';
 import { previewSupportAbility } from '../../src/domain/combat';
 import { dungeonJourney, dungeonVictoryBoundary, walkWitness, rangerJourney, selectMageJourney, MAGE_JOURNEY_SEEDS, FIGHTER_JOURNEY_SEED, healedFighterBoundary, shamanJourney, fighterJourney } from '../helpers/dungeonFixtures';
-import { DUNGEON_VICTORY_RECOVERY, dungeonStairStatus, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, type DungeonState } from '../../src/domain/dungeon';
+import { DUNGEON_VICTORY_RECOVERY, SURVIVOR_VICTORY_RECOVERY, dungeonStairStatus, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, type DungeonState } from '../../src/domain/dungeon';
+import { rankedDungeonV1, rankedDungeonV2 } from '../../src/domain/rankedDungeonVersions';
 import { BattleSession } from '../../src/app/BattleSession';
 import { playerDecision } from '../helpers/playerPolicy';
 import { encodeDungeon,decodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
@@ -43,12 +44,13 @@ it.each([false, true])('settles recovery once with the victory reward (ground lo
   const recovered = acceptDungeonBattle(local, battle);
   assert(ordinary.ok && recovered.ok);
   expect(recovered.recovery).toEqual([
-    ...(groundLoot ? [{ heroId: 'fighter', hp: 1 }] : []),
-    { heroId: 'ranger', hp: 2 },
+    ...(groundLoot ? [{ heroId: 'fighter', hp: 1, revived: false }] : []),
+    { heroId: 'ranger', hp: 2, revived: false },
+    { heroId: 'mage', hp: 1, revived: true },
   ]);
   expect(recovered.state).toEqual({
     ...ordinary.state, victoryRecovery: DUNGEON_VICTORY_RECOVERY,
-    party: ordinary.state.party.map(hero => ({ ...hero, hp: { fighter: fighter.maxHp, ranger: 7, mage: 0 }[hero.heroId] })),
+    party: ordinary.state.party.map(hero => ({ ...hero, hp: { fighter: fighter.maxHp, ranger: 7, mage: 1 }[hero.heroId] })),
   });
   expect(ordinary.recovery).toBeUndefined();
   expect(recovered.state.phase).toBe(groundLoot ? 'ready' : 'reward');
@@ -62,6 +64,29 @@ it.each([false, true])('settles recovery once with the victory reward (ground lo
   expect(loss.state.floors[0].completed).toBe(0);
 });
 
+it.each([
+  ['new local', () => freshLocalDungeon('recovery', 3), [15, 1, 1]],
+  ['prior local', (): DungeonState => ({ ...freshLocalDungeon('recovery', 3), victoryRecovery: SURVIVOR_VICTORY_RECOVERY }), [15, 0, 0]],
+  [rankedDungeonV1.id, () => freshDungeon('recovery', 3, rankedDungeonV1.encounterPolicy, true), [13, 0, 0]],
+  [rankedDungeonV2.id, () => freshDungeon('recovery', 3, rankedDungeonV2.encounterPolicy, true), [13, 0, 0]],
+] as const)('preserves %s settlement across reload when Ranger and Mage fall', (_name, create, expectedHp) => {
+  const fixture = dungeonVictoryBoundary(3, 0, true, create());
+  assert(fixture);
+  const savedBattle = encodeDungeon(fixture.snapshot);
+  assert(savedBattle.ok);
+  const entry = checkedDungeon(decodeDungeon(savedBattle.text));
+  const win = dispatch(entry.activeBattle!, fixture.command, dungeonBattle(entry)!.catalog);
+  assert(win.ok && win.state.outcome === 'playerWin');
+  expect(win.state.units.filter(unit => unit.side === 'player').map(unit => unit.hp)).toEqual([13, 0, 0]);
+  const settled = checkedDungeon(acceptDungeonBattle(entry, win.state));
+  const savedParty = encodeDungeon(settled);
+  assert(savedParty.ok);
+  const restored = checkedDungeon(decodeDungeon(savedParty.text));
+  expect(restored).toEqual(settled);
+  expect(restored.party.map(hero => hero.hp)).toEqual(expectedHp);
+  expect(restored.party.map(hero => hero.xp)).toEqual([30, 0, 0]);
+});
+
 it.each([5, 42])('settles the final Dungeon victory after resolving progression for seed %s', seed => {
   const fixture = dungeonVictoryBoundary(seed, 2);
   assert(fixture);
@@ -69,7 +94,7 @@ it.each([5, 42])('settles the final Dungeon victory after resolving progression 
   const win = dispatch(entry.activeBattle, fixture.command, dungeonBattle(entry)!.catalog);
   assert(win.ok && win.state.outcome === 'playerWin');
   const ordinary = acceptDungeonBattle(entry, win.state);
-  const recovered = acceptDungeonBattle({ ...entry, victoryRecovery: DUNGEON_VICTORY_RECOVERY }, win.state);
+  const recovered = acceptDungeonBattle({ ...entry, victoryRecovery: SURVIVOR_VICTORY_RECOVERY }, win.state);
   assert(ordinary.ok && recovered.ok);
   expect(recovered.state.floors[0].completed).toBe(3);
   expect(recovered.state.offer).toEqual(ordinary.state.offer);
@@ -81,7 +106,7 @@ it.each([5, 42])('settles the final Dungeon victory after resolving progression 
   } else {
     expect(ordinary.state.party.find(hero => hero.heroId === 'ranger')).toMatchObject({ hp: 5, maxHp: 17 });
     expect(recovered.state.party.find(hero => hero.heroId === 'ranger')).toMatchObject({ hp: 8, maxHp: 17 });
-    expect(recovered.recovery).toContainEqual({ heroId: 'ranger', hp: 3 });
+    expect(recovered.recovery).toContainEqual({ heroId: 'ranger', hp: 3, revived: false });
   }
 });
 

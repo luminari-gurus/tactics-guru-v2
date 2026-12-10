@@ -57,12 +57,13 @@ describe('opt-in local Dungeon resting snapshot', () => {
   });
 
   it('retains an offered reward and its legal floor and ownership without resuming a battle', () => {
-    const entry = checkedDungeon(startDungeonBattle(atEncounter(freshLocalDungeon(scope.runId, 17))));
+    const data = fresh();
+    const entry = checkedDungeon(startDungeonBattle(atEncounter({ ...data.world, party: freshLocalDungeon(scope.runId, 17).party })));
     const battle = entry.activeBattle!;
     const {party: _legacy, ...rest} = checkedDungeon(acceptDungeonBattle(entry, { ...battle, outcome:'playerWin',
       units:battle.units.map(u => u.side === 'enemy' ? {...u,hp:0} : u) }));
     assert(rest.phase === 'reward');
-    const data = fresh(), ledgers = HERO_IDS.map(freshClassFeatLedger);
+    const ledgers = HERO_IDS.map(freshClassFeatLedger);
     const cmp = encodeClassFeatSave(ledgers, { ...scope, revision:rest.revision, party:ledgers.map(({heroId,xp})=>({heroId,xp})) });
     assert(cmp.ok);
     const text = write({ ...data, world:rest, featText:cmp.text }, scope); assert(text);
