@@ -45,9 +45,11 @@ const nondeterministic = /\b(?:new\s+Date\b|Math\s*(?:\.\s*random\b|\[\s*['"\x60
 function boundaryViolations(source: string, file: string, allowed: ReadonlySet<string>): string[] {
   const violations: string[] = [];
   if (nondeterministic.test(source)) violations.push('entropy or wall-clock access');
-  const imports = /(?:\b(?:from|import)\s+|\b(?:import|require)\s*\(\s*)(['"\x60])([^'"\x60]+)\1/g;
+  // Static module specifiers must follow an import/export clause, not prose containing "from".
+  // Only dynamic imports may use a template literal as the module specifier.
+  const imports = /(?:\b(?:import|export)\s+(?:[\w$*,{}\s]+?\s+from\s*)?(['"])([^'"\r\n]+)\1|\b(?:import|require)\s*\(\s*(['"\x60])([^'"\x60\r\n]+)\3)/g;
   for (const match of source.matchAll(imports)) {
-    const specifier = match[2];
+    const specifier = match[2] ?? match[4];
     if (!/^\.{1,2}\//.test(specifier)) {
       violations.push('non-relative import: ' + specifier);
       continue;
@@ -66,10 +68,13 @@ it('rejects common entropy and import boundary bypasses', () => {
     'crypto["randomUUID"]()', 'crypto.getRandomValues(bytes)',
     "import( 'node:crypto')", "import 'node:fs'", "export { x } from '../app/session'",
     "import type { X } from '../app/session'", "import('../map/view')",
+    "import {\n x,\n y\n} from '../app/session'", "export * from '../app/session'",
   ]) expect(boundaryViolations(source, file, allowed), source).not.toEqual([]);
   for (const source of [
     "import { move } from '../map/movement'", "import('../map/movement.js')",
     "import type { X } from './example'", 'Math.floor(3.5)',
+    '// Quarry `glass_squire` is a different unit from `glass_viper`.',
+    '// Different unit from "glass_viper".',
   ]) expect(boundaryViolations(source, file, allowed), source).toEqual([]);
 });
 it('pure domain/content/geometry/map modules have no entropy, wall-clock or out-of-boundary imports', () => {
