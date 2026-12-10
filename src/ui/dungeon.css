@@ -244,3 +244,6 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
 
 /* Keep recovery status distinct from its action grid, including outside battle mode. */
 body:has(#dungeon-screen) #battle-dialog-message { margin-bottom:16px; white-space:pre-line; overflow-wrap:anywhere; }
+
+/* Only rendered by an explicitly supplied opt-in feat entry port. */
+.dungeon-feat-entry { min-block-size: 44px; min-inline-size: 44px; }

@@ -16,11 +16,12 @@ import mageSheet from './dungeonPortraits/mage.webp?url';
 import { dungeonSaveFeedback } from './dungeonSaveFeedback';
 import { VAULT_DUNGEON_SLOT } from '../domain/dungeonEncounters';
 import { dungeonEncountersRemaining } from '../domain/runStats';
+import { launchFeatEntry, pendingFeatLabel, readDungeonFeatEntry, type FeatEntryPort } from './featPickerEntry';
 import './dungeon.css';
 export const dungeonElement = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '') => { const n = document.createElement(tag); n.textContent = text; return n; };
 
 const sheetPortraits: Record<HeroId, string> = { fighter: fighterSheet, ranger: rangerSheet, mage: mageSheet };
-const partyPresentations = new WeakMap<HTMLElement, { key: string; node: HTMLElement }>();
+const partyPresentations = new WeakMap<HTMLElement, { key: string; node: HTMLElement; featEntry?: FeatEntryPort }>();
 
 function portrait(name: string, src: string | undefined, size: number) {
   const frame = dungeonElement('span', name[0]);
@@ -38,7 +39,7 @@ function portrait(name: string, src: string | undefined, size: number) {
 }
 
 export function renderDungeon(root: HTMLElement, s: DungeonState, session: DungeonSession, dialogs: BattleDialogs,
-  actions: { start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void }, cache: FloorCache, mapView: DungeonMap, tools: HTMLElement) {
+  actions: { start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void }, cache: FloorCache, mapView: DungeonMap, tools: HTMLElement, featEntry?: FeatEntryPort) {
   const active = root.contains(document.activeElement) ? document.activeElement : null;
   const focusId = active?.id;
   const el = dungeonElement, floor = currentFloor(s);
@@ -107,12 +108,25 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   for (const direction of ['descend', 'ascend'] as const) {
     progressRow(`dungeon-stair-${direction}`, dungeonStairLabel(s, direction));
   }
+  const feats = readDungeonFeatEntry(featEntry, s, () => session.ownsRanked(s));
+  const latestFeats = () => {
+    if (!featEntry) return null;
+    const current = session.snapshot;
+    return current.id === s.id ? readDungeonFeatEntry(featEntry,current,()=>session.ownsRanked(current)) : null;
+  };
+  const returnToParty = (id: string, hero?: HeroId) => root.querySelector<HTMLElement>(`#${id}`) ??
+    (hero && root.querySelector<HTMLElement>(`#dungeon-hero-${hero}`)) ??
+    root.querySelector<HTMLElement>('#dungeon-feat-party') ?? root.querySelector<HTMLElement>('#dungeon-hero-fighter');
+  const openFeats = (id: string, hero?: HeroId) => {
+    if (featEntry) launchFeatEntry(dialogs,featEntry,latestFeats,()=>returnToParty(id,hero),hero);
+  };
   // Session snapshots are cloned, so compare the values used by cards and sheet handlers.
   // Keep unchanged portraits mounted during movement; revision-bound actions below stay fresh.
   const partyKey=JSON.stringify([s.id,s.phase,s.party,s.ownership,
-    s.activeBattle?.units.filter(unit=>unit.side==='player').map(unit=>[unit.defId,unit.hp])]);
+    s.activeBattle?.units.filter(unit=>unit.side==='player').map(unit=>[unit.defId,unit.hp]),
+    feats?.offers.map(({heroId,remaining})=>[heroId,remaining])]);
   const previousParty=partyPresentations.get(sidebar);
-  const keepParty=previousParty?.key===partyKey&&previousParty.node.parentElement===sidebar;
+  const keepParty=previousParty?.key===partyKey&&previousParty.node.parentElement===sidebar&&previousParty.featEntry===featEntry;
   for(const child of [...sidebar.children])if(!keepParty||child!==previousParty.node)child.remove();
   const itemTargets = new Map([...after.querySelectorAll('select')].map(select => [select.id, select.value]));
   const previousInventory = after.querySelector<HTMLDetailsElement>('#dungeon-inventory');
@@ -143,6 +157,11 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   const roster = el('div');
   roster.className = 'dungeon-roster';
   party.append(el('h2', 'Party'), roster);
+  if (feats) {
+    const launch=button('Choose feats',()=>openFeats('dungeon-feat-party'),false,'dungeon-feat-party');
+    launch.className='dungeon-feat-entry'; launch.setAttribute('aria-haspopup','dialog');
+    party.append(el('p',pendingFeatLabel(feats.pending)),launch);
+  }
   const rosterMembers = s.party.map(hero => {
     const { heroId, maxHp } = hero;
     const name = heroId[0].toUpperCase() + heroId.slice(1);
@@ -178,6 +197,12 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     }
     equipment.append(el('h3', 'Equipment'), slots);
     sheet.append(equipment);
+    const heroPicks=latestFeats()?.offers.find(offer=>offer.heroId===heroId)?.remaining;
+    if (heroPicks) {
+      const launch=button(`Choose ${name} feat`,()=>openFeats(invokerId,heroId));
+      launch.className='dungeon-feat-entry'; launch.setAttribute('aria-haspopup','dialog');
+      sheet.append(el('p',pendingFeatLabel(heroPicks)),launch);
+    }
     const count = rosterMembers.length;
     dialogs.showChoices(`${name} character sheet`, sheet, [
       { id: 'dungeon-sheet-previous', label: 'Previous hero', keepOpen: true,
@@ -204,10 +229,12 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     health.setAttribute('aria-valuetext', `${hp} of ${maxHp} hit points${condition ? `, ${condition.toLowerCase()}` : ''}`);
     card.append(inspect, health, el('span', hpLabel));
     if (condition) card.append(el('span', condition));
+    const heroPicks=feats?.offers.find(offer=>offer.heroId===heroId)?.remaining;
+    if (heroPicks) card.append(el('span',pendingFeatLabel(heroPicks)));
     roster.append(card);
   }
   sidebar.append(party);
-  partyPresentations.set(sidebar,{key:partyKey,node:party});
+  partyPresentations.set(sidebar,{key:partyKey,node:party,featEntry});
   }
   const emptyInventory = !s.ownership.consumables.length && !s.ownership.equipment.length;
   // Empty inventory has no commands bound to a revision. Keep its disclosure and focus.
@@ -218,6 +245,11 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     for(const o of s.offer.options){const command:DungeonItemCommand={...dungeonBoundary(s),type:'claimReward',offerId:s.offer.id,itemId:o.itemId};rewards.append(button(`Claim ${dungeonContent.items[o.itemId].label}`,()=>review(`Claim ${dungeonContent.items[o.itemId].label} and ${nextStep}?`,command)));}
     const decline:DungeonItemCommand={...dungeonBoundary(s),type:'declineReward',offerId:s.offer.id};
     rewards.append(button('Decline reward',()=>review('Continue without claiming either reward?',decline)));
+    if (feats) {
+      const launch=button('Choose feats',()=>openFeats('dungeon-feat-reward'),false,'dungeon-feat-reward');
+      launch.className='dungeon-feat-entry'; launch.setAttribute('aria-haspopup','dialog');
+      rewards.append(launch);
+    }
     if (s.ownership.equipment.length === ITEM_BOUNDS.equipmentInstances.max &&
         s.offer.options.some(option => dungeonContent.items[option.itemId].kind === 'equipment')) {
       const manage = button('Manage owned items', () => {

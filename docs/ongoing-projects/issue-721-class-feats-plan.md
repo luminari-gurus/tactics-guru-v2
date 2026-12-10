@@ -51,9 +51,17 @@ adds the isolated [shared picker](../../src/ui/featPicker.ts). Its dialog
 options apply only while the picker is open: Tab enters its radio group once,
 arrows preview without committing, and Escape cannot dismiss an in-flight write.
 A rejected save can be retried explicitly; an uncertain save must be checked
-before retry. Nothing opens the picker from a live game yet. Route-specific
-Party/reward entry points, pending badges and the shared browser witness remain
-C1b; learned actions and passives remain C2.
+before retry. C1b1 wires the Dungeon Party roster, individual character sheet,
+and saved-reward panel through an optional trusted view port. With no port,
+or for ranked/combat/non-matching state, Dungeon exposes no feat launcher.
+Party and reward actions reopen the current hero list; the sheet can open that
+hero directly, and focus returns to the current launcher or Party roster
+after a rerender. Normal reward and loot actions stay available.
+
+Dungeon app startup supplies no port. Short-run entry, an announcement driven
+by a real accepted victory (not reload), actual port provisioning after gated
+new-run initialization, and the one shared browser witness remain separate.
+Learned actions and passives remain C2.
 
 ## Candidate class catalog
 
