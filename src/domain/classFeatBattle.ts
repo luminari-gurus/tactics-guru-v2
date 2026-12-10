@@ -1,0 +1,92 @@
+import { attackAbilities } from '../content/abilities';
+import { HERO_IDS } from '../content/constants';
+import type { AbilityId, ContentCatalog, HeroId } from '../content/types';
+import type { ClassFeatChoiceAuthority, ClassFeatChoiceSnapshot } from './classFeatChoice';
+import { projectClassFeatHero, type ClassFeatHeroRow } from './classFeatHeroProjection';
+import { CLASS_FEAT_PROGRESSION_VERSION } from './classFeatProgression';
+import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
+import { projectProgression, type ProgressHero } from './progression';
+import { isDenseArray } from './validation';
+
+type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
+type BattleAdmission = LocalScope & { readonly checkpoint: string };
+type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
+const FIGHTER_L2 = [
+  ['class-feat:fighter:second-wind', attackAbilities['ability:second_wind']],
+  ['class-feat:fighter:taunt', attackAbilities['ability:taunt']],
+] as const;
+const INITIAL = {
+  fighter: ['ability:basic_attack', 'ability:guarded_strike'],
+  ranger: ['ability:basic_attack', 'ability:high_shot'],
+  mage: ['ability:basic_attack', 'ability:magic_missile'],
+} as const satisfies Readonly<Record<HeroId, readonly AbilityId[]>>;
+const BATTLE_PREVIEW_VERSION = 'local-class-feat-combat-preview-v1';
+
+function sameScope(admitted: LocalScope | null, current: ClassFeatSaveContext): boolean {
+  return admitted !== null && admitted.policy === CLASS_FEAT_PROGRESSION_VERSION && admitted.policy === current.policy &&
+    (admitted.mode === 'local-dungeon' || admitted.mode === 'short-run') && admitted.mode === current.mode &&
+    admitted.runId === current.runId && admitted.revision === current.revision;
+}
+
+function implementedAction(base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
+  if (heroId !== 'fighter') return null;
+  // Admit the pair together. The trusted, unprojected catalog must carry both
+  // existing effect profiles; a candidate label by itself grants nothing.
+  const complete = FIGHTER_L2.every(([, expected]) => {
+    const ability = Object.hasOwn(base.abilities, expected.id) && base.abilities[expected.id];
+    return ability && ability.id === expected.id && ability.kind === expected.kind &&
+      ability.owners.length === 1 && ability.owners[0] === 'fighter';
+  });
+  return complete ? FIGHTER_L2.find(([id]) => id === candidateId)?.[1].id ?? null : null;
+}
+
+/** Implementation check for the choice authority; it still owns tier, revision and write validity. */
+export function admitClassFeatCombatOption(admission: LocalScope | null, context: ClassFeatSaveContext, base: ContentCatalog,
+  heroId: HeroId, candidateId: string): ReturnType<ClassFeatChoiceAuthority['admitOption']> {
+  if (!sameScope(admission, context)) return 'inactive';
+  return implementedAction(base, heroId, candidateId) ? 'admitted' : 'unimplemented';
+}
+
+/**
+ * Build a separate deterministic combat catalog for one reviewed LOCAL entry.
+ * The host supplies independent admission and a codec-validated resting save,
+ * including party rows from that same checkpoint. Never use the save to issue
+ * admission, or take the checkpoint, HP, XP or pick ledger from a command/UI.
+ * Base is the trusted unprojected content, before equipment. There is no runtime
+ * caller, active-battle reader, save/replay certification or gate issuer here.
+ */
+export function projectClassFeatBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
+  const { context } = source;
+  if (!admission || !sameScope(admission, context) || !admission.checkpoint || admission.checkpoint !== source.checkpoint ||
+      source.hasActiveBattle !== false || source.phase !== (context.mode === 'local-dungeon' ? 'ready' : 'preparation') ||
+      Object.hasOwn(base, 'classFeatBattle')) return null;
+  const saved = decodeClassFeatSave(source.featText, context);
+  if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
+  const party: ProgressHero[] = [];
+  for (const [index, heroId] of HERO_IDS.entries()) {
+    const hero = projectClassFeatHero(source.party[index], heroId, base);
+    const ledger = saved.ledgers[index], initial: readonly AbilityId[] = INITIAL[heroId];
+    if (!hero || hero.xp !== ledger.xp || !initial.every(id => hero.initialAbilities.includes(id))) return null;
+    const learned = [...initial];
+    for (const { candidateId } of ledger.picks) {
+      const action = implementedAction(base, heroId, candidateId);
+      // Unknown implementations must not make a saved choice disappear; new
+      // entry remains disabled until the exact saved roster is supported.
+      if (!action || learned.includes(action)) return null;
+      learned.push(action);
+    }
+    const { initialAbilities: _, ...row } = hero;
+    party.push({ ...row, learned: learned.sort() });
+  }
+  const projected = projectProgression(party, base);
+  const taunt = projected.abilities['ability:taunt'];
+  const abilities = taunt?.kind === 'taunt' ? { ...projected.abilities, [taunt.id]: { ...taunt, requiredLevel: 2 } }
+    : projected.abilities;
+  // Protect the owned grant table after it becomes a cached content identity.
+  for (const ability of Object.values(abilities)) { Object.freeze(ability.owners); Object.freeze(ability); }
+  const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),
+    // rulesContent incorporates this new-only tag. Even identical action sets
+    // must not be accepted by legacy or by a different mode/run/revision.
+    classFeatBattle: Object.freeze({ version: BATTLE_PREVIEW_VERSION, mode: context.mode, runId: context.runId, revision: context.revision }) });
+  return { catalog, party };
+}
