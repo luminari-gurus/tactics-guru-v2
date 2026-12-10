@@ -243,6 +243,26 @@ three. The saved-confirmation/reload witness resolves both effects through
 the existing battle path, including Mark consumption and Pin expiry. No
 startup, HUD, active-battle save, or ranked integration is enabled.
 
+## Mage mechanics, first increment
+
+F1a under [#744](https://github.com/luminari-gurus/tactics-guru-v2/issues/744)
+exercises **Frost Snare** only from an already-selected, reviewed synthetic
+local ledger. It retains the prior [Mage game adaptation](../signature-abilities.md#mage-progression-165),
+not a named SRD spell. It uses one action on one living hostile at Manhattan
+range 2–4 with clear line of sight. No damage, hit/save roll, cooldown or limited
+use applies. Target movement is blocked until its next accepted turn end or
+until source/target defeat. It cannot stack or refresh an existing movement
+block, and the target can still attack or Wait. This can stop a charging
+opponent, but provides no protection against an enemy already in attack range.
+Magic Missile remains the unchanged starting spell.
+
+An unpicked Mage receives no Frost Snare from level alone under the new policy,
+and both Mage L2 options remain unadmitted by the write authority. The witness
+does not authorize a choice, provide a picker or start a real game. Legacy
+Frost Snare still unlocks automatically at L3. A separate increment will define
+Shield and verify the complete two-option tier before either can be offered or
+persisted as a new player choice. No Shield duration or behavior is assumed here.
+
 ## Compatibility and rollout boundary
 
 1. Create an explicit new progression policy and separate legacy admission/projection **before** enabling the catalog. Existing active local/short-run games must continue with their old saves, learned actions, XP cap and legal commands. Preserve primary/backup bytes and recovery/export on read/validation failure; never "repair" by removing earned actions or auto-choosing replacements. New standing records, direct standalone starts and old ranked replays do not share a mutable global policy.

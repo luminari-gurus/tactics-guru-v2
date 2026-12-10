@@ -66,6 +66,22 @@ function implementedAction(base: ContentCatalog, heroId: HeroId, candidateId: st
   return complete ? FIGHTER_L2.find(([id]) => id === candidateId)?.[1].id ?? null : null;
 }
 
+/**
+ * The already-selected Frost Snare mechanics can be exercised from a reviewed
+ * synthetic ledger. Do not call this from new-choice admission: Mage L2 stays
+ * unavailable as a pair until Shield also has an approved implementation.
+ */
+function projectedFrostSnare(base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
+  if (heroId !== 'mage' || candidateId !== 'class-feat:mage:frost-snare') return null;
+  const expected = attackAbilities['ability:frost_snare'];
+  const profile = Object.hasOwn(base.abilities, expected.id) && base.abilities[expected.id];
+  return profile && profile.id === expected.id && profile.kind === expected.kind &&
+    profile.owners.length === 1 && profile.owners[0] === 'mage' &&
+    profile.requiredLevel === expected.requiredLevel && profile.rangeMin === expected.rangeMin &&
+    profile.rangeMax === expected.rangeMax && profile.target === expected.target && profile.duration === expected.duration
+    ? expected.id : null;
+}
+
 /** Implementation check for the choice authority; it still owns tier, revision and write validity. */
 export function admitClassFeatCombatOption(admission: LocalScope | null, context: ClassFeatSaveContext, base: ContentCatalog,
   heroId: HeroId, candidateId: string): ReturnType<ClassFeatChoiceAuthority['admitOption']> {
@@ -95,7 +111,7 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
     if (!hero || hero.xp !== ledger.xp || !initial.every(id => hero.initialAbilities.includes(id))) return null;
     const learned = [...initial];
     for (const { candidateId } of ledger.picks) {
-      const action = implementedAction(base, heroId, candidateId);
+      const action = implementedAction(base, heroId, candidateId) ?? projectedFrostSnare(base, heroId, candidateId);
       // Unknown implementations must not make a saved choice disappear; new
       // entry remains disabled until the exact saved roster is supported.
       if (!action || learned.includes(action)) return null;
@@ -112,6 +128,8 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
   if (taunt?.kind === 'taunt') abilities[taunt.id] = { ...taunt, requiredLevel: 2 };
   const pin = abilities['ability:pinning_shot'];
   if (pin?.kind === 'pinningShot') abilities[pin.id] = { ...pin, requiredLevel: 2 };
+  const frostSnare = abilities['ability:frost_snare'];
+  if (frostSnare?.kind === 'frostSnare') abilities[frostSnare.id] = { ...frostSnare, requiredLevel: 2 };
   // Protect the owned grant table after it becomes a cached content identity.
   for (const ability of Object.values(abilities)) { Object.freeze(ability.owners); Object.freeze(ability); }
   const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),

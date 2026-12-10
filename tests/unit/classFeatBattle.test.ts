@@ -37,10 +37,11 @@ const ids = ['class-feat:fighter:second-wind','class-feat:fighter:taunt'] as con
 const wait = (unitId:number)=>({type:'endTurn',unitId} as const);
 afterEach(()=>vi.unstubAllGlobals());
 
-function fixture(runId: string = scope.runId) {
-  const expected = { ...scope, runId }, original = { ...context, runId };
-  const encoded=encodeClassFeatSave(pending,original); assert(encoded.ok);
-  const text=encodeShortRunFeatSnapshot({ phase:'preparation', seed:17, revision:4, encounterIndex:2, party,
+function fixture(runId: string = scope.runId, syntheticMagePick?: 'class-feat:mage:frost-snare') {
+  const expected = { ...scope, runId }, original = { ...context, runId, revision:syntheticMagePick?5:4 };
+  const ledgers=syntheticMagePick?[...pending.slice(0,2),{...pending[2],picks:[{earnedTier:2,candidateId:syntheticMagePick}]}]:pending;
+  const encoded=encodeClassFeatSave(ledgers,original); assert(encoded.ok);
+  const text=encodeShortRunFeatSnapshot({ phase:'preparation', seed:17, revision:original.revision, encounterIndex:2, party,
     items:{ offer:null, ownership:emptyItemOwnership(), itemRevision:0 }, featText:encoded.text },expected,runContext);
   assert(text);
   const memory = new Map<string,string>([[RUN_STORAGE_KEYS.primary,text]]);
@@ -178,7 +179,7 @@ it('fails closed on inactive/mixed entry, wrong-class/unsupported options and in
 
   // A structurally valid design choice is not necessarily implemented yet.
   const unsupported=encodeClassFeatSave([...pending.slice(0,2),{...pending[2],
-    picks:[{earnedTier:2,candidateId:'class-feat:mage:frost-snare'}]}],context); assert(unsupported.ok);
+    picks:[{earnedTier:2,candidateId:'class-feat:mage:shield'}]}],context); assert(unsupported.ok);
   expect(decodeClassFeatSave(unsupported.text,context).ok).toBe(true);
   expect(projectClassFeatBattle(admission,{...source,featText:unsupported.text},base)).toBeNull();
   expect(projectClassFeatBattle(admission,{...source,featText:encoded.text},incomplete)).toBeNull();
@@ -293,4 +294,63 @@ it('revokes a Ranger candidate before the existing writer can persist it',async(
   expect(result).toEqual({ok:false,reason:'writeFailed'});
   expect(f.memory.get(RUN_STORAGE_KEYS.primary)).toBe(f.text);
   expect(f.memory.has(RUN_STORAGE_KEYS.backup)).toBe(false);
+});
+
+const snare = { type:'useAbility', unitId:3, abilityId:'ability:frost_snare', target:{unitId:4} } as const;
+const missile = { ...snare, abilityId:'ability:magic_missile' } as const;
+const mageRun='mage-pair', frostCandidate='class-feat:mage:frost-snare', shieldCandidate='class-feat:mage:shield';
+
+it('admits neither Mage L2 option while the pair is incomplete',async()=>{
+  const f=fixture(mageRun), {admission,source}=await f.read();
+  const view=projectClassFeatBattle(admission,source,base); assert(view);
+  expect(view.party[2].learned).toEqual(['ability:basic_attack','ability:magic_missile']);
+  const {fighter,advance}=preparedBattle(view), active=advance(fighter,3);
+  expect(previewAbility(active,missile,view.catalog)).toMatchObject({ok:true,missileCount:1});
+  expect(dispatch(active,snare,view.catalog)).toEqual({ok:false,reason:'unknownAbility'});
+  for (const candidateId of [frostCandidate,shieldCandidate]) {
+    expect(admitClassFeatCombatOption(admission,source.context,base,'mage',candidateId)).toBe('unimplemented');
+    expect(await commitClassFeatChoice(f.authority(),{
+      mode:scope.mode,runId:mageRun,revision:4,heroId:'mage',earnedTier:2,candidateId,
+    })).toEqual({ok:false,reason:'optionNotActive'});
+  }
+  expect(f.memory.get(RUN_STORAGE_KEYS.primary)).toBe(f.text);
+  expect(f.memory.has(RUN_STORAGE_KEYS.backup)).toBe(false);
+});
+
+it('resolves only a selected Frost Snare in a reviewed synthetic Mage ledger',async()=>{
+  const f=fixture(mageRun,frostCandidate), {admission,source}=await f.read();
+  expect(projectClassFeatBattle(null,source,base)).toBeNull();
+  expect(projectClassFeatBattle({...admission,revision:4},source,base)).toBeNull();
+  const view=projectClassFeatBattle(admission,source,base); assert(view);
+  expect(view.party[2].learned).toEqual(['ability:basic_attack','ability:frost_snare','ability:magic_missile']);
+  expect(view.catalog.abilities[snare.abilityId]?.requiredLevel).toBe(2);
+  const {catalog}=view, {initial,fighter,log,advance}=preparedBattle(view);
+  const active=advance(fighter,3);
+  expect(previewAbility(active,missile,catalog)).toMatchObject({ok:true,missileCount:1});
+  expect(dispatch(fighter,{...snare,unitId:1},catalog)).toEqual({ok:false,reason:'abilityNotOwned'});
+  expect(dispatch(active,{...snare,target:{unitId:2}},catalog)).toEqual({ok:false,reason:'sameSide'});
+  expect(dispatch(active,{...snare,target:{unitId:6}},catalog)).toEqual({ok:false,reason:'outOfRange'});
+  expect(previewAbility(active,snare,catalog)).toMatchObject({ok:true,kind:'frostSnare',targetId:4,sourceId:3});
+  const cast=dispatch(active,snare,catalog); assert(cast.ok);
+  expect(cast.state.rng).toEqual(active.rng);
+  expect(cast.state.units.map(unit=>unit.hp)).toEqual(active.units.map(unit=>unit.hp));
+  expect(cast.events).toEqual([{type:'abilityUsed',unitId:3,abilityId:snare.abilityId,target:snare.target},
+    {type:'movementBlocked',unitId:4,sourceId:3,abilityId:snare.abilityId}]);
+  expect(dispatch(cast.state,snare,catalog)).toEqual({ok:false,reason:'alreadyActed'});
+  expect(replayCommandSequence(initial,[...log,snare],catalog)).toMatchObject({ok:true,state:cast.state});
+
+  const next=advance(cast.state,4), move={type:'move',unitId:4,to:{x:0,y:7}} as const;
+  expect(dispatch(next,move,catalog)).toEqual({ok:false,reason:'immobilized'});
+  const expired=dispatch(next,wait(4),catalog); assert(expired.ok);
+  expect(expired.events).toContainEqual({type:'movementBlockExpired',unitId:4,sourceId:3,abilityId:snare.abilityId});
+  expect(dispatch(advance(expired.state,4),move,catalog).ok).toBe(true);
+
+  const profile=base.abilities[snare.abilityId]; assert(profile?.kind==='frostSnare');
+  const altered={...base,abilities:{...base.abilities,[snare.abilityId]:{...profile,rangeMax:5}}};
+  expect(projectClassFeatBattle(admission,source,altered)).toBeNull();
+  expect(profile.requiredLevel).toBe(3);
+  expect(progressHero('mage',60,10,base).learned).not.toContain(snare.abilityId);
+  const legacyParty=HERO_IDS.map(id=>progressHero(id,180,10,base));
+  const legacy=projectProgression(legacyParty,base), original=preparedBattle({catalog:legacy,party:legacyParty});
+  expect(dispatch(original.advance(original.fighter,3),snare,legacy).ok).toBe(true);
 });
