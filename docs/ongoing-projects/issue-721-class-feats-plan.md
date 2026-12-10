@@ -302,11 +302,29 @@ Do not add the bonus to melee, automatic-hit spells or no-roll controls such
 as Mark Target and Pinning Shot. The bonus never stacks with itself.
 
 E1b1 under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)
-proves this passive from an already-selected synthetic local Dungeon ledger.
-The real choice writer and ordinary battle projection do not admit either L4
-candidate yet; [Rapid Shot](https://www.d20srd.org/srd/feats.htm#rapidShot)
-will be implemented and qualified separately before any two-option tier is
-enabled. No new gameplay route, changes to raw content, or ranked admission.
+proves the passive from an already-selected synthetic local Dungeon ledger.
+
+The 3.5E SRD's [Rapid Shot](https://www.d20srd.org/srd/feats.htm#rapidShot)
+adds a ranged attack during a full attack and penalizes each attack by two.
+Its normal Dexterity/Point Blank Shot prerequisite does not become a forced
+path here; either independently viable choice can spend the L4 slot.
+**E1b2** adapts this to one stationary action using both the movement and
+action budgets: the Ranger must not have moved already and cannot move after
+the shot. No five-foot-step, extra turn, or system for variable attack counts.
+Choose one living hostile at High Shot's ordinary Manhattan range 2–5 and
+clear LOS. Fire two ordinary bow arrows in order at **−2 accuracy each**.
+They use normal Power and critical damage, plus ordinary elevation accuracy,
+but not High Shot's signature higher-ground damage bonus. High Shot remains
+the safer hit at a narrow threshold and can combine with movement.
+
+Preflight both seeded d20s before consuming a budget or changing the board.
+Mark bonuses apply once, to arrow one, and a miss still consumes Mark. If
+arrow one defeats the target, do not retarget, damage, log another attack, or
+duplicate the defeat; the second reserved draw remains consumed. If the RNG
+cannot supply both rolls, reject the entire command unchanged. Neither this
+nor the Point Blank Shot witness admits a real L4 selection; a separate
+qualification will prove the implemented pair and any later coexistence.
+No gameplay route, raw content rules, or ranked admission are changed.
 
 ## Mage mechanics, first increment
 
