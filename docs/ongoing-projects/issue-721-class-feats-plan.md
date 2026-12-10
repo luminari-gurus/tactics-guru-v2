@@ -141,8 +141,15 @@ No success is announced on an unverified write. Tests reload synthetic saves
 to reconcile pending or accepted picks. Only already-tagged compatible slots
 are supported; the legacy path, mixed slots, and retained rollback sidecars
 are not rewritten. Fresh-run storage entry, backup recovery UX, active-battle
-serialization and action qualification remain gated before playable rollout. B2c3 must
-qualify the short-run adapter separately. Do not add a parallel writable slot or
+serialization and action qualification remain gated before playable rollout.
+
+B2c3a adds a [separately tagged short-run resting codec](../../src/domain/shortRunFeatEnvelope.ts):
+confirmed level-two entitlement first appears after the second victory, and
+the enclosing save revision advances independently of the encounter boundary.
+Preparation/reward validate against the existing seeded offer and inventory
+rules without persisting a legacy hero projection or resuming active combat.
+B2c3b must qualify confirmation/backup writes through the existing short-run
+slots and origin lock; there is no new writable location or entry point. Do not add a parallel writable slot or
 activate the chooser on a legacy, ranked, standalone or active-combat path.
 
 ## Compatibility and rollout boundary
