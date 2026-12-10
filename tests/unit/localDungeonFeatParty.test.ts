@@ -81,7 +81,7 @@ it('mounts the real Party and chooser at the earned checkpoint, defers, reopens,
   }
   const earned=read();
   expect(earned.heroes.map(hero=>hero.xp)).toEqual([85,85,85]);
-  expect(root.textContent).toContain('2 pending feat picks');
+  expect(root.textContent).toContain('3 pending feat picks');
   const preview=host.beginEncounter(approachLocalFeatEncounter(earned.snapshot).path);assert(preview);
   expect(button('dungeon-feat-party')).toBeNull();
   preview.discard();
@@ -89,7 +89,7 @@ it('mounts the real Party and chooser at the earned checkpoint, defers, reopens,
   button('dungeon-feat-party')!.click();
   expect(button('feat-entry-fighter')?.textContent).toContain('Fighter');
   expect(button('feat-entry-ranger')?.textContent).toContain('Ranger');
-  expect(button('feat-entry-mage')).toBeNull();
+  expect(button('feat-entry-mage')?.textContent).toContain('Mage');
   button('feat-entry-fighter')!.click();
   const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
   const options=()=>dialog.querySelector('.feat-picker')!.querySelectorAll('input');
@@ -123,7 +123,7 @@ it('mounts the real Party and chooser at the earned checkpoint, defers, reopens,
   expect(chosen.snapshot.world.revision).toBe(3);
   expect(chosen.snapshot.party).toEqual(earned.snapshot.party);
   expect(chosen.ledgers.map(ledger=>ledger.picks.map(pick=>pick.candidateId))).toEqual([['class-feat:fighter:second-wind'],[],[]]);
-  expect(root.textContent).toContain('1 pending feat pick');
+  expect(root.textContent).toContain('2 pending feat picks');
   button('feat-picker-defer')!.click();
   expect(ui.active()).toBe(button('dungeon-hero-fighter'));
 
@@ -132,7 +132,24 @@ it('mounts the real Party and chooser at the earned checkpoint, defers, reopens,
   expect(dialog.querySelector('.dungeon-sheet')?.textContent).not.toContain('taunt');
   button('dungeon-sheet-close')!.click();
   button('dungeon-hero-mage')!.click();
-  expect(dialog.querySelector('.dungeon-sheet')?.textContent).toContain('magic missile');
+  const mageSheet=dialog.querySelector('.dungeon-sheet');assert(mageSheet);
+  expect(mageSheet.textContent).toContain('magic missile');
+  const mageLaunch=mageSheet.querySelectorAll('button').find(node=>node.textContent==='Choose Mage feat');assert(mageLaunch);
+  mageLaunch.click();
+  expect(options().map(input=>input.value)).toEqual(['class-feat:mage:frost-snare','class-feat:mage:shield']);
+  expect(dialog.textContent).toContain('start of your second subsequent turn');
+  options()[1].checked=true;options()[1].dispatchEvent(new Event('change'));
+  expect(read().text).toBe(chosen.text);
+  button('feat-picker-confirm')!.click();
+  await vi.waitFor(()=>expect(dialog.textContent).toContain('Learned Shield.'),{interval:10});
+  const mageChosen=read();
+  expect(mageChosen.snapshot.world.revision).toBe(4);
+  expect(mageChosen.ledgers[2].picks).toEqual([{earnedTier:2,candidateId:'class-feat:mage:shield'}]);
+  button('feat-picker-defer')!.click();
+  expect(ui.active()).toBe(button('dungeon-hero-mage'));
+  button('dungeon-hero-mage')!.click();
+  expect(dialog.querySelector('.dungeon-sheet')?.textContent).toContain('magic missile, shield');
+  expect(dialog.querySelector('.dungeon-sheet')?.textContent).not.toContain('frost snare');
   expect(dialog.querySelector('.dungeon-sheet')?.textContent).not.toContain('Choose Mage feat');
   button('dungeon-sheet-close')!.click();
 
@@ -148,7 +165,7 @@ it('mounts the real Party and chooser at the earned checkpoint, defers, reopens,
   granted=false;
   revokeUnderLock();
   await vi.waitFor(()=>expect(dialog.textContent).toContain('No feat pick is currently available.'),{interval:10});
-  expect(read().text).toBe(chosen.text);
+  expect(read().text).toBe(mageChosen.text);
   expect(host.refresh()).toBe(false);
   expect(button('dungeon-feat-party')).toBeNull();
   host.dispose();

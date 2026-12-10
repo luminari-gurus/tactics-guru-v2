@@ -1,4 +1,5 @@
 import type { ContentCatalog, MageShieldAbility } from '../content/types';
+import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
 import type { UnitState } from './types';
 import { hasShape } from './validation';
 
@@ -12,12 +13,13 @@ export const MAGE_SHIELD = Object.freeze({
 const issued = new WeakSet<ContentCatalog>();
 
 /** The selected-ledger projection is the only issuer; this is not a content or replay import. */
-export function bindSyntheticMageShieldCatalog(catalog: ContentCatalog) {
+export function bindMageShieldCatalog(catalog: ContentCatalog) {
   if (!Object.isFrozen(catalog) || !Object.isFrozen(catalog.abilities) || !Object.hasOwn(catalog.abilities,MAGE_SHIELD.id) ||
       catalog.abilities[MAGE_SHIELD.id] !== MAGE_SHIELD) return;
   const {classFeatBattle} = catalog as ContentCatalog & { readonly classFeatBattle?: unknown };
   if (Object.isFrozen(classFeatBattle) && hasShape(classFeatBattle,['version','mode','runId','revision']) &&
-      classFeatBattle.version===SYNTHETIC_MAGE_SHIELD && classFeatBattle.mode==='local-dungeon') issued.add(catalog);
+      (classFeatBattle.version===SYNTHETIC_MAGE_SHIELD || classFeatBattle.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW) &&
+      classFeatBattle.mode==='local-dungeon') issued.add(catalog);
 }
 
 export function scopedMageShieldProfile(catalog: ContentCatalog): MageShieldAbility | null {

@@ -1,6 +1,7 @@
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
 import { HERO_PROGRESSION } from '../../src/content/progression';
+import { readBattleState } from '../../src/domain/battle';
 import { admitClassFeatCombatOption } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { CLASS_FEAT_PROGRESSION_VERSION, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
@@ -8,11 +9,13 @@ import { decodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { clearedDungeonSlots, dungeonSeed } from '../../src/domain/dungeon';
 import { decodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { decodeLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
+import { MAGE_SHIELD, MAGE_SHIELD_CANDIDATE, scopedMageShieldProfile } from '../../src/domain/mageShield';
+import { previewAbility } from '../../src/domain/combat';
 import { createDungeonStorage, createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
-import { localDungeonFeatAuthority, provisionLocalDungeonFeatTestRun } from '../../src/persistence/localDungeonFeatAuthority';
+import { localDungeonFeatTestChoiceAuthority, provisionLocalDungeonFeatTestRun } from '../../src/persistence/localDungeonFeatAuthority';
 import { openLocalDungeonFeatTestEncounter } from '../../src/persistence/localDungeonFeatEncounter';
 import { approachLocalFeatEncounter as approach, playLocalFeatEncounter as play } from '../helpers/localDungeonFeatJourney';
-import { rangerDecision } from '../helpers/playerPolicy';
+import { mageDecision, playerDecision, rangerDecision } from '../helpers/playerPolicy';
 
 const scope = { mode:'local-dungeon', policy:CLASS_FEAT_PROGRESSION_VERSION, runId:'earned-local-feats' } as const;
 const seed = 34;
@@ -32,11 +35,14 @@ function locks(atPrimary: () => void = () => {}) {
   return requests;
 }
 
-async function provision(dungeonSeed = seed) {
+async function provision(dungeonSeed = seed, choiceBase = () => dungeonContent.catalog) {
   const target=createIsolatedDungeonProvisioningStorage();
   expect(await provisionLocalDungeonFeatTestRun(target.storage,scope,dungeonSeed,()=>true)).toBe('committed');
-  const authority = () => localDungeonFeatAuthority(target.storage,scope,{localOnly:()=>true,
-    option:(context,hero,id,featText)=>admitClassFeatCombatOption(context,context,dungeonContent.catalog,hero,id,featText)});
+  const authority = () => {
+    const choice=localDungeonFeatTestChoiceAuthority(target.storage,scope,{localOnly:()=>true,
+      option:(context,hero,id,featText)=>admitClassFeatCombatOption({...scope,revision:context.revision},context,choiceBase(),hero,id,featText)});
+    assert(choice);return choice;
+  };
   async function read() {
     const text = target.inspectBytes().get(primary); assert(text);
     const loaded = decodeLocalDungeonFeatSnapshot(text,scope); assert(loaded);
@@ -88,8 +94,7 @@ it('earns resting XP and only selectable feats through real seeded wins from rev
   expect(earned.ledgers.map(ledger=>nextClassFeatOffer(ledger)?.earnedTier)).toEqual([2,2,2]);
   const choose=(heroId:'fighter'|'ranger'|'mage',candidateId:string,revision:number)=>
     commitClassFeatChoice(authority(),{mode:scope.mode,runId:scope.runId,revision,heroId,earnedTier:2,candidateId});
-  expect(await choose('mage','class-feat:mage:frost-snare',2)).toEqual({ok:false,reason:'optionNotActive'});
-  expect(await choose('mage','class-feat:mage:shield',2)).toEqual({ok:false,reason:'optionNotActive'});
+  expect(await choose('mage','class-feat:mage:forged',2)).toEqual({ok:false,reason:'unknownCandidate'});
   expect(await choose('fighter','class-feat:fighter:second-wind',2)).toEqual({ok:true,revision:3});
   expect(await choose('ranger','class-feat:ranger:pinning-shot',2)).toEqual({ok:false,reason:'stale'});
   expect(await choose('ranger','class-feat:ranger:pinning-shot',3)).toEqual({ok:true,revision:4});
@@ -119,6 +124,84 @@ it('earns resting XP and only selectable feats through real seeded wins from rev
   expect(afterBoss.snapshot.world.revision).toBe(5);
   expect(afterBoss.ledgers.map(ledger=>ledger.picks)).toEqual(chosen.ledgers.map(ledger=>ledger.picks));
   expect(afterBoss.ledgers[0].xp).toBe(175);
+});
+
+const magePair = [['class-feat:mage:frost-snare','ability:frost_snare'],[MAGE_SHIELD_CANDIDATE,MAGE_SHIELD.id]] as const;
+
+it.each(magePair)('earns, saves and uses only %s from the actual isolated Dungeon authority',async(candidateId,abilityId)=>{
+  let catalogForChoice=dungeonContent.catalog, onLock=()=>{};
+  locks(()=>onLock());
+  const {target,read,authority}=await provision(seed,()=>catalogForChoice);
+  async function next() {
+    const resting=await read();
+    const path=approach(resting.snapshot).path;
+    const battle=openLocalDungeonFeatTestEncounter(target.storage,scope,resting.source.checkpoint,path,()=>true);
+    assert(battle);
+    return battle;
+  }
+  const choice={mode:scope.mode,runId:scope.runId,heroId:'mage',earnedTier:2,candidateId} as const;
+  expect(await commitClassFeatChoice(authority(),{...choice,revision:0})).toEqual({ok:false,reason:'noPendingPick'});
+  for (const kind of ['elite','normal']) {
+    const battle=await next();
+    expect(battle.kind).toBe(kind);
+    expect(battle.catalog.abilities['ability:frost_snare']).toBeUndefined();
+    expect(battle.catalog.abilities[MAGE_SHIELD.id]).toBeUndefined();
+    const victory=play(battle);expect(victory.state.outcome).toBe('playerWin');
+    expect(await battle.finish(victory.commands)).toBe('committed');
+  }
+  const earned=await read(), context=earned.source.context;
+  const catalog=dungeonContent.catalog;
+  const missing={...catalog,abilities:{...catalog.abilities}};
+  delete missing.abilities['ability:frost_snare'];
+  const collision={...catalog,abilities:{...catalog.abilities,[MAGE_SHIELD.id]:MAGE_SHIELD}};
+  for (const [id] of magePair) {
+    expect(admitClassFeatCombatOption(context,context,catalog,'mage',id,earned.source.featText)).toBe('admitted');
+    for(const incomplete of [missing,collision])
+      expect(admitClassFeatCombatOption(context,context,incomplete,'mage',id,earned.source.featText)).toBe('unimplemented');
+    expect(admitClassFeatCombatOption({...context,runId:'foreign'},context,catalog,'mage',id,earned.source.featText)).toBe('inactive');
+  }
+  expect(await commitClassFeatChoice(authority(),{...choice,revision:1})).toEqual({ok:false,reason:'stale'});
+  expect(await commitClassFeatChoice(authority(),{...choice,runId:'foreign',revision:2})).toEqual({ok:false,reason:'scopeMismatch'});
+  const beforeWrite=target.inspectBytes();
+  onLock=()=>{catalogForChoice=candidateId===MAGE_SHIELD_CANDIDATE?missing:collision;};
+  expect(await commitClassFeatChoice(authority(),{...choice,revision:2})).toEqual({ok:false,reason:'writeFailed'});
+  expect(target.inspectBytes()).toEqual(beforeWrite);
+  catalogForChoice=catalog;onLock=()=>{};
+  expect(await commitClassFeatChoice(authority(),{...choice,revision:2})).toEqual({ok:true,revision:3});
+  const chosen=await read();
+  const other=magePair.find(([id])=>id!==candidateId)!;
+  expect(await commitClassFeatChoice(authority(),{...choice,candidateId:other[0],revision:3})).toEqual({ok:false,reason:'noPendingPick'});
+  expect(chosen.ledgers[2].picks).toEqual([{earnedTier:2,candidateId}]);
+  expect(chosen.snapshot.party).toEqual(earned.snapshot.party);
+  expect(target.inspectBytes().get(backup)).toBe(earned.text);
+
+  const boss=await next();
+  expect(boss.catalog.abilities[abilityId]?.requiredLevel).toBe(2);
+  expect(boss.catalog.abilities[other[1]]).toBeUndefined();
+  expect(boss.catalog.abilities['ability:magic_missile']).toMatchObject({casterLevel:2,rangeMin:1,rangeMax:5});
+  if(abilityId===MAGE_SHIELD.id) {
+    expect(scopedMageShieldProfile(boss.catalog)).toBe(MAGE_SHIELD);
+    expect(readBattleState(boss.initial,{...boss.catalog}).ok).toBe(false);
+    expect(Object.isFrozen(boss.catalog.maps[boss.initial.mapId].cells[0])).toBe(true);
+    expect(Reflect.set(boss.catalog.heroes.mage.stats,'armorClass',0)).toBe(false);
+  }
+  let used=false;
+  const victory=play(boss,(state,scoped)=>{
+    if (abilityId===MAGE_SHIELD.id && !used) {
+      const unitId=state.initiative[state.activeIndex];
+      const cast={type:'useAbility',unitId,abilityId,target:{unitId}} as const;
+      if(previewAbility(state,cast,scoped).ok) {used=true;return cast;}
+    }
+    const command=abilityId==='ability:frost_snare'?mageDecision(state,scoped,used):playerDecision(state,scoped,true);
+    used ||= command.type==='useAbility' && command.abilityId===abilityId;
+    return command;
+  });
+  expect(used).toBe(true);
+  expect(victory.state.outcome).toBe('playerWin');
+  expect(await boss.finish(victory.commands)).toBe('committed');
+  const finished=await read();
+  expect(finished.snapshot.world.revision).toBe(4);
+  expect(finished.ledgers[2].picks).toEqual(chosen.ledgers[2].picks);
 });
 
 it('cannot mint XP from unbound storage, forged commands, loss, stale scope, or revoked admission',async()=>{

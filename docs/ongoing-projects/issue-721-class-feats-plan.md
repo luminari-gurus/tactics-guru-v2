@@ -232,8 +232,8 @@ throughout an encounter preview and pending writes, checks the exact reviewed
 checkpoint again on Confirm and under the existing writer locks, and renders
 the result from storage. Defer is read-only. Character sheets show only
 confirmed active actions and starting signatures, not legacy auto-unlocks or
-design candidates. Mage's incomplete pair stays unavailable without
-withholding the complete Fighter/Ranger level-two pairs.
+design candidates. The original witness qualified Fighter/Ranger; F1c below
+adds the complete Mage pair to this same development-only path.
 
 The common Party/reward launcher port uses the actual saved phase; a reward
 can supply a character sheet but not a combat start. The first-floor proof
@@ -446,11 +446,30 @@ missile reports a block rather than a rolled result or damage. A synthetic
 enemy-caster fixture exercises the actual engine without giving any production
 enemy the spell.
 
-Only a separately issued synthetic selected-ledger battle can cast or read
-Shield state in this slice. The authored content and ranked identities remain
-unchanged. The ordinary local and short-run chooser do not offer either Mage
-option until the full pair is independently qualified; no runtime entry or
-active-save/replay rollout is implied by the mechanics witness.
+The initial mechanics witness casts and reads Shield only in a separately
+issued synthetic selected-ledger battle. It changes neither authored content
+nor ranked identity.
+
+### Mage L2: qualified local Dungeon pair
+
+F1c offers **Frost Snare** and **Shield** together through the existing issued
+development Dungeon's Party/character-sheet picker. It requires the exact
+pinned Frost Snare and starting Magic Missile profiles, an available Shield
+action ID, a valid unspent Mage L2 entitlement, and an otherwise supported
+roster. Losing either profile between preview and the locked save refuses
+both. The approved Mage pick is persisted atomically with the run revision;
+reopening the same resting checkpoint projects Magic Missile and only the
+selected action. A later slot cannot spend a second Mage L2 option in this
+slice, and the ordinary short-run authority still disallows both.
+
+The shared encounter projection issues Shield against the final catalog,
+after encounter geometry, progression and equipment are applied. Its deeply
+immutable detached view supports preview and deterministic command execution;
+arbitrary copies cannot read or cast Shield. Each test run earns L2 through
+the two seeded encounters, spends a different Mage choice, rereads the saved
+ledger, and resolves only that option during the next victory. The existing
+synthetic incoming-caster witness retains the split/all-blocked missile proof.
+No public start, saved active fight, legacy or ranked identity is changed.
 
 ## Compatibility and rollout boundary
 
