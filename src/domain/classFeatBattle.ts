@@ -10,6 +10,7 @@ import { CLASS_FEAT_PROGRESSION_VERSION, nextClassFeatOffer } from './classFeatP
 import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
 import { bindFighterL4Catalog, LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
 import { bindMageShieldCatalog, MAGE_SHIELD, MAGE_SHIELD_CANDIDATE, SYNTHETIC_MAGE_SHIELD } from './mageShield';
+import { bindManyshotCatalog, MANYSHOT, MANYSHOT_CANDIDATE } from './manyshot';
 import { projectOwnedCatalog } from './items';
 import { projectProgression, type ProgressHero } from './progression';
 import { POWER_ATTACK } from './powerAttack';
@@ -22,7 +23,7 @@ import { isDenseArray } from './validation';
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticFeat = 'frost-snare' | 'shield';
+type SyntheticFeat = 'frost-snare' | 'shield' | 'manyshot';
 type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
 const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
@@ -243,6 +244,14 @@ export function projectSyntheticMageShieldBattle(admission: BattleAdmission | nu
     ? projectBattle(admission,source,base,'shield') : null;
 }
 
+/** Mechanics witness only; the ordinary writer still refuses both Ranger L6 options. */
+export function projectSyntheticRangerManyshotBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
+  return isEntryPhase(source) && rangerL4Available(source.context.mode,base) && !Object.hasOwn(base.abilities,MANYSHOT.id)
+    ? projectBattle(admission,source,base,'manyshot') : null;
+}
+
+const isSyntheticMage = (feat: SyntheticFeat | undefined) => feat==='frost-snare' || feat==='shield';
+
 function isEntryPhase(source: BattleSource) {
   return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
 }
@@ -260,7 +269,7 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
     if (!hasStarterActions(base,heroId)) return null;
     const hero = projectClassFeatHero(source.party[index], heroId, base);
     const ledger = saved.ledgers[index];
-    if (!hero || hero.xp !== ledger.xp) return null;
+    if (!hero || hero.xp !== ledger.xp || (synthetic==='manyshot' && heroId==='ranger' && ledger.picks.length!==3)) return null;
     const learned: AbilityId[] = [...INITIAL[heroId]];
     for (const { candidateId, earnedTier } of ledger.picks) {
       if (!implementedEarnedSlot(heroId,earnedTier)) return null;
@@ -275,9 +284,14 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
         pointBlank = true;
         continue; // The passive deliberately never appears in the action list.
       }
+      if (synthetic==='manyshot' && heroId==='ranger' && candidateId===MANYSHOT_CANDIDATE && earnedTier===6) {
+        learned.push(MANYSHOT.id);
+        projectedSynthetic = true;
+        continue;
+      }
       const witnessAction = synthetic==='frost-snare' ? projectedFrostSnare(base,heroId,candidateId)
         : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : null;
-      const action = heroId==='mage' && synthetic ? witnessAction : regularAction;
+      const action = heroId==='mage' && isSyntheticMage(synthetic) ? witnessAction : regularAction;
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
       // entry remains disabled until the exact saved roster is supported.
@@ -301,7 +315,8 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   // These grants depend on the exact catalog object. Detach before adding
   // gear/scoped abilities, so the final immutable catalog may be shown by the
   // dev host without freezing the caller's maps or accepting mutable clones.
-  const detached = shield || cleave || drivingBash;
+  const manyshot = party[HERO_IDS.indexOf('ranger')].learned.includes(MANYSHOT.id);
+  const detached = shield || cleave || drivingBash || manyshot;
   const authored: ContentCatalog = detached ? JSON.parse(JSON.stringify(base)) : base;
   const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
   const abilities = { ...projected.abilities };
@@ -309,11 +324,12 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const rapidShot = party[HERO_IDS.indexOf('ranger')].learned.includes(RAPID_SHOT.id);
   const rangerL4 = pointBlank || rapidShot;
   // A mechanics-only Mage prototype cannot mint other qualified scopes.
-  if (synthetic && (l4Profiles.length > 0 || rangerL4 || cleave || drivingBash)) return null;
+  if (isSyntheticMage(synthetic) && (l4Profiles.length > 0 || rangerL4 || cleave || drivingBash)) return null;
   if (shield) abilities[MAGE_SHIELD.id] = MAGE_SHIELD;
   if (drivingBash) abilities[DRIVING_BASH.id] = DRIVING_BASH;
   for (const [, profile] of l4Profiles) abilities[profile.id] = profile;
   if (rapidShot) abilities[RAPID_SHOT.id] = RAPID_SHOT;
+  if (manyshot) abilities[MANYSHOT.id] = MANYSHOT;
   if (l4Profiles.length > 0 || rangerL4) {
     // These hero/stat copies belong to this projection. Keep the issued hash
     // stable without freezing data owned by the caller's base catalog.
@@ -344,6 +360,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (shield) bindMageShieldCatalog(catalog);
   if (cleave) bindCleaveCatalog(catalog);
   if (drivingBash) bindDrivingBashCatalog(catalog);
+  if (manyshot) bindManyshotCatalog(catalog);
   return { catalog, party };
 }
 

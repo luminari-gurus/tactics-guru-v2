@@ -1,5 +1,6 @@
 import { attackAbilities } from '../content/abilities';
 import type { Ability, ContentCatalog } from '../content/types';
+import { MANYSHOT, scopedManyshotProfile } from './manyshot';
 import { ownsRangerL4Catalog } from './rangerL4Scope';
 import { RAPID_SHOT, ownsScopedRapidShot } from './rapidShot';
 import type { UnitState } from './types';
@@ -20,14 +21,15 @@ export function ownsScopedPointBlankShot(catalog: ContentCatalog): boolean {
   return Object.hasOwn(catalog,'classFeatPassive') && ownsRangerL4Catalog(catalog);
 }
 
-/** Only the two implemented bow attacks qualify, not every action with range. */
+/** Only the approved bow attacks qualify, not every action with range. */
 export function pointBlankShotBonus(catalog: ContentCatalog, actor: UnitState, abilityId: string,
   profile: Ability, distance: number): 0 | 1 {
   if (actor.side !== 'player' || actor.defId !== POINT_BLANK_SHOT.owner ||
       distance < POINT_BLANK_SHOT.minDistance || distance > POINT_BLANK_SHOT.maxDistance ||
-      (abilityId !== POINT_BLANK_SHOT.abilityId && abilityId !== RAPID_SHOT.id) ||
+      (abilityId !== POINT_BLANK_SHOT.abilityId && abilityId !== RAPID_SHOT.id && abilityId !== MANYSHOT.id) ||
       !ownsScopedPointBlankShot(catalog)) return 0;
   const bow = abilityId === POINT_BLANK_SHOT.abilityId ? supportsPointBlankShot(profile)
-    : profile.kind === RAPID_SHOT.kind && ownsScopedRapidShot(catalog);
+    : abilityId === RAPID_SHOT.id ? profile.kind === RAPID_SHOT.kind && ownsScopedRapidShot(catalog)
+    : profile === scopedManyshotProfile(catalog);
   return bow ? POINT_BLANK_SHOT.bonus : 0;
 }

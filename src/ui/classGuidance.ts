@@ -23,6 +23,7 @@ function skillTip(ability: Ability, hero: HeroId, catalog: ContentCatalog): Clas
   switch (ability.kind) {
     case 'shieldBash': return null;
     case 'rapidShot':
+    case 'manyshot':
     case 'powerAttack':
     case 'mageShield':
     case 'drivingBash':
