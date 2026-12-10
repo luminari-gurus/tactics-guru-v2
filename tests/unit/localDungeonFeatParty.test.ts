@@ -1,15 +1,23 @@
 import { afterEach, assert, expect, it, vi } from 'vitest';
+import { dungeonContent } from '../../src/content/dungeon';
 import { mountLocalDungeonFeatTestParty } from '../../src/app/localDungeonFeatParty';
 import { CLASS_FEAT_PROGRESSION_VERSION } from '../../src/domain/classFeatProgression';
+import { previewAbility } from '../../src/domain/combat';
 import { CLEAVE_CANDIDATE } from '../../src/domain/cleave';
 import { DRIVING_BASH_CANDIDATE } from '../../src/domain/drivingBash';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
+import { clearedDungeonSlots, dungeonSeed, floorMap, stepDungeon } from '../../src/domain/dungeon';
+import { neighbors } from '../../src/domain/exploration';
+import { VAULT_DUNGEON_SLOT } from '../../src/domain/dungeonEncounters';
+import { MAGE_SHIELD, scopedMageShieldProfile } from '../../src/domain/mageShield';
+import { progressHero } from '../../src/domain/progression';
 import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
 import { createDungeonStorage, createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
 import { localDungeonFeatContext, localDungeonFeatTestRevisions, provisionLocalDungeonFeatTestRun } from '../../src/persistence/localDungeonFeatAuthority';
 import { BattleDialogs } from '../../src/ui/dialogs';
 import { approachLocalFeatEncounter, playLocalFeatEncounter } from '../helpers/localDungeonFeatJourney';
 import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
+import { playerDecision } from '../helpers/playerPolicy';
 
 const scope = { mode:'local-dungeon', policy:CLASS_FEAT_PROGRESSION_VERSION, runId:'dev-party-test' } as const;
 const seed=34;
@@ -44,9 +52,9 @@ function setup() {
   };
 }
 
-async function fresh() {
+async function fresh(runSeed=seed) {
   const target=createIsolatedDungeonProvisioningStorage();
-  expect(await provisionLocalDungeonFeatTestRun(target.storage,scope,seed,()=>true)).toBe('committed');
+  expect(await provisionLocalDungeonFeatTestRun(target.storage,scope,runSeed,()=>true)).toBe('committed');
   const read=()=>{
     const text=target.inspectBytes().get(DUNGEON_KEYS.primary);assert(text);
     const saved=decodeLocalDungeonFeatSnapshot(text,scope);assert(saved);
@@ -233,7 +241,7 @@ it.each([[CLEAVE_CANDIDATE,'Cleave'],[DRIVING_BASH_CANDIDATE,'Driving Bash']] as
   expect(await writer.commit(before.checkpoint,()=>text,()=>true)).toBe('committed');
   const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,()=>true);
   const host=mount();assert(host);
-  expect(host.beginEncounter(approachLocalFeatEncounter(fixture.snapshot).path)).toBeNull(); // The L2 encounter cap stays intact.
+  expect(host.beginEncounter(approachLocalFeatEncounter(fixture.snapshot).path)).toBeNull(); // A staged L6 Party still cannot open a combat preview.
   button('dungeon-hero-fighter')!.click();
   const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
   const sheet=dialog.querySelector('.dungeon-sheet');assert(sheet);
@@ -272,4 +280,127 @@ it.each([[CLEAVE_CANDIDATE,'Cleave'],[DRIVING_BASH_CANDIDATE,'Driving Bash']] as
     expect(learned).not.toContain('Passive feats');
   }
   reload.dispose();
+});
+
+it('earns L3 in an actual vault-inclusive first floor, remounts and uses only saved skills in the next win',async()=>{
+  const runSeed=32, ui=setup(), {target,read}=await fresh(runSeed), {button,dialogs}=ui;
+  const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,(requested,seed)=>
+    requested.runId===scope.runId && seed===runSeed);
+  let host=mount(); assert(host);
+  expect(read().heroes.map(hero=>hero.xp)).toEqual([0,0,0]);
+  const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
+
+  for (const [kind,xp] of [['vault',70],['normal',100],['boss',190]] as const) {
+    const before=read(), {path,entry}=approachLocalFeatEncounter(before.snapshot);
+    const encounter=host.beginEncounter(path); assert(encounter);
+    expect(encounter.kind).toBe(kind);
+    expect(encounter.initial.seed).toBe(dungeonSeed(runSeed,1,'battle',entry.encounterEntry!.slot));
+    expect(button('dungeon-feat-party')).toBeNull();
+    const victory=playLocalFeatEncounter(encounter);
+    expect(victory.state.outcome).toBe('playerWin');
+    expect(read().text).toBe(before.text);
+    expect(await encounter.finish(victory.commands)).toBe('committed');
+    expect(await encounter.finish(victory.commands)).toBe('stale');
+    const saved=read();
+    expect(saved.heroes.map(hero=>hero.xp)).toEqual([xp,xp,xp]);
+    expect(saved.snapshot.world).toMatchObject({depth:1,phase:'ready',activeBattle:null,battlefield:null});
+    expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(before.text);
+    if (kind==='vault') {
+      expect(clearedDungeonSlots(saved.snapshot.world.floors[0])).toEqual([VAULT_DUNGEON_SLOT]);
+      button('dungeon-feat-party')!.click();
+      button('feat-entry-mage')!.click();
+      const options=dialog.querySelector('.feat-picker')!.querySelectorAll('input');
+      const shield=options.find(input=>input.value==='class-feat:mage:shield'); assert(shield);
+      shield.checked=true; shield.dispatchEvent(new Event('change'));
+      button('feat-picker-confirm')!.click();
+      await vi.waitFor(()=>expect(dialog.textContent).toContain('Learned Shield.'),{interval:10});
+      button('feat-picker-defer')!.click();
+    }
+  }
+  const earned=read();
+  expect(earned.heroes.map(hero=>[hero.level,hero.maxHp,hero.hp])).toEqual([[3,30,30],[3,22,22],[3,19,19]]);
+  expect(earned.ledgers.map(ledger=>ledger.picks)).toEqual([[],[],[{earnedTier:2,candidateId:'class-feat:mage:shield'}]]);
+  host.dispose();
+  host=mount(); assert(host);
+  expect(read().text).toBe(earned.text);
+  expect(ui.root.textContent).toContain('2 pending feat picks');
+  button('dungeon-hero-fighter')!.click();
+  expect(dialog.querySelector('.dungeon-sheet')?.textContent).toContain('Level 3 · XP 190/360 · Learned: basic attack, guarded strike');
+  expect(dialog.querySelector('.dungeon-sheet')?.textContent).not.toContain('taunt');
+  button('dungeon-sheet-close')!.click();
+  button('dungeon-hero-ranger')!.click();
+  expect(dialog.querySelector('.dungeon-sheet')?.textContent).toContain('Learned: basic attack, high shot');
+  expect(dialog.querySelector('.dungeon-sheet')?.textContent).not.toContain('pinning shot');
+  button('dungeon-sheet-close')!.click();
+  button('dungeon-hero-mage')!.click();
+  expect(dialog.querySelector('.dungeon-sheet')?.textContent).toContain('Learned: basic attack, magic missile, shield');
+  expect(dialog.querySelector('.dungeon-sheet')?.textContent).not.toContain('frost snare');
+  button('dungeon-sheet-close')!.click();
+
+  // The last encounter also crosses the existing adjacent, cleared boss
+  // loot cell; the whole approach remains inside the private adjudication.
+  const ground=earned.snapshot.world.floors[0].loot?.at(-1); assert(ground?.remaining===1);
+  const {world,party}=earned.snapshot;
+  const stepped=stepDungeon({...world,party:party.map(hero=>progressHero(hero.heroId,hero.xp,hero.hp,dungeonContent.catalog))},
+    {id:world.id,depth:world.depth,revision:world.revision,destination:ground.cell});
+  assert(stepped.ok && stepped.state.phase==='ready');
+  expect(stepped.state.floors[0].loot?.at(-1)?.remaining).toBe(0);
+  const next=approachLocalFeatEncounter({...earned.snapshot,world:{...earned.snapshot.world,
+    revision:stepped.state.revision,floors:stepped.state.floors,ownership:stepped.state.ownership,stats:stepped.state.stats}});
+  const elite=host.beginEncounter([ground.cell,...next.path]); assert(elite);
+  expect(elite.kind).toBe('elite');
+  expect(scopedMageShieldProfile(elite.catalog)).toBe(MAGE_SHIELD);
+  expect(elite.catalog.abilities[MAGE_SHIELD.id]).toMatchObject({requiredLevel:2});
+  expect(elite.catalog.abilities['ability:magic_missile']).toMatchObject({casterLevel:3});
+  for(const id of ['ability:second_wind','ability:taunt','ability:pinning_shot','ability:frost_snare'] as const)
+    expect(elite.catalog.abilities[id]).toBeUndefined();
+  let used=false;
+  const victory=playLocalFeatEncounter(elite,(state,catalog,finishTargets)=>{
+    const unitId=state.initiative[state.activeIndex];
+    const shield={type:'useAbility',unitId,abilityId:MAGE_SHIELD.id,target:{unitId}} as const;
+    if (!used && previewAbility(state,shield,catalog).ok) {used=true;return shield;}
+    return playerDecision(state,catalog,finishTargets);
+  });
+  expect(used).toBe(true);
+  expect(victory.state.outcome).toBe('playerWin');
+  expect(read().text).toBe(earned.text);
+  expect(await elite.finish(victory.commands)).toBe('committed');
+  const final=read();
+  expect(final.snapshot.world.ownership).toEqual(stepped.state.ownership);
+  expect(final.snapshot.world.floors[0].loot?.find(({id})=>id===ground.id)?.remaining).toBe(0);
+  expect(final.snapshot.world.floors[0].completed).toBe(4);
+  expect(final.snapshot.world.revision).toBe(earned.snapshot.world.revision+1);
+  expect(final.ledgers.map(ledger=>ledger.picks)).toEqual(earned.ledgers.map(ledger=>ledger.picks));
+  expect(final.heroes.some(hero=>hero.level===3&&hero.xp===245)).toBe(true);
+  for (const hero of final.heroes) {
+    const survivor=!!victory.state.units.find(unit=>unit.defId===hero.heroId)?.hp;
+    expect(hero).toMatchObject({level:3,xp:survivor?245:190});
+  }
+  // Find an actual open cardinal route to the unlocked stairs. Ordinary
+  // Dungeon would travel; the isolated encounter bridge must refuse it.
+  const floor=final.snapshot.world.floors[0], map=floorMap(floor.descriptor), goal=floor.descriptor.downstairs;
+  const queue=[floor.position], parent=new Map<number,number>();
+  parent.set(floor.position,floor.position);
+  for(let index=0;index<queue.length&&!parent.has(goal);index++) {
+    const from=queue[index];
+    for (const cell of neighbors(from,map.width,map.height)) if (map.cells[cell] && !parent.has(cell)) {
+      parent.set(cell,from);
+      queue.push(cell);
+    }
+  }
+  expect(parent.has(goal)).toBe(true);
+  const stairPath:number[]=[];
+  for(let cell=goal;cell!==floor.position;cell=parent.get(cell)!) stairPath.unshift(cell);
+  expect(stairPath.length).toBeGreaterThan(0);
+  let outside:Parameters<typeof stepDungeon>[0]={...final.snapshot.world,party:final.snapshot.party.map(hero=>
+    progressHero(hero.heroId,hero.xp,hero.hp,dungeonContent.catalog))};
+  for(const destination of stairPath) {
+    const moved=stepDungeon(outside,{id:outside.id,depth:outside.depth,revision:outside.revision,destination});
+    assert(moved.ok);
+    outside=moved.state;
+  }
+  expect(outside.depth).toBe(2);
+  expect(host.beginEncounter(stairPath)).toBeNull();
+  expect(read().text).toBe(final.text);
+  host.dispose();
 });

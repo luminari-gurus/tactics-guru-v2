@@ -10,7 +10,7 @@ import { progressionLabel } from '../domain/progression';
 import type { LocalDungeonFeatScope } from '../domain/localDungeonFeatEnvelope';
 import { localDungeonFeatContext, localDungeonFeatTestChoiceAuthority, localDungeonFeatTestRevisions,
   type LocalFeatStorage, type LocalFeatTestGrant } from '../persistence/localDungeonFeatAuthority';
-import { openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
+import { LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT, openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
 import type { BattleDialogs } from '../ui/dialogs';
 import { renderDungeon, type DungeonPresentationMap, type DungeonPresentationSession } from '../ui/dungeon';
 import { DungeonMap } from '../ui/dungeonMap';
@@ -95,7 +95,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     // dev store. The detached encounter's separate first-floor XP ceiling
     // stays in place; mounting cannot mint a higher-level checkpoint.
     return read && read.state.world.depth===1 && read.state.party.every(hero=>
-      hero.xp < CLASS_FEAT_XP_THRESHOLDS[hero.heroId==='fighter'?6:2]) ? read : null;
+      hero.xp < (hero.heroId==='fighter'?CLASS_FEAT_XP_THRESHOLDS[6]:LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT)) ? read : null;
   };
   const option: NonNullable<ReturnType<typeof localDungeonFeatTestChoiceAuthority>>['admitOption'] = (context, hero, id, text) =>
     Object.hasOwn(previewCards,id) && (activity === 'resting' || activity === 'confirming') && hasGrant()

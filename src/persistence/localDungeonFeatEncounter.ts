@@ -18,13 +18,16 @@ import { isDenseArray } from '../domain/validation';
 import { localDungeonFeatContext, localDungeonFeatTestRevisions, type LocalFeatStorage, type LocalFeatTestGrant } from './localDungeonFeatAuthority';
 
 const maxApproachSteps = 128, maxPlayerCommands = 512;
-const firstUnsupportedXp = CLASS_FEAT_XP_THRESHOLDS[2];
+// Floor one can reach L3 only by clearing its real optional vault. L4 and
+// cross-floor travel need a separate qualification before opening this ceiling.
+export const LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT = CLASS_FEAT_XP_THRESHOLDS[3];
 
 function approach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown) {
-  if (snapshot.world.phase !== 'ready' || snapshot.world.depth !== 1 || snapshot.party.some(h => h.xp >= firstUnsupportedXp) ||
+  if (snapshot.world.phase !== 'ready' || snapshot.world.depth !== 1 || snapshot.party.some(h => h.xp >= LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT) ||
       !isDenseArray(destinations, maxApproachSteps) || !destinations.length) return null;
   // A legacy-shaped view is used exclusively for shared overworld/entry geometry.
-  // At L1/L2 the HP curves match. Its learned actions never enter the adjudication.
+  // Through L3 the HP curves match. L3 legacy auto-grants on this transient
+  // geometry view never enter the actual combat catalog or the tagged save.
   let entry: DungeonState = { ...snapshot.world, party: snapshot.party.map(hero =>
     progressHero(hero.heroId, hero.xp, hero.hp, dungeonContent.catalog)) };
   for (const destination of destinations) {
@@ -72,7 +75,7 @@ function restingVictory(scope: LocalDungeonFeatScope, snapshot: LocalDungeonFeat
     const hp = battle.units.find(unit => unit.side === 'player' && unit.defId === hero.heroId)?.hp ?? 0;
     const before = projectClassFeatHero(hero, hero.heroId, dungeonContent.catalog);
     const award = awardClassFeatXp(prior.ledgers[index], xp, hp > 0);
-    if (!before || !award.ok || award.ledger.xp >= firstUnsupportedXp) return null;
+    if (!before || !award.ok || award.ledger.xp >= LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT) return null;
     const after = projectClassFeatHero({ heroId: hero.heroId, xp: award.ledger.xp, hp }, hero.heroId, dungeonContent.catalog);
     if (!after) return null;
     const recovered = hp === 0 ? 0 : after.level > before.level ? after.maxHp : hp + Math.ceil((after.maxHp - hp) / 4);
@@ -108,7 +111,7 @@ export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, exp
     const ordinary = entry && dungeonBattle(entry);
     if (!entry || !ordinary) return null;
     const xp = HERO_PROGRESSION.awards[ordinary.selection.kind];
-    if (current.state.party.some(hero => hero.hp > 0 && hero.xp + xp >= firstUnsupportedXp)) return null;
+    if (current.state.party.some(hero => hero.hp > 0 && hero.xp + xp >= LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT)) return null;
     const context = localDungeonFeatContext(scope, current.state);
     const source = { checkpoint, context, phase: current.state.world.phase, hasActiveBattle: false, featText: current.state.featText, party: current.state.party };
     const base = { ...encounterBattleCatalog(ordinary.selection), maps:ordinary.catalog.maps, enemies:ordinary.catalog.enemies };

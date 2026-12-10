@@ -208,13 +208,23 @@ proof replays a bounded cardinal approach on floor one, uses the real contact
 and seeded map/roster, and rebuilds battle entry from the chosen-only catalog.
 It accepts player commands only and regenerates enemy turns with the existing
 deterministic policy. A caller cannot supply a terminal snapshot, XP, HP,
-reward, or any intermediate combat authority. This narrow proof stops before
-level three and uses ordinary reward XP, living-hero eligibility, level-up
-healing and quarter-missing-HP recovery. It records the real cleared slot and
-ground loot. Revision and ledger updates are one existing-writer transaction;
-the prior exact resting snapshot rotates to backup. The test earns level two,
-confirms only implemented Fighter/Ranger options after reload, and executes
-a selected feat in another seeded victory without losing earlier picks.
+reward, or any intermediate combat authority. It uses ordinary reward XP,
+living-hero eligibility, level-up healing and quarter-missing-HP recovery.
+It records the real cleared slot and ground loot. Revision and ledger updates
+are one existing-writer transaction; the exact prior resting snapshot rotates
+to backup.
+
+The initial proof earned L2 and stopped before L3. The L3 bridge keeps the
+same authority and only allows a depth-one encounter with XP below the L4
+threshold. The three mandatory battles alone award 175 XP, short of L3
+(180 XP). In the reviewed seed-32 witness, the optional vault, normal
+encounter and boss give survivors 190 XP on the same floor. The remounted
+Party retains the Shield choice saved after the vault, while untaken legacy
+L3 actions do not appear. A fourth, seeded Elite encounter uses that saved
+Shield from the L3 roster and picks up existing ground loot during approach.
+Living heroes reach 245 XP; defeated heroes keep their prior XP. Crossing
+the unlocked stairs still cannot start or save an encounter through this
+bridge. It neither proves L4 nor opens unsupported tiers.
 
 An uncommitted preview is disposable. A malformed replay, defeat, stale
 checkpoint or lost grant leaves the last resting save alone. A duplicate
@@ -373,7 +383,7 @@ learned Cleave separately from battle actions. The qualification units
 use a canonical L6 resting fixture in a disposable store, then confirm and
 reload through the actual chooser/writer and exercise each selected effect
 through seeded legal combat. The dev encounter witness still stops before
-L3; this does **not** certify earning L6 from a fresh run or change any
+L4; this does **not** certify earning L6 from a fresh run or change any
 public, short-run or ranked mode.
 
 ## Ranger mechanics, first increment
