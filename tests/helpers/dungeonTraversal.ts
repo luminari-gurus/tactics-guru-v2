@@ -1,7 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import type { DungeonState } from '../../src/domain/dungeon';
 import { encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
-import { generateMap } from '../../src/map/generate';
 import { neighbors, poiCell } from '../../src/domain/exploration';
 import { clearedDungeonSlots, floorMap } from '../../src/domain/dungeon';
 import { dungeonContactDetour } from './dungeonFixtures';

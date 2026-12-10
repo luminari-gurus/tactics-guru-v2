@@ -1,6 +1,6 @@
-import type { MapId, SpawnRecord } from './types';
-import type { EncounterId } from '../domain/run';
-import { hasShape, isDenseArray } from '../domain/validation';
+import type { MapId, SpawnRecord } from './types.ts';
+import type { EncounterId } from '../domain/run.ts';
+import { hasShape, isDenseArray } from '../domain/validation.ts';
 export const generatedBattlefieldSources = {
   'desert-v1': { kind: 'generated', biome: 'desert', generatorVersion: 1, profileVersion: 'desert-v1' },
   'forest-v1': { kind: 'generated', biome: 'forest', generatorVersion: 1, profileVersion: 'forest-v1' },
@@ -51,7 +51,7 @@ export function isBattlefieldSource(input: unknown): input is BattlefieldSource 
 }
 
 /** Unknown encounter definitions must select exactly one supported source and a full stable roster. */
-export function readBattlefieldEncounters(input:unknown,catalog:import('./types').ContentCatalog):
+export function readBattlefieldEncounters(input:unknown,catalog:import('./types.ts').ContentCatalog):
   {ok:true;encounters:readonly BattlefieldEncounter[]}|{ok:false;reason:string} {
   if(!isDenseArray(input,3)||input.length!==3)return {ok:false,reason:'Expected three encounters'};
   const seen=new Set<string>();
@@ -65,7 +65,7 @@ export function readBattlefieldEncounters(input:unknown,catalog:import('./types'
 }
 
 /** The same admission rules also apply to a dungeon pool's individual pairing. */
-export function readBattlefieldEncounter(e: unknown, catalog: import('./types').ContentCatalog):
+export function readBattlefieldEncounter(e: unknown, catalog: import('./types.ts').ContentCatalog):
   {ok:true;encounter:BattlefieldEncounter}|{ok:false;reason:string} {
     if(!hasShape(e,['id','source','roster'])||typeof e.id!=='string'||!/^encounter:[a-z][a-z0-9_]{0,63}$/.test(e.id)||!isBattlefieldSource(e.source))return {ok:false,reason:'Invalid encounter source or ID'};
     if(e.source.kind==='generated'&&generatedBattlefieldMapId(e.id, e.source.profileVersion).length > 68)return {ok:false,reason:'Generated encounter ID exceeds descriptor map limit'};

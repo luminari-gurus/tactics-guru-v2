@@ -199,12 +199,12 @@ projection at L1: Fighter, Ranger and Mage keep their signatures, with zero
 XP, no picks, and no player-facing entry. This L1 start exposes no partially
 implemented feat tier and never connects to ranked or live storage.
 
-### First-floor encounter proof (isolated development only)
+### Bounded encounter proof (isolated development only)
 
 The canonical start issues an in-memory grant to the same isolated store
 handle. Copied/tagged bytes, including bytes written by a generic storage
 initializer, are not enough. From an exact resting checkpoint, the encounter
-proof replays a bounded cardinal approach on floor one, uses the real contact
+proof replays a bounded cardinal approach, uses the real contact
 and seeded map/roster, and rebuilds battle entry from the chosen-only catalog.
 It accepts player commands only and regenerates enemy turns with the existing
 deterministic policy. A caller cannot supply a terminal snapshot, XP, HP,
@@ -214,17 +214,38 @@ It records the real cleared slot and ground loot. Revision and ledger updates
 are one existing-writer transaction; the exact prior resting snapshot rotates
 to backup.
 
-The initial proof earned L2 and stopped before L3. The L3 bridge keeps the
-same authority and only allows a depth-one encounter with XP below the L4
-threshold. The three mandatory battles alone award 175 XP, short of L3
+The initial proof earned L2 and stopped before L3. The first-floor L3 bridge
+originally stopped below the L4 threshold. The three mandatory battles alone award 175 XP, short of L3
 (180 XP). In the reviewed seed-32 witness, the optional vault, normal
 encounter and boss give survivors 190 XP on the same floor. The remounted
 Party retains the Shield choice saved after the vault, while untaken legacy
 L3 actions do not appear. A fourth, seeded Elite encounter uses that saved
 Shield from the L3 roster and picks up existing ground loot during approach.
-Living heroes reach 245 XP; defeated heroes keep their prior XP. Crossing
-the unlocked stairs still cannot start or save an encounter through this
-bridge. It neither proves L4 nor opens unsupported tiers.
+Living heroes reach 245 XP; defeated heroes keep their prior XP.
+
+The floor-two bridge under [#726](https://github.com/luminari-gurus/tactics-guru-v2/issues/726)
+accepts the real unlocked downward stair step only as part of the bounded
+approach to a floor-two encounter. The crossing, new floor, settled loot,
+XP and preserved picks publish together only after the replayed victory,
+in one revision under the existing two locks. No travel-only snapshot,
+active save or ascent is admitted. In the seed-110
+witness, floor one ends at 245 XP for the Fighter and Ranger; the first
+two floor-two wins give them 275 then 365 XP/L4. The Party preserves
+Second Wind and saves Total Defense. The same issued host remount uses
+Total Defense in the next vault victory and finishes floor two at 490 XP.
+The preview exposes only a deeply frozen exact issued catalog when a
+selected scoped L4 effect needs its live grant; the host cannot mutate
+adjudication content. This does not enable any unsupported pairs.
+
+The same earned journey now descends to floor three using the same atomic
+crossing and completes an elite (545 XP) and a boss (635 XP). The surviving
+Fighter reaches L5 at full 42 HP; the defeated Ranger stays at L4/545 XP.
+Reloaded Party shows the same Fighter choices, no new L5 choice, and XP toward
+L6 rather than the legacy 600-XP cap. The Mage can also be inspected at a
+supported L5 checkpoint; that does not qualify the incomplete Mage L4 pair.
+The bridge stops starting encounters as soon as any hero reaches L5. It does
+not start a fourth floor, publish travel alone, persist an active battle or
+earn L6. This is an isolated development witness, not a new playable route.
 
 An uncommitted preview is disposable. A malformed replay, defeat, stale
 checkpoint or lost grant leaves the last resting save alone. A duplicate
@@ -246,7 +267,7 @@ design candidates. The original witness qualified Fighter/Ranger; F1c below
 adds the complete Mage pair to this same development-only path.
 
 The common Party/reward launcher port uses the actual saved phase; a reward
-can supply a character sheet but not a combat start. The first-floor proof
+can supply a character sheet but not a combat start. The current proof
 currently produces ground loot, so the earned DOM witness exercises the
 reachable Party and sheet paths, not a fabricated pending reward. The host's
 map and legacy item/navigation actions are inspect-only; an injected dev
@@ -383,7 +404,7 @@ learned Cleave separately from battle actions. The qualification units
 use a canonical L6 resting fixture in a disposable store, then confirm and
 reload through the actual chooser/writer and exercise each selected effect
 through seeded legal combat. The dev encounter witness still stops before
-L4; this does **not** certify earning L6 from a fresh run or change any
+L5; this does **not** certify earning L6 from a fresh run or change any
 public, short-run or ranked mode.
 
 ## Ranger mechanics, first increment
@@ -470,7 +491,7 @@ catalogs; the issued scope is required to use or replay those effects.
 No game startup, short-run L4 unlock, raw content rules, or ranked admission
 changes are included.
 
-### Ranger L6: Manyshot mechanics only
+### Ranger L6: Manyshot
 
 E2a under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)
 adapts the [3.5e SRD’s Manyshot](https://www.d20srd.org/srd/feats.htm#manyshot)
@@ -493,9 +514,55 @@ or damage reduction system is added, and later tiers do not increase this
 arrow count. A valid L6 choice stands in for tabletop stat and feat
 prerequisites; no earlier choice is required.
 
-Only the exact issued synthetic selected-ledger catalog admits this effect.
-No ordinary writer, player entry, short-run or ranked path is enabled; the
-L6 offer remains closed until Entangle and whole-pair qualification.
+The effect requires the exact issued selected-ledger catalog. E2a
+originally qualified only the isolated mechanics; E2c below connects the
+complete pair to the tagged local Dungeon writer.
+
+### Ranger L6: Entangle
+
+E2b under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)
+adapts [3.5e Entangle](https://www.d20srd.org/srd/spells/entangle.htm), a first-rank
+Ranger spell with a partial Reflex save. Spend one standard action and one
+use per encounter. Choose visible grass or grass-path ground at Manhattan
+range 1–4. The center and its eligible cardinal neighbors form a cross of
+at most five cells. The caster, allies and enemies occupying that foliage
+are all affected. Preview the exact cells and every affected creature, and
+warn before committing if the caster or allies are included.
+
+Roll one d20 + the recipient’s existing Dexterity, DC 12, in ascending
+unit ID order; equality saves, with no special natural faces under the
+game’s save convention. A failed save blocks ordinary movement; a save
+halves move points rounded down. Effects are movement-only and expire on
+that recipient’s next accepted end turn, on source/target defeat or on
+battle end. Attacks, normal action availability and forced movement are
+unchanged. There is no continuing plant zone, terrain replacement, spell
+slot engine, recurring check, separate escape action or effect on units
+entering after the cast. Pinning Shot and Frost Snare remain separate,
+enemy-only movement blocks. Exact replay stages all the saves before
+spending the action/use or changing a unit.
+
+The chooser discloses **requires vegetation** before a permanent pick.
+A battlefield with no grass or grass path (including generated sand/rock
+desert) has no legal cast; no action, use or dice are spent. Empty foliage
+(no living creature in the affected cross) also rejects without spending.
+The effect requires the exact issued selected-ledger catalog.
+
+### Ranger L6: paired qualification
+
+E2c under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)
+qualifies Manyshot and Entangle together in the tagged development-only
+Dungeon Party, using the existing two-lock writer. The current slot and
+whole prior roster must still project; drift or an occupied reserved
+action ID blocks both. Unused L2/L4 choices can spend the L6 slot instead.
+The same isolated Party exposes the already qualified L4 pair, and lists
+selected Point Blank Shot as a passive instead of an action. Only the
+persisted selection is learned when the host remounts.
+
+The units stage an explicitly labelled canonical L6 resting fixture in an
+issued disposable store, choose each alternative separately, and exercise
+only the saved choice with legal seeded commands from its reread catalog.
+The earned encounter bridge still stops before L5: this does not verify
+earning L6, and does not enable public, short-run or ranked access.
 
 ## Mage mechanics, first increment
 

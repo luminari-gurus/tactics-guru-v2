@@ -2,6 +2,7 @@ import type { HeroId } from '../content/types';
 import type { ItemDef } from '../content/itemTypes';
 import { itemEffectText } from './itemEffectText';
 import type { ItemCommand } from '../domain/items';
+import type { RunState } from '../domain/run';
 import { progressionLabel } from '../domain/progression';
 import { preparationItemTarget, projectItemCatalog } from '../domain/items';
 import type { RunItemSession } from '../app/RunItemSession';
@@ -13,7 +14,11 @@ const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '') => {
   const node = document.createElement(tag); node.textContent = text; return node;
 };
 const heroLabel = (id: HeroId) => id[0].toUpperCase() + id.slice(1);
-const encounterLabel = (id: string) => id.split(':').at(-1)!.split('_').map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
+export function runEncounterLabel(run: RunState): string {
+  const id = run.encounters[run.encounterIndex];
+  const name = id.slice('encounter:'.length).split('_').map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
+  return `Encounter ${run.encounterIndex + 1} of ${run.encounters.length} · ${name}`;
+}
 
 /** Mount once per flow, dispose before replacement. Caller owns the sole modal instance. */
 export function mountRunItems(root: HTMLElement, session: RunItemSession, dialogs: BattleDialogs, featEntry?: ShortRunFeatEntryPort) {
@@ -50,7 +55,7 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
     const title = element('h1', run.phase === 'reward' ? 'Choose one reward' : 'Party items');
     title.tabIndex = -1;
     const phase = activeBattle ? 'Battle in progress' : run.phase === 'battle' ? 'Prepare party' : run.phase === 'reward' ? 'Reward choice' : run.phase === 'victory' ? 'Victory' : 'Defeat';
-    const description = element('p', `Encounter ${run.encounterIndex + 1} of 3 · ${encounterLabel(run.encounters[run.encounterIndex])} · ${phase}`);
+    const description = element('p', `${runEncounterLabel(run)} · ${phase}`);
     const status = element('p', session.status); status.setAttribute('role', 'status'); status.id = 'run-item-status';
     const allowed = !activeBattle && (run.phase === 'reward' || run.phase === 'battle' && run.encounterIndex > 0);
     const unavailable = allowed ? '' : activeBattle ? 'Items are unavailable during a battle.' : 'Items are unavailable in this phase.';
@@ -78,8 +83,9 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
       const pending = feats?.offers.find(offer => offer.heroId === hero.heroId)?.remaining;
       party.append(element('p', `${heroLabel(hero.heroId)}: ${displayedHp}/${stats.maxHp} HP · ${progressionLabel(hero)}${displayedHp === 0 ? ' · Defeated' : ''} · Accuracy ${stats.accuracy} · Armor class ${stats.armorClass} · Charm: ${owned ? session.context.items[owned.itemId].label : 'none'}${pending ? ` · ${pendingFeatLabel(pending)}` : ''}`));
     }
-    const rewards = element('section'); rewards.setAttribute('aria-label', 'Rewards');
+    const sections = [party];
     if (items.offer) {
+      const rewards = element('section'); rewards.setAttribute('aria-label', 'Rewards');
       rewards.append(element('h2', 'Claim one item'));
       for (const option of items.offer.options) {
         const def = session.context.items[option.itemId];
@@ -88,6 +94,7 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
         claim.disabled = !allowed;
         const row = element('div'); row.append(element('p', `${def.label} · ${itemEffectText(def)}`), claim); rewards.append(row);
       }
+      sections.push(rewards);
     }
     const inventory = element('section'); inventory.setAttribute('aria-label', 'Owned items'); inventory.append(element('h2', 'Owned items'));
     if (!ownership.consumables.length && !ownership.equipment.length) inventory.append(element('p', 'No owned items yet.'));
@@ -132,7 +139,7 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
       if (!assignment) row.append(select);
       row.append(equip); inventory.append(row);
     }
-    root.replaceChildren(title, description, status, element('p', unavailable || 'Items may be used now, before the next battle starts.'), party, rewards, inventory);
+    root.replaceChildren(title, description, status, element('p', unavailable || 'Items may be used now, before the next battle starts.'), ...sections, inventory);
   };
   session.onChange = render;
   render();

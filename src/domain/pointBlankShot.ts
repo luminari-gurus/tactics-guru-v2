@@ -1,9 +1,9 @@
-import { attackAbilities } from '../content/abilities';
-import type { Ability, ContentCatalog } from '../content/types';
-import { MANYSHOT, scopedManyshotProfile } from './manyshot';
-import { ownsRangerL4Catalog } from './rangerL4Scope';
-import { RAPID_SHOT, ownsScopedRapidShot } from './rapidShot';
-import type { UnitState } from './types';
+import { attackAbilities } from '../content/abilities.ts';
+import type { Ability, ContentCatalog } from '../content/types.ts';
+import { MANYSHOT, scopedManyshotProfile } from './manyshot.ts';
+import { ownsRangerL4Catalog } from './rangerL4Scope.ts';
+import { RAPID_SHOT, ownsScopedRapidShot } from './rapidShot.ts';
+import type { UnitState } from './types.ts';
 
 const HIGH_SHOT = attackAbilities['ability:high_shot'];
 export const POINT_BLANK_SHOT = Object.freeze({

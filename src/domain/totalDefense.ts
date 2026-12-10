@@ -1,6 +1,6 @@
-import type { ContentCatalog, TotalDefenseAbility } from '../content/types';
-import { ownsFighterL4Catalog } from './fighterL4Scope';
-import { hasShape, isDenseArray } from './validation';
+import type { ContentCatalog, TotalDefenseAbility } from '../content/types.ts';
+import { ownsFighterL4Catalog } from './fighterL4Scope.ts';
+import { hasShape, isDenseArray } from './validation.ts';
 
 export const TOTAL_DEFENSE = Object.freeze({
   id:'ability:total_defense', kind:'totalDefense', owners:Object.freeze(['fighter'] as const),

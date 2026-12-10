@@ -5,6 +5,7 @@ import { poiCell } from '../domain/exploration';
 import { dungeonContent } from '../content/dungeon';
 import { dungeonBoundary, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
 import type { DungeonSession } from '../app/DungeonSession';
+import { otherModeHref } from '../app/routes';
 import { EQUIPMENT_SLOTS, ITEM_BOUNDS } from '../content/itemTypes';
 import type { HeroId } from '../content/types';
 import { preparationItemTarget, projectOwnedCatalog } from '../domain/items';
@@ -342,7 +343,16 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     if(actions.recover)after.append(button('Save recovery',actions.recover,false,'dungeon-recovery'));
     if(actions.restart)after.append(button('Start new dungeon',actions.restart,false,'dungeon-restart'));
     if(actions.end)after.append(button('End Run',actions.end,false,'dungeon-end-run'));
-    if(!actions.inspectOnly){const nav=el('nav');for(const [path,label] of [['run','Three-battle scenario'],['battle','Single battle'],['map','Map prototype']]){const a=el('a',label);a.href=`${import.meta.env.BASE_URL}${path}`;a.id=`dungeon-link-${path}`;nav.append(a);}after.append(nav);}
+    if (!actions.inspectOnly) {
+      const nav = el('nav');
+      for (const [mode, label] of [['run', 'Three-battle scenario'], ['battle', 'Single battle'], ['map', 'Map prototype']] as const) {
+        const link = el('a', label);
+        link.href = otherModeHref(mode, import.meta.env.BASE_URL);
+        link.id = `dungeon-link-${mode}`;
+        nav.append(link);
+      }
+      after.append(nav);
+    }
   }
   mapView.fitPendingViewport();
   if (active && focusId && (document.activeElement !== active || active.matches(':disabled'))) {

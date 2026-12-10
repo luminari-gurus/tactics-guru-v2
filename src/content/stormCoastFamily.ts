@@ -1,6 +1,6 @@
-import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants';
-import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types';
-import { BOSS_SPRITE_CANVAS } from '../geometry/canopy';
+import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants.ts';
+import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types.ts';
+import { BOSS_SPRITE_CANVAS } from '../geometry/canopy.ts';
 
 export const STORM_COAST_FAMILY_IDS = [
   'salt_rat', 'tide_crab', 'gull_harrier', 'net_caster', 'stormcaller_acolyte',
@@ -14,7 +14,6 @@ export const STORM_COAST_FAMILY_MELEE_IDS = [
 ] as const;
 export const STORM_COAST_BOSS_IDS = ['admiral_blackwake'] as const;
 type FamilyId = typeof STORM_COAST_FAMILY_IDS[number];
-type Illustrated = { readonly origin: 'canonical'; readonly repository: string; readonly revision: string; readonly rightsNote: string };
 
 const rightsNote = 'Canonical project artwork from owner repository. No per-file third-party license or generation method recorded; no third-party license asserted.';
 const illustrated = {

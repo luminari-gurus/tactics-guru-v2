@@ -1,7 +1,7 @@
-import type { ContentCatalog } from '../content/types';
-import { contentVersion } from './battle';
-import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
-import { hasShape } from './validation';
+import type { ContentCatalog } from '../content/types.ts';
+import { contentVersion } from './battle.ts';
+import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope.ts';
+import { hasShape } from './validation.ts';
 
 const issued = new WeakMap<object, string>();
 

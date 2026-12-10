@@ -2,20 +2,29 @@ import { afterEach, assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
 import { mountLocalDungeonFeatTestParty } from '../../src/app/localDungeonFeatParty';
 import { CLASS_FEAT_PROGRESSION_VERSION } from '../../src/domain/classFeatProgression';
+import { projectClassFeatBattle } from '../../src/domain/classFeatBattle';
+import { ENTANGLE, ENTANGLE_CANDIDATE, scopedEntangleProfile } from '../../src/domain/entangle';
+import { MANYSHOT, MANYSHOT_CANDIDATE, scopedManyshotProfile } from '../../src/domain/manyshot';
+import { POINT_BLANK_SHOT } from '../../src/domain/pointBlankShot';
+import { rollDie } from '../../src/domain/rng';
+import { dispatch, replayCommandSequence } from '../../src/domain/turns';
+import type { Command } from '../../src/domain/types';
 import { previewAbility } from '../../src/domain/combat';
 import { CLEAVE_CANDIDATE } from '../../src/domain/cleave';
 import { DRIVING_BASH_CANDIDATE } from '../../src/domain/drivingBash';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
-import { clearedDungeonSlots, dungeonSeed, floorMap, stepDungeon } from '../../src/domain/dungeon';
-import { neighbors } from '../../src/domain/exploration';
+import { clearedDungeonSlots, dungeonSeed, initializeDungeonBattle, stepDungeon } from '../../src/domain/dungeon';
 import { VAULT_DUNGEON_SLOT } from '../../src/domain/dungeonEncounters';
 import { MAGE_SHIELD, scopedMageShieldProfile } from '../../src/domain/mageShield';
+import { scopedTotalDefenseProfile, TOTAL_DEFENSE } from '../../src/domain/totalDefense';
 import { progressHero } from '../../src/domain/progression';
+import { decodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
 import { createDungeonStorage, createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
-import { localDungeonFeatContext, localDungeonFeatTestRevisions, provisionLocalDungeonFeatTestRun } from '../../src/persistence/localDungeonFeatAuthority';
+import { localDungeonFeatContext, localDungeonFeatTestRevisions, provisionLocalDungeonFeatTestRun, type LocalFeatTestGrant } from '../../src/persistence/localDungeonFeatAuthority';
+import { openLocalDungeonFeatTestEncounter } from '../../src/persistence/localDungeonFeatEncounter';
 import { BattleDialogs } from '../../src/ui/dialogs';
-import { approachLocalFeatEncounter, playLocalFeatEncounter } from '../helpers/localDungeonFeatJourney';
+import { approachLocalFeatEncounter, descendLocalFeatJourney, playLocalFeatEncounter } from '../helpers/localDungeonFeatJourney';
 import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
 import { playerDecision } from '../helpers/playerPolicy';
 
@@ -376,31 +385,309 @@ it('earns L3 in an actual vault-inclusive first floor, remounts and uses only sa
     const survivor=!!victory.state.units.find(unit=>unit.defId===hero.heroId)?.hp;
     expect(hero).toMatchObject({level:3,xp:survivor?245:190});
   }
-  // Find an actual open cardinal route to the unlocked stairs. Ordinary
-  // Dungeon would travel; the isolated encounter bridge must refuse it.
-  const floor=final.snapshot.world.floors[0], map=floorMap(floor.descriptor), goal=floor.descriptor.downstairs;
-  const queue=[floor.position], parent=new Map<number,number>();
-  parent.set(floor.position,floor.position);
-  for(let index=0;index<queue.length&&!parent.has(goal);index++) {
-    const from=queue[index];
-    for (const cell of neighbors(from,map.width,map.height)) if (map.cells[cell] && !parent.has(cell)) {
-      parent.set(cell,from);
-      queue.push(cell);
-    }
-  }
-  expect(parent.has(goal)).toBe(true);
-  const stairPath:number[]=[];
-  for(let cell=goal;cell!==floor.position;cell=parent.get(cell)!) stairPath.unshift(cell);
-  expect(stairPath.length).toBeGreaterThan(0);
-  let outside:Parameters<typeof stepDungeon>[0]={...final.snapshot.world,party:final.snapshot.party.map(hero=>
-    progressHero(hero.heroId,hero.xp,hero.hp,dungeonContent.catalog))};
-  for(const destination of stairPath) {
-    const moved=stepDungeon(outside,{id:outside.id,depth:outside.depth,revision:outside.revision,destination});
-    assert(moved.ok);
-    outside=moved.state;
-  }
-  expect(outside.depth).toBe(2);
-  expect(host.beginEncounter(stairPath)).toBeNull();
+  // Ordinary Dungeon travels; the bridge does not persist travel alone.
+  const stairs=descendLocalFeatJourney(final.snapshot);
+  expect(stairs.snapshot.world.depth).toBe(2);
+  expect(host.beginEncounter(stairs.path)).toBeNull();
   expect(read().text).toBe(final.text);
   host.dispose();
+});
+
+// Ten legal encounters and one retried crossing can exceed the default
+// timeout while the rest of the verification suite runs in parallel.
+it('atomically earns L4 then L5 on real floors and retains only the saved Fighter choices',async()=>{
+  const runSeed=110, ui=setup(), {target,read}=await fresh(runSeed), {button,dialogs}=ui;
+  let allow=true;
+  const grant:LocalFeatTestGrant=(request,seed)=>allow&&request.runId===scope.runId&&
+    request.policy===scope.policy&&request.mode===scope.mode&&seed===runSeed;
+  const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,grant);
+  let host=mount(); assert(host);
+  const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
+  const chooseFighter=async(candidate:string,label:string)=>{
+    button('dungeon-feat-party')!.click();
+    button('feat-entry-fighter')!.click();
+    const option=dialog.querySelector('.feat-picker')!.querySelectorAll('input').find(input=>input.value===candidate);
+    assert(option);
+    option.checked=true; option.dispatchEvent(new Event('change'));
+    button('feat-picker-confirm')!.click();
+    await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+    button('feat-picker-defer')!.click();
+  };
+  const previewNext=(kind:string)=>{
+    const before=read(), path=approachLocalFeatEncounter(before.snapshot).path;
+    const encounter=host!.beginEncounter(path); assert(encounter);
+    expect(encounter.kind).toBe(kind);
+    return encounter;
+  };
+  const win=async(encounter:ReturnType<typeof previewNext>, decide?:Parameters<typeof playLocalFeatEncounter>[1])=>{
+    const victory=playLocalFeatEncounter(encounter,decide);
+    expect(victory.state.outcome).toBe('playerWin');
+    expect(await encounter.finish(victory.commands)).toBe('committed');
+  };
+
+  expect(read().heroes.map(({xp})=>xp)).toEqual([0,0,0]);
+  for (const kind of ['vault','elite','boss','normal']) {
+    await win(previewNext(kind));
+    if (kind==='vault') await chooseFighter('class-feat:fighter:second-wind','Second Wind');
+  }
+  const before=read(), checkpoint=localDungeonFeatTestRevisions(target.storage,scope)?.read()?.checkpoint;
+  assert(checkpoint);
+  expect(before.heroes.map(({xp})=>xp)).toEqual([245,245,0]);
+  const stairs=descendLocalFeatJourney(before.snapshot), entry=approachLocalFeatEncounter(stairs.snapshot);
+  const cross=[...stairs.path,...entry.path], savedBytes=target.inspectBytes();
+  expect(entry.entry.depth).toBe(2);
+  expect(host.beginEncounter(stairs.path)).toBeNull();
+  const abandoned=host.beginEncounter(cross); assert(abandoned);
+  abandoned.discard();
+  expect(await abandoned.finish([])).toBe('stale');
+  const failed=host.beginEncounter(cross); assert(failed);
+  expect(await failed.finish([])).toBe('invalidVictory');
+  expect(target.inspectBytes()).toEqual(savedBytes);
+
+  const racing=openLocalDungeonFeatTestEncounter(target.storage,scope,checkpoint,cross,grant); assert(racing);
+  const staged=host.beginEncounter(cross); assert(staged);
+  expect(staged.kind).toBe('normal');
+  expect(staged.initial.seed).toBe(dungeonSeed(runSeed,2,'battle',entry.entry.encounterEntry!.slot));
+  expect(staged.catalog.abilities['ability:second_wind']).toBeDefined();
+  expect(staged.catalog.abilities[TOTAL_DEFENSE.id]).toBeUndefined();
+  const victory=playLocalFeatEncounter(staged);
+  expect(victory.state.outcome).toBe('playerWin');
+  const release=ui.hold(), settling=staged.finish(victory.commands);
+  try {
+    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    allow=false;
+  } finally { release(); }
+  expect(await settling).toBe('failed');
+  expect(target.inspectBytes()).toEqual(savedBytes);
+
+  allow=true; expect(host.refresh()).toBe(true);
+  const crossing=host.beginEncounter(cross); assert(crossing);
+  expect(read().snapshot.world.depth).toBe(1);
+  expect(await crossing.finish(victory.commands)).toBe('committed');
+  expect(await racing.finish(victory.commands)).toBe('stale');
+  const second=read();
+  expect(second.snapshot.world).toMatchObject({depth:2,revision:before.snapshot.world.revision+1,phase:'ready',activeBattle:null,battlefield:null});
+  expect(second.snapshot.world.floors.map(({completed})=>completed)).toEqual([4,1]);
+  expect(second.heroes.map(({xp})=>xp)).toEqual([275,275,0]);
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(before.text);
+  expect(decodeDungeon(second.text).ok).toBe(false);
+  await win(previewNext('boss'));
+  const earned=read();
+  expect(earned.heroes.map(({level,xp})=>[level,xp])).toEqual([[4,365],[4,365],[1,0]]);
+  expect(earned.ledgers[0].picks).toEqual([{earnedTier:2,candidateId:'class-feat:fighter:second-wind'}]);
+  button('dungeon-feat-party')!.click();
+  expect(button('feat-entry-fighter')).not.toBeNull();
+  expect(button('feat-entry-ranger')?.textContent).toContain('2 pending feat picks');
+  expect(button('feat-entry-mage')).toBeNull();
+  button('feat-entry-close')!.click();
+  await chooseFighter('class-feat:fighter:total-defense','Total Defense');
+  const chosen=read();
+  expect(chosen.ledgers[0].picks.at(-1)).toEqual({earnedTier:4,candidateId:'class-feat:fighter:total-defense'});
+  host.dispose();
+  host=mount(); assert(host);
+  button('dungeon-hero-fighter')!.click();
+  expect(dialog.querySelector('.dungeon-sheet')?.textContent).toContain(
+    'Level 4 · XP 365/600 · Learned: basic attack, guarded strike, second wind, total defense');
+  button('dungeon-sheet-close')!.click();
+
+  const vault=previewNext('vault');
+  expect(scopedTotalDefenseProfile(vault.catalog)).toBe(TOTAL_DEFENSE);
+  expect(Object.isFrozen(vault.catalog.maps[vault.initial.mapId].cells[0])).toBe(true);
+  expect(vault.catalog.abilities['ability:power_attack']).toBeUndefined();
+  expect(vault.catalog.abilities['ability:taunt']).toBeUndefined();
+  let defended=false, attackTurns=0;
+  await win(vault,(state,catalog,finishTargets)=>{
+    const unitId=state.initiative[state.activeIndex];
+    const stance={type:'useAbility',unitId,abilityId:TOTAL_DEFENSE.id,target:{unitId}} as const;
+    const plan=playerDecision(state,catalog,finishTargets);
+    // Finish the opening exchanges before spending the Fighter's action on defense.
+    if (!defended && plan.type==='useAbility' && previewAbility(state,stance,catalog).ok && ++attackTurns===5) {
+      defended=true;
+      return stance;
+    }
+    return plan;
+  });
+  expect(defended).toBe(true);
+  await win(previewNext('elite'));
+  const final=read();
+  expect(final.heroes.map(({level,xp})=>[level,xp])).toEqual([[4,490],[4,490],[1,0]]);
+  expect(final.ledgers[0].picks).toEqual(chosen.ledgers[0].picks);
+  const third=descendLocalFeatJourney(final.snapshot), thirdBattle=approachLocalFeatEncounter(third.snapshot);
+  const thirdCross=[...third.path,...thirdBattle.path], beforeThird=target.inspectBytes();
+  expect(thirdBattle.entry.depth).toBe(3);
+  expect(host.beginEncounter(third.path)).toBeNull();
+  const thirdPreview=host.beginEncounter(thirdCross); assert(thirdPreview);
+  expect(thirdPreview.kind).toBe('elite');
+  expect(thirdPreview.initial.seed).toBe(dungeonSeed(runSeed,3,'battle',thirdBattle.entry.encounterEntry!.slot));
+  expect(target.inspectBytes()).toEqual(beforeThird);
+  await win(thirdPreview);
+  const thirdRest=read();
+  expect(thirdRest.snapshot.world).toMatchObject({depth:3,revision:final.snapshot.world.revision+1,phase:'ready',activeBattle:null,battlefield:null});
+  expect(thirdRest.snapshot.world.floors.map(({completed})=>completed)).toEqual([4,4,1]);
+  expect(thirdRest.heroes.map(({xp})=>xp)).toEqual([545,545,0]);
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(final.text);
+
+  await win(previewNext('boss'));
+  const l5=read(), checkpointL5=localDungeonFeatTestRevisions(target.storage,scope)?.read()?.checkpoint;
+  assert(checkpointL5);
+  expect(l5.heroes.map(({level,xp,hp})=>[level,xp,hp])).toEqual([[5,635,42],[4,545,0],[1,0,0]]);
+  expect(l5.snapshot.world).toMatchObject({depth:3,revision:thirdRest.snapshot.world.revision+1,phase:'ready',activeBattle:null,battlefield:null});
+  expect(l5.snapshot.world.floors.map(({completed})=>completed)).toEqual([4,4,2]);
+  expect(l5.ledgers.map(({picks})=>picks)).toEqual(thirdRest.ledgers.map(({picks})=>picks));
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(thirdRest.text);
+  expect(decodeDungeon(l5.text).ok).toBe(false);
+  host.dispose();
+  host=mount(); assert(host);
+  button('dungeon-hero-fighter')!.click();
+  const fighterSheet=dialog.querySelector('.dungeon-sheet')?.textContent;
+  expect(fighterSheet).toContain('Level 5 · XP 635/840 · Learned: basic attack, guarded strike, second wind, total defense');
+  expect(fighterSheet).not.toContain('Choose Fighter feat');
+  button('dungeon-sheet-close')!.click();
+  // Plan coordinates against the cleared L5 floor using a legal transient
+  // geometry roster; the real host still sees the untouched tagged L5 save.
+  const remaining=approachLocalFeatEncounter({...l5.snapshot,party:thirdRest.snapshot.party}).path;
+  const finalBytes=target.inspectBytes();
+  expect(host.beginEncounter(remaining)).toBeNull();
+  expect(openLocalDungeonFeatTestEncounter(target.storage,scope,checkpointL5,remaining,grant)).toBeNull();
+  expect(target.inspectBytes()).toEqual(finalBytes);
+  host.dispose();
+},15_000);
+
+it('inspects an L5 Mage without granting the unsupported L4 pair or further encounter entry',async()=>{
+  const ui=setup(), {target,read}=await fresh(), {button,dialogs}=ui;
+  const writer=localDungeonFeatTestRevisions(target.storage,scope); assert(writer);
+  const current=writer.read(); assert(current);
+  // A canonical staged checkpoint covers the other class's inspection guard;
+  // the seeded floor-three journey above is the actual L5 earning witness.
+  const fixture=read(), party=fixture.snapshot.party.map(hero=>hero.heroId==='mage'?{...hero,xp:635}:hero);
+  const context={...scope,revision:1,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const feats=encodeClassFeatSave(fixture.ledgers.map(ledger=>ledger.heroId==='mage'?{...ledger,xp:635,picks:[
+    {earnedTier:2,candidateId:'class-feat:mage:shield'},
+  ]}:ledger),context); assert(feats.ok);
+  const staged=encodeLocalDungeonFeatSnapshot({...fixture.snapshot,party,featText:feats.text,world:{...fixture.snapshot.world,revision:1}},scope);
+  assert(staged);
+  expect(await writer.commit(current.checkpoint,()=>staged,()=>true)).toBe('committed');
+  const host=mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,()=>true); assert(host);
+  expect(button('dungeon-feat-party')).toBeNull();
+  button('dungeon-hero-mage')!.click();
+  const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
+  const sheet=dialog.querySelector('.dungeon-sheet')?.textContent;
+  expect(sheet).toContain('Level 5 · XP 635/840 · Learned: basic attack, magic missile, shield');
+  expect(sheet).not.toContain('Choose Mage feat');
+  button('dungeon-sheet-close')!.click();
+  expect(host.beginEncounter(approachLocalFeatEncounter(fixture.snapshot).path)).toBeNull();
+  expect(read().text).toBe(staged);
+  host.dispose();
+});
+
+it.each([[MANYSHOT_CANDIDATE,'Manyshot',MANYSHOT.id],[ENTANGLE_CANDIDATE,'Entangle',ENTANGLE.id]] as const)(
+  'qualifies both Ranger L6 cards, then saves, remounts and executes only %s', async(candidateId,label,abilityId)=>{
+  const ui=setup(),{target,read}=await fresh(),{button,dialogs}=ui;
+  const writer=localDungeonFeatTestRevisions(target.storage,scope);assert(writer);
+  const before=writer.read(); assert(before);
+  // Test fixture only: staging a canonical resting L6 checkpoint does not
+  // assert that a player can earn L6 through the current dev encounter bridge.
+  const fixture=read(), party=fixture.snapshot.party.map(hero=>hero.heroId==='ranger'?{...hero,xp:840}:hero);
+  const context={...scope,revision:1,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const feats=encodeClassFeatSave(fixture.ledgers.map(ledger=>ledger.heroId==='ranger'?{...ledger,xp:840,picks:[
+    {earnedTier:2,candidateId:'class-feat:ranger:mark-target'},{earnedTier:4,candidateId:POINT_BLANK_SHOT.id},
+  ]}:ledger),context);assert(feats.ok);
+  const text=encodeLocalDungeonFeatSnapshot({...fixture.snapshot,party,featText:feats.text,world:{...fixture.snapshot.world,revision:1}},scope);
+  assert(text);
+  expect(await writer.commit(before.checkpoint,()=>text,()=>true)).toBe('committed');
+  const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,()=>true);
+  const host=mount();assert(host);
+  expect(host.beginEncounter(approachLocalFeatEncounter(fixture.snapshot).path)).toBeNull();
+  button('dungeon-hero-ranger')!.click();
+  const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
+  const sheet=dialog.querySelector('.dungeon-sheet');assert(sheet);
+  expect(sheet.textContent).toContain('Level 6 · XP 840/1080');
+  expect(sheet.textContent).toContain('Passive feats: Point Blank Shot');
+  expect(sheet.textContent).not.toContain('manyshot');
+  expect(sheet.textContent).not.toContain('entangle');
+  const launch=sheet.querySelectorAll('button').find(node=>node.textContent==='Choose Ranger feat');assert(launch);
+  launch.click();
+  expect(dialog.textContent).toContain('Manyshot · Tier 6 · Active');
+  expect(dialog.textContent).toContain('Entangle · Tier 6 · Active');
+  expect(dialog.textContent).toContain('Requires vegetation. Dry battlefields, including generated deserts without grass, may offer no legal cast.');
+  expect(dialog.textContent).toContain('Can affect allies and the caster.');
+  expect(dialog.textContent).toContain('Earlier eligible choices');
+  const options=dialog.querySelector('.feat-picker')!.querySelectorAll('input');
+  expect(options.map(input=>input.value)).toEqual([MANYSHOT_CANDIDATE,ENTANGLE_CANDIDATE,
+    'class-feat:ranger:pinning-shot','class-feat:ranger:rapid-shot']);
+  const select=options.find(input=>input.value===candidateId); assert(select);
+  select.checked=true;select.dispatchEvent(new Event('change'));
+  expect(read().text).toBe(text);
+  const release=ui.hold();
+  button('feat-picker-confirm')!.click();
+  try {
+    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    expect(read().text).toBe(text);
+    expect(dialog.textContent).toContain('Saving your choice');
+  } finally { release(); }
+  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  const selected=read();
+  expect(selected.snapshot.world.revision).toBe(2);
+  expect(selected.snapshot.party).toEqual(party);
+  expect(selected.ledgers[1].picks.at(-1)).toEqual({earnedTier:6,candidateId});
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(text);
+  button('feat-picker-defer')!.click();
+  expect(ui.active()).toBe(button('dungeon-hero-ranger'));
+  host.dispose();
+
+  const remount=mount();assert(remount);
+  expect(button('dungeon-feat-party')).toBeNull();
+  button('dungeon-hero-ranger')!.click();
+  const learned=dialog.querySelector('.dungeon-sheet')?.textContent;
+  expect(learned).toContain(label.toLowerCase());
+  expect(learned).toContain('Passive feats: Point Blank Shot');
+  expect(learned).not.toContain(candidateId===MANYSHOT_CANDIDATE?'entangle':'manyshot');
+  remount.dispose();
+
+  const reloaded=writer.read();assert(reloaded);
+  const reloadContext=localDungeonFeatContext(scope,reloaded.state), {world}=reloaded.state;
+  const source={checkpoint:reloaded.checkpoint,context:reloadContext,phase:world.phase,hasActiveBattle:false,
+    featText:reloaded.state.featText,party:reloaded.state.party};
+  const authored=dungeonContent.catalog, mapId='map:forest_ruins', map=authored.maps[mapId];
+  const base={...authored,maps:{...authored.maps,[mapId]:{...map,cells:map.cells.map(cell=>({...cell,terrainId:'grass' as const,elevation:0})),
+    spawns:[
+      {id:1,side:'heroes',unitId:'fighter',x:1,y:6},{id:2,side:'heroes',unitId:'ranger',x:2,y:2},
+      {id:3,side:'heroes',unitId:'mage',x:2,y:5},{id:4,side:'enemies',unitId:'goblin_grunt',x:4,y:2},
+      {id:5,side:'enemies',unitId:'goblin_archer',x:4,y:4},
+    ] as const,
+  }}};
+  const admitted={...scope,revision:reloadContext.revision,checkpoint:source.checkpoint};
+  expect(projectClassFeatBattle({...admitted,revision:1},source,base)).toBeNull();
+  const view=projectClassFeatBattle(admitted,source,base,{ownership:world.ownership,items:dungeonContent.items});assert(view);
+  const many=candidateId===MANYSHOT_CANDIDATE, {catalog}=view;
+  expect(scopedManyshotProfile(catalog)).toBe(many?MANYSHOT:null);
+  expect(scopedEntangleProfile(catalog)).toBe(many?null:ENTANGLE);
+  expect(catalog.abilities[many?ENTANGLE.id:MANYSHOT.id]).toBeUndefined();
+  expect(view.party[1].learned).toContain('ability:high_shot');
+  const shot={type:'useAbility',unitId:2,abilityId:MANYSHOT.id,target:{unitId:4}} as const;
+  const roots={type:'useAbility',unitId:2,abilityId:ENTANGLE.id,target:{cell:{x:3,y:2}}} as const;
+  let accepted=false;
+  for(let seed=1;seed<150;seed++) {
+    const initial=initializeDungeonBattle(mapId,seed,catalog,view.party,world.ownership,true);assert(initial);
+    if(many && rollDie(initial.rng,20).value<16)continue;
+    const commands:Command[]=[];
+    let start=initial;
+    while(start.initiative[start.activeIndex]!==2) {
+      const wait={type:'endTurn',unitId:start.initiative[start.activeIndex]} as const;
+      const moved=dispatch(start,wait,catalog);assert(moved.ok);
+      commands.push(wait);start=moved.state;
+    }
+    expect(dispatch(start,many?roots:shot,catalog)).toEqual({ok:false,reason:'unknownAbility'});
+    const intent=many?shot:roots;
+    expect(previewAbility(start,intent,catalog).ok).toBe(true);
+    const result=dispatch(start,intent,catalog);assert(result.ok);
+    expect(result.events).toContainEqual({type:'abilityUsed',unitId:2,abilityId,target:intent.target});
+    if (many) {
+      expect(result.events.filter(event=>event.type==='attackRolled')).toHaveLength(1);
+      expect(result.events.filter(event=>event.type==='damaged')).toHaveLength(2);
+    } else expect(result.events.flatMap(event=>event.type==='entangled'?[event.unitId]:[])).toEqual([2,4]);
+    expect(replayCommandSequence(initial,[...commands,intent],catalog)).toMatchObject({ok:true,state:result.state});
+    accepted=true;break;
+  }
+  expect(accepted).toBe(true);
 });

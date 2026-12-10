@@ -1,7 +1,7 @@
-import { attackAbilities } from '../content/abilities';
-import type { AttackAbility, ContentCatalog } from '../content/types';
-import { ownsRangerL4Catalog } from './rangerL4Scope';
-import { hasShape, isDenseArray } from './validation';
+import { attackAbilities } from '../content/abilities.ts';
+import type { AttackAbility, ContentCatalog } from '../content/types.ts';
+import { ownsRangerL4Catalog } from './rangerL4Scope.ts';
+import { hasShape, isDenseArray } from './validation.ts';
 
 const BOW = attackAbilities['ability:high_shot'];
 export const RAPID_SHOT = Object.freeze({

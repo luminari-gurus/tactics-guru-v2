@@ -24,6 +24,7 @@ function skillTip(ability: Ability, hero: HeroId, catalog: ContentCatalog): Clas
     case 'shieldBash': return null;
     case 'rapidShot':
     case 'manyshot':
+    case 'entangle':
     case 'powerAttack':
     case 'mageShield':
     case 'drivingBash':

@@ -1,5 +1,5 @@
-import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types';
-import { BOSS_SPRITE_CANVAS } from '../geometry/canopy';
+import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types.ts';
+import { BOSS_SPRITE_CANVAS } from '../geometry/canopy.ts';
 
 export const WETLANDS_FAMILY_IDS = [
   'lantern_imp', 'bog_gnawer', 'fenstalker', 'mire_hexer', 'bog_leech_swarm',

@@ -1,7 +1,7 @@
 import { assert, expect, it } from 'vitest';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticRangerManyshotBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { previewAbility } from '../../src/domain/combat';
@@ -55,7 +55,7 @@ function tagged(picked=true, earlier: typeof POINT_BLANK_SHOT.id | typeof RAPID_
     featText:loaded.snapshot.featText,party:loaded.snapshot.party} as const;
 }
 function selected(earlier?: Parameters<typeof tagged>[1], raised?:boolean) {
-  const result=projectSyntheticRangerManyshotBattle(grant,tagged(true,earlier),base(raised));
+  const result=projectClassFeatBattle(grant,tagged(true,earlier),base(raised));
   assert(result);
   return result.catalog;
 }
@@ -86,23 +86,22 @@ function begin(catalog:ContentCatalog) {
   return {initial:created.state, ranger:until(created.state,2,catalog,log), log};
 }
 
-it('issues only the exact scoped synthetic selection without opening the L6 offer',()=>{
+it('issues only the exact scoped saved selection and not the unpicked option',()=>{
   const pending=tagged(false), chosen=tagged(), authored=base();
   for (const id of [MANYSHOT_CANDIDATE,'class-feat:ranger:entangle'])
-    expect(admitClassFeatCombatOption(grant,pending.context,authored,'ranger',id,pending.featText)).toBe('unimplemented');
-  expect(projectClassFeatBattle(grant,chosen,authored)).toBeNull();
+    expect(admitClassFeatCombatOption(grant,pending.context,authored,'ranger',id,pending.featText)).toBe('admitted');
   const unpicked=projectClassFeatBattle(grant,pending,authored); assert(unpicked);
   expect(unpicked.catalog.abilities[MANYSHOT.id]).toBeUndefined();
   expect(dispatch(begin(unpicked.catalog).ranger,shot,unpicked.catalog)).toEqual({ok:false,reason:'unknownAbility'});
   for(const admission of [null,{...grant,checkpoint:'other'},{...grant,revision:5},{...grant,runId:'other'}])
-    expect(projectSyntheticRangerManyshotBattle(admission,chosen,authored)).toBeNull();
-  for(const source of [pending,{...chosen,phase:'reward' as const},{...chosen,hasActiveBattle:true},
+    expect(projectClassFeatBattle(admission,chosen,authored)).toBeNull();
+  for(const source of [{...chosen,phase:'reward' as const},{...chosen,hasActiveBattle:true},
     {...chosen,context:{...chosen.context,mode:'short-run' as const}}])
-    expect(projectSyntheticRangerManyshotBattle(grant,source,authored)).toBeNull();
+    expect(projectClassFeatBattle(grant,source,authored)).toBeNull();
   const reserved={...authored,abilities:{...authored.abilities,[MANYSHOT.id]:MANYSHOT}};
-  expect(projectSyntheticRangerManyshotBattle(grant,chosen,reserved)).toBeNull();
+  expect(projectClassFeatBattle(grant,chosen,reserved)).toBeNull();
 
-  const view=projectSyntheticRangerManyshotBattle(grant,chosen,authored);assert(view);
+  const view=projectClassFeatBattle(grant,chosen,authored);assert(view);
   const {catalog}=view, {initial,ranger,log}=begin(catalog);
   expect(view.party[1].learned).toEqual(['ability:basic_attack','ability:high_shot','ability:manyshot','ability:mark_target']);
   expect(scopedManyshotProfile(catalog)).toBe(MANYSHOT);
@@ -119,7 +118,7 @@ it('issues only the exact scoped synthetic selection without opening the L6 offe
   expect(replay.events.slice(-accepted.events.length)).toEqual(accepted.events);
 
   const custom={...authored,abilities:{...authored.abilities,[MANYSHOT.id]:{...authored.abilities[high.abilityId],id:MANYSHOT.id}}};
-  expect(projectSyntheticRangerManyshotBattle(grant,chosen,custom)).toBeNull();
+  expect(projectClassFeatBattle(grant,chosen,custom)).toBeNull();
   const ordinary=use(begin(custom).ranger,shot,custom);
   expect(ordinary.events.filter(event=>event.type==='attackRolled')).toHaveLength(1);
   expect(abilityPresentation(ordinary.events).feedback[0]?.text).not.toContain('arrows');

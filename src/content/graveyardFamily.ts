@@ -1,6 +1,6 @@
-import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants';
-import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types';
-import { BOSS_SPRITE_CANVAS } from '../geometry/canopy';
+import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants.ts';
+import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types.ts';
+import { BOSS_SPRITE_CANVAS } from '../geometry/canopy.ts';
 
 export const GRAVEYARD_FAMILY_IDS = [
   'bone_pickman', 'bone_porter', 'corpse_bride', 'crypt_bulwark', 'crypt_rat',
@@ -16,7 +16,6 @@ export const GRAVEYARD_FAMILY_MELEE_IDS = [
 ] as const;
 export const GRAVEYARD_BOSS_IDS = ['gravelord_kharrox', 'vorlach_the_hollow_crown'] as const;
 type FamilyId = typeof GRAVEYARD_FAMILY_IDS[number];
-type Illustrated = { readonly origin: 'canonical'; readonly repository: string; readonly revision: string; readonly rightsNote: string };
 
 const rightsNote = 'Canonical project artwork from owner repository. No per-file third-party license or generation method recorded; no third-party license asserted.';
 const illustrated = {

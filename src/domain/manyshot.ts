@@ -1,7 +1,7 @@
-import { attackAbilities } from '../content/abilities';
-import type { AttackAbility, ContentCatalog } from '../content/types';
-import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
-import { hasShape } from './validation';
+import { attackAbilities } from '../content/abilities.ts';
+import type { AttackAbility, ContentCatalog } from '../content/types.ts';
+import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope.ts';
+import { hasShape } from './validation.ts';
 
 const bow = attackAbilities['ability:high_shot'];
 export const MANYSHOT_CANDIDATE = 'class-feat:ranger:manyshot';
@@ -13,7 +13,7 @@ export const MANYSHOT = Object.freeze({
 
 const issued = new WeakSet<ContentCatalog>();
 
-/** Only the selected-ledger synthetic projection issues this exact immutable catalog. */
+/** Only the selected-ledger local projection issues this exact immutable catalog. */
 export function bindManyshotCatalog(catalog: ContentCatalog & { readonly classFeatBattle?: unknown }) {
   const scope=catalog.classFeatBattle;
   if (Object.isFrozen(catalog) && Object.isFrozen(catalog.abilities) && Object.hasOwn(catalog.abilities,MANYSHOT.id) &&

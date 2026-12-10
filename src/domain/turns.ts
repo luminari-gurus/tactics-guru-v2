@@ -10,6 +10,7 @@ import { isIntegerIn, rollDie, seedRng } from './rng';
 import type { BattleEvent, BattleState, Command, CommandResult, ReplayCommand, RejectionReason, UnitState } from './types';
 import { HEALING_DRAUGHT_HP } from '../content/items';
 import { draughtsSpent } from './draughts';
+import { removeEntangled } from './entangle';
 import { onMageShieldTurn } from './mageShield';
 
 export type InitiativeEntry = { readonly unitId: number; readonly side: UnitState['side']; readonly natural: number; readonly dexterity: number };
@@ -65,16 +66,18 @@ export function endTurn(state: unknown, input: unknown, catalog: ContentCatalog)
   const expires = guardedEffect(snapshot.units.find(u => u.id === next)!) !== null;
   const tauntedBy = snapshot.units.find(u=>u.id===intent.command.unitId)!.tauntedBy;
   const movementBlock = snapshot.units.find(u=>u.id===intent.command.unitId)!.movementBlock;
+  const entangled = snapshot.units.find(u=>u.id===intent.command.unitId)!.entangled;
   const weakenedBy = snapshot.units.find(u => u.id === intent.command.unitId)!.weakenedBy;
   return { ok: true, state: { ...snapshot, activeIndex: index, round, commandCount: snapshot.commandCount + 1,
     units: snapshot.units.map(u => {
-      if (u.id===intent.command.unitId) u=removeWeakened(removeMovementBlock(removeTaunt(u)));
+      if (u.id===intent.command.unitId) u=removeEntangled(removeWeakened(removeMovementBlock(removeTaunt(u))));
       if (u.id !== next) return clearDefeatedDefenses(u);
       return { ...onMageShieldTurn(removeDefenses(u)), hasMoved: false, hasActed: false };
     }) },
     events: [{ type: 'turnEnded', unitId: intent.command.unitId },
       ...(tauntedBy!==undefined?[{type:'tauntExpired' as const,unitId:intent.command.unitId,sourceId:tauntedBy}]:[]),
       ...(movementBlock!==undefined?[{type:'movementBlockExpired' as const,unitId:intent.command.unitId,...movementBlock}]:[]),
+      ...(entangled ? [{type:'entangleExpired' as const,unitId:intent.command.unitId,...entangled}]:[]),
       ...(weakenedBy !== undefined ? [{ type: 'weakenedExpired' as const, unitId: intent.command.unitId, sourceId: weakenedBy }] : []),
       ...(expires ? [{ type: 'guardExpired' as const, unitId: next }] : []), { type: 'turnStarted', unitId: next, round }] };
 }

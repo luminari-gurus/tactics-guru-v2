@@ -35,7 +35,8 @@ function resultFor(event: BattleEvent) {
     case 'attackRolled':
       return { outcome: event.result, natural: event.natural, bonus: event.bonus, total: event.total, armorClass: event.armorClass };
     case 'saveRolled':
-      return { saved: event.saved, natural: event.natural, modifier: event.modifier, total: event.total, dc: event.dc };
+      return { saved: event.saved, natural: event.natural, modifier: event.modifier, total: event.total, dc: event.dc,
+        ...(event.saveKind ? { saveKind:event.saveKind } : {}) };
     case 'pushContested':
       return { won:event.won, attack:event.attack, attackerPower:event.attackerPower, defense:event.defense, defenderPower:event.defenderPower };
     case 'missileRolled':
@@ -198,6 +199,8 @@ const categoryByEvent = {
   markExpired: 'statusSaves',
   movementBlocked: 'statusSaves',
   movementBlockExpired: 'statusSaves',
+  entangled: 'statusSaves',
+  entangleExpired: 'statusSaves',
 } satisfies Record<BattleEvent['type'], Exclude<LogFilter, 'all'>>;
 
 export function filterBattleLog(entries: readonly BattleLogEntry[], filter: LogFilter): readonly BattleLogEntry[] {

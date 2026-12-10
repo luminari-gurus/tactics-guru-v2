@@ -1,6 +1,6 @@
-import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants';
-import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types';
-import { BOSS_SPRITE_CANVAS } from '../geometry/canopy';
+import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants.ts';
+import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types.ts';
+import { BOSS_SPRITE_CANVAS } from '../geometry/canopy.ts';
 
 export const SUNSCORCHED_DESERT_FAMILY_IDS = [
   'sand_jackal', 'dune_archer', 'mirage_pup', 'saltbone_howler', 'dune_jackal',
@@ -16,7 +16,6 @@ export const SUNSCORCHED_DESERT_FAMILY_MELEE_IDS = [
 ] as const;
 export const SUNSCORCHED_DESERT_BOSS_IDS = ['sirocco_jackal_king', 'saffron_colossus'] as const;
 type FamilyId = typeof SUNSCORCHED_DESERT_FAMILY_IDS[number];
-type Illustrated = { readonly origin: 'canonical'; readonly repository: string; readonly revision: string; readonly rightsNote: string };
 
 const rightsNote = 'Canonical project artwork from owner repository. No per-file third-party license or generation method recorded; no third-party license asserted.';
 const illustrated = {

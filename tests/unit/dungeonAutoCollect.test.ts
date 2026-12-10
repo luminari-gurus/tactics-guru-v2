@@ -6,7 +6,7 @@ import { dungeonContent } from '../../src/content/dungeon';
 import { autoCollectDungeon, victoryAutoCollectIntent } from '../../src/domain/dungeonAutoCollect';
 import { DUNGEON_VICTORY_RECOVERY, acceptDungeonBattle, currentFloor, dungeonBoundary, dungeonItem, dungeonLootReward, floorDescriptor, floorMap, freshDungeon,
   readDungeon, startDungeonBattle, stepDungeon, type DungeonResult, type DungeonState } from '../../src/domain/dungeon';
-import { freshExploration, movableExploration, neighbors, poiCell } from '../../src/domain/exploration';
+import { freshExploration, movableExploration, neighbors } from '../../src/domain/exploration';
 import { createDungeonStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
 import { atCell, atEncounter, dungeonContactApproach } from '../helpers/dungeonFixtures';
 

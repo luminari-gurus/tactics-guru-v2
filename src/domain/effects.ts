@@ -1,9 +1,10 @@
-import { GUARDED_STRIKE_TRADEOFF } from '../content/constants';
-import type { ContentCatalog, HeroId } from '../content/types';
-import { manhattanDistance } from './targeting';
-import { scopedTotalDefenseProfile } from './totalDefense';
-import { activeMageShield, clearDefeatedMageShield } from './mageShield';
-import type { BattleEvent, UnitState } from './types';
+import { GUARDED_STRIKE_TRADEOFF } from '../content/constants.ts';
+import type { ContentCatalog, HeroId } from '../content/types.ts';
+import { manhattanDistance } from './targeting.ts';
+import { scopedTotalDefenseProfile } from './totalDefense.ts';
+import { entangleSource, removeEntangled } from './entangle.ts';
+import { activeMageShield, clearDefeatedMageShield } from './mageShield.ts';
+import type { BattleEvent, UnitState } from './types.ts';
 
 /** Supported runtime case only. Source and target are the same Fighter instance. */
 export function guardedEffect(unit: UnitState): { readonly kind: 'guarded'; readonly sourceId: number; readonly targetId: number } | null {
@@ -106,6 +107,11 @@ export function clearDefeatedControlEffects(units: readonly UnitState[], events:
     if (unit.movementBlock !== undefined && !movementBlockSource(unit, units)) {
       events.push({ type: 'movementBlockExpired', unitId: unit.id, ...unit.movementBlock });
       unit = removeMovementBlock(unit);
+    }
+    if (unit.entangled && (!entangleSource(unit,units) ||
+        !units.some(u=>u.hp>0 && u.side==='player') || !units.some(u=>u.hp>0 && u.side==='enemy'))) {
+      events.push({type:'entangleExpired',unitId:unit.id,...unit.entangled});
+      unit=removeEntangled(unit);
     }
     return unit;
   });

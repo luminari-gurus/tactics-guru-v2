@@ -1,6 +1,6 @@
-import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants';
-import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types';
-import { BOSS_SPRITE_CANVAS } from '../geometry/canopy';
+import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants.ts';
+import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types.ts';
+import { BOSS_SPRITE_CANVAS } from '../geometry/canopy.ts';
 
 export const SHATTERED_CITADEL_FAMILY_IDS = [
   'ruin_squire', 'crossbow_levy', 'rubble_imp', 'gate_warden', 'siege_engineer',
@@ -14,7 +14,6 @@ export const SHATTERED_CITADEL_FAMILY_MELEE_IDS = [
 ] as const;
 export const SHATTERED_CITADEL_BOSS_IDS = ['crownless_regent'] as const;
 type FamilyId = typeof SHATTERED_CITADEL_FAMILY_IDS[number];
-type Illustrated = { readonly origin: 'canonical'; readonly repository: string; readonly revision: string; readonly rightsNote: string };
 
 const rightsNote = 'Canonical project artwork from owner repository. No per-file third-party license or generation method recorded; no third-party license asserted.';
 const illustrated = {

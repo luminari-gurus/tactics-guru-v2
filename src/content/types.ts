@@ -1,4 +1,4 @@
-import type { ENEMY_IDS, FIRST_MAP_TERRAIN_IDS, HERO_IDS, OPTIONAL_ENEMY_IDS, OPTIONAL_TERRAIN_IDS, ORIGINAL_TERRAIN_TEXTURE_SPEC, TERRAIN_TEXTURE_SPEC } from './constants';
+import type { ENEMY_IDS, FIRST_MAP_TERRAIN_IDS, HERO_IDS, OPTIONAL_ENEMY_IDS, OPTIONAL_TERRAIN_IDS, ORIGINAL_TERRAIN_TEXTURE_SPEC, TERRAIN_TEXTURE_SPEC } from './constants.ts';
 
 // Template prefixes prevent mixing map/unit/asset references without runtime wrappers.
 export type MapId = `map:${string}`;
@@ -73,7 +73,13 @@ export interface DrivingBashAbility {
   readonly requiredLevel: number; readonly rangeMin: number; readonly rangeMax: number;
   readonly target: 'hostile'; readonly contest: 'opposedPower';
 }
-export type Ability = AttackAbility | MagicMissileAbility | FighterAbility | RangerAbility | FrostSnareAbility | ShamanAbility | TotalDefenseAbility | MageShieldAbility | DrivingBashAbility;
+export interface EntangleAbility {
+  readonly id: AbilityId; readonly kind: 'entangle'; readonly owners: readonly UnitId[];
+  readonly requiredLevel: number; readonly rangeMin: number; readonly rangeMax: number;
+  readonly radius: 1; readonly dc: 12; readonly usesPerBattle: 1;
+  readonly terrain: readonly ['grass','grass_path']; readonly duration: 'targetTurnEnd';
+}
+export type Ability = AttackAbility | MagicMissileAbility | FighterAbility | RangerAbility | FrostSnareAbility | ShamanAbility | TotalDefenseAbility | MageShieldAbility | DrivingBashAbility | EntangleAbility;
 export type EffectImmunity = 'weakened' | 'debuff';
 /** `void` is open air: never walkable and never drawn (e.g. around the Q*bert pyramid). */
 export type TerrainId = typeof FIRST_MAP_TERRAIN_IDS[number] | typeof OPTIONAL_TERRAIN_IDS[number];

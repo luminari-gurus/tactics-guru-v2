@@ -5,12 +5,16 @@ import { classFeatLevel, CLASS_FEAT_XP_THRESHOLDS, nextClassFeatOffer } from '..
 import { CLEAVE_CANDIDATE } from '../domain/cleave';
 import { decodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
 import { DRIVING_BASH_CANDIDATE } from '../domain/drivingBash';
+import { ENTANGLE_CANDIDATE } from '../domain/entangle';
+import { MANYSHOT_CANDIDATE } from '../domain/manyshot';
+import { POINT_BLANK_SHOT } from '../domain/pointBlankShot';
+import { RAPID_SHOT_CANDIDATE } from '../domain/rapidShot';
 import { FloorCache, type DungeonState } from '../domain/dungeon';
 import { progressionLabel } from '../domain/progression';
 import type { LocalDungeonFeatScope } from '../domain/localDungeonFeatEnvelope';
 import { localDungeonFeatContext, localDungeonFeatTestChoiceAuthority, localDungeonFeatTestRevisions,
   type LocalFeatStorage, type LocalFeatTestGrant } from '../persistence/localDungeonFeatAuthority';
-import { LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT, openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
+import { isLocalDungeonFeatTestDepth, LOCAL_DUNGEON_FEAT_PRE_L6_XP_LIMIT, openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
 import type { BattleDialogs } from '../ui/dialogs';
 import { renderDungeon, type DungeonPresentationMap, type DungeonPresentationSession } from '../ui/dungeon';
 import { DungeonMap } from '../ui/dungeonMap';
@@ -53,6 +57,26 @@ const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' 
     effect:'Stop the enemy’s ordinary movement until its next turn ends.',
     kind:'Active', timing:'One action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
   },
+  [POINT_BLANK_SHOT.id]: {
+    effect:'Gain +1 accuracy and +1 damage per arrow on approved bow shots 2–3 tiles away.',
+    kind:'Passive', timing:'Automatic on qualifying bow attacks.', targeting:'Nearby living enemies.', limits:'Does not change minimum range or line of sight.',
+  },
+  [RAPID_SHOT_CANDIDATE]: {
+    effect:'Fire two arrows with separate attack rolls at −2 accuracy each.',
+    kind:'Active', timing:'Uses both movement and action; you cannot move first.',
+    targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'Stops if the first arrow defeats the target.',
+  },
+  [MANYSHOT_CANDIDATE]: {
+    effect:'Fire two arrows with one attack roll at −4 accuracy. Only the first arrow can deal critical damage.',
+    kind:'Active', timing:'One action; normal movement is still available.',
+    targeting:'One living enemy 2–3 tiles away in line of sight.',
+  },
+  [ENTANGLE_CANDIDATE]: {
+    effect:'Each affected creature rolls a Dexterity save (DC 12). Failure blocks movement; success halves it until that creature ends its turn.',
+    kind:'Active', timing:'One action, once per battle.',
+    targeting:'Visible vegetated ground 1–4 tiles away and its vegetated cardinal neighbors. Can affect allies and the caster.',
+    limits:'Requires vegetation. Dry battlefields, including generated deserts without grass, may offer no legal cast.',
+  },
   'class-feat:mage:frost-snare': {
     effect:'Stop the enemy’s ordinary movement until its next turn ends.',
     kind:'Active', timing:'One action.', targeting:'One living enemy 2–4 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
@@ -83,7 +107,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
   const cache = new FloorCache();
   let activity: Activity = 'resting';
   let rendered: DungeonState;
-  let learnedCleave = false;
+  let learnedCleave = false, learnedPointBlank = false;
   const hasGrant = () => {
     try { return import.meta.env.DEV === true && granted(scope, seed) === true; }
     catch { return false; }
@@ -91,11 +115,11 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
   const current = () => {
     if (activity === 'closed' || !hasGrant()) return null;
     const read = writer.read();
-    // This screen can inspect supported Fighter checkpoints in the issued
-    // dev store. The detached encounter's separate first-floor XP ceiling
-    // stays in place; mounting cannot mint a higher-level checkpoint.
-    return read && read.state.world.depth===1 && read.state.party.every(hero=>
-      hero.xp < (hero.heroId==='fighter'?CLASS_FEAT_XP_THRESHOLDS[6]:LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT)) ? read : null;
+    // Inspection does not grant encounter entry. Allow an earned L5 Mage
+    // to remount without admitting any previously unsupported Mage picks.
+    // Fighter and Ranger can also inspect already-qualified L6 fixtures.
+    return read && isLocalDungeonFeatTestDepth(read.state.world) && read.state.party.every(hero=>
+      hero.xp < (hero.heroId==='mage'?LOCAL_DUNGEON_FEAT_PRE_L6_XP_LIMIT:CLASS_FEAT_XP_THRESHOLDS[6])) ? read : null;
   };
   const option: NonNullable<ReturnType<typeof localDungeonFeatTestChoiceAuthority>>['admitOption'] = (context, hero, id, text) =>
     Object.hasOwn(previewCards,id) && (activity === 'resting' || activity === 'confirming') && hasGrant()
@@ -192,7 +216,8 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     },
     lootStatus:'',
     describeProgression:hero=>progressionLabel(hero,CLASS_FEAT_XP_THRESHOLDS),
-    passiveFeats:heroId=>heroId==='fighter' && learnedCleave ? ['Cleave'] : [],
+    passiveFeats:heroId=>heroId==='fighter' && learnedCleave ? ['Cleave']
+      : heroId==='ranger' && learnedPointBlank ? ['Point Blank Shot'] : [],
     ownsRanked:()=>false, // Only a canonically issued isolated local store can mount.
     dispatch:async()=>false,
   };
@@ -207,6 +232,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
       return false;
     }
     learnedCleave = projection.cleave;
+    learnedPointBlank = projection.pointBlank;
     rendered = { ...read.state.world, party:projection.party };
     renderDungeon(root,rendered,session,dialogs,{inspectOnly:true},cache,map,tools,port);
     return true;
