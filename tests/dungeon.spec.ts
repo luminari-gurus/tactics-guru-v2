@@ -23,6 +23,7 @@ import { endTurn, battleTool, downloadCombatLog, readSession,playCommand,playUnd
 import { playerDecision, fighterDecision } from './helpers/playerPolicy';
 import { journeyPreparation, shamanJourney } from './helpers/dungeonFixtures';
 import { dispatch } from '../src/domain/turns';
+import { previewAttack } from '../src/domain/combat';
 import { previewMovement } from '../src/domain/grid';
 import type { BattleState } from '../src/domain/types';
 import { movementBlockSource } from '../src/domain/effects';
@@ -1164,6 +1165,38 @@ test('resumed Shaman Hex shows the Weakened hero and accuracy penalty', { tag: '
   return;
  }
  throw Error('Shaman journey never reached a player turn with a Weakened hero');
+});
+
+test('Weakened attack explains the accuracy penalty in the Dungeon preview and log', async ({ page, hasTouch }) => {
+ const witness = shamanJourney(189);
+ const { catalog, state: initial } = dungeonBattle(witness.entry)!;
+ const attack = {type:'useAbility',unitId:1,abilityId:'ability:basic_attack',target:{unitId:6}} as const;
+ let state = initial;
+ for (const command of witness.commands) {
+  if (state.units.find(unit => unit.id === attack.unitId)?.weakenedBy !== undefined && previewAttack(state, attack, catalog).ok) break;
+  const result = dispatch(state, command, catalog);
+  if (!result.ok) throw Error(result.reason);
+  state = result.state;
+ }
+ const target = state.units.find(unit => unit.id === attack.target.unitId)!;
+ expect(state.units.find(unit => unit.id === attack.unitId)?.weakenedBy).toBe(target.id);
+ await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(witness.entry, state)));
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ const activate = async (control: Locator) => {
+  if (hasTouch) await control.tap();
+  else { await control.focus(); await page.keyboard.press('Enter'); }
+ };
+ await activate(page.locator('[data-action="basic"]'));
+ await page.locator('#battle-target').selectOption(`${target.cell.x},${target.cell.y}`);
+ const preview = page.locator('#battle-preview');
+ await preview.scrollIntoViewIfNeeded();
+ await expect(preview).toBeInViewport();
+ await expect(preview).toContainText('attack +2');
+ await expect(preview).toContainText('Base accuracy +4 · Weakened −2');
+ await activate(page.getByRole('button', {name:'Confirm action'}));
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ await activate(await battleTool(page, '#battle-log-open'));
+ await expect(page.locator('#battle-log').getByText(/Fighter #1: .*Base accuracy \+4 · Weakened −2/)).toBeVisible();
 });
 
 test('Shaman inspection shows spent Heal Goblin casts and preserves them on reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page }, info) => {

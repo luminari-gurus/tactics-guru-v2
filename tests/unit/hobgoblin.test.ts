@@ -90,7 +90,11 @@ it('evaluates formation from living, cardinal allies without stacking', () => {
   const ally = state.units.find(u => u.id === 4)!;
   expect(formationAccuracy(actor, [...state.units, { ...ally, id: 9, cell: { x: 0, y: 1 } }])).toBe(1);
   const preview = previewAttack(state, bash, catalog);
-  expect(preview).toMatchObject({ ok: true, formationBonus: 1, bonus: 6 });
+  expect(preview).toMatchObject({ ok: true, formationBonus: 1, bonus: 6,
+    bonusBreakdown: { baseAccuracy:5,modifiers:[{kind:'formation',amount:1}] } });
+  const formed = dispatch(state, bash, catalog);
+  assert(formed.ok && preview.ok);
+  expect(formed.events.find(event=>event.type==='attackRolled')).toHaveProperty('bonusBreakdown', preview.bonusBreakdown);
   for (const changed of [{ ...ally, hp: 0 }, { ...ally, cell: { x: 2, y: 2 } }, { ...ally, cell: { x: 0, y: 0 } }]) {
     const units = state.units.map(unit => unit.id === ally.id ? changed : unit);
     const separated = { ...state, units };

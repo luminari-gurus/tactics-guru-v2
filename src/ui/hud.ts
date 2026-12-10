@@ -2,7 +2,7 @@ import type { Threat } from '../domain/threat';
 import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
 import { saveFaceCounts } from '../domain/combat';
 import type { AbilityId, CellPosition } from '../content/types';
-import type { BattleEvent, BattleState, UnitState, Command } from '../domain/types';
+import type { AttackBonusBreakdown, AttackModifier, BattleEvent, BattleState, UnitState, Command } from '../domain/types';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
 import { previewMovement } from '../domain/grid';
 import { D20_SIDES, HEAL_GOBLIN_CAST_LIMIT, NATURAL_AUTO_MISS, NATURAL_CRITICAL } from '../domain/constants';
@@ -26,6 +26,26 @@ export function shortcutHint(control: HTMLElement, key: string, label: string) {
   control.setAttribute('aria-keyshortcuts',hint);
   control.title=`${label} (${hint})`;
 }
+const attackModifierLabels: Record<AttackModifier['kind'], string> = {
+  guardedStrike: 'Guarded Strike',
+  weakened: 'Weakened',
+  elevation: 'High ground',
+  mark: 'Mark',
+  formation: 'Formation',
+  powerAttack: 'Power Attack',
+  pointBlankShot: 'Point-Blank Shot',
+  rapidShot: 'Rapid Shot',
+  manyshot: 'Manyshot',
+};
+const signedAccuracy = (amount: number) => amount < 0 ? `−${Math.abs(amount)}` : `+${amount}`;
+function attackBonusText(breakdown: AttackBonusBreakdown | undefined, markNote = ''): string {
+  if (!breakdown) return '';
+  const modifiers = breakdown.modifiers.map(({kind, amount}) => {
+    const label = kind === 'elevation' && amount < 0 ? 'Low ground' : attackModifierLabels[kind];
+    return `${label} ${signedAccuracy(amount)}${kind === 'mark' ? markNote : ''}`;
+  });
+  return ` · Base accuracy ${signedAccuracy(breakdown.baseAccuracy)} · ${modifiers.join(' · ')}`;
+}
 export function previewText(preview: ActionPreview): string {
   if (!preview.ok && preview.reason==='noVegetation') return 'Unavailable: choose a vegetated tile';
   if (!preview.ok && preview.reason==='noEntangleTargets') return 'Unavailable: no living units in the vegetated area';
@@ -33,11 +53,13 @@ export function previewText(preview: ActionPreview): string {
   if ('path' in preview) return `Move ${preview.path.length-1} steps · cost ${preview.cost} · uses movement`;
   if ('bonus' in preview) {
     const hits = Array.from({length:D20_SIDES},(_,i)=>i+1).filter(n=>n===NATURAL_CRITICAL || n!==NATURAL_AUTO_MISS && n+preview.bonus>=preview.armorClass).length;
-    if (preview.manyshot) return `Both arrows hit ${hits*100/D20_SIDES}% · one roll at ${preview.bonus>=0?'+':''}${preview.bonus} vs AC ${preview.armorClass}${preview.markBonus?` · Mark +${preview.markBonus} (consumed on roll)`:''} · damage ${preview.damage} each (${preview.criticalDamage} on first arrow only on a critical) · uses action`;
-    const formation = preview.formationBonus ? ' · Formation +1' : '';
+    const accuracy = `${signedAccuracy(preview.bonus)} vs AC ${preview.armorClass}`;
+    const breakdown = attackBonusText(preview.bonusBreakdown, preview.rapidShot ? ' (first roll only)' : ' (consumed on roll)');
+    if (preview.manyshot) return `Both arrows hit ${hits*100/D20_SIDES}% · one roll at ${accuracy} · damage ${preview.damage} each (${preview.criticalDamage} on first arrow only on a critical) · uses action${breakdown}`;
     const push = preview.push?.ok ? ` · pushes surviving target to (${preview.push.to.x}, ${preview.push.to.y}) on hit` :
       preview.push ? ` · push blocked (${preview.push.reason})` : '';
-    return `Hit ${hits*100/D20_SIDES}% · attack ${preview.bonus>=0?'+':''}${preview.bonus} vs AC ${preview.armorClass}${preview.markBonus?` · Mark +${preview.markBonus} (consumed on roll)`:''} · damage ${preview.damage} (${preview.criticalDamage} critical)${formation}${push} · uses action`;
+    const followUp = preview.rapidShot && preview.markBonus ? ` · second roll at ${signedAccuracy(preview.rapidShot.followUpBonus)}` : '';
+    return `Hit ${hits*100/D20_SIDES}% · attack ${accuracy}${followUp} · damage ${preview.damage} (${preview.criticalDamage} critical)${push} · uses action${breakdown}`;
   }
   if ('missileCount' in preview) return preview.blockedMissiles
     ? `Shield blocks ${preview.blockedMissiles.length} of ${preview.missileCount} · ${preview.minDamage}–${preview.maxDamage} force damage per unblocked missile · uses action`
@@ -66,7 +88,10 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'moved': { const cell=event.path.at(-1)!; return `${name(event.unitId)} moves to (${cell.x}, ${cell.y})`; }
     case 'pushed': return `${name(event.unitId)} is pushed to (${event.path[1].x}, ${event.path[1].y})`;
     case 'abilityUsed': return `${name(event.unitId)} uses ${displayName(event.abilityId)}`;
-    case 'attackRolled': return `${name(event.unitId)}: ${event.result} (${event.natural} + ${event.bonus} vs AC ${event.armorClass}) against ${name(event.targetId)}`;
+    case 'attackRolled': {
+      const bonus = event.bonus < 0 ? `− ${Math.abs(event.bonus)}` : `+ ${event.bonus}`;
+      return `${name(event.unitId)}: ${event.result} (${event.natural} ${bonus} vs AC ${event.armorClass}) against ${name(event.targetId)}${attackBonusText(event.bonusBreakdown)}`;
+    }
     case 'saveRolled': return `${name(event.unitId)} ${event.saveKind==='reflex'?'Reflex':'Will'} save ${event.saved ? 'succeeds' : 'fails'} (${event.natural} + ${event.modifier} = ${event.total} vs DC ${event.dc} · ${saveFaceCounts(event.modifier,event.dc).savedFaces*5}% save chance)`;
     case 'pushContested': return `${name(event.targetId)} ${event.won?'is driven back':'resists Driving Bash'} (${event.attack} + ${event.attackerPower} vs ${event.defense} + ${event.defenderPower})`;
     case 'weakened': return `${name(event.unitId)} Weakened by ${name(event.sourceId)} (−2 accuracy until its next turn ends or source/target defeat)`;

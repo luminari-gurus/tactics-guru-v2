@@ -104,9 +104,11 @@ function naturalState(state: BattleState, natural: number): BattleState {
 
 const hex = { type: 'useAbility', unitId: 6, abilityId: 'ability:weakening_hex', target: { unitId: 1 } } as const;
 const healGoblin = { ...hex, abilityId: 'ability:heal_goblin', target: { unitId: 4 } } as const;
-function shamanSetup(secondShaman = false) {
+function shamanSetup(secondShaman = false, elevationDifference = 0) {
   const source = battleCatalog.maps['map:forest_ruins'];
-  const map = { ...source, cells: source.cells.map(c => ({ ...c, elevation: 0, terrainId: 'grass' as const })),
+  const map = { ...source, cells: source.cells.map(c => ({ ...c,
+    elevation: c.y === 0 ? (c.x === 0 ? Math.max(0, -elevationDifference) : c.x === 1 ? Math.max(0, elevationDifference) : 0) : 0,
+    terrainId: 'grass' as const })),
     spawns: source.spawns.map(s => s.side === 'enemies' && (s.id === 6 || secondShaman && s.id === 5)
       ? { ...s, unitId: 'goblin_shaman' as const } : s) };
   const catalog = { ...battleCatalog, maps: { [map.id]: map } };
@@ -224,6 +226,46 @@ it('Weakened refreshes one source, preserves it on save, combines once with Guar
   expect(ended.events).toContainEqual({type:'weakenedExpired',unitId:1,sourceId:5});
   expect(ended.state.units[0].weakenedBy).toBeUndefined();
   expect(combatStats(ended.state.units[0],catalog).accuracy).toBe(2); // Guard remains until next turn start
+  expect(previewText(preview)).toContain('Guarded Strike −2 · Weakened −2 · Mark +2');
+  const strike = dispatch(active, attack, catalog);
+  assert(strike.ok);
+  const rolled = strike.events.find(event => event.type === 'attackRolled');
+  assert(rolled);
+  expect(eventText(rolled, String)).toContain('Guarded Strike −2 · Weakened −2 · Mark +2');
+});
+
+it.each([
+  { elevation: 0, unweakened: 4, weakened: 2, groundText: '' },
+  { elevation: 1, unweakened: 2, weakened: 0, groundText: ' · Low ground −2' },
+  { elevation: -1, unweakened: 6, weakened: 4, groundText: ' · High ground +2' },
+])('applies Weakened once to the Basic Attack preview and roll at target elevation $elevation', ({elevation, unweakened, weakened, groundText}) => {
+  const {catalog,state} = shamanSetup(false, elevation);
+  const adjacent = {...state, units: state.units.map(unit => unit.id === 4 ? {...unit,cell:{x:1,y:0}} : unit)};
+  const hexed = dispatch(naturalState(adjacent, 1), hex, catalog);
+  assert(hexed.ok);
+  const attack = {...hex,unitId:1,abilityId:'ability:basic_attack',target:{unitId:4}} as const;
+  const direct = naturalState(activate(adjacent, 1), 10);
+  const impaired = {...activate(hexed.state, 1),rng:direct.rng};
+  expect(combatStats(impaired.units[0], catalog).accuracy).toBe(2);
+
+  for (const [before, bonus] of [[direct, unweakened], [impaired, weakened]] as const) {
+    const preview = previewAttack(before, attack, catalog);
+    assert(preview.ok);
+    expect(preview.bonus).toBe(bonus);
+    const result = dispatch(before, attack, catalog);
+    assert(result.ok);
+    const roll = result.events.find(event => event.type === 'attackRolled');
+    assert(roll);
+    expect(preview.armorClass).toBe(12);
+    expect(roll).toMatchObject({natural:10,bonus,total:10+bonus,armorClass:12,result:bonus >= 2 ? 'hit' : 'miss'});
+    expect(result.state.rng).toEqual(rollDie(before.rng, 20).rng);
+    if (before === impaired) {
+      const breakdownText = `Base accuracy +4 · Weakened −2${groundText}`;
+      expect(previewText(preview)).toContain(breakdownText);
+      expect(eventText(roll, String)).toContain(breakdownText);
+      expect(roll.bonusBreakdown).toEqual(preview.bonusBreakdown);
+    }
+  }
 });
 it('Hex and healing reject invalid casts atomically, including immunity and exhausted RNG', () => {
   for (const ability of [hex,healGoblin]) {

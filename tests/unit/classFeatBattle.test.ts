@@ -947,8 +947,9 @@ it('fires ordered same-target arrows with both budgets and consumes Mark on the 
   expect(struck.state.commandCount).toBe(before.commandCount+1);
   expect(struck.events.map(event=>event.type)).toEqual(['abilityUsed','attackRolled','markConsumed','attackRolled','damaged']);
   expect(struck.events.filter(event=>event.type==='attackRolled')).toMatchObject([
-    {targetId:6,natural:1,bonus:rapidPreview.bonus+2,result:'miss'},
-    {targetId:6,natural:20,bonus:rapidPreview.bonus,result:'critical'},
+    {targetId:6,natural:1,bonus:rapidPreview.bonus+2,result:'miss',
+      bonusBreakdown:{modifiers:[{kind:'elevation',amount:2},{kind:'mark',amount:2},{kind:'rapidShot',amount:-2}]}},
+    {targetId:6,natural:20,bonus:rapidPreview.bonus,result:'critical',bonusBreakdown:rapidPreview.bonusBreakdown},
   ]);
   expect(struck.events).toContainEqual({type:'damaged',unitId:6,damage:rapidPreview.criticalDamage,hp:1});
   expect(struck.state.units.find(unit=>unit.id===6)?.markedBy).toBeUndefined();
