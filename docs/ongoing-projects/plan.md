@@ -22,6 +22,11 @@ Keep one formatter because two live renderers need the same item-defined wording
 
 Run `npm run verify:pr` for the required aggregate. Select the two Revive Kit cases with `-g "Revive Kit"`: desktop Chromium uses `playwright.regression.config.ts --project=desktop`; portrait WebKit uses `playwright.exploration.config.ts --project=portrait-webkit`. The regression config does not itself define WebKit projects.
 
-Implementation is in place under [the OpenSpec change](../../openspec/changes/issue-758-dungeon-revive-kit-copy/proposal.md). A legal domain replay identified seed 5 for the all-standing owned-kit scenario; seed 13 remains the legacy reward/fallen Mage witness. Browser and PR verification are pending. On the Windows worktree, WSL uses Windows Git for commit identity because Linux Git cannot read the worktree pointer's drive-letter path.
+Implemented in `7c0830bc` under [the OpenSpec change](../../openspec/changes/issue-758-dungeon-revive-kit-copy/proposal.md). A legal domain replay identified seed 5 for the all-standing owned-kit scenario; seed 13 remains the legacy reward/fallen Mage witness. No domain, balance, persistence, or unrelated item copy changed.
 
-Estimated agent implementation and focused verification: **45–75 minutes**, assuming dependencies and both browsers are installed. CI queue time is separate. **Open questions:** None requiring a product decision; choose the smallest valid all-standing fixture during implementation.
+- `npm run verify:pr` passed all seven stages in 252.5s on the implementation revision (2,030 unit tests, five core browser journeys). The source-bound receipt is under `verification-receipts/pr/1796905811379-1254238/`.
+- The focused desktop Chromium regression and portrait WebKit exploration runs passed both Revive Kit cases each, with zero retries or skips. Visually checked trace captures for the legacy reward and the owned rows on both viewports. Played on emulated profiles, not physical devices.
+- A first build and focused launch could not start Vite under Linux Git because the Windows worktree pointer uses an absolute drive-letter path. The successful checks use Windows Git from WSL for commit identity. Vite's existing native-config warning is tracked separately in #725.
+- No implementation work remains in #758. The branch is for one review PR against main; do not close umbrella issue #308, merge, or create a release tag as part of this handoff. OpenSpec can be archived through the repository's normal workflow after integration.
+
+Estimated agent implementation and focused verification: **45–75 minutes**, assuming dependencies and both browsers are installed. CI queue time is separate. **Open questions:** None.
