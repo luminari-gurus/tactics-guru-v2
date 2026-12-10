@@ -14,7 +14,7 @@ import { progressionLabel } from '../domain/progression';
 import type { LocalDungeonFeatScope } from '../domain/localDungeonFeatEnvelope';
 import { localDungeonFeatContext, localDungeonFeatTestChoiceAuthority, localDungeonFeatTestRevisions,
   type LocalFeatStorage, type LocalFeatTestGrant } from '../persistence/localDungeonFeatAuthority';
-import { isLocalDungeonFeatTestDepth, LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT, openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
+import { isLocalDungeonFeatTestDepth, LOCAL_DUNGEON_FEAT_PRE_L6_XP_LIMIT, openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
 import type { BattleDialogs } from '../ui/dialogs';
 import { renderDungeon, type DungeonPresentationMap, type DungeonPresentationSession } from '../ui/dungeon';
 import { DungeonMap } from '../ui/dungeonMap';
@@ -115,11 +115,11 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
   const current = () => {
     if (activity === 'closed' || !hasGrant()) return null;
     const read = writer.read();
-    // This screen can inspect supported Fighter and Ranger checkpoints in the issued
-    // dev store. The detached encounter's separate XP ceiling
-    // stays in place; mounting cannot mint a higher-level checkpoint.
+    // Inspection does not grant encounter entry. Allow an earned L5 Mage
+    // to remount without admitting any previously unsupported Mage picks.
+    // Fighter and Ranger can also inspect already-qualified L6 fixtures.
     return read && isLocalDungeonFeatTestDepth(read.state.world) && read.state.party.every(hero=>
-      hero.xp < (hero.heroId==='mage'?LOCAL_DUNGEON_FEAT_ENCOUNTER_XP_LIMIT:CLASS_FEAT_XP_THRESHOLDS[6])) ? read : null;
+      hero.xp < (hero.heroId==='mage'?LOCAL_DUNGEON_FEAT_PRE_L6_XP_LIMIT:CLASS_FEAT_XP_THRESHOLDS[6])) ? read : null;
   };
   const option: NonNullable<ReturnType<typeof localDungeonFeatTestChoiceAuthority>>['admitOption'] = (context, hero, id, text) =>
     Object.hasOwn(previewCards,id) && (activity === 'resting' || activity === 'confirming') && hasGrant()
