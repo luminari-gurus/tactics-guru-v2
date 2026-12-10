@@ -8,8 +8,9 @@ import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatP
 import { decodeClassFeatSave, encodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
 import { dungeonBattle, initializeDungeonBattle, settleWonDungeonEncounter, stepDungeon, type DungeonState } from '../domain/dungeon';
 import { encounterBattleCatalog } from '../domain/dungeonEncounters';
-import { projectOwnedCatalog, settleDraughts } from '../domain/items';
+import { settleDraughts } from '../domain/items';
 import { encodeLocalDungeonFeatSnapshot, type LocalDungeonFeatScope, type LocalDungeonFeatSnapshot } from '../domain/localDungeonFeatEnvelope';
+import { scopedMageShieldProfile } from '../domain/mageShield';
 import { progressHero } from '../domain/progression';
 import { dispatch } from '../domain/turns';
 import type { BattleState } from '../domain/types';
@@ -110,17 +111,18 @@ export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, exp
     if (current.state.party.some(hero => hero.hp > 0 && hero.xp + xp >= firstUnsupportedXp)) return null;
     const context = localDungeonFeatContext(scope, current.state);
     const source = { checkpoint, context, phase: current.state.world.phase, hasActiveBattle: false, featText: current.state.featText, party: current.state.party };
-    const projected = projectClassFeatBattle({ ...scope, revision: current.revision, checkpoint }, source,
-      encounterBattleCatalog(ordinary.selection));
+    const base = { ...encounterBattleCatalog(ordinary.selection), maps:ordinary.catalog.maps, enemies:ordinary.catalog.enemies };
+    const projected = projectClassFeatBattle({ ...scope, revision: current.revision, checkpoint }, source, base,
+      { ownership:entry.ownership, items:dungeonContent.items });
     if (!projected) return null;
-    const catalog = projectOwnedCatalog(entry.ownership, projected.party, {
-      ...projected.catalog, maps: ordinary.catalog.maps, enemies: ordinary.catalog.enemies,
-    }, dungeonContent.items);
+    const { catalog } = projected;
     const initial = initializeDungeonBattle(ordinary.state.mapId, ordinary.state.seed, catalog, projected.party, entry.ownership, true);
     if (!initial) return null;
     return {
       initial: structuredClone(initial),
-      catalog: structuredClone(catalog),
+      // This scope's detached catalog is recursively frozen before issuance;
+      // cloning it would lose the capability needed for legal preview casts.
+      catalog: scopedMageShieldProfile(catalog) ? catalog : structuredClone(catalog),
       kind: ordinary.selection.kind,
       async finish(commands: unknown) {
         try {

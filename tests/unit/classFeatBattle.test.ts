@@ -306,7 +306,7 @@ const snare = { type:'useAbility', unitId:3, abilityId:'ability:frost_snare', ta
 const missile = { ...snare, abilityId:'ability:magic_missile' } as const;
 const mageRun='mage-pair', frostCandidate='class-feat:mage:frost-snare', shieldCandidate='class-feat:mage:shield';
 
-it('admits neither Mage L2 option while the pair is incomplete',async()=>{
+it('keeps both Mage L2 options unavailable to the short-run authority',async()=>{
   const f=fixture(mageRun), {admission,source}=await f.read();
   const view=projectClassFeatBattle(admission,source,base); assert(view);
   expect(view.party[2].learned).toEqual(['ability:basic_attack','ability:magic_missile']);
@@ -673,10 +673,11 @@ const rangerL4Scope={...fighterL4Scope,runId:'ranger-level-four'};
 async function rangerL4Fixture(selected?: typeof pointBlank | typeof rapid, prior=rangerIds[0] as typeof rangerIds[number],
   {xp=360, unsupportedMage=false}:{xp?:number;unsupportedMage?:boolean} = {}) {
   const scope=rangerL4Scope, fresh=freshLocalDungeonFeatSnapshot(scope.runId,17);
-  const party=fresh.party.map(hero=>hero.heroId==='ranger'?{...hero,xp}:unsupportedMage&&hero.heroId==='mage'?{...hero,xp:60}:hero);
+  const party=fresh.party.map(hero=>hero.heroId==='ranger'?{...hero,xp}:unsupportedMage&&hero.heroId==='mage'?{...hero,xp:360}:hero);
   const context={...scope,revision:5,party:party.map(({heroId,xp})=>({heroId,xp}))};
   const ledgers=party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,picks:heroId==='ranger'?
-    [{earnedTier:2,candidateId:prior}] :unsupportedMage&&heroId==='mage'?[{earnedTier:2,candidateId:'class-feat:mage:shield'}]:[]}));
+    [{earnedTier:2,candidateId:prior}] :unsupportedMage&&heroId==='mage'?
+      [{earnedTier:2,candidateId:shieldCandidate},{earnedTier:4,candidateId:frostCandidate}]:[]}));
   const featText=encodeClassFeatSave(ledgers,context); assert(featText.ok);
   const text=encodeLocalDungeonFeatSnapshot({...fresh,party,world:{...fresh.world,revision:context.revision},featText:featText.text},scope);
   assert(text);

@@ -32,6 +32,14 @@ const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' 
     effect:'Stop the enemy’s ordinary movement until its next turn ends.',
     timing:'One action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
   },
+  'class-feat:mage:frost-snare': {
+    effect:'Stop the enemy’s ordinary movement until its next turn ends.',
+    timing:'One action.', targeting:'One living enemy 2–4 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
+  },
+  'class-feat:mage:shield': {
+    effect:'Gain +4 shield armor class and block Magic Missile until the start of your second subsequent turn.',
+    timing:'One action.', targeting:'Mage only.', limits:'Once per battle; does not stack.',
+  },
 });
 const { catalog } = dungeonContent;
 type View = { root: HTMLElement; dialogs: BattleDialogs; tools: HTMLElement; map?: DungeonPresentationMap };
@@ -90,8 +98,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     const available: FeatPickerOffer[] = [];
     for (const ledger of ledgers.ledgers) {
       const pick = nextClassFeatOffer(ledger);
-      // Require both reviewed L2 options, not just an admitted card. Incomplete
-      // Mage choices do not prevent the other heroes from making theirs.
+      // Require both reviewed L2 options for this hero, not just an admitted card.
       if (pick?.earnedTier !== 2 || pick.options.length !== 2 ||
           !pick.options.every(({id})=>option(context,ledger.heroId,id,featText)==='admitted')) continue;
       const heroId = ledger.heroId;

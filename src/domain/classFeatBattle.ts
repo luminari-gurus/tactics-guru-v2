@@ -1,12 +1,14 @@
 import { attackAbilities } from '../content/abilities';
 import { HERO_IDS } from '../content/constants';
+import type { ItemCatalog, ItemOwnership } from '../content/itemTypes';
 import type { Ability, AbilityId, ContentCatalog, HeroId } from '../content/types';
 import type { ClassFeatChoiceAuthority, ClassFeatChoiceSnapshot } from './classFeatChoice';
 import { projectClassFeatHero, type ClassFeatHeroRow } from './classFeatHeroProjection';
 import { CLASS_FEAT_PROGRESSION_VERSION, nextClassFeatOffer } from './classFeatProgression';
 import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
 import { bindFighterL4Catalog, LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
-import { bindSyntheticMageShieldCatalog, MAGE_SHIELD, MAGE_SHIELD_CANDIDATE, SYNTHETIC_MAGE_SHIELD } from './mageShield';
+import { bindMageShieldCatalog, MAGE_SHIELD, MAGE_SHIELD_CANDIDATE, SYNTHETIC_MAGE_SHIELD } from './mageShield';
+import { projectOwnedCatalog } from './items';
 import { projectProgression, type ProgressHero } from './progression';
 import { POWER_ATTACK } from './powerAttack';
 import { POINT_BLANK_SHOT, supportsPointBlankShot } from './pointBlankShot';
@@ -19,6 +21,8 @@ type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revi
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
 type SyntheticMage = 'frost-snare' | 'shield';
+type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
+const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
   ['class-feat:fighter:second-wind', attackAbilities['ability:second_wind']],
   ['class-feat:fighter:taunt', attackAbilities['ability:taunt']],
@@ -73,6 +77,10 @@ function rangerL4Available(mode: LocalScope['mode'], base: ContentCatalog): bool
     rangerL2Available(base);
 }
 function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
+  if (heroId==='mage') {
+    if (!mageL2Available(mode,base)) return null;
+    return candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : projectedFrostSnare(base,heroId,candidateId);
+  }
   if (heroId === 'ranger') {
     if (candidateId === RAPID_SHOT_CANDIDATE) return rangerL4Available(mode,base) ? RAPID_SHOT.id : null;
     return rangerL2Available(base) ? RANGER_L2.find(([id]) => id === candidateId)?.[1].id ?? null : null;
@@ -106,13 +114,8 @@ function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroI
   return FIGHTER_L2.find(([id]) => id === candidateId)?.[1].id ?? null;
 }
 
-/**
- * The already-selected Frost Snare mechanics can be exercised from a reviewed
- * synthetic ledger. Do not call this from new-choice admission: Mage L2 stays
- * unavailable as a pair until Shield also has an approved implementation.
- */
 function projectedFrostSnare(base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
-  if (heroId !== 'mage' || candidateId !== 'class-feat:mage:frost-snare') return null;
+  if (heroId !== 'mage' || candidateId !== FROST_SNARE_CANDIDATE) return null;
   const expected = attackAbilities['ability:frost_snare'];
   const profile = Object.hasOwn(base.abilities, expected.id) && base.abilities[expected.id];
   return profile && profile.id === expected.id && profile.kind === expected.kind &&
@@ -122,10 +125,35 @@ function projectedFrostSnare(base: ContentCatalog, heroId: HeroId, candidateId: 
     ? expected.id : null;
 }
 
+function mageL2Available(mode: LocalScope['mode'], base: ContentCatalog): boolean {
+  if (mode!=='local-dungeon' || Object.hasOwn(base,'classFeatBattle') || Object.hasOwn(base,'classFeatPassive') ||
+      Object.hasOwn(base.abilities,MAGE_SHIELD.id) || !projectedFrostSnare(base,'mage',FROST_SNARE_CANDIDATE)) return false;
+  const expected=attackAbilities['ability:magic_missile'];
+  const starter=Object.hasOwn(base.abilities,expected.id) && base.abilities[expected.id];
+  const basic=Object.hasOwn(base.abilities,'ability:basic_attack') && base.abilities['ability:basic_attack'];
+  return !!starter && starter.id===expected.id && starter.kind==='magicMissile' && starter.casterLevel===expected.casterLevel &&
+    starter.rangeMin===expected.rangeMin && starter.rangeMax===expected.rangeMax && starter.requiredLevel===undefined &&
+    starter.owners.length===1 && starter.owners[0]==='mage' && !!basic && basic.owners.includes('mage') && (basic.requiredLevel??1)===1;
+}
+
+function implementedLedger(mode: LocalScope['mode'],base: ContentCatalog,ledgers: Extract<ReturnType<typeof decodeClassFeatSave>,{ok:true}>['ledgers']) {
+  return ledgers.every(ledger=>ledger.picks.every(({candidateId,earnedTier})=>
+    (ledger.heroId!=='mage' || earnedTier===2) &&
+    ((ledger.heroId==='ranger' && candidateId===POINT_BLANK_SHOT.id && rangerL4Available(mode,base)) ||
+      implementedAction(mode,base,ledger.heroId,candidateId)!==null)));
+}
+
 /** Implementation check for the choice authority; it still owns tier, revision and write validity. */
 export function admitClassFeatCombatOption(admission: LocalScope | null, context: ClassFeatSaveContext, base: ContentCatalog,
   heroId: HeroId, candidateId: string, featText?: string): ReturnType<ClassFeatChoiceAuthority['admitOption']> {
   if (!sameScope(admission, context)) return 'inactive';
+  if (heroId==='mage') {
+    if (!implementedAction(context.mode,base,heroId,candidateId)) return 'unimplemented';
+    const prior=decodeClassFeatSave(featText,context);
+    if (!prior.ok || !implementedLedger(context.mode,base,prior.ledgers)) return 'inactive';
+    const offer=nextClassFeatOffer(prior.ledgers[HERO_IDS.indexOf(heroId)]);
+    return offer?.earnedTier===2 && offer.options.some(option=>option.id===candidateId) ? 'admitted' : 'inactive';
+  }
   if (heroId === 'ranger') {
     const l4Candidate = isRangerL4(candidateId);
     if (l4Candidate && !rangerL4Available(context.mode,base)) return 'unimplemented';
@@ -136,10 +164,7 @@ export function admitClassFeatCombatOption(admission: LocalScope | null, context
       // A carried L2 option still spends the newer slot and must not write
       // into a prior roster that the qualified battle projection cannot load.
       if (l4Candidate || (offer?.earnedTier ?? 0) >= 4) {
-        if (!offer?.options.some(option=>option.id===candidateId) ||
-            !prior.ledgers.every(ledger=>ledger.picks.every(({candidateId})=>
-              (ledger.heroId === 'ranger' && candidateId === POINT_BLANK_SHOT.id && rangerL4Available(context.mode,base)) ||
-              implementedAction(context.mode,base,ledger.heroId,candidateId) !== null))) return 'inactive';
+        if (!offer?.options.some(option=>option.id===candidateId) || !implementedLedger(context.mode,base,prior.ledgers)) return 'inactive';
       }
       if (l4Candidate) return 'admitted';
     }
@@ -152,11 +177,12 @@ export function admitClassFeatCombatOption(admission: LocalScope | null, context
  * The host supplies independent admission and a codec-validated resting save,
  * including party rows from that same checkpoint. Never use the save to issue
  * admission, or take the checkpoint, HP, XP or pick ledger from a command/UI.
- * Base is the trusted unprojected content, before equipment. There is no runtime
- * caller, active-battle reader, save/replay certification or gate issuer here.
+ * Base is the trusted unprojected content. An encounter may supply owned gear
+ * before the final capability is issued. Production start, active-battle
+ * persistence, and ranked admission do not call this projection.
  */
-export function projectClassFeatBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return isEntryPhase(source) ? projectBattle(admission, source, base) : null;
+export function projectClassFeatBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, loadout?: BattleLoadout) {
+  return isEntryPhase(source) ? projectBattle(admission, source, base, undefined, loadout) : null;
 }
 
 /** Character-sheet projection may inspect a saved reward without admitting combat. */
@@ -194,16 +220,17 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
     const ledger = saved.ledgers[index], initial: readonly AbilityId[] = INITIAL[heroId];
     if (!hero || hero.xp !== ledger.xp || !initial.every(id => hero.initialAbilities.includes(id))) return null;
     const learned = [...initial];
-    for (const { candidateId } of ledger.picks) {
+    for (const { candidateId, earnedTier } of ledger.picks) {
+      if (heroId==='mage' && earnedTier!==2) return null;
       const regularAction = implementedAction(context.mode, base, heroId, candidateId);
       if (heroId === POINT_BLANK_SHOT.owner && candidateId === POINT_BLANK_SHOT.id) {
         if (!rangerL4Available(context.mode,base)) return null;
         pointBlank = true;
         continue; // The passive deliberately never appears in the action list.
       }
-      const witnessAction = regularAction ? null : syntheticMage==='frost-snare' ? projectedFrostSnare(base,heroId,candidateId)
+      const witnessAction = syntheticMage==='frost-snare' ? projectedFrostSnare(base,heroId,candidateId)
         : syntheticMage==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : null;
-      const action = regularAction ?? witnessAction;
+      const action = heroId==='mage' && syntheticMage ? witnessAction : regularAction;
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
       // entry remains disabled until the exact saved roster is supported.
@@ -217,22 +244,27 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
   return { party, pointBlank };
 }
 
-function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, syntheticMage?: SyntheticMage) {
+function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, syntheticMage?: SyntheticMage, loadout?: BattleLoadout) {
   const roster = projectRoster(admission, source, base, syntheticMage);
   if (!roster) return null;
   const { party, pointBlank } = roster;
   const { context } = source;
-  const projected = projectProgression(party, base);
+  const shield = party[HERO_IDS.indexOf('mage')].learned.includes(MAGE_SHIELD.id);
+  // Shield grants depend on the exact catalog object. Detach before adding
+  // gear/scoped abilities, so the final immutable catalog may be shown by the
+  // dev host without freezing the caller's maps or accepting mutable clones.
+  const authored: ContentCatalog = shield ? JSON.parse(JSON.stringify(base)) : base;
+  const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
   const abilities = { ...projected.abilities };
   const l4Profiles = FIGHTER_L4.filter(([, profile]) => party[0].learned.includes(profile.id));
   const rapidShot = party[HERO_IDS.indexOf('ranger')].learned.includes(RAPID_SHOT.id);
   const rangerL4 = pointBlank || rapidShot;
   // A mechanics-only prototype cannot mint or carry a qualified L4 scope.
   if (syntheticMage && (l4Profiles.length > 0 || rangerL4)) return null;
-  if (syntheticMage==='shield') abilities[MAGE_SHIELD.id] = MAGE_SHIELD;
+  if (shield) abilities[MAGE_SHIELD.id] = MAGE_SHIELD;
   for (const [, profile] of l4Profiles) abilities[profile.id] = profile;
   if (rapidShot) abilities[RAPID_SHOT.id] = RAPID_SHOT;
-  if (l4Profiles.length > 0 || rangerL4 || syntheticMage==='shield') {
+  if (l4Profiles.length > 0 || rangerL4) {
     // These hero/stat copies belong to this projection. Keep the issued hash
     // stable without freezing data owned by the caller's base catalog.
     for (const hero of Object.values(projected.heroes)) { Object.freeze(hero.stats); Object.freeze(hero); }
@@ -257,6 +289,16 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     classFeatBattle: Object.freeze({ version, mode: context.mode, runId: context.runId, revision: context.revision }) });
   if (rangerL4) bindRangerL4Catalog(catalog);
   if (l4Profiles.length > 0) bindFighterL4Catalog(catalog);
-  if (syntheticMage==='shield') bindSyntheticMageShieldCatalog(catalog);
+  if (shield) {
+    freezeCatalogGraph(catalog);
+    bindMageShieldCatalog(catalog);
+  }
   return { catalog, party };
+}
+
+function freezeCatalogGraph(root: object, visited = new WeakSet<object>()): void {
+  if (visited.has(root)) return;
+  visited.add(root);
+  for (const value of Object.values(root)) if (value && typeof value==='object') freezeCatalogGraph(value,visited);
+  Object.freeze(root);
 }
