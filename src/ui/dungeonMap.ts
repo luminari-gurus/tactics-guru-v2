@@ -7,6 +7,7 @@ import { currentSight, neighbors, poiCell } from '../domain/exploration';
 import type { GeneratedMap } from '../map/generate';
 import { createMapArt, ART_STYLES, type ArtStyle } from '../map/art';
 import { BIOMES, type Terrain } from '../map/biomes';
+import { floorPatch, floorPatchSeed } from './dungeonFloorTreatment';
 
 export function dungeonBiomeLabel(s: DungeonState): string {
   return BIOMES.find(b => b.version === currentFloor(s).descriptor.biome)!.label;
@@ -40,6 +41,7 @@ export function dungeonCellMarker(stair: '' | '↑' | '↓', encounter: Encounte
 }
 
 const WASD_PREFERENCE_KEY = 'tactics-guru:dungeon-wasd';
+const lanternBands = ['source', 'near', 'rim'] as const;
 
 type LootContent = { readonly cell: number; readonly itemId: ItemId; readonly remaining: 0 | 1 };
 
@@ -86,7 +88,7 @@ export class DungeonMap {
   private readonly cells: HTMLSpanElement[] = [];
   private readonly terrainCells = new Set<HTMLElement>();
   private readonly fallbackCells = new Set<HTMLElement>();
-  private visual: { map: GeneratedMap; biome: string; revealed: Set<number>; sight: Set<number>; markers: number[] } | null = null;
+  private visual: { map: GeneratedMap; biome: string; patchSeed: number; revealed: Set<number>; sight: Set<number>; markers: number[] } | null = null;
   private readonly abort = new AbortController();
   private readonly resize = new ResizeObserver(() => this.scheduleLayout(false, true));
   private layoutFrame = 0;
@@ -405,6 +407,7 @@ export class DungeonMap {
       grid.replaceChildren(fragment);
     }
     const rebuild = remount || !prior || prior.map !== map || prior.biome !== biome.id;
+    const patchSeed = rebuild ? floorPatchSeed(map.seed, biome.version) : prior.patchSeed;
     const markers=[f.position,f.descriptor.upstairs,f.descriptor.downstairs,...pois.keys(),...shownLoot.keys()];
     const dirty=new Set<number>(),artDirty=new Set<HTMLElement>();
     if(rebuild) {
@@ -416,8 +419,9 @@ export class DungeonMap {
       for(const index of prior.markers)dirty.add(index);
       for(const index of revealed)if(!prior.revealed.has(index))dirty.add(index);
       for(const index of prior.revealed)if(!revealed.has(index))dirty.add(index);
-      for(const index of sight)if(!prior.sight.has(index))dirty.add(index);
-      for(const index of prior.sight)if(!sight.has(index))dirty.add(index);
+      // Even where the two sight footprints overlap, distance to the lantern can change.
+      for(const index of sight)dirty.add(index);
+      for(const index of prior.sight)dirty.add(index);
     }
     for(const i of dirty) {
       const known = revealed.has(i), open = map.cells[i] === 1;
@@ -445,6 +449,9 @@ export class DungeonMap {
       const loot = shownLoot.get(i);
       if(known){
         const terrain=`${biome.id}-${open?'open':'blocked'}`;
+        if (rebuild || cell.dataset.terrain !== terrain) {
+          cell.dataset.patch = floorPatch(patchSeed, i % map.width, Math.floor(i / map.width));
+        }
         if(cell.dataset.terrain!==terrain){cell.dataset.terrain=terrain;artDirty.add(cell);}
         this.terrainCells.add(cell);
         const stair = showDownstairs && i === f.descriptor.downstairs ? '↓'
@@ -456,6 +463,14 @@ export class DungeonMap {
         text = dungeonCellMarker(stair, encounter, Boolean(loot));
       } else if(cell.dataset.terrain!==undefined) {
         delete cell.dataset.terrain;cell.style.backgroundImage='';this.terrainCells.delete(cell);this.fallbackCells.delete(cell);
+        delete cell.dataset.patch;
+      }
+      const distance = Math.abs(i % map.width - f.position % map.width)
+        + Math.abs(Math.floor(i / map.width) - Math.floor(f.position / map.width));
+      const light = known && sight.has(i) ? lanternBands[distance] : undefined;
+      if (cell.dataset.light !== light) {
+        if (light) cell.dataset.light = light;
+        else delete cell.dataset.light;
       }
       if(i===f.position)text='●';
       if(cell.textContent!==text)cell.textContent=text;
@@ -471,7 +486,7 @@ export class DungeonMap {
       if(poi===undefined){if(cell.dataset.poi!==undefined)delete cell.dataset.poi;}else if(cell.dataset.poi!==poi)cell.dataset.poi=poi;
       if(i===f.position){if(cell.dataset.player!=='true')cell.dataset.player='true';}else if(cell.dataset.player!==undefined)delete cell.dataset.player;
     }
-    this.visual={map,biome:biome.id,revealed,sight,markers};
+    this.visual={map,biome:biome.id,patchSeed,revealed,sight,markers};
     const adjacent=neighbors(f.position,map.width,map.height);
     const labels: string[] = [];
     for(const {button,name,dx,dy} of this.controls){
