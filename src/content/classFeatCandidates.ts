@@ -97,7 +97,7 @@ const pairs = {
     ranger: [rule('improved-precise-shot', 'Improved Precise Shot', 'feat', 'Reduce supported cover penalties without shooting through opaque walls.'),
       spell('cure-moderate-wounds', 'Cure Moderate Wounds', 'cureModerateWounds', 3, 'Heal more than the earlier cure with explicit encounter limits.')],
     mage: [spell('chain-lightning', 'Chain Lightning', 'chainLightning', 6, 'Use bounded secondary targets, stable order and diminished secondary damage.'),
-      spell('greater-heroism', 'Greater Heroism', 'greaterHeroism', 6, 'Temporary morale benefits and temporary HP with no permanent stat boost.')],
+      spell('greater-heroism', 'Greater Heroism', 'heroismGreater', 6, 'Temporary morale benefits and temporary HP with no permanent stat boost.')],
   },
   14: {
     fighter: [rule('great-cleave', 'Great Cleave', 'feat', 'Allow multiple earned follow-ups within a finite resolution budget.'),

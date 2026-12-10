@@ -30,10 +30,13 @@ describe('inactive class feat candidates', () => {
     const byId = new Map(classFeatCandidates.map(entry => [entry.id, entry]));
     const wind = byId.get('class-feat:fighter:second-wind')!;
     const cure = byId.get('class-feat:ranger:cure-light-wounds')!;
+    const greaterHeroism = byId.get('class-feat:mage:greater-heroism')!;
     const timeStop = byId.get('class-feat:mage:time-stop')!;
     expect(classFeatSourceLink(wind.source)).toBe('docs/signature-abilities.md#fighter-progression-163');
     expect(cure).toMatchObject({ tier: 10, source: { kind: 'spell', rank: 2 } });
     expect(classFeatSourceLink(cure.source)).toBe('https://www.d20srd.org/srd/spells/cureLightWounds.htm');
+    expect(greaterHeroism).toMatchObject({ tier: 12, source: { kind: 'spell', rank: 6 } });
+    expect(classFeatSourceLink(greaterHeroism.source)).toBe('https://www.d20srd.org/srd/spells/heroismGreater.htm');
     expect(timeStop).toMatchObject({ tier: 20, source: { kind: 'spell', rank: 9 } });
     expect(classFeatSourceLink(timeStop.source)).toBe('https://www.d20srd.org/srd/spells/timeStop.htm');
   });
