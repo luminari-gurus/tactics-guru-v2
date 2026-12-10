@@ -91,6 +91,18 @@ revision, and qualify implemented abilities. These pure transitions can record
 candidate IDs in design fixtures only. They grant no live actions or effects,
 and are not an opt-in saved game or replay format.
 
+### Save component boundary
+
+The [feat ledger codec](../../src/domain/classFeatSaveEnvelope.ts) has a separate tag
+and format for opt-in local dungeons and short runs. It validates exactly three
+class ledgers against an independently validated enclosing policy, mode, run ID,
+revision and per-hero XP projection. Its 4 Ki-code-unit bound covers even all thirty
+picks at cap. The checksum detects corruption, not proof of a legal transition.
+The codec is not connected to live readers, storage keys or ranked pins. B2b must
+save the component atomically with the enclosing snapshot and qualify transactional
+choices, legacy admission boundaries and implemented options. No old run is
+migrated by decoding or by reaching its existing XP cap.
+
 ## Compatibility and rollout boundary
 
 1. Create an explicit new progression policy and separate legacy admission/projection **before** enabling the catalog. Existing active local/short-run games must continue with their old saves, learned actions, XP cap and legal commands. Preserve primary/backup bytes and recovery/export on read/validation failure; never "repair" by removing earned actions or auto-choosing replacements. New standing records, direct standalone starts and old ranked replays do not share a mutable global policy.
