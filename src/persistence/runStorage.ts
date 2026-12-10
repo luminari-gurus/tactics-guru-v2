@@ -1,3 +1,4 @@
+import { hashJson } from '../domain/contentIdentity';
 import type { SaveFailure } from '../domain/saveEnvelope';
 import { decodeRunSave, encodeRunSave, type RunSnapshot, type RunSaveContext } from '../domain/runSaveEnvelope';
 
@@ -8,6 +9,10 @@ export const RUN_STORAGE_KEYS = Object.freeze({
 export type RunStorageSlot = keyof typeof RUN_STORAGE_KEYS;
 export type RunStorageAccess = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export type RunStorageProvider = () => RunStorageAccess | null | undefined;
+type EncodedRunRevision<T> = { readonly id: string; readonly seed: number; readonly revision: number; readonly state: T };
+type RevisionCodec<T> = (text: string) => EncodedRunRevision<T> | null;
+type EncodedRunWrite = 'committed' | 'stale' | 'failed' | 'uncertain';
+
 export interface StorageFailure {
   readonly ok: false;
   readonly reason: 'storage';
@@ -57,6 +62,7 @@ function attempt<T>(operation: StorageFailure['operation'], slot: RunStorageSlot
 /** Storage effects only: no session hydration, autosave, or automatic repair. */
 export function createRunStorage(context: RunSaveContext, provider: RunStorageProvider = browserStorage) {
   let lastSavedText: string | undefined;
+  let encodedWriteUncertain = false;
   function acquire() {
     const result = attempt('acquire', undefined, provider);
     if (!result.ok) return result;
@@ -185,14 +191,71 @@ export function createRunStorage(context: RunSaveContext, provider: RunStoragePr
     return removed.ok ? { ok: true } : { ...removed, expectedText };
   }
 
-  return { load, save, replace, removeSlot, lastSavedText: () => lastSavedText };
+  /** Explicit codec-specific revision of already-tagged compatible slots. No import,
+   * initialization, migration, or fallback to legacy or backup-only admission. */
+  function encodedRevisions<T>(decode: RevisionCodec<T>) {
+    const { primary, backup } = RUN_STORAGE_KEYS;
+    function readSlots(storage: RunStorageAccess) {
+      const primaryText = storage.getItem(primary), backupText = storage.getItem(backup);
+      const current = primaryText === null ? null : decode(primaryText);
+      const previous = backupText === null ? null : decode(backupText);
+      if (primaryText === null || !current || backupText !== null &&
+          (!previous || previous.id !== current.id || previous.seed !== current.seed ||
+            previous.revision > current.revision || previous.revision === current.revision && backupText !== primaryText)) return null;
+      return { primaryText, backupText, current, checkpoint: hashJson([primaryText, backupText]) };
+    }
+
+    function read() {
+      const store = acquire();
+      if (!store.ok) throw Error('Short-run storage unavailable');
+      const result = readSlots(store.value);
+      return result && { ...result.current, checkpoint: result.checkpoint };
+    }
+
+    function commit(checkpoint: string, prepare: (current: EncodedRunRevision<T>) => string | null,
+      stillAdmitted: (current: EncodedRunRevision<T>) => boolean): Promise<EncodedRunWrite> {
+      return new Promise(resolve => serializeBrowserRunWrite(() => {
+        let attempted = false;
+        try {
+          if (encodedWriteUncertain) return resolve('uncertain');
+          const store = acquire();
+          if (!store.ok) return resolve('failed');
+          const storage = store.value, source = readSlots(storage);
+          if (!source || source.checkpoint !== checkpoint) return resolve('stale');
+          const { current, primaryText, backupText } = source;
+          const proposed = prepare(current), next = proposed === null ? null : decode(proposed);
+          if (!next || proposed === null || next.id !== current.id || next.seed !== current.seed ||
+              !Number.isSafeInteger(next.revision) || next.revision !== current.revision + 1 ||
+              !stillAdmitted(current)) return resolve('failed');
+          if (storage.getItem(primary) !== primaryText || storage.getItem(backup) !== backupText) return resolve('stale');
+          // As with ordinary short-run saves, retain the previous primary as the
+          // recovery point before publishing the single complete new primary.
+          attempted = encodedWriteUncertain = true;
+          storage.setItem(backup, primaryText);
+          if (storage.getItem(backup) !== primaryText || storage.getItem(primary) !== primaryText) return resolve('uncertain');
+          storage.setItem(primary, proposed);
+          if (storage.getItem(primary) !== proposed || storage.getItem(backup) !== primaryText) return resolve('uncertain');
+          encodedWriteUncertain = false;
+          lastSavedText = proposed;
+          resolve('committed');
+        } catch { resolve(attempted ? 'uncertain' : 'failed'); }
+      }, () => resolve('failed'), { ifAvailable: true }));
+    }
+    return { read, commit };
+  }
+
+  return { load, save, replace, removeSlot, encodedRevisions, lastSavedText: () => lastSavedText };
 }
 
 /** Every browser run mutation shares this origin-scoped lock, including recovery and replacement. */
-export function serializeBrowserRunWrite(task: () => void, unavailable: () => void) {
+export function serializeBrowserRunWrite(task: () => void, unavailable: () => void, options?: { readonly ifAvailable: true }) {
   try {
     const locks = navigator.locks;
     if (!locks) { unavailable(); return; }
-    void locks.request(RUN_STORAGE_KEYS.primary, task).catch(unavailable);
+    if (options) {
+      // Do not queue a cross-document opt-in CAS behind a writer while its
+      // localStorage view may still reflect the old checkpoint.
+      void locks.request(RUN_STORAGE_KEYS.primary, options, lock => lock ? task() : unavailable()).catch(unavailable);
+    } else void locks.request(RUN_STORAGE_KEYS.primary, task).catch(unavailable);
   } catch { unavailable(); }
 }
