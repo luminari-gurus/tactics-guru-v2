@@ -2,11 +2,18 @@ import { afterEach, assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
 import { mountLocalDungeonFeatTestParty } from '../../src/app/localDungeonFeatParty';
 import { CLASS_FEAT_PROGRESSION_VERSION } from '../../src/domain/classFeatProgression';
+import { projectClassFeatBattle } from '../../src/domain/classFeatBattle';
+import { ENTANGLE, ENTANGLE_CANDIDATE, scopedEntangleProfile } from '../../src/domain/entangle';
+import { MANYSHOT, MANYSHOT_CANDIDATE, scopedManyshotProfile } from '../../src/domain/manyshot';
+import { POINT_BLANK_SHOT } from '../../src/domain/pointBlankShot';
+import { rollDie } from '../../src/domain/rng';
+import { dispatch, replayCommandSequence } from '../../src/domain/turns';
+import type { Command } from '../../src/domain/types';
 import { previewAbility } from '../../src/domain/combat';
 import { CLEAVE_CANDIDATE } from '../../src/domain/cleave';
 import { DRIVING_BASH_CANDIDATE } from '../../src/domain/drivingBash';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
-import { clearedDungeonSlots, dungeonSeed, stepDungeon } from '../../src/domain/dungeon';
+import { clearedDungeonSlots, dungeonSeed, initializeDungeonBattle, stepDungeon } from '../../src/domain/dungeon';
 import { VAULT_DUNGEON_SLOT } from '../../src/domain/dungeonEncounters';
 import { MAGE_SHIELD, scopedMageShieldProfile } from '../../src/domain/mageShield';
 import { scopedTotalDefenseProfile, TOTAL_DEFENSE } from '../../src/domain/totalDefense';
@@ -511,3 +518,115 @@ it('atomically earns L4 on floor two via real stairs and persists only the saved
   expect(read().text).toBe(final.text);
   host.dispose();
 },12_000);
+
+it.each([[MANYSHOT_CANDIDATE,'Manyshot',MANYSHOT.id],[ENTANGLE_CANDIDATE,'Entangle',ENTANGLE.id]] as const)(
+  'qualifies both Ranger L6 cards, then saves, remounts and executes only %s', async(candidateId,label,abilityId)=>{
+  const ui=setup(),{target,read}=await fresh(),{button,dialogs}=ui;
+  const writer=localDungeonFeatTestRevisions(target.storage,scope);assert(writer);
+  const before=writer.read(); assert(before);
+  // Test fixture only: staging a canonical resting L6 checkpoint does not
+  // assert that a player can earn L6 through the current dev encounter bridge.
+  const fixture=read(), party=fixture.snapshot.party.map(hero=>hero.heroId==='ranger'?{...hero,xp:840}:hero);
+  const context={...scope,revision:1,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const feats=encodeClassFeatSave(fixture.ledgers.map(ledger=>ledger.heroId==='ranger'?{...ledger,xp:840,picks:[
+    {earnedTier:2,candidateId:'class-feat:ranger:mark-target'},{earnedTier:4,candidateId:POINT_BLANK_SHOT.id},
+  ]}:ledger),context);assert(feats.ok);
+  const text=encodeLocalDungeonFeatSnapshot({...fixture.snapshot,party,featText:feats.text,world:{...fixture.snapshot.world,revision:1}},scope);
+  assert(text);
+  expect(await writer.commit(before.checkpoint,()=>text,()=>true)).toBe('committed');
+  const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,()=>true);
+  const host=mount();assert(host);
+  expect(host.beginEncounter(approachLocalFeatEncounter(fixture.snapshot).path)).toBeNull();
+  button('dungeon-hero-ranger')!.click();
+  const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
+  const sheet=dialog.querySelector('.dungeon-sheet');assert(sheet);
+  expect(sheet.textContent).toContain('Level 6 · XP 840/1080');
+  expect(sheet.textContent).toContain('Passive feats: Point Blank Shot');
+  expect(sheet.textContent).not.toContain('manyshot');
+  expect(sheet.textContent).not.toContain('entangle');
+  const launch=sheet.querySelectorAll('button').find(node=>node.textContent==='Choose Ranger feat');assert(launch);
+  launch.click();
+  expect(dialog.textContent).toContain('Manyshot · Tier 6 · Active');
+  expect(dialog.textContent).toContain('Entangle · Tier 6 · Active');
+  expect(dialog.textContent).toContain('Requires vegetation. Dry battlefields, including generated deserts without grass, may offer no legal cast.');
+  expect(dialog.textContent).toContain('Can affect allies and the caster.');
+  expect(dialog.textContent).toContain('Earlier eligible choices');
+  const options=dialog.querySelector('.feat-picker')!.querySelectorAll('input');
+  expect(options.map(input=>input.value)).toEqual([MANYSHOT_CANDIDATE,ENTANGLE_CANDIDATE,
+    'class-feat:ranger:pinning-shot','class-feat:ranger:rapid-shot']);
+  const select=options.find(input=>input.value===candidateId); assert(select);
+  select.checked=true;select.dispatchEvent(new Event('change'));
+  expect(read().text).toBe(text);
+  const release=ui.hold();
+  button('feat-picker-confirm')!.click();
+  try {
+    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    expect(read().text).toBe(text);
+    expect(dialog.textContent).toContain('Saving your choice');
+  } finally { release(); }
+  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  const selected=read();
+  expect(selected.snapshot.world.revision).toBe(2);
+  expect(selected.snapshot.party).toEqual(party);
+  expect(selected.ledgers[1].picks.at(-1)).toEqual({earnedTier:6,candidateId});
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(text);
+  button('feat-picker-defer')!.click();
+  expect(ui.active()).toBe(button('dungeon-hero-ranger'));
+  host.dispose();
+
+  const remount=mount();assert(remount);
+  expect(button('dungeon-feat-party')).toBeNull();
+  button('dungeon-hero-ranger')!.click();
+  const learned=dialog.querySelector('.dungeon-sheet')?.textContent;
+  expect(learned).toContain(label.toLowerCase());
+  expect(learned).toContain('Passive feats: Point Blank Shot');
+  expect(learned).not.toContain(candidateId===MANYSHOT_CANDIDATE?'entangle':'manyshot');
+  remount.dispose();
+
+  const reloaded=writer.read();assert(reloaded);
+  const reloadContext=localDungeonFeatContext(scope,reloaded.state), {world}=reloaded.state;
+  const source={checkpoint:reloaded.checkpoint,context:reloadContext,phase:world.phase,hasActiveBattle:false,
+    featText:reloaded.state.featText,party:reloaded.state.party};
+  const authored=dungeonContent.catalog, mapId='map:forest_ruins', map=authored.maps[mapId];
+  const base={...authored,maps:{...authored.maps,[mapId]:{...map,cells:map.cells.map(cell=>({...cell,terrainId:'grass' as const,elevation:0})),
+    spawns:[
+      {id:1,side:'heroes',unitId:'fighter',x:1,y:6},{id:2,side:'heroes',unitId:'ranger',x:2,y:2},
+      {id:3,side:'heroes',unitId:'mage',x:2,y:5},{id:4,side:'enemies',unitId:'goblin_grunt',x:4,y:2},
+      {id:5,side:'enemies',unitId:'goblin_archer',x:4,y:4},
+    ] as const,
+  }}};
+  const admitted={...scope,revision:reloadContext.revision,checkpoint:source.checkpoint};
+  expect(projectClassFeatBattle({...admitted,revision:1},source,base)).toBeNull();
+  const view=projectClassFeatBattle(admitted,source,base,{ownership:world.ownership,items:dungeonContent.items});assert(view);
+  const many=candidateId===MANYSHOT_CANDIDATE, {catalog}=view;
+  expect(scopedManyshotProfile(catalog)).toBe(many?MANYSHOT:null);
+  expect(scopedEntangleProfile(catalog)).toBe(many?null:ENTANGLE);
+  expect(catalog.abilities[many?ENTANGLE.id:MANYSHOT.id]).toBeUndefined();
+  expect(view.party[1].learned).toContain('ability:high_shot');
+  const shot={type:'useAbility',unitId:2,abilityId:MANYSHOT.id,target:{unitId:4}} as const;
+  const roots={type:'useAbility',unitId:2,abilityId:ENTANGLE.id,target:{cell:{x:3,y:2}}} as const;
+  let accepted=false;
+  for(let seed=1;seed<150;seed++) {
+    const initial=initializeDungeonBattle(mapId,seed,catalog,view.party,world.ownership,true);assert(initial);
+    if(many && rollDie(initial.rng,20).value<16)continue;
+    const commands:Command[]=[];
+    let start=initial;
+    while(start.initiative[start.activeIndex]!==2) {
+      const wait={type:'endTurn',unitId:start.initiative[start.activeIndex]} as const;
+      const moved=dispatch(start,wait,catalog);assert(moved.ok);
+      commands.push(wait);start=moved.state;
+    }
+    expect(dispatch(start,many?roots:shot,catalog)).toEqual({ok:false,reason:'unknownAbility'});
+    const intent=many?shot:roots;
+    expect(previewAbility(start,intent,catalog).ok).toBe(true);
+    const result=dispatch(start,intent,catalog);assert(result.ok);
+    expect(result.events).toContainEqual({type:'abilityUsed',unitId:2,abilityId,target:intent.target});
+    if (many) {
+      expect(result.events.filter(event=>event.type==='attackRolled')).toHaveLength(1);
+      expect(result.events.filter(event=>event.type==='damaged')).toHaveLength(2);
+    } else expect(result.events.flatMap(event=>event.type==='entangled'?[event.unitId]:[])).toEqual([2,4]);
+    expect(replayCommandSequence(initial,[...commands,intent],catalog)).toMatchObject({ok:true,state:result.state});
+    accepted=true;break;
+  }
+  expect(accepted).toBe(true);
+});

@@ -482,7 +482,7 @@ catalogs; the issued scope is required to use or replay those effects.
 No game startup, short-run L4 unlock, raw content rules, or ranked admission
 changes are included.
 
-### Ranger L6: Manyshot mechanics only
+### Ranger L6: Manyshot
 
 E2a under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)
 adapts the [3.5e SRD’s Manyshot](https://www.d20srd.org/srd/feats.htm#manyshot)
@@ -505,11 +505,11 @@ or damage reduction system is added, and later tiers do not increase this
 arrow count. A valid L6 choice stands in for tabletop stat and feat
 prerequisites; no earlier choice is required.
 
-Only the exact issued synthetic selected-ledger catalog admits this effect.
-No ordinary writer, player entry, short-run or ranked path is enabled; the
-L6 offer remains closed until Entangle and whole-pair qualification.
+The effect requires the exact issued selected-ledger catalog. E2a
+originally qualified only the isolated mechanics; E2c below connects the
+complete pair to the tagged local Dungeon writer.
 
-### Ranger L6: Entangle mechanics only
+### Ranger L6: Entangle
 
 E2b under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)
 adapts [3.5e Entangle](https://www.d20srd.org/srd/spells/entangle.htm), a first-rank
@@ -532,14 +532,28 @@ entering after the cast. Pinning Shot and Frost Snare remain separate,
 enemy-only movement blocks. Exact replay stages all the saves before
 spending the action/use or changing a unit.
 
-Future card limit: **Requires vegetation. A battlefield with no grass or
-grass path (including generated sand/rock desert) offers no legal cast;
-no action, use or dice are spent.** Empty foliage (no living creature in
-the affected cross) also rejects without spending. The Manyshot/Entangle
-pair remains unavailable to the ordinary choice writer until separate
-qualification. This action and its optional state exist only in the exact
-issued synthetic selected-ledger scope, with no change to legacy or ranked
-content and save identities.
+The chooser discloses **requires vegetation** before a permanent pick.
+A battlefield with no grass or grass path (including generated sand/rock
+desert) has no legal cast; no action, use or dice are spent. Empty foliage
+(no living creature in the affected cross) also rejects without spending.
+The effect requires the exact issued selected-ledger catalog.
+
+### Ranger L6: paired qualification
+
+E2c under [#742](https://github.com/luminari-gurus/tactics-guru-v2/issues/742)
+qualifies Manyshot and Entangle together in the tagged development-only
+Dungeon Party, using the existing two-lock writer. The current slot and
+whole prior roster must still project; drift or an occupied reserved
+action ID blocks both. Unused L2/L4 choices can spend the L6 slot instead.
+The same isolated Party exposes the already qualified L4 pair, and lists
+selected Point Blank Shot as a passive instead of an action. Only the
+persisted selection is learned when the host remounts.
+
+The units stage an explicitly labelled canonical L6 resting fixture in an
+issued disposable store, choose each alternative separately, and exercise
+only the saved choice with legal seeded commands from its reread catalog.
+The earned encounter bridge still stops before L5: this does not verify
+earning L6, and does not enable public, short-run or ranked access.
 
 ## Mage mechanics, first increment
 
