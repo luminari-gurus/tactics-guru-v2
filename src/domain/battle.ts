@@ -7,6 +7,7 @@ import { hashJson, rulesContent } from './contentIdentity';
 import { movementBlockSource, weakenedImmune, weakenedSource } from './effects';
 import { isDraughtLedger } from './draughts';
 import { MAGE_SHIELD, mageShieldRemaining, scopedMageShieldProfile } from './mageShield';
+import { ownsCleaveCatalog } from './cleave';
 import { ownsScopedPointBlankShot } from './pointBlankShot';
 import { ownsScopedRapidShot, RAPID_SHOT } from './rapidShot';
 import { scopedTotalDefenseProfile } from './totalDefense';
@@ -40,6 +41,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   const bad = { ok: false, reason: 'invalidState' } as const;
   // A passive cannot silently disappear when a copied scope has the same hash.
   if (Object.hasOwn(catalog,'classFeatPassive') && !ownsScopedPointBlankShot(catalog)) return bad;
+  if (Object.hasOwn(catalog,'classFeatCleave') && !ownsCleaveCatalog(catalog)) return bad;
   if (catalog.abilities[RAPID_SHOT.id]?.kind === 'rapidShot' && !ownsScopedRapidShot(catalog)) return bad;
   const shieldProfile = scopedMageShieldProfile(catalog);
   if (catalog.abilities[MAGE_SHIELD.id]?.kind==='mageShield' && !shieldProfile) return bad;
