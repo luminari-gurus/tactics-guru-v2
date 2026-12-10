@@ -178,6 +178,39 @@ writes. There is no new writable location or initializer; app startup,
 qualified content and the player-facing entry/rollout remain gated. Do not add a parallel writable slot or
 activate the chooser on a legacy, ranked, standalone or active-combat path.
 
+## Fighter mechanics, first increment
+
+D1a under [#740](https://github.com/luminari-gurus/tactics-guru-v2/issues/740)
+qualifies the two level-two Fighter choices together in an isolated
+[local combat projection](../../src/domain/classFeatBattle.ts). These retain
+the existing [Fighter game effects](../signature-abilities.md#fighter-progression-163),
+not named tabletop feats. Prerequisites are Fighter and an earned pick at level
+two or later; there is no spell level, attribute prerequisite or prior feat.
+Guarded Strike remains the starting signature.
+
+- **Second Wind:** one action and one use per battle; self only, no dice/LOS or
+  revival. Heal the missing HP up to `4 + projected power`: seven at base Fighter
+  power when at least seven HP are missing. It cannot protect a nearby ally,
+  and full HP or a used action/charge refuses without spending anything.
+- **Taunt:** one action, one living adjacent enemy with LOS, no dice, damage or
+  limited charges. It imposes the existing exclusive hostile targeting toward
+  the Fighter until that target's next accepted turn end, or until source or
+  target defeat. Reapplication replaces, not stacks. This can protect an ally
+  from a grunt about to act, but does not heal, stop ordinary movement, or keep
+  enemies at range engaged. Neither effect automatically ends the turn.
+
+An independently reviewed, matching tagged local Dungeon ready or short-run
+preparation snapshot supplies the exact saved pick. Only learned mapped active
+actions are present in the new battle catalog; the current legacy level-three
+Taunt and all other legacy unlocks remain unchanged. The catalog's new-only
+content identity distinguishes scope even when existing mechanics match.
+This increment does not issue a gate, provision the remaining classes,
+promote a resting snapshot to a saved active battle, certify a replay, or wire
+a production launch or picker. The focused witness confirms the pick through
+the existing short-run choice authority, reloads it and executes only the
+chosen action through shared preview and dispatch. The actual player/HUD
+journey remains required before rollout.
+
 ## Compatibility and rollout boundary
 
 1. Create an explicit new progression policy and separate legacy admission/projection **before** enabling the catalog. Existing active local/short-run games must continue with their old saves, learned actions, XP cap and legal commands. Preserve primary/backup bytes and recovery/export on read/validation failure; never "repair" by removing earned actions or auto-choosing replacements. New standing records, direct standalone starts and old ranked replays do not share a mutable global policy.
