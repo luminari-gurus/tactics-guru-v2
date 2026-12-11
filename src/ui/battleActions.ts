@@ -14,7 +14,7 @@ import type { Command } from '../domain/types';
 export type Action = 'move' | 'basic' | AbilityId;
 export const BATTLE_KEYS = { move: 'm', basic: 'a', ability: 's', wait: 'w', confirm: 'c', cancel: 'Escape' } as const;
 export function ownedAbilities(session: BattleSession, owner = session.active.defId) {
-  return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && a.owners.includes(owner) &&
+  return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && a.kind!=='fireball' && a.owners.includes(owner) &&
     (a.kind!=='barkskin' || a===scopedBarkskinProfile(session.catalog)) &&
     (a.kind!=='spikeGrowth' || a===scopedSpikeGrowthProfile(session.catalog)))
     .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);

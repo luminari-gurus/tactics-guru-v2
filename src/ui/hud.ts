@@ -59,6 +59,7 @@ function hitPercent(bonus: number, armorClass: number): number {
 
 export function previewText(preview: ActionPreview): string {
   if (!preview.ok && preview.reason==='spikeGrowthMoveFirst') return 'Spike Growth crosses this route. Cancel the plan and choose Move to cross it separately.';
+  if (!preview.ok && preview.reason==='blockedBlastCenter') return 'Unavailable: choose an unobstructed battlefield tile';
   if (!preview.ok && preview.reason==='noVegetation') return 'Unavailable: choose a vegetated tile';
   if (!preview.ok && preview.reason==='noEntangleTargets') return 'Unavailable: no living units in the vegetated area';
   if (!preview.ok) return `Unavailable: ${displayName(preview.reason.replace(/([A-Z])/g,' $1'))}`;
@@ -93,6 +94,12 @@ export function previewText(preview: ActionPreview): string {
   if ('kind' in preview && preview.kind==='barkskin') return `Barkskin · +${preview.naturalArmorBonus} natural armor AC through this battle · uses action and 1 battle use · no roll`;
   if ('kind' in preview && preview.kind==='falseLife') return `False Life · 1d${preview.die} + ${preview.levelBonus} temporary HP · cannot be healed · uses action and 1 battle use`;
   if ('kind' in preview && preview.kind === 'mageShield') return `Shield · +${preview.shieldBonus} shield AC and blocks Magic Missile · uses action and 1 battle use · no roll`;
+  if ('kind' in preview && preview.kind==='fireball') {
+    const allies=preview.targets.some(target=>target.side==='player');
+    const tiles=preview.cells.map(({x,y})=>`(${x}, ${y})`).join(', ');
+    const targets=preview.targets.map(target=>`${displayName(target.defId)} #${target.unitId}${target.unitId===preview.command.unitId?' (caster)':target.side==='player'?' (ally)':''}`).join(', ');
+    return `${allies?'Friendly fire: ':''}Fireball · tiles ${tiles} · ${targets||'No living targets'} · ${preview.damageDice}d${preview.damageDie} fire; Dexterity save DC ${preview.dc} halves damage · uses action and 1 battle use`;
+  }
   if ('kind' in preview && preview.kind==='spikeGrowth') {
     const tiles=preview.cells.map(({x,y})=>`(${x}, ${y})`).join(', ');
     return `Spike Growth · tiles ${tiles} · ${preview.duration} rounds · 1d${preview.die} piercing per tile entered, including allies or the caster; no damage to standing or pushed units · failed Dexterity save DC ${preview.dc} halves next move · uses action and 1 battle use`;
@@ -130,7 +137,7 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'weakenedExpired': return `${name(event.unitId)} Weakened expires`;
     case 'temporaryHpGained': return `${name(event.unitId)} gains ${event.amount} temporary HP (False Life: ${event.natural} + ${event.levelBonus})`;
     case 'temporaryHpAbsorbed': return `${name(event.unitId)}’s False Life absorbs ${event.amount} damage · ${event.remaining} temporary HP left`;
-    case 'damaged': return `${name(event.unitId)} takes ${event.damage}${physicalDamageLabel(event.physical)} damage · ${event.hp} HP`;
+    case 'damaged': return `${name(event.unitId)} takes ${event.damage}${event.damageType?` ${event.damageType}`:physicalDamageLabel(event.physical)} damage · ${event.hp} HP`;
     case 'defeated': return `${name(event.unitId)} defeated`;
     case 'guarded': return `${name(event.unitId)} Guarded (+2 AC)`;
     case 'guardExpired': return `${name(event.unitId)} Guarded expires`;
@@ -142,6 +149,7 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'markConsumed': return `${name(event.unitId)} Mark consumed`;
     case 'markExpired': return `${name(event.unitId)} Mark expires`;
     case 'movementBlocked': return `${name(event.unitId)} ${event.abilityId === 'ability:frost_snare' ? 'Snared' : 'Pinned'} by ${name(event.sourceId)} until its next turn ends or source/target defeat · no damage or roll`;
+    case 'fireballBurst': return `${name(event.unitId)} rolls ${event.dice.join(' + ')} = ${event.damage} fire before saves`;
     case 'spikeGrowthCast': return `${name(event.unitId)} grows spikes on ${event.cells.length} tiles`;
     case 'spikeGrowthExpired': return 'Spike Growth expires';
     case 'spikeGrowthTriggered': return `${name(event.unitId)} enters Spike Growth at (${event.cell.x}, ${event.cell.y}) · ${event.natural} piercing before adjustments`;
