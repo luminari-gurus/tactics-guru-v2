@@ -9,7 +9,7 @@ export const LOAD_TIMEOUT_MS = 6500;
 export const UNLOCK_TIMEOUT_MS = 2000;
 const PLAY_GRACE_MS = 500;
 type Timer = ReturnType<typeof setTimeout>;
-type Host = Pick<Phaser.Scene, 'sound'|'cache'|'game'>;
+type Host = Pick<Phaser.Scene, 'sound'|'cache'|'game'|'time'>;
 export interface BattleAudioSnapshot {
   enabled: boolean; status: 'muted'|'loading'|'unavailable'|'hidden'|'unlocking'|'blocked'|'ready';
   load: 'loading'|'ready'|'unavailable'; context: string; error: string|null;
@@ -36,7 +36,7 @@ export class BattleAudio {
   private sounds = new Map<BattleCue, Phaser.Sound.BaseSound>();
   private completion: (()=>void)|undefined;
   private removeMediaCompletion?: ()=>void;
-  private playTimer?: Timer;
+  private playTimer?: Phaser.Time.TimerEvent;
   private unlockTimer?: Timer;
   private loadTimer?: Timer;
   private requests = new Map<AbortController, Timer>();
@@ -145,7 +145,7 @@ export class BattleAudio {
     if(this.context() && this.contextState() !== 'running' && !this.error && !this.unlockTimer) this.unlock();
   }
   private clearActive() {
-    clearTimeout(this.playTimer);this.playTimer=undefined;
+    this.playTimer?.remove();this.playTimer=undefined;
     this.removeMediaCompletion?.();this.removeMediaCompletion=undefined;
     if(this.active) {
       const sound=this.sounds.get(this.active);
@@ -180,9 +180,14 @@ export class BattleAudio {
       }
       if(!sound.play({volume:0.5})) {this.block('Sound playback refused. Retry sound.');return;}
       this.started++;this.recent.push(cue);this.recent=this.recent.slice(-32);
-      this.playTimer=setTimeout(()=>{
+      // Scene clock on purpose: completion is polled by the sound manager on game steps, so the
+      // watchdog must stop with the frames too. A wall-clock timer turns stalled frames into
+      // false timeouts on short cues; the decoded buffer's real duration bounds the wait.
+      const actualMs=Math.max(sound.duration*1000,BATTLE_CUES[cue].durationMs);
+      this.playTimer=this.host.time.delayedCall(actualMs+PLAY_GRACE_MS,()=>{
+        this.playTimer=undefined;
         if(this.live && generation === this.generation) this.block('Sound playback timed out. Retry sound.');
-      }, BATTLE_CUES[cue].durationMs+PLAY_GRACE_MS);
+      });
       this.notify();
     } catch {this.block('Sound playback failed. Retry sound.');}
   }

@@ -11,7 +11,27 @@ import type { BattleEvent } from '../../src/domain/types';
 
 const move: readonly BattleEvent[] = Object.freeze([{type:'moved',unitId:1,path:[]}]);
 class Sound extends EventEmitter {
-  play=vi.fn(()=>true); stop=vi.fn(); destroy=vi.fn();
+  play=vi.fn(()=>true); stop=vi.fn(); destroy=vi.fn(); duration=0;
+}
+/**
+ * Stand-in for the scene clock. Phaser's Clock only advances on game steps and stops with the
+ * frames, so tests advance it explicitly; wall-clock fake timers must never fire a playback timeout.
+ */
+class SceneClock {
+  private seq=0; private now=0;
+  private events=new Map<number,{at:number;cb:()=>void}>();
+  readonly delayedCall=(delay:number,cb:()=>void)=>{
+    const id=++this.seq;
+    this.events.set(id,{at:this.now+delay,cb});
+    return {remove:()=>{this.events.delete(id);}};
+  };
+  advance(ms:number){
+    this.now+=ms;
+    for(const [id,event] of [...this.events].sort((a,b)=>a[1].at-b[1].at)){
+      if(event.at<=this.now&&this.events.has(id)){this.events.delete(id);event.cb();}
+    }
+  }
+  get pending(){return this.events.size;}
 }
 function fixture(cached=true, html5=false) {
   const document = Object.assign(new EventTarget(),{hidden:false}); vi.stubGlobal('document',document);
@@ -21,10 +41,11 @@ function fixture(cached=true, html5=false) {
   const cache=new Map<string,unknown>(cached?Object.values(BATTLE_CUES).map(c=>[c.key,{}]):[]);
   const sound=Object.assign(new EventEmitter(),{...(!html5?{context}:{}),locked:html5,pauseOnBlur:true,unlock:vi.fn(),add:vi.fn(()=>{const s=new Sound();sounds.push(s);return s;})});
   sound.unlock.mockImplementation(()=>{sound.locked=false;});
-  const host={sound,cache:{audio:{exists:(k:string)=>cache.has(k),add:(k:string,v:unknown)=>cache.set(k,v),remove:(k:string)=>cache.delete(k)}},game:{config:{audio:{}},device:{audio:{mp3:true,webAudio:true,audioData:true}}}};
+  const time=new SceneClock();
+  const host={sound,cache:{audio:{exists:(k:string)=>cache.has(k),add:(k:string,v:unknown)=>cache.set(k,v),remove:(k:string)=>cache.delete(k)}},game:{config:{audio:{}},device:{audio:{mp3:true,webAudio:true,audioData:true}}},time};
   const render=vi.fn();
   const audio=new BattleAudio(host as unknown as ConstructorParameters<typeof BattleAudio>[0],catalog,false,render);
-  return {audio,document,window,context,sounds,sound,cache,render};
+  return {audio,document,window,context,sounds,sound,cache,render,time};
 }
 beforeEach(()=>{vi.useFakeTimers();vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,arrayBuffer:async()=>new ArrayBuffer(1)})));});
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
@@ -128,8 +149,9 @@ describe('scene audio lifetime',()=>{
     expect(f.audio.snapshot()).toMatchObject({completed:1,active:'victory',started:2});
     f.sounds[1].emit('complete');
     const victoryTag=f.tag('victory');victoryTag.ended=true;victoryTag.dispatchEvent(new Event('ended'));
-    await vi.advanceTimersByTimeAsync(2000);
+    f.time.advance(2000);await flush();
     expect(f.audio.snapshot()).toMatchObject({completed:2,active:null,status:'ready',error:null});
+    expect(f.time.pending).toBe(0);
     expect(vi.getTimerCount()).toBe(0);f.audio.destroy();
   });
   it('ignores a queued native end event after the same HTML5 tag is reused',async()=>{
@@ -148,7 +170,7 @@ describe('scene audio lifetime',()=>{
     if(action==='blur')f.window.dispatchEvent(new Event('blur'));
     if(action==='destroy')f.audio.destroy();
     const before=f.audio.snapshot(),renders=f.render.mock.calls.length;
-    tag.ended=true;tag.dispatchEvent(new Event('ended'));await vi.advanceTimersByTimeAsync(2000);
+    tag.ended=true;tag.dispatchEvent(new Event('ended'));f.time.advance(2000);await flush();
     expect(f.audio.snapshot()).toEqual(before);expect(f.render).toHaveBeenCalledTimes(renders);
     expect(vi.getTimerCount()).toBe(0);f.audio.destroy();
   });
@@ -226,8 +248,46 @@ describe('scene audio lifetime',()=>{
   it.each(['refused','throw','stalled'] as const)('contains %s playback and clears its sequence',async mode=>{
     const f=fixture();f.audio.setEnabled(true);await flush();
     f.sound.add.mockImplementation(()=>{const s=new Sound();if(mode==='refused')s.play.mockReturnValue(false);if(mode==='throw')s.play.mockImplementation(()=>{throw Error('play failed');});f.sounds.push(s);return s;});
-    f.audio.present(1,[...move,{type:'battleEnded',outcome:'playerWin'}]);await vi.advanceTimersByTimeAsync(2000);
+    f.audio.present(1,[...move,{type:'battleEnded',outcome:'playerWin'}]);f.time.advance(2000);
     expect(f.audio.snapshot()).toMatchObject({status:'blocked',active:null});expect(f.sounds).toHaveLength(1);f.audio.destroy();expect(vi.getTimerCount()).toBe(0);
+  });
+  it('releases a stalled cue, recovers through retry and plays the next cue',async()=>{
+    const f=fixture();f.audio.setEnabled(true);await flush();
+    f.audio.present(1,move);
+    const stalled=f.sounds[0];
+    f.time.advance(2000); // the completion event never arrives: the cue stalls
+    expect(f.audio.snapshot()).toMatchObject({status:'blocked',error:'Sound playback timed out. Retry sound.',active:null});
+    expect(stalled.stop).toHaveBeenCalledTimes(1); // the stalled instance is released once
+    f.audio.unlock();await flush(); // Retry sound
+    expect(f.audio.snapshot()).toMatchObject({status:'ready',error:null});
+    f.audio.present(2,move);
+    expect(f.audio.snapshot()).toMatchObject({started:2,active:'move'});
+    f.sounds[0].emit('complete');
+    expect(f.audio.snapshot()).toMatchObject({completed:1,active:null,status:'ready',error:null});
+    expect(f.time.pending).toBe(0);f.audio.destroy();
+  });
+  it('does not falsely time out a short cue while frames are stalled and wall-clock time passes',async()=>{
+    const f=fixture();f.audio.setEnabled(true);await flush();
+    f.audio.present(1,move);
+    // Stalled frames stop the scene clock and the completion polling together; only wall-clock time races.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(f.audio.snapshot()).toMatchObject({status:'ready',active:'move',error:null});
+    f.sounds[0].emit('complete'); // frames resume: completion arrives on the next game step
+    expect(f.audio.snapshot()).toMatchObject({completed:1,active:null,status:'ready',error:null});
+    expect(f.time.pending).toBe(0);f.audio.destroy();
+  });
+  it('graces the playback timeout from the actual sound duration of short declared cues',async()=>{
+    const f=fixture();
+    f.sound.add.mockImplementation(()=>{const s=new Sound();s.duration=1.5;f.sounds.push(s);return s;});
+    f.audio.setEnabled(true);await flush();
+    f.audio.present(1,move); // declared 120ms; the real audio runs 1500ms
+    // Past declared+grace on both clocks while the cue legitimately plays on.
+    f.time.advance(BATTLE_CUES.move.durationMs+600);
+    await vi.advanceTimersByTimeAsync(BATTLE_CUES.move.durationMs+600);
+    expect(f.audio.snapshot()).toMatchObject({status:'ready',active:'move',error:null});
+    f.sounds[0].emit('complete');
+    expect(f.audio.snapshot()).toMatchObject({completed:1,active:null,status:'ready'});
+    f.audio.destroy();
   });
   it('loads asynchronously without reviving batches suppressed while loading',async()=>{
     const f=fixture(false);f.audio.setEnabled(true);f.audio.present(1,move);await flush();
