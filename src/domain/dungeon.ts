@@ -64,14 +64,22 @@ type DungeonBattleResult = DungeonResult & { readonly recovery?: readonly HeroRe
 const fail = (reason: string): DungeonResult => ({ ok: false, reason });
 export const safeCount = (v: unknown, min = 0): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
 const seedOk = (v: unknown): v is number => safeCount(v) && v <= 0xffffffff;
-export const currentFloor = (s: DungeonState) => s.floors[s.depth - 1];
+type DungeonFloorView = Pick<DungeonState, 'depth' | 'floors'>;
+type DungeonGroundView = DungeonFloorView & Pick<DungeonState, 'phase' | 'ownership'>;
+type DungeonRoamingView = DungeonGroundView & Pick<DungeonState, 'encounterPolicy'>;
+type DungeonStepWorld = DungeonRoamingView & Pick<DungeonState, 'id' | 'revision' | 'stats'>;
+const floorAtDepth = (s: DungeonFloorView) => s.floors[s.depth - 1];
+export const currentFloor = (s: DungeonState) => floorAtDepth(s);
 export const dungeonSlot = (s: DungeonState) => currentFloor(s).completed;
 export type DungeonStairStatus = 'available' | 'floorOne' | 'encounters' | 'reward' | 'battle' | 'defeat';
 /** Progression eligibility only; discovery and the player's position remain separate. */
 export function dungeonStairStatus(s: DungeonState, direction: 'ascend' | 'descend'): DungeonStairStatus {
+  return worldStairStatus(s,direction);
+}
+function worldStairStatus(s: DungeonFloorView & Pick<DungeonState,'phase'>, direction: 'ascend' | 'descend'): DungeonStairStatus {
   if (direction === 'ascend' && s.depth === 1) return 'floorOne';
   if (s.phase !== 'ready') return s.phase;
-  const floor = currentFloor(s);
+  const floor = floorAtDepth(s);
   return direction === 'descend' && dungeonEncountersRemaining(floor) > 0 ? 'encounters' : 'available';
 }
 export const clearedDungeonSlots = (f: DungeonFloor): readonly number[] =>
@@ -205,8 +213,8 @@ export function dungeonLootReward(s: Pick<DungeonState, 'id' | 'seed' | 'depth'>
   return { id: `${s.id}:floor:${s.depth}:reward:${rewardIndex}:loot`, slot, rewardIndex, cell,
     itemId: items[Math.floor(draw.value * items.length / UINT32_RANGE)], quantity: 1, remaining: 1 };
 }
-function projectedLootPickup(s: DungeonState, cell: number) {
-  const floor = currentFloor(s), cleared = clearedDungeonSlots(floor);
+function projectedLootPickup(s: DungeonGroundView, cell: number) {
+  const floor = floorAtDepth(s), cleared = clearedDungeonSlots(floor);
   let ownership = s.ownership;
   const collected = new Set<string>();
   if (s.phase !== 'ready' || floor.exploration.pois.some(poi => !cleared.includes(poi.encounterSlot) && poiCell(poi, floor.descriptor.size ?? 20) === cell))
@@ -224,8 +232,8 @@ export function collectableDungeonLoot(s: DungeonState, cell: number): number {
   return projectedLootPickup(s, cell).collected.size;
 }
 /** Part of an accepted move/preparation transition; never adds a revision or enemy tick. */
-function pickupDungeonLoot(s: DungeonState): DungeonState {
-  const floor = currentFloor(s), pickup = projectedLootPickup(s, floor.position);
+function pickupDungeonLoot<T extends DungeonGroundView>(s: T): T {
+  const floor = floorAtDepth(s), pickup = projectedLootPickup(s, floor.position);
   if (!pickup.collected.size) return s;
   const floors = [...s.floors];
   floors[s.depth - 1] = { ...floor, loot: floor.loot!.map(loot => pickup.collected.has(loot.id) ? { ...loot, remaining: 0 } : loot) };
@@ -598,28 +606,50 @@ export function dungeonItem(s: DungeonState, command: DungeonItemCommand): Dunge
 }
 
 export interface ExplorationCommand { readonly id: string; readonly depth: number; readonly revision: number; readonly destination: number }
-export function stepDungeon(s: DungeonState, command: ExplorationCommand): DungeonResult {
-  if (!hasShape(command, ['id','depth','revision','destination'])) return fail('invalidCommand');
-  if (command.id !== s.id || command.depth !== s.depth || command.revision !== s.revision) return fail('staleBoundary');
-  if (s.phase !== 'ready') return fail('wrongPhase');
-  const f = currentFloor(s), map = floorMap(f.descriptor);
-  if (!neighbors(f.position, map.width, map.height).includes(command.destination) || !map.cells[command.destination]) return fail('blockedStep');
-  if (dungeonContactAt(f, command.destination, map.width)) return startDungeonBattle(s, command.destination);
+type DungeonStepPatch = Pick<DungeonStepWorld, 'floors' | 'ownership' | 'stats'>;
+type DungeonStepPlan =
+  | { readonly ok: false; readonly reason: 'invalidCommand' | 'staleBoundary' | 'wrongPhase' | 'blockedStep' }
+  | { readonly ok: true; readonly kind: 'contact'; readonly entry: DungeonEncounterEntry }
+  | { readonly ok: true; readonly kind: 'walk'; readonly patch: DungeonStepPatch }
+  | { readonly ok: true; readonly kind: 'stairs'; readonly direction: 'ascend' | 'descend'; readonly patch: DungeonStepPatch };
+
+/** Query one step on an already validated world. No party, revision or battle is adopted here. */
+export function planDungeonReadyStep(s: DungeonStepWorld, command: ExplorationCommand): DungeonStepPlan {
+  if (!hasShape(command, ['id','depth','revision','destination'])) return {ok:false,reason:'invalidCommand'};
+  if (command.id !== s.id || command.depth !== s.depth || command.revision !== s.revision) return {ok:false,reason:'staleBoundary'};
+  if (s.phase !== 'ready') return {ok:false,reason:'wrongPhase'};
+  const f = floorAtDepth(s), map = floorMap(f.descriptor);
+  if (!neighbors(f.position, map.width, map.height).includes(command.destination) || !map.cells[command.destination]) return {ok:false,reason:'blockedStep'};
+  const contact = dungeonContactAt(f, command.destination, map.width);
+  if (contact) return {ok:true,kind:'contact',entry:{origin:f.position,contact:command.destination,slot:contact.encounterSlot}};
   const floors = [...s.floors];
   floors[s.depth-1] = { ...f, position: command.destination, exploration: visit(f.exploration, command.destination, map) };
-  let candidate: DungeonState = { ...s, floors,
+  let candidate: DungeonRoamingView & Pick<DungeonState,'stats'> = {
+    floors, depth:s.depth, phase:s.phase, ownership:s.ownership, encounterPolicy:s.encounterPolicy,
     ...(s.stats ? { stats: { ...s.stats, movesTaken: boundedStat(s.stats.movesTaken + 1) } } : {}) };
   candidate = pickupDungeonLoot(candidate);
   candidate = moveDungeonEnemies(candidate, f.position);
+  const patch = {floors:candidate.floors,ownership:candidate.ownership,...(candidate.stats ? {stats:candidate.stats} : {})};
   // Only accepted movement enters stairs; arrival, rendering and restore never travel.
-  if (command.destination === f.descriptor.upstairs && dungeonStairStatus(candidate, 'ascend') === 'available') return travelDungeon(candidate, 'ascend', s.revision);
-  if (command.destination === f.descriptor.downstairs && dungeonStairStatus(candidate, 'descend') === 'available') return travelDungeon(candidate, 'descend', s.revision);
-  return advance(candidate, {});
+  if (command.destination === f.descriptor.upstairs && worldStairStatus(candidate, 'ascend') === 'available')
+    return {ok:true,kind:'stairs',direction:'ascend',patch};
+  if (command.destination === f.descriptor.downstairs && worldStairStatus(candidate, 'descend') === 'available')
+    return {ok:true,kind:'stairs',direction:'descend',patch};
+  return {ok:true,kind:'walk',patch};
 }
 
-/** Advance active enemies as part of an accepted player step. */
-function moveDungeonEnemies(s: DungeonState, previousPlayer: number): DungeonState {
-  const f = currentFloor(s), cleared = clearedDungeonSlots(f);
+export function stepDungeon(s: DungeonState, command: ExplorationCommand): DungeonResult {
+  const planned = planDungeonReadyStep(s,command);
+  if (!planned.ok) return planned;
+  if (planned.kind==='contact') return startDungeonBattle(s,planned.entry.contact);
+  const candidate = { ...s, ...planned.patch };
+  if (planned.kind==='stairs') return travelDungeon(candidate,planned.direction,s.revision);
+  return advance(candidate,{});
+}
+
+/** Advance active enemies as part of a planned ordinary step. */
+function moveDungeonEnemies<T extends DungeonRoamingView>(s: T, previousPlayer: number): T {
+  const f = floorAtDepth(s), cleared = clearedDungeonSlots(f);
   if (dungeonEncountersRemaining(f) === 0) return s;
   const exploration = movableExploration(f.exploration, f.descriptor.seed, f.completed, s.phase);
   const map = applyBiome(floorMap(f.descriptor), BIOMES.find(biome => biome.version === f.descriptor.biome)!.id);

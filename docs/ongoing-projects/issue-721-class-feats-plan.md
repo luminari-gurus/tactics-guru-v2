@@ -267,9 +267,13 @@ The shared [encounter geometry query](../../src/domain/dungeon.ts) only needs
 the validated floor plan and ordered hero ID, current HP and maximum HP. It
 can resolve living placement and the true injured-party strength without
 legacy XP, learned actions or a battle snapshot. The old battle wrapper
-still owns gear, initiative and active-state validation; the isolated
-overworld walk and victory settlement are unchanged. This is a read-only
-seam, not an extension beyond the first L6 checkpoint.
+still owns gear, initiative and active-state validation. The world-only
+step query can distinguish a live contact from movement and an eligible
+stair, returning the same visit, pickup and enemy-tick candidate without a
+party, revision update, arrival floor or active battle. The old wrapper
+still resolves the step or travel through the existing validation; the
+isolated bridge and victory settlement are unchanged. Neither read-only
+seam extends the first-L6 checkpoint limit.
 
 An uncommitted preview is disposable. A malformed replay, defeat, stale
 checkpoint or lost grant leaves the last resting save alone. A duplicate
