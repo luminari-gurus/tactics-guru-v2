@@ -19,6 +19,7 @@ import { track } from '../telemetry/telemetry';
 import { hoverPreview } from '../ui/targetPreview';
 import { previewDraught } from '../domain/turns';
 import { BattleSelection, selectableSpecials } from '../ui/battleSelection';
+import { FIREBALL, scopedFireballProfile } from '../domain/fireball';
 import { activeSpikeGrowthCells } from '../domain/spikeGrowth';
 import { BATTLE_KEYS, friendlyFire, spikeCrossingWarning } from '../ui/battleActions';
 import { BattleRadial, clientPointFromCanvas } from '../ui/battleRadial';
@@ -327,16 +328,20 @@ export class BattleScene extends Phaser.Scene {
       };
       const command=plan?.ability??intent;
       const crossing=command?spikeCrossingWarning(session,command):'';
-      if(command && (crossing || friendlyFire(session,command))){
+      // Radial gestures otherwise commit immediately. Even an enemy-only or
+      // empty blast must expose its footprint and allow Cancel before the roll.
+      const fireball=command?.type==='useAbility' && command.abilityId===FIREBALL.id && scopedFireballProfile(catalog);
+      const friendly=command && friendlyFire(session,command);
+      if(crossing || friendly || fireball){
         const railTarget=skin==='rail'?hud.target:null;
         const cancelFriendlyAction=()=>{
           if(!railTarget){cancel();return;}
           selection.selectCell(null);
           refresh();
         };
-        dialogs.showChoices(crossing?'Cross Spike Growth?':'Friendly fire?',crossing || selection.message,[
+        dialogs.showChoices(crossing?'Cross Spike Growth?':friendly?'Friendly fire?':'Cast Fireball?',crossing || selection.message,[
           {id:'battle-friendly-cancel',label:'Cancel',run:cancelFriendlyAction},
-          {id:'battle-friendly-confirm',label:crossing?'Confirm hazardous move':'Confirm friendly action',run:accept},
+          {id:'battle-friendly-confirm',label:crossing?'Confirm hazardous move':fireball?'Cast Fireball':'Confirm friendly action',run:accept},
         ],cancelFriendlyAction,railTarget?{returnFocus:()=>railTarget}:{});
       }else accept();
     };

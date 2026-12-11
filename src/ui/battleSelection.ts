@@ -161,7 +161,9 @@ export class BattleSelection {
     if (command.type !== 'useAbility') return text;
     const ability = this.session.catalog.abilities[command.abilityId];
     const effect = ability.kind === 'guardedAttack' ? ` · −${ability.attackPenalty} attack / +${ability.armorClassBonus} AC until your next turn` : '';
-    return `${friendlyFire(this.session, command, this.planning ? this.planMove : null)}${text} · range ${ability.rangeMin}–${ability.rangeMax}${effect}`;
+    // Fireball's full preview already names the affected allies, including after a planned move.
+    const warning=ability.kind==='fireball'?'':friendlyFire(this.session,command,this.planning?this.planMove:null);
+    return `${warning}${text} · range ${ability.rangeMin}–${ability.rangeMax}${effect}`;
   }
 
   rememberSpecial(id: AbilityId): void { this.lastSpecial.set(this.session.active.id, id); }
