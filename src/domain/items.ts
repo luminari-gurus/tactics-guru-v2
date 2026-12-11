@@ -5,8 +5,8 @@ import type { ContentCatalog, HeroId } from '../content/types';
 import { isIntegerIn } from './rng';
 import { HEALING_DRAUGHT_ID } from '../content/items';
 import { draughtsSpent, type DraughtLedger } from './draughts';
-import { readRewardOffer, type RewardOffer, type RewardClaimIntent } from './rewards';
-import { readRunState, runBoundaryId, transitionRun, type RunDefinition, type RunState, type RunEvent } from './run';
+import { readRewardOffer, rewardOffer, type RewardOffer, type RewardClaimIntent } from './rewards';
+import { readRunState, runBoundaryId, transitionRun, deriveRunSeed, type RunDefinition, type RunState, type RunEvent } from './run';
 import { hasShape, isDenseArray } from './validation';
 
 export const ITEM_REVISION_BOUNDS = { min: 0, max: Number.MAX_SAFE_INTEGER } as const;
@@ -95,6 +95,26 @@ export function readRunItems(input: unknown, definition: RunDefinition, base: Co
     offer = read.offer;
   } else if (input.offer !== null) return failure('invalidItems');
   return { ok: true, state: { run: run.state, ownership: owned.ownership, offer, itemRevision: input.itemRevision } };
+}
+
+/**
+ * Validates that each equipment instance belongs to an already-acknowledged reward, that no reward contributes a
+ * competing pair of options, and that the instance's item is exactly the one the seeded offer exposes at that ordinal.
+ */
+export function validShortRunEquipment(equipment: ItemOwnership['equipment'], run: RunState, items: ItemCatalog): boolean {
+  const claimed = new Set<number>();
+  for (const instance of equipment) {
+    const parts = instance.instanceId.split(':');
+    if (parts.length !== 5 || parts[1] !== 'reward' || parts[3] !== 'option') return false;
+    const rewardIndex = Number(parts[2]);
+    const ordinal = Number(parts[4]);
+    if (!Number.isInteger(rewardIndex) || !Number.isInteger(ordinal) || !(rewardIndex < run.encounterIndex)) return false;
+    if (claimed.has(rewardIndex)) return false;
+    claimed.add(rewardIndex);
+    const offer = rewardOffer({ id: `${run.id}:reward:${rewardIndex}`, seed: deriveRunSeed(run.seed, 'reward', rewardIndex) }, items);
+    if (offer?.options[ordinal]?.itemId !== instance.itemId) return false;
+  }
+  return true;
 }
 
 /** All preflight precedes the atomic result. Never call run acknowledgment separately to grant a reward. */
