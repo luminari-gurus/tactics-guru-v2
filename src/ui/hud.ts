@@ -1,4 +1,5 @@
 import { barkskinArmor } from '../domain/barkskin';
+import { SPIKE_GROWTH } from '../domain/spikeGrowth';
 import type { Threat } from '../domain/threat';
 import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
 import { saveFaceCounts } from '../domain/combat';
@@ -57,10 +58,12 @@ function hitPercent(bonus: number, armorClass: number): number {
 }
 
 export function previewText(preview: ActionPreview): string {
+  if (!preview.ok && preview.reason==='spikeGrowthMoveFirst') return 'Spike Growth crosses this route. Confirm the move on its own before choosing an ability.';
   if (!preview.ok && preview.reason==='noVegetation') return 'Unavailable: choose a vegetated tile';
   if (!preview.ok && preview.reason==='noEntangleTargets') return 'Unavailable: no living units in the vegetated area';
   if (!preview.ok) return `Unavailable: ${displayName(preview.reason.replace(/([A-Z])/g,' $1'))}`;
-  if ('path' in preview) return `Move ${preview.path.length-1} steps · cost ${preview.cost} · uses movement`;
+  if ('path' in preview) return `Move ${preview.path.length-1} steps · cost ${preview.cost} · uses movement`+
+    (preview.spikeCells ? ` · Warning: ${preview.spikeCells.length} Spike Growth tiles, 1d${SPIKE_GROWTH.die} piercing per tile; a failed Dexterity save (DC ${SPIKE_GROWTH.dc}) halves next move · Cannot undo` : '');
   if ('bonus' in preview) {
     const chance = hitPercent(preview.bonus, preview.armorClass);
     const accuracy = `${signedAccuracy(preview.bonus)} vs AC ${preview.armorClass}`;
@@ -90,6 +93,10 @@ export function previewText(preview: ActionPreview): string {
   if ('kind' in preview && preview.kind==='barkskin') return `Barkskin · +${preview.naturalArmorBonus} natural armor AC through this battle · uses action and 1 battle use · no roll`;
   if ('kind' in preview && preview.kind==='falseLife') return `False Life · 1d${preview.die} + ${preview.levelBonus} temporary HP · cannot be healed · uses action and 1 battle use`;
   if ('kind' in preview && preview.kind === 'mageShield') return `Shield · +${preview.shieldBonus} shield AC and blocks Magic Missile · uses action and 1 battle use · no roll`;
+  if ('kind' in preview && preview.kind==='spikeGrowth') {
+    const tiles=preview.cells.map(({x,y})=>`(${x}, ${y})`).join(', ');
+    return `Spike Growth · tiles ${tiles} · ${preview.duration} rounds · 1d${preview.die} piercing per tile entered, including allies or the caster; no damage to standing or pushed units · failed Dexterity save DC ${preview.dc} halves next move · uses action and 1 battle use`;
+  }
   if ('kind' in preview && preview.kind==='entangle') {
     const tiles=preview.cells.map(({x,y})=>`(${x}, ${y})`).join(', ');
     const units=preview.targets.map(target=>`${displayName(target.defId)} #${target.unitId}${target.unitId===preview.command.unitId?' (self)':target.side==='player'?' (ally)':''}: ${target.failedSaveFaces*5}% restrained`).join('; ');
@@ -106,7 +113,7 @@ export function previewText(preview: ActionPreview): string {
 export function eventText(event: BattleEvent, name: (id:number)=>string): string {
   switch(event.type) {
     case 'turnStarted': return `Round ${event.round}: ${name(event.unitId)}'s turn`;
-    case 'turnEnded': return `${name(event.unitId)} waits`;
+    case 'turnEnded': return `${name(event.unitId)} ${event.defeated?'ends turn after defeat':'waits'}`;
     case 'moveUndone': { const cell=event.path.at(-1)!; return `${name(event.unitId)} undoes movement to (${cell.x}, ${cell.y})`; }
     case 'moved': { const cell=event.path.at(-1)!; return `${name(event.unitId)} moves to (${cell.x}, ${cell.y})`; }
     case 'pushed': return `${name(event.unitId)} is pushed to (${event.path[1].x}, ${event.path[1].y})`;
@@ -135,6 +142,11 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'markConsumed': return `${name(event.unitId)} Mark consumed`;
     case 'markExpired': return `${name(event.unitId)} Mark expires`;
     case 'movementBlocked': return `${name(event.unitId)} ${event.abilityId === 'ability:frost_snare' ? 'Snared' : 'Pinned'} by ${name(event.sourceId)} until its next turn ends or source/target defeat · no damage or roll`;
+    case 'spikeGrowthCast': return `${name(event.unitId)} grows spikes on ${event.cells.length} tiles`;
+    case 'spikeGrowthExpired': return 'Spike Growth expires';
+    case 'spikeGrowthTriggered': return `${name(event.unitId)} enters Spike Growth at (${event.cell.x}, ${event.cell.y}) · ${event.natural} piercing before adjustments`;
+    case 'spikeGrowthSlowed': return `${name(event.unitId)} is slowed by Spike Growth through its next turn`;
+    case 'spikeGrowthSlowExpired': return `${name(event.unitId)} is no longer slowed by Spike Growth`;
     case 'entangled': return `${name(event.unitId)} is ${event.effect} by Entangle until its turn ends`;
     case 'entangleExpired': return `${name(event.unitId)} breaks free from Entangle`;
     case 'movementBlockExpired': return `${name(event.unitId)} ${event.abilityId === 'ability:frost_snare' ? 'Snare' : 'Pin'} expires`;
@@ -156,6 +168,7 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
     ...(source?[`Taunted by ${displayName(source.defId)} #${source.id} (only offensive target; expires after this unit’s next turn ends)`]:[]),
     ...(marker?[`Marked by Ranger #${marker.id} (+2 on next player attack roll; consumed even on miss; expires on source/target defeat)`]:[]),
     ...(pinner?[`${unit.movementBlock!.abilityId === 'ability:frost_snare' ? 'Snared by Mage' : 'Pinned by Ranger'} #${pinner.id} (movement blocked; no damage or roll; expires after this unit’s next turn ends or source/target defeat)`]:[]),
+    ...(unit.spikeSlowRound!==undefined?[unit.spikeSlowRound===session.state.round?'Spike Growth: half movement next turn':'Spike Growth: half movement through this turn']:[]),
     ...(unit.prone?['Prone (−4 AC vs melee; spends its next move to stand)']:[]),
     ...(unit.entangled?[`Entangle: ${unit.entangled.effect==='restrained'?'movement blocked':'half movement'} until this turn ends or source/target defeat`]:[]),
     ...(weakener?[`Weakened by Goblin Shaman #${weakener.id} (−2 accuracy; expires after this unit’s next turn ends or source/target defeat)`]:[]),

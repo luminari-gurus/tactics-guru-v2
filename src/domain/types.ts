@@ -44,6 +44,10 @@ export type UnitState = {
   /** Scoped Entangle: independent of Pinning Shot/Frost Snare. */
   readonly entangled?: Entangled;
   readonly entangleUsed?: true;
+  /** The exact center and cast turn also retain the spent use after the visible terrain effect expires. */
+  readonly spikeGrowth?: { readonly center: CellPosition; readonly castRound: number };
+  /** Half normal move until the end of the first own turn after this round's triggering move. */
+  readonly spikeSlowRound?: number;
   /** Set after the single scoped attempt, whether won or resisted. */
   readonly trippingStrikeUsed?: true;
   /** Enemy is prone until entering its next turn; source death does not undo a completed trip. */
@@ -71,7 +75,7 @@ export type Command =
 export type RejectionReason = 'malformedCommand' | 'invalidState' | 'battleOver' | 'commandLimit' | 'unknownUnit' |
   'unitDefeated' | 'notActiveUnit' | 'alreadyMoved' | 'outOfBounds' | 'sameCell' | 'notWalkable' |
   'occupied' | 'unreachable' | 'unsafePushElevation' | 'alreadyActed' | 'unknownAbility' | 'abilityNotOwned' |
-  'wrongTargetKind' | 'missingTarget' | 'targetDefeated' | 'sameSide' | 'outOfRange' | 'blockedLos' | 'noVegetation' | 'noEntangleTargets' | 'wrongMissileCount' | 'targetsTooFarApart' |
+  'wrongTargetKind' | 'missingTarget' | 'targetDefeated' | 'sameSide' | 'outOfRange' | 'blockedLos' | 'noVegetation' | 'noEntangleTargets' | 'spikeGrowthMoveFirst' | 'wrongMissileCount' | 'targetsTooFarApart' |
   'fullHealth' | 'useExhausted' | 'selfTargetRequired' | 'tauntedTargetRequired' | 'alreadyImmobilized' | 'alreadyProne' | 'immobilized' | 'ineligibleAlly' | 'immune' | 'noDraught';
 export type Rejection = { readonly ok: false; readonly reason: RejectionReason };
 export type CommandPreview = { readonly ok: true; readonly command: Command } | Rejection;
@@ -92,7 +96,7 @@ export interface PhysicalDamage {
 export type BattleEvent =
   | { readonly type: 'initiativeRolled'; readonly unitId: number; readonly natural: number; readonly total: number }
   | { readonly type: 'turnStarted'; readonly unitId: number; readonly round: number }
-  | { readonly type: 'turnEnded'; readonly unitId: number }
+  | { readonly type: 'turnEnded'; readonly unitId: number; readonly defeated?:true }
   | { readonly type: 'moved'; readonly unitId: number; readonly path: readonly CellPosition[] }
   | { readonly type: 'pushed'; readonly unitId: number; readonly path: readonly [CellPosition, CellPosition] }
   | { readonly type: 'moveUndone'; readonly unitId: number; readonly path: readonly CellPosition[] }
@@ -118,6 +122,9 @@ export type BattleEvent =
   | { readonly type: 'marked' | 'markConsumed' | 'markExpired'; readonly unitId: number; readonly sourceId: number }
   | { readonly type: 'movementBlocked' | 'movementBlockExpired'; readonly unitId: number; readonly sourceId: number; readonly abilityId: MovementBlock['abilityId'] }
   | ({ readonly type: 'entangled' | 'entangleExpired'; readonly unitId: number } & Entangled)
+  | { readonly type: 'spikeGrowthCast' | 'spikeGrowthExpired'; readonly unitId: number; readonly cells: readonly CellPosition[] }
+  | { readonly type: 'spikeGrowthTriggered'; readonly unitId: number; readonly cell: CellPosition; readonly natural: number }
+  | { readonly type: 'spikeGrowthSlowed' | 'spikeGrowthSlowExpired'; readonly unitId: number }
   | { readonly type: 'battleEnded'; readonly outcome: Exclude<BattleState['outcome'], 'ongoing'> };
 export type CommandResult = { readonly ok: true; readonly state: BattleState; readonly events: readonly BattleEvent[] } | Rejection;
 export type ReplayCommand = Command | {readonly type:'undoMove';readonly unitId:number};

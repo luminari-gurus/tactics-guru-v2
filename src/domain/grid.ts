@@ -1,14 +1,18 @@
+import { absorbDamage, appendDamage, releaseTerminalScopedEffects } from './battleDamage';
+import { activeSpikeGrowthCells, SPIKE_GROWTH } from './spikeGrowth';
+import { advanceBattleTurn } from './turnTransition';
+import { rollDie } from './rng';
 import type { CellPosition, ContentCatalog } from '../content/types';
 import { previewCommand, readBattleState } from './battle';
 import { movementEdgeCost } from './movementEdge';
-import { MOVEMENT_DIRECTIONS } from './constants';
-import { movementBlockSource } from './effects';
-import type { BattleState, Command, CommandResult, Rejection } from './types';
+import { D20_SIDES, MIN_HIT_DAMAGE, MOVEMENT_DIRECTIONS } from './constants';
+import { clearDefeatedControlEffects, clearDefeatedDefenses, clearDefeatedTaunts, movementBlockSource } from './effects';
+import type { BattleEvent, BattleState, Command, CommandResult, PhysicalDamage, Rejection } from './types';
 
 type ReachableCell = { readonly cell: CellPosition; readonly cost: number };
 type Route = ReachableCell & { readonly path: readonly CellPosition[] };
 type MovePreview = { readonly ok: true; readonly command: Extract<Command, {type:'move'}>;
-  readonly path: readonly CellPosition[]; readonly cost: number };
+  readonly path: readonly CellPosition[]; readonly cost: number; readonly spikeCells?:readonly CellPosition[] };
 const key = (cell: CellPosition): string => `${cell.x},${cell.y}`;
 const compare = (a: ReachableCell, b: ReachableCell): number => a.cost - b.cost || a.cell.y - b.cell.y || a.cell.x - b.cell.x;
 /** Occupancy is derived from the current validated snapshot, never cached separately. */
@@ -16,7 +20,7 @@ function search(state: BattleState, unitId: number, catalog: ContentCatalog): Ma
   const unit = state.units.find(u => u.id === unitId)!;
   const map = catalog.maps[state.mapId];
   const stats = unit.side === 'player' ? catalog.heroes[unit.defId].stats : catalog.enemies[unit.defId].stats;
-  const moveBudget=unit.entangled?.effect==='slowed'?Math.floor(stats.move/2):stats.move;
+  const moveBudget=(unit.entangled?.effect==='slowed' || unit.spikeSlowRound!==undefined)?Math.floor(stats.move/2):stats.move;
   const tiles = new Map(map.cells.map(c => [key(c), c]));
   const occupied = new Set(state.units.filter(u => u.hp > 0 && u.id !== unitId).map(u => key(u.cell)));
   const start = { cell: { ...unit.cell }, cost: 0, path: [{ ...unit.cell }] };
@@ -70,7 +74,10 @@ function checkedMove(state: unknown, input: unknown, catalog: ContentCatalog):
   if (snapshot.units.some(u => u.hp > 0 && u.id !== unit.id && key(u.cell) === key(to))) return { ok: false, reason: 'occupied' };
   const route = search(snapshot, unit.id, catalog).get(key(to));
   if (!route) return { ok: false, reason: 'unreachable' };
-  return { ok: true, snapshot, preview: { ok: true, command, path: route.path, cost: route.cost } };
+  const hazard=activeSpikeGrowthCells(snapshot,catalog);
+  const spikeCells=hazard.length ? route.path.slice(1).filter(step=>hazard.some(patch=>key(step)===key(patch))) : [];
+  return { ok: true, snapshot, preview: { ok: true, command, path: route.path, cost: route.cost,
+    ...(spikeCells.length?{spikeCells}:{}) } };
 }
 export function previewMove(state: unknown, input: unknown, catalog: ContentCatalog): MovePreview | Rejection {
   const checked = checkedMove(state, input, catalog);
@@ -92,6 +99,53 @@ export function previewMovePosition(state: unknown, input: unknown, catalog: Con
 export function moveUnit(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
   const moved = previewMovePosition(state, input, catalog); if (!moved.ok) return moved;
   const { projectedState, preview } = moved;
+  if (preview.spikeCells) return resolveSpikeMovement(projectedState,preview,preview.spikeCells,catalog);
   return { ok: true, state: projectedState,
     events: [{ type: 'moved', unitId: preview.command.unitId, path: preview.path }] };
+}
+
+
+function resolveSpikeMovement(state:BattleState,preview:MovePreview,cells:readonly CellPosition[],catalog:ContentCatalog):CommandResult {
+  const id=preview.command.unitId;
+  let actor=state.units.find(unit=>unit.id===id)!;
+  const definition=actor.side==='player'?catalog.heroes[actor.defId]:catalog.enemies[actor.defId];
+  const response=definition.damageTraits?.piercing;
+  const physical:PhysicalDamage={type:'piercing',...(response?{response}:{})};
+  const affected:BattleEvent[]=[];
+  let rng=state.rng, path=preview.path;
+  try {
+    for (const cell of cells) {
+      const draw=rollDie(rng,SPIKE_GROWTH.die); rng=draw.rng;
+      const multiplier=response==='resistant'?0.5:response==='vulnerable'?2:1;
+      const packet=absorbDamage(actor,Math.max(MIN_HIT_DAMAGE,Math.floor(draw.value*multiplier)));
+      actor={...actor,...packet.health};
+      affected.push({type:'spikeGrowthTriggered',unitId:id,cell,natural:draw.value});
+      appendDamage(affected,{targetId:id,physical},packet);
+      if (actor.hp===0) {
+        actor={...actor,cell};
+        path=path.slice(0,path.findIndex(step=>key(step)===key(cell))+1);
+        affected.push({type:'defeated',unitId:id});
+        break;
+      }
+    }
+    if (actor.hp>0) {
+      const draw=rollDie(rng,D20_SIDES); rng=draw.rng;
+      const modifier=definition.stats.dexterity,total=draw.value+modifier,dc=SPIKE_GROWTH.dc,saved=total>=dc;
+      affected.push({type:'saveRolled',unitId:id,natural:draw.value,modifier,total,dc,saved,saveKind:'reflex'});
+      if (!saved) {
+        actor={...actor,spikeSlowRound:state.round};
+        affected.push({type:'spikeGrowthSlowed',unitId:id});
+      }
+    }
+  } catch {return {ok:false,reason:'invalidState'};}
+  const events:BattleEvent[]=[{type:'moved',unitId:id,path},...affected];
+  let units=state.units.map(unit=>unit.id===id?clearDefeatedDefenses(actor):unit);
+  if (actor.hp>0) return {ok:true,state:{...state,units,rng},events};
+  units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
+  const outcome=!units.some(unit=>unit.side==='player' && unit.hp>0)?'playerLoss':
+    !units.some(unit=>unit.side==='enemy' && unit.hp>0)?'playerWin':'ongoing';
+  const settled={...state,units:releaseTerminalScopedEffects(units,outcome),rng,outcome} as const;
+  if (outcome!=='ongoing') return {ok:true,state:settled,events:[...events,{type:'battleEnded',outcome}]};
+  const next=advanceBattleTurn(settled,id,state.commandCount,catalog);
+  return next.ok ? {ok:true,state:next.state,events:[...events,...next.events]} : next;
 }

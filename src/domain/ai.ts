@@ -32,7 +32,7 @@ function readEnemyState(input: unknown, catalog: ContentCatalog) {
   const units = [...input.units] as { id: number }[];
   return readBattleState({ ...input, units: units.sort((a, b) => a.id - b.id) }, catalog);
 }
-type Position = { readonly cell: CellPosition; readonly cost: number; readonly state: BattleState; readonly move?: Command };
+type Position = { readonly cell: CellPosition; readonly cost: number; readonly state: BattleState; readonly spikeRisk?:number; readonly move?: Command };
 type AttackCandidate = Position & { readonly command: Extract<Command, { type: 'useAbility' }>; readonly score: number; readonly targetId: number };
 const lexical = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const cellOrder = (a: Position, b: Position) => a.cell.y - b.cell.y || a.cell.x - b.cell.x;
@@ -47,7 +47,7 @@ function damageScore(preview: AttackPreview, targetHp: number): number {
   }
   return score;
 }
-const attackOrder = (a: AttackCandidate, b: AttackCandidate) => b.score - a.score || a.cost - b.cost ||
+const attackOrder = (a: AttackCandidate, b: AttackCandidate) => b.score - a.score || (a.spikeRisk??0)-(b.spikeRisk??0) || a.cost - b.cost ||
   a.targetId - b.targetId || lexical(a.command.abilityId, b.command.abilityId) || cellOrder(a, b);
 
 /** Ordered optional move, optional useful ability, then Wait; reconstructs an accepted plan's remainder. */
@@ -67,7 +67,7 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
       if (cost === 0) continue;
       const move = { type: 'move', unitId, to: cell } as const;
       const moved = previewMovePosition(state, move, catalog);
-      if (moved.ok) positions.push({ cell, cost, state: moved.projectedState, move });
+      if (moved.ok) positions.push({ cell, cost, state: moved.projectedState, spikeRisk:moved.preview.spikeCells?.length, move });
     }
   }
   const source=tauntSource(actor,state.units);
@@ -119,7 +119,7 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
     const formationAt = (p: Position) => formationAccuracy(p.state.units.find(u => u.id === unitId)!, p.state.units);
     const closer = positions.filter(p => p.move && (remaining.get(cellKey(p.cell)) ?? Infinity) < goal.cost)
       .sort((a,b) => remaining.get(cellKey(a.cell))! - remaining.get(cellKey(b.cell))! ||
-        formationAt(b) - formationAt(a) || a.cost-b.cost || cellOrder(a,b))[0];
+        (a.spikeRisk??0)-(b.spikeRisk??0) || formationAt(b) - formationAt(a) || a.cost-b.cost || cellOrder(a,b))[0];
     if (closer) return { ok: true, commands: [closer.move!, wait] };
   }
   return { ok: true, commands: [wait] };
@@ -137,7 +137,7 @@ export function runEnemyTurn(input: unknown, unitId: number, catalog: ContentCat
     const result = dispatch(state, command, catalog);
     if (!result.ok) return { ...result, state, commands, events };
     state = result.state; commands.push(command); events.push(...result.events);
-    if (state.outcome !== 'ongoing') break;
+    if (state.outcome !== 'ongoing' || state.initiative[state.activeIndex]!==unitId) break;
   }
   return { ok: true, state, commands, events };
 }

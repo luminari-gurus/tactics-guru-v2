@@ -1,23 +1,25 @@
-import { clearBarkskin, scopedBarkskinProfile } from './barkskin';
+import { absorbDamage, appendDamage, releaseTerminalScopedEffects } from './battleDamage';
+import { scopedSpikeGrowthProfile, spikeGrowthCells } from './spikeGrowth';
+import { scopedBarkskinProfile } from './barkskin';
 import { attackAccuracyModifiers, clearDefeatedDefenses, clearDefeatedTaunts, clearDefeatedControlEffects, combatStats, formationAccuracy, grantGuard, markSource, removeMark, tauntSource, weakenedImmune } from './effects';
 import type { CellPosition, ContentCatalog } from '../content/types';
 import { HEAL_GOBLIN_IDS, MAGIC_MISSILE } from '../content/constants';
 import { previewCommand, readBattleState } from './battle';
 import { canCleave, CLEAVE } from './cleave';
-import { CRITICAL_DAMAGE_MULTIPLIER, D20_SIDES, HEIGHT_ATTACK_MODIFIER, MIN_HIT_DAMAGE, NATURAL_AUTO_MISS, NATURAL_CRITICAL, RULE_BOUNDS } from './constants';
+import { CRITICAL_DAMAGE_MULTIPLIER, D20_SIDES, HEIGHT_ATTACK_MODIFIER, MIN_HIT_DAMAGE, NATURAL_AUTO_MISS, NATURAL_CRITICAL } from './constants';
 import { entangleCells, isEntangleVegetation, scopedEntangleProfile } from './entangle';
 import { scopedDrivingBashProfile } from './drivingBash';
-import { FALSE_LIFE, removeFalseLife, scopedFalseLifeBonus } from './falseLife';
+import { FALSE_LIFE, scopedFalseLifeBonus } from './falseLife';
 import { previewPush } from './forcedMovement';
 import { MANYSHOT, scopedManyshotProfile } from './manyshot';
-import { activeMageShield, removeMageShield, scopedMageShieldProfile } from './mageShield';
+import { activeMageShield, scopedMageShieldProfile } from './mageShield';
 import { POWER_ATTACK, isScopedPowerAttack } from './powerAttack';
 import { pointBlankShotBonus } from './pointBlankShot';
 import { rollDie } from './rng';
 import { RAPID_SHOT } from './rapidShot';
 import { SCORCHING_RAY, scopedScorchingRayProfile } from './scorchingRay';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
-import { proneMeleePenalty, removeTrippingStrikeUse, scopedTrippingStrikeProfile, trippingStrikeImmune } from './trippingStrike';
+import { proneMeleePenalty, scopedTrippingStrikeProfile, trippingStrikeImmune } from './trippingStrike';
 import { scopedTotalDefenseProfile } from './totalDefense';
 import { weaponSpecializationDamage } from './weaponSpecialization';
 import type { AttackBonusBreakdown, AttackModifier, BattleEvent, BattleState, Command, CommandResult, Entangled, PhysicalDamage, Rejection, UnitState } from './types';
@@ -122,23 +124,6 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
     damage: packet(1), criticalDamage: packet(CRITICAL_DAMAGE_MULTIPLIER) };
 }
 
-function damageEvent(preview: Pick<AttackPreview, 'targetId' | 'physical'>, damage: number, hp: number): BattleEvent {
-  return { type:'damaged', unitId:preview.targetId, damage, hp, ...(preview.physical ? { physical:preview.physical } : {}) };
-}
-/** Apply one landed packet after attack, Shield, and damage modifiers. The raw
- * amount still determines hit effects such as push, not normal HP loss. */
-function absorbDamage(target: UnitState, rawDamage: number) {
-  const pool=target.falseLifeHp ?? 0, absorbed=Math.min(pool,rawDamage), damage=rawDamage-absorbed;
-  const absorption=absorbed>0 ? {amount:absorbed,remaining:pool-absorbed} : null;
-  return { absorption, damage, health:{hp:Math.max(RULE_BOUNDS.hp.min,target.hp-damage),
-    ...(absorption ? {falseLifeHp:absorption.remaining} : {})} };
-}
-
-function appendDamage(events: BattleEvent[], preview: Pick<AttackPreview,'targetId'|'physical'>, packet: ReturnType<typeof absorbDamage>) {
-  if (packet.absorption) events.push({type:'temporaryHpAbsorbed',unitId:preview.targetId,...packet.absorption});
-  if (packet.damage>0) events.push(damageEvent(preview,packet.damage,packet.health.hp));
-}
-
 function attackResult(natural:number,total:number,armorClass:number): 'critical' | 'hit' | 'miss' {
   return natural === NATURAL_CRITICAL ? 'critical' : natural !== NATURAL_AUTO_MISS && total >= armorClass ? 'hit' : 'miss';
 }
@@ -169,6 +154,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveTotalDefense(state, input, catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'falseLife')
     return resolveFalseLife(state,input,catalog);
+  if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'spikeGrowth')
+    return resolveSpikeGrowth(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'barkskin')
     return resolveBarkskin(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'mageShield')
@@ -403,10 +390,7 @@ export function resolveMagicMissile(state: unknown, input: unknown, catalog: Con
   return { ok: true, state: { ...snapshot, units, rng, outcome, commandCount: snapshot.commandCount + 1 }, events };
 }
 
-function releaseTerminalScopedEffects(units: UnitState[], outcome: BattleState['outcome']) {
-  return outcome!=='ongoing' && units.some(unit=>unit.mageShield || unit.falseLifeHp!==undefined || unit.trippingStrikeUsed || unit.barkskinCastRound!==undefined)
-    ? units.map(unit=>clearBarkskin(removeTrippingStrikeUse(removeFalseLife(removeMageShield(unit))))) : units;
-}
+
 
 export type FighterPreview = { readonly ok: true; readonly command: Extract<Command,{type:'useAbility'}>; readonly targetId: number } & (
   | { readonly kind: 'secondWind'; readonly healing: number; readonly hp: number }
@@ -665,6 +649,39 @@ function resolveTrippingStrike(state: unknown, input: unknown, catalog: ContentC
   ]};
 }
 
+export function previewSpikeGrowth(state:unknown,input:unknown,catalog:ContentCatalog) {
+  const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
+  const {command}=intent;
+  if (command.type!=='useAbility') return {ok:false,reason:'malformedCommand'} as const;
+  const profile=scopedSpikeGrowthProfile(catalog);
+  if (!profile || command.abilityId!==profile.id) return {ok:false,reason:'unknownAbility'} as const;
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, caster=snapshot.units.find(unit=>unit.id===command.unitId)!;
+  if (caster.side!=='player' || caster.defId!=='ranger') return {ok:false,reason:'abilityNotOwned'} as const;
+  if (caster.hasActed) return {ok:false,reason:'alreadyActed'} as const;
+  if (caster.spikeGrowth) return {ok:false,reason:'useExhausted'} as const;
+  if (!('cell' in command.target)) return {ok:false,reason:'wrongTargetKind'} as const;
+  const {cell:center}=command.target, map=catalog.maps[snapshot.mapId];
+  if (center.x>=map.width || center.y>=map.height) return {ok:false,reason:'outOfBounds'} as const;
+  const range=manhattanDistance(caster.cell,center);
+  if (range<profile.rangeMin || range>profile.rangeMax) return {ok:false,reason:'outOfRange'} as const;
+  if (lineOfSightBlocked(catalog,snapshot.mapId,caster.cell,center)) return {ok:false,reason:'blockedLos'} as const;
+  const cells=spikeGrowthCells(map,catalog,center);
+  return cells.length ? {ok:true,kind:'spikeGrowth',command,center,cells,die:profile.die,dc:profile.dc,duration:profile.duration} as const
+    : {ok:false,reason:'noVegetation'} as const;
+}
+
+function resolveSpikeGrowth(state:unknown,input:unknown,catalog:ContentCatalog):CommandResult {
+  const preview=previewSpikeGrowth(state,input,catalog); if (!preview.ok) return preview;
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, {command,center,cells}=preview;
+  return {ok:true,state:{...snapshot,commandCount:snapshot.commandCount+1,units:snapshot.units.map(unit=>
+    unit.id===command.unitId?{...unit,hasActed:true,spikeGrowth:{center,castRound:snapshot.round}}:unit)},events:[
+    {type:'abilityUsed',unitId:command.unitId,abilityId:command.abilityId,target:command.target},
+    {type:'spikeGrowthCast',unitId:command.unitId,cells},
+  ]};
+}
+
 type EntanglePreview = { readonly ok:true; readonly kind:'entangle'; readonly command:AttackPreview['command'];
   readonly cells:readonly CellPosition[]; readonly dc:number; readonly targets:readonly {
     readonly unitId:number; readonly defId:UnitState['defId']; readonly side:UnitState['side'];
@@ -740,6 +757,7 @@ export function previewAbility(state: unknown, input: Command, catalog: ContentC
   return kind==='magicMissile'?previewMagicMissile(state,input,catalog):
     kind==='scorchingRay'?previewScorchingRay(state,input,catalog):
     kind==='entangle'?previewEntangle(state,input,catalog):
+    kind==='spikeGrowth'?previewSpikeGrowth(state,input,catalog):
     kind==='barkskin'?previewBarkskin(state,input,catalog):
     kind==='drivingBash'?previewDrivingBash(state,input,catalog):
     kind==='trippingStrike'?previewTrippingStrike(state,input,catalog):
