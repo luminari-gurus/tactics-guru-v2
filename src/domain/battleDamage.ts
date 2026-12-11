@@ -1,3 +1,4 @@
+import { clearFireball } from './fireball';
 import { clearBarkskin } from './barkskin';
 import { RULE_BOUNDS } from './constants';
 import { removeFalseLife } from './falseLife';
@@ -6,8 +7,12 @@ import { clearSpikeGrowth } from './spikeGrowth';
 import { removeTrippingStrikeUse } from './trippingStrike';
 import type { BattleEvent, BattleState, PhysicalDamage, UnitState } from './types';
 
-function damageEvent(preview: { readonly targetId:number; readonly physical?:PhysicalDamage }, damage: number, hp: number): BattleEvent {
-  return { type:'damaged', unitId:preview.targetId, damage, hp, ...(preview.physical ? { physical:preview.physical } : {}) };
+type DamageTarget={readonly targetId:number} & (
+  {readonly physical?:PhysicalDamage; readonly damageType?:never} | {readonly damageType:'fire'; readonly physical?:never});
+
+function damageEvent(preview: DamageTarget, damage: number, hp: number): BattleEvent {
+  return { type:'damaged', unitId:preview.targetId, damage, hp, ...(preview.physical ? { physical:preview.physical } : {}),
+    ...(preview.damageType ? {damageType:preview.damageType} : {}) };
 }
 /** Apply one landed packet after attack, Shield, and damage modifiers. The raw
  * amount still determines hit effects such as push, not normal HP loss. */
@@ -18,13 +23,13 @@ export function absorbDamage(target: UnitState, rawDamage: number) {
     ...(absorption ? {falseLifeHp:absorption.remaining} : {})} };
 }
 
-export function appendDamage(events: BattleEvent[], preview: { readonly targetId:number; readonly physical?:PhysicalDamage }, packet: ReturnType<typeof absorbDamage>) {
+export function appendDamage(events: BattleEvent[], preview: DamageTarget, packet: ReturnType<typeof absorbDamage>) {
   if (packet.absorption) events.push({type:'temporaryHpAbsorbed',unitId:preview.targetId,...packet.absorption});
   if (packet.damage>0) events.push(damageEvent(preview,packet.damage,packet.health.hp));
 }
 
 export function releaseTerminalScopedEffects(units:UnitState[],outcome:BattleState['outcome']) {
   return outcome!=='ongoing' && units.some(unit=>unit.mageShield || unit.falseLifeHp!==undefined || unit.trippingStrikeUsed ||
-    unit.barkskinCastRound!==undefined || unit.spikeGrowth || unit.spikeSlowRound!==undefined)
-    ? units.map(unit=>clearSpikeGrowth(clearBarkskin(removeTrippingStrikeUse(removeFalseLife(removeMageShield(unit)))))) : units;
+    unit.barkskinCastRound!==undefined || unit.fireballCastRound!==undefined || unit.spikeGrowth || unit.spikeSlowRound!==undefined)
+    ? units.map(unit=>clearFireball(clearSpikeGrowth(clearBarkskin(removeTrippingStrikeUse(removeFalseLife(removeMageShield(unit))))))) : units;
 }

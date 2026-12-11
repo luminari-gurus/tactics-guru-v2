@@ -890,3 +890,31 @@ confirms Barkskin through the actual Party picker; a focused floor-six victory
 also earns and selects Spike Growth. The saved choices each run in detached,
 tagged combat on vegetated test terrain. An actual post-L8 dungeon encounter
 requires a separate bounded progression increment and is not certified here.
+
+#### Mage L6 Fireball: scoped mechanics
+
+The [3.5e SRD spell](https://www.d20srd.org/srd/spells/fireball.htm) is a
+standard, instantaneous area fire spell with a Reflex save for half damage.
+The game instead uses one cast per encounter, with a normal action and no loss
+of movement. It aims at an unobstructed visible battlefield cell 1–5 tiles away.
+The footprint expands at most two cardinal steps from that center through
+nonopaque tiles. Walls and open air break the footprint; a diagonal cannot
+leak through two blocked sides. The same marked cells and living occupants are
+reported in preview, including any ally or the caster.
+
+Roll one seeded 4d6 fire pool, then one Dexterity save per affected living unit
+in stable ID order. DC 12 ties save; floor half damage for a successful save.
+This is neither an attack roll nor Magic Missile: armor, Shield, physical
+traits, critical hits and Mark do not modify it. False Life absorbs damage as
+usual. All packets apply simultaneously for turn and outcome purposes, even if
+the caster is defeated. A lethal caster advances to the next living turn in the
+same command, or ends the battle; simultaneous defeat of the whole party and
+all foes counts as a loss, just as the ordinary outcome rule specifies. There
+is no early projectile impact, resistance system, object damage or terrain
+change. Preview and cancellation consume no action or RNG.
+
+This increment uses an exact scoped synthetic Fireball selection only. Mage
+L6 remains unavailable in the ordinary picker while its other option is
+unqualified. Interactive ground targeting, full friendly confirmation, and the
+focused browser witness in #406 follow separately; this is not full #406
+acceptance or a public start.

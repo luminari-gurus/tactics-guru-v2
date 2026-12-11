@@ -31,6 +31,8 @@ export type UnitState = {
   readonly secondWindUsed?: true;
   /** Present only after the one scoped Scorching Ray cast in this encounter. */
   readonly scorchingRayUsed?: true;
+  /** Scoped Fireball's spent encounter action, including after caster defeat. */
+  readonly fireballCastRound?: number;
   /** Scoped temporary HP remaining; zero retains the spent use until battle ends. */
   readonly falseLifeHp?: number;
   /** Present on Shamans in capped dungeon battles, including when exhausted. */
@@ -75,7 +77,7 @@ export type Command =
 export type RejectionReason = 'malformedCommand' | 'invalidState' | 'battleOver' | 'commandLimit' | 'unknownUnit' |
   'unitDefeated' | 'notActiveUnit' | 'alreadyMoved' | 'outOfBounds' | 'sameCell' | 'notWalkable' |
   'occupied' | 'unreachable' | 'unsafePushElevation' | 'alreadyActed' | 'unknownAbility' | 'abilityNotOwned' |
-  'wrongTargetKind' | 'missingTarget' | 'targetDefeated' | 'sameSide' | 'outOfRange' | 'blockedLos' | 'noVegetation' | 'noEntangleTargets' | 'spikeGrowthMoveFirst' | 'wrongMissileCount' | 'targetsTooFarApart' |
+  'wrongTargetKind' | 'missingTarget' | 'targetDefeated' | 'sameSide' | 'outOfRange' | 'blockedLos' | 'noVegetation' | 'noEntangleTargets' | 'blockedBlastCenter' | 'spikeGrowthMoveFirst' | 'wrongMissileCount' | 'targetsTooFarApart' |
   'fullHealth' | 'useExhausted' | 'selfTargetRequired' | 'tauntedTargetRequired' | 'alreadyImmobilized' | 'alreadyProne' | 'immobilized' | 'ineligibleAlly' | 'immune' | 'noDraught';
 export type Rejection = { readonly ok: false; readonly reason: RejectionReason };
 export type CommandPreview = { readonly ok: true; readonly command: Command } | Rejection;
@@ -113,7 +115,7 @@ export type BattleEvent =
   | { readonly type: 'missileBlocked'; readonly unitId: number; readonly targetId: number; readonly missile: number }
   | { readonly type: 'temporaryHpGained'; readonly unitId: number; readonly amount: number; readonly natural: number; readonly levelBonus: number }
   | { readonly type: 'temporaryHpAbsorbed'; readonly unitId: number; readonly amount: number; readonly remaining: number }
-  | { readonly type: 'damaged'; readonly unitId: number; readonly damage: number; readonly hp: number; readonly physical?: PhysicalDamage }
+  | { readonly type: 'damaged'; readonly unitId: number; readonly damage: number; readonly hp: number; readonly physical?: PhysicalDamage; readonly damageType?: 'fire' }
   | { readonly type: 'defeated'; readonly unitId: number }
   | { readonly type: 'guarded' | 'guardExpired'; readonly unitId: number }
   | { readonly type: 'barkskinApplied'; readonly unitId: number; readonly sourceId: number; readonly naturalArmorBonus: 2 }
@@ -122,6 +124,7 @@ export type BattleEvent =
   | { readonly type: 'marked' | 'markConsumed' | 'markExpired'; readonly unitId: number; readonly sourceId: number }
   | { readonly type: 'movementBlocked' | 'movementBlockExpired'; readonly unitId: number; readonly sourceId: number; readonly abilityId: MovementBlock['abilityId'] }
   | ({ readonly type: 'entangled' | 'entangleExpired'; readonly unitId: number } & Entangled)
+  | { readonly type: 'fireballBurst'; readonly unitId:number; readonly cells:readonly CellPosition[]; readonly dice:readonly number[]; readonly damage:number }
   | { readonly type: 'spikeGrowthCast' | 'spikeGrowthExpired'; readonly unitId: number; readonly cells: readonly CellPosition[] }
   | { readonly type: 'spikeGrowthTriggered'; readonly unitId: number; readonly cell: CellPosition; readonly natural: number }
   | { readonly type: 'spikeGrowthSlowed' | 'spikeGrowthSlowExpired'; readonly unitId: number }

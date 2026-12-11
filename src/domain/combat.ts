@@ -1,3 +1,5 @@
+import { fireballCells, scopedFireballProfile } from './fireball';
+import { advanceBattleTurn } from './turnTransition';
 import { absorbDamage, appendDamage, releaseTerminalScopedEffects } from './battleDamage';
 import { scopedSpikeGrowthProfile, spikeGrowthCells } from './spikeGrowth';
 import { scopedBarkskinProfile } from './barkskin';
@@ -154,6 +156,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveTotalDefense(state, input, catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'falseLife')
     return resolveFalseLife(state,input,catalog);
+  if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='fireball')
+    return resolveFireball(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'spikeGrowth')
     return resolveSpikeGrowth(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'barkskin')
@@ -649,6 +653,76 @@ function resolveTrippingStrike(state: unknown, input: unknown, catalog: ContentC
   ]};
 }
 
+/** One terrain-clipped area for preview and resolution; no initiative or dice consumed here. */
+export function previewFireball(state:unknown,input:unknown,catalog:ContentCatalog) {
+  const intent=previewCommand(state,input,catalog); if(!intent.ok)return intent;
+  const {command}=intent;
+  if(command.type!=='useAbility')return {ok:false,reason:'malformedCommand'} as const;
+  const profile=scopedFireballProfile(catalog);
+  if(!profile || command.abilityId!==profile.id)return {ok:false,reason:'unknownAbility'} as const;
+  const checked=readBattleState(state,catalog); if(!checked.ok)return checked;
+  const snapshot=checked.state,caster=snapshot.units.find(u=>u.id===command.unitId)!;
+  if(caster.side!=='player' || caster.defId!=='mage')return {ok:false,reason:'abilityNotOwned'} as const;
+  if(caster.hasActed)return {ok:false,reason:'alreadyActed'} as const;
+  if(caster.fireballCastRound!==undefined)return {ok:false,reason:'useExhausted'} as const;
+  if(!('cell' in command.target))return {ok:false,reason:'wrongTargetKind'} as const;
+  const {cell:center}=command.target,map=catalog.maps[snapshot.mapId];
+  if(center.x>=map.width || center.y>=map.height)return {ok:false,reason:'outOfBounds'} as const;
+  const range=manhattanDistance(caster.cell,center);
+  if(range<profile.rangeMin || range>profile.rangeMax)return {ok:false,reason:'outOfRange'} as const;
+  if(lineOfSightBlocked(catalog,snapshot.mapId,caster.cell,center))return {ok:false,reason:'blockedLos'} as const;
+  const cells=fireballCells(map,catalog,center);
+  if(!cells.length)return {ok:false,reason:'blockedBlastCenter'} as const;
+  const {dc,damageDice,damageDie,damageType}=profile;
+  const targets=snapshot.units.filter(unit=>unit.hp>0 && cells.some(cell=>manhattanDistance(cell,unit.cell)===0))
+    .map(unit=>{
+      const modifier=stats(catalog,unit).dexterity;
+      return {unitId:unit.id,side:unit.side,defId:unit.defId,modifier,...saveFaceCounts(modifier,dc)};
+    });
+  return {ok:true,kind:'fireball',command,cells,targets,dc,damageDice,damageDie,damageType} as const;
+}
+
+function resolveFireball(state:unknown,input:unknown,catalog:ContentCatalog):CommandResult {
+  const preview=previewFireball(state,input,catalog); if(!preview.ok)return preview;
+  const checked=readBattleState(state,catalog); if(!checked.ok)return checked;
+  const snapshot=checked.state, {command,cells,targets,dc,damageDice,damageDie,damageType}=preview, casterId=command.unitId;
+  const events:BattleEvent[]=[{type:'abilityUsed',unitId:casterId,abilityId:command.abilityId,target:command.target}];
+  const hits=new Map<number,ReturnType<typeof absorbDamage>>();
+  let rng=snapshot.rng;
+  try {
+    const dice:number[]=[];
+    for(let i=0;i<damageDice;i++){
+      const roll=rollDie(rng,damageDie);rng=roll.rng;dice.push(roll.value);
+    }
+    const damage=dice.reduce((sum,value)=>sum+value,0);
+    events.push({type:'fireballBurst',unitId:casterId,cells,dice,damage});
+    // Stable validated IDs. Even a lethal caster packet cannot cancel the other targets.
+    for(const {unitId,modifier} of targets){
+      const roll=rollDie(rng,D20_SIDES);rng=roll.rng;
+      const total=roll.value+modifier,saved=total>=dc;
+      const target=snapshot.units.find(unit=>unit.id===unitId)!;
+      const packet=absorbDamage(target,saved?Math.floor(damage/2):damage);
+      hits.set(unitId,packet);
+      events.push({type:'saveRolled',saveKind:'reflex',unitId,natural:roll.value,modifier,total,dc,saved});
+      appendDamage(events,{targetId:unitId,damageType},packet);
+      if(packet.health.hp===0)events.push({type:'defeated',unitId});
+    }
+  } catch {return {ok:false,reason:'invalidState'};}
+  let units=snapshot.units.map(unit=>{
+    const actor=unit.id===casterId?{...unit,hasActed:true,fireballCastRound:snapshot.round}:unit;
+    const damage=hits.get(unit.id);
+    return damage?clearDefeatedDefenses({...actor,...damage.health}):actor;
+  });
+  units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
+  const outcome=!units.some(unit=>unit.hp>0 && unit.side==='player')?'playerLoss':
+    !units.some(unit=>unit.hp>0 && unit.side==='enemy')?'playerWin':'ongoing';
+  const settled={...snapshot,units:releaseTerminalScopedEffects(units,outcome),rng,outcome,commandCount:snapshot.commandCount+1} as const;
+  if(outcome!=='ongoing')return {ok:true,state:settled,events:[...events,{type:'battleEnded',outcome}]};
+  if(units.find(unit=>unit.id===casterId)!.hp>0)return {ok:true,state:settled,events};
+  const next=advanceBattleTurn(settled,casterId,settled.commandCount,catalog);
+  return next.ok?{ok:true,state:next.state,events:[...events,...next.events]}:next;
+}
+
 export function previewSpikeGrowth(state:unknown,input:unknown,catalog:ContentCatalog) {
   const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
   const {command}=intent;
@@ -757,6 +831,7 @@ export function previewAbility(state: unknown, input: Command, catalog: ContentC
   return kind==='magicMissile'?previewMagicMissile(state,input,catalog):
     kind==='scorchingRay'?previewScorchingRay(state,input,catalog):
     kind==='entangle'?previewEntangle(state,input,catalog):
+    kind==='fireball'?previewFireball(state,input,catalog):
     kind==='spikeGrowth'?previewSpikeGrowth(state,input,catalog):
     kind==='barkskin'?previewBarkskin(state,input,catalog):
     kind==='drivingBash'?previewDrivingBash(state,input,catalog):

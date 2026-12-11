@@ -45,9 +45,10 @@ function resultFor(event: BattleEvent) {
       return { missile: event.missile, natural: event.natural, damage: event.damage };
     case 'temporaryHpGained': return { temporaryHp:event.amount, natural:event.natural, levelBonus:event.levelBonus };
     case 'temporaryHpAbsorbed': return { absorbed:event.amount, temporaryHpRemaining:event.remaining };
-    case 'damaged': return { damage: event.damage, hp: event.hp, ...(event.physical ? { physical:event.physical } : {}) };
+    case 'damaged': return { damage: event.damage, hp: event.hp, ...(event.physical ? { physical:event.physical } : {}), ...(event.damageType ? {damageType:event.damageType} : {}) };
     case 'barkskinApplied': return { naturalArmorBonus:event.naturalArmorBonus };
     case 'spikeGrowthTriggered': return { natural:event.natural,cell:event.cell };
+    case 'fireballBurst': return { dice:event.dice,damage:event.damage,cells:event.cells };
     case 'healed': return { healing: event.healing, hp: event.hp };
     case 'battleEnded': return { outcome: event.outcome };
   }
@@ -217,6 +218,7 @@ const categoryByEvent = {
   entangled: 'statusSaves',
   entangleExpired: 'statusSaves',
   barkskinApplied: 'statusSaves',
+  fireballBurst: 'damageHealing',
   spikeGrowthCast: 'actions',
   spikeGrowthExpired: 'statusSaves',
   spikeGrowthTriggered: 'damageHealing',

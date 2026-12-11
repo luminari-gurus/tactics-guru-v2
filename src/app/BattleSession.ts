@@ -152,9 +152,9 @@ export class BattleSession {
     const result = dispatch(before, command, this.catalog);
     if (!result.ok) { this.error = result.reason; if (enemy) this.fail(result.reason); return null; }
     this.current = freeze(result.state);
-    if (command.type === 'endTurn' || (command.type==='move' && result.events.some(event=>event.type==='turnStarted'))) {
+    if (command.type === 'endTurn' || result.events.some(event=>event.type==='turnStarted')) {
       this.undoUsedThisTurn=false;
-      if (command.type==='move') this.enemyQueue=[];
+      if (command.type!=='endTurn') this.enemyQueue=[];
     }
     const actor = before.units.find(u => u.id === command.unitId)!;
     this.lastMove = !enemy && command.type === 'move' && result.events.length === 1

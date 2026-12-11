@@ -1,3 +1,4 @@
+import { FIREBALL, scopedFireballProfile } from './fireball.ts';
 import { SPIKE_GROWTH, scopedSpikeGrowthProfile, spikeGrowthCells } from './spikeGrowth.ts';
 import { BARKSKIN, scopedBarkskinProfile } from './barkskin.ts';
 import { CONTENT_BOUNDS, ENEMY_IDS, HERO_IDS } from '../content/constants.ts';
@@ -63,6 +64,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (!barkskin && (Object.hasOwn(catalog,'classFeatBarkskin') || catalog.abilities[BARKSKIN.id]?.kind==='barkskin')) return bad;
   const spikes=scopedSpikeGrowthProfile(catalog);
   if (!spikes && (Object.hasOwn(catalog,'classFeatSpikeGrowth') || catalog.abilities[SPIKE_GROWTH.id]?.kind==='spikeGrowth')) return bad;
+  const fireball=scopedFireballProfile(catalog);
+  if(!fireball && (Object.hasOwn(catalog,'classFeatFireball') || catalog.abilities[FIREBALL.id]?.kind==='fireball')) return bad;
   const shieldProfile = scopedMageShieldProfile(catalog);
   if (catalog.abilities[MAGE_SHIELD.id]?.kind==='mageShield' && !shieldProfile) return bad;
   const scorchingRay = scopedScorchingRayProfile(catalog);
@@ -83,7 +86,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     !isIntegerIn(input.round, RULE_BOUNDS.round) || !isIntegerIn(input.commandCount, RULE_BOUNDS.commandCount) ||
     !['ongoing','playerWin','playerLoss'].includes(input.outcome as string)) return bad;
   const map = catalog.maps[input.mapId as keyof typeof catalog.maps];
-  if ((shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
+  if ((fireball || shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
   if (trip && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='fighter').length > 1) return bad;
   if ((entangle || barkskin || spikes) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
   if (input.units.length !== map.spawns.length) return bad;
@@ -95,7 +98,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'guarded')) unitKeys.push('guarded');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'secondWindUsed')) unitKeys.push('secondWindUsed');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'tauntedBy')) unitKeys.push('tauntedBy');
-    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','falseLifeHp','trippingStrikeUsed','prone','barkskinCastRound','barkskinFrom','spikeGrowth','spikeSlowRound']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
+    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','fireballCastRound','falseLifeHp','trippingStrikeUsed','prone','barkskinCastRound','barkskinFrom','spikeGrowth','spikeSlowRound']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
     if (!shape(u, unitKeys) || (Object.hasOwn(u, 'guarded') && (u.guarded !== true || u.side !== 'player' || u.defId !== 'fighter')) ||
       (Object.hasOwn(u, 'totalDefense') && (u.totalDefense !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !scopedTotalDefenseProfile(catalog))) ||
@@ -113,6 +116,9 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
         !isIntegerIn(u.spikeGrowth.castRound,{min:RULE_BOUNDS.round.min,max:input.round}))) ||
       (Object.hasOwn(u,'spikeSlowRound') && (!spikes || u.hp===0 || input.outcome!=='ongoing' ||
         !isIntegerIn(u.spikeSlowRound,{min:Math.max(RULE_BOUNDS.round.min,input.round-1),max:input.round}))) ||
+      (Object.hasOwn(u,'fireballCastRound') && (!fireball || u.side!=='player' || u.defId!=='mage' ||
+        input.outcome!=='ongoing' || input.commandCount===0 ||
+        !isIntegerIn(u.fireballCastRound,{min:RULE_BOUNDS.round.min,max:input.round}))) ||
       (Object.hasOwn(u,'scorchingRayUsed') && (!scorchingRay || u.scorchingRayUsed!==true || u.side!=='player' || u.defId!=='mage' || input.commandCount===0)) ||
       (Object.hasOwn(u,'falseLifeHp') && (falseLifeBonus===undefined || u.side!=='player' || u.defId!=='mage' ||
         input.commandCount===0 || input.outcome!=='ongoing' || !isIntegerIn(u.falseLifeHp,{min:0,max:FALSE_LIFE.die+falseLifeBonus}) ||
@@ -183,6 +189,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   }
   if (input.initiative.some(id => !unitId(id) || !ids.has(id)) || new Set(input.initiative).size !== ids.size) return bad;
   const { initiative, activeIndex } = input;
+  if (fireball && units.some(unit=>unit.fireballCastRound===input.round &&
+    (!unit.hasActed || initiative.indexOf(unit.id)>activeIndex))) return bad;
   if (spikes) {
     const caster=units.find(unit=>unit.spikeGrowth);
     if (caster?.spikeGrowth?.castRound===input.round && (!caster.hasActed || initiative.indexOf(caster.id)>activeIndex)) return bad;
