@@ -1,0 +1,37 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "scripts": [
+    {
+      "name": "Install dependencies (Node 22.12+)",
+      "command": "npm ci",
+      "icon": "configure"
+    },
+    {
+      "name": "Start game dev server",
+      "command": "npm run dev -- --port 5173 --strictPort",
+      "icon": "play",
+      "previewUrl": "http://127.0.0.1:5173",
+      "autoOpenPreview": true
+    },
+    {
+      "name": "Run unit tests",
+      "command": "npm run test:unit",
+      "icon": "test"
+    },
+    {
+      "name": "Run lint and type checks",
+      "command": "npm run lint && npm run typecheck",
+      "icon": "lint"
+    },
+    {
+      "name": "Install Playwright browsers",
+      "command": "npm run setup:browsers",
+      "icon": "configure"
+    },
+    {
+      "name": "Run standard PR verification",
+      "command": "npm run verify:pr",
+      "icon": "test"
+    }
+  ]
+}
