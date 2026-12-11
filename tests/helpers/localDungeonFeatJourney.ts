@@ -1,4 +1,5 @@
 import { assert, expect } from 'vitest';
+import { HERO_PROGRESSION } from '../../src/content/progression';
 import { dungeonContent } from '../../src/content/dungeon';
 import type { ContentCatalog } from '../../src/content/types';
 import { runEnemyTurn } from '../../src/domain/ai';
@@ -12,7 +13,7 @@ import { walkWitness } from './dungeonFixtures';
 import { playerDecision } from './playerPolicy';
 
 function overworld(snapshot: LocalDungeonFeatSnapshot): DungeonState {
-  return { ...snapshot.world, party: snapshot.party.map(hero=>progressHero(hero.heroId,hero.xp,hero.hp,dungeonContent.catalog)) };
+  return { ...snapshot.world, party: snapshot.party.map(hero=>progressHero(hero.heroId,Math.min(hero.xp,HERO_PROGRESSION.thresholds[4]),hero.hp,dungeonContent.catalog)) };
 }
 
 export function approachLocalFeatEncounter(snapshot: LocalDungeonFeatSnapshot) {

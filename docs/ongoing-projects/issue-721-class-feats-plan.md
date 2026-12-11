@@ -243,9 +243,25 @@ Fighter reaches L5 at full 42 HP; the defeated Ranger stays at L4/545 XP.
 Reloaded Party shows the same Fighter choices, no new L5 choice, and XP toward
 L6 rather than the legacy 600-XP cap. The Mage can also be inspected at a
 supported L5 checkpoint; the qualification of any Mage pair is separate.
-The bridge stops starting encounters as soon as any hero reaches L5. It does
-not start a fourth floor, publish travel alone, persist an active battle or
-earn L6. This is an isolated development witness, not a new playable route.
+The isolated bridge can now enter an encounter through floor four and stops
+at the **first L6 resting checkpoint**. A bounded transient geometry view
+caps legacy XP at 600; through the permitted L5 entry, both curves have
+identical maximum HP and liveness. That view preserves the encountered
+map/enemy scaling and never supplies the tagged battle's XP, choices or
+ability catalog. Only a verified win on the existing exact checkpoint can
+publish depth, loot, recovery and earned XP together. Travel alone, a fifth
+floor, or an encounter after reaching L6 cannot write; no active battle
+snapshot is persisted.
+
+The full seed-73 isolated witness starts at zero and takes 14 legal wins
+including three vaults. A Fighter defeated in the first vault stays at 0 XP;
+Ranger and Mage complete floor three at 665 XP (L5) and reach 880 XP (L6)
+in the floor-four vault. The earned checkpoint can present the qualified
+Ranger pair after earlier picks; Mage L6 remains inspectable but cannot
+offer an unimplemented pair. The permanent tests keep the existing earned
+L5 path and exercise L5 continuation, floor-four entry and a one-battle
+staged-near-threshold L6 settlement. The full receipt is a one-off QA run,
+not a second long CI journey. This is not an earned L8 or playable rollout.
 
 An uncommitted preview is disposable. A malformed replay, defeat, stale
 checkpoint or lost grant leaves the last resting save alone. A duplicate
@@ -403,9 +419,9 @@ isolated dev Party compares a passive with an active action and lists
 learned Cleave separately from battle actions. The qualification units
 use a canonical L6 resting fixture in a disposable store, then confirm and
 reload through the actual chooser/writer and exercise each selected effect
-through seeded legal combat. The dev encounter witness stops at L5; this does
-**not** certify earning L6 from a fresh run or change any public, short-run
-or ranked mode.
+through seeded legal combat. That Fighter fixture is staged, not an earned
+Fighter L6 journey. The separate seed-73 proof above earns L6 on different
+heroes; neither test changes any public, short-run or ranked mode.
 
 ### Fighter L8: Weapon Specialization mechanics
 
@@ -463,7 +479,7 @@ catalog. Unit witnesses confirm and remount each alternative, check backup
 bytes and exact revision, and exercise the selected effect in a disposable
 seeded fight. Melee damage, initiative, and Prone mechanics retain their
 reviewed behavior. The actual earned development route still stops at its
-first L5 checkpoint and cannot start an encounter from L8. This neither
+first L6 checkpoint and cannot start an encounter from L8. This neither
 certifies earning L8 nor enables any public, active-save, short-run or
 ranked route.
 
