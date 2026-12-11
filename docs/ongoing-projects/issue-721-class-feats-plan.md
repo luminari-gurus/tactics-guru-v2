@@ -851,3 +851,28 @@ Whenever implementation or review reveals a confirmed bug or a concrete enhancem
 For every increment use `Refs #<issue>` until its last acceptance criterion passes.
 Follow [AGENTS.md](../../AGENTS.md) and the [verification policy](../verification-policy.md).
 Open a draft if independent review or verification is outstanding; send the actual PR to a **separate reviewer** to review, fix and re-review each changed head until ready. Do not label or otherwise trigger early auto-merge, bypass branch protections or substitute an agent for a required maintainer approval. Merge the verified increment when permitted and rebase the next on merged main. Docs-only: check paths, links, tables and numerical claims. Gameplay changes: run focused unit/content, both type checks/builds and only the affected browser evidence required by the policy; save/engine changes also require the policy's lifecycle, old/new resume and exact-head replay checks. Record failures and limitations, and do not claim that a green fast PR check alone verifies all sixty options.
+
+#### Ranger L8 Spike Growth: scoped mechanics
+
+[Spike Growth (3.5e SRD)](https://www.d20srd.org/srd/spells/spikeGrowth.htm) is a
+standard Ranger spell that damages creatures crossing spiked natural ground;
+a Reflex save governs the slowdown, not the damage. The game limits the spell to
+one action and use per encounter and keeps ordinary movement. Choose a visible
+grass or grass-path center 1–4 cells away; the patch includes its walkable
+vegetated cardinal neighbors. Empty patches are useful, but dry or bare maps may
+offer no cast. It deals no immediate damage to occupants.
+
+The patch lasts two initiative circuits, including the caster's slot if defeated.
+Each voluntary entered tile charges a seeded 1d4 piercing packet to friend or foe;
+the starting tile, standing still and forced pushes do not trigger it. A surviving
+mover rolls one Dexterity save against DC 12 after all packets. On failure its next
+own turn has half movement rounded down, with no additive slowdown or change to
+the already validated path. Piercing traits and temporary HP apply per packet;
+lethal damage stops the path and skips further draws, handing off to the next
+living actor or ending the battle without a second recorded command.
+
+Warnings enumerate the cast tiles and crossing risk. Risky moves must resolve
+separately from an ability, and are never undoable, even when False Life absorbs
+the whole packet. The mechanic is issued only in a trusted synthetic selection;
+persistent board shading/selection controls and the separate Ranger L8 pair
+qualification are still required before ordinary opted-in play can offer it.

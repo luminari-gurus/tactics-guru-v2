@@ -60,6 +60,7 @@ export function abilityPresentation(events: readonly BattleEvent[], catalog: Con
   }
   const absorbedElsewhere = new Set(events.flatMap(event=>event.type==='temporaryHpAbsorbed' && event.unitId!==attack?.targetId ? [event.unitId] : []));
   const displayed = new Set<number>();
+  const crossedSpikes=events.find(event=>event.type==='spikeGrowthTriggered');
   for (const event of events) {
     if (event.type==='temporaryHpGained') feedback.push({unitId:event.unitId,kind:'guard',text:`+${event.amount} temporary HP`});
     if (event.type==='temporaryHpAbsorbed' && absorbedElsewhere.has(event.unitId) && !displayed.has(event.unitId)) {
@@ -71,6 +72,8 @@ export function abilityPresentation(events: readonly BattleEvent[], catalog: Con
     if (event.type === 'damaged' && event.unitId !== attack?.targetId && !absorbedElsewhere.has(event.unitId))
       feedback.push({unitId: event.unitId, kind: 'result', text: `−${event.damage}`});
     if (event.type === 'defeated') feedback.push({unitId: event.unitId, kind: 'defeat', text: 'Defeated'});
+    if (event.type==='spikeGrowthTriggered' && crossedSpikes===event) feedback.push({unitId:event.unitId,kind:'guard',text:'Spike Growth'});
+    if (event.type==='spikeGrowthSlowed') feedback.push({unitId:event.unitId,kind:'guard',text:'Slowed · next move'});
     if (event.type === 'barkskinApplied') feedback.push({unitId:event.unitId,kind:'guard',text:`Barkskin · +${event.naturalArmorBonus} AC`});
     if (event.type === 'guarded') feedback.push({unitId: event.unitId, kind: 'guard', text: 'Guarded'});
     if (event.type === 'healed') feedback.push({unitId:event.unitId,kind:'result',text:`+${event.healing} HP`});

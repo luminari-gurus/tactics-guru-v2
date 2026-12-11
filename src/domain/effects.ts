@@ -1,3 +1,4 @@
+import { clearSpikeSlow } from './spikeGrowth.ts';
 import { barkskinArmor, removeBarkskinBonus } from './barkskin.ts';
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants.ts';
 import type { ContentCatalog, HeroId } from '../content/types.ts';
@@ -54,7 +55,7 @@ export function removeDefenses(unit: UnitState): UnitState {
 }
 /** Historic inert Guarded flags still clear only on an accepted damage or turn transition. */
 export function clearDefeatedDefenses(unit: UnitState): UnitState {
-  return unit.hp === 0 ? removeBarkskinBonus(clearDefeatedMageShield(removeDefenses(unit))) : unit;
+  return unit.hp === 0 ? clearSpikeSlow(removeBarkskinBonus(clearDefeatedMageShield(removeDefenses(unit)))) : unit;
 }
 
 export function tauntSource(unit: UnitState, units: readonly UnitState[]): UnitState | undefined {

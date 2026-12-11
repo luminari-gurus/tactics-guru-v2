@@ -47,6 +47,7 @@ function resultFor(event: BattleEvent) {
     case 'temporaryHpAbsorbed': return { absorbed:event.amount, temporaryHpRemaining:event.remaining };
     case 'damaged': return { damage: event.damage, hp: event.hp, ...(event.physical ? { physical:event.physical } : {}) };
     case 'barkskinApplied': return { naturalArmorBonus:event.naturalArmorBonus };
+    case 'spikeGrowthTriggered': return { natural:event.natural,cell:event.cell };
     case 'healed': return { healing: event.healing, hp: event.hp };
     case 'battleEnded': return { outcome: event.outcome };
   }
@@ -216,6 +217,11 @@ const categoryByEvent = {
   entangled: 'statusSaves',
   entangleExpired: 'statusSaves',
   barkskinApplied: 'statusSaves',
+  spikeGrowthCast: 'actions',
+  spikeGrowthExpired: 'statusSaves',
+  spikeGrowthTriggered: 'damageHealing',
+  spikeGrowthSlowed: 'statusSaves',
+  spikeGrowthSlowExpired: 'statusSaves',
 } satisfies Record<BattleEvent['type'], Exclude<LogFilter, 'all'>>;
 
 export function filterBattleLog(entries: readonly BattleLogEntry[], filter: LogFilter): readonly BattleLogEntry[] {

@@ -1,3 +1,4 @@
+import { SPIKE_GROWTH, scopedSpikeGrowthProfile, spikeGrowthCells } from './spikeGrowth.ts';
 import { BARKSKIN, scopedBarkskinProfile } from './barkskin.ts';
 import { CONTENT_BOUNDS, ENEMY_IDS, HERO_IDS } from '../content/constants.ts';
 import type { ContentCatalog } from '../content/types.ts';
@@ -60,6 +61,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (catalog.abilities[ENTANGLE.id]?.kind==='entangle' && !entangle) return bad;
   const barkskin = scopedBarkskinProfile(catalog);
   if (!barkskin && (Object.hasOwn(catalog,'classFeatBarkskin') || catalog.abilities[BARKSKIN.id]?.kind==='barkskin')) return bad;
+  const spikes=scopedSpikeGrowthProfile(catalog);
+  if (!spikes && (Object.hasOwn(catalog,'classFeatSpikeGrowth') || catalog.abilities[SPIKE_GROWTH.id]?.kind==='spikeGrowth')) return bad;
   const shieldProfile = scopedMageShieldProfile(catalog);
   if (catalog.abilities[MAGE_SHIELD.id]?.kind==='mageShield' && !shieldProfile) return bad;
   const scorchingRay = scopedScorchingRayProfile(catalog);
@@ -82,7 +85,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   const map = catalog.maps[input.mapId as keyof typeof catalog.maps];
   if ((shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
   if (trip && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='fighter').length > 1) return bad;
-  if ((entangle || barkskin) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
+  if ((entangle || barkskin || spikes) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
   if (input.units.length !== map.spawns.length) return bad;
   const ids = new Set<number>(); const occupied = new Set<string>();
   let previous = 0;
@@ -92,7 +95,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'guarded')) unitKeys.push('guarded');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'secondWindUsed')) unitKeys.push('secondWindUsed');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'tauntedBy')) unitKeys.push('tauntedBy');
-    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','falseLifeHp','trippingStrikeUsed','prone','barkskinCastRound','barkskinFrom']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
+    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','falseLifeHp','trippingStrikeUsed','prone','barkskinCastRound','barkskinFrom','spikeGrowth','spikeSlowRound']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
     if (!shape(u, unitKeys) || (Object.hasOwn(u, 'guarded') && (u.guarded !== true || u.side !== 'player' || u.defId !== 'fighter')) ||
       (Object.hasOwn(u, 'totalDefense') && (u.totalDefense !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !scopedTotalDefenseProfile(catalog))) ||
@@ -104,6 +107,12 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
         input.outcome!=='ongoing' || input.commandCount===0 || !isIntegerIn(u.barkskinCastRound,{min:RULE_BOUNDS.round.min,max:input.round}))) ||
       (Object.hasOwn(u,'barkskinFrom') && (!barkskin || u.side!=='player' || u.hp===0 ||
         input.outcome!=='ongoing' || !unitId(u.barkskinFrom))) ||
+      (Object.hasOwn(u,'spikeGrowth') && (!spikes || u.side!=='player' || u.defId!=='ranger' ||
+        input.outcome!=='ongoing' || input.commandCount===0 || !shape(u.spikeGrowth,['center','castRound']) ||
+        !cell(u.spikeGrowth.center) || !spikeGrowthCells(map,catalog,u.spikeGrowth.center).length ||
+        !isIntegerIn(u.spikeGrowth.castRound,{min:RULE_BOUNDS.round.min,max:input.round}))) ||
+      (Object.hasOwn(u,'spikeSlowRound') && (!spikes || u.hp===0 || input.outcome!=='ongoing' ||
+        !isIntegerIn(u.spikeSlowRound,{min:Math.max(RULE_BOUNDS.round.min,input.round-1),max:input.round}))) ||
       (Object.hasOwn(u,'scorchingRayUsed') && (!scorchingRay || u.scorchingRayUsed!==true || u.side!=='player' || u.defId!=='mage' || input.commandCount===0)) ||
       (Object.hasOwn(u,'falseLifeHp') && (falseLifeBonus===undefined || u.side!=='player' || u.defId!=='mage' ||
         input.commandCount===0 || input.outcome!=='ongoing' || !isIntegerIn(u.falseLifeHp,{min:0,max:FALSE_LIFE.die+falseLifeBonus}) ||
@@ -173,6 +182,19 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
       a.kind === 'weakeningHex' && a.owners.includes(source.defId))) return bad;
   }
   if (input.initiative.some(id => !unitId(id) || !ids.has(id)) || new Set(input.initiative).size !== ids.size) return bad;
+  const { initiative, activeIndex } = input;
+  if (spikes) {
+    const caster=units.find(unit=>unit.spikeGrowth);
+    if (caster?.spikeGrowth?.castRound===input.round && (!caster.hasActed || initiative.indexOf(caster.id)>activeIndex)) return bad;
+    for (const unit of units) if (unit.spikeSlowRound!==undefined) {
+      if (!caster?.spikeGrowth || unit.spikeSlowRound<caster.spikeGrowth.castRound ||
+        unit.spikeSlowRound>caster.spikeGrowth.castRound+spikes.duration) return bad;
+      const unitIndex=initiative.indexOf(unit.id), casterIndex=initiative.indexOf(caster.id);
+      if (unit.spikeSlowRound===caster.spikeGrowth.castRound && unitIndex<casterIndex ||
+        unit.spikeSlowRound===caster.spikeGrowth.castRound+spikes.duration && unitIndex>=casterIndex ||
+        (unit.spikeSlowRound===input.round ? unitIndex>activeIndex || !unit.hasMoved : unitIndex<activeIndex)) return bad;
+    }
+  }
   if (barkskin) {
     const caster=units.find(unit=>unit.barkskinCastRound!==undefined);
     const recipients=units.filter(unit=>unit.barkskinFrom!==undefined);
@@ -181,7 +203,6 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
         caster?.barkskinCastRound===input.round && (!caster.hasActed || input.initiative.indexOf(caster.id)>input.activeIndex)) return bad;
   }
   // Neither scoped effect can exist before its owner has acted.
-  const { initiative, activeIndex } = input;
   if (input.round === RULE_BOUNDS.round.min && units.some(unit =>
     ((unit.totalDefense || unit.scorchingRayUsed || unit.falseLifeHp!==undefined) && initiative.indexOf(unit.id) > activeIndex) ||
     ((unit.scorchingRayUsed || unit.falseLifeHp!==undefined) && !unit.hasActed))) return bad;

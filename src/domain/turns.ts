@@ -1,4 +1,4 @@
-import { clearDefeatedDefenses, guardedEffect, removeDefenses, removeMovementBlock, removeTaunt, removeWeakened } from './effects';
+import { advanceBattleTurn } from './turnTransition';
 import type { ContentCatalog, MapId } from '../content/types';
 import { contentVersion, previewCommand, readBattleState, readReplay, type ReplayRead } from './battle';
 import { resolveAttack } from './combat';
@@ -10,9 +10,6 @@ import { isIntegerIn, rollDie, seedRng } from './rng';
 import type { BattleEvent, BattleState, Command, CommandResult, ReplayCommand, RejectionReason, UnitState } from './types';
 import { HEALING_DRAUGHT_HP } from '../content/items';
 import { draughtsSpent } from './draughts';
-import { removeEntangled } from './entangle';
-import { onMageShieldTurn } from './mageShield';
-import { removeProne } from './trippingStrike';
 
 export type InitiativeEntry = { readonly unitId: number; readonly side: UnitState['side']; readonly natural: number; readonly dexterity: number };
 /** Legacy TurnManager.gd:101-108: total, Dexterity, player side, lower ID. IDs are unique, so the order is total. */
@@ -47,43 +44,15 @@ export function createBattle(mapId: MapId, seed: number, catalog: ContentCatalog
   ] };
 }
 /**
- * Wait: the only way a turn ends, for both sides. Advances past defeated units, adding a round on each wrap,
- * and clears the next unit's flags. An ongoing battle has a living unit on each side, so this ends within one wrap.
+ * Explicit Wait, for either side. A scoped lethal move can also hand off internally,
+ * without recording a second command. Both skip defeated slots and preserve the same turn cleanup.
  */
 export function endTurn(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
   const intent = previewCommand(state, input, catalog); if (!intent.ok) return intent;
   if (intent.command.type !== 'endTurn') return { ok: false, reason: 'malformedCommand' };
   const checked = readBattleState(state, catalog); if (!checked.ok) return checked;
   const snapshot = checked.state;
-  let index = snapshot.activeIndex, round = snapshot.round;
-  do {
-    index = (index + 1) % snapshot.initiative.length;
-    if (index === 0) {
-      if (round === RULE_BOUNDS.round.max) return { ok: false, reason: 'invalidState' };
-      round++;
-    }
-  } while (snapshot.units.find(u => u.id === snapshot.initiative[index])!.hp === 0);
-  const next = snapshot.initiative[index];
-  const nextUnit=snapshot.units.find(u => u.id === next)!;
-  const expires = guardedEffect(nextUnit) !== null;
-  const stands = nextUnit.prone!==undefined;
-  const tauntedBy = snapshot.units.find(u=>u.id===intent.command.unitId)!.tauntedBy;
-  const movementBlock = snapshot.units.find(u=>u.id===intent.command.unitId)!.movementBlock;
-  const entangled = snapshot.units.find(u=>u.id===intent.command.unitId)!.entangled;
-  const weakenedBy = snapshot.units.find(u => u.id === intent.command.unitId)!.weakenedBy;
-  return { ok: true, state: { ...snapshot, activeIndex: index, round, commandCount: snapshot.commandCount + 1,
-    units: snapshot.units.map(u => {
-      if (u.id===intent.command.unitId) u=removeEntangled(removeWeakened(removeMovementBlock(removeTaunt(u))));
-      if (u.id !== next) return clearDefeatedDefenses(u);
-      return { ...onMageShieldTurn(removeDefenses(removeProne(u))), hasMoved: stands, hasActed: false };
-    }) },
-    events: [{ type: 'turnEnded', unitId: intent.command.unitId },
-      ...(tauntedBy!==undefined?[{type:'tauntExpired' as const,unitId:intent.command.unitId,sourceId:tauntedBy}]:[]),
-      ...(movementBlock!==undefined?[{type:'movementBlockExpired' as const,unitId:intent.command.unitId,...movementBlock}]:[]),
-      ...(entangled ? [{type:'entangleExpired' as const,unitId:intent.command.unitId,...entangled}]:[]),
-      ...(weakenedBy !== undefined ? [{ type: 'weakenedExpired' as const, unitId: intent.command.unitId, sourceId: weakenedBy }] : []),
-      ...(expires ? [{ type: 'guardExpired' as const, unitId: next }] : []), { type: 'turnStarted', unitId: next, round },
-      ...(stands ? [{type:'stoodFromProne' as const,unitId:next}] : [])] };
+  return advanceBattleTurn(snapshot,intent.command.unitId,snapshot.commandCount+1,catalog);
 }
 /** One entry point for every command; the type is read only after the shared intent check. */
 export function dispatch(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
