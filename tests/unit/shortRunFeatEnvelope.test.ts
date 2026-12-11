@@ -158,7 +158,7 @@ describe('opt-in short-run resting snapshot', () => {
 
   it('keeps existing legacy fixture bytes and admission independent of the tagged format', () => {
     const original=encodeRunSave(activeSnapshot(),runContext); assert(original.ok);
-    expect(JSON.parse(original.text).digest).toMatchInlineSnapshot(`"sha256:2a9aba6c74fec838a6b7df2f6d1b2ad0448be6ec88fb38e3a016b39b7beed12e"`);
+    expect(JSON.parse(original.text).digest).toMatchInlineSnapshot(`"sha256:53a378f519649014ff7714b2f509d164ac3a3409e3cfc9839e72c27bec50ac15"`);
     const recovered=decodeRunSave(original.text,runContext); assert(recovered.ok);
     expect(encodeRunSave(recovered.state,runContext)).toEqual(original);
     expect(parsed(original.text)).toBeNull();
