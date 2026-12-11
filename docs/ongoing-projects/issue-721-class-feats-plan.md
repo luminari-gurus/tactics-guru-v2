@@ -428,7 +428,35 @@ The mechanics witness uses an explicitly staged, decoded L8 selected ledger
 and a distinct issued local catalog. It retains supported earlier choices but
 does not offer either L8 choice, grant L8 from the current earned journey or
 open any public, short-run or ranked mode. Pair qualification must wait for
-Tripping Strike and a separate review.
+the scoped Tripping Strike mechanics below and a separate qualification review.
+
+### Fighter L8: Tripping Strike mechanics
+
+D2b under [#740](https://github.com/luminari-gurus/tactics-guru-v2/issues/740)
+adapts the 3.5e SRD's [Trip](https://www.d20srd.org/srd/combat/specialAttacks.htm#trip)
+and [Prone](https://www.d20srd.org/srd/conditionSummary.htm#prone). An earned
+Fighter L8 choice can spend one standard action per encounter on one living
+cardinal-adjacent hostile with clear line of sight. It deals no damage and
+retains any unused move. Instead of adding touch AC, creature-size/stability
+classes, counter-trips or opportunity attacks, roll attacker first:
+`d20 + Fighter Power` against `d20 + max(target Power, target Dexterity)`.
+Ties resist; natural 1/20 have no special effect. A legal attempt spends the
+action and charge even if resisted. Invalid, already-prone or broader
+debuff-immune targets reject before any action or die is spent. There is no
+free attack or Mark consumption from the contest.
+
+On a win the target is **Prone**, with **−4 AC against rolled melee attacks**
+until entering its next turn. This uses the authored one-cell weapon profile,
+not proximity alone: ranged attacks and spells (including an adjacent ray
+or Magic Missile) are unchanged. On entering its next turn the target stands
+automatically, using its movement without losing its attack/action. Target
+defeat and battle end clear the condition; the Fighter's defeat does not
+undo a completed trip in an ongoing battle. There is no push, crawl, melee
+follow-up, new ranged modifier or separate stand command.
+
+The exact selected catalog and a staged, decoded local L8 ledger exercise the
+mechanics only. The ordinary Party and live entry points still cannot offer
+either L8 candidate; qualification and actual level earning remain separate.
 
 ## Ranger mechanics, first increment
 

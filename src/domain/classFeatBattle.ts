@@ -22,13 +22,14 @@ import { bindRangerL4Catalog } from './rangerL4Scope';
 import { TOTAL_DEFENSE } from './totalDefense';
 import { RAPID_SHOT, RAPID_SHOT_CANDIDATE } from './rapidShot';
 import { bindScorchingRayCatalog, SCORCHING_RAY, SCORCHING_RAY_CANDIDATE } from './scorchingRay';
+import { bindTrippingStrikeCatalog, TRIPPING_STRIKE, TRIPPING_STRIKE_CANDIDATE } from './trippingStrike';
 import { isDenseArray } from './validation';
 import { bindWeaponSpecializationCatalog, WEAPON_SPECIALIZATION } from './weaponSpecialization';
 
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticFeat = 'frost-snare' | 'shield' | 'weapon-specialization';
+type SyntheticFeat = 'frost-snare' | 'shield' | 'weapon-specialization' | 'tripping-strike';
 type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
 const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
@@ -296,6 +297,12 @@ export function projectSyntheticWeaponSpecializationBattle(admission: BattleAdmi
     ? projectBattle(admission,source,base,'weapon-specialization') : null;
 }
 
+/** Mechanics-only witness; no authored offer or normal battle admits this tier. */
+export function projectSyntheticTrippingStrikeBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
+  return isEntryPhase(source) && fighterL6Available(source.context.mode,base) && !Object.hasOwn(base.abilities,TRIPPING_STRIKE.id)
+    ? projectBattle(admission,source,base,'tripping-strike') : null;
+}
+
 function isEntryPhase(source: BattleSource) {
   return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
 }
@@ -305,7 +312,8 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
   if (!admission || !sameScope(admission, context) || !admission.checkpoint || admission.checkpoint !== source.checkpoint ||
       source.hasActiveBattle !== false ||
       Object.hasOwn(base, 'classFeatBattle') || Object.hasOwn(base, 'classFeatPassive') || Object.hasOwn(base,'classFeatCleave') ||
-      Object.hasOwn(base,'classFeatWeaponSpecialization') || Object.hasOwn(base,'classFeatMageL4')) return null;
+      Object.hasOwn(base,'classFeatWeaponSpecialization') || Object.hasOwn(base,'classFeatMageL4') ||
+      Object.hasOwn(base,'classFeatTrippingStrike')) return null;
   const saved = decodeClassFeatSave(source.featText, context);
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
   const party: ProgressHero[] = [];
@@ -321,6 +329,12 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
         weaponSpecialization = true;
         projectedSynthetic = true;
         continue; // A passive never appears in the action list.
+      }
+      if (synthetic==='tripping-strike' && heroId==='fighter' && earnedTier===8 && candidateId===TRIPPING_STRIKE_CANDIDATE) {
+        if (learned.includes(TRIPPING_STRIKE.id)) return null;
+        projectedSynthetic = true;
+        learned.push(TRIPPING_STRIKE.id);
+        continue;
       }
       if (!implementedEarnedSlot(heroId,earnedTier) ||
           (heroId==='ranger' && !rangerEarnedPairAvailable(context.mode,base,earnedTier)) ||
@@ -338,7 +352,7 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
       }
       const witnessAction = synthetic==='frost-snare' ? projectedFrostSnare(base,heroId,candidateId)
         : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : null;
-      const keepsQualifiedActions = heroId!=='mage' || !synthetic || synthetic==='weapon-specialization';
+      const keepsQualifiedActions = heroId!=='mage' || !synthetic || synthetic==='weapon-specialization' || synthetic==='tripping-strike';
       const action = witnessAction ?? (keepsQualifiedActions ? regularAction : null);
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
@@ -363,6 +377,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const scorchingRay = mage.learned.includes(SCORCHING_RAY.id);
   const falseLife = mage.learned.includes(FALSE_LIFE.id);
   const drivingBash = party[0].learned.includes(DRIVING_BASH.id);
+  const trippingStrike = party[0].learned.includes(TRIPPING_STRIKE.id);
   const l4Profiles = FIGHTER_L4.filter(([, profile]) => party[0].learned.includes(profile.id));
   const rapidShot = party[HERO_IDS.indexOf('ranger')].learned.includes(RAPID_SHOT.id);
   const rangerL4 = pointBlank || rapidShot;
@@ -370,16 +385,17 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   // exact issued object and keep the entire reachable graph immutable.
   const manyshot = party[HERO_IDS.indexOf('ranger')].learned.includes(MANYSHOT.id);
   const entangle = party[HERO_IDS.indexOf('ranger')].learned.includes(ENTANGLE.id);
-  const detached = weaponSpecialization || shield || scorchingRay || falseLife || cleave || drivingBash || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
+  const detached = weaponSpecialization || shield || scorchingRay || falseLife || cleave || drivingBash || trippingStrike || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
   const authored: ContentCatalog = detached ? JSON.parse(JSON.stringify(base)) : base;
   const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
   const abilities = { ...projected.abilities };
   // A mechanics-only Mage prototype cannot mint other qualified scopes.
-  if (synthetic && synthetic!=='weapon-specialization' && (l4Profiles.length > 0 || rangerL4 || cleave || drivingBash || manyshot || entangle)) return null;
+  if ((synthetic==='shield' || synthetic==='frost-snare') && (l4Profiles.length > 0 || rangerL4 || cleave || drivingBash || manyshot || entangle)) return null;
   if (shield) abilities[MAGE_SHIELD.id] = MAGE_SHIELD;
   if (scorchingRay) abilities[SCORCHING_RAY.id] = SCORCHING_RAY;
   if (falseLife) abilities[FALSE_LIFE.id] = FALSE_LIFE;
   if (drivingBash) abilities[DRIVING_BASH.id] = DRIVING_BASH;
+  if (trippingStrike) abilities[TRIPPING_STRIKE.id] = TRIPPING_STRIKE;
   for (const [, profile] of l4Profiles) abilities[profile.id] = profile;
   if (rapidShot) abilities[RAPID_SHOT.id] = RAPID_SHOT;
   if (manyshot) abilities[MANYSHOT.id] = MANYSHOT;
@@ -407,6 +423,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     ...(cleave ? {classFeatCleave:CLEAVE} : {}),
     ...(weaponSpecialization ? {classFeatWeaponSpecialization:Object.freeze({profile:WEAPON_SPECIALIZATION,
       checkpointDigest:hashJson(source.checkpoint)})} : {}),
+    ...(trippingStrike ? {classFeatTrippingStrike:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
     // rulesContent incorporates this new-only tag. Even identical action sets
     // must not be accepted by legacy or by a different mode/run/revision.
     classFeatBattle: Object.freeze({ version, mode: context.mode, runId: context.runId, revision: context.revision }),
@@ -420,6 +437,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (shield) bindMageShieldCatalog(catalog);
   if (cleave) bindCleaveCatalog(catalog);
   if (drivingBash) bindDrivingBashCatalog(catalog);
+  if (trippingStrike) bindTrippingStrikeCatalog(catalog);
   if (manyshot) bindManyshotCatalog(catalog);
   if (entangle) bindEntangleCatalog(catalog);
   if (weaponSpecialization) bindWeaponSpecializationCatalog(catalog);

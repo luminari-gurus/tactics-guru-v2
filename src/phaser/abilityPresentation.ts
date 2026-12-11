@@ -75,6 +75,8 @@ export function abilityPresentation(events: readonly BattleEvent[], catalog: Con
     if (event.type === 'healed') feedback.push({unitId:event.unitId,kind:'result',text:`+${event.healing} HP`});
     if (event.type === 'saveRolled') feedback.push({unitId:event.unitId,kind:'result',text:`${event.saveKind==='reflex'?'Reflex':'Will'} save ${event.saved?'succeeds':'fails'}`});
     if (event.type === 'weakened') feedback.push({unitId:event.unitId,kind:'guard',text:'Weakened · −2 accuracy'});
+    if (event.type==='tripContested') feedback.push({unitId:event.targetId,kind:event.won?'guard':'result',text:event.won?'Prone · −4 melee AC':'Resists trip'});
+    if (event.type==='stoodFromProne') feedback.push({unitId:event.unitId,kind:'guard',text:'Stands · movement spent'});
     if (event.type === 'taunted') feedback.push({unitId:event.unitId,kind:'guard',text:'Taunted'});
     if (event.type === 'marked') feedback.push({unitId:event.unitId,kind:'guard',text:'Marked'});
     if (event.type === 'entangled') feedback.push({unitId:event.unitId,kind:'guard',text:event.effect==='restrained'?'Restrained':'Slowed'});

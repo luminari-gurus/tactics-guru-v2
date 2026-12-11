@@ -39,6 +39,8 @@ function resultFor(event: BattleEvent) {
         ...(event.saveKind ? { saveKind:event.saveKind } : {}) };
     case 'pushContested':
       return { won:event.won, attack:event.attack, attackerPower:event.attackerPower, defense:event.defense, defenderPower:event.defenderPower };
+    case 'tripContested':
+      return { won:event.won, attack:event.attack, attackerPower:event.attackerPower, defense:event.defense, defenderModifier:event.defenderModifier };
     case 'missileRolled':
       return { missile: event.missile, natural: event.natural, damage: event.damage };
     case 'temporaryHpGained': return { temporaryHp:event.amount, natural:event.natural, levelBonus:event.levelBonus };
@@ -192,6 +194,8 @@ const categoryByEvent = {
   healed: 'damageHealing',
   saveRolled: 'statusSaves',
   pushContested: 'statusSaves',
+  tripContested: 'statusSaves',
+  stoodFromProne: 'statusSaves',
   weakened: 'statusSaves',
   weakenedExpired: 'statusSaves',
   guarded: 'statusSaves',

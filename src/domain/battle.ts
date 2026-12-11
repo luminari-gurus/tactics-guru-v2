@@ -16,6 +16,7 @@ import { ownsScopedPointBlankShot } from './pointBlankShot.ts';
 import { ownsScopedRapidShot, RAPID_SHOT } from './rapidShot.ts';
 import { scopedTotalDefenseProfile } from './totalDefense.ts';
 import { SCORCHING_RAY, scopedScorchingRayProfile } from './scorchingRay.ts';
+import { TRIPPING_STRIKE, scopedTrippingStrikeProfile, trippingStrikeImmune } from './trippingStrike.ts';
 import { ownsWeaponSpecializationCatalog } from './weaponSpecialization.ts';
 
 import { hasShape as shape, isDenseArray } from './validation.ts';
@@ -52,6 +53,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (catalog.abilities[DRIVING_BASH.id]?.kind==='drivingBash' && !scopedDrivingBashProfile(catalog)) return bad;
   if (catalog.abilities[MANYSHOT.id]?.kind === 'manyshot' && !scopedManyshotProfile(catalog)) return bad;
   if (catalog.abilities[RAPID_SHOT.id]?.kind === 'rapidShot' && !ownsScopedRapidShot(catalog)) return bad;
+  const trip = scopedTrippingStrikeProfile(catalog);
+  if (!trip && (Object.hasOwn(catalog,'classFeatTrippingStrike') || catalog.abilities[TRIPPING_STRIKE.id]?.kind==='trippingStrike')) return bad;
   const entangle = scopedEntangleProfile(catalog);
   if (catalog.abilities[ENTANGLE.id]?.kind==='entangle' && !entangle) return bad;
   const shieldProfile = scopedMageShieldProfile(catalog);
@@ -75,6 +78,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     !['ongoing','playerWin','playerLoss'].includes(input.outcome as string)) return bad;
   const map = catalog.maps[input.mapId as keyof typeof catalog.maps];
   if ((shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
+  if (trip && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='fighter').length > 1) return bad;
   if (entangle && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
   if (input.units.length !== map.spawns.length) return bad;
   const ids = new Set<number>(); const occupied = new Set<string>();
@@ -85,7 +89,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'guarded')) unitKeys.push('guarded');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'secondWindUsed')) unitKeys.push('secondWindUsed');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'tauntedBy')) unitKeys.push('tauntedBy');
-    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','falseLifeHp']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
+    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','falseLifeHp','trippingStrikeUsed','prone']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
     if (!shape(u, unitKeys) || (Object.hasOwn(u, 'guarded') && (u.guarded !== true || u.side !== 'player' || u.defId !== 'fighter')) ||
       (Object.hasOwn(u, 'totalDefense') && (u.totalDefense !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !scopedTotalDefenseProfile(catalog))) ||
@@ -98,6 +102,11 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
         input.commandCount===0 || input.outcome!=='ongoing' || !isIntegerIn(u.falseLifeHp,{min:0,max:FALSE_LIFE.die+falseLifeBonus}) ||
         (u.hp===0 && u.falseLifeHp!==0))) ||
       (Object.hasOwn(u,'entangleUsed') && (!entangle || u.entangleUsed!==true || u.side!=='player' || u.defId!=='ranger' || input.commandCount===0)) ||
+      (Object.hasOwn(u,'trippingStrikeUsed') && (!trip || u.trippingStrikeUsed!==true || input.outcome!=='ongoing' ||
+        u.side!=='player' || u.defId!=='fighter' || input.commandCount===0)) ||
+      (Object.hasOwn(u,'prone') && (!trip || input.outcome!=='ongoing' || u.side!=='enemy' ||
+        u.hp===0 || input.commandCount===0 || !shape(u.prone,['sourceId','castRound']) || !unitId(u.prone.sourceId) ||
+        !isIntegerIn(u.prone.castRound,{min:RULE_BOUNDS.round.min,max:input.round}))) ||
       (Object.hasOwn(u,'entangled') && (!entangle || input.outcome!=='ongoing' || u.hp===0 || input.commandCount===0 ||
         !shape(u.entangled,['sourceId','effect']) || !unitId(u.entangled.sourceId) ||
         (u.entangled.effect!=='restrained' && u.entangled.effect!=='slowed'))) ||
@@ -162,6 +171,23 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (input.round === RULE_BOUNDS.round.min && units.some(unit =>
     ((unit.totalDefense || unit.scorchingRayUsed || unit.falseLifeHp!==undefined) && initiative.indexOf(unit.id) > activeIndex) ||
     ((unit.scorchingRayUsed || unit.falseLifeHp!==undefined) && !unit.hasActed))) return bad;
+  if (trip) {
+    const sources=units.filter(unit=>unit.trippingStrikeUsed), prone=units.filter(unit=>unit.prone);
+    if (prone.length>1 || (prone.length && sources.length!==1)) return bad;
+    for (const source of sources) {
+      const sourceIndex=initiative.indexOf(source.id);
+      if (input.round===RULE_BOUNDS.round.min && (sourceIndex>activeIndex || !source.hasActed)) return bad;
+      for (const target of prone) {
+        const mark=target.prone!;
+        if (mark.sourceId!==source.id || trippingStrikeImmune(target,catalog)) return bad;
+        const targetIndex=initiative.indexOf(target.id), elapsed=input.round-mark.castRound;
+        // The target stands entering its turn (including when initiative wraps).
+        const beforeStanding=elapsed===0 ? activeIndex>=sourceIndex && (targetIndex<sourceIndex || activeIndex<targetIndex)
+          : elapsed===1 && targetIndex<sourceIndex && activeIndex<targetIndex;
+        if (!beforeStanding || (elapsed===0 && !source.hasActed)) return bad;
+      }
+    }
+  }
   for (const unit of units) if (unit.mageShield) {
     const { castRound, remaining } = unit.mageShield, mageIndex = initiative.indexOf(unit.id);
     const expected = mageShieldRemaining(castRound,input.round,activeIndex,mageIndex);
