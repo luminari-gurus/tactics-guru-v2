@@ -263,6 +263,14 @@ L5 path and exercise L5 continuation, floor-four entry and a one-battle
 staged-near-threshold L6 settlement. The full receipt is a one-off QA run,
 not a second long CI journey. This is not an earned L8 or playable rollout.
 
+The shared [encounter geometry query](../../src/domain/dungeon.ts) only needs
+the validated floor plan and ordered hero ID, current HP and maximum HP. It
+can resolve living placement and the true injured-party strength without
+legacy XP, learned actions or a battle snapshot. The old battle wrapper
+still owns gear, initiative and active-state validation; the isolated
+overworld walk and victory settlement are unchanged. This is a read-only
+seam, not an extension beyond the first L6 checkpoint.
+
 An uncommitted preview is disposable. A malformed replay, defeat, stale
 checkpoint or lost grant leaves the last resting save alone. A duplicate
 victory cannot award twice; after an uncertain writer result a future host

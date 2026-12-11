@@ -5,7 +5,7 @@ import { freshArrivalExploration, freshExploration, readExploration, movableExpl
 import { freshSafeExploration, safeEncounterPois, vaultFloorGeometry } from './dungeonSpawn';
 import { HERO_IDS } from '../content/constants';
 import { dungeonContent, DUNGEON_TEMPLATE } from '../content/dungeon';
-import type { ContentCatalog, MapId } from '../content/types';
+import type { ContentCatalog, MapId, MapRecord } from '../content/types';
 import type { ItemCatalog, ItemId, ItemOwnership } from '../content/itemTypes';
 import { generateFrozenMap, type GeneratedMap } from '../map/generate';
 import { applyBiome, BIOMES } from '../map/biomes';
@@ -235,22 +235,37 @@ function pickupDungeonLoot(s: DungeonState): DungeonState {
 export function dungeonBattle(s: DungeonState) {
   return buildDungeonBattle(s, !s.activeBattle || hasHealGoblinCap(s.activeBattle.units));
 }
+type DungeonEncounterGeometrySource = Pick<DungeonState, 'seed' | 'depth'> & {
+  readonly slot: number;
+  readonly plan: FloorDescriptor['encounters'][number];
+  readonly party: readonly Pick<RunHero, 'heroId' | 'hp' | 'maxHp'>[];
+};
+
+/** Query a previously validated floor plan. This does not enter a battle or admit a save. */
+export function resolveDungeonEncounterGeometry({seed,depth,slot,plan,party}: DungeonEncounterGeometrySource) {
+  const living = new Set(party.filter(h => h.hp > 0).map(h => h.heroId));
+  const partyStrength = party.reduce((total, hero) => total + (hero.hp > 0 ? (1 + hero.hp / hero.maxHp) / 2 : 0), 0);
+  const authored = plan.selection.policy === LEGACY_ENCOUNTER_POLICY ? dungeonContent.catalog : encounterBattleCatalog(plan.selection);
+  const battleSeed = dungeonSeed(seed, depth, 'battle', slot);
+  const resolved = resolveBattlefield(plan.selection.encounter, battleSeed, authored);
+  if (!resolved.ok || (plan.battlefield === null ? plan.selection.policy !== LEGACY_ENCOUNTER_POLICY : !sameBattlefield(plan.battlefield, resolved.descriptor))) return null;
+  const baseline = plan.selection.policy === LEGACY_ENCOUNTER_POLICY ? authored
+    : projectDungeonEnemies(depth, plan.selection.kind, authored, plan.selection.scalingPolicy, partyStrength);
+  const map: MapRecord = { ...resolved.map, spawns: resolved.map.spawns.filter(p => p.side === 'enemies' || living.has(p.unitId)) };
+  return { seed:battleSeed, map, baseline, battlefield:resolved.descriptor, selection:plan.selection } as const;
+}
+
 function buildDungeonBattle(s: DungeonState, cappedHealing: boolean) {
   const slot = activeDungeonSlot(s);
   const plan = currentFloor(s).descriptor.encounters[slot];
   if (!plan) return null;
-  const living = new Set(s.party.filter(h => h.hp > 0).map(h => h.heroId));
-  const partyStrength = s.party.reduce((total, hero) => total + (hero.hp > 0 ? (1 + hero.hp / hero.maxHp) / 2 : 0), 0);
-  const authored = plan.selection.policy === LEGACY_ENCOUNTER_POLICY ? dungeonContent.catalog : encounterBattleCatalog(plan.selection);
-  const resolved = resolveBattlefield(plan.selection.encounter, dungeonSeed(s.seed, s.depth, 'battle', slot), authored);
-  if (!resolved.ok || (plan.battlefield === null ? plan.selection.policy !== LEGACY_ENCOUNTER_POLICY : !sameBattlefield(plan.battlefield, resolved.descriptor))) return null;
-  const baseline = plan.selection.policy === LEGACY_ENCOUNTER_POLICY ? authored
-    : projectDungeonEnemies(s.depth, plan.selection.kind, authored, plan.selection.scalingPolicy, partyStrength);
+  const geometry = resolveDungeonEncounterGeometry({seed:s.seed,depth:s.depth,slot,plan,party:s.party});
+  if (!geometry) return null;
+  const { map, baseline, battlefield, selection } = geometry;
   const projected = projectOwnedCatalog(s.ownership, s.party, baseline, dungeonContent.items);
-  const map = { ...resolved.map, spawns: resolved.map.spawns.filter(p => p.side === 'enemies' || living.has(p.unitId)) };
   const catalog: ContentCatalog = { ...projected, maps: { ...projected.maps, [map.id]: map } };
-  const state = initializeDungeonBattle(map.id, dungeonSeed(s.seed, s.depth, 'battle', slot), catalog, s.party, s.ownership, cappedHealing);
-  return state ? { state, catalog, battlefield: resolved.descriptor, selection: plan.selection } : null;
+  const state = initializeDungeonBattle(map.id, geometry.seed, catalog, s.party, s.ownership, cappedHealing);
+  return state ? { state, catalog, battlefield, selection } : null;
 }
 
 /** Common seeded entry, with the already issued encounter catalog and persisted HP/stock. */
