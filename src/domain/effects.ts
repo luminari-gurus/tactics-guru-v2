@@ -1,3 +1,4 @@
+import { barkskinArmor, removeBarkskinBonus } from './barkskin.ts';
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants.ts';
 import type { ContentCatalog, HeroId } from '../content/types.ts';
 import { manhattanDistance } from './targeting.ts';
@@ -35,7 +36,7 @@ export function combatStats(unit: UnitState, catalog: ContentCatalog, guarding =
   const { guardedStrike, weakened } = attackAccuracyModifiers(unit, guarding);
   return { accuracy: stats.accuracy + guardedStrike + weakened,
     armorClass: stats.armorClass + (defense ?? (guard ? GUARDED_STRIKE_TRADEOFF.armorClassBonus : 0)) +
-      (activeMageShield(unit,catalog)?.shieldBonus ?? 0) };
+      (activeMageShield(unit,catalog)?.shieldBonus ?? 0) + barkskinArmor(unit,catalog) };
 }
 export function removeGuard(unit: UnitState): UnitState {
   if (!unit.guarded) return unit;
@@ -53,7 +54,7 @@ export function removeDefenses(unit: UnitState): UnitState {
 }
 /** Historic inert Guarded flags still clear only on an accepted damage or turn transition. */
 export function clearDefeatedDefenses(unit: UnitState): UnitState {
-  return unit.hp === 0 ? clearDefeatedMageShield(removeDefenses(unit)) : unit;
+  return unit.hp === 0 ? removeBarkskinBonus(clearDefeatedMageShield(removeDefenses(unit))) : unit;
 }
 
 export function tauntSource(unit: UnitState, units: readonly UnitState[]): UnitState | undefined {

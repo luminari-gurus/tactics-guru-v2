@@ -71,6 +71,7 @@ export function abilityPresentation(events: readonly BattleEvent[], catalog: Con
     if (event.type === 'damaged' && event.unitId !== attack?.targetId && !absorbedElsewhere.has(event.unitId))
       feedback.push({unitId: event.unitId, kind: 'result', text: `−${event.damage}`});
     if (event.type === 'defeated') feedback.push({unitId: event.unitId, kind: 'defeat', text: 'Defeated'});
+    if (event.type === 'barkskinApplied') feedback.push({unitId:event.unitId,kind:'guard',text:`Barkskin · +${event.naturalArmorBonus} AC`});
     if (event.type === 'guarded') feedback.push({unitId: event.unitId, kind: 'guard', text: 'Guarded'});
     if (event.type === 'healed') feedback.push({unitId:event.unitId,kind:'result',text:`+${event.healing} HP`});
     if (event.type === 'saveRolled') feedback.push({unitId:event.unitId,kind:'result',text:`${event.saveKind==='reflex'?'Reflex':'Will'} save ${event.saved?'succeeds':'fails'}`});

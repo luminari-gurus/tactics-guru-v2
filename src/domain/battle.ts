@@ -1,3 +1,4 @@
+import { BARKSKIN, scopedBarkskinProfile } from './barkskin.ts';
 import { CONTENT_BOUNDS, ENEMY_IDS, HERO_IDS } from '../content/constants.ts';
 import type { ContentCatalog } from '../content/types.ts';
 import { RNG_VERSION, RNG_WARMUP_DRAWS, RULES_VERSION, RULE_BOUNDS, STATE_FORMAT_VERSION, BASE_REPLAY_FORMAT_VERSION, REPLAY_FORMAT_VERSION, DRAUGHT_REPLAY_FORMAT_VERSION, HEAL_GOBLIN_CAST_LIMIT, UINT32_RANGE } from './constants.ts';
@@ -57,6 +58,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (!trip && (Object.hasOwn(catalog,'classFeatTrippingStrike') || catalog.abilities[TRIPPING_STRIKE.id]?.kind==='trippingStrike')) return bad;
   const entangle = scopedEntangleProfile(catalog);
   if (catalog.abilities[ENTANGLE.id]?.kind==='entangle' && !entangle) return bad;
+  const barkskin = scopedBarkskinProfile(catalog);
+  if (!barkskin && (Object.hasOwn(catalog,'classFeatBarkskin') || catalog.abilities[BARKSKIN.id]?.kind==='barkskin')) return bad;
   const shieldProfile = scopedMageShieldProfile(catalog);
   if (catalog.abilities[MAGE_SHIELD.id]?.kind==='mageShield' && !shieldProfile) return bad;
   const scorchingRay = scopedScorchingRayProfile(catalog);
@@ -79,7 +82,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   const map = catalog.maps[input.mapId as keyof typeof catalog.maps];
   if ((shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
   if (trip && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='fighter').length > 1) return bad;
-  if (entangle && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
+  if ((entangle || barkskin) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
   if (input.units.length !== map.spawns.length) return bad;
   const ids = new Set<number>(); const occupied = new Set<string>();
   let previous = 0;
@@ -89,7 +92,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'guarded')) unitKeys.push('guarded');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'secondWindUsed')) unitKeys.push('secondWindUsed');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'tauntedBy')) unitKeys.push('tauntedBy');
-    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','falseLifeHp','trippingStrikeUsed','prone']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
+    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','falseLifeHp','trippingStrikeUsed','prone','barkskinCastRound','barkskinFrom']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
     if (!shape(u, unitKeys) || (Object.hasOwn(u, 'guarded') && (u.guarded !== true || u.side !== 'player' || u.defId !== 'fighter')) ||
       (Object.hasOwn(u, 'totalDefense') && (u.totalDefense !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !scopedTotalDefenseProfile(catalog))) ||
@@ -97,6 +100,10 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
         input.outcome!=='ongoing' || input.commandCount===0 || !shape(u.mageShield,['castRound','remaining']) ||
         !isIntegerIn(u.mageShield.castRound,{min:RULE_BOUNDS.round.min,max:input.round}) ||
         (u.mageShield.remaining!==0 && u.mageShield.remaining!==1 && u.mageShield.remaining!==2))) ||
+      (Object.hasOwn(u,'barkskinCastRound') && (!barkskin || u.side!=='player' || u.defId!=='ranger' ||
+        input.outcome!=='ongoing' || input.commandCount===0 || !isIntegerIn(u.barkskinCastRound,{min:RULE_BOUNDS.round.min,max:input.round}))) ||
+      (Object.hasOwn(u,'barkskinFrom') && (!barkskin || u.side!=='player' || u.hp===0 ||
+        input.outcome!=='ongoing' || !unitId(u.barkskinFrom))) ||
       (Object.hasOwn(u,'scorchingRayUsed') && (!scorchingRay || u.scorchingRayUsed!==true || u.side!=='player' || u.defId!=='mage' || input.commandCount===0)) ||
       (Object.hasOwn(u,'falseLifeHp') && (falseLifeBonus===undefined || u.side!=='player' || u.defId!=='mage' ||
         input.commandCount===0 || input.outcome!=='ongoing' || !isIntegerIn(u.falseLifeHp,{min:0,max:FALSE_LIFE.die+falseLifeBonus}) ||
@@ -166,6 +173,13 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
       a.kind === 'weakeningHex' && a.owners.includes(source.defId))) return bad;
   }
   if (input.initiative.some(id => !unitId(id) || !ids.has(id)) || new Set(input.initiative).size !== ids.size) return bad;
+  if (barkskin) {
+    const caster=units.find(unit=>unit.barkskinCastRound!==undefined);
+    const recipients=units.filter(unit=>unit.barkskinFrom!==undefined);
+    if (recipients.length>1 || recipients.some(unit=>unit.barkskinFrom!==caster?.id) ||
+        caster && !recipients.length && !units.some(unit=>unit.side==='player' && unit.hp===0) ||
+        caster?.barkskinCastRound===input.round && (!caster.hasActed || input.initiative.indexOf(caster.id)>input.activeIndex)) return bad;
+  }
   // Neither scoped effect can exist before its owner has acted.
   const { initiative, activeIndex } = input;
   if (input.round === RULE_BOUNDS.round.min && units.some(unit =>

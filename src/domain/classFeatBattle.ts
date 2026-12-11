@@ -1,3 +1,4 @@
+import { BARKSKIN, BARKSKIN_CANDIDATE, bindBarkskinCatalog } from './barkskin';
 import { attackAbilities } from '../content/abilities';
 import { HERO_IDS } from '../content/constants';
 import type { ItemCatalog, ItemOwnership } from '../content/itemTypes';
@@ -29,7 +30,7 @@ import { bindWeaponSpecializationCatalog, WEAPON_SPECIALIZATION } from './weapon
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticFeat = 'frost-snare' | 'shield';
+type SyntheticFeat = 'frost-snare' | 'shield' | 'barkskin';
 type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
 const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
@@ -306,6 +307,13 @@ export function projectSyntheticMageShieldBattle(admission: BattleAdmission | nu
     ? projectBattle(admission,source,base,'shield') : null;
 }
 
+/** Mechanics witness for a saved synthetic choice. Never opens the Ranger L8 pair. */
+export function projectSyntheticBarkskinBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, loadout?: BattleLoadout) {
+  return source.context.mode==='local-dungeon' && isEntryPhase(source) &&
+    rangerL6Available(source.context.mode,base) && !Object.hasOwn(base.abilities,BARKSKIN.id)
+    ? projectBattle(admission,source,base,'barkskin',loadout) : null;
+}
+
 function isEntryPhase(source: BattleSource) {
   return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
 }
@@ -316,7 +324,7 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
       source.hasActiveBattle !== false ||
       Object.hasOwn(base, 'classFeatBattle') || Object.hasOwn(base, 'classFeatPassive') || Object.hasOwn(base,'classFeatCleave') ||
       Object.hasOwn(base,'classFeatWeaponSpecialization') || Object.hasOwn(base,'classFeatMageL4') ||
-      Object.hasOwn(base,'classFeatTrippingStrike')) return null;
+      Object.hasOwn(base,'classFeatTrippingStrike') || Object.hasOwn(base,'classFeatBarkskin')) return null;
   const saved = decodeClassFeatSave(source.featText, context);
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
   const party: ProgressHero[] = [];
@@ -328,7 +336,9 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
     if (!hero || hero.xp !== ledger.xp) return null;
     const learned: AbilityId[] = [...INITIAL[heroId]];
     for (const { candidateId, earnedTier } of ledger.picks) {
-      if (!implementedEarnedSlot(context.mode,base,heroId,earnedTier)) return null;
+      const syntheticBarkskin=synthetic==='barkskin' && heroId==='ranger' && earnedTier===8 &&
+        candidateId===BARKSKIN_CANDIDATE;
+      if (!syntheticBarkskin && !implementedEarnedSlot(context.mode,base,heroId,earnedTier)) return null;
       if (heroId==='fighter' && candidateId===WEAPON_SPECIALIZATION.id) {
         if (earnedTier!==8) return null;
         weaponSpecialization=true;
@@ -346,8 +356,9 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
         continue; // The passive deliberately never appears in the action list.
       }
       const witnessAction = synthetic==='frost-snare' ? projectedFrostSnare(base,heroId,candidateId)
-        : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : null;
-      const keepsQualifiedActions = heroId!=='mage' || !synthetic;
+        : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id
+        : syntheticBarkskin ? BARKSKIN.id : null;
+      const keepsQualifiedActions = heroId!=='mage' || !synthetic || synthetic==='barkskin';
       const action = witnessAction ?? (keepsQualifiedActions ? regularAction : null);
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
@@ -380,7 +391,8 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   // exact issued object and keep the entire reachable graph immutable.
   const manyshot = party[HERO_IDS.indexOf('ranger')].learned.includes(MANYSHOT.id);
   const entangle = party[HERO_IDS.indexOf('ranger')].learned.includes(ENTANGLE.id);
-  const detached = weaponSpecialization || shield || scorchingRay || falseLife || cleave || drivingBash || trippingStrike || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
+  const barkskin = party[HERO_IDS.indexOf('ranger')].learned.includes(BARKSKIN.id);
+  const detached = barkskin || weaponSpecialization || shield || scorchingRay || falseLife || cleave || drivingBash || trippingStrike || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
   const authored: ContentCatalog = detached ? JSON.parse(JSON.stringify(base)) : base;
   const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
   const abilities = { ...projected.abilities };
@@ -395,6 +407,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (rapidShot) abilities[RAPID_SHOT.id] = RAPID_SHOT;
   if (manyshot) abilities[MANYSHOT.id] = MANYSHOT;
   if (entangle) abilities[ENTANGLE.id] = ENTANGLE;
+  if (barkskin) abilities[BARKSKIN.id] = BARKSKIN;
   if (l4Profiles.length > 0 || rangerL4) {
     // These hero/stat copies belong to this projection. Keep the issued hash
     // stable without freezing data owned by the caller's base catalog.
@@ -416,6 +429,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),
     ...(pointBlank ? {classFeatPassive:POINT_BLANK_SHOT} : {}),
     ...(cleave ? {classFeatCleave:CLEAVE} : {}),
+    ...(barkskin ? {classFeatBarkskin:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(weaponSpecialization ? {classFeatWeaponSpecialization:Object.freeze({profile:WEAPON_SPECIALIZATION,
       checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(trippingStrike ? {classFeatTrippingStrike:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
@@ -435,6 +449,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (trippingStrike) bindTrippingStrikeCatalog(catalog);
   if (manyshot) bindManyshotCatalog(catalog);
   if (entangle) bindEntangleCatalog(catalog);
+  if (barkskin) bindBarkskinCatalog(catalog);
   if (weaponSpecialization) bindWeaponSpecializationCatalog(catalog);
   return { catalog, party };
 }

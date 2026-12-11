@@ -52,10 +52,10 @@ export function targetOverlays(session: BattleSession, action: Action | null, se
         return preview.cells.map(cell=>({cell,valid:true,selected:true,reason:null}));
     }
   }
-  const cells = ground ?? actionTargets(session, action).map(unit => unit.cell);
+  const cells = ground ?? actionTargets(session, action, move).map(unit => unit.cell);
   if (selected && !cells.some(cell => cell.x === selected.x && cell.y === selected.y)) cells.push(selected);
   return cells.map(cell => {
-    const command = actionCommand(session, action, cell);
+    const command = actionCommand(session, action, cell, move);
     const preview = command ? move && command.type==='useAbility' ? previewTacticalPlan(session.state,move,command,session.catalog) : session.preview(command) : null;
     return { cell, valid: preview?.ok === true,
       selected: cell.x === selected?.x && cell.y === selected.y,

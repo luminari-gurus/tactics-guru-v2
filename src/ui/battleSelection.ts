@@ -41,7 +41,7 @@ export function cellReachable(session: BattleSession, cell: CellPosition): boole
 }
 
 export function previewAction(session: BattleSession, action: Action, cell: CellPosition, planMove: Extract<Command, { type: 'move' }> | null = null) {
-  const command = actionCommand(session, action, cell);
+  const command = actionCommand(session, action, cell, planMove);
   if (!command) return { command: null, preview: null as ReturnType<BattleSession['preview']> | null };
   if (planMove && command.type === 'useAbility') {
     const planned = previewTacticalPlan(session.state, planMove, command, session.catalog);
@@ -59,7 +59,7 @@ function specialHasFollowUp(session: BattleSession, abilityId: AbilityId, planMo
   if (!ability) return false;
   const cells = isUiSelfTarget(session.catalog,abilityId)
     ? [session.active.cell]
-    : entangleCenters(session,abilityId,planMove.to) ?? actionTargets(session, abilityId).map(unit => unit.cell);
+    : entangleCenters(session,abilityId,planMove.to) ?? actionTargets(session, abilityId, planMove).map(unit => unit.cell);
   return cells.some(cell => previewAction(session, abilityId, cell, planMove).preview?.ok === true);
 }
 
@@ -135,7 +135,7 @@ export class BattleSelection {
   }
 
   applyCell(cell: CellPosition): void {
-    const command = this.selectedAction ? actionCommand(this.session, this.selectedAction, cell) : null;
+    const command = this.selectedAction ? actionCommand(this.session, this.selectedAction, cell, this.planning ? this.planMove : null) : null;
     this.message = command ? this.describe(command) : 'Unavailable: choose a living target';
   }
 

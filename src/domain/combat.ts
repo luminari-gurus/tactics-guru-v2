@@ -1,3 +1,4 @@
+import { clearBarkskin, scopedBarkskinProfile } from './barkskin';
 import { attackAccuracyModifiers, clearDefeatedDefenses, clearDefeatedTaunts, clearDefeatedControlEffects, combatStats, formationAccuracy, grantGuard, markSource, removeMark, tauntSource, weakenedImmune } from './effects';
 import type { CellPosition, ContentCatalog } from '../content/types';
 import { HEAL_GOBLIN_IDS, MAGIC_MISSILE } from '../content/constants';
@@ -168,6 +169,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveTotalDefense(state, input, catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'falseLife')
     return resolveFalseLife(state,input,catalog);
+  if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'barkskin')
+    return resolveBarkskin(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'mageShield')
     return resolveMageShield(state, input, catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'entangle')
@@ -401,8 +404,8 @@ export function resolveMagicMissile(state: unknown, input: unknown, catalog: Con
 }
 
 function releaseTerminalScopedEffects(units: UnitState[], outcome: BattleState['outcome']) {
-  return outcome!=='ongoing' && units.some(unit=>unit.mageShield || unit.falseLifeHp!==undefined || unit.trippingStrikeUsed)
-    ? units.map(unit=>removeTrippingStrikeUse(removeFalseLife(removeMageShield(unit)))) : units;
+  return outcome!=='ongoing' && units.some(unit=>unit.mageShield || unit.falseLifeHp!==undefined || unit.trippingStrikeUsed || unit.barkskinCastRound!==undefined)
+    ? units.map(unit=>clearBarkskin(removeTrippingStrikeUse(removeFalseLife(removeMageShield(unit))))) : units;
 }
 
 export type FighterPreview = { readonly ok: true; readonly command: Extract<Command,{type:'useAbility'}>; readonly targetId: number } & (
@@ -466,6 +469,47 @@ function resolveTotalDefense(state: unknown, input: unknown, catalog: ContentCat
     ? { ...unit, hasActed:true, totalDefense:true } : unit) }, events:[
     { type:'abilityUsed', unitId:command.unitId, abilityId:command.abilityId, target:command.target },
   ] };
+}
+
+type BarkskinPreview = { readonly ok:true; readonly kind:'barkskin'; readonly command:AttackPreview['command'];
+  readonly targetId:number; readonly naturalArmorBonus:2 };
+
+/** One known Ranger action: personal/adjacent friendly target, no rolls. */
+export function previewBarkskin(state: unknown, input: unknown, catalog: ContentCatalog): BarkskinPreview | Rejection {
+  const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
+  const {command}=intent;
+  if (command.type!=='useAbility') return {ok:false,reason:'malformedCommand'};
+  const profile=scopedBarkskinProfile(catalog);
+  if (!profile || command.abilityId!==profile.id) return {ok:false,reason:'unknownAbility'};
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, caster=snapshot.units.find(unit=>unit.id===command.unitId)!;
+  if (caster.side!=='player' || caster.defId!=='ranger') return {ok:false,reason:'abilityNotOwned'};
+  if (caster.hasActed) return {ok:false,reason:'alreadyActed'};
+  if (caster.barkskinCastRound!==undefined) return {ok:false,reason:'useExhausted'};
+  if (!('unitId' in command.target)) return {ok:false,reason:'wrongTargetKind'};
+  const {unitId}=command.target;
+  const target=snapshot.units.find(unit=>unit.id===unitId);
+  if (!target) return {ok:false,reason:'missingTarget'};
+  if (target.hp===0) return {ok:false,reason:'targetDefeated'};
+  if (target.side!==caster.side) return {ok:false,reason:'ineligibleAlly'};
+  const distance=manhattanDistance(caster.cell,target.cell);
+  if (distance<profile.rangeMin || distance>profile.rangeMax) return {ok:false,reason:'outOfRange'};
+  if (lineOfSightBlocked(catalog,snapshot.mapId,caster.cell,target.cell)) return {ok:false,reason:'blockedLos'};
+  return {ok:true,kind:'barkskin',command,targetId:target.id,naturalArmorBonus:profile.naturalArmorBonus};
+}
+
+function resolveBarkskin(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
+  const preview=previewBarkskin(state,input,catalog); if (!preview.ok) return preview;
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state,{command,targetId,naturalArmorBonus}=preview,sourceId=command.unitId;
+  const units=snapshot.units.map(unit=>unit.id===sourceId || unit.id===targetId ? {
+    ...unit,...(unit.id===sourceId?{hasActed:true,barkskinCastRound:snapshot.round}:{}),
+    ...(unit.id===targetId?{barkskinFrom:sourceId}:{}),
+  } : unit);
+  return {ok:true,state:{...snapshot,units,commandCount:snapshot.commandCount+1},events:[
+    {type:'abilityUsed',unitId:sourceId,abilityId:command.abilityId,target:command.target},
+    {type:'barkskinApplied',unitId:targetId,sourceId,naturalArmorBonus},
+  ]};
 }
 
 type MageShieldPreview = { readonly ok:true; readonly kind:'mageShield'; readonly shieldBonus:4;
@@ -696,6 +740,7 @@ export function previewAbility(state: unknown, input: Command, catalog: ContentC
   return kind==='magicMissile'?previewMagicMissile(state,input,catalog):
     kind==='scorchingRay'?previewScorchingRay(state,input,catalog):
     kind==='entangle'?previewEntangle(state,input,catalog):
+    kind==='barkskin'?previewBarkskin(state,input,catalog):
     kind==='drivingBash'?previewDrivingBash(state,input,catalog):
     kind==='trippingStrike'?previewTrippingStrike(state,input,catalog):
     kind==='mageShield'?previewMageShield(state,input,catalog):
