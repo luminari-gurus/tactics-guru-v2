@@ -16,7 +16,12 @@ export function ownedAbilities(session: BattleSession, owner = session.active.de
     (a.kind!=='barkskin' || a===scopedBarkskinProfile(session.catalog)))
     .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
 }
-export function actionCommand(session: BattleSession, action: Action, cell: CellPosition): Command | null {
+type PlannedMove = Extract<Command,{type:'move'}> | null;
+function barkskinTargetCell(session: BattleSession, action: Action, unit: BattleSession['active'], move: PlannedMove) {
+  return move && move.unitId===unit.id && unit.id===session.active.id &&
+    action===BARKSKIN.id && scopedBarkskinProfile(session.catalog) ? move.to : unit.cell;
+}
+export function actionCommand(session: BattleSession, action: Action, cell: CellPosition, move: PlannedMove = null): Command | null {
   const actor=session.active;
   if(action==='move')return {type:'move',unitId:actor.id,to:cell};
   const abilityId=action==='basic'?'ability:basic_attack':action;
@@ -24,7 +29,10 @@ export function actionCommand(session: BattleSession, action: Action, cell: Cell
   if(!ability?.owners.includes(actor.defId) || (needsIssuedPersonalTarget(ability) && !isIssuedPersonalTarget(session.catalog,abilityId)))return null;
   if(ability.kind==='barkskin' && ability!==scopedBarkskinProfile(session.catalog))return null;
   if(ability.kind==='entangle')return {type:'useAbility',unitId:actor.id,abilityId,target:{cell}};
-  const target=session.state.units.find(u=>u.hp>0 && u.cell.x===cell.x && u.cell.y===cell.y);
+  const target=session.state.units.find(u=>{
+    const position=barkskinTargetCell(session,action,u,move);
+    return u.hp>0 && position.x===cell.x && position.y===cell.y;
+  });
   return target?{type:'useAbility',unitId:actor.id,abilityId,target:{unitId:target.id}}:null;
 }
 const needsIssuedPersonalTarget = (ability: Ability | undefined) => ability?.kind==='mageShield' || ability?.kind==='totalDefense';
@@ -40,12 +48,15 @@ export function isUiSelfTarget(catalog: ContentCatalog, id: AbilityId): boolean 
   const kind=catalog.abilities[id]?.kind;
   return kind==='secondWind' || kind==='falseLife' || isIssuedPersonalTarget(catalog,id);
 }
-export function actionTargets(session: BattleSession, action: Action) {
+export function actionTargets(session: BattleSession, action: Action, move: PlannedMove = null) {
   const id=action==='basic'?'ability:basic_attack':action as AbilityId;
   const ability=session.catalog.abilities[id], self=isUiSelfTarget(session.catalog,id);
   if (needsIssuedPersonalTarget(ability) && (!self || !ability?.owners.includes(session.active.defId))) return [];
   if (ability?.kind==='barkskin') return ability===scopedBarkskinProfile(session.catalog) && ability.owners.includes(session.active.defId)
-    ? session.state.units.filter(unit=>unit.hp>0 && unit.side===session.active.side) : [];
+    ? session.state.units.filter(unit=>unit.hp>0 && unit.side===session.active.side).map(unit=>{
+      const cell=barkskinTargetCell(session,action,unit,move);
+      return cell===unit.cell ? unit : {...unit,cell};
+    }) : [];
   return session.state.units.filter(u=>u.hp>0 && (self?u.id===session.active.id:ability?.kind==='magicMissile' || u.side!==session.active.side));
 }
 /** Only an issued ground spell takes this path; other action targets stay unit-based. */

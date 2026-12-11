@@ -183,8 +183,8 @@ export function unitLabel(session:BattleSession, unit:UnitState) {
 }
 /** Existing rail target controls consume the same preflight as board and radial selection. */
 export function battleUnitTargetOptions(s:BattleSession, action:Action, planMove:Extract<Command,{type:'move'}> | null) {
-  return actionTargets(s,action).map(unit=>{
-    const command=actionCommand(s,action,unit.cell);
+  return actionTargets(s,action,planMove).map(unit=>{
+    const command=actionCommand(s,action,unit.cell,planMove);
     const preview=command && (planMove && command.type==='useAbility'
       ? previewTacticalPlan(s.state,planMove,command,s.catalog) : s.preview(command));
     const reason=preview && !preview.ok ? ` · ${previewText(preview)}` : '';

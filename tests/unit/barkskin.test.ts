@@ -217,7 +217,7 @@ it('uses allied rail/radial targeting after a planned move and stacks with shiel
     expect(before.find(option=>option.value==='2,4')?.textContent.toLowerCase()).toContain('out of range');
     const after=battleUnitTargetOptions(session,BARKSKIN.id,move) as unknown as InstanceType<typeof ElementNode>[];
     select.replaceChildren(...after);
-    expect(select.options.map(option=>option.value)).toEqual(['1,2','2,2','2,4']);
+    expect(select.options.map(option=>option.value)).toEqual(['1,2','2,3','2,4']);
     expect(select.options.find(option=>option.value==='1,2')?.textContent.toLowerCase()).toContain('out of range');
     expect(select.options.find(option=>option.value==='2,4')?.textContent).toBe('Mage #3 · HP 11/15 · Ally');
   } finally { vi.unstubAllGlobals(); }
@@ -225,6 +225,11 @@ it('uses allied rail/radial targeting after a planned move and stacks with shiel
   expect(controls.choosePlanDestination(ally.cell)).toBe(false);
   expect(controls.choosePlanDestination(move.to)).toBe(true);
   expect(controls.commitSpecial(move.to,BARKSKIN.id)).toMatchObject({ok:true,commit:false});
+  controls.selectCell(move.to);
+  expect(session.pendingPlan).toEqual({move,ability:bark(2)});
+  expect(controls.overlays().find(o=>o.cell.x===2 && o.cell.y===3)).toMatchObject({valid:true,selected:true});
+  controls.selectCell({x:2,y:2});
+  expect(session.pendingPlan).toBeNull();
   controls.selectCell(ally.cell);
   expect(controls.overlays().find(o=>o.cell.x===ally.cell.x && o.cell.y===ally.cell.y)).toMatchObject({valid:true,selected:true});
   expect(controls.message).toContain('+2 natural armor AC');
