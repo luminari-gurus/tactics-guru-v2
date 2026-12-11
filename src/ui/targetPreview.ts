@@ -42,7 +42,7 @@ export interface TargetOverlay {
 
 /** Presentation only: use the same preview as confirmation, without preparing a command or drawing RNG. */
 export function targetOverlays(session: BattleSession, action: Action | null, selected: CellPosition | null, move: Extract<Command,{type:'move'}> | null = null): TargetOverlay[] {
-  if (session.phase !== 'player' || !action || action === 'move' || session.active.hasActed) return [];
+  if (session.phase !== 'player' || !action || action === 'move' || (session.active.hasActed && action!=='haste-strike')) return [];
   const ground = groundSpellCenters(session,action,move?.to);
   if (ground && selected) {
     const command=actionCommand(session,action,selected);

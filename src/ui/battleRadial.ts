@@ -246,7 +246,8 @@ export class BattleRadial {
         const offered = specials.find(ability => ability.id === this.selection.lastUsedSpecial()) ?? specials[0];
         if (offered) { this.highlightChip(offered.id); return; }
       }
-      this.review(slice === 'move' ? 'move' : slice === 'attack' ? 'basic' : null,
+      this.review(slice === 'move' ? 'move' : slice === 'attack' ? 'basic'
+        : slice==='special' && this.selection.usesHasteStrikeSlice() ? 'haste-strike' : null,
         this.slices().find(view => view.id === slice)!.detail);
     } else {
       this.review(this.leftHub ? null : this.selection.selectedAction,
@@ -263,7 +264,7 @@ export class BattleRadial {
     }
     if (slice === 'inspect') { this.hide(); this.onInspect(); return 'inspect'; }
     if (slice === 'plan') { this.hide(); this.onPlan(); return 'plan'; }
-    if (slice === 'special') {
+    if (slice === 'special' && !this.selection.usesHasteStrikeSlice()) {
       const specials = selectableSpecials(this.selection.session, this.cell, this.selection.planMove);
       const kind = specialSliceActivation(specials.length);
       if (kind === 'none') return 'none';
@@ -356,7 +357,7 @@ export class BattleRadial {
       if (subtitle.textContent !== detail) subtitle.textContent = detail;
       const preview = view.disabled ? view.reason ?? view.detail : view.detail;
       button.setAttribute('aria-label', view.disabled ? `${view.label}, unavailable: ${preview}` : `${view.label}, ${preview}`);
-      const key = view.id === 'move' ? BATTLE_KEYS.move : view.id === 'attack' ? BATTLE_KEYS.basic : view.id === 'special' ? BATTLE_KEYS.ability : null;
+      const key = view.id === 'move' ? BATTLE_KEYS.move : view.id === 'attack' ? BATTLE_KEYS.basic : view.id === 'special' ? this.selection.usesHasteStrikeSlice()?BATTLE_KEYS.hasteStrike:BATTLE_KEYS.ability : null;
       if (key) shortcutHint(button, key, view.label);
     }
     const sub = this.root.querySelector<HTMLElement>('#battle-radial-sub')!;

@@ -1,3 +1,4 @@
+import { HASTE, scopedHasteProfile } from '../domain/haste';
 import { BARKSKIN, scopedBarkskinProfile } from '../domain/barkskin';
 import type { Ability, AbilityId, CellPosition, ContentCatalog } from '../content/types';
 import type { BattleSession } from '../app/BattleSession';
@@ -12,37 +13,55 @@ import { previewTacticalPlan } from '../domain/tacticalPlan';
 import { scopedTotalDefenseProfile, TOTAL_DEFENSE } from '../domain/totalDefense';
 import type { Command } from '../domain/types';
 
-export type Action = 'move' | 'basic' | AbilityId;
-export const BATTLE_KEYS = { move: 'm', basic: 'a', ability: 's', wait: 'w', confirm: 'c', cancel: 'Escape' } as const;
+export type Action = 'move' | 'basic' | 'haste-strike' | AbilityId;
+export const BATTLE_KEYS = { move: 'm', basic: 'a', hasteStrike: 'h', ability: 's', wait: 'w', confirm: 'c', cancel: 'Escape' } as const;
 export function ownedAbilities(session: BattleSession, owner = session.active.defId) {
   return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && a.owners.includes(owner) &&
-    a.kind!=='haste' && // Mechanics only until the explicit movement trade has board controls.
+    (a.kind!=='haste' || a===scopedHasteProfile(session.catalog)) &&
     (a.kind!=='fireball' || a===scopedFireballProfile(session.catalog)) &&
     (a.kind!=='barkskin' || a===scopedBarkskinProfile(session.catalog)) &&
     (a.kind!=='spikeGrowth' || a===scopedSpikeGrowthProfile(session.catalog)))
     .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
 }
 type PlannedMove = Extract<Command,{type:'move'}> | null;
-function barkskinTargetCell(session: BattleSession, action: Action, unit: BattleSession['active'], move: PlannedMove) {
+function alliedTargetCell(session: BattleSession, action: Action, unit: BattleSession['active'], move: PlannedMove) {
   return move && move.unitId===unit.id && unit.id===session.active.id &&
-    action===BARKSKIN.id && scopedBarkskinProfile(session.catalog) ? move.to : unit.cell;
+    (action===BARKSKIN.id && scopedBarkskinProfile(session.catalog) || action===HASTE.id && scopedHasteProfile(session.catalog)) ? move.to : unit.cell;
 }
+function abilityForAction(action:Action):AbilityId|null {
+  if (action==='move') return null;
+  return action==='basic' || action==='haste-strike' ? 'ability:basic_attack' : action;
+}
+
+export function hasteStrikeWindow(session:BattleSession) {
+  return session.phase==='player' && session.active.haste==='strikeReady' && Boolean(scopedHasteProfile(session.catalog));
+}
+
+export function legalHasteStrike(session:BattleSession) {
+  return hasteStrikeWindow(session) && actionTargets(session,'haste-strike').some(target=>{
+    const command=actionCommand(session,'haste-strike',target.cell);
+    return command && session.preview(command).ok;
+  });
+}
+
 export function actionCommand(session: BattleSession, action: Action, cell: CellPosition, move: PlannedMove = null): Command | null {
   const actor=session.active;
   if(action==='move')return {type:'move',unitId:actor.id,to:cell};
-  const abilityId=action==='basic'?'ability:basic_attack':action;
+  if(action==='haste-strike' && (move || !hasteStrikeWindow(session)))return null;
+  const abilityId=abilityForAction(action);
+  if(!abilityId)return null;
   const ability=session.catalog.abilities[abilityId];
   if(!ability?.owners.includes(actor.defId) || (needsIssuedPersonalTarget(ability) && !isIssuedPersonalTarget(session.catalog,abilityId)))return null;
-  if(ability.kind==='haste')return null;
+  if(ability.kind==='haste' && ability!==scopedHasteProfile(session.catalog))return null;
   if(ability.kind==='barkskin' && ability!==scopedBarkskinProfile(session.catalog))return null;
   if(ability.kind==='spikeGrowth' && ability!==scopedSpikeGrowthProfile(session.catalog))return null;
   if(ability.kind==='fireball' && ability!==scopedFireballProfile(session.catalog))return null;
   if(ability.kind==='entangle' || ability.kind==='spikeGrowth' || ability.kind==='fireball')return {type:'useAbility',unitId:actor.id,abilityId,target:{cell}};
   const target=session.state.units.find(u=>{
-    const position=barkskinTargetCell(session,action,u,move);
+    const position=alliedTargetCell(session,action,u,move);
     return u.hp>0 && position.x===cell.x && position.y===cell.y;
   });
-  return target?{type:'useAbility',unitId:actor.id,abilityId,target:{unitId:target.id}}:null;
+  return target?{type:'useAbility',unitId:actor.id,abilityId,...(action==='haste-strike'?{hasteStrike:true as const}:{}),target:{unitId:target.id}}:null;
 }
 const needsIssuedPersonalTarget = (ability: Ability | undefined) => ability?.kind==='mageShield' || ability?.kind==='totalDefense';
 
@@ -58,13 +77,15 @@ export function isUiSelfTarget(catalog: ContentCatalog, id: AbilityId): boolean 
   return kind==='secondWind' || kind==='falseLife' || isIssuedPersonalTarget(catalog,id);
 }
 export function actionTargets(session: BattleSession, action: Action, move: PlannedMove = null) {
-  const id=action==='basic'?'ability:basic_attack':action as AbilityId;
+  const id=abilityForAction(action);
+  if (!id) return [];
   const ability=session.catalog.abilities[id], self=isUiSelfTarget(session.catalog,id);
   if (needsIssuedPersonalTarget(ability) && (!self || !ability?.owners.includes(session.active.defId))) return [];
-  if (ability?.kind==='haste' || ability?.kind==='spikeGrowth' || ability?.kind==='fireball') return [];
-  if (ability?.kind==='barkskin') return ability===scopedBarkskinProfile(session.catalog) && ability.owners.includes(session.active.defId)
-    ? session.state.units.filter(unit=>unit.hp>0 && unit.side===session.active.side).map(unit=>{
-      const cell=barkskinTargetCell(session,action,unit,move);
+  if (ability?.kind==='spikeGrowth' || ability?.kind==='fireball') return [];
+  if (ability?.kind==='barkskin' || ability?.kind==='haste') return (
+    ability===scopedBarkskinProfile(session.catalog) || ability===scopedHasteProfile(session.catalog)) &&
+    ability.owners.includes(session.active.defId) ? session.state.units.filter(unit=>unit.hp>0 && unit.side===session.active.side).map(unit=>{
+      const cell=alliedTargetCell(session,action,unit,move);
       return cell===unit.cell ? unit : {...unit,cell};
     }) : [];
   return session.state.units.filter(u=>u.hp>0 && (self?u.id===session.active.id:ability?.kind==='magicMissile' || u.side!==session.active.side));
@@ -135,7 +156,8 @@ export function friendlyFire(session: BattleSession, command: Command,
   if(command.type!=='useAbility')return '';
   const kind=session.catalog.abilities[command.abilityId]?.kind;
   if(isUiSelfTarget(session.catalog,command.abilityId) ||
-      command.abilityId===BARKSKIN.id && scopedBarkskinProfile(session.catalog))return '';
+      command.abilityId===BARKSKIN.id && scopedBarkskinProfile(session.catalog) ||
+      command.abilityId===HASTE.id && scopedHasteProfile(session.catalog))return '';
   if(kind==='fireball'){
     const area=previewGroundArea(session,command,move);
     return area?.kind==='fireball' && area.targets.some(target=>target.side===session.active.side) ? FIREBALL_WARNING : '';

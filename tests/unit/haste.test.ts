@@ -1,4 +1,4 @@
-import { assert, expect, it } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog, MapRecord, TerrainId } from '../../src/content/types';
@@ -17,8 +17,9 @@ import { MAGE_SHIELD, MAGE_SHIELD_CANDIDATE } from '../../src/domain/mageShield'
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
 import { enemyThreats } from '../../src/domain/threat';
-import { actionCommand, actionTargets, ownedAbilities } from '../../src/ui/battleActions';
-import { previewText } from '../../src/ui/hud';
+import { actionCommand, actionTargets, legalHasteStrike, ownedAbilities } from '../../src/ui/battleActions';
+import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
+import { battleUnitTargetOptions, hasteBattleStatus, previewText, unitFeedback } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope={policy:CLASS_FEAT_PROGRESSION_VERSION,mode:'local-dungeon',runId:'haste-scope',revision:9} as const;
@@ -121,9 +122,10 @@ it('issues only the exact synthetic Mage L6 choice and keeps the ordinary incomp
   expect(readReplay({...replay,commands:[strike()]},base).ok).toBe(false);
   expect(dispatch(ordinary,strike(),base)).toEqual({ok:false,reason:'malformedCommand'});
   const ready=until(initial,3,catalog),session=new BattleSession(catalog,ready,ready.seed,undefined,true);
-  expect(ownedAbilities(session)).not.toContain(HASTE);
-  expect(actionTargets(session,HASTE.id)).toEqual([]);
-  expect(actionCommand(session,HASTE.id,unit(ready,1).cell)).toBeNull();
+  expect(ownedAbilities(session)).toContain(HASTE);
+  const nonScoped=new BattleSession(base,ordinary,ordinary.seed,undefined,true);
+  expect(ownedAbilities(nonScoped,'mage')).not.toContain(HASTE);
+  expect(actionCommand(nonScoped,HASTE.id,unit(ordinary,1).cell)).toBeNull();
 });
 
 function nextTurn(state:BattleState,id:number,catalog:ContentCatalog,log:Command[]=[]){
@@ -198,7 +200,7 @@ it('only an explicit basic strike can consume unused movement, even on a miss; r
   expect(session.confirm()).toBeNull();
   expect(session.state).toEqual(ready);
   expect(dispatch(ready,strike(1,6),catalog)).toEqual({ok:false,reason:'outOfRange'});
-  expect(previewText(previewAttack(ready,strike(),catalog))).toContain('Haste strike uses movement');
+  expect(previewText(previewAttack(ready,strike(),catalog))).toContain('Haste strike gives up movement');
   expect(enemyThreats(ready,catalog)).toMatchObject({ok:true,targets:expect.arrayContaining([1])});
   const extra=use(ready,strike(),catalog,log);
   expect(extra.events.filter(e=>e.type==='attackRolled')).toMatchObject([{targetId:5}]);
@@ -311,4 +313,90 @@ it('rejects malformed casts, off-turn or spent trades and early, missing or dupl
   reject(use(ready,wait(1),catalog).state,1,{haste:'strikeReady'});
   const missing={...first,units:first.units.map(({haste,...rest})=>rest)};
   expect(readBattleState(missing,catalog).ok).toBe(false);
+});
+
+it('offers only issued Haste to self/allies with authoritative reasons across rail, board and radial',()=>{
+  const {catalog,initial}=fixture(19,authored({terrain:(x,y)=>x===1 && y===4?'forest':'grass'}));
+  const ready=until(initial,3,catalog), session=new BattleSession(catalog,ready,ready.seed,undefined,true);
+  const selection=new BattleSelection(session), fighter=unit(ready,1).cell, mage=unit(ready,3).cell, ranger=unit(ready,2).cell;
+  expect(actionTargets(session,HASTE.id).map(u=>u.id)).toEqual([1,2,3]);
+  expect(actionCommand(session,HASTE.id,fighter)).toEqual(cast(1));
+  expect(actionCommand(session,HASTE.id,mage)).toEqual(cast(3));
+  expect(selectableSpecials(session,fighter)).toContain(HASTE);
+  expect(selectableSpecials(session,ranger)).not.toContain(HASTE);
+  vi.stubGlobal('Option',class {constructor(readonly label:string,readonly value:string){}});
+  try {
+    const options=battleUnitTargetOptions(session,HASTE.id,null);
+    expect(options.map(o=>o.label)).toMatchObject([expect.stringContaining('Fighter'),expect.stringContaining('Blocked Los'),expect.stringContaining('Mage')]);
+  } finally { vi.unstubAllGlobals(); }
+  selection.setAction(HASTE.id);
+  const overlays=selection.overlays();
+  expect(overlays).toMatchObject([{cell:fighter,valid:true},{cell:ranger,valid:false,reason:'blockedLos'},{cell:mage,valid:true}]);
+  expect(selection.commitSpecial(unit(ready,4).cell,HASTE.id).ok).toBe(false);
+  expect(selection.commitSpecial(fighter,HASTE.id)).toMatchObject({ok:true,commit:true,message:expect.stringContaining('next two turns')});
+  expect(session.pending).toEqual(cast(1));
+  session.cancel();
+  expect(session.state).toEqual(ready);
+});
+
+it('previews Haste from the destination, including self, without spending the plan or falsely warning of friendly fire',()=>{
+  const {catalog,initial}=fixture(),ready=until(initial,3,catalog);
+  const session=new BattleSession(catalog,ready,ready.seed,undefined,true);
+  const selection=new BattleSelection(session),start=unit(ready,3).cell,goal=xy(0,3);
+  selection.startPlan();
+  expect(selection.choosePlanDestination(goal)).toBe(true);
+  expect(selectableSpecials(session,goal,selection.planMove)).toContain(HASTE);
+  expect(selection.commitSpecial(goal,HASTE.id)).toMatchObject({ok:true,commit:false});
+  expect(selection.overlays().map(o=>o.cell)).toContainEqual(goal);
+  expect(selection.overlays().map(o=>o.cell)).not.toContainEqual(start);
+  selection.selectCell(goal);
+  expect(session.pendingPlan).toMatchObject({ability:cast(3),move:move(3,0,3)});
+  expect(selection.message).not.toMatch(/friendly fire/i);
+  expect(session.state).toEqual(ready);
+});
+
+it('never makes the radial strike default or converts ordinary Attack; preview and cancel preserve movement',()=>{
+  const {catalog,initial}=fixture(), pending=use(until(initial,3,catalog),cast(),catalog).state;
+  const first=nextTurn(pending,1,catalog),ready=use(first,basic(),catalog).state;
+  const session=new BattleSession(catalog,ready,ready.seed,undefined,true), selection=new BattleSelection(session);
+  const target=unit(ready,5).cell,far=unit(ready,6).cell;
+  expect(legalHasteStrike(session)).toBe(true);
+  expect(selection.defaultSlice(target)).toBe('attack');
+  expect(selection.slices(target)).toMatchObject([{id:'attack',disabled:true},{id:'special',label:'Haste strike',disabled:false,isDefault:false},{id:'inspect'}, {id:'move'}, {id:'plan',disabled:true}]);
+  expect(selection.aimSlice(target,'attack').commit).toBe(false);
+  expect(session.pending).toBeNull();
+  expect(selection.aimSlice(far,'special').commit).toBe(false);
+  expect(session.pending).toBeNull();
+  expect(selection.aimSlice(target,'special').commit).toBe(true);
+  expect(session.pending).toEqual(strike());
+  expect(selection.message).toContain('gives up movement');
+  expect(selection.overlays()).toEqual(expect.arrayContaining([expect.objectContaining({cell:target,valid:true}),expect.objectContaining({cell:far,valid:false,reason:'outOfRange'})]));
+  selection.clear();
+  expect(session.state).toEqual(ready);
+  expect(session.pending).toBeNull();
+  expect(selection.aimSlice(xy(2,1),'move').commit).toBe(true);
+  expect(session.pending).toEqual(move(1,2,1));
+});
+
+it('renders waiting, active and expired Haste using initiative; preview and Danger do not mutate either state or pending',()=>{
+  const {catalog,initial}=fixture(),ready=until(initial,3,catalog);
+  const pending=use(ready,cast(),catalog).state;
+  expect(hasteBattleStatus(initial,catalog)).toBe('');
+  expect(hasteBattleStatus(pending,{...catalog})).toBe('');
+  expect(hasteBattleStatus(pending,catalog)).toMatch(/Fighter #1 starts on their next turn/);
+  const first=nextTurn(pending,1,catalog), second=nextTurn(first,1,catalog), third=nextTurn(second,1,catalog);
+  expect(hasteBattleStatus(first,catalog)).toMatch(/turn 1 of 2/);
+  expect(hasteBattleStatus(second,catalog)).toMatch(/turn 2 of 2/);
+  expect(hasteBattleStatus(third,catalog)).toMatch(/expired on Fighter #1/);
+  const struck=use(first,basic(),catalog).state;
+  const session=new BattleSession(catalog,struck,struck.seed,undefined,true),selection=new BattleSelection(session);
+  expect(unitFeedback(session,unit(struck,1)).status).toContain('Haste (+2 movement, +1 to attack rolls and AC)');
+  expect(selection.aimSlice(unit(struck,5).cell,'special').ok).toBe(true);
+  const replayBefore=structuredClone(session.replay);
+  const threats=enemyThreats(session.state,catalog);assert(threats.ok);
+  expect(threats.threats.find(t=>t.targetId===1)?.enemyIds).toEqual(expect.arrayContaining([4,5]));
+  selection.overlays();
+  expect(session.pending).toEqual(strike());
+  expect(session.state).toEqual(struck);
+  expect(session.replay).toEqual(replayBefore);
 });

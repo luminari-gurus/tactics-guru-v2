@@ -153,7 +153,7 @@ export class BattleScene extends Phaser.Scene {
       hud.render(action,selected,message,selection.showDanger && session.phase==='player',threats,selection.planning && !radial.open,selection.planning?selection.planMove:null,presentationStart);
       // Picking changes independently of the cached controls. Compose a fresh
       // caption so hover cannot accumulate hints or retain a cleared hint.
-      const captionText=board.pickingHint+(session.phase==='player' && action && action!=='move' && !session.active.hasActed
+      const captionText=board.pickingHint+(session.phase==='player' && action && action!=='move' && (!session.active.hasActed || action==='haste-strike')
         ? 'Gold: active · ✓ valid target · × unavailable · Double outline: selected'
         : 'Gold: active · White: selected · Teal: reachable')+' · Purple dots: ability reach · Pink +: target in reach · Ring: preview origin'
         +(selection.showDanger && session.phase==='player'?' · Orange triangle: hero potentially threatened':'')
@@ -327,6 +327,23 @@ export class BattleScene extends Phaser.Scene {
         if(focused)focusBattlePanel();
       };
       const command=plan?.ability??intent;
+      if(command?.type==='useAbility' && command.hasteStrike){
+        const roll=session.preview(command);
+        if(!roll.ok || !('bonus' in roll))return;
+        const target=reviewed.units.find(unit=>unit.id===roll.targetId)!;
+        const name=unitFeedback(session,target).name;
+        const cancelTrade=()=>{
+          if(skin==='radial'){clearRadial();refresh();return;}
+          selection.selectCell(null);refresh();
+        };
+        dialogs.showChoices('Give up movement for a Haste strike?',
+          `One basic attack against ${name} #${target.id}. If you confirm, this unit cannot move this turn, even if the strike misses.
+${selection.message}`,[
+            {id:'battle-haste-cancel',label:'Keep movement',run:cancelTrade},
+            {id:'battle-haste-confirm',label:'Give up movement and strike',run:accept},
+          ],cancelTrade,{returnFocus:()=>skin==='rail'?hud.target:canvas});
+        return;
+      }
       const crossing=command?spikeCrossingWarning(session,command):'';
       // Radial gestures otherwise commit immediately. Even an enemy-only or
       // empty blast must expose its footprint and allow Cancel before the roll.
@@ -444,7 +461,7 @@ export class BattleScene extends Phaser.Scene {
       const specials=key===BATTLE_KEYS.ability?selectableSpecials(session,cell,selection.planMove):[];
       const ability=key===BATTLE_KEYS.ability?(specials.find(a=>a.id===selection.lastUsedSpecial())??specials[0])?.id
         :/^[1-9]$/.test(key)?hud.ability.options[Number(key)-1]?.value:undefined;
-      const slice=key===BATTLE_KEYS.move?'move':key===BATTLE_KEYS.basic?'attack':ability?'special':null;
+      const slice=key===BATTLE_KEYS.move?'move':key===BATTLE_KEYS.basic?'attack':ability || key===BATTLE_KEYS.hasteStrike && selection.usesHasteStrikeSlice()?'special':null;
       if(slice && radial.focusShortcut(cell,slice,cellOrigin(cell),ability as AbilityId|undefined)){
         if(ability)hud.ability.value=ability;
         board.resetPicking();hovered=null;refresh();event.preventDefault();

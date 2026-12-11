@@ -1,3 +1,4 @@
+import { activeHaste, HASTE, hasteTurnsEntered, scopedHasteProfile } from '../domain/haste';
 import { barkskinArmor } from '../domain/barkskin';
 import { activeSpikeGrowthCells, SPIKE_GROWTH } from '../domain/spikeGrowth';
 import type { Threat } from '../domain/threat';
@@ -13,7 +14,7 @@ import type { BattleAudioSnapshot } from '../phaser/BattleAudio';
 import { publicAssetUrl } from './publicAssetUrl';
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants';
 
-import { BATTLE_KEYS, FIREBALL_WARNING, ownedAbilities, actionCommand, actionTargets, groundSpellCenters, friendlyFire, isUiSelfTarget, type Action } from './battleActions';
+import { BATTLE_KEYS, FIREBALL_WARNING, ownedAbilities, actionCommand, actionTargets, groundSpellCenters, friendlyFire, legalHasteStrike, isUiSelfTarget, type Action } from './battleActions';
 import { mountCombatControlsPreference, type CombatSkin } from './combatControls';
 import { draughtsSpent } from '../domain/draughts';
 import { BattleTurnQueue } from './battleTurnQueue';
@@ -78,7 +79,7 @@ export function previewText(preview: ActionPreview): string {
     if (preview.manyshot) return `Both arrows hit ${chance}% · one roll at ${accuracy} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} each (${preview.criticalDamage} on first arrow only on a critical) · uses action${breakdown}`;
     const push = preview.push?.ok ? ` · pushes surviving target to (${preview.push.to.x}, ${preview.push.to.y}) on hit` :
       preview.push ? ` · push blocked (${preview.push.reason})` : '';
-    return `Hit ${chance}% · attack ${accuracy}${preview.proneArmorPenalty?' (Prone −4 melee AC)':''} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${push} · ${preview.command.hasteStrike?'Haste strike uses movement':'uses action'}${breakdown}`;
+    return `Hit ${chance}% · attack ${accuracy}${preview.proneArmorPenalty?' (Prone −4 melee AC)':''} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${push} · ${preview.command.hasteStrike?'Haste strike gives up movement':'uses action'}${breakdown}`;
   }
   if ('kind' in preview && preview.kind==='scorchingRay') {
     const {dice,sides,damageType}=preview.scorchingRay, {bonus,armorClass,bonusBreakdown}=preview.roll;
@@ -92,7 +93,7 @@ export function previewText(preview: ActionPreview): string {
   if ('healing' in preview) return `Heal ${preview.healing} HP · ${preview.hp} HP after healing · uses action${preview.kind === 'secondWind' ? ' and 1 battle use' : ''} · no roll`;
   if ('failedSaveFaces' in preview) return `Will save ${preview.savedFaces*5}% (${preview.savedFaces}/20 faces) · Weakened ${preview.failedSaveFaces*5}% (${preview.failedSaveFaces}/20 faces) · d20 + ${preview.modifier} vs DC ${preview.dc} · −2 accuracy until target ends its next turn or source/target defeat · uses action`;
   if ('kind' in preview && preview.kind === 'totalDefense') return `Total Defense · +${preview.dodgeBonus} dodge AC until your next turn · uses action · no roll`;
-  if ('kind' in preview && preview.kind==='haste') return 'Haste · next two turns: +2 movement, +1 attack and AC · after a basic attack, trade unused movement for another basic attack · uses action and 1 battle use';
+  if ('kind' in preview && preview.kind==='haste') return 'Haste · next two turns: +2 movement, +1 to attack rolls and AC · after a basic attack, trade unused movement for another basic attack · uses action and 1 battle use';
   if ('kind' in preview && preview.kind==='barkskin') return `Barkskin · +${preview.naturalArmorBonus} natural armor AC through this battle · uses action and 1 battle use · no roll`;
   if ('kind' in preview && preview.kind==='falseLife') return `False Life · 1d${preview.die} + ${preview.levelBonus} temporary HP · cannot be healed · uses action and 1 battle use`;
   if ('kind' in preview && preview.kind === 'mageShield') return `Shield · +${preview.shieldBonus} shield AC and blocks Magic Missile · uses action and 1 battle use · no roll`;
@@ -126,7 +127,10 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'moveUndone': { const cell=event.path.at(-1)!; return `${name(event.unitId)} undoes movement to (${cell.x}, ${cell.y})`; }
     case 'moved': { const cell=event.path.at(-1)!; return `${name(event.unitId)} moves to (${cell.x}, ${cell.y})`; }
     case 'pushed': return `${name(event.unitId)} is pushed to (${event.path[1].x}, ${event.path[1].y})`;
-    case 'abilityUsed': return `${name(event.unitId)} uses ${displayName(event.abilityId)}`;
+    case 'abilityUsed':
+      if (event.abilityId===HASTE.id && 'unitId' in event.target)
+        return `${name(event.unitId)} casts Haste on ${name(event.target.unitId)}. Starts on the recipient’s next turn.`;
+      return `${name(event.unitId)} uses ${displayName(event.abilityId)}`;
     case 'attackRolled': {
       const bonus = event.bonus < 0 ? `− ${Math.abs(event.bonus)}` : `+ ${event.bonus}`;
       return `${name(event.unitId)}: ${event.result} (${event.natural} ${bonus} vs AC ${event.armorClass}) against ${name(event.targetId)}${attackBonusText(event.bonusBreakdown)}`;
@@ -166,6 +170,23 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     default: return '';
   }
 }
+/** A cast remains spent after the buff ends. Use the actual initiative, not time since the caster's turn. */
+export function hasteBattleStatus(state:BattleState,catalog:BattleSession['catalog']) {
+  const profile=scopedHasteProfile(catalog);
+  if (!profile || state.outcome!=='ongoing') return '';
+  const caster=state.units.find(u=>u.hasteCast);
+  if (!caster?.hasteCast) return '';
+  const target=state.units.find(u=>u.id===caster.hasteCast?.targetId);
+  if (!target) return '';
+  const who=`${displayName(target.defId)} #${target.id}`;
+  if (target.hp===0) return `Haste ended when ${who} was defeated.`;
+  const entered=hasteTurnsEntered(caster,state.initiative,state.round,state.activeIndex);
+  if (entered===null) return '';
+  if (entered<0) return `Haste on ${who} starts on their next turn.`;
+  if (entered>=profile.turns) return `Haste expired on ${who}.`;
+  return `Haste on ${who}: turn ${entered+1} of ${profile.turns}. +2 movement, +1 to attack rolls and AC.`;
+}
+
 export function unitFeedback(session:BattleSession, unit:UnitState) {
   const def=unit.side==='player'?session.catalog.heroes[unit.defId]:session.catalog.enemies[unit.defId];
   const guard=guardedEffect(unit)?GUARDED_STRIKE_TRADEOFF:null;
@@ -174,7 +195,8 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
   const weakener=weakenedSource(unit,session.state.units);
   const formation=formationAccuracy(unit,session.state.units);
   const barkskin=barkskinArmor(unit,session.catalog);
-  const statuses=[...(barkskin?[`Barkskin (+${barkskin} natural armor AC through this battle)`]:[]),...((unit.falseLifeHp??0)>0?[`False Life: ${unit.falseLifeHp} temporary HP`]:[]),...(formation?['Formation Fighting (+1 accuracy)']:[]),...(guard?[`Guarded (+${guard.armorClassBonus} AC, −${guard.attackPenalty} attack rolls; expires immediately before this unit’s next turn)`]:[]),
+  const haste=activeHaste(unit,session.catalog);
+  const statuses=[...(haste?[`Haste (+2 movement, +1 to attack rolls and AC)`]:[]),...(barkskin?[`Barkskin (+${barkskin} natural armor AC through this battle)`]:[]),...((unit.falseLifeHp??0)>0?[`False Life: ${unit.falseLifeHp} temporary HP`]:[]),...(formation?['Formation Fighting (+1 accuracy)']:[]),...(guard?[`Guarded (+${guard.armorClassBonus} AC, −${guard.attackPenalty} attack rolls; expires immediately before this unit’s next turn)`]:[]),
     ...(source?[`Taunted by ${displayName(source.defId)} #${source.id} (only offensive target; expires after this unit’s next turn ends)`]:[]),
     ...(marker?[`Marked by Ranger #${marker.id} (+2 on next player attack roll; consumed even on miss; expires on source/target defeat)`]:[]),
     ...(pinner?[`${unit.movementBlock!.abilityId === 'ability:frost_snare' ? 'Snared by Mage' : 'Pinned by Ranger'} #${pinner.id} (movement blocked; no damage or roll; expires after this unit’s next turn ends or source/target defeat)`]:[]),
@@ -255,6 +277,12 @@ export class BattleHud {
     this.log = new BattleLog(session.state, session.resumed, displayName, eventText);
     this.actorRoot.hidden=false;
     this.actorRoot.innerHTML=`<p id="battle-active" aria-live="polite"></p><div class="battle-identity"><div id="battle-portraits"></div><div><h2 id="battle-actor-name" aria-live="polite"></h2><p id="battle-hp"></p><div class="battle-health" aria-hidden="true"><span></span></div><p id="battle-stats"></p><p id="battle-status"></p></div></div><p id="battle-budgets"></p>`;
+    if (scopedHasteProfile(session.catalog)) {
+      const status=document.createElement('p');
+      status.id='battle-haste-status';status.hidden=true;
+      status.setAttribute('aria-live','polite');status.setAttribute('aria-atomic','true');
+      this.actorRoot.append(status);
+    }
     this.stats = this.actorRoot.querySelector('#battle-stats')!;
     for(const unit of session.state.units.filter((u,i,all)=>all.findIndex(v=>v.defId===u.defId)===i)) {
       const info=unitFeedback(session,unit),img=document.createElement('img');
@@ -277,6 +305,17 @@ export class BattleHud {
       ['#battle-next',BATTLE_KEYS.wait,'End turn'],['#battle-review',BATTLE_KEYS.confirm,'Confirm action'],
       ['#battle-cancel',BATTLE_KEYS.cancel,'Cancel action'],
     ])shortcutHint(this.root.querySelector<HTMLElement>(selector)!,key,label);
+    if (scopedHasteProfile(session.catalog)) {
+      const trade=document.createElement('button');
+      trade.id='battle-haste-strike';trade.type='button';trade.dataset.action='haste-strike';trade.hidden=true;
+      trade.setAttribute('aria-describedby','battle-availability battle-haste-status');
+      trade.innerHTML='<strong>Haste strike</strong><span>Gives up movement</span>';
+      shortcutHint(trade,BATTLE_KEYS.hasteStrike,'Haste strike');
+      this.root.querySelector('#battle-next')!.before(trade);
+      const keys=document.createElement('p');
+      keys.textContent='H: Haste strike, when available. Choose a target and confirm to give up movement.';
+      help.append(keys);
+    }
     const draught = document.createElement('button');
     draught.id = 'battle-draught'; draught.type = 'button'; draught.hidden = true;
     draught.addEventListener('click', callbacks.draught, { signal });
@@ -347,7 +386,7 @@ export class BattleHud {
     }
     const selector:Record<string,string>={
       [BATTLE_KEYS.move]:'#battle-move',[BATTLE_KEYS.basic]:'[data-action="basic"]',
-      [BATTLE_KEYS.wait]:'#battle-next',
+      [BATTLE_KEYS.wait]:'#battle-next',[BATTLE_KEYS.hasteStrike]:'#battle-haste-strike',
       [BATTLE_KEYS.confirm]:'#battle-review',
     };
     const button=key===BATTLE_KEYS.ability?this.abilityButtons.get(this.ability.value as AbilityId)
@@ -523,6 +562,18 @@ export class BattleHud {
       : `Move ${actor.hasMoved?'spent':'ready'} / Action ${actor.hasActed?'spent':'ready'}`;
     const locked=presenting?'Resolving action. Gameplay is locked until presentation finishes.':s.phase==='enemy'?'Enemy turn. Hero actions are unavailable.':s.phase==='ended'?'Battle complete. Gameplay is unavailable.':s.phase==='error'?'Battle stopped. Use recovery or restart.':'';
     const abilities=ownedAbilities(s,displayActor.defId),key=abilities.map(a=>a.id).join('|');
+    const strike=this.root.querySelector<HTMLButtonElement>('#battle-haste-strike');
+    if (strike) {
+      const trade=enabled && legalHasteStrike(s);
+      strike.hidden=this.skin==='radial' || !trade;
+      strike.disabled=!trade;
+    }
+    const hasteStatus=this.actorRoot.querySelector<HTMLElement>('#battle-haste-status');
+    if (hasteStatus) {
+      const text=hasteBattleStatus(presentationStart??s.state,s.catalog);
+      hasteStatus.hidden=!text;
+      if (hasteStatus.textContent!==text) hasteStatus.textContent=text;
+    }
     if(key!==this.abilityKey){
       this.abilityKey=key;this.ability.replaceChildren(...abilities.map(a=>new Option(displayName(a.id),a.id)));
       // Reconcile only when the learned set changes, preserving focus and scroll
@@ -550,20 +601,25 @@ export class BattleHud {
     for(const [index,ability] of abilities.entries()){
       const button=this.abilityButtons.get(ability.id)!;
       const keys=[...(index<9?[String(index+1)]:[]),...(ability.id===chosen?.id?[BATTLE_KEYS.ability]:[])];
+      if(ability.kind==='haste') this.ability.options[index].disabled=Boolean(displayActor.hasteCast);
       if(keys.length)shortcutHint(button,keys.join(' '),displayName(ability.id));
       else {button.removeAttribute('aria-keyshortcuts');button.removeAttribute('title');}
     }
     this.root.querySelector('#battle-ability-info')!.textContent=chosen
-      ? `${!enabled?locked+' ':displayActor.hasActed?'Action spent. ':''}Range ${chosen.rangeMin}–${chosen.rangeMax} · ${chosen.kind==='weakeningHex'?`Hostile target · Will save vs DC ${10+displayInfo.def.stats.power} · −2 accuracy on failure until target turn end or source/target defeat`:chosen.kind==='healGoblin'?'Living injured goblin ally · heal up to 4 HP · no self heal or revival · no roll':chosen.kind==='secondWind'?`Self only · heal up to ${chosen.healBase+displayInfo.def.stats.power} HP · ${displayActor.secondWindUsed?'0':'1'}/1 use this battle · no roll`:chosen.kind==='taunt'?'Hostile target · forced target until its next turn ends · no roll':chosen.kind==='markTarget'?'Hostile target · +2 on next player attack roll, consumed even on miss · no damage or roll':chosen.kind==='pinningShot'||chosen.kind==='frostSnare'?'Hostile target · blocks movement until its next turn ends or source/target defeat · no damage or roll':chosen.kind==='totalDefense'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.dodgeBonus} dodge AC until your next turn`:chosen.kind==='mageShield'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.shieldBonus} AC and blocks Magic Missile · ${displayActor.mageShield?'0':'1'}/1 cast this battle`:chosen.kind==='falseLife'?`Self only · separate temporary HP · ${displayActor.falseLifeHp===undefined?'1':'0'}/1 use this battle`:chosen.kind==='barkskin'?`Self or one adjacent living ally · +2 natural armor AC through this battle · ${displayActor.barkskinCastRound===undefined?'1':'0'}/1 use this battle`:chosen.kind==='fireball'?`Visible tile · radius ${chosen.radius}, blocked by walls · ${chosen.damageDice}d${chosen.damageDie} fire to both sides · Dexterity DC ${chosen.dc} for half · ${displayActor.fireballCastRound===undefined?'1':'0'}/1 cast this battle`:chosen.kind==='spikeGrowth'?`Vegetated ground · hazardous to both sides · ${displayActor.spikeGrowth?'0':'1'}/1 cast this battle`:chosen.kind==='magicMissile'?'Living target, including allies · automatic force damage':chosen.kind==='guardedAttack'?'Hostile target · −2 attack / +2 AC until next turn':chosen.kind==='rapidShot'?'Two rolls against one enemy · Mark applies to arrow 1 only':'Hostile target · attack roll'}${chosen.requiredLevel?` · unlock level ${chosen.requiredLevel}`:''} · uses ${chosen.kind==='rapidShot'?'movement and action':'action'}`
+      ? `${!enabled?locked+' ':displayActor.hasActed?'Action spent. ':''}Range ${chosen.rangeMin}–${chosen.rangeMax} · ${chosen.kind==='weakeningHex'?`Hostile target · Will save vs DC ${10+displayInfo.def.stats.power} · −2 accuracy on failure until target turn end or source/target defeat`:chosen.kind==='healGoblin'?'Living injured goblin ally · heal up to 4 HP · no self heal or revival · no roll':chosen.kind==='secondWind'?`Self only · heal up to ${chosen.healBase+displayInfo.def.stats.power} HP · ${displayActor.secondWindUsed?'0':'1'}/1 use this battle · no roll`:chosen.kind==='taunt'?'Hostile target · forced target until its next turn ends · no roll':chosen.kind==='markTarget'?'Hostile target · +2 on next player attack roll, consumed even on miss · no damage or roll':chosen.kind==='pinningShot'||chosen.kind==='frostSnare'?'Hostile target · blocks movement until its next turn ends or source/target defeat · no damage or roll':chosen.kind==='totalDefense'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.dodgeBonus} dodge AC until your next turn`:chosen.kind==='mageShield'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.shieldBonus} AC and blocks Magic Missile · ${displayActor.mageShield?'0':'1'}/1 cast this battle`:chosen.kind==='falseLife'?`Self only · separate temporary HP · ${displayActor.falseLifeHp===undefined?'1':'0'}/1 use this battle`:chosen.kind==='haste'?`Self or one living ally in sight · +2 movement, +1 to attack rolls and AC for the next two turns · ${displayActor.hasteCast?'0':'1'}/1 cast this battle`:chosen.kind==='barkskin'?`Self or one adjacent living ally · +2 natural armor AC through this battle · ${displayActor.barkskinCastRound===undefined?'1':'0'}/1 use this battle`:chosen.kind==='fireball'?`Visible tile · radius ${chosen.radius}, blocked by walls · ${chosen.damageDice}d${chosen.damageDie} fire to both sides · Dexterity DC ${chosen.dc} for half · ${displayActor.fireballCastRound===undefined?'1':'0'}/1 cast this battle`:chosen.kind==='spikeGrowth'?`Vegetated ground · hazardous to both sides · ${displayActor.spikeGrowth?'0':'1'}/1 cast this battle`:chosen.kind==='magicMissile'?'Living target, including allies · automatic force damage':chosen.kind==='guardedAttack'?'Hostile target · −2 attack / +2 AC until next turn':chosen.kind==='rapidShot'?'Two rolls against one enemy · Mark applies to arrow 1 only':'Hostile target · attack roll'}${chosen.requiredLevel?` · unlock level ${chosen.requiredLevel}`:''} · uses ${chosen.kind==='rapidShot'?'movement and action':'action'}`
       : 'No owned abilities';
     if(displayActor.defId==='fighter')this.root.querySelector('#battle-ability-info')!.textContent+=' · Second Wind unlocks at level 2; Taunt at level 3';
     if(displayActor.defId==='ranger')this.root.querySelector('#battle-ability-info')!.textContent+=' · Mark Target unlocks at level 2; Pinning Shot at level 3';
-    if(displayActor.defId==='mage' && !abilities.some(a=>a.kind==='fireball'))this.root.querySelector('#battle-ability-info')!.textContent+=' · Arc Bolt consolidated into Magic Missile (level 1); Frost Snare unlocks at level 3';
+    if(displayActor.defId==='mage' && !abilities.some(a=>a.kind==='fireball' || a.kind==='haste'))this.root.querySelector('#battle-ability-info')!.textContent+=' · Arc Bolt consolidated into Magic Missile (level 1); Frost Snare unlocks at level 3';
     if(chosen?.kind==='secondWind')this.root.querySelector('#battle-ability-info')!.textContent+=displayActor.secondWindUsed?' · Use exhausted':displayActor.hp===displayInfo.def.stats.maxHp?' · Full health':'';
     this.root.querySelectorAll<HTMLButtonElement>('[data-action]').forEach(b=>{
+      if (b===strike) {
+        b.setAttribute('aria-pressed',String(action==='haste-strike'));
+        return;
+      }
       const spent=b.dataset.action==='move'?actor.hasMoved:actor.hasActed;
       const ability=b.dataset.action?.startsWith('ability:')?s.catalog.abilities[b.dataset.action as AbilityId]:null;
-      const useReason=ability?.kind==='fireball' && displayActor.fireballCastRound!==undefined?'Use exhausted':ability?.kind==='secondWind'?(displayActor.secondWindUsed?'Use exhausted':displayActor.hp===displayInfo.def.stats.maxHp?'Full health':''):'';
+      const useReason=ability?.kind==='haste' && displayActor.hasteCast?'Use exhausted':ability?.kind==='fireball' && displayActor.fireballCastRound!==undefined?'Use exhausted':ability?.kind==='secondWind'?(displayActor.secondWindUsed?'Use exhausted':displayActor.hp===displayInfo.def.stats.maxHp?'Full health':''):'';
       const needsMove=ability?.kind==='rapidShot';
       const reason=!enabled?'Unavailable':spent?'Spent':needsMove && actor.hasMoved?'Movement spent':useReason || (b.dataset.action==='move' && !movement?.ok?'Unavailable':'');
       b.disabled=!!reason;
@@ -572,7 +628,11 @@ export class BattleHud {
     });
     this.root.querySelector('#battle-availability')!.textContent=locked || `${actor.hasMoved?'Movement spent. ':''}${actor.hasActed?'Action spent. ':''}Choose an action, then a target. Wait asks for confirmation if you can still move or have an unspent action.`;
     (this.root.querySelector('#battle-next') as HTMLButtonElement).disabled=!enabled;
-    (this.root.querySelector('#battle-review') as HTMLButtonElement).disabled=!enabled || (!s.pending && !s.pendingPlan);
+    const review=this.root.querySelector<HTMLButtonElement>('#battle-review')!;
+    review.disabled=!enabled || (!s.pending && !s.pendingPlan);
+    const strikeReview=s.pending?.type==='useAbility' && s.pending.hasteStrike;
+    const reviewLabel=strikeReview?'Review Haste strike':'Confirm action';
+    if (review.textContent!==reviewLabel) { review.textContent=reviewLabel;shortcutHint(review,BATTLE_KEYS.confirm,reviewLabel); }
     (this.root.querySelector('#battle-cancel') as HTMLButtonElement).disabled=!enabled || !action;
     const selectionLabel=this.root.querySelector<HTMLElement>('#battle-selection')!;
     selectionLabel.dataset.selected=String(!!selected);
