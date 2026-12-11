@@ -871,8 +871,11 @@ the already validated path. Piercing traits and temporary HP apply per packet;
 lethal damage stops the path and skips further draws, handing off to the next
 living actor or ending the battle without a second recorded command.
 
-Warnings enumerate the cast tiles and crossing risk. Risky moves must resolve
-separately from an ability, and are never undoable, even when False Life absorbs
-the whole packet. The mechanic is issued only in a trusted synthetic selection;
-persistent board shading/selection controls and the separate Ranger L8 pair
-qualification are still required before ordinary opted-in play can offer it.
+The isolated dev battle board previews the cast's exact ground patch, then marks
+the active tiles with thorns until they expire. Rail and radial controls warn
+before casts and risky walks; risky moves must resolve separately from an
+ability and cannot be undone, even when False Life absorbs the whole packet.
+The read-only Danger view uses upcoming initiative (including expiration),
+without predicting dice; it rules out routes a mover cannot possibly survive.
+Only the trusted synthetic selection can issue the spell here. An ordinary
+opted-in picker still requires a separate Ranger L8 pair qualification.
