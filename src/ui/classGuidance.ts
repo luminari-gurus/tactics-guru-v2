@@ -30,6 +30,7 @@ function skillTip(ability: Ability, hero: HeroId, catalog: ContentCatalog): Clas
     case 'falseLife':
     case 'barkskin':
     case 'spikeGrowth':
+    case 'haste':
     case 'fireball':
     case 'scorchingRay':
     case 'drivingBash':

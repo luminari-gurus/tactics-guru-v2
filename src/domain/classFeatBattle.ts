@@ -1,3 +1,4 @@
+import { HASTE, HASTE_CANDIDATE, bindHasteCatalog } from './haste';
 import { FIREBALL, FIREBALL_CANDIDATE, bindFireballCatalog } from './fireball';
 import { SPIKE_GROWTH, SPIKE_GROWTH_CANDIDATE, bindSpikeGrowthCatalog } from './spikeGrowth';
 import { BARKSKIN, BARKSKIN_CANDIDATE, bindBarkskinCatalog } from './barkskin';
@@ -32,7 +33,7 @@ import { bindWeaponSpecializationCatalog, WEAPON_SPECIALIZATION } from './weapon
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticFeat = 'frost-snare' | 'shield' | 'fireball';
+type SyntheticFeat = 'frost-snare' | 'shield' | 'fireball' | 'haste';
 type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
 const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
@@ -333,6 +334,14 @@ export function projectSyntheticFireballBattle(admission:BattleAdmission|null,so
     ? projectBattle(admission,source,base,'fireball',loadout) : null;
 }
 
+// The Haste trade uses the basic weapon profile, never a special attack.
+export function projectSyntheticHasteBattle(admission:BattleAdmission|null,source:BattleSource,base:ContentCatalog,loadout?:BattleLoadout) {
+  const basic=base.abilities['ability:basic_attack'];
+  return isEntryPhase(source) && mageL4Available(source.context.mode,base) &&
+    !Object.hasOwn(base.abilities,HASTE.id) && basic?.kind==='attack' && basic.rangeMin===1 && basic.rangeMax===1
+    ? projectBattle(admission,source,base,'haste',loadout) : null;
+}
+
 function isEntryPhase(source: BattleSource) {
   return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
 }
@@ -343,7 +352,8 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
       source.hasActiveBattle !== false ||
       Object.hasOwn(base, 'classFeatBattle') || Object.hasOwn(base, 'classFeatPassive') || Object.hasOwn(base,'classFeatCleave') ||
       Object.hasOwn(base,'classFeatWeaponSpecialization') || Object.hasOwn(base,'classFeatMageL4') ||
-      Object.hasOwn(base,'classFeatTrippingStrike') || Object.hasOwn(base,'classFeatBarkskin') || Object.hasOwn(base,'classFeatSpikeGrowth') || Object.hasOwn(base,'classFeatFireball')) return null;
+      Object.hasOwn(base,'classFeatTrippingStrike') || Object.hasOwn(base,'classFeatBarkskin') || Object.hasOwn(base,'classFeatSpikeGrowth') || Object.hasOwn(base,'classFeatFireball') ||
+      Object.hasOwn(base,'classFeatHaste')) return null;
   const saved = decodeClassFeatSave(source.featText, context);
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
   const party: ProgressHero[] = [];
@@ -356,7 +366,8 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
     const learned: AbilityId[] = [...INITIAL[heroId]];
     for (const { candidateId, earnedTier } of ledger.picks) {
       const fireballWitness=synthetic==='fireball' && heroId==='mage' && earnedTier===6 && candidateId===FIREBALL_CANDIDATE;
-      if (!fireballWitness && !implementedEarnedSlot(context.mode,base,heroId,earnedTier)) return null;
+      const hasteWitness=synthetic==='haste' && heroId==='mage' && earnedTier===6 && candidateId===HASTE_CANDIDATE;
+      if (!hasteWitness && !fireballWitness && !implementedEarnedSlot(context.mode,base,heroId,earnedTier)) return null;
       if (heroId==='fighter' && candidateId===WEAPON_SPECIALIZATION.id) {
         if (earnedTier!==8) return null;
         weaponSpecialization=true;
@@ -375,8 +386,8 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
       }
       const witnessAction = synthetic==='frost-snare' ? projectedFrostSnare(base,heroId,candidateId)
         : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id
-        : fireballWitness ? FIREBALL.id : null;
-      const keepsQualifiedActions = heroId!=='mage' || !synthetic || synthetic==='fireball';
+        : fireballWitness ? FIREBALL.id : hasteWitness ? HASTE.id : null;
+      const keepsQualifiedActions = heroId!=='mage' || !synthetic || synthetic==='fireball' || synthetic==='haste';
       const action = witnessAction ?? (keepsQualifiedActions ? regularAction : null);
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
@@ -400,6 +411,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const shield = mage.learned.includes(MAGE_SHIELD.id);
   const scorchingRay = mage.learned.includes(SCORCHING_RAY.id);
   const falseLife = mage.learned.includes(FALSE_LIFE.id);
+  const haste=mage.learned.includes(HASTE.id);
   const fireball=mage.learned.includes(FIREBALL.id);
   const drivingBash = party[0].learned.includes(DRIVING_BASH.id);
   const trippingStrike = party[0].learned.includes(TRIPPING_STRIKE.id);
@@ -412,7 +424,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const entangle = party[HERO_IDS.indexOf('ranger')].learned.includes(ENTANGLE.id);
   const barkskin = party[HERO_IDS.indexOf('ranger')].learned.includes(BARKSKIN.id);
   const spikes = party[HERO_IDS.indexOf('ranger')].learned.includes(SPIKE_GROWTH.id);
-  const detached = fireball || spikes || barkskin || weaponSpecialization || shield || scorchingRay || falseLife || cleave || drivingBash || trippingStrike || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
+  const detached = haste || fireball || spikes || barkskin || weaponSpecialization || shield || scorchingRay || falseLife || cleave || drivingBash || trippingStrike || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
   const authored: ContentCatalog = detached ? JSON.parse(JSON.stringify(base)) : base;
   const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
   const abilities = { ...projected.abilities };
@@ -421,6 +433,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (shield) abilities[MAGE_SHIELD.id] = MAGE_SHIELD;
   if (scorchingRay) abilities[SCORCHING_RAY.id] = SCORCHING_RAY;
   if (falseLife) abilities[FALSE_LIFE.id] = FALSE_LIFE;
+  if (haste) abilities[HASTE.id]=HASTE;
   if (fireball) abilities[FIREBALL.id]=FIREBALL;
   if (drivingBash) abilities[DRIVING_BASH.id] = DRIVING_BASH;
   if (trippingStrike) abilities[TRIPPING_STRIKE.id] = TRIPPING_STRIKE;
@@ -451,6 +464,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),
     ...(pointBlank ? {classFeatPassive:POINT_BLANK_SHOT} : {}),
     ...(cleave ? {classFeatCleave:CLEAVE} : {}),
+    ...(haste ? {classFeatHaste:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(fireball ? {classFeatFireball:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(spikes ? {classFeatSpikeGrowth:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(barkskin ? {classFeatBarkskin:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
@@ -467,6 +481,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (l4Profiles.length > 0) bindFighterL4Catalog(catalog);
   if (scorchingRay) bindScorchingRayCatalog(catalog);
   if (falseLife) bindFalseLifeCatalog(catalog);
+  if (haste) bindHasteCatalog(catalog);
   if (fireball) bindFireballCatalog(catalog);
   if (shield) bindMageShieldCatalog(catalog);
   if (cleave) bindCleaveCatalog(catalog);

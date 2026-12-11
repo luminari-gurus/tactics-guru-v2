@@ -1,3 +1,4 @@
+import { clearHaste } from './haste';
 import { clearFireball } from './fireball';
 import { clearBarkskin } from './barkskin';
 import { RULE_BOUNDS } from './constants';
@@ -30,6 +31,6 @@ export function appendDamage(events: BattleEvent[], preview: DamageTarget, packe
 
 export function releaseTerminalScopedEffects(units:UnitState[],outcome:BattleState['outcome']) {
   return outcome!=='ongoing' && units.some(unit=>unit.mageShield || unit.falseLifeHp!==undefined || unit.trippingStrikeUsed ||
-    unit.barkskinCastRound!==undefined || unit.fireballCastRound!==undefined || unit.spikeGrowth || unit.spikeSlowRound!==undefined)
-    ? units.map(unit=>clearFireball(clearSpikeGrowth(clearBarkskin(removeTrippingStrikeUse(removeFalseLife(removeMageShield(unit))))))) : units;
+    unit.hasteCast || unit.barkskinCastRound!==undefined || unit.fireballCastRound!==undefined || unit.spikeGrowth || unit.spikeSlowRound!==undefined)
+    ? units.map(unit=>clearHaste(clearFireball(clearSpikeGrowth(clearBarkskin(removeTrippingStrikeUse(removeFalseLife(removeMageShield(unit)))))))) : units;
 }

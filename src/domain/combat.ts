@@ -1,3 +1,4 @@
+import { activeHaste, scopedHasteProfile } from './haste';
 import { fireballCells, scopedFireballProfile } from './fireball';
 import { advanceBattleTurn } from './turnTransition';
 import { absorbDamage, appendDamage, releaseTerminalScopedEffects } from './battleDamage';
@@ -53,7 +54,10 @@ function previewHostileAttack(state: unknown, input: unknown, catalog: ContentCa
 }
 function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['command'], catalog: ContentCatalog): HostileAttackPreview | Rejection {
   const actor = snapshot.units.find(u => u.id === command.unitId)!;
-  if (actor.hasActed) return { ok: false, reason: 'alreadyActed' };
+  if (command.hasteStrike) {
+    if (actor.haste!=='strikeReady' || !actor.hasActed || actor.hasMoved || !activeHaste(actor,catalog))
+      return {ok:false,reason:'useExhausted'};
+  } else if (actor.hasActed) return { ok: false, reason: 'alreadyActed' };
   if (!Object.hasOwn(catalog.abilities, command.abilityId)) return { ok: false, reason: 'unknownAbility' };
   const profile = catalog.abilities[command.abilityId];
   if (profile.kind !== 'attack' && profile.kind !== 'guardedAttack' && profile.kind !== 'shieldBash' && profile.kind !== 'powerAttack' && profile.kind !== 'rapidShot' && profile.kind !== 'manyshot' && profile.kind !== 'scorchingRay')
@@ -98,6 +102,8 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
     { kind: 'powerAttack', amount: -trade },
     { kind: 'pointBlankShot', amount: closeShot },
   ];
+  const haste=activeHaste(actor,catalog);
+  if (haste) adjustments.push({kind:'haste',amount:haste.attackBonus});
   if (profile.kind === 'rapidShot' || profile.kind === 'manyshot') adjustments.push({kind:profile.kind,amount:-profile.attackPenalty});
   const modifiers = adjustments.filter(modifier => modifier.amount !== 0);
   const bonus = modifiers.reduce((total, modifier) => total + modifier.amount, baseAccuracy);
@@ -156,6 +162,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveTotalDefense(state, input, catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'falseLife')
     return resolveFalseLife(state,input,catalog);
+  if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='haste')
+    return resolveHaste(state,input,catalog);
   if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='fireball')
     return resolveFireball(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'spikeGrowth')
@@ -189,7 +197,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   try {
     first=rollStrike(snapshot,preview,snapshot.rng);
     const actor=first.hp===0 ? snapshot.units.find(unit=>unit.id===command.unitId) : undefined;
-    if (actor && canCleave(catalog,actor,command.abilityId)) {
+    if (actor && !command.hasteStrike && canCleave(catalog,actor,command.abilityId)) {
       // Preview the same weapon against the board after the first defeat, so
       // effects from the felled foe (for example Weakened) cannot still apply.
       // Leave the real state's action/RNG/events untouched until both rolls fit.
@@ -211,6 +219,9 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   const grantsGuard = catalog.abilities[command.abilityId].kind === 'guardedAttack';
   let units = snapshot.units.map(u => clearDefeatedDefenses(u.id === command.unitId
     ? (grantsGuard ? grantGuard({ ...u, hasActed: true }) : { ...u, hasActed: true,
+      ...(command.hasteStrike ? {hasMoved:true,haste:'active' as const}
+        : command.abilityId==='ability:basic_attack' && u.haste==='active' && !u.hasMoved
+          ? {haste:'strikeReady' as const} : {}),
       ...('scorchingRay' in preview ? {scorchingRayUsed:true as const} : {}) })
     : u.id===preview.targetId ? {...u,...first.packet.health} : u));
   const events: BattleEvent[] = [{ type: 'abilityUsed', unitId: command.unitId, abilityId: command.abilityId, target: command.target }];
@@ -459,6 +470,49 @@ function resolveTotalDefense(state: unknown, input: unknown, catalog: ContentCat
   ] };
 }
 
+function alliedTarget(snapshot:BattleState,caster:UnitState,command:AttackPreview['command'],
+  profile:{rangeMin:number;rangeMax:number},catalog:ContentCatalog):UnitState|Rejection {
+  if (!('unitId' in command.target)) return {ok:false,reason:'wrongTargetKind'};
+  const {unitId}=command.target;
+  const target=snapshot.units.find(unit=>unit.id===unitId);
+  if (!target) return {ok:false,reason:'missingTarget'};
+  if (target.hp===0) return {ok:false,reason:'targetDefeated'};
+  if (target.side!==caster.side) return {ok:false,reason:'ineligibleAlly'};
+  const distance=manhattanDistance(caster.cell,target.cell);
+  if (distance<profile.rangeMin || distance>profile.rangeMax) return {ok:false,reason:'outOfRange'};
+  if (lineOfSightBlocked(catalog,snapshot.mapId,caster.cell,target.cell)) return {ok:false,reason:'blockedLos'};
+  return target;
+}
+
+type HastePreview = { readonly ok:true; readonly kind:'haste'; readonly command:AttackPreview['command']; readonly targetId:number };
+
+export function previewHaste(state:unknown,input:unknown,catalog:ContentCatalog):HastePreview | Rejection {
+  const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
+  const {command}=intent;
+  if (command.type!=='useAbility') return {ok:false,reason:'malformedCommand'};
+  const profile=scopedHasteProfile(catalog);
+  if (!profile || command.abilityId!==profile.id) return {ok:false,reason:'unknownAbility'};
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, caster=snapshot.units.find(unit=>unit.id===command.unitId)!;
+  if (caster.side!=='player' || caster.defId!=='mage') return {ok:false,reason:'abilityNotOwned'};
+  if (caster.hasActed) return {ok:false,reason:'alreadyActed'};
+  if (caster.hasteCast) return {ok:false,reason:'useExhausted'};
+  const target=alliedTarget(snapshot,caster,command,profile,catalog);
+  if ('ok' in target) return target;
+  return {ok:true,kind:'haste',command,targetId:target.id};
+}
+
+function resolveHaste(state:unknown,input:unknown,catalog:ContentCatalog):CommandResult {
+  const preview=previewHaste(state,input,catalog); if (!preview.ok) return preview;
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state,{command,targetId}=preview;
+  const units=snapshot.units.map(unit=>unit.id===command.unitId
+    ? {...unit,hasActed:true,hasteCast:{castRound:snapshot.round,targetId}} : unit);
+  return {ok:true,state:{...snapshot,units,commandCount:snapshot.commandCount+1},events:[
+    {type:'abilityUsed',unitId:command.unitId,abilityId:command.abilityId,target:command.target},
+  ]};
+}
+
 type BarkskinPreview = { readonly ok:true; readonly kind:'barkskin'; readonly command:AttackPreview['command'];
   readonly targetId:number; readonly naturalArmorBonus:2 };
 
@@ -474,15 +528,8 @@ export function previewBarkskin(state: unknown, input: unknown, catalog: Content
   if (caster.side!=='player' || caster.defId!=='ranger') return {ok:false,reason:'abilityNotOwned'};
   if (caster.hasActed) return {ok:false,reason:'alreadyActed'};
   if (caster.barkskinCastRound!==undefined) return {ok:false,reason:'useExhausted'};
-  if (!('unitId' in command.target)) return {ok:false,reason:'wrongTargetKind'};
-  const {unitId}=command.target;
-  const target=snapshot.units.find(unit=>unit.id===unitId);
-  if (!target) return {ok:false,reason:'missingTarget'};
-  if (target.hp===0) return {ok:false,reason:'targetDefeated'};
-  if (target.side!==caster.side) return {ok:false,reason:'ineligibleAlly'};
-  const distance=manhattanDistance(caster.cell,target.cell);
-  if (distance<profile.rangeMin || distance>profile.rangeMax) return {ok:false,reason:'outOfRange'};
-  if (lineOfSightBlocked(catalog,snapshot.mapId,caster.cell,target.cell)) return {ok:false,reason:'blockedLos'};
+  const target=alliedTarget(snapshot,caster,command,profile,catalog);
+  if ('ok' in target) return target;
   return {ok:true,kind:'barkskin',command,targetId:target.id,naturalArmorBonus:profile.naturalArmorBonus};
 }
 
@@ -831,6 +878,7 @@ export function previewAbility(state: unknown, input: Command, catalog: ContentC
   return kind==='magicMissile'?previewMagicMissile(state,input,catalog):
     kind==='scorchingRay'?previewScorchingRay(state,input,catalog):
     kind==='entangle'?previewEntangle(state,input,catalog):
+    kind==='haste'?previewHaste(state,input,catalog):
     kind==='fireball'?previewFireball(state,input,catalog):
     kind==='spikeGrowth'?previewSpikeGrowth(state,input,catalog):
     kind==='barkskin'?previewBarkskin(state,input,catalog):
