@@ -142,10 +142,10 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     if (activity === 'closed' || !hasGrant()) return null;
     const read = writer.read();
     // Inspection does not grant encounter entry or an unsupported pick.
-    // An earned L6 Mage can still open Party alongside its allies. Only
+    // An earned L7 Mage can still open Party alongside its allies. Only
     // explicitly staged Fighter checkpoints can be inspected through L8.
     return read && isLocalDungeonFeatTestDepth(read.state.world) && read.state.party.every(hero=>
-      hero.xp < CLASS_FEAT_XP_THRESHOLDS[hero.heroId==='fighter' ? 8 : 6]) ? read : null;
+      hero.xp < CLASS_FEAT_XP_THRESHOLDS[hero.heroId==='fighter' ? 8 : 7]) ? read : null;
   };
   const option: NonNullable<ReturnType<typeof localDungeonFeatTestChoiceAuthority>>['admitOption'] = (context, hero, id, text) =>
     Object.hasOwn(previewCards,id) && (activity === 'resting' || activity === 'confirming') && hasGrant()

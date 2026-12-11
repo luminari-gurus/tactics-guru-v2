@@ -243,14 +243,14 @@ Fighter reaches L5 at full 42 HP; the defeated Ranger stays at L4/545 XP.
 Reloaded Party shows the same Fighter choices, no new L5 choice, and XP toward
 L6 rather than the legacy 600-XP cap. The Mage can also be inspected at a
 supported L5 checkpoint; the qualification of any Mage pair is separate.
-The isolated bridge can enter an encounter through floor four and stops
-at the **first L6 resting checkpoint**. It now uses the tagged resting world
+The isolated bridge can enter an encounter through floor five and stops
+at the **first L7 resting checkpoint**. It now uses the tagged resting world
 and true projected hero HP for exploration and geometry. It does not cap
 temporary legacy XP or construct a legacy battle/save for preview. The
 same scoped battle replay and tagged ledger still own combat and XP.
 Only a verified win on the existing exact checkpoint can
-publish depth, loot, recovery and earned XP together. Travel alone, a fifth
-floor, or an encounter after reaching L6 cannot write; no active battle
+publish depth, loot, recovery and earned XP together. Travel alone, a sixth
+floor, or an encounter after reaching L7 cannot write; no active battle
 snapshot is persisted.
 
 The full seed-73 isolated witness starts at zero and takes 14 legal wins
@@ -258,10 +258,18 @@ including three vaults. A Fighter defeated in the first vault stays at 0 XP;
 Ranger and Mage complete floor three at 665 XP (L5) and reach 880 XP (L6)
 in the floor-four vault. The earned checkpoint can present the qualified
 Ranger pair after earlier picks; Mage L6 remains inspectable but cannot
-offer an unimplemented pair. The permanent tests keep the existing earned
-L5 path and exercise L5 continuation, floor-four entry and a one-battle
-staged-near-threshold L6 settlement. The full receipt is a one-off QA run,
-not a second long CI journey. This is not an earned L8 or playable rollout.
+offer an unimplemented pair. The next five wins clear the last floor-four
+fight and the four fights on floor five. Ranger and Mage end at 1,155 XP
+(L7) and 42/35 HP; the defeated Fighter remains at 0. Ranger's learned
+Manyshot works on continuation, and Mage's selected L4 spell still works
+without admitting any Mage L6 choice. Exact issued L6 catalogs stay
+frozen even if the party spent its L4 slots on older options.
+
+The permanent tests retain the earned L5 path and the near-threshold L6
+settlement, then cover a short staged floor-five/L7 boundary, remount,
+and refusals at floor six and after L7. The full zero-start receipt is
+one-off QA, not a second long CI journey. This is not an earned L8 or
+playable rollout.
 
 The shared [encounter geometry query](../../src/domain/dungeon.ts) only needs
 the validated floor plan and ordered hero ID, current HP and maximum HP. It
@@ -282,8 +290,8 @@ The ordinary Dungeon wrappers still validate their transitions and own
 revision updates. The isolated bridge uses these queries internally while
 retaining its existing tagged reader, grant and two-lock writer. The
 seed-110 crossing compares against the ordinary wrappers and the pinned
-pre-switch initial state, replay and primary/backup bytes. The first-L6
-and four-floor limits are unchanged.
+pre-switch initial state, replay and primary/backup bytes. The original
+legacy and ranked limits remain unchanged.
 
 An uncommitted preview is disposable. A malformed replay, defeat, stale
 checkpoint or lost grant leaves the last resting save alone. A duplicate
