@@ -1,5 +1,5 @@
 import { assert, expect, it } from 'vitest';
-import { currentFloor, floorMap, freshLocalDungeon, planDungeonReadyStep, stepDungeon,
+import { currentFloor, floorMap, freshLocalDungeon, planDungeonReadyStep, planDungeonStairArrival, stepDungeon,
   type DungeonState, type ExplorationCommand } from '../../src/domain/dungeon';
 import { OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, VAULT_DUNGEON_SLOT } from '../../src/domain/dungeonEncounters';
 import { neighbors, poiCell } from '../../src/domain/exploration';
@@ -103,9 +103,10 @@ it('plans ground pickup, treats locked stairs as a walk, and leaves round-trip t
   expect(down.patch.floors[0].position).toBe(destination);
   expect(down.patch.ownership).toEqual(collected.ownership);
   expect(world).toEqual(before);
+  const arrival=planDungeonStairArrival({...world,...down.patch,seed:state.seed},down.direction,state.revision);
+  assert(arrival.ok);
   const traveled=checkedDungeon(stepDungeon(state,intent));
-  expect(traveled).toMatchObject({depth:2,revision:state.revision+1,
-    ownership:down.patch.ownership});
+  expect(traveled).toEqual({...state,...down.patch,...arrival.patch,revision:state.revision+1});
   expect(down.patch).not.toHaveProperty('stats');
   expect(traveled).not.toHaveProperty('stats');
   expect(traveled.floors[0]).toEqual(down.patch.floors[0]);
