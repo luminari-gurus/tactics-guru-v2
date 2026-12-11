@@ -2,7 +2,7 @@ import type { Ability, CellPosition, ContentCatalog } from '../content/types';
 import { previewCommand, readBattleState } from './battle';
 import { previewAttack, previewSupportAbility, type AttackPreview } from './combat';
 import { D20_SIDES, NATURAL_AUTO_MISS, NATURAL_CRITICAL } from './constants';
-import { moveUnit, previewMovement } from './grid';
+import { previewMovePosition, previewMovement } from './grid';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
 import { cellKey, routeDistances } from './routes';
 import { dispatch } from './turns';
@@ -66,8 +66,8 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
     for (const { cell, cost } of reachable.cells) {
       if (cost === 0) continue;
       const move = { type: 'move', unitId, to: cell } as const;
-      const moved = moveUnit(state, move, catalog);
-      if (moved.ok) positions.push({ cell, cost, state: moved.state, move });
+      const moved = previewMovePosition(state, move, catalog);
+      if (moved.ok) positions.push({ cell, cost, state: moved.projectedState, move });
     }
   }
   const source=tauntSource(actor,state.units);
