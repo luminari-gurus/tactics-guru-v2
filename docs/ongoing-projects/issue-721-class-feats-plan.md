@@ -243,14 +243,14 @@ Fighter reaches L5 at full 42 HP; the defeated Ranger stays at L4/545 XP.
 Reloaded Party shows the same Fighter choices, no new L5 choice, and XP toward
 L6 rather than the legacy 600-XP cap. The Mage can also be inspected at a
 supported L5 checkpoint; the qualification of any Mage pair is separate.
-The isolated bridge can enter an encounter through floor five and stops
-at the **first L7 resting checkpoint**. It now uses the tagged resting world
+The isolated bridge can enter an encounter through floor six and stops
+at the **first L8 resting checkpoint**. It now uses the tagged resting world
 and true projected hero HP for exploration and geometry. It does not cap
 temporary legacy XP or construct a legacy battle/save for preview. The
 same scoped battle replay and tagged ledger still own combat and XP.
 Only a verified win on the existing exact checkpoint can
-publish depth, loot, recovery and earned XP together. Travel alone, a sixth
-floor, or an encounter after reaching L7 cannot write; no active battle
+publish depth, loot, recovery and earned XP together. Travel alone, a seventh
+floor, or an encounter after reaching L8 cannot write; no active battle
 snapshot is persisted.
 
 The full seed-73 isolated witness starts at zero and takes 14 legal wins
@@ -265,11 +265,19 @@ Manyshot works on continuation, and Mage's selected L4 spell still works
 without admitting any Mage L6 choice. Exact issued L6 catalogs stay
 frozen even if the party spent its L4 slots on older options.
 
+The same run continues through the four floor-six encounters and earns L8
+at 1,400 XP. Ranger and Mage recover to 47/39 HP, with the Fighter still
+defeated and unchanged. Both can inspect their L8 sheets; Ranger's L8
+pair and Mage's unimplemented slots remain unavailable. A separate staged
+L7 Fighter wins a real floor-six battle, earns the L8 pick and remounts
+with Weapon Specialization. The Fighter's two L8 mechanics still have
+their independent scoped tests; this is not a zero-start Fighter run.
+No battle opens after reaching L8, including after a saved Fighter pick.
+
 The permanent tests retain the earned L5 path and the near-threshold L6
-settlement, then cover a short staged floor-five/L7 boundary, remount,
-and refusals at floor six and after L7. The full zero-start receipt is
-one-off QA, not a second long CI journey. This is not an earned L8 or
-playable rollout.
+settlement, then cover staged floor-five/L7 and floor-six/L8 victories,
+remount, and refusals at floor seven and after L8. The full zero-start
+receipt is one-off QA, not a second long CI journey or a playable rollout.
 
 The shared [encounter geometry query](../../src/domain/dungeon.ts) only needs
 the validated floor plan and ordered hero ID, current HP and maximum HP. It
