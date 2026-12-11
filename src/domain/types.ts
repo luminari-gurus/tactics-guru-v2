@@ -31,6 +31,9 @@ export type UnitState = {
   readonly secondWindUsed?: true;
   /** Present only after the one scoped Scorching Ray cast in this encounter. */
   readonly scorchingRayUsed?: true;
+  /** The Mage retains the spent cast, even after defeat. Only the recipient carries the active benefit. */
+  readonly hasteCast?: { readonly castRound: number; readonly targetId: number };
+  readonly haste?: 'active' | 'strikeReady';
   /** Scoped Fireball's spent encounter action, including after caster defeat. */
   readonly fireballCastRound?: number;
   /** Scoped temporary HP remaining; zero retains the spent use until battle ends. */
@@ -72,6 +75,7 @@ export type Command =
   | { readonly type: 'move'; readonly unitId: number; readonly to: CellPosition }
   | { readonly type: 'drinkDraught'; readonly unitId: number }
   | { readonly type: 'useAbility'; readonly unitId: number; readonly abilityId: AbilityId;
+      readonly hasteStrike?: true;
       readonly target: { readonly unitId: number } | { readonly cell: CellPosition } | { readonly missileTargets: readonly number[] } }
   | { readonly type: 'endTurn'; readonly unitId: number };
 export type RejectionReason = 'malformedCommand' | 'invalidState' | 'battleOver' | 'commandLimit' | 'unknownUnit' |
@@ -83,7 +87,7 @@ export type Rejection = { readonly ok: false; readonly reason: RejectionReason }
 export type CommandPreview = { readonly ok: true; readonly command: Command } | Rejection;
 export type AttackModifier = {
   readonly kind: 'guardedStrike' | 'weakened' | 'elevation' | 'mark' | 'formation' |
-    'powerAttack' | 'pointBlankShot' | 'rapidShot' | 'manyshot';
+    'powerAttack' | 'pointBlankShot' | 'haste' | 'rapidShot' | 'manyshot';
   readonly amount: number;
 };
 export interface AttackBonusBreakdown {

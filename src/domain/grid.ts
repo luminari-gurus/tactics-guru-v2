@@ -1,3 +1,4 @@
+import { activeHaste, closeStrikeWindow } from './haste';
 import { absorbDamage, appendDamage, releaseTerminalScopedEffects } from './battleDamage';
 import { activeSpikeGrowthCells, SPIKE_GROWTH } from './spikeGrowth';
 import { advanceBattleTurn } from './turnTransition';
@@ -20,7 +21,9 @@ function search(state: BattleState, unitId: number, catalog: ContentCatalog): Ma
   const unit = state.units.find(u => u.id === unitId)!;
   const map = catalog.maps[state.mapId];
   const stats = unit.side === 'player' ? catalog.heroes[unit.defId].stats : catalog.enemies[unit.defId].stats;
-  const moveBudget=(unit.entangled?.effect==='slowed' || unit.spikeSlowRound!==undefined)?Math.floor(stats.move/2):stats.move;
+  const haste=activeHaste(unit,catalog);
+  const mobility=haste ? {move:stats.move+haste.movementBonus,jump:stats.jump} : stats;
+  const moveBudget=(unit.entangled?.effect==='slowed' || unit.spikeSlowRound!==undefined)?Math.floor(mobility.move/2):mobility.move;
   const tiles = new Map(map.cells.map(c => [key(c), c]));
   const occupied = new Set(state.units.filter(u => u.hp > 0 && u.id !== unitId).map(u => key(u.cell)));
   const start = { cell: { ...unit.cell }, cost: 0, path: [{ ...unit.cell }] };
@@ -36,7 +39,7 @@ function search(state: BattleState, unitId: number, catalog: ContentCatalog): Ma
       const tile = tiles.get(key(cell));
       if (!tile || cell.x < 0 || cell.y < 0 || cell.x >= map.width || cell.y >= map.height || occupied.has(key(cell))) continue;
       const terrain = catalog.terrains[tile.terrainId];
-      const edge = movementEdgeCost(from, tile, terrain, stats);
+      const edge = movementEdgeCost(from, tile, terrain, mobility);
       if (edge === null) continue;
       const cost = current.cost + edge;
       if (cost > moveBudget || cost >= (routes.get(key(cell))?.cost ?? Infinity)) continue;
@@ -91,7 +94,7 @@ export function previewMovePosition(state: unknown, input: unknown, catalog: Con
   const { snapshot, preview } = checked;
   const { unitId, to } = preview.command;
   const projectedState: BattleState = { ...snapshot, commandCount: snapshot.commandCount + 1,
-    units: snapshot.units.map(u => u.id === unitId ? { ...u, cell: { ...to }, hasMoved: true } : u) };
+    units: snapshot.units.map(u => u.id === unitId ? { ...closeStrikeWindow(u), cell: { ...to }, hasMoved: true } : u) };
   return { ok: true, projectedState, preview } as const;
 }
 

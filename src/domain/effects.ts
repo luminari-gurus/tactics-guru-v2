@@ -1,3 +1,4 @@
+import { activeHaste, removeHasteBonus } from './haste.ts';
 import { clearSpikeSlow } from './spikeGrowth.ts';
 import { barkskinArmor, removeBarkskinBonus } from './barkskin.ts';
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants.ts';
@@ -35,9 +36,10 @@ export function combatStats(unit: UnitState, catalog: ContentCatalog, guarding =
   const defense = unit.totalDefense === true && unit.hp > 0 && unit.side === 'player' && unit.defId === 'fighter'
     ? scopedTotalDefenseProfile(catalog)?.dodgeBonus : undefined;
   const { guardedStrike, weakened } = attackAccuracyModifiers(unit, guarding);
-  return { accuracy: stats.accuracy + guardedStrike + weakened,
+  const haste=activeHaste(unit,catalog);
+  return { accuracy: stats.accuracy + guardedStrike + weakened + (haste?.attackBonus ?? 0),
     armorClass: stats.armorClass + (defense ?? (guard ? GUARDED_STRIKE_TRADEOFF.armorClassBonus : 0)) +
-      (activeMageShield(unit,catalog)?.shieldBonus ?? 0) + barkskinArmor(unit,catalog) };
+      (activeMageShield(unit,catalog)?.shieldBonus ?? 0) + barkskinArmor(unit,catalog) + (haste?.armorBonus ?? 0) };
 }
 export function removeGuard(unit: UnitState): UnitState {
   if (!unit.guarded) return unit;
@@ -55,7 +57,7 @@ export function removeDefenses(unit: UnitState): UnitState {
 }
 /** Historic inert Guarded flags still clear only on an accepted damage or turn transition. */
 export function clearDefeatedDefenses(unit: UnitState): UnitState {
-  return unit.hp === 0 ? clearSpikeSlow(removeBarkskinBonus(clearDefeatedMageShield(removeDefenses(unit)))) : unit;
+  return unit.hp === 0 ? removeHasteBonus(clearSpikeSlow(removeBarkskinBonus(clearDefeatedMageShield(removeDefenses(unit))))) : unit;
 }
 
 export function tauntSource(unit: UnitState, units: readonly UnitState[]): UnitState | undefined {

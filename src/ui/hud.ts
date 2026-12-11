@@ -39,6 +39,7 @@ const attackModifierLabels: Record<AttackModifier['kind'], string> = {
   formation: 'Formation',
   powerAttack: 'Power Attack',
   pointBlankShot: 'Point-Blank Shot',
+  haste: 'Haste',
   rapidShot: 'Rapid Shot',
   manyshot: 'Manyshot',
 };
@@ -77,7 +78,7 @@ export function previewText(preview: ActionPreview): string {
     if (preview.manyshot) return `Both arrows hit ${chance}% · one roll at ${accuracy} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} each (${preview.criticalDamage} on first arrow only on a critical) · uses action${breakdown}`;
     const push = preview.push?.ok ? ` · pushes surviving target to (${preview.push.to.x}, ${preview.push.to.y}) on hit` :
       preview.push ? ` · push blocked (${preview.push.reason})` : '';
-    return `Hit ${chance}% · attack ${accuracy}${preview.proneArmorPenalty?' (Prone −4 melee AC)':''} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${push} · uses action${breakdown}`;
+    return `Hit ${chance}% · attack ${accuracy}${preview.proneArmorPenalty?' (Prone −4 melee AC)':''} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${push} · ${preview.command.hasteStrike?'Haste strike uses movement':'uses action'}${breakdown}`;
   }
   if ('kind' in preview && preview.kind==='scorchingRay') {
     const {dice,sides,damageType}=preview.scorchingRay, {bonus,armorClass,bonusBreakdown}=preview.roll;
@@ -91,6 +92,7 @@ export function previewText(preview: ActionPreview): string {
   if ('healing' in preview) return `Heal ${preview.healing} HP · ${preview.hp} HP after healing · uses action${preview.kind === 'secondWind' ? ' and 1 battle use' : ''} · no roll`;
   if ('failedSaveFaces' in preview) return `Will save ${preview.savedFaces*5}% (${preview.savedFaces}/20 faces) · Weakened ${preview.failedSaveFaces*5}% (${preview.failedSaveFaces}/20 faces) · d20 + ${preview.modifier} vs DC ${preview.dc} · −2 accuracy until target ends its next turn or source/target defeat · uses action`;
   if ('kind' in preview && preview.kind === 'totalDefense') return `Total Defense · +${preview.dodgeBonus} dodge AC until your next turn · uses action · no roll`;
+  if ('kind' in preview && preview.kind==='haste') return 'Haste · next two turns: +2 movement, +1 attack and AC · after a basic attack, trade unused movement for another basic attack · uses action and 1 battle use';
   if ('kind' in preview && preview.kind==='barkskin') return `Barkskin · +${preview.naturalArmorBonus} natural armor AC through this battle · uses action and 1 battle use · no roll`;
   if ('kind' in preview && preview.kind==='falseLife') return `False Life · 1d${preview.die} + ${preview.levelBonus} temporary HP · cannot be healed · uses action and 1 battle use`;
   if ('kind' in preview && preview.kind === 'mageShield') return `Shield · +${preview.shieldBonus} shield AC and blocks Magic Missile · uses action and 1 battle use · no roll`;

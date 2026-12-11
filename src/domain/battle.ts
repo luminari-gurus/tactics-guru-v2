@@ -1,3 +1,4 @@
+import { HASTE, hasteInEffect, scopedHasteProfile } from './haste.ts';
 import { FIREBALL, scopedFireballProfile } from './fireball.ts';
 import { SPIKE_GROWTH, scopedSpikeGrowthProfile, spikeGrowthCells } from './spikeGrowth.ts';
 import { BARKSKIN, scopedBarkskinProfile } from './barkskin.ts';
@@ -64,6 +65,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (!barkskin && (Object.hasOwn(catalog,'classFeatBarkskin') || catalog.abilities[BARKSKIN.id]?.kind==='barkskin')) return bad;
   const spikes=scopedSpikeGrowthProfile(catalog);
   if (!spikes && (Object.hasOwn(catalog,'classFeatSpikeGrowth') || catalog.abilities[SPIKE_GROWTH.id]?.kind==='spikeGrowth')) return bad;
+  const haste=scopedHasteProfile(catalog);
+  if (!haste && (Object.hasOwn(catalog,'classFeatHaste') || catalog.abilities[HASTE.id]?.kind==='haste')) return bad;
   const fireball=scopedFireballProfile(catalog);
   if(!fireball && (Object.hasOwn(catalog,'classFeatFireball') || catalog.abilities[FIREBALL.id]?.kind==='fireball')) return bad;
   const shieldProfile = scopedMageShieldProfile(catalog);
@@ -86,7 +89,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     !isIntegerIn(input.round, RULE_BOUNDS.round) || !isIntegerIn(input.commandCount, RULE_BOUNDS.commandCount) ||
     !['ongoing','playerWin','playerLoss'].includes(input.outcome as string)) return bad;
   const map = catalog.maps[input.mapId as keyof typeof catalog.maps];
-  if ((fireball || shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
+  if ((haste || fireball || shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
   if (trip && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='fighter').length > 1) return bad;
   if ((entangle || barkskin || spikes) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
   if (input.units.length !== map.spawns.length) return bad;
@@ -98,7 +101,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'guarded')) unitKeys.push('guarded');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'secondWindUsed')) unitKeys.push('secondWindUsed');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'tauntedBy')) unitKeys.push('tauntedBy');
-    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','fireballCastRound','falseLifeHp','trippingStrikeUsed','prone','barkskinCastRound','barkskinFrom','spikeGrowth','spikeSlowRound']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
+    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','hasteCast','haste','fireballCastRound','falseLifeHp','trippingStrikeUsed','prone','barkskinCastRound','barkskinFrom','spikeGrowth','spikeSlowRound']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
     if (!shape(u, unitKeys) || (Object.hasOwn(u, 'guarded') && (u.guarded !== true || u.side !== 'player' || u.defId !== 'fighter')) ||
       (Object.hasOwn(u, 'totalDefense') && (u.totalDefense !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !scopedTotalDefenseProfile(catalog))) ||
@@ -116,6 +119,12 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
         !isIntegerIn(u.spikeGrowth.castRound,{min:RULE_BOUNDS.round.min,max:input.round}))) ||
       (Object.hasOwn(u,'spikeSlowRound') && (!spikes || u.hp===0 || input.outcome!=='ongoing' ||
         !isIntegerIn(u.spikeSlowRound,{min:Math.max(RULE_BOUNDS.round.min,input.round-1),max:input.round}))) ||
+      (Object.hasOwn(u,'hasteCast') && (!haste || u.side!=='player' || u.defId!=='mage' ||
+        input.outcome!=='ongoing' || input.commandCount===0 || !shape(u.hasteCast,['castRound','targetId']) ||
+        !unitId(u.hasteCast.targetId) || !isIntegerIn(u.hasteCast.castRound,{min:RULE_BOUNDS.round.min,max:input.round}))) ||
+      (Object.hasOwn(u,'haste') && (!haste || u.side!=='player' || u.hp===0 || input.outcome!=='ongoing' ||
+        (u.haste!=='active' && u.haste!=='strikeReady') || (u.haste==='strikeReady' &&
+          (!u.hasActed || u.hasMoved || u.guarded || u.totalDefense || u.id!==input.initiative[input.activeIndex])))) ||
       (Object.hasOwn(u,'fireballCastRound') && (!fireball || u.side!=='player' || u.defId!=='mage' ||
         input.outcome!=='ongoing' || input.commandCount===0 ||
         !isIntegerIn(u.fireballCastRound,{min:RULE_BOUNDS.round.min,max:input.round}))) ||
@@ -189,6 +198,18 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   }
   if (input.initiative.some(id => !unitId(id) || !ids.has(id)) || new Set(input.initiative).size !== ids.size) return bad;
   const { initiative, activeIndex } = input;
+  if (haste) {
+    const caster=units.find(unit=>unit.hasteCast);
+    const recipient=units.find(unit=>unit.id===caster?.hasteCast?.targetId);
+    if (caster && (recipient?.side!=='player' || (caster.hasteCast?.castRound===input.round &&
+        (!caster.hasActed || initiative.indexOf(caster.id)>activeIndex)))) return bad;
+    const expected=caster && recipient?.hp && hasteInEffect(caster,initiative,input.round,activeIndex) ? recipient : undefined;
+    for (const unit of units) {
+      if (Boolean(unit.haste)!==(unit===expected)) return bad;
+      if (unit.haste==='strikeReady' && (unit.mageShield?.castRound===input.round ||
+          unit.barkskinCastRound===input.round || unit.spikeGrowth?.castRound===input.round)) return bad;
+    }
+  }
   if (fireball && units.some(unit=>unit.fireballCastRound===input.round &&
     (!unit.hasActed || initiative.indexOf(unit.id)>activeIndex))) return bad;
   if (spikes) {
@@ -246,15 +267,20 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (Object.hasOwn(input, 'draughts') && !isDraughtLedger(input.draughts, units, input.commandCount, input.round)) return bad;
   return { ok: true, state: clone(input) as unknown as BattleState };
 }
-function isCommand(input: unknown): input is Command {
+function isCommand(input: unknown, catalog: ContentCatalog): input is Command {
   if (shape(input, ['type','unitId'])) return (input.type === 'endTurn' || input.type === 'drinkDraught') && unitId(input.unitId);
   if (shape(input, ['type','unitId','to'])) return input.type === 'move' && unitId(input.unitId) && cell(input.to);
+  // A repeat click on Attack is never consent to spend movement. Legacy
+  // command/replay shapes cannot carry the scoped trade even as a no-op.
+  if (scopedHasteProfile(catalog) && shape(input,['type','unitId','abilityId','target','hasteStrike']))
+    return input.type==='useAbility' && input.abilityId==='ability:basic_attack' && input.hasteStrike===true &&
+      unitId(input.unitId) && shape(input.target,['unitId']) && unitId(input.target.unitId);
   if (!shape(input, ['type','unitId','abilityId','target']) || input.type !== 'useAbility' || !unitId(input.unitId) || !prefixedId(input.abilityId, 'ability')) return false;
   return (shape(input.target, ['missileTargets']) && isDenseArray(input.target.missileTargets, 5) && input.target.missileTargets.length > 0 && input.target.missileTargets.every(unitId)) || (shape(input.target, ['unitId']) && unitId(input.target.unitId)) || (shape(input.target, ['cell']) && cell(input.target.cell));
 }
 /** Foundation intent preview only: NOT movement/ability legality or resolution. No RNG access. */
 export function previewCommand(state: unknown, input: unknown, catalog: ContentCatalog): CommandPreview {
-  if (!isCommand(input)) return { ok: false, reason: 'malformedCommand' };
+  if (!isCommand(input,catalog)) return { ok: false, reason: 'malformedCommand' };
   const checked = readBattleState(state, catalog);
   if (!checked.ok) return checked;
   if (checked.state.outcome !== 'ongoing') return { ok: false, reason: 'battleOver' };
@@ -272,7 +298,7 @@ export function readReplay(input: unknown, catalog: ContentCatalog): ReplayRead 
   if (!shape(input, ['format','versions','initial','commands']) ||
     (input.format !== BASE_REPLAY_FORMAT_VERSION && input.format !== REPLAY_FORMAT_VERSION && input.format !== DRAUGHT_REPLAY_FORMAT_VERSION) ||
     !isDenseArray(input.commands, RULE_BOUNDS.commandCount.max) ||
-    !input.commands.every(c => isCommand(c) ? c.type !== 'drinkDraught' || input.format === DRAUGHT_REPLAY_FORMAT_VERSION : (input.format !== BASE_REPLAY_FORMAT_VERSION &&
+    !input.commands.every(c => isCommand(c,catalog) ? c.type !== 'drinkDraught' || input.format === DRAUGHT_REPLAY_FORMAT_VERSION : (input.format !== BASE_REPLAY_FORMAT_VERSION &&
       shape(c, ['type','unitId']) && c.type === 'undoMove' && unitId(c.unitId)))) return bad;
   const checked = readBattleState(input.initial, catalog);
   if (!checked.ok || !versions(input.versions, checked.state.versions.content) || checked.state.commandCount !== 0 || checked.state.round !== RULE_BOUNDS.round.min) return bad;

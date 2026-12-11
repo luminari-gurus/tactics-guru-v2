@@ -924,3 +924,25 @@ A focused synthetic board check covered desktop keyboard review, Escape and
 focus return, portrait and landscape touch cancellation, and the confirmed
 burst matching the preview. This is not full #406 acceptance or a public
 start. Mage L6 stays closed in the ordinary picker until both options qualify.
+
+#### Mage L6 Haste: scoped mechanics
+
+The [3.5e SRD spell](https://www.d20srd.org/srd/spells/haste.htm) grants
+speed and one extra weapon attack on a full attack, not an extra action.
+Adapt it to one standard action once per encounter, retaining movement. Choose
+self or one living ally within four cardinal steps and line of sight. No roll.
+Starting at the recipient's next initiative slot, add two movement points
+(before slow), +1 on attack rolls and +1 AC. Keep the bonuses through their
+second turn and the intervening turns; expire on entry to their third turn.
+No bonus to saves or damage. Caster defeat does not cancel a cast on an ally;
+recipient defeat ends the bonus, and the cast stays spent until battle end.
+
+On each affected turn a basic attack with movement unspent leaves a choice:
+move normally, wait, or explicitly spend movement on one more basic attack
+against any legal target. A miss still counts. A plain repeated command never
+trades movement. The extra attack cannot trigger Cleave. Moving first, casting,
+using an item, or using any special does not grant this choice. The ordinary
+action stays spent in all cases.
+
+This is a synthetic checkpoint-only mechanics witness. Board controls and
+full-pair qualification are separate; ordinary Mage L6 remains closed.

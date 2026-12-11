@@ -1,3 +1,4 @@
+import { closeStrikeWindow, hasteInEffect, removeHasteBonus } from './haste';
 import type { ContentCatalog } from '../content/types';
 import { RULE_BOUNDS } from './constants';
 import { clearDefeatedDefenses, guardedEffect, removeDefenses, removeMovementBlock, removeTaunt, removeWeakened } from './effects';
@@ -22,6 +23,7 @@ export function advanceBattleTurn(snapshot:BattleState,outgoingUnitId:number,com
   const caster=snapshot.units.find(unit=>spikeGrowthActive(snapshot,unit));
   const expired=caster && !spikeGrowthActive(after,caster) ? caster : undefined;
   const next = snapshot.initiative[index];
+  const hasteCaster=snapshot.units.find(unit=>unit.hasteCast?.targetId===next);
   const nextUnit=snapshot.units.find(u => u.id === next)!;
   const expires = guardedEffect(nextUnit) !== null;
   const stands = nextUnit.prone!==undefined;
@@ -32,9 +34,12 @@ export function advanceBattleTurn(snapshot:BattleState,outgoingUnitId:number,com
     units: snapshot.units.map(u => {
       if (u.id===outgoingUnitId) {
         u=removeEntangled(removeWeakened(removeMovementBlock(removeTaunt(u))));
+        u=closeStrikeWindow(u);
         if (slowExpired) u=clearSpikeSlow(u);
       }
       if (u.id !== next) return clearDefeatedDefenses(u);
+      if (hasteCaster) u=hasteInEffect(hasteCaster,snapshot.initiative,round,index)
+        ? {...u,haste:'active'} : removeHasteBonus(u);
       return { ...onMageShieldTurn(removeDefenses(removeProne(u))), hasMoved: stands, hasActed: false };
     }) },
     events: [{ type: 'turnEnded', unitId: outgoingUnitId,...(outgoing.hp===0?{defeated:true as const}:{}) },

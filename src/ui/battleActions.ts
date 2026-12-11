@@ -16,6 +16,7 @@ export type Action = 'move' | 'basic' | AbilityId;
 export const BATTLE_KEYS = { move: 'm', basic: 'a', ability: 's', wait: 'w', confirm: 'c', cancel: 'Escape' } as const;
 export function ownedAbilities(session: BattleSession, owner = session.active.defId) {
   return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && a.owners.includes(owner) &&
+    a.kind!=='haste' && // Mechanics only until the explicit movement trade has board controls.
     (a.kind!=='fireball' || a===scopedFireballProfile(session.catalog)) &&
     (a.kind!=='barkskin' || a===scopedBarkskinProfile(session.catalog)) &&
     (a.kind!=='spikeGrowth' || a===scopedSpikeGrowthProfile(session.catalog)))
@@ -32,6 +33,7 @@ export function actionCommand(session: BattleSession, action: Action, cell: Cell
   const abilityId=action==='basic'?'ability:basic_attack':action;
   const ability=session.catalog.abilities[abilityId];
   if(!ability?.owners.includes(actor.defId) || (needsIssuedPersonalTarget(ability) && !isIssuedPersonalTarget(session.catalog,abilityId)))return null;
+  if(ability.kind==='haste')return null;
   if(ability.kind==='barkskin' && ability!==scopedBarkskinProfile(session.catalog))return null;
   if(ability.kind==='spikeGrowth' && ability!==scopedSpikeGrowthProfile(session.catalog))return null;
   if(ability.kind==='fireball' && ability!==scopedFireballProfile(session.catalog))return null;
@@ -59,7 +61,7 @@ export function actionTargets(session: BattleSession, action: Action, move: Plan
   const id=action==='basic'?'ability:basic_attack':action as AbilityId;
   const ability=session.catalog.abilities[id], self=isUiSelfTarget(session.catalog,id);
   if (needsIssuedPersonalTarget(ability) && (!self || !ability?.owners.includes(session.active.defId))) return [];
-  if (ability?.kind==='spikeGrowth' || ability?.kind==='fireball') return [];
+  if (ability?.kind==='haste' || ability?.kind==='spikeGrowth' || ability?.kind==='fireball') return [];
   if (ability?.kind==='barkskin') return ability===scopedBarkskinProfile(session.catalog) && ability.owners.includes(session.active.defId)
     ? session.state.units.filter(unit=>unit.hp>0 && unit.side===session.active.side).map(unit=>{
       const cell=barkskinTargetCell(session,action,unit,move);
