@@ -1,4 +1,4 @@
-import { assert, expect, it } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog, MapRecord, TerrainId } from '../../src/content/types';
@@ -15,7 +15,10 @@ import { MAGE_SHIELD, MAGE_SHIELD_CANDIDATE } from '../../src/domain/mageShield'
 import { rollDie, seedRng } from '../../src/domain/rng';
 import { dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
-import { eventText, previewText } from '../../src/ui/hud';
+import { enemyThreats } from '../../src/domain/threat';
+import { actionCommand, actionTargets, friendlyFire, groundSpellCenters, ownedAbilities } from '../../src/ui/battleActions';
+import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
+import { battleGroundTargetOptions, eventText, previewText } from '../../src/ui/hud';
 import { previewTacticalPlan } from '../../src/domain/tacticalPlan';
 import { runContext } from '../helpers/runItemFixtures';
 
@@ -249,4 +252,84 @@ it('previews planned range from the moved cell and gracefully permits a legal em
   expect(result.events.map(e=>e.type)).toEqual(['abilityUsed','fireballBurst']);
   expect(result.state.rng.cursor).toBe(ready.rng.cursor+4);
   expect(unit(result.state,3).hasActed).toBe(true);
+});
+
+it('offers only issued Fireball ground targets and shows the clipped preview before rail or radial confirmation',()=>{
+  const {catalog,initial}=fixture(19,authored({terrain:(x,y)=>x===3 && y===2?'forest':'grass'}));
+  const state=until(initial,3,catalog), session=new BattleSession(catalog,state,state.seed,undefined,true);
+  const controls=new BattleSelection(session);
+  const snapshot=structuredClone(state);
+  const area=previewFireball(state,cast(),catalog); assert(area.ok);
+  expect(ownedAbilities(session)).toContain(FIREBALL);
+  expect(actionTargets(session,FIREBALL.id)).toEqual([]);
+  expect(actionCommand(session,FIREBALL.id,center)).toEqual(cast());
+  const centers=groundSpellCenters(session,FIREBALL.id);assert(centers);
+  expect(centers).toContainEqual(center);
+  expect(centers).not.toContainEqual(xy(3,2));
+  vi.stubGlobal('Option',class {constructor(readonly label:string,readonly value:string){}});
+  try {
+    const options=battleGroundTargetOptions(session,FIREBALL.id,null,centers);
+    expect(options.find(o=>o.value==='3,3')?.label).toContain('Fireball');
+    expect(options.find(o=>o.value==='4,1')).toBeUndefined(); // blocked line of sight
+  } finally {vi.unstubAllGlobals();}
+  controls.setAction(FIREBALL.id);
+  controls.selectCell(xy(3,2));
+  expect(controls.canConfirm()).toBe(false);
+  expect(controls.overlays().find(o=>o.selected)?.reason).toBe('blockedBlastCenter');
+  controls.selectCell(center);
+  expect(session.pending).toEqual(cast());
+  expect(controls.overlays().map(o=>o.cell)).toEqual(area.cells);
+  expect(controls.message.match(/Friendly fire/g)).toHaveLength(1);
+  expect(controls.message).toMatch(/Fighter #1 \(ally\).*Mage #3 \(caster\).*Goblin Grunt #4.*Goblin Grunt #5/);
+  expect(friendlyFire(session,cast())).toContain('Friendly fire');
+  controls.clear();
+  expect(session.confirm()).toBeNull();
+  expect(selectableSpecials(session,center)).toContain(FIREBALL);
+  expect(controls.commitSpecial(center,FIREBALL.id)).toMatchObject({ok:true,commit:true});
+  expect(session.pending).toEqual(cast());
+  controls.clear();
+  expect(session.state).toEqual(snapshot);
+  expect(session.events).toEqual([]);
+  expect(friendlyFire(session,cast(xy(5,3)))).toBe('');
+  expect(friendlyFire(session,cast(xy(1,8)))).toBe('');
+  const unissued:BattleSession=Object.create(session,{catalog:{value:{...catalog}}});
+  expect(ownedAbilities(unissued)).not.toContain(FIREBALL);
+  expect(groundSpellCenters(unissued,FIREBALL.id)).toBeNull();
+  expect(actionCommand(unissued,FIREBALL.id,center)).toBeNull();
+});
+
+it('warns about the moved caster, not the vacated tile, and cancels a planned Fireball without spending either budget',()=>{
+  const {catalog,initial}=fixture(), before=until(initial,3,catalog);
+  const session=new BattleSession(catalog,before,before.seed,undefined,true), controls=new BattleSelection(session);
+  const step=move(3,2,3), near=xy(4,3);
+  expect(friendlyFire(session,cast(near))).toBe('');
+  controls.startPlan();expect(controls.choosePlanDestination(step.to)).toBe(true);
+  expect(controls.commitSpecial(step.to,FIREBALL.id)).toMatchObject({ok:true,commit:false});
+  controls.selectCell(near);
+  expect(session.pendingPlan).toEqual({move:step,ability:cast(near)});
+  expect(friendlyFire(session,cast(near))).toContain('Friendly fire');
+  expect(controls.message).toContain('Mage #3 (caster)');
+  const expected=previewFireball(use(before,step,catalog).state,cast(near),catalog); assert(expected.ok);
+  expect(controls.overlays().map(o=>o.cell)).toEqual(expected.cells);
+  controls.clear();
+  expect(session.confirmPlan()).toBeNull();
+  expect(session.state).toEqual(before);
+});
+
+it('keeps Danger truthful for a pre-caster enemy whose next legal turn wraps past this cast round',()=>{
+  const {catalog,initial}=fixture(19,authored(),{mage:31});
+  const ready=until(initial,3,catalog);
+  const after=use(ready,cast(xy(1,8)),catalog).state, retained=structuredClone(after);
+  const enemy=4;
+  expect(after.initiative.indexOf(enemy),JSON.stringify(after.initiative)).toBeLessThan(after.activeIndex);
+  expect(readBattleState({...after,activeIndex:after.initiative.indexOf(enemy)},catalog).ok).toBe(false);
+  const forecast=enemyThreats(after,catalog);assert(forecast.ok);
+  const next=until(use(after,wait(3),catalog).state,enemy,catalog);
+  expect(next.round).toBe(after.round+1);
+  const walk=move(enemy,3,2);
+  const melee={type:'useAbility',unitId:enemy,abilityId:'ability:basic_attack',target:{unitId:1}} as const;
+  expect(previewTacticalPlan(next,walk,melee,catalog).ok).toBe(true);
+  expect(forecast.threats.find(row=>row.targetId===1)?.enemyIds).toContain(enemy);
+  expect(enemyThreats({...after,rng:seedRng(555)},catalog)).toEqual(forecast);
+  expect(after).toEqual(retained);
 });

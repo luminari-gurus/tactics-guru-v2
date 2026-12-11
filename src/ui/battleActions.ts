@@ -1,8 +1,9 @@
 import { BARKSKIN, scopedBarkskinProfile } from '../domain/barkskin';
 import type { Ability, AbilityId, CellPosition, ContentCatalog } from '../content/types';
 import type { BattleSession } from '../app/BattleSession';
-import { previewEntangle, previewSpikeGrowth } from '../domain/combat';
+import { previewEntangle, previewFireball, previewSpikeGrowth } from '../domain/combat';
 import { ENTANGLE, isEntangleVegetation, scopedEntangleProfile } from '../domain/entangle';
+import { FIREBALL, scopedFireballProfile } from '../domain/fireball';
 import { previewMove } from '../domain/grid';
 import { isSpikeGrowthVegetation, scopedSpikeGrowthProfile, SPIKE_GROWTH } from '../domain/spikeGrowth';
 import { MAGE_SHIELD, scopedMageShieldProfile } from '../domain/mageShield';
@@ -14,7 +15,8 @@ import type { Command } from '../domain/types';
 export type Action = 'move' | 'basic' | AbilityId;
 export const BATTLE_KEYS = { move: 'm', basic: 'a', ability: 's', wait: 'w', confirm: 'c', cancel: 'Escape' } as const;
 export function ownedAbilities(session: BattleSession, owner = session.active.defId) {
-  return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && a.kind!=='fireball' && a.owners.includes(owner) &&
+  return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && a.owners.includes(owner) &&
+    (a.kind!=='fireball' || a===scopedFireballProfile(session.catalog)) &&
     (a.kind!=='barkskin' || a===scopedBarkskinProfile(session.catalog)) &&
     (a.kind!=='spikeGrowth' || a===scopedSpikeGrowthProfile(session.catalog)))
     .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
@@ -32,7 +34,8 @@ export function actionCommand(session: BattleSession, action: Action, cell: Cell
   if(!ability?.owners.includes(actor.defId) || (needsIssuedPersonalTarget(ability) && !isIssuedPersonalTarget(session.catalog,abilityId)))return null;
   if(ability.kind==='barkskin' && ability!==scopedBarkskinProfile(session.catalog))return null;
   if(ability.kind==='spikeGrowth' && ability!==scopedSpikeGrowthProfile(session.catalog))return null;
-  if(ability.kind==='entangle' || ability.kind==='spikeGrowth')return {type:'useAbility',unitId:actor.id,abilityId,target:{cell}};
+  if(ability.kind==='fireball' && ability!==scopedFireballProfile(session.catalog))return null;
+  if(ability.kind==='entangle' || ability.kind==='spikeGrowth' || ability.kind==='fireball')return {type:'useAbility',unitId:actor.id,abilityId,target:{cell}};
   const target=session.state.units.find(u=>{
     const position=barkskinTargetCell(session,action,u,move);
     return u.hp>0 && position.x===cell.x && position.y===cell.y;
@@ -56,7 +59,7 @@ export function actionTargets(session: BattleSession, action: Action, move: Plan
   const id=action==='basic'?'ability:basic_attack':action as AbilityId;
   const ability=session.catalog.abilities[id], self=isUiSelfTarget(session.catalog,id);
   if (needsIssuedPersonalTarget(ability) && (!self || !ability?.owners.includes(session.active.defId))) return [];
-  if (ability?.kind==='spikeGrowth') return [];
+  if (ability?.kind==='spikeGrowth' || ability?.kind==='fireball') return [];
   if (ability?.kind==='barkskin') return ability===scopedBarkskinProfile(session.catalog) && ability.owners.includes(session.active.defId)
     ? session.state.units.filter(unit=>unit.hp>0 && unit.side===session.active.side).map(unit=>{
       const cell=barkskinTargetCell(session,action,unit,move);
@@ -84,6 +87,15 @@ export function previewEntangleArea(session:BattleSession,command:Extract<Comman
 }
 
 export function groundSpellCenters(session:BattleSession,action:Action,origin=session.active.cell):CellPosition[]|null {
+  if(action===FIREBALL.id && scopedFireballProfile(session.catalog)){
+    const {active,catalog,state}=session;
+    if(active.side!=='player' || active.defId!=='mage')return null;
+    return catalog.maps[state.mapId].cells.filter(tile=>{
+      const distance=manhattanDistance(origin,tile);
+      return distance>=FIREBALL.rangeMin && distance<=FIREBALL.rangeMax &&
+        tile.terrainId!=='void' && !catalog.terrains[tile.terrainId].blocksLineOfSight;
+    }).map(({x,y})=>({x,y}));
+  }
   if(action!==SPIKE_GROWTH.id || !scopedSpikeGrowthProfile(session.catalog))
     return entangleCenters(session,action,origin);
   if(session.active.side!=='player' || session.active.defId!=='ranger')return null;
@@ -96,12 +108,13 @@ export function groundSpellCenters(session:BattleSession,action:Action,origin=se
 }
 
 export function previewGroundArea(session:BattleSession,command:Extract<Command,{type:'useAbility'}>,move:PlannedMove=null) {
-  if(command.abilityId!==SPIKE_GROWTH.id)return previewEntangleArea(session,command,move);
+  const fireball=command.abilityId===FIREBALL.id;
+  if(!fireball && command.abilityId!==SPIKE_GROWTH.id)return previewEntangleArea(session,command,move);
   if(move){
     const planned=previewTacticalPlan(session.state,move,command,session.catalog);
-    return planned.ok && 'kind' in planned.preview && planned.preview.kind==='spikeGrowth' ? planned.preview : null;
+    return planned.ok && 'kind' in planned.preview && planned.preview.kind===(fireball?'fireball':'spikeGrowth') ? planned.preview : null;
   }
-  const preview=previewSpikeGrowth(session.state,command,session.catalog);
+  const preview=(fireball?previewFireball:previewSpikeGrowth)(session.state,command,session.catalog);
   return preview.ok ? preview : null;
 }
 
@@ -113,12 +126,18 @@ export function spikeCrossingWarning(session:BattleSession,command:Command) {
     ? `This path crosses ${preview.spikeCells.length} Spike Growth ${preview.spikeCells.length===1?'tile':'tiles'}. Each tile deals 1d${SPIKE_GROWTH.die} piercing damage. A failed Dexterity save (DC ${SPIKE_GROWTH.dc}) halves your next move. This move cannot be undone.` : '';
 }
 
+export const FIREBALL_WARNING='Friendly fire: the blast hits allies or the caster. ';
+
 export function friendlyFire(session: BattleSession, command: Command,
   move: Extract<Command,{type:'move'}> | null = session.pendingPlan?.move ?? null): string {
   if(command.type!=='useAbility')return '';
   const kind=session.catalog.abilities[command.abilityId]?.kind;
   if(isUiSelfTarget(session.catalog,command.abilityId) ||
       command.abilityId===BARKSKIN.id && scopedBarkskinProfile(session.catalog))return '';
+  if(kind==='fireball'){
+    const area=previewGroundArea(session,command,move);
+    return area?.kind==='fireball' && area.targets.some(target=>target.side===session.active.side) ? FIREBALL_WARNING : '';
+  }
   if(kind==='spikeGrowth')return previewGroundArea(session,command,move)
     ? 'Friendly fire: allies, enemies and the caster take damage if they move through. ' : '';
   if(kind==='entangle')

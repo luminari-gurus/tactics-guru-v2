@@ -913,8 +913,14 @@ all foes counts as a loss, just as the ordinary outcome rule specifies. There
 is no early projectile impact, resistance system, object damage or terrain
 change. Preview and cancellation consume no action or RNG.
 
-This increment uses an exact scoped synthetic Fireball selection only. Mage
-L6 remains unavailable in the ordinary picker while its other option is
-unqualified. Interactive ground targeting, full friendly confirmation, and the
-focused browser witness in #406 follow separately; this is not full #406
-acceptance or a public start.
+Only a checkpoint-issued synthetic Fireball selection enables the board
+controls. The rail and radial menu preview the same clipped tiles and named
+occupants as the command, including after a planned move. Every cast requires
+explicit confirmation, even on empty ground. An ally or caster in the blast
+adds a friendly-fire warning. Danger advances passive turns in initiative
+order rather than rewinding an enemy into the round before the Mage cast.
+
+A focused synthetic board check covered desktop keyboard review, Escape and
+focus return, portrait and landscape touch cancellation, and the confirmed
+burst matching the preview. This is not full #406 acceptance or a public
+start. Mage L6 stays closed in the ordinary picker until both options qualify.

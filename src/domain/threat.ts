@@ -2,6 +2,7 @@ import type { ContentCatalog } from '../content/types';
 import { readBattleState } from './battle';
 import { previewAbility } from './combat';
 import { previewMovePosition, previewMovement } from './grid';
+import { scopedFireballProfile } from './fireball';
 import { scopedSpikeGrowthProfile } from './spikeGrowth';
 import { advanceBattleTurn } from './turnTransition';
 import { RULE_BOUNDS } from './constants';
@@ -11,7 +12,7 @@ export type Threat = { readonly targetId: number; readonly enemyIds: readonly nu
 
 /** Passive forecast in real initiative order. Do not accept or record waits:
  * only simulate their deterministic timing, not future actions or dice. */
-function spikeThreatTurns(state:BattleState,catalog:ContentCatalog) {
+function passiveThreatTurns(state:BattleState,catalog:ContentCatalog) {
   const turns=new Map<number,BattleState>();
   let current=state;
   for(let i=0;i<state.initiative.length && current.commandCount<RULE_BOUNDS.commandCount.max;i++){
@@ -33,7 +34,9 @@ export function enemyThreats(input: BattleState, catalog: ContentCatalog): { rea
   const state = checked.state;
   if (state.outcome !== 'ongoing') return { ok: true, targets: [], threats: [] } as const;
   const byTarget = new Map<number, Set<number>>();
-  const timed=scopedSpikeGrowthProfile(catalog)?spikeThreatTurns(state,catalog):null;
+  // Rewinding activeIndex can put an already-spent cast in a future slot.
+  const timed=scopedSpikeGrowthProfile(catalog) || scopedFireballProfile(catalog)
+    ? passiveThreatTurns(state,catalog) : null;
   for (const enemy of state.units) {
     if (enemy.side !== 'enemy' || enemy.hp === 0) continue;
     // Starting the next turn refreshes this enemy’s action and movement budgets.
