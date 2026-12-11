@@ -560,23 +560,35 @@ export function acceptDungeonBattle(s: DungeonState, battle: BattleState): Dunge
   return result.ok && recovery.length ? { ...result, recovery } : result;
 }
 
+function completedDungeonFloor(floor: DungeonFloor, slot: number, mode: 'contact' | 'reward'): DungeonFloor {
+  const exploration = movableExploration(floor.exploration, floor.descriptor.seed, floor.completed, 'battle');
+  return { ...floor, completed: floor.completed + 1,
+    exploration: { ...exploration, cleared: [...exploration.cleared!, slot].sort((a, b) => a - b), active: mode === 'reward' ? slot : null } };
+}
+/** Project world effects of an already adjudicated contact victory. The caller verifies the contact and outcome. */
+export function planDungeonContactVictory(s: DungeonFloorView & Pick<DungeonState, 'id' | 'seed'>,
+  entry: Pick<DungeonEncounterEntry, 'contact' | 'slot'>): Pick<DungeonFloorView, 'floors'> {
+  const floors = [...s.floors], floor = floorAtDepth(s);
+  const completed = completedDungeonFloor(floor, entry.slot, 'contact');
+  const loot = dungeonLootReward(s, floor.completed, entry.slot, entry.contact);
+  floors[s.depth - 1] = { ...completed, loot: [...(floor.loot ?? []), loot] };
+  return { floors };
+}
+
 /** Settle the shared world/loot after adjudication; callers own the battle result and party rules. */
 export function settleWonDungeonEncounter(s: DungeonState, winner: BattleState, party: DungeonState['party'], ownership: ItemOwnership): DungeonResult {
   if (s.phase !== 'battle' || !s.activeBattle || winner.outcome !== 'playerWin' ||
       winner.seed !== s.activeBattle.seed || winner.mapId !== s.activeBattle.mapId) return fail('staleBoundary');
-  const floors = [...s.floors], f = currentFloor(s), selected = activeDungeonSlot(s);
-  const exploration = movableExploration(f.exploration, f.descriptor.seed, f.completed, s.phase);
-  floors[s.depth - 1] = { ...f, completed: f.completed + 1,
-    exploration:{...exploration,cleared:[...exploration.cleared!,selected].sort((a,b)=>a-b),active:selected} };
-  const patch = { floors, party, ownership, activeBattle: null, battlefield: null };
+  const selected = activeDungeonSlot(s);
+  const patch = { party, ownership, activeBattle: null, battlefield: null };
   if (s.encounterEntry) {
-    const loot = dungeonLootReward(s, f.completed, selected, s.encounterEntry.contact);
-    floors[s.depth - 1] = { ...floors[s.depth - 1], loot: [...(f.loot ?? []), loot],
-      exploration: { ...floors[s.depth - 1].exploration, active: null } };
+    const world = planDungeonContactVictory(s, { contact: s.encounterEntry.contact, slot: selected });
     const { encounterEntry: _, ...settled } = s;
-    return advance(settled, { ...patch, phase: 'ready', offer: null });
+    return advance(settled, { ...world, ...patch, phase: 'ready', offer: null });
   }
-  return advance(s, { ...patch, phase: 'reward', offer: dungeonOffer({ ...s, floors }) });
+  const floors = [...s.floors];
+  floors[s.depth - 1] = completedDungeonFloor(currentFloor(s), selected, 'reward');
+  return advance(s, { floors, ...patch, phase: 'reward', offer: dungeonOffer({ ...s, floors }) });
 }
 export type DungeonItemCommand = ItemCommand | (ReturnType<typeof dungeonBoundary> & (
   { readonly type: 'discardEquipment'; readonly instanceId: string } |
