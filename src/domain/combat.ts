@@ -16,6 +16,7 @@ import { rollDie } from './rng';
 import { RAPID_SHOT } from './rapidShot';
 import { SCORCHING_RAY, scopedScorchingRayProfile } from './scorchingRay';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
+import { proneMeleePenalty, removeTrippingStrikeUse, scopedTrippingStrikeProfile, trippingStrikeImmune } from './trippingStrike';
 import { scopedTotalDefenseProfile } from './totalDefense';
 import { weaponSpecializationDamage } from './weaponSpecialization';
 import type { AttackBonusBreakdown, AttackModifier, BattleEvent, BattleState, Command, CommandResult, Entangled, PhysicalDamage, Rejection, UnitState } from './types';
@@ -25,7 +26,7 @@ const elevation = (catalog: ContentCatalog, state: BattleState, u: UnitState) =>
   catalog.maps[state.mapId].cells.find(c => c.x === u.cell.x && c.y === u.cell.y)!.elevation;
 type AttackPreviewBase = { readonly ok: true; readonly command: Extract<Command, { type: 'useAbility' }>; readonly targetId: number;
   readonly bonus: number; readonly armorClass: number; readonly markBonus?: number;
-  readonly formationBonus?: number; readonly bonusBreakdown?: AttackBonusBreakdown; readonly push?: ReturnType<typeof previewPush> };
+  readonly proneArmorPenalty?:4; readonly formationBonus?: number; readonly bonusBreakdown?: AttackBonusBreakdown; readonly push?: ReturnType<typeof previewPush> };
 export type AttackPreview = AttackPreviewBase & { readonly damage: number; readonly criticalDamage: number;
   readonly physical?: PhysicalDamage;
   readonly rapidShot?: { readonly shots:2; readonly followUpBonus:number };
@@ -95,10 +96,12 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
   if (profile.kind === 'rapidShot' || profile.kind === 'manyshot') adjustments.push({kind:profile.kind,amount:-profile.attackPenalty});
   const modifiers = adjustments.filter(modifier => modifier.amount !== 0);
   const bonus = modifiers.reduce((total, modifier) => total + modifier.amount, baseAccuracy);
+  const proneArmorPenalty=proneMeleePenalty(target,profile,catalog);
   const common = {ok:true as const,command,targetId,bonus,
+    ...(proneArmorPenalty ? {proneArmorPenalty} : {}),
     ...(modifiers.length ? { bonusBreakdown: { baseAccuracy, modifiers } } : {}),
     ...(formationBonus ? {formationBonus} : {}), ...(markBonus ? {markBonus} : {}),
-    armorClass:combatStats(target,catalog).armorClass};
+    armorClass:combatStats(target,catalog).armorClass-proneArmorPenalty};
   if (profile.kind==='scorchingRay') return {...common,
     scorchingRay:{dice:profile.damageDice,sides:profile.damageDie,damageType:profile.damageType}};
   const base = profile.baseDamage + power + (rise > 0 ? profile.uphillDamage : 0) + trade + closeShot +
@@ -169,6 +172,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveMageShield(state, input, catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'entangle')
     return resolveEntangle(state, input, catalog);
+  if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'trippingStrike')
+    return resolveTrippingStrike(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'drivingBash')
     return resolveDrivingBash(state, input, catalog);
   if (intent.command.type === 'useAbility' && ['secondWind','taunt'].includes(catalog.abilities[intent.command.abilityId]?.kind))
@@ -239,7 +244,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   if (grantsGuard) events.push({ type: 'guarded', unitId: command.unitId });
   units = clearDefeatedTaunts(units, events);
   units = clearDefeatedControlEffects(units, events);
-  units = releaseTerminalMageEffects(units,outcome);
+  units = releaseTerminalScopedEffects(units,outcome);
   if (outcome !== 'ongoing') events.push({ type: 'battleEnded', outcome });
   return { ok: true, state: { ...snapshot, rng: (followUp??first).rng, units, outcome, commandCount: snapshot.commandCount + 1 }, events };
 }
@@ -274,7 +279,7 @@ function resolveManyshot(snapshot: BattleState, preview: AttackPreview): Command
     ? {...unit,hasActed:true} : unit.id===targetId?target:unit));
   units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
   const outcome=units.some(unit=>unit.side==='enemy' && unit.hp>0)?'ongoing':'playerWin';
-  units=releaseTerminalMageEffects(units,outcome);
+  units=releaseTerminalScopedEffects(units,outcome);
   if (outcome!=='ongoing') events.push({type:'battleEnded',outcome});
   return {ok:true,state:{...snapshot,units,outcome,rng:roll.rng,commandCount:snapshot.commandCount+1},events};
 }
@@ -313,7 +318,7 @@ function resolveRapidShot(snapshot:BattleState, preview:AttackPreview, followUpB
     ? {...unit,hasActed:true,hasMoved:true} : unit.id===target.id?target:unit));
   units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
   const outcome=units.some(unit=>unit.side==='enemy' && unit.hp>0)?'ongoing':'playerWin';
-  units=releaseTerminalMageEffects(units,outcome);
+  units=releaseTerminalScopedEffects(units,outcome);
   if (outcome!=='ongoing') events.push({type:'battleEnded',outcome});
   return {ok:true,state:{...snapshot,units,outcome,rng:second.rng,commandCount:snapshot.commandCount+1},events};
 }
@@ -390,14 +395,14 @@ export function resolveMagicMissile(state: unknown, input: unknown, catalog: Con
   units = clearDefeatedControlEffects(units, events);
   const outcome = !units.some(u => u.side === 'player' && u.hp > 0) ? 'playerLoss' :
     !units.some(u => u.side === 'enemy' && u.hp > 0) ? 'playerWin' : 'ongoing';
-  units = releaseTerminalMageEffects(units,outcome);
+  units = releaseTerminalScopedEffects(units,outcome);
   if (outcome !== 'ongoing') events.push({ type: 'battleEnded', outcome });
   return { ok: true, state: { ...snapshot, units, rng, outcome, commandCount: snapshot.commandCount + 1 }, events };
 }
 
-function releaseTerminalMageEffects(units: UnitState[], outcome: BattleState['outcome']) {
-  return outcome!=='ongoing' && units.some(unit=>unit.mageShield || unit.falseLifeHp!==undefined)
-    ? units.map(unit=>removeFalseLife(removeMageShield(unit))) : units;
+function releaseTerminalScopedEffects(units: UnitState[], outcome: BattleState['outcome']) {
+  return outcome!=='ongoing' && units.some(unit=>unit.mageShield || unit.falseLifeHp!==undefined || unit.trippingStrikeUsed)
+    ? units.map(unit=>removeTrippingStrikeUse(removeFalseLife(removeMageShield(unit)))) : units;
 }
 
 export type FighterPreview = { readonly ok: true; readonly command: Extract<Command,{type:'useAbility'}>; readonly targetId: number } & (
@@ -570,6 +575,52 @@ function resolveDrivingBash(state: unknown, input: unknown, catalog: ContentCata
   ]};
 }
 
+type TrippingStrikePreview = { readonly ok:true; readonly kind:'trippingStrike'; readonly command:AttackPreview['command'];
+  readonly targetId:number; readonly attackerPower:number; readonly defenderModifier:number };
+
+/** A hostile adjacent control check, not an attack roll or damage packet. */
+export function previewTrippingStrike(state: unknown, input: unknown, catalog: ContentCatalog): TrippingStrikePreview | Rejection {
+  const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
+  const {command}=intent;
+  if (command.type!=='useAbility') return {ok:false,reason:'malformedCommand'};
+  const profile=scopedTrippingStrikeProfile(catalog);
+  if (!profile || command.abilityId!==profile.id) return {ok:false,reason:'unknownAbility'};
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, actor=snapshot.units.find(unit=>unit.id===command.unitId)!;
+  if (actor.side!=='player' || actor.defId!=='fighter') return {ok:false,reason:'abilityNotOwned'};
+  if (actor.hasActed) return {ok:false,reason:'alreadyActed'};
+  if (!('unitId' in command.target)) return {ok:false,reason:'wrongTargetKind'};
+  const {unitId:targetId}=command.target;
+  const target=snapshot.units.find(unit=>unit.id===targetId);
+  if (!target) return {ok:false,reason:'missingTarget'};
+  if (target.hp===0) return {ok:false,reason:'targetDefeated'};
+  if (target.side===actor.side) return {ok:false,reason:'sameSide'};
+  if (manhattanDistance(actor.cell,target.cell)!==profile.rangeMax) return {ok:false,reason:'outOfRange'};
+  if (lineOfSightBlocked(catalog,snapshot.mapId,actor.cell,target.cell)) return {ok:false,reason:'blockedLos'};
+  if (trippingStrikeImmune(target,catalog)) return {ok:false,reason:'immune'};
+  if (target.prone) return {ok:false,reason:'alreadyProne'};
+  if (actor.trippingStrikeUsed) return {ok:false,reason:'useExhausted'};
+  const defender=stats(catalog,target);
+  return {ok:true,kind:'trippingStrike',command,targetId:target.id,attackerPower:stats(catalog,actor).power,
+    defenderModifier:Math.max(defender.power,defender.dexterity)};
+}
+
+function resolveTrippingStrike(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
+  const preview=previewTrippingStrike(state,input,catalog); if (!preview.ok) return preview;
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, {command,targetId,attackerPower,defenderModifier}=preview;
+  let attack: ReturnType<typeof rollDie>, defense: ReturnType<typeof rollDie>;
+  try { attack=rollDie(snapshot.rng,D20_SIDES); defense=rollDie(attack.rng,D20_SIDES); }
+  catch { return {ok:false,reason:'invalidState'}; }
+  const won=attack.value+attackerPower>defense.value+defenderModifier;
+  return {ok:true,state:{...snapshot,rng:defense.rng,commandCount:snapshot.commandCount+1,
+    units:snapshot.units.map(unit=>unit.id===command.unitId?{...unit,hasActed:true,trippingStrikeUsed:true}
+      : won && unit.id===targetId?{...unit,prone:{sourceId:command.unitId,castRound:snapshot.round}}:unit)},events:[
+    {type:'abilityUsed',unitId:command.unitId,abilityId:command.abilityId,target:command.target},
+    {type:'tripContested',unitId:command.unitId,targetId,attack:attack.value,defense:defense.value,attackerPower,defenderModifier,won},
+  ]};
+}
+
 type EntanglePreview = { readonly ok:true; readonly kind:'entangle'; readonly command:AttackPreview['command'];
   readonly cells:readonly CellPosition[]; readonly dc:number; readonly targets:readonly {
     readonly unitId:number; readonly defId:UnitState['defId']; readonly side:UnitState['side'];
@@ -646,6 +697,7 @@ export function previewAbility(state: unknown, input: Command, catalog: ContentC
     kind==='scorchingRay'?previewScorchingRay(state,input,catalog):
     kind==='entangle'?previewEntangle(state,input,catalog):
     kind==='drivingBash'?previewDrivingBash(state,input,catalog):
+    kind==='trippingStrike'?previewTrippingStrike(state,input,catalog):
     kind==='mageShield'?previewMageShield(state,input,catalog):
     kind==='falseLife'?previewFalseLife(state,input,catalog):
     kind==='totalDefense'?previewTotalDefense(state,input,catalog):

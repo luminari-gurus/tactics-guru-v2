@@ -72,7 +72,7 @@ export function previewText(preview: ActionPreview): string {
     if (preview.manyshot) return `Both arrows hit ${chance}% · one roll at ${accuracy} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} each (${preview.criticalDamage} on first arrow only on a critical) · uses action${breakdown}`;
     const push = preview.push?.ok ? ` · pushes surviving target to (${preview.push.to.x}, ${preview.push.to.y}) on hit` :
       preview.push ? ` · push blocked (${preview.push.reason})` : '';
-    return `Hit ${chance}% · attack ${accuracy} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${push} · uses action${breakdown}`;
+    return `Hit ${chance}% · attack ${accuracy}${preview.proneArmorPenalty?' (Prone −4 melee AC)':''} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${push} · uses action${breakdown}`;
   }
   if ('kind' in preview && preview.kind==='scorchingRay') {
     const {dice,sides,damageType}=preview.scorchingRay, {bonus,armorClass,bonusBreakdown}=preview.roll;
@@ -93,6 +93,7 @@ export function previewText(preview: ActionPreview): string {
     const units=preview.targets.map(target=>`${displayName(target.defId)} #${target.unitId}${target.unitId===preview.command.unitId?' (self)':target.side==='player'?' (ally)':''}: ${target.failedSaveFaces*5}% restrained`).join('; ');
     return `Entangle · tiles ${tiles} · ${units} · Dexterity save DC ${preview.dc}; success halves movement · until each unit ends its turn · uses action and 1 battle use`;
   }
+  if ('kind' in preview && preview.kind==='trippingStrike') return `Tripping Strike · d20 + ${preview.attackerPower} vs d20 + ${preview.defenderModifier}; ties resist · Prone: −4 AC vs melee until the target stands using its next move · no damage · uses action and 1 battle use`;
   if ('kind' in preview && preview.kind==='drivingBash') return `Driving Bash · d20 + ${preview.attackerPower} vs d20 + ${preview.defenderPower} · push to (${preview.push.to.x}, ${preview.push.to.y}) on a win · no damage · uses action`;
   if ('kind' in preview && preview.kind === 'taunt') return `Taunt · only target Fighter #${preview.sourceId} until target ends its next turn · uses action · no roll`;
   if ('kind' in preview && preview.kind === 'markTarget') return 'Mark Target · next player attack roll gains +2 accuracy and consumes Mark, including a miss · uses action · no damage or roll';
@@ -114,6 +115,8 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     }
     case 'saveRolled': return `${name(event.unitId)} ${event.saveKind==='reflex'?'Reflex':'Will'} save ${event.saved ? 'succeeds' : 'fails'} (${event.natural} + ${event.modifier} = ${event.total} vs DC ${event.dc} · ${saveFaceCounts(event.modifier,event.dc).savedFaces*5}% save chance)`;
     case 'pushContested': return `${name(event.targetId)} ${event.won?'is driven back':'resists Driving Bash'} (${event.attack} + ${event.attackerPower} vs ${event.defense} + ${event.defenderPower})`;
+    case 'tripContested': return `${name(event.targetId)} ${event.won?'is Prone (−4 AC vs melee)':'resists Tripping Strike'} (${event.attack} + ${event.attackerPower} vs ${event.defense} + ${event.defenderModifier})`;
+    case 'stoodFromProne': return `${name(event.unitId)} stands, using its move but keeping its action`;
     case 'weakened': return `${name(event.unitId)} Weakened by ${name(event.sourceId)} (−2 accuracy until its next turn ends or source/target defeat)`;
     case 'weakenedExpired': return `${name(event.unitId)} Weakened expires`;
     case 'temporaryHpGained': return `${name(event.unitId)} gains ${event.amount} temporary HP (False Life: ${event.natural} + ${event.levelBonus})`;
@@ -149,6 +152,7 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
     ...(source?[`Taunted by ${displayName(source.defId)} #${source.id} (only offensive target; expires after this unit’s next turn ends)`]:[]),
     ...(marker?[`Marked by Ranger #${marker.id} (+2 on next player attack roll; consumed even on miss; expires on source/target defeat)`]:[]),
     ...(pinner?[`${unit.movementBlock!.abilityId === 'ability:frost_snare' ? 'Snared by Mage' : 'Pinned by Ranger'} #${pinner.id} (movement blocked; no damage or roll; expires after this unit’s next turn ends or source/target defeat)`]:[]),
+    ...(unit.prone?['Prone (−4 AC vs melee; spends its next move to stand)']:[]),
     ...(unit.entangled?[`Entangle: ${unit.entangled.effect==='restrained'?'movement blocked':'half movement'} until this turn ends or source/target defeat`]:[]),
     ...(weakener?[`Weakened by Goblin Shaman #${weakener.id} (−2 accuracy; expires after this unit’s next turn ends or source/target defeat)`]:[]),
     ...(unit.defId==='fighter' && Object.values(session.catalog.abilities).some(a=>a.kind==='secondWind' && a.owners.includes(unit.defId))?[`Second Wind ${unit.secondWindUsed?'0':'1'}/1 use this battle`]:[])];

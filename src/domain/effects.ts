@@ -4,6 +4,7 @@ import { manhattanDistance } from './targeting.ts';
 import { scopedTotalDefenseProfile } from './totalDefense.ts';
 import { entangleSource, removeEntangled } from './entangle.ts';
 import { activeMageShield, clearDefeatedMageShield } from './mageShield.ts';
+import { removeProne } from './trippingStrike.ts';
 import type { BattleEvent, UnitState } from './types.ts';
 
 /** Supported runtime case only. Source and target are the same Fighter instance. */
@@ -104,6 +105,7 @@ export function removeWeakened(unit: UnitState): UnitState {
 /** All damage paths clean target/source defeat before adopting the next validated snapshot. */
 export function clearDefeatedControlEffects(units: readonly UnitState[], events: BattleEvent[]): UnitState[] {
   return units.map(unit => {
+    if (unit.prone && (unit.hp===0 || !units.some(u=>u.hp>0 && u.side==='player'))) unit=removeProne(unit);
     if (unit.weakenedBy !== undefined && !weakenedSource(unit, units)) {
       events.push({ type: 'weakenedExpired', unitId: unit.id, sourceId: unit.weakenedBy });
       unit = removeWeakened(unit);

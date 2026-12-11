@@ -39,6 +39,8 @@ function resultFor(event: BattleEvent) {
         ...(event.saveKind ? { saveKind:event.saveKind } : {}) };
     case 'pushContested':
       return { won:event.won, attack:event.attack, attackerPower:event.attackerPower, defense:event.defense, defenderPower:event.defenderPower };
+    case 'tripContested':
+      return { won:event.won, attack:event.attack, attackerPower:event.attackerPower, defense:event.defense, defenderModifier:event.defenderModifier };
     case 'missileRolled':
       return { missile: event.missile, natural: event.natural, damage: event.damage };
     case 'temporaryHpGained': return { temporaryHp:event.amount, natural:event.natural, levelBonus:event.levelBonus };
@@ -96,12 +98,17 @@ export class BattleLog {
       commandNumber,
       action: actionFor(first, this.displayName),
     };
+    let turnStart: LogContext | undefined;
     for (const event of events) {
+      if (event.type === 'turnStarted') {
+        turnStart = { round: event.round, actor: unit(event.unitId), commandNumber, action: { type: 'turnStart', label: 'Turn begins' } };
+      }
       const text = this.formatEvent(event, id => unit(id).name);
       if (!text) continue;
-      const eventContext: LogContext = event.type === 'turnStarted'
-        ? { round: event.round, actor: unit(event.unitId), commandNumber, action: { type: 'turnStart', label: 'Turn begins' } }
-        : context;
+      // Standing spends the incoming actor's move, not the actor ending the turn.
+      const eventContext = turnStart &&
+        (event.type === 'turnStarted' || (event.type === 'stoodFromProne' && event.unitId === turnStart.actor.id))
+        ? turnStart : context;
       const result = resultFor(event);
       this.entries.push({
         type: event.type, text, context: eventContext,
@@ -192,6 +199,8 @@ const categoryByEvent = {
   healed: 'damageHealing',
   saveRolled: 'statusSaves',
   pushContested: 'statusSaves',
+  tripContested: 'statusSaves',
+  stoodFromProne: 'statusSaves',
   weakened: 'statusSaves',
   weakenedExpired: 'statusSaves',
   guarded: 'statusSaves',

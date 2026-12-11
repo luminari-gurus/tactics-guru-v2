@@ -40,6 +40,10 @@ export type UnitState = {
   /** Scoped Entangle: independent of Pinning Shot/Frost Snare. */
   readonly entangled?: Entangled;
   readonly entangleUsed?: true;
+  /** Set after the single scoped attempt, whether won or resisted. */
+  readonly trippingStrikeUsed?: true;
+  /** Enemy is prone until entering its next turn; source death does not undo a completed trip. */
+  readonly prone?: { readonly sourceId: number; readonly castRound: number };
   /** One living opposing Shaman; expires at this target's next accepted turn end. */
   readonly weakenedBy?: number;
 } & ({ readonly side: 'player'; readonly defId: HeroId } | { readonly side: 'enemy'; readonly defId: EnemyId });
@@ -64,7 +68,7 @@ export type RejectionReason = 'malformedCommand' | 'invalidState' | 'battleOver'
   'unitDefeated' | 'notActiveUnit' | 'alreadyMoved' | 'outOfBounds' | 'sameCell' | 'notWalkable' |
   'occupied' | 'unreachable' | 'unsafePushElevation' | 'alreadyActed' | 'unknownAbility' | 'abilityNotOwned' |
   'wrongTargetKind' | 'missingTarget' | 'targetDefeated' | 'sameSide' | 'outOfRange' | 'blockedLos' | 'noVegetation' | 'noEntangleTargets' | 'wrongMissileCount' | 'targetsTooFarApart' |
-  'fullHealth' | 'useExhausted' | 'selfTargetRequired' | 'tauntedTargetRequired' | 'alreadyImmobilized' | 'immobilized' | 'ineligibleAlly' | 'immune' | 'noDraught';
+  'fullHealth' | 'useExhausted' | 'selfTargetRequired' | 'tauntedTargetRequired' | 'alreadyImmobilized' | 'alreadyProne' | 'immobilized' | 'ineligibleAlly' | 'immune' | 'noDraught';
 export type Rejection = { readonly ok: false; readonly reason: RejectionReason };
 export type CommandPreview = { readonly ok: true; readonly command: Command } | Rejection;
 export type AttackModifier = {
@@ -93,6 +97,9 @@ export type BattleEvent =
   | { readonly type: 'saveRolled'; readonly unitId: number; readonly natural: number; readonly modifier: number; readonly total: number; readonly dc: number; readonly saved: boolean; readonly saveKind?: 'reflex' }
   | { readonly type: 'pushContested'; readonly unitId:number; readonly targetId:number; readonly attack:number;
       readonly defense:number; readonly attackerPower:number; readonly defenderPower:number; readonly won:boolean }
+  | { readonly type: 'tripContested'; readonly unitId:number; readonly targetId:number; readonly attack:number;
+      readonly defense:number; readonly attackerPower:number; readonly defenderModifier:number; readonly won:boolean }
+  | { readonly type: 'stoodFromProne'; readonly unitId:number }
   | { readonly type: 'weakened' | 'weakenedExpired'; readonly unitId: number; readonly sourceId: number }
   | { readonly type: 'missileRolled'; readonly unitId: number; readonly targetId: number; readonly missile: number; readonly natural: number; readonly damage: number }
   | { readonly type: 'missileBlocked'; readonly unitId: number; readonly targetId: number; readonly missile: number }
