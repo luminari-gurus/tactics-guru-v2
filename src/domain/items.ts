@@ -5,7 +5,7 @@ import type { ContentCatalog, HeroId } from '../content/types';
 import { isIntegerIn } from './rng';
 import { HEALING_DRAUGHT_ID, itemCatalog, previousItemCatalog } from '../content/items';
 import { draughtsSpent, type DraughtLedger } from './draughts';
-import { readRewardOffer, rewardOffer, type RewardOffer, type RewardClaimIntent } from './rewards';
+import { itemCatalogIdentity, readRewardOffer, rewardOffer, type RewardOffer, type RewardClaimIntent } from './rewards';
 import { readRunState, runBoundaryId, transitionRun, deriveRunSeed, type RunDefinition, type RunState, type RunEvent } from './run';
 import { hasShape, isDenseArray } from './validation';
 
@@ -118,7 +118,7 @@ export function validShortRunEquipment(equipment: ItemOwnership['equipment'], ru
     claimed.add(rewardIndex);
     const boundary = { id: `${run.id}:reward:${rewardIndex}`, seed: deriveRunSeed(run.seed, 'reward', rewardIndex) };
     const exposed = (catalog: ItemCatalog) => rewardOffer(boundary, catalog)?.options[ordinal]?.itemId === instance.itemId;
-    if (!exposed(items) && !(items === itemCatalog && exposed(previousItemCatalog))) return false;
+    if (!exposed(items) && !(itemCatalogIdentity(items) === itemCatalogIdentity(itemCatalog) && exposed(previousItemCatalog))) return false;
   }
   return true;
 }

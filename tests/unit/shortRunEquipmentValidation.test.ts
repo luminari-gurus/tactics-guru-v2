@@ -139,6 +139,16 @@ describe('readRunItems admission', () => {
       authoredRun, runCatalog, itemCatalog).ok).toBe(true);
   });
 
+  it('admits legacy equipment with a content-equivalent current catalog', () => {
+    const run = runAtEncounter(1);
+    const cloned = structuredClone(itemCatalog);
+    expect(cloned).not.toBe(itemCatalog);
+    const legacy = [{ instanceId: `${run.id}:reward:0:option:0`, itemId: 'item:aiming_charm' as ItemId }];
+    const invalid = [{ instanceId: `${run.id}:reward:0:option:0`, itemId: 'item:warding_charm' as ItemId }];
+    expect(readRunItems(items(run, legacy), authoredRun, runCatalog, cloned).ok).toBe(true);
+    expect(readRunItems(items(run, invalid), authoredRun, runCatalog, cloned)).toEqual({ ok: false, reason: 'invalidOwnership' });
+  });
+
   it('rejects a still-pending reward instance', () => {
     const run = runAtEncounter(0);
     const [, second] = seededOptions(run, 0);
