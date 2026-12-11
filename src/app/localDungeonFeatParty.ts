@@ -16,7 +16,7 @@ import { localDungeonFeatContext, localDungeonFeatTestChoiceAuthority, localDung
   type LocalFeatStorage, type LocalFeatTestGrant } from '../persistence/localDungeonFeatAuthority';
 import { FALSE_LIFE_CANDIDATE } from '../domain/falseLife';
 import { SCORCHING_RAY_CANDIDATE } from '../domain/scorchingRay';
-import { isLocalDungeonFeatTestDepth, LOCAL_DUNGEON_FEAT_PRE_L6_XP_LIMIT, openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
+import { isLocalDungeonFeatTestDepth, openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
 import type { BattleDialogs } from '../ui/dialogs';
 import { renderDungeon, type DungeonPresentationMap, type DungeonPresentationSession } from '../ui/dungeon';
 import { DungeonMap } from '../ui/dungeonMap';
@@ -141,11 +141,11 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
   const current = () => {
     if (activity === 'closed' || !hasGrant()) return null;
     const read = writer.read();
-    // Inspection does not grant encounter entry. Only staged Fighter
-    // checkpoints can reach L8; Ranger remains capped at L6 and Mage at L5.
+    // Inspection does not grant encounter entry or an unsupported pick.
+    // An earned L6 Mage can still open Party alongside its allies. Only
+    // explicitly staged Fighter checkpoints can be inspected through L8.
     return read && isLocalDungeonFeatTestDepth(read.state.world) && read.state.party.every(hero=>
-      hero.xp < (hero.heroId==='fighter' ? CLASS_FEAT_XP_THRESHOLDS[8] :
-        hero.heroId==='ranger' ? CLASS_FEAT_XP_THRESHOLDS[6] : LOCAL_DUNGEON_FEAT_PRE_L6_XP_LIMIT)) ? read : null;
+      hero.xp < CLASS_FEAT_XP_THRESHOLDS[hero.heroId==='fighter' ? 8 : 6]) ? read : null;
   };
   const option: NonNullable<ReturnType<typeof localDungeonFeatTestChoiceAuthority>>['admitOption'] = (context, hero, id, text) =>
     Object.hasOwn(previewCards,id) && (activity === 'resting' || activity === 'confirming') && hasGrant()
