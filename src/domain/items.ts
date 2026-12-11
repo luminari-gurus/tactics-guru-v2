@@ -88,6 +88,7 @@ export function readRunItems(input: unknown, definition: RunDefinition, base: Co
   if (!run.ok) return failure('invalidItems');
   const owned = readItemOwnership(input.ownership, run.state.id, items);
   if (!owned.ok) return owned;
+  if (!validShortRunEquipment(owned.ownership.equipment, run.state, items)) return failure('invalidOwnership');
   let offer: RewardOffer | null = null;
   if (run.state.phase === 'reward') {
     const read = readRewardOffer(input.offer, run.state.pendingReward, items);

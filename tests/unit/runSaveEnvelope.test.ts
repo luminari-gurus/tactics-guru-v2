@@ -41,8 +41,8 @@ it('roundtrips timed stats in format 11, preserving partial coverage, and refuse
   expect(readRunSnapshot({ ...snapshot, stats: undefined }, runContext).ok).toBe(false);
 });
 
-it.each(['active', 'reward'])('loads the exact pre-consumable run %s save and preserves its pending offer or battle', phase => {
-  const text = readFileSync(`tests/fixtures/saves/issue-172/run-${phase}.json`, 'utf8');
+it('loads the exact pre-consumable reward save, preserves its pending offer and migrates to format 8', () => {
+  const text = readFileSync('tests/fixtures/saves/issue-172/run-reward.json', 'utf8');
   const previous = JSON.parse(text);
   expect(previous.format).toBe(7);
   const read = decodeRunSave(text, runContext); assert(read.ok);
@@ -50,14 +50,34 @@ it.each(['active', 'reward'])('loads the exact pre-consumable run %s save and pr
   const current = encodeRunSave(read.state, runContext); assert(current.ok);
   expect(JSON.parse(current.text).format).toBe(8);
   expect(decodeRunSave(current.text, runContext)).toEqual(read);
-  if (phase === 'reward') {
-    const run = new RunItemSession(read.state, runContext, null);
-    const offer = run.snapshot.items.offer!; expect(offer.version).toBe(1);
-    const claimed = run.dispatch({ ...run.boundary(), type: 'claimReward', offerId: offer.id, itemId: offer.options[0].itemId });
-    assert(claimed.ok); expect(claimed.state.run.phase).toBe('battle');
-    expect(claimed.state.offer).toBeNull();
-  }
+  const run = new RunItemSession(read.state, runContext, null);
+  const offer = run.snapshot.items.offer!; expect(offer.version).toBe(1);
+  // The historical offer exposes warding_charm at option 1 — the ordinal the current catalog also
+  // seeds for reward:0 at this run seed, so the claim stays legal under both item catalogs.
+  const claimed = run.dispatch({ ...run.boundary(), type: 'claimReward', offerId: offer.id, itemId: offer.options[1].itemId });
+  assert(claimed.ok); expect(claimed.state.run.phase).toBe('battle');
+  expect(claimed.state.offer).toBeNull();
   expect(decodeRunSave(JSON.stringify({ ...previous, digest: `sha256:${'0'.repeat(64)}` }), runContext)).toEqual({ ok: false, reason: 'corrupt' });
+});
+
+it('rejects the illegal synthetic active save bytes but migrates a legal option:1 in-memory format-7 active save', () => {
+  const text = readFileSync('tests/fixtures/saves/issue-172/run-active.json', 'utf8');
+  const previous = JSON.parse(text);
+  expect(previous.format).toBe(7);
+  // The synthetic warding_charm at option:0 matches no seeded offer under either catalog, so
+  // admission rejects the saved bytes with a valid digest.
+  expect(decodeRunSave(text, runContext)).toEqual({ ok: false, reason: 'invalidState' });
+  // Same bytes with the instance moved to the option:1 ordinal both catalogs seed for warding_charm.
+  const payload = structuredClone(previous.payload);
+  payload.items.ownership.equipment[0].instanceId = 'item-fixture:reward:0:option:1';
+  const { digest: _digest, ...body } = previous;
+  const legal = JSON.stringify({ ...body, payload, digest: hashJson({ ...body, payload }) });
+  const read = decodeRunSave(legal, runContext); assert(read.ok);
+  expect(read.state).toEqual(payload);
+  const current = encodeRunSave(read.state, runContext); assert(current.ok);
+  expect(JSON.parse(current.text).format).toBe(8);
+  expect(decodeRunSave(current.text, runContext)).toEqual(read);
+  expect(decodeRunSave(JSON.stringify({ ...JSON.parse(legal), digest: `sha256:${'0'.repeat(64)}` }), runContext)).toEqual({ ok: false, reason: 'corrupt' });
 });
 
 it('roundtrips enemy healing and active Weakened in a controlled run roster without relaxing hero-entry HP',()=>{
