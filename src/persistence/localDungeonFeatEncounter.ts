@@ -26,10 +26,10 @@ import { isDenseArray } from '../domain/validation';
 import { localDungeonFeatContext, localDungeonFeatTestRevisions, type LocalFeatStorage, type LocalFeatTestGrant } from './localDungeonFeatAuthority';
 
 const maxApproachSteps = 128, maxPlayerCommands = 512;
-// Development only; leave the first L7 checkpoint resting.
-const maxDepth = 5;
-const maxEntryXpExclusive = CLASS_FEAT_XP_THRESHOLDS[6];
-const maxAwardXpExclusive = CLASS_FEAT_XP_THRESHOLDS[7];
+// Development only; leave the first L8 checkpoint resting.
+const maxDepth = 6;
+const maxEntryXpExclusive = CLASS_FEAT_XP_THRESHOLDS[7];
+const maxAwardXpExclusive = CLASS_FEAT_XP_THRESHOLDS[8];
 
 export function isLocalDungeonFeatTestDepth(world: LocalDungeonFeatSnapshot['world']) {
   return world.depth >= 1 && world.depth <= maxDepth && world.depth === world.floors.length;
@@ -127,7 +127,7 @@ function restingVictory(scope: LocalDungeonFeatScope, snapshot: LocalDungeonFeat
 }
 
 /**
- * Detached, disposable dev witness on the first five floors. The source
+ * Detached, disposable dev witness on the first six floors. The source
  * has to be provisioned in this isolated store, still resting, and
  * independently admitted. Active state does not survive a reload; only a
  * fully adjudicated victory may publish a new resting checkpoint.
