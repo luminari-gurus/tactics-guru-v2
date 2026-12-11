@@ -274,9 +274,12 @@ party, revision update, arrival floor or active battle. The separate
 stair-arrival query takes that world on the source stair and returns only
 the new depth and floors. It seeds a floor only on first descent, keeps
 saved floors and loot on revisits, and adds no second step, pickup or enemy
-tick. The old wrappers still validate their transitions and own the
-revision update; the isolated bridge, victory settlement and first-L6
-checkpoint limit are unchanged.
+tick. Once the caller verifies a contact victory, a world-only projection
+can clear that slot and place the existing seeded ground reward on the
+contact tile without moving the party or advancing exploration. It does
+not adjudicate the battle, update the party or ownership, or admit a save.
+The old wrappers still validate their transitions and own revision updates;
+the isolated bridge and first-L6 checkpoint limit are unchanged.
 
 An uncommitted preview is disposable. A malformed replay, defeat, stale
 checkpoint or lost grant leaves the last resting save alone. A duplicate

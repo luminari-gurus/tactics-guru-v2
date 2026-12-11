@@ -2,7 +2,7 @@ import { assert, expect, it } from 'vitest';
 import { HERO_PROGRESSION } from '../../src/content/progression';
 import {
   acceptDungeonBattle, currentFloor, dungeonStairStatus, floorDescriptor, floorMap, freshLocalDungeon,
-  readDungeon, stepDungeon, travelDungeon, type DungeonState,
+  planDungeonContactVictory, readDungeon, stepDungeon, travelDungeon, type DungeonState,
 } from '../../src/domain/dungeon';
 import {
   ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, VAULT_DUNGEON_SLOT,
@@ -41,10 +41,25 @@ function win(state: DungeonState, slot: number) {
   const battle = reload(step(adjacent, contact));
   expect(battle.encounterEntry?.slot).toBe(slot);
   assert(battle.activeBattle);
-  return checkedDungeon(acceptDungeonBattle(battle, {
+  const won = checkedDungeon(acceptDungeonBattle(battle, {
     ...battle.activeBattle, outcome: 'playerWin',
     units: battle.activeBattle.units.map(unit => unit.side === 'enemy' ? { ...unit, hp: 0 } : unit),
   }));
+  const { id, seed, depth, floors } = adjacent;
+  const world = { id, seed, depth, floors };
+  const before = structuredClone(world);
+  // An already accepted result projects the same effects without marking the source world active.
+  const plan = planDungeonContactVictory(world, { contact, slot });
+  expect(plan).toEqual({ floors: won.floors });
+  expect(world).toEqual(before);
+  const floor = plan.floors[depth - 1], prior = floors[depth - 1];
+  expect(floor.position).toBe(prior.position);
+  expect(floor.exploration).toEqual({
+    ...prior.exploration, cleared: [...prior.exploration.cleared!, slot].sort((a, b) => a - b), active: null,
+  });
+  expect(floor.loot?.slice(0, -1)).toEqual(prior.loot ?? []);
+  expect(floor.loot?.at(-1)).toMatchObject({ cell: contact, slot, rewardIndex: prior.completed, remaining: 1 });
+  return won;
 }
 
 it('preserves the seeded vault frequency and guardian while adding an elite on each vault floor', () => {

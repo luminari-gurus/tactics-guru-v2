@@ -4,7 +4,7 @@ import { dungeonContent } from '../../src/content/dungeon';
 import { canonical, hashJson } from '../../src/domain/contentIdentity';
 import {
   acceptDungeonBattle, dungeonBattle, collectableDungeonLoot, currentFloor, dungeonBoundary, dungeonItem, dungeonLootReward,
-  dungeonOffer, floorMap, readDungeon, startDungeonBattle, stepDungeon, type DungeonLoot, type DungeonState,
+  dungeonOffer, floorMap, readDungeon, settleWonDungeonEncounter, startDungeonBattle, stepDungeon, type DungeonLoot, type DungeonState,
 } from '../../src/domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { neighbors } from '../../src/domain/exploration';
@@ -136,7 +136,13 @@ describe('seeded dungeon ground loot', () => {
     assert(witness);
     const final = dispatch(witness.snapshot.activeBattle, witness.command, dungeonBattle(witness.snapshot)!.catalog);
     assert(final.ok);
-    const source = checkedDungeon(acceptDungeonBattle(witness.snapshot, final.state));
+    const entry = witness.snapshot;
+    for (const rejected of [entry.activeBattle!, { ...final.state, seed: (final.state.seed + 1) >>> 0 }]) {
+      expect(settleWonDungeonEncounter(entry, rejected, entry.party, entry.ownership)).toEqual({ ok: false, reason: 'staleBoundary' });
+    }
+    const maxRevision = { ...entry, revision: Number.MAX_SAFE_INTEGER };
+    expect(settleWonDungeonEncounter(maxRevision, final.state, entry.party, entry.ownership)).toEqual({ ok: false, reason: 'resourceLimit' });
+    const source = checkedDungeon(acceptDungeonBattle(entry, final.state));
     const loot = currentFloor(source).loot;
     const start = currentFloor(source);
     expect(source.phase).toBe('ready');
