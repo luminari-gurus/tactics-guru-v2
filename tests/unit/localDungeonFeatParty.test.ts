@@ -18,7 +18,7 @@ import { CLEAVE_CANDIDATE } from '../../src/domain/cleave';
 import { DRIVING_BASH_CANDIDATE } from '../../src/domain/drivingBash';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { clearedDungeonSlots, dungeonSeed, initializeDungeonBattle, stepDungeon } from '../../src/domain/dungeon';
-import { VAULT_DUNGEON_SLOT } from '../../src/domain/dungeonEncounters';
+import { encounterBattleCatalog, VAULT_DUNGEON_SLOT } from '../../src/domain/dungeonEncounters';
 import { MAGE_SHIELD, MAGE_SHIELD_CANDIDATE, scopedMageShieldProfile } from '../../src/domain/mageShield';
 import { scopedTotalDefenseProfile, TOTAL_DEFENSE } from '../../src/domain/totalDefense';
 import { progressHero } from '../../src/domain/progression';
@@ -31,6 +31,7 @@ import { TRIPPING_STRIKE, TRIPPING_STRIKE_CANDIDATE, scopedTrippingStrikeProfile
 import { WEAPON_SPECIALIZATION, ownsWeaponSpecializationCatalog } from '../../src/domain/weaponSpecialization';
 import { BattleDialogs } from '../../src/ui/dialogs';
 import { approachLocalFeatEncounter, descendLocalFeatJourney, playLocalFeatEncounter } from '../helpers/localDungeonFeatJourney';
+import { planDetachedLocalFeatContact, planDetachedLocalFeatRest } from '../helpers/detachedLocalFeatPlan';
 import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
 import { playerDecision } from '../helpers/playerPolicy';
 
@@ -45,9 +46,11 @@ function setup() {
   vi.stubGlobal('CSS',{escape:(id:string)=>id});
   let pause: Promise<void> | undefined;
   let waiting = false;
+  const lockRequests: string[] = [];
   vi.stubGlobal('navigator',{locks:{
     async request(name:string,options:unknown,invoke:(lock:object)=>unknown) {
       expect(options).toEqual({ifAvailable:true});
+      lockRequests.push(name);
       if (name===DUNGEON_KEYS.primary && pause) { waiting=true;await pause;waiting=false; }
       return await invoke({name});
     },
@@ -60,7 +63,7 @@ function setup() {
     controlsRoot:make('div') as unknown as HTMLDivElement,
     render:vi.fn(),fitPendingViewport:vi.fn(),
   };
-  return { ...dom, root, dialogs, button:(id:string)=>dom.document.querySelector('#'+id), primaryWaiting:()=>waiting,
+  return { ...dom, root, dialogs, lockRequests, button:(id:string)=>dom.document.querySelector('#'+id), primaryWaiting:()=>waiting,
     hold:()=>{let resolve!:()=>void;pause=new Promise<void>(done=>{resolve=done;});
       return ()=>{pause=undefined;resolve();};},
     view:{root:root as unknown as HTMLElement, dialogs, map, tools:make('div') as unknown as HTMLElement},
@@ -564,8 +567,20 @@ it('atomically earns L4 then L5 on real floors and retains only the saved Fighte
   expect(before.heroes.map(({xp})=>xp)).toEqual([245,245,0]);
   const stairs=descendLocalFeatJourney(before.snapshot), entry=approachLocalFeatEncounter(stairs.snapshot);
   const cross=[...stairs.path,...entry.path], savedBytes=target.inspectBytes();
+  const priorLockCount=ui.lockRequests.length;
   expect(entry.entry.depth).toBe(2);
-  expect(host.beginEncounter(stairs.path)).toBeNull();
+  for (const rejected of [stairs.path, [Number.NaN], [...cross, cross.at(-1)!]]) {
+    expect(planDetachedLocalFeatContact(before.snapshot,rejected)).toBeNull();
+    expect(host.beginEncounter(rejected)).toBeNull();
+  }
+  const detached=planDetachedLocalFeatContact(before.snapshot,cross);
+  assert(detached);
+  expect(detached.contact).toEqual(entry.entry.encounterEntry);
+  expect(detached.world).toMatchObject({depth:2,phase:'ready',activeBattle:null,battlefield:null});
+  expect(detached.world).not.toHaveProperty('encounterEntry');
+  expect(detached.world.revision).toBe(entry.entry.revision);
+  expect(ui.lockRequests).toHaveLength(priorLockCount);
+  expect(target.inspectBytes()).toEqual(savedBytes);
   const abandoned=host.beginEncounter(cross); assert(abandoned);
   abandoned.discard();
   expect(await abandoned.finish([])).toBe('stale');
@@ -581,6 +596,25 @@ it('atomically earns L4 then L5 on real floors and retains only the saved Fighte
   expect(staged.catalog.abilities[TOTAL_DEFENSE.id]).toBeUndefined();
   const victory=playLocalFeatEncounter(staged);
   expect(victory.state.outcome).toBe('playerWin');
+  const { geometry }=detached;
+  const context=localDungeonFeatContext(scope,before.snapshot);
+  const base={...encounterBattleCatalog(geometry.selection), maps:{...geometry.baseline.maps,[geometry.map.id]:geometry.map}, enemies:geometry.baseline.enemies};
+  const projected=projectClassFeatBattle({...context,checkpoint},
+    {context,checkpoint,phase:before.snapshot.world.phase,hasActiveBattle:false,featText:before.snapshot.featText,party:before.snapshot.party},
+    base, {ownership:detached.world.ownership,items:dungeonContent.items});
+  assert(projected);
+  const initial=initializeDungeonBattle(geometry.map.id,geometry.seed,projected.catalog,projected.party,detached.world.ownership,true);
+  assert(initial);
+  expect(initial).toEqual(staged.initial);
+  expect(playLocalFeatEncounter({initial,catalog:projected.catalog})).toEqual(victory);
+  expect(planDetachedLocalFeatRest(detached,initial)).toBeNull();
+  const proposedWorld=planDetachedLocalFeatRest(detached,victory.state);
+  assert(proposedWorld);
+  const exhausted=planDetachedLocalFeatContact({...before.snapshot,
+    world:{...before.snapshot.world,revision:Number.MAX_SAFE_INTEGER-cross.length}},cross);
+  assert(exhausted);
+  expect(exhausted.world.revision).toBe(Number.MAX_SAFE_INTEGER);
+  expect(planDetachedLocalFeatRest(exhausted,victory.state)).toBeNull();
   const release=ui.hold(), settling=staged.finish(victory.commands);
   try {
     await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
@@ -595,6 +629,10 @@ it('atomically earns L4 then L5 on real floors and retains only the saved Fighte
   expect(await crossing.finish(victory.commands)).toBe('committed');
   expect(await racing.finish(victory.commands)).toBe('stale');
   const second=read();
+  const pair=[DUNGEON_KEYS.primary+':writer',DUNGEON_KEYS.primary];
+  expect(ui.lockRequests.slice(priorLockCount)).toEqual([...pair,...pair]); // Revoked attempt, then accepted write.
+  expect(second.snapshot.world).toEqual(proposedWorld);
+  expect(second.text).toBe(encodeLocalDungeonFeatSnapshot({...second.snapshot,world:proposedWorld},scope));
   expect(second.snapshot.world).toMatchObject({depth:2,revision:before.snapshot.world.revision+1,phase:'ready',activeBattle:null,battlefield:null});
   expect(second.snapshot.world.floors.map(({completed})=>completed)).toEqual([4,1]);
   expect(second.heroes.map(({xp})=>xp)).toEqual([275,275,0]);
