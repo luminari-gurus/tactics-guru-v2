@@ -18,6 +18,7 @@ import type { AbilityId, BattleState, Command } from '../../src/domain/types';
 import { WEAPON_SPECIALIZATION } from '../../src/domain/weaponSpecialization';
 import { abilityPresentation } from '../../src/phaser/abilityPresentation';
 import { actionCommand, ownedAbilities } from '../../src/ui/battleActions';
+import { BattleLog } from '../../src/ui/battleLog';
 import { eventText, previewText, unitFeedback } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
 
@@ -214,6 +215,13 @@ it.each([false,true])('automatically stands at next turn (initiative wrap %s), l
     const active=state.initiative[state.activeIndex], transition=use(state,{type:'endTurn',unitId:active},catalog);
     if(transition.state.initiative[transition.state.activeIndex]===4) {
       expect(transition.events.at(-1)).toEqual({type:'stoodFromProne',unitId:4});
+      const log=new BattleLog(state,false,String,eventText);
+      log.append(state,transition.events);
+      const [started,standing]=log.snapshot().entries.slice(-2);
+      expect(started.type).toBe('turnStarted');
+      expect(standing.type).toBe('stoodFromProne');
+      expect(standing.context).toEqual(started.context);
+      expect(standing.context).toMatchObject({round:transition.state.round,actor:{id:4},action:{type:'turnStart'}});
       expect(abilityPresentation(transition.events,catalog).feedback).toContainEqual({unitId:4,kind:'guard',text:'Stands · movement spent'});
       witnessed=true;
     } else expect(unit(transition.state,4).prone).toBeDefined();
