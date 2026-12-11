@@ -6,7 +6,11 @@ import type { BattleState } from '../../src/domain/types';
 import { contentVersion } from '../../src/domain/battle';
 import { RULE_BOUNDS } from '../../src/domain/constants';
 import { seedRng } from '../../src/domain/rng';
-import { previewMovement, previewMove, moveUnit } from '../../src/domain/grid';
+import { previewMovement, previewMove, previewMovePosition, moveUnit } from '../../src/domain/grid';
+import * as grid from '../../src/domain/grid';
+import { planEnemyTurn } from '../../src/domain/ai';
+import { previewTacticalPlan } from '../../src/domain/tacticalPlan';
+import { enemyThreats } from '../../src/domain/threat';
 // contentVersion hashes each catalog object once, so map edits are applied before the hash.
 function fixture(edit: (cells: { elevation: number; terrainId: import('../../src/content/types').TerrainId }[]) => void = () => {}) {
   const catalog: ContentCatalog = JSON.parse(JSON.stringify(catalogFixture));
@@ -54,6 +58,35 @@ it('moves atomically, derives current occupancy and rejects stale overlapping sn
   const occupied={...state,units:[state.units[0],{...state.units[1],cell:{x:1,y:0}}]};
   expect(previewMove(occupied,command(1,0),catalog)).toEqual({ok:false,reason:'occupied'});
   expect(state.units[0].cell).toEqual({x:0,y:0});
+});
+
+it('projects the checked spatial result without authoring a move event or changing the input', () => {
+  const {catalog,state}=fixture(); const before=structuredClone(state), move=command(1,1);
+  const projected=previewMovePosition(state,move,catalog), resolved=moveUnit(state,move,catalog);
+  assert(projected.ok && resolved.ok);
+  expect(projected).toEqual({ok:true,preview:previewMove(state,move,catalog),projectedState:resolved.state});
+  expect(projected.preview.path).toEqual([{x:0,y:0},{x:1,y:0},{x:1,y:1}]);
+  expect(projected.projectedState).toEqual({...before,commandCount:1,units:[{...before.units[0],cell:move.to,hasMoved:true},before.units[1]]});
+  expect(resolved.events).toEqual([{type:'moved',unitId:1,path:projected.preview.path}]);
+  Reflect.set(projected.projectedState.units[1].cell,'x',0);
+  expect(state).toEqual(before);
+  expect(previewMovePosition(state,command(3,2),catalog)).toEqual({ok:false,reason:'occupied'});
+});
+
+it('plans a player follow-up, enemy turn and threat without invoking the movement resolver', () => {
+  const {catalog,state}=fixture(), before=structuredClone(state);
+  const resolver=vi.spyOn(grid,'moveUnit').mockImplementation(()=>{throw Error('preview must not resolve a move');});
+  try {
+    const strike={type:'useAbility',unitId:1,abilityId:'ability:basic_attack',target:{unitId:2}} as const;
+    expect(previewTacticalPlan(state,command(3,1),strike,catalog)).toMatchObject({ok:true});
+    expect(previewTacticalPlan({...state,commandCount:RULE_BOUNDS.commandCount.max-1},command(3,1),strike,catalog))
+      .toEqual({ok:false,reason:'commandLimit'});
+    const enemy=planEnemyTurn({...state,activeIndex:1},2,catalog); assert(enemy.ok);
+    expect(enemy.commands.map(step=>step.type)).toEqual(['move','useAbility','endTurn']);
+    expect(enemyThreats(state,catalog)).toEqual({ok:true,targets:[1],threats:[{targetId:1,enemyIds:[2]}]});
+    expect(resolver).not.toHaveBeenCalled();
+    expect(state).toEqual(before);
+  } finally {resolver.mockRestore();}
 });
 
 it('uses weighted shortest routes, exact allowance and zero Jump on flat ground', () => {

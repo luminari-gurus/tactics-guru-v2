@@ -1,7 +1,7 @@
 import type { ContentCatalog } from '../content/types';
 import { readBattleState } from './battle';
 import { previewAbility } from './combat';
-import { moveUnit, previewMovement } from './grid';
+import { previewMovePosition, previewMovement } from './grid';
 import type { BattleState, Rejection } from './types';
 
 export type Threat = { readonly targetId: number; readonly enemyIds: readonly number[] };
@@ -26,8 +26,8 @@ export function enemyThreats(input: BattleState, catalog: ContentCatalog): { rea
     const reach = previewMovement(hypothetical, enemy.id, catalog);
     if (reach.ok) for (const {cell, cost} of reach.cells) {
       if (!cost) continue;
-      const result = moveUnit(hypothetical, {type:'move', unitId:enemy.id, to:cell}, catalog);
-      if (result.ok) positions.push(result.state);
+      const result = previewMovePosition(hypothetical, {type:'move', unitId:enemy.id, to:cell}, catalog);
+      if (result.ok) positions.push(result.projectedState);
     }
     const abilities = Object.values(catalog.abilities).filter(a => (a.kind === 'attack' || a.kind === 'shieldBash' || a.kind === 'weakeningHex') && a.owners.includes(enemy.defId));
     for (const position of positions) for (const hero of state.units) {

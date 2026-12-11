@@ -7,6 +7,8 @@ import type { BattleState, Command, CommandResult, Rejection } from './types';
 
 type ReachableCell = { readonly cell: CellPosition; readonly cost: number };
 type Route = ReachableCell & { readonly path: readonly CellPosition[] };
+type MovePreview = { readonly ok: true; readonly command: Extract<Command, {type:'move'}>;
+  readonly path: readonly CellPosition[]; readonly cost: number };
 const key = (cell: CellPosition): string => `${cell.x},${cell.y}`;
 const compare = (a: ReachableCell, b: ReachableCell): number => a.cost - b.cost || a.cell.y - b.cell.y || a.cell.x - b.cell.x;
 /** Occupancy is derived from the current validated snapshot, never cached separately. */
@@ -50,7 +52,8 @@ export function previewMovement(state: unknown, unitId: number, catalog: Content
   if (unit.entangled?.effect==='restrained' || movementBlockSource(unit, checked.state.units)) return { ok: true, cells: [{ cell: { ...unit.cell }, cost: 0 }] };
   return { ok: true, cells: [...search(checked.state, unitId, catalog).values()].sort(compare).map(({ cell, cost }) => ({ cell, cost })) };
 }
-export function previewMove(state: unknown, input: unknown, catalog: ContentCatalog): { readonly ok: true; readonly command: Extract<Command, {type: 'move'}>; readonly path: readonly CellPosition[]; readonly cost: number } | Rejection {
+function checkedMove(state: unknown, input: unknown, catalog: ContentCatalog):
+  { readonly ok: true; readonly snapshot: BattleState; readonly preview: MovePreview } | Rejection {
   const intent = previewCommand(state, input, catalog);
   if (!intent.ok) return intent;
   if (intent.command.type !== 'move') return { ok: false, reason: 'malformedCommand' };
@@ -67,14 +70,28 @@ export function previewMove(state: unknown, input: unknown, catalog: ContentCata
   if (snapshot.units.some(u => u.hp > 0 && u.id !== unit.id && key(u.cell) === key(to))) return { ok: false, reason: 'occupied' };
   const route = search(snapshot, unit.id, catalog).get(key(to));
   if (!route) return { ok: false, reason: 'unreachable' };
-  return { ok: true, command, path: route.path, cost: route.cost };
+  return { ok: true, snapshot, preview: { ok: true, command, path: route.path, cost: route.cost } };
 }
-/** Resolve a move as one fresh snapshot plus its path event; no RNG draws. */
+export function previewMove(state: unknown, input: unknown, catalog: ContentCatalog): MovePreview | Rejection {
+  const checked = checkedMove(state, input, catalog);
+  return checked.ok ? checked.preview : checked;
+}
+
+/** Spatial lookahead for ability, threat, and AI queries. Never resolves a move's effects.
+ * The projected snapshot uses the normal command budget and moved flag for follow-up legality. */
+export function previewMovePosition(state: unknown, input: unknown, catalog: ContentCatalog) {
+  const checked = checkedMove(state, input, catalog); if (!checked.ok) return checked;
+  const { snapshot, preview } = checked;
+  const { unitId, to } = preview.command;
+  const projectedState: BattleState = { ...snapshot, commandCount: snapshot.commandCount + 1,
+    units: snapshot.units.map(u => u.id === unitId ? { ...u, cell: { ...to }, hasMoved: true } : u) };
+  return { ok: true, projectedState, preview } as const;
+}
+
+/** Resolve the accepted move. Replay and undo must use this boundary, not spatial lookahead. */
 export function moveUnit(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
-  const preview = previewMove(state, input, catalog); if (!preview.ok) return preview;
-  const checked = readBattleState(state, catalog); if (!checked.ok) return checked;
-  const snapshot = checked.state;
-  return { ok: true, state: { ...snapshot, commandCount: snapshot.commandCount + 1,
-    units: snapshot.units.map(u => u.id === preview.command.unitId ? { ...u, cell: { ...preview.command.to }, hasMoved: true } : u) },
+  const moved = previewMovePosition(state, input, catalog); if (!moved.ok) return moved;
+  const { projectedState, preview } = moved;
+  return { ok: true, state: projectedState,
     events: [{ type: 'moved', unitId: preview.command.unitId, path: preview.path }] };
 }
