@@ -8,6 +8,10 @@ import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatP
 import { decodeClassFeatSave, encodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
 import { initializeDungeonBattle, planDungeonContactVictory, planDungeonReadyStep, planDungeonStairArrival,
   resolveDungeonEncounterGeometry } from '../domain/dungeon';
+import { ownsCleaveCatalog } from '../domain/cleave';
+import { scopedDrivingBashProfile } from '../domain/drivingBash';
+import { scopedEntangleProfile } from '../domain/entangle';
+import { scopedManyshotProfile } from '../domain/manyshot';
 import { scopedFalseLifeBonus } from '../domain/falseLife';
 import { ownsFighterL4Catalog } from '../domain/fighterL4Scope';
 import { encounterBattleCatalog } from '../domain/dungeonEncounters';
@@ -22,10 +26,10 @@ import { isDenseArray } from '../domain/validation';
 import { localDungeonFeatContext, localDungeonFeatTestRevisions, type LocalFeatStorage, type LocalFeatTestGrant } from './localDungeonFeatAuthority';
 
 const maxApproachSteps = 128, maxPlayerCommands = 512;
-// Development only; leave the first L6 checkpoint resting for Party picks.
-const maxDepth = 4;
-const maxEntryXpExclusive = CLASS_FEAT_XP_THRESHOLDS[5];
-const maxAwardXpExclusive = CLASS_FEAT_XP_THRESHOLDS[6];
+// Development only; leave the first L7 checkpoint resting.
+const maxDepth = 5;
+const maxEntryXpExclusive = CLASS_FEAT_XP_THRESHOLDS[6];
+const maxAwardXpExclusive = CLASS_FEAT_XP_THRESHOLDS[7];
 
 export function isLocalDungeonFeatTestDepth(world: LocalDungeonFeatSnapshot['world']) {
   return world.depth >= 1 && world.depth <= maxDepth && world.depth === world.floors.length;
@@ -123,7 +127,7 @@ function restingVictory(scope: LocalDungeonFeatScope, snapshot: LocalDungeonFeat
 }
 
 /**
- * Detached, disposable dev witness on the first four floors. The source
+ * Detached, disposable dev witness on the first five floors. The source
  * has to be provisioned in this isolated store, still resting, and
  * independently admitted. Active state does not survive a reload; only a
  * fully adjudicated victory may publish a new resting checkpoint.
@@ -167,7 +171,8 @@ export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, exp
       // This scope's detached catalog is recursively frozen before issuance;
       // cloning it would lose the capability needed for legal preview casts.
       catalog: scopedMageShieldProfile(catalog) || scopedScorchingRayProfile(catalog) || scopedFalseLifeBonus(catalog)!==undefined ||
-        ownsFighterL4Catalog(catalog) || ownsRangerL4Catalog(catalog)
+        ownsFighterL4Catalog(catalog) || ownsRangerL4Catalog(catalog) || ownsCleaveCatalog(catalog) ||
+        scopedDrivingBashProfile(catalog) || scopedManyshotProfile(catalog) || scopedEntangleProfile(catalog)
         ? catalog : structuredClone(catalog),
       kind: selection.kind,
       async finish(commands: unknown) {

@@ -14,13 +14,14 @@ import { rollDie } from '../../src/domain/rng';
 import { dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { AbilityId, BattleEvent, Command } from '../../src/domain/types';
 import { previewAbility, previewAttack } from '../../src/domain/combat';
-import { CLEAVE_CANDIDATE } from '../../src/domain/cleave';
-import { DRIVING_BASH_CANDIDATE } from '../../src/domain/drivingBash';
+import { CLEAVE_CANDIDATE, ownsCleaveCatalog } from '../../src/domain/cleave';
+import { DRIVING_BASH, DRIVING_BASH_CANDIDATE, scopedDrivingBashProfile } from '../../src/domain/drivingBash';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
-import { clearedDungeonSlots, dungeonBattle, dungeonSeed, initializeDungeonBattle, settleWonDungeonEncounter, stepDungeon } from '../../src/domain/dungeon';
+import { clearedDungeonSlots, dungeonBattle, dungeonSeed, floorDescriptor, floorMap, initializeDungeonBattle, settleWonDungeonEncounter, stepDungeon } from '../../src/domain/dungeon';
 import { hashCanonical, hashJson } from '../../src/domain/contentIdentity';
+import { freshSafeExploration } from '../../src/domain/dungeonSpawn';
 import { settleDraughts } from '../../src/domain/items';
-import { encounterBattleCatalog, VAULT_DUNGEON_SLOT } from '../../src/domain/dungeonEncounters';
+import { encounterBattleCatalog, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, VAULT_DUNGEON_SLOT } from '../../src/domain/dungeonEncounters';
 import { MAGE_SHIELD, MAGE_SHIELD_CANDIDATE, scopedMageShieldProfile } from '../../src/domain/mageShield';
 import { scopedTotalDefenseProfile, TOTAL_DEFENSE } from '../../src/domain/totalDefense';
 import { progressHero } from '../../src/domain/progression';
@@ -260,7 +261,10 @@ it.each([[CLEAVE_CANDIDATE,'Cleave'],[DRIVING_BASH_CANDIDATE,'Driving Bash']] as
   expect(await writer.commit(before.checkpoint,()=>text,()=>true)).toBe('committed');
   const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,()=>true);
   const host=mount();assert(host);
-  expect(host.beginEncounter(approachLocalFeatEncounter(fixture.snapshot).path)).toBeNull(); // A staged L6 Party still cannot open a combat preview.
+  const unpicked=host.beginEncounter(approachLocalFeatEncounter(fixture.snapshot).path); assert(unpicked);
+  expect(ownsCleaveCatalog(unpicked.catalog)).toBe(false);
+  expect(scopedDrivingBashProfile(unpicked.catalog)).toBeNull();
+  unpicked.discard();
   button('dungeon-hero-fighter')!.click();
   const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
   const sheet=dialog.querySelector('.dungeon-sheet');assert(sheet);
@@ -729,8 +733,6 @@ it('atomically earns L4 then L5 on real floors and retains only the saved Fighte
   expect(openLocalDungeonFeatTestEncounter(target.storage,scope,checkpointL5,remaining,grant)).toBeNull();
   const fourth=descendLocalFeatJourney(l5Win.snapshot), fourthBattle=approachLocalFeatEncounter(fourth.snapshot);
   expect(isLocalDungeonFeatTestDepth(fourth.snapshot.world)).toBe(true);
-  expect(isLocalDungeonFeatTestDepth({...fourth.snapshot.world,depth:5,
-    floors:[...fourth.snapshot.world.floors,fourth.snapshot.world.floors[3]]})).toBe(false);
   const fourthBytes=target.inspectBytes(), fourthPath=[...fourth.path,...fourthBattle.path];
   expect(host.beginEncounter(fourth.path)).toBeNull();
   const fourthPreview=host.beginEncounter(fourthPath); assert(fourthPreview);
@@ -774,7 +776,7 @@ it('inspects an L5 Mage and previews a safe encounter without publishing it',asy
   host.dispose();
 });
 
-it('awards and stops at the first L6 victory from a staged near-threshold L5 checkpoint',async()=>{
+it('awards L6 from a staged near-threshold L5 checkpoint and preserves actual HP on continuation',async()=>{
   const ui=setup(), {target,read}=await fresh(), {button,dialogs}=ui;
   const writer=localDungeonFeatTestRevisions(target.storage,scope); assert(writer);
   const initial=writer.read(); assert(initial);
@@ -827,8 +829,12 @@ it('awards and stops at the first L6 victory from a staged near-threshold L5 che
   expect(mage).not.toContain('Choose Mage feat');
   button('dungeon-sheet-close')!.click();
   const continuedPath=approachLocalFeatEncounter({...l6.snapshot,party}).path, untouched=target.inspectBytes();
-  expect(host.beginEncounter(continuedPath)).toBeNull();
-  expect(openLocalDungeonFeatTestEncounter(target.storage,scope,ready.checkpoint,continuedPath,()=>true)).toBeNull();
+  const continued=host.beginEncounter(continuedPath); assert(continued);
+  expect(continued.initial.units.filter(unit=>unit.side==='player').map(({defId,hp})=>[defId,hp])).toEqual([['ranger',37],['mage',31]]);
+  expect(scopedFalseLifeBonus(continued.catalog)).toBe(6);
+  expect(continued.catalog.abilities['ability:magic_missile']).toMatchObject({casterLevel:6});
+  continued.discard();
+  expect(writer.read()?.checkpoint).toBe(ready.checkpoint);
   expect(target.inspectBytes()).toEqual(untouched);
   host.dispose();
 });
@@ -963,8 +969,7 @@ it.each([[MANYSHOT_CANDIDATE,'Manyshot',MANYSHOT.id],[ENTANGLE_CANDIDATE,'Entang
   const ui=setup(),{target,read}=await fresh(),{button,dialogs}=ui;
   const writer=localDungeonFeatTestRevisions(target.storage,scope);assert(writer);
   const before=writer.read(); assert(before);
-  // Test fixture only: staging a canonical resting L6 checkpoint does not
-  // assert that a player can earn L6 through the current dev encounter bridge.
+  // Staged fixture to qualify the pair independently of the earned journey.
   const fixture=read(), party=fixture.snapshot.party.map(hero=>hero.heroId==='ranger'?{...hero,xp:840}:hero);
   const context={...scope,revision:1,party:party.map(({heroId,xp})=>({heroId,xp}))};
   const feats=encodeClassFeatSave(fixture.ledgers.map(ledger=>ledger.heroId==='ranger'?{...ledger,xp:840,picks:[
@@ -975,7 +980,10 @@ it.each([[MANYSHOT_CANDIDATE,'Manyshot',MANYSHOT.id],[ENTANGLE_CANDIDATE,'Entang
   expect(await writer.commit(before.checkpoint,()=>text,()=>true)).toBe('committed');
   const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,()=>true);
   const host=mount();assert(host);
-  expect(host.beginEncounter(approachLocalFeatEncounter(fixture.snapshot).path)).toBeNull();
+  const unpicked=host.beginEncounter(approachLocalFeatEncounter(fixture.snapshot).path); assert(unpicked);
+  expect(scopedManyshotProfile(unpicked.catalog)).toBeNull();
+  expect(scopedEntangleProfile(unpicked.catalog)).toBeNull();
+  unpicked.discard();
   button('dungeon-hero-ranger')!.click();
   const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
   const sheet=dialog.querySelector('.dungeon-sheet');assert(sheet);
@@ -1068,4 +1076,120 @@ it.each([[MANYSHOT_CANDIDATE,'Manyshot',MANYSHOT.id],[ENTANGLE_CANDIDATE,'Entang
     accepted=true;break;
   }
   expect(accepted).toBe(true);
+});
+
+it.each([
+  ['fighter', CLEAVE_CANDIDATE],
+  ['fighter', DRIVING_BASH_CANDIDATE],
+  ['ranger', MANYSHOT_CANDIDATE],
+  ['ranger', ENTANGLE_CANDIDATE],
+] as const)('opens only the issued %s L6 profile for %s after a carried L4 pick',async(heroId,candidateId)=>{
+  setup();
+  const {target,read}=await fresh(), fixture=read();
+  const writer=localDungeonFeatTestRevisions(target.storage,scope); assert(writer);
+  const origin=writer.read(); assert(origin);
+  const prior=heroId==='fighter'
+    ? ['class-feat:fighter:second-wind','class-feat:fighter:taunt'] as const
+    : ['class-feat:ranger:mark-target','class-feat:ranger:pinning-shot'] as const;
+  const party=fixture.snapshot.party.map(hero=>hero.heroId===heroId?{...hero,xp:840}:hero);
+  const context={...scope,revision:1,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const feats=encodeClassFeatSave(fixture.ledgers.map(ledger=>ledger.heroId===heroId?{...ledger,xp:840,picks:[
+    {earnedTier:2,candidateId:prior[0]}, {earnedTier:4,candidateId:prior[1]}, {earnedTier:6,candidateId},
+  ]}:ledger),context); assert(feats.ok);
+  const text=encodeLocalDungeonFeatSnapshot({...fixture.snapshot,party,featText:feats.text,world:{...fixture.snapshot.world,revision:1}},scope);
+  assert(text);
+  expect(await writer.commit(origin.checkpoint,()=>text,()=>true)).toBe('committed');
+  const current=writer.read(); assert(current);
+  const before=target.inspectBytes();
+  const path=approachLocalFeatEncounter(fixture.snapshot).path;
+  const encounter=openLocalDungeonFeatTestEncounter(target.storage,scope,current.checkpoint,path,()=>true);
+  assert(encounter);
+  const {catalog}=encounter;
+  expect(Object.isFrozen(catalog.maps[encounter.initial.mapId].cells[0])).toBe(true);
+  expect(ownsCleaveCatalog(catalog)).toBe(candidateId===CLEAVE_CANDIDATE);
+  expect(scopedDrivingBashProfile(catalog)).toBe(candidateId===DRIVING_BASH_CANDIDATE?DRIVING_BASH:null);
+  expect(scopedManyshotProfile(catalog)).toBe(candidateId===MANYSHOT_CANDIDATE?MANYSHOT:null);
+  expect(scopedEntangleProfile(catalog)).toBe(candidateId===ENTANGLE_CANDIDATE?ENTANGLE:null);
+  expect(catalog.abilities[TOTAL_DEFENSE.id]).toBeUndefined();
+  expect(catalog.abilities['ability:rapid_shot']).toBeUndefined();
+  expect(target.inspectBytes()).toEqual(before);
+});
+
+it.each([4,5])('checks staged floor %s crossings against the L7 witness bounds',async(depth)=>{
+  const runSeed=73, ui=setup(), {target,read}=await fresh(runSeed);
+  const fixture=read(), writer=localDungeonFeatTestRevisions(target.storage,scope); assert(writer);
+  const origin=writer.read(); assert(origin);
+  const policy=OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY;
+  const floors=Array.from({length:depth},(_,index)=>{
+    const descriptor=floorDescriptor(runSeed,index+1,undefined,policy), map=floorMap(descriptor);
+    const position=descriptor.upstairs, cleared=descriptor.encounters.map((_,slot)=>slot);
+    return {descriptor,position,completed:cleared.length,
+      exploration:{...freshSafeExploration(descriptor.seed,position,map,cleared.length),cleared}};
+  });
+  const party=fixture.snapshot.party.map(hero=>({...hero,xp:hero.heroId==='fighter'?0:1010,
+    hp:hero.heroId==='fighter'?0:hero.heroId==='ranger'?37:31}));
+  const picks={
+    fighter:[], ranger:[{earnedTier:2,candidateId:'class-feat:ranger:mark-target'},{earnedTier:4,candidateId:POINT_BLANK_SHOT.id},
+      {earnedTier:6,candidateId:MANYSHOT_CANDIDATE}],
+    mage:[{earnedTier:2,candidateId:MAGE_SHIELD_CANDIDATE},{earnedTier:4,candidateId:FALSE_LIFE_CANDIDATE}],
+  } as const;
+  const context={...scope,revision:1,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const feats=encodeClassFeatSave(fixture.ledgers.map((ledger,i)=>({...ledger,xp:party[i].xp,picks:picks[ledger.heroId]})),context);
+  assert(feats.ok);
+  const world={...fixture.snapshot.world,depth,floors,revision:1};
+  const text=encodeLocalDungeonFeatSnapshot({world,party,featText:feats.text},scope); assert(text);
+  expect(await writer.commit(origin.checkpoint,()=>text,()=>true)).toBe('committed');
+  // Only find spatial intents with the existing route helper. The opened
+  // encounter receives the true higher-HP rows from the tagged store above.
+  const stairs=descendLocalFeatJourney({...fixture.snapshot,world});
+  const route=[...stairs.path,...approachLocalFeatEncounter(stairs.snapshot).path];
+  const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,()=>true);
+  let host=mount(); assert(host);
+  const saved=target.inspectBytes(), requests=ui.lockRequests.length;
+  expect(host.beginEncounter(stairs.path)).toBeNull();
+  const encounter=host.beginEncounter(route);
+  if(depth===5){
+    expect(stairs.snapshot.world.depth).toBe(6);
+    expect(encounter).toBeNull();
+    expect(ui.lockRequests).toHaveLength(requests);
+    expect(target.inspectBytes()).toEqual(saved);
+    host.dispose();
+    return;
+  }
+  assert(encounter);
+  expect(stairs.snapshot.world.depth).toBe(5);
+  expect(encounter.kind).toBe('vault');
+  expect(encounter.initial.units.filter(u=>u.side==='player').map(({defId,hp})=>[defId,hp])).toEqual([['ranger',37],['mage',31]]);
+  expect(scopedManyshotProfile(encounter.catalog)).toBe(MANYSHOT);
+  expect(scopedFalseLifeBonus(encounter.catalog)).toBe(6);
+  for(const heroId of ['ranger','mage'] as const){
+    const {maxHp,...physical}=encounter.catalog.heroes[heroId].stats;
+    const {maxHp:_,...baseline}=dungeonContent.catalog.heroes[heroId].stats;
+    expect(maxHp).toBe(heroId==='ranger'?37:31);
+    expect(physical).toEqual(baseline);
+  }
+  const result=playLocalFeatEncounter(encounter);
+  expect(result.state.outcome).toBe('playerWin');
+  expect(target.inspectBytes()).toEqual(saved);
+  expect(await encounter.finish(result.commands)).toBe('committed');
+  expect(await encounter.finish(result.commands)).toBe('stale');
+  expect(ui.lockRequests.slice(requests)).toEqual([DUNGEON_KEYS.primary+':writer',DUNGEON_KEYS.primary]);
+  const earned=read();
+  expect(earned.snapshot.world).toMatchObject({depth:5,revision:2,phase:'ready',activeBattle:null,battlefield:null});
+  expect(earned.snapshot.world.floors[4].loot?.at(-1)).toMatchObject({slot:VAULT_DUNGEON_SLOT,rewardIndex:0,remaining:1});
+  expect(earned.heroes.map(({xp,hp,level})=>[xp,hp,level])).toEqual([[0,0,1],[1080,42,7],[1080,35,7]]);
+  expect(earned.ledgers.map(({picks})=>picks)).toEqual(fixture.ledgers.map(({heroId})=>picks[heroId]));
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(text);
+  expect(decodeDungeon(earned.text).ok).toBe(false);
+  host.dispose(); host=mount(); assert(host);
+  ui.button('dungeon-hero-mage')!.click();
+  expect(ui.dialogs.element.querySelector('.dungeon-sheet')?.textContent).toContain('Level 7 · XP 1080/1320');
+  expect(ui.dialogs.element.querySelector('.dungeon-sheet')?.textContent).not.toContain('Choose Mage feat');
+  ui.button('dungeon-sheet-close')!.click();
+  expect(ui.button('dungeon-feat-party')).toBeNull();
+  const after=target.inspectBytes();
+  const next=approachLocalFeatEncounter({...earned.snapshot,party:fixture.snapshot.party}).path;
+  expect(host.beginEncounter(next)).toBeNull();
+  expect(target.inspectBytes()).toEqual(after);
+  host.dispose();
 });
