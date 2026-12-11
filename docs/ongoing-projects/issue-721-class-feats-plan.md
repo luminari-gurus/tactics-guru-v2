@@ -424,11 +424,10 @@ extra critical rule, extra die, action, charge or stacking with itself. Power
 Attack's trade remains unchanged. The passive has no command or new equipment.
 Later Greater Weapon Specialization must not double-count the earlier choice.
 
-The mechanics witness uses an explicitly staged, decoded L8 selected ledger
-and a distinct issued local catalog. It retains supported earlier choices but
-does not offer either L8 choice, grant L8 from the current earned journey or
-open any public, short-run or ranked mode. Pair qualification must wait for
-the scoped Tripping Strike mechanics below and a separate qualification review.
+The original mechanics witness used an explicitly staged L8 selected ledger
+and a distinct issued local catalog. The complete pair qualification below
+reuses that scoped effect without changing the weapon rules or earned
+progression boundary.
 
 ### Fighter L8: Tripping Strike mechanics
 
@@ -454,9 +453,19 @@ defeat and battle end clear the condition; the Fighter's defeat does not
 undo a completed trip in an ongoing battle. There is no push, crawl, melee
 follow-up, new ranged modifier or separate stand command.
 
-The exact selected catalog and a staged, decoded local L8 ledger exercise the
-mechanics only. The ordinary Party and live entry points still cannot offer
-either L8 candidate; qualification and actual level earning remain separate.
+D2c qualifies both L8 choices through the existing isolated development
+Dungeon Party. A staged canonical L8 Fighter can pick Weapon Specialization
+(passive), Tripping Strike (active), or a still-eligible lower alternative.
+Both reserved L8 identities, supported starter/preceding choices and the
+whole saved roster must remain valid at confirmation and under both existing
+writer locks. Only the saved choice projects through the refreshed scoped
+catalog. Unit witnesses confirm and remount each alternative, check backup
+bytes and exact revision, and exercise the selected effect in a disposable
+seeded fight. Melee damage, initiative, and Prone mechanics retain their
+reviewed behavior. The actual earned development route still stops at its
+first L5 checkpoint and cannot start an encounter from L8. This neither
+certifies earning L8 nor enables any public, active-save, short-run or
+ranked route.
 
 ## Ranger mechanics, first increment
 

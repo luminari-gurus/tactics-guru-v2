@@ -3,7 +3,7 @@ import { BattleSession } from '../../src/app/BattleSession';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { planEnemyTurn, runEnemyTurn } from '../../src/domain/ai';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticTrippingStrikeBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { CLEAVE_CANDIDATE } from '../../src/domain/cleave';
@@ -68,7 +68,7 @@ function tagged(candidate:typeof TRIPPING_STRIKE_CANDIDATE | typeof WEAPON_SPECI
 }
 
 function selected(options?:Parameters<typeof authored>[0], extras=false) {
-  const view=projectSyntheticTrippingStrikeBattle(grant,tagged(TRIPPING_STRIKE_CANDIDATE,extras),authored(options));assert(view);
+  const view=projectClassFeatBattle(grant,tagged(TRIPPING_STRIKE_CANDIDATE,extras),authored(options));assert(view);
   return view.catalog;
 }
 function seeded(catalog:ContentCatalog, want: (state:BattleState,attack:number,defense:number)=>boolean) {
@@ -93,19 +93,20 @@ function waitFor(state:BattleState, id:number, catalog:ContentCatalog, transcrip
   throw Error('Actor never became active');
 }
 
-it('keeps the L8 pair inactive and accepts only exact selected, issued Dungeon mechanics',()=>{
+it('accepts only exact selected, issued Dungeon mechanics',()=>{
   const source=tagged(), catalog=authored();
   for(const invalid of [null,{...grant,runId:'wrong'},{...grant,revision:4},{...grant,checkpoint:'wrong'}])
-    expect(projectSyntheticTrippingStrikeBattle(invalid,source,catalog)).toBeNull();
+    expect(projectClassFeatBattle(invalid,source,catalog)).toBeNull();
   for(const context of [{...source,phase:'reward' as const},{...source,hasActiveBattle:true},
     {...source,context:{...source.context,mode:'short-run' as const}}])
-    expect(projectSyntheticTrippingStrikeBattle(grant,context,catalog)).toBeNull();
-  expect(projectSyntheticTrippingStrikeBattle(grant,tagged(null),catalog)).toBeNull();
-  expect(projectSyntheticTrippingStrikeBattle(grant,tagged(WEAPON_SPECIALIZATION.id),catalog)).toBeNull();
-  expect(projectSyntheticTrippingStrikeBattle(grant,source,{...catalog,abilities:{...catalog.abilities,[TRIPPING_STRIKE.id]:TRIPPING_STRIKE}})).toBeNull();
-  expect(projectClassFeatBattle(grant,source,catalog)).toBeNull();
+    expect(projectClassFeatBattle(grant,context,catalog)).toBeNull();
+  const pending=projectClassFeatBattle(grant,tagged(null),catalog), passive=projectClassFeatBattle(grant,tagged(WEAPON_SPECIALIZATION.id),catalog);
+  assert(pending && passive);
+  expect(scopedTrippingStrikeProfile(pending.catalog)).toBeNull();
+  expect(scopedTrippingStrikeProfile(passive.catalog)).toBeNull();
+  expect(projectClassFeatBattle(grant,source,{...catalog,abilities:{...catalog.abilities,[TRIPPING_STRIKE.id]:TRIPPING_STRIKE}})).toBeNull();
   for(const candidate of [TRIPPING_STRIKE_CANDIDATE,WEAPON_SPECIALIZATION.id])
-    expect(admitClassFeatCombatOption(grant,source.context,catalog,'fighter',candidate,tagged(null).featText)).toBe('inactive');
+    expect(admitClassFeatCombatOption(grant,source.context,catalog,'fighter',candidate)).toBe('inactive');
   const issued=selected(), ordinary=projectClassFeatBattle(grant,tagged(null),catalog);assert(ordinary);
   expect(scopedTrippingStrikeProfile(issued)).toBe(TRIPPING_STRIKE);
   expect(ordinary.catalog.abilities[TRIPPING_STRIKE.id]).toBeUndefined();
