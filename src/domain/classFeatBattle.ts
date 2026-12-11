@@ -207,10 +207,12 @@ function hasStarterActions(base: ContentCatalog, heroId: HeroId): boolean {
 }
 
 function implementedEarnedSlot(mode: LocalScope['mode'], base: ContentCatalog, heroId: HeroId, tier: number): boolean {
-  if (heroId==='fighter' && tier===8) return fighterL8Available(mode,base);
   if (heroId==='mage') return tier===2 || (tier===4 && mageL4Available(mode,base));
   if (heroId==='ranger') return rangerEarnedPairAvailable(mode,base,tier);
-  return tier<=6;
+  if (tier===4) return fighterL4Available(mode,base);
+  if (tier===6) return fighterL6Available(mode,base);
+  if (tier===8) return fighterL8Available(mode,base);
+  return tier===2;
 }
 
 function implementedLedger(mode: LocalScope['mode'],base: ContentCatalog,ledgers: Extract<ReturnType<typeof decodeClassFeatSave>,{ok:true}>['ledgers']) {
@@ -262,10 +264,10 @@ export function admitClassFeatCombatOption(admission: LocalScope | null, context
       const prior=decodeClassFeatSave(featText,context);
       if (!prior.ok) return 'inactive';
       const offer=nextClassFeatOffer(prior.ledgers[HERO_IDS.indexOf(heroId)]), tier=offer?.earnedTier ?? 0;
-      if (l6Candidate || l8Candidate || tier>=6) {
-        if ((tier!==6 && tier!==8) || !offer?.options.some(option=>option.id===candidateId) ||
+      if (l6Candidate || l8Candidate || tier>=4) {
+        if ((tier!==4 && tier!==6 && tier!==8) || !offer?.options.some(option=>option.id===candidateId) ||
             !implementedLedger(context.mode,base,prior.ledgers)) return 'inactive';
-        if (!(tier===8 ? fighterL8Available(context.mode,base) : fighterL6Available(context.mode,base))) return 'unimplemented';
+        if (!implementedEarnedSlot(context.mode,base,heroId,tier)) return 'unimplemented';
         if (l6Candidate || l8Candidate) return 'admitted';
       }
     }

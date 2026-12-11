@@ -1,4 +1,5 @@
 import { afterEach, assert, it, expect, vi } from 'vitest';
+import { TOTAL_DEFENSE } from '../../src/domain/totalDefense';
 import { BattleSession } from '../../src/app/BattleSession';
 import { actionCommand, actionTargets, friendlyFire, isIssuedPersonalTarget } from '../../src/ui/battleActions';
 import { BattleSelection, previewAction, selectableSpecials } from '../../src/ui/battleSelection';
@@ -1434,5 +1435,19 @@ it('does not spend or reload a carried Ranger L2 choice in an unqualified L4 slo
   const pending=await rangerL4Fixture();
   pending.changeBaseOnLock(blocked);
   expect(await commitClassFeatChoice(pending.authority(),carry)).toEqual({ok:false,reason:'writeFailed'});
+  expect(pending.writes).toEqual([]);
+});
+
+it.each([4,6] as const)('refuses a carried Fighter L2 pick when its earned L%s pair drifts',async tier=>{
+  const f=await fighterL4Fixture(tier===6?{xp:840,l4Prior:powerId}:{});
+  const id=tier===6?DRIVING_BASH.id:TOTAL_DEFENSE.id;
+  const blocked={...base,abilities:{...base.abilities,[id]:tier===6?DRIVING_BASH:TOTAL_DEFENSE}};
+  const read=await f.confirm(ids[1],tier);
+  expect(projectClassFeatBattle(read.admission,read.source,base)!==null).toBe(true);
+  expect(projectClassFeatBattle(read.admission,read.source,blocked)===null).toBe(true);
+  const pending=await fighterL4Fixture(tier===6?{xp:840,l4Prior:powerId}:{});
+  pending.changeBaseOnLock(blocked);
+  expect(await commitClassFeatChoice(pending.authority(),{...pending.request,earnedTier:tier,candidateId:ids[1]}))
+    .toEqual({ok:false,reason:'writeFailed'});
   expect(pending.writes).toEqual([]);
 });
