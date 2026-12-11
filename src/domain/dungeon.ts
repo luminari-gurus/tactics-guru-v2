@@ -480,23 +480,34 @@ function advance(s: DungeonState, patch: Partial<DungeonState>): DungeonResult {
   if (s.revision === Number.MAX_SAFE_INTEGER) return fail('resourceLimit');
   return readDungeon({ ...s, ...patch, revision: s.revision + 1 });
 }
-/** Pure candidate travel. The application must persist/read back before publishing it. */
-export function travelDungeon(s: DungeonState, direction: 'ascend' | 'descend', revision: number): DungeonResult {
-  if (direction !== 'ascend' && direction !== 'descend') return fail('invalidCommand');
-  if (revision !== s.revision) return fail('staleBoundary');
-  if (dungeonStairStatus(s, direction) !== 'available') return fail('lockedStairs');
-  if (currentFloor(s).position !== (direction === 'descend' ? currentFloor(s).descriptor.downstairs : currentFloor(s).descriptor.upstairs)) return fail('remoteStairs');
+type DungeonStairWorld = DungeonFloorView & Pick<DungeonState, 'seed' | 'encounterPolicy' | 'phase' | 'revision'>;
+type DungeonStairArrival =
+  | { readonly ok: true; readonly patch: DungeonFloorView }
+  | { readonly ok: false; readonly reason: 'invalidCommand' | 'staleBoundary' | 'lockedStairs' | 'remoteStairs' | 'resourceLimit' };
+
+/** Plan arrival from an already validated world on the source stair. Does not admit, tick or save it. */
+export function planDungeonStairArrival(s: DungeonStairWorld, direction: 'ascend' | 'descend', revision: number): DungeonStairArrival {
+  if (direction !== 'ascend' && direction !== 'descend') return { ok: false, reason: 'invalidCommand' };
+  if (revision !== s.revision) return { ok: false, reason: 'staleBoundary' };
+  if (worldStairStatus(s, direction) !== 'available') return { ok: false, reason: 'lockedStairs' };
+  const current = floorAtDepth(s);
+  const leaving = direction === 'descend' ? current.descriptor.downstairs : current.descriptor.upstairs;
+  if (current.position !== leaving) return { ok: false, reason: 'remoteStairs' };
   const depth = s.depth + (direction === 'descend' ? 1 : -1);
-  if (!safeCount(depth, 1) || depth > MAX_DUNGEON_FLOORS) return fail('resourceLimit');
+  if (!safeCount(depth, 1) || depth > MAX_DUNGEON_FLOORS) return { ok: false, reason: 'resourceLimit' };
   let floors = [...s.floors];
-  const current = currentFloor(s);
-  floors[s.depth - 1] = { ...current, position: direction === 'descend' ? current.descriptor.downstairs : current.descriptor.upstairs };
+  floors[s.depth - 1] = { ...current, position: leaving };
   if (depth > floors.length) {
     const descriptor = floorDescriptor(s.seed, depth, undefined, s.encounterPolicy);
     const explore = supportsOptionalVault(s.encounterPolicy) ? freshSafeExploration : freshArrivalExploration;
     floors = [...floors, { descriptor, position: descriptor.upstairs, completed: 0, exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor), descriptor.encounters.length) }];
   }
-  return advance(s, { depth, floors });
+  return { ok: true, patch: { depth, floors } };
+}
+/** Pure candidate travel. The application must persist/read back before publishing it. */
+export function travelDungeon(s: DungeonState, direction: 'ascend' | 'descend', revision: number): DungeonResult {
+  const plan = planDungeonStairArrival(s, direction, revision);
+  return plan.ok ? advance(s, plan.patch) : plan;
 }
 export function startDungeonBattle(s: DungeonState, destination?: number): DungeonResult {
   if (s.phase !== 'ready') return fail('wrongPhase');
