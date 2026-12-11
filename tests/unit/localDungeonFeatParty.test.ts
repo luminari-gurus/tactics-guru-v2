@@ -1,7 +1,7 @@
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
 import { mountLocalDungeonFeatTestParty } from '../../src/app/localDungeonFeatParty';
-import { CLASS_FEAT_PROGRESSION_VERSION } from '../../src/domain/classFeatProgression';
+import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS } from '../../src/domain/classFeatProgression';
 import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { FALSE_LIFE, FALSE_LIFE_CANDIDATE, scopedFalseLifeBonus } from '../../src/domain/falseLife';
@@ -13,7 +13,7 @@ import { POINT_BLANK_SHOT } from '../../src/domain/pointBlankShot';
 import { rollDie } from '../../src/domain/rng';
 import { dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { AbilityId, BattleEvent, Command } from '../../src/domain/types';
-import { previewAbility } from '../../src/domain/combat';
+import { previewAbility, previewAttack } from '../../src/domain/combat';
 import { CLEAVE_CANDIDATE } from '../../src/domain/cleave';
 import { DRIVING_BASH_CANDIDATE } from '../../src/domain/drivingBash';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
@@ -27,6 +27,8 @@ import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot } from '
 import { createDungeonStorage, createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
 import { localDungeonFeatContext, localDungeonFeatTestChoiceAuthority, localDungeonFeatTestRevisions, provisionLocalDungeonFeatTestRun, type LocalFeatTestGrant } from '../../src/persistence/localDungeonFeatAuthority';
 import { openLocalDungeonFeatTestEncounter } from '../../src/persistence/localDungeonFeatEncounter';
+import { TRIPPING_STRIKE, TRIPPING_STRIKE_CANDIDATE, scopedTrippingStrikeProfile } from '../../src/domain/trippingStrike';
+import { WEAPON_SPECIALIZATION, ownsWeaponSpecializationCatalog } from '../../src/domain/weaponSpecialization';
 import { BattleDialogs } from '../../src/ui/dialogs';
 import { approachLocalFeatEncounter, descendLocalFeatJourney, playLocalFeatEncounter } from '../helpers/localDungeonFeatJourney';
 import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
@@ -293,6 +295,129 @@ it.each([[CLEAVE_CANDIDATE,'Cleave'],[DRIVING_BASH_CANDIDATE,'Driving Bash']] as
     expect(learned).not.toContain('Passive feats');
   }
   reload.dispose();
+});
+
+it.each([[WEAPON_SPECIALIZATION.id,'Weapon Specialization'],[TRIPPING_STRIKE_CANDIDATE,'Tripping Strike']] as const)(
+  'saves, remounts and exercises only %s through the issued Fighter L8 Party and scoped projection',async(candidateId,label)=>{
+  const ui=setup(),{target,read}=await fresh(),{button,dialogs}=ui;
+  const writer=localDungeonFeatTestRevisions(target.storage,scope); assert(writer);
+  const before=writer.read(); assert(before);
+  // Canonical staged checkpoint in the isolated fixture, not earned L8.
+  const xp=CLASS_FEAT_XP_THRESHOLDS[7], freshState=read();
+  const party=freshState.snapshot.party.map(hero=>hero.heroId==='fighter'?{...hero,xp}:hero);
+  const context={...scope,revision:1,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const prior=[
+    {earnedTier:2,candidateId:'class-feat:fighter:second-wind'},
+    {earnedTier:4,candidateId:'class-feat:fighter:power-attack'},
+    {earnedTier:6,candidateId:CLEAVE_CANDIDATE},
+  ] as const;
+  const feats=encodeClassFeatSave(freshState.ledgers.map(ledger=>ledger.heroId==='fighter'?{...ledger,xp,picks:prior}:ledger),context); assert(feats.ok);
+  const staged=encodeLocalDungeonFeatSnapshot({...freshState.snapshot,party,featText:feats.text,
+    world:{...freshState.snapshot.world,revision:1}},scope); assert(staged);
+  expect(await writer.commit(before.checkpoint,()=>staged,()=>true)).toBe('committed');
+  const stagedSnapshot=writer.read(); assert(stagedSnapshot);
+  const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,(request,runSeed)=>request.runId===scope.runId&&runSeed===seed);
+  const host=mount(); assert(host);
+  const path=approachLocalFeatEncounter(freshState.snapshot).path;
+  expect(host.beginEncounter(path)).toBeNull();
+  button('dungeon-hero-fighter')!.click();
+  const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
+  const sheet=dialog.querySelector('.dungeon-sheet'); assert(sheet);
+  expect(sheet.textContent).toContain('Level 8 · XP 1320/1560');
+  expect(sheet.textContent).toContain('Passive feats: Cleave');
+  const launch=sheet.querySelectorAll('button').find(node=>node.textContent==='Choose Fighter feat'); assert(launch);
+  launch.click();
+  expect(dialog.textContent).toContain('Weapon Specialization · Tier 8 · Passive');
+  expect(dialog.textContent).toContain('Tripping Strike · Tier 8 · Active');
+  expect(dialog.textContent).toContain('Debuff-immune enemies cannot be tripped.');
+  const options=dialog.querySelector('.feat-picker')!.querySelectorAll('input');
+  expect(options.map(input=>input.value)).toEqual([WEAPON_SPECIALIZATION.id,TRIPPING_STRIKE_CANDIDATE,
+    'class-feat:fighter:taunt','class-feat:fighter:total-defense',DRIVING_BASH_CANDIDATE]);
+  const select=options.find(input=>input.value===candidateId); assert(select);
+  select.checked=true;select.dispatchEvent(new Event('change'));
+  const release=ui.hold();
+  button('feat-picker-confirm')!.click();
+  try {
+    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    expect(read().text).toBe(staged);
+  } finally { release(); }
+  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  const chosen=read();
+  expect(chosen.snapshot.world.revision).toBe(2);
+  expect(chosen.snapshot.party).toEqual(party);
+  expect(chosen.ledgers[0].picks).toEqual([...prior,{earnedTier:8,candidateId}]);
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(staged);
+  button('feat-picker-defer')!.click();
+  expect(ui.active()).toBe(button('dungeon-hero-fighter'));
+  host.dispose();
+
+  const remount=mount(); assert(remount);
+  expect(button('dungeon-feat-party')).toBeNull();
+  expect(read().text).toBe(chosen.text);
+  expect(remount.beginEncounter(path)).toBeNull(); // Still no real encounter bridge through L8.
+  button('dungeon-hero-fighter')!.click();
+  const text=dialog.querySelector('.dungeon-sheet')?.textContent, weapon=candidateId===WEAPON_SPECIALIZATION.id;
+  expect(text).toContain(weapon?'Passive feats: Cleave, Weapon Specialization':'tripping strike');
+  expect(text).not.toContain(weapon?'tripping strike':'Weapon Specialization');
+  expect(text).toContain('guarded strike');
+  expect(text).toContain('second wind');
+  expect(text).toContain('power attack');
+  remount.dispose();
+
+  const loaded=writer.read(); assert(loaded);
+  const makeSource=(snapshot:typeof loaded)=>({checkpoint:snapshot.checkpoint,context:localDungeonFeatContext(scope,snapshot.state),
+    phase:snapshot.state.world.phase,hasActiveBattle:false,featText:snapshot.state.featText,party:snapshot.state.party});
+  const authored=dungeonContent.catalog, mapId='map:forest_ruins', map=authored.maps[mapId];
+  const base={...authored,maps:{...authored.maps,[mapId]:{...map,cells:map.cells.map(cell=>({...cell,terrainId:'grass' as const,elevation:0})),
+    spawns:[
+      {id:1,side:'heroes',unitId:'fighter',x:3,y:3},{id:2,side:'heroes',unitId:'ranger',x:2,y:2},
+      {id:3,side:'heroes',unitId:'mage',x:2,y:5},{id:4,side:'enemies',unitId:'goblin_grunt',x:4,y:3},
+    ] as const,
+  }},enemies:{...authored.enemies,goblin_grunt:{...authored.enemies.goblin_grunt,stats:{...authored.enemies.goblin_grunt.stats,maxHp:50}}}};
+  const loadout={ownership:loaded.state.world.ownership,items:dungeonContent.items};
+  const from=makeSource(loaded), admission={...scope,revision:loaded.revision,checkpoint:loaded.checkpoint};
+  expect(projectClassFeatBattle({...admission,checkpoint:stagedSnapshot.checkpoint},from,base,loadout)).toBeNull();
+  const view=projectClassFeatBattle(admission,from,base,loadout);
+  const old=projectClassFeatBattle({...scope,revision:1,checkpoint:stagedSnapshot.checkpoint},makeSource(stagedSnapshot),base,loadout);
+  assert(view && old);
+  const {catalog}=view;
+  expect(ownsWeaponSpecializationCatalog(catalog)).toBe(weapon);
+  expect(scopedTrippingStrikeProfile(catalog)).toBe(weapon?null:TRIPPING_STRIKE);
+  expect(catalog.abilities['ability:weapon_specialization']).toBeUndefined();
+  expect(Object.isFrozen(catalog.heroes.fighter.stats)).toBe(true);
+  const strike={type:'useAbility',unitId:1,abilityId:'ability:guarded_strike',target:{unitId:4}} as const;
+  const trip={...strike,abilityId:TRIPPING_STRIKE.id};
+  const winSeed=Array.from({length:150},(_,i)=>i+1).find(s=>{
+    const initial=initializeDungeonBattle(mapId,s,catalog,view.party,loadout.ownership,true); assert(initial);
+    const first=rollDie(initial.rng,20), second=rollDie(first.rng,20);
+    return first.value===20 && second.value<15;
+  }); assert(winSeed);
+  const prepare=(projected:typeof view)=>{
+    const initial=initializeDungeonBattle(mapId,winSeed,projected.catalog,projected.party,loadout.ownership,true); assert(initial);
+    const commands:Command[]=[];
+    let state=initial;
+    while(state.initiative[state.activeIndex]!==1) {
+      const command={type:'endTurn',unitId:state.initiative[state.activeIndex]} as const;
+      const next=dispatch(state,command,projected.catalog);assert(next.ok);
+      state=next.state; commands.push(command);
+    }
+    return {initial,commands,state};
+  };
+  const {initial,commands,state}=prepare(view), ordinary=prepare(old);
+  const rolled=previewAttack(state,strike,catalog), baseline=previewAttack(ordinary.state,strike,old.catalog); assert(rolled.ok&&baseline.ok);
+  expect(rolled.damage).toBe(baseline.damage+(weapon?2:0));
+  expect(rolled.criticalDamage).toBe(baseline.criticalDamage+(weapon?4:0));
+  const used=weapon?strike:trip, result=dispatch(state,used,catalog); assert(result.ok);
+  if(weapon) {
+    expect(dispatch(state,trip,catalog)).toEqual({ok:false,reason:'unknownAbility'});
+    expect(result.events).toContainEqual(expect.objectContaining({type:'damaged',unitId:4,damage:rolled.criticalDamage}));
+    expect(result.state.rng).toEqual(rollDie(state.rng,20).rng);
+  } else {
+    expect(result.events).toContainEqual(expect.objectContaining({type:'tripContested',targetId:4,won:true}));
+    expect(result.state.units.find(u=>u.id===4)?.prone?.sourceId).toBe(1);
+    expect(result.state.units.map(u=>u.hp)).toEqual(state.units.map(u=>u.hp));
+  }
+  expect(replayCommandSequence(initial,[...commands,used],catalog)).toMatchObject({ok:true,state:result.state});
 });
 
 it('earns L3 in an actual vault-inclusive first floor, remounts and uses only saved skills in the next win',async()=>{

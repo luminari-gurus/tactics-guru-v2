@@ -1,7 +1,7 @@
 import { assert, expect, it } from 'vitest';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticWeaponSpecializationBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { CLEAVE_CANDIDATE, ownsCleaveCatalog } from '../../src/domain/cleave';
@@ -61,7 +61,7 @@ function staged({pick='weapon',cleave=true,revision=grant.revision}:
 }
 
 function selected(cleave=true,battleBase=base()) {
-  const result=projectSyntheticWeaponSpecializationBattle(grant,staged({cleave}),battleBase);assert(result);
+  const result=projectClassFeatBattle(grant,staged({cleave}),battleBase);assert(result);
   return result;
 }
 function pending(cleave=true,battleBase=base()) {
@@ -95,23 +95,23 @@ function matchingRng(test:(first:number,second:number)=>boolean) {
   throw Error('Expected d20 result');
 }
 
-it('only issues the exact selected L8 passive, not a spell, button or ordinary L8 choice',()=>{
+it('only issues the exact selected L8 passive, not a spell or button',()=>{
   const battleBase=base(), saved=staged(), unpicked=staged({pick:'pending'});
-  expect(projectSyntheticWeaponSpecializationBattle(grant,unpicked,battleBase)).toBeNull();
-  expect(projectSyntheticWeaponSpecializationBattle(grant,staged({pick:'trip'}),battleBase)).toBeNull();
-  expect(projectClassFeatBattle(grant,saved,battleBase)).toBeNull();
-  for (const option of [WEAPON_SPECIALIZATION.id,'class-feat:fighter:tripping-strike',DRIVING_BASH_CANDIDATE])
-    expect(admitClassFeatCombatOption(grant,unpicked.context,battleBase,'fighter',option,unpicked.featText)).not.toBe('admitted');
+  const noPick=projectClassFeatBattle(grant,unpicked,battleBase), tripPick=projectClassFeatBattle(grant,staged({pick:'trip'}),battleBase);
+  assert(noPick && tripPick);
+  expect(ownsWeaponSpecializationCatalog(noPick.catalog)).toBe(false);
+  expect(ownsWeaponSpecializationCatalog(tripPick.catalog)).toBe(false);
+  expect(admitClassFeatCombatOption(grant,unpicked.context,battleBase,'fighter',WEAPON_SPECIALIZATION.id)).toBe('inactive');
   for (const admission of [null,{...grant,mode:'short-run' as const},{...grant,runId:'other'},{...grant,revision:4},{...grant,checkpoint:'other'}])
-    expect(projectSyntheticWeaponSpecializationBattle(admission,saved,battleBase)).toBeNull();
-  for (const source of [{...saved,phase:'reward' as const},{...saved,hasActiveBattle:true},{...saved,featText:unpicked.featText}])
-    expect(projectSyntheticWeaponSpecializationBattle(grant,source,battleBase)).toBeNull();
+    expect(projectClassFeatBattle(admission,saved,battleBase)).toBeNull();
+  for (const source of [{...saved,phase:'reward' as const},{...saved,hasActiveBattle:true}])
+    expect(projectClassFeatBattle(grant,source,battleBase)).toBeNull();
   const collision={...battleBase,classFeatWeaponSpecialization:WEAPON_SPECIALIZATION};
-  expect(projectSyntheticWeaponSpecializationBattle(grant,saved,collision)).toBeNull();
+  expect(projectClassFeatBattle(grant,saved,collision)).toBeNull();
   expect(createBattle(mapId,19,collision)).toEqual({ok:false,reason:'invalidState'});
   const missing={...battleBase,abilities:{...battleBase.abilities}};
   delete missing.abilities[guard.abilityId];
-  expect(projectSyntheticWeaponSpecializationBattle(grant,saved,missing)).toBeNull();
+  expect(projectClassFeatBattle(grant,saved,missing)).toBeNull();
 
   const {catalog,party}=selected(true,battleBase), {initial,fighter,log}=begin(catalog);
   expect(ownsWeaponSpecializationCatalog(catalog)).toBe(true);
@@ -125,7 +125,7 @@ it('only issues the exact selected L8 passive, not a spell, button or ordinary L
   expect(contentVersion(copy)).toBe(contentVersion(catalog));
   expect(readBattleState(initial,copy).ok).toBe(false);
   const other={...grant,checkpoint:'other-valid-checkpoint'};
-  const changed=projectSyntheticWeaponSpecializationBattle(other,{...saved,checkpoint:other.checkpoint},battleBase);assert(changed);
+  const changed=projectClassFeatBattle(other,{...saved,checkpoint:other.checkpoint},battleBase);assert(changed);
   expect(readBattleState(initial,changed.catalog).ok).toBe(false);
   const accepted=use(fighter,power,catalog,log);
   const replay=replayCommandSequence(initial,log,catalog);assert(replay.ok);

@@ -22,6 +22,8 @@ import { renderDungeon, type DungeonPresentationMap, type DungeonPresentationSes
 import { DungeonMap } from '../ui/dungeonMap';
 import { openFeatPicker } from '../ui/featPicker';
 import type { FeatEntryPort, FeatEntryProjection } from '../ui/featPickerEntry';
+import { TRIPPING_STRIKE_CANDIDATE } from '../domain/trippingStrike';
+import { WEAPON_SPECIALIZATION } from '../domain/weaponSpecialization';
 import type { FeatPickerCard, FeatPickerOffer } from '../ui/featPickerState';
 
 const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' | 'tier'>>> = Object.freeze({
@@ -50,6 +52,18 @@ const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' 
     effect:'Both sides roll d20 + their own Power. If you beat your target, push it one tile directly away.',
     kind:'Active', timing:'One action for a legal attempt, even if resisted.',
     targeting:'One adjacent living enemy with a safe, empty landing tile.', limits:'Deals no damage. Ties resist.',
+  },
+  [WEAPON_SPECIALIZATION.id]: {
+    effect:'Add +2 damage to qualifying Fighter sword hits before critical and physical modifiers.',
+    kind:'Passive', timing:'Automatic; no action or extra roll.',
+    targeting:'Basic Attack, Guarded Strike and learned Power Attack, including a qualifying Cleave follow-up.',
+    limits:'Does not change accuracy or apply to spells or control actions.',
+  },
+  [TRIPPING_STRIKE_CANDIDATE]: {
+    effect:'Win an opposed roll to knock the target Prone: −4 AC against melee until it spends its next move standing up.',
+    kind:'Active', timing:'One action, once per battle. A legal attempt spends the use even if resisted.',
+    targeting:'One adjacent living enemy in line of sight. Debuff-immune enemies cannot be tripped.',
+    limits:'Your Power vs the better of its Power or Dexterity. Ties resist. No damage.',
   },
   'class-feat:ranger:mark-target': {
     effect:'The next player attack roll against this enemy gains +2 accuracy and consumes the mark, even on a miss.',
@@ -119,7 +133,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
   const cache = new FloorCache();
   let activity: Activity = 'resting';
   let rendered: DungeonState;
-  let learnedCleave = false, learnedPointBlank = false;
+  let learnedCleave = false, learnedPointBlank = false, learnedWeaponSpecialization = false;
   const hasGrant = () => {
     try { return import.meta.env.DEV === true && granted(scope, seed) === true; }
     catch { return false; }
@@ -127,11 +141,11 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
   const current = () => {
     if (activity === 'closed' || !hasGrant()) return null;
     const read = writer.read();
-    // Inspection does not grant encounter entry. Allow an earned L5 Mage
-    // to remount without admitting any Mage picks beyond the qualified pairs.
-    // Fighter and Ranger can also inspect already-qualified L6 fixtures.
+    // Inspection does not grant encounter entry. Only staged Fighter
+    // checkpoints can reach L8; Ranger remains capped at L6 and Mage at L5.
     return read && isLocalDungeonFeatTestDepth(read.state.world) && read.state.party.every(hero=>
-      hero.xp < (hero.heroId==='mage'?LOCAL_DUNGEON_FEAT_PRE_L6_XP_LIMIT:CLASS_FEAT_XP_THRESHOLDS[6])) ? read : null;
+      hero.xp < (hero.heroId==='fighter' ? CLASS_FEAT_XP_THRESHOLDS[8] :
+        hero.heroId==='ranger' ? CLASS_FEAT_XP_THRESHOLDS[6] : LOCAL_DUNGEON_FEAT_PRE_L6_XP_LIMIT)) ? read : null;
   };
   const option: NonNullable<ReturnType<typeof localDungeonFeatTestChoiceAuthority>>['admitOption'] = (context, hero, id, text) =>
     Object.hasOwn(previewCards,id) && (activity === 'resting' || activity === 'confirming') && hasGrant()
@@ -228,7 +242,8 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     },
     lootStatus:'',
     describeProgression:hero=>progressionLabel(hero,CLASS_FEAT_XP_THRESHOLDS),
-    passiveFeats:heroId=>heroId==='fighter' && learnedCleave ? ['Cleave']
+    passiveFeats:heroId=>heroId==='fighter'
+      ? [...(learnedCleave?['Cleave']:[]),...(learnedWeaponSpecialization?['Weapon Specialization']:[])]
       : heroId==='ranger' && learnedPointBlank ? ['Point Blank Shot'] : [],
     ownsRanked:()=>false, // Only a canonically issued isolated local store can mount.
     dispatch:async()=>false,
@@ -244,6 +259,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
       return false;
     }
     learnedCleave = projection.cleave;
+    learnedWeaponSpecialization = projection.weaponSpecialization;
     learnedPointBlank = projection.pointBlank;
     rendered = { ...read.state.world, party:projection.party };
     renderDungeon(root,rendered,session,dialogs,{inspectOnly:true},cache,map,tools,port);
