@@ -32,9 +32,17 @@ export function isLocalDungeonFeatTestDepth(world: LocalDungeonFeatSnapshot['wor
   return world.depth >= 1 && world.depth <= maxDepth && world.depth === world.floors.length;
 }
 
+export function isLocalDungeonFeatTestApproach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown): destinations is unknown[] {
+  return snapshot.world.phase === 'ready' && isLocalDungeonFeatTestDepth(snapshot.world) &&
+    !snapshot.party.some(h => h.xp >= maxEntryXpExclusive) && isDenseArray(destinations, maxApproachSteps) && destinations.length > 0;
+}
+
+export function isLocalDungeonFeatTestAward(snapshot: LocalDungeonFeatSnapshot, xp: number) {
+  return !snapshot.party.some(hero => hero.hp > 0 && hero.xp + xp >= maxAwardXpExclusive);
+}
+
 function approach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown) {
-  if (snapshot.world.phase !== 'ready' || !isLocalDungeonFeatTestDepth(snapshot.world) || snapshot.party.some(h => h.xp >= maxEntryXpExclusive) ||
-      !isDenseArray(destinations, maxApproachSteps) || !destinations.length) return null;
+  if (!isLocalDungeonFeatTestApproach(snapshot, destinations)) return null;
   // The ordinary geometry reader accepts at most 600 XP. Every admitted
   // hero is L1–5 and has the same maximum HP in both policies, so cap only
   // this transient view's XP. Preserve actual HP, survival and enemy scaling.
@@ -124,7 +132,7 @@ export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, exp
     const ordinary = entry && dungeonBattle(entry);
     if (!entry || !ordinary) return null;
     const xp = HERO_PROGRESSION.awards[ordinary.selection.kind];
-    if (current.state.party.some(hero => hero.hp > 0 && hero.xp + xp >= maxAwardXpExclusive)) return null;
+    if (!isLocalDungeonFeatTestAward(current.state, xp)) return null;
     const context = localDungeonFeatContext(scope, current.state);
     const source = { checkpoint, context, phase: current.state.world.phase, hasActiveBattle: false, featText: current.state.featText, party: current.state.party };
     const base = { ...encounterBattleCatalog(ordinary.selection), maps:ordinary.catalog.maps, enemies:ordinary.catalog.enemies };

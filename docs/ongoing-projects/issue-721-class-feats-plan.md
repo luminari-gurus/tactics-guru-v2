@@ -278,8 +278,13 @@ tick. Once the caller verifies a contact victory, a world-only projection
 can clear that slot and place the existing seeded ground reward on the
 contact tile without moving the party or advancing exploration. It does
 not adjudicate the battle, update the party or ownership, or admit a save.
-The old wrappers still validate their transitions and own revision updates;
-the isolated bridge and first-L6 checkpoint limit are unchanged.
+The old wrappers still validate their transitions and own revision updates.
+The existing seed-110 unit journey compares a real cross-floor win against
+a test-only detached projection using those world queries and actual
+projected HP. The comparison checks the same encounter, initial state,
+replay, resting world and saved bytes while only the original path takes
+the two locks and writes. The isolated bridge and its first-L6/four-floor
+limits are unchanged.
 
 An uncommitted preview is disposable. A malformed replay, defeat, stale
 checkpoint or lost grant leaves the last resting save alone. A duplicate
