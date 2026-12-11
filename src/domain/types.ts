@@ -24,6 +24,10 @@ export type UnitState = {
   readonly totalDefense?: true;
   /** Scoped Mage cast with its one encounter use, including after expiry. */
   readonly mageShield?: { readonly castRound: number; readonly remaining: 0 | 1 | 2 };
+  /** Ranger's one scoped cast, even if the recipient is later defeated. */
+  readonly barkskinCastRound?: number;
+  /** Living ally's encounter-long natural armor, independent of the caster's survival. */
+  readonly barkskinFrom?: number;
   readonly secondWindUsed?: true;
   /** Present only after the one scoped Scorching Ray cast in this encounter. */
   readonly scorchingRayUsed?: true;
@@ -108,6 +112,7 @@ export type BattleEvent =
   | { readonly type: 'damaged'; readonly unitId: number; readonly damage: number; readonly hp: number; readonly physical?: PhysicalDamage }
   | { readonly type: 'defeated'; readonly unitId: number }
   | { readonly type: 'guarded' | 'guardExpired'; readonly unitId: number }
+  | { readonly type: 'barkskinApplied'; readonly unitId: number; readonly sourceId: number; readonly naturalArmorBonus: 2 }
   | { readonly type: 'healed'; readonly unitId: number; readonly healing: number; readonly hp: number }
   | { readonly type: 'taunted' | 'tauntExpired'; readonly unitId: number; readonly sourceId: number }
   | { readonly type: 'marked' | 'markConsumed' | 'markExpired'; readonly unitId: number; readonly sourceId: number }

@@ -678,6 +678,29 @@ only the saved choice with legal seeded commands from its reread catalog.
 The earned encounter bridge still stops before L5: this does not verify
 earning L6, and does not enable public, short-run or ranked access.
 
+### Ranger L8: Barkskin
+
+The 3.5e SRD's [Barkskin](https://www.d20srd.org/srd/spells/barkskin.htm) is
+a harmless standard-action touch spell granting a natural armor enhancement.
+At Ranger L8 its half-level [caster level](https://www.d20srd.org/srd/classes/ranger.htm)
+starts at +2. This adaptation keeps that fixed bonus and uses one cast per
+encounter instead of a slot or minutes of duration. Target the Ranger or
+one living cardinal-adjacent ally in line of sight. It spends the action,
+not movement, and rolls no dice. Preview actual adjacency after a planned
+move and show the destination ally without a friendly-fire warning.
+
+The target gains +2 natural armor AC against rolled attacks, in addition
+to distinct equipment, active Shield or permitted dodge bonuses. It
+does not absorb damage, grant temporary HP, or stop automatic attacks
+such as Magic Missile. The bonus doesn't stack with itself. It survives
+caster defeat but ends with target defeat or the encounter, and the used
+cast cannot be reclaimed when a protected ally falls.
+
+Only the exact synthetic selected Ranger ledger and matching issued
+checkpoint can project this profile. Ranger L8 still does not offer a
+pick in the regular tagged development Dungeon until Spike Growth also
+qualifies. Public, legacy, ranked and short-run paths remain unchanged.
+
 ## Mage mechanics, first increment
 
 F1a under [#744](https://github.com/luminari-gurus/tactics-guru-v2/issues/744)

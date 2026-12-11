@@ -1,3 +1,4 @@
+import { BARKSKIN, scopedBarkskinProfile } from '../domain/barkskin';
 import type { Ability, AbilityId, CellPosition, ContentCatalog } from '../content/types';
 import type { BattleSession } from '../app/BattleSession';
 import { previewEntangle } from '../domain/combat';
@@ -11,7 +12,8 @@ import type { Command } from '../domain/types';
 export type Action = 'move' | 'basic' | AbilityId;
 export const BATTLE_KEYS = { move: 'm', basic: 'a', ability: 's', wait: 'w', confirm: 'c', cancel: 'Escape' } as const;
 export function ownedAbilities(session: BattleSession, owner = session.active.defId) {
-  return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && a.owners.includes(owner))
+  return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && a.owners.includes(owner) &&
+    (a.kind!=='barkskin' || a===scopedBarkskinProfile(session.catalog)))
     .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
 }
 export function actionCommand(session: BattleSession, action: Action, cell: CellPosition): Command | null {
@@ -20,6 +22,7 @@ export function actionCommand(session: BattleSession, action: Action, cell: Cell
   const abilityId=action==='basic'?'ability:basic_attack':action;
   const ability=session.catalog.abilities[abilityId];
   if(!ability?.owners.includes(actor.defId) || (needsIssuedPersonalTarget(ability) && !isIssuedPersonalTarget(session.catalog,abilityId)))return null;
+  if(ability.kind==='barkskin' && ability!==scopedBarkskinProfile(session.catalog))return null;
   if(ability.kind==='entangle')return {type:'useAbility',unitId:actor.id,abilityId,target:{cell}};
   const target=session.state.units.find(u=>u.hp>0 && u.cell.x===cell.x && u.cell.y===cell.y);
   return target?{type:'useAbility',unitId:actor.id,abilityId,target:{unitId:target.id}}:null;
@@ -41,6 +44,8 @@ export function actionTargets(session: BattleSession, action: Action) {
   const id=action==='basic'?'ability:basic_attack':action as AbilityId;
   const ability=session.catalog.abilities[id], self=isUiSelfTarget(session.catalog,id);
   if (needsIssuedPersonalTarget(ability) && (!self || !ability?.owners.includes(session.active.defId))) return [];
+  if (ability?.kind==='barkskin') return ability===scopedBarkskinProfile(session.catalog) && ability.owners.includes(session.active.defId)
+    ? session.state.units.filter(unit=>unit.hp>0 && unit.side===session.active.side) : [];
   return session.state.units.filter(u=>u.hp>0 && (self?u.id===session.active.id:ability?.kind==='magicMissile' || u.side!==session.active.side));
 }
 /** Only an issued ground spell takes this path; other action targets stay unit-based. */
@@ -66,7 +71,8 @@ export function friendlyFire(session: BattleSession, command: Command,
   move: Extract<Command,{type:'move'}> | null = session.pendingPlan?.move ?? null): string {
   if(command.type!=='useAbility')return '';
   const kind=session.catalog.abilities[command.abilityId]?.kind;
-  if(isUiSelfTarget(session.catalog,command.abilityId))return '';
+  if(isUiSelfTarget(session.catalog,command.abilityId) ||
+      command.abilityId===BARKSKIN.id && scopedBarkskinProfile(session.catalog))return '';
   if(kind==='entangle')
     return previewEntangleArea(session,command,move)?.targets.some(target=>target.side===session.active.side)
       ? 'Friendly fire: Entangle also affects allies or the caster. ' : '';

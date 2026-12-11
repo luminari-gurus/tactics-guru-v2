@@ -1,3 +1,4 @@
+import { barkskinArmor } from '../domain/barkskin';
 import type { Threat } from '../domain/threat';
 import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
 import { saveFaceCounts } from '../domain/combat';
@@ -86,6 +87,7 @@ export function previewText(preview: ActionPreview): string {
   if ('healing' in preview) return `Heal ${preview.healing} HP · ${preview.hp} HP after healing · uses action${preview.kind === 'secondWind' ? ' and 1 battle use' : ''} · no roll`;
   if ('failedSaveFaces' in preview) return `Will save ${preview.savedFaces*5}% (${preview.savedFaces}/20 faces) · Weakened ${preview.failedSaveFaces*5}% (${preview.failedSaveFaces}/20 faces) · d20 + ${preview.modifier} vs DC ${preview.dc} · −2 accuracy until target ends its next turn or source/target defeat · uses action`;
   if ('kind' in preview && preview.kind === 'totalDefense') return `Total Defense · +${preview.dodgeBonus} dodge AC until your next turn · uses action · no roll`;
+  if ('kind' in preview && preview.kind==='barkskin') return `Barkskin · +${preview.naturalArmorBonus} natural armor AC through this battle · uses action and 1 battle use · no roll`;
   if ('kind' in preview && preview.kind==='falseLife') return `False Life · 1d${preview.die} + ${preview.levelBonus} temporary HP · cannot be healed · uses action and 1 battle use`;
   if ('kind' in preview && preview.kind === 'mageShield') return `Shield · +${preview.shieldBonus} shield AC and blocks Magic Missile · uses action and 1 battle use · no roll`;
   if ('kind' in preview && preview.kind==='entangle') {
@@ -125,6 +127,7 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'defeated': return `${name(event.unitId)} defeated`;
     case 'guarded': return `${name(event.unitId)} Guarded (+2 AC)`;
     case 'guardExpired': return `${name(event.unitId)} Guarded expires`;
+    case 'barkskinApplied': return `${name(event.unitId)} gains Barkskin (+${event.naturalArmorBonus} natural armor AC) through this battle`;
     case 'healed': return `${name(event.unitId)} heals ${event.healing} HP · ${event.hp} HP`;
     case 'taunted': return `${name(event.unitId)} taunted by ${name(event.sourceId)} until its next turn ends`;
     case 'tauntExpired': return `${name(event.unitId)} Taunt expires`;
@@ -148,7 +151,8 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
   const marker=markSource(unit,session.state.units), pinner=movementBlockSource(unit,session.state.units);
   const weakener=weakenedSource(unit,session.state.units);
   const formation=formationAccuracy(unit,session.state.units);
-  const statuses=[...((unit.falseLifeHp??0)>0?[`False Life: ${unit.falseLifeHp} temporary HP`]:[]),...(formation?['Formation Fighting (+1 accuracy)']:[]),...(guard?[`Guarded (+${guard.armorClassBonus} AC, −${guard.attackPenalty} attack rolls; expires immediately before this unit’s next turn)`]:[]),
+  const barkskin=barkskinArmor(unit,session.catalog);
+  const statuses=[...(barkskin?[`Barkskin (+${barkskin} natural armor AC through this battle)`]:[]),...((unit.falseLifeHp??0)>0?[`False Life: ${unit.falseLifeHp} temporary HP`]:[]),...(formation?['Formation Fighting (+1 accuracy)']:[]),...(guard?[`Guarded (+${guard.armorClassBonus} AC, −${guard.attackPenalty} attack rolls; expires immediately before this unit’s next turn)`]:[]),
     ...(source?[`Taunted by ${displayName(source.defId)} #${source.id} (only offensive target; expires after this unit’s next turn ends)`]:[]),
     ...(marker?[`Marked by Ranger #${marker.id} (+2 on next player attack roll; consumed even on miss; expires on source/target defeat)`]:[]),
     ...(pinner?[`${unit.movementBlock!.abilityId === 'ability:frost_snare' ? 'Snared by Mage' : 'Pinned by Ranger'} #${pinner.id} (movement blocked; no damage or roll; expires after this unit’s next turn ends or source/target defeat)`]:[]),
@@ -177,6 +181,18 @@ export function unitLabel(session:BattleSession, unit:UnitState) {
   const {def,name,status}=unitFeedback(session,unit);
   return `${name} #${unit.id} · HP ${unit.hp}/${def.stats.maxHp}${status==='No status effects'?'':` · ${status}`}`;
 }
+/** Existing rail target controls consume the same preflight as board and radial selection. */
+export function battleUnitTargetOptions(s:BattleSession, action:Action, planMove:Extract<Command,{type:'move'}> | null) {
+  return actionTargets(s,action).map(unit=>{
+    const command=actionCommand(s,action,unit.cell);
+    const preview=command && (planMove && command.type==='useAbility'
+      ? previewTacticalPlan(s.state,planMove,command,s.catalog) : s.preview(command));
+    const reason=preview && !preview.ok ? ` · ${previewText(preview)}` : '';
+    const ally=unit.side===s.active.side && unit.id!==s.active.id ? ' · Ally' : '';
+    return new Option(`${unitLabel(s,unit)}${ally}${reason}`,`${unit.cell.x},${unit.cell.y}`);
+  });
+}
+
 export class BattleHud {
   // Keep the breakpoint aligned with the desktop rules in style.css.
   private readonly desktop = matchMedia('(min-width:760px) and (min-height:501px) and (orientation:landscape) and (pointer:fine)');
@@ -505,7 +521,7 @@ export class BattleHud {
       else {button.removeAttribute('aria-keyshortcuts');button.removeAttribute('title');}
     }
     this.root.querySelector('#battle-ability-info')!.textContent=chosen
-      ? `${!enabled?locked+' ':displayActor.hasActed?'Action spent. ':''}Range ${chosen.rangeMin}–${chosen.rangeMax} · ${chosen.kind==='weakeningHex'?`Hostile target · Will save vs DC ${10+displayInfo.def.stats.power} · −2 accuracy on failure until target turn end or source/target defeat`:chosen.kind==='healGoblin'?'Living injured goblin ally · heal up to 4 HP · no self heal or revival · no roll':chosen.kind==='secondWind'?`Self only · heal up to ${chosen.healBase+displayInfo.def.stats.power} HP · ${displayActor.secondWindUsed?'0':'1'}/1 use this battle · no roll`:chosen.kind==='taunt'?'Hostile target · forced target until its next turn ends · no roll':chosen.kind==='markTarget'?'Hostile target · +2 on next player attack roll, consumed even on miss · no damage or roll':chosen.kind==='pinningShot'||chosen.kind==='frostSnare'?'Hostile target · blocks movement until its next turn ends or source/target defeat · no damage or roll':chosen.kind==='totalDefense'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.dodgeBonus} dodge AC until your next turn`:chosen.kind==='mageShield'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.shieldBonus} AC and blocks Magic Missile · ${displayActor.mageShield?'0':'1'}/1 cast this battle`:chosen.kind==='falseLife'?`Self only · separate temporary HP · ${displayActor.falseLifeHp===undefined?'1':'0'}/1 use this battle`:chosen.kind==='magicMissile'?'Living target, including allies · automatic force damage':chosen.kind==='guardedAttack'?'Hostile target · −2 attack / +2 AC until next turn':chosen.kind==='rapidShot'?'Two rolls against one enemy · Mark applies to arrow 1 only':'Hostile target · attack roll'}${chosen.requiredLevel?` · unlock level ${chosen.requiredLevel}`:''} · uses ${chosen.kind==='rapidShot'?'movement and action':'action'}`
+      ? `${!enabled?locked+' ':displayActor.hasActed?'Action spent. ':''}Range ${chosen.rangeMin}–${chosen.rangeMax} · ${chosen.kind==='weakeningHex'?`Hostile target · Will save vs DC ${10+displayInfo.def.stats.power} · −2 accuracy on failure until target turn end or source/target defeat`:chosen.kind==='healGoblin'?'Living injured goblin ally · heal up to 4 HP · no self heal or revival · no roll':chosen.kind==='secondWind'?`Self only · heal up to ${chosen.healBase+displayInfo.def.stats.power} HP · ${displayActor.secondWindUsed?'0':'1'}/1 use this battle · no roll`:chosen.kind==='taunt'?'Hostile target · forced target until its next turn ends · no roll':chosen.kind==='markTarget'?'Hostile target · +2 on next player attack roll, consumed even on miss · no damage or roll':chosen.kind==='pinningShot'||chosen.kind==='frostSnare'?'Hostile target · blocks movement until its next turn ends or source/target defeat · no damage or roll':chosen.kind==='totalDefense'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.dodgeBonus} dodge AC until your next turn`:chosen.kind==='mageShield'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.shieldBonus} AC and blocks Magic Missile · ${displayActor.mageShield?'0':'1'}/1 cast this battle`:chosen.kind==='falseLife'?`Self only · separate temporary HP · ${displayActor.falseLifeHp===undefined?'1':'0'}/1 use this battle`:chosen.kind==='barkskin'?`Self or one adjacent living ally · +2 natural armor AC through this battle · ${displayActor.barkskinCastRound===undefined?'1':'0'}/1 use this battle`:chosen.kind==='magicMissile'?'Living target, including allies · automatic force damage':chosen.kind==='guardedAttack'?'Hostile target · −2 attack / +2 AC until next turn':chosen.kind==='rapidShot'?'Two rolls against one enemy · Mark applies to arrow 1 only':'Hostile target · attack roll'}${chosen.requiredLevel?` · unlock level ${chosen.requiredLevel}`:''} · uses ${chosen.kind==='rapidShot'?'movement and action':'action'}`
       : 'No owned abilities';
     if(displayActor.defId==='fighter')this.root.querySelector('#battle-ability-info')!.textContent+=' · Second Wind unlocks at level 2; Taunt at level 3';
     if(displayActor.defId==='ranger')this.root.querySelector('#battle-ability-info')!.textContent+=' · Mark Target unlocks at level 2; Pinning Shot at level 3';
@@ -542,27 +558,19 @@ export class BattleHud {
     this.root.querySelector('#battle-preview-warning')!.textContent = inlineWarning;
     this.root.querySelector('#battle-preview-text')!.textContent = previewTextContent.slice(inlineWarning.length);
     this.root.querySelector('#battle-friendly-warning')!.textContent = warning.trimEnd();
-    const options: {cell:CellPosition;label:string}[]=[];
+    const targetOptions: HTMLOptionElement[]=[];
     const ground=enabled&&action?entangleCenters(s,action,planMove?.to):null;
-    if(enabled && action==='move') {if(movement?.ok) for(const c of movement.cells.filter(c=>c.cost>0)) options.push({cell:c.cell,label:`(${c.cell.x}, ${c.cell.y}) · cost ${c.cost}`});}
+    if(enabled && action==='move') {if(movement?.ok) for(const c of movement.cells.filter(c=>c.cost>0)) targetOptions.push(new Option(`(${c.cell.x}, ${c.cell.y}) · cost ${c.cost}`,`${c.cell.x},${c.cell.y}`));}
     else if(enabled && action) {
       if (ground) for (const cell of ground) {
         const command=actionCommand(s,action,cell);
         if (command?.type!=='useAbility') continue;
         const preview=planMove ? previewTacticalPlan(s.state,planMove,command,s.catalog) : s.preview(command);
-        if (preview.ok) options.push({cell,label:`(${cell.x}, ${cell.y}) · Entangle`});
+        if (preview.ok) targetOptions.push(new Option(`(${cell.x}, ${cell.y}) · Entangle`,`${cell.x},${cell.y}`));
       }
-      else for(const u of actionTargets(s,action)) {
-        const command=actionCommand(s,action,u.cell);
-        const preview=command && (planMove && command.type==='useAbility'
-          ? previewTacticalPlan(s.state,planMove,command,s.catalog) : s.preview(command));
-        const reason=preview && !preview.ok ? ` · ${previewText(preview)}` : '';
-        const ally=u.side===actor.side && u.id!==actor.id ? ' · Ally' : '';
-        options.push({cell:u.cell,label:`${unitLabel(s,u)}${ally}${reason}`});
-      }
+      else targetOptions.push(...battleUnitTargetOptions(s,action,planMove));
     }
     const selectedValue=selected?`${selected.x},${selected.y}`:'';
-    const targetOptions=options.map(o=>new Option(o.label,`${o.cell.x},${o.cell.y}`));
     // Board inspection may select an illegal destination. Keep it visible with
     // its authoritative rejection instead of leaving the dropdown blank.
     if(selected && !targetOptions.some(o=>o.value===selectedValue)) {
