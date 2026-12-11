@@ -31,7 +31,7 @@ import { bindWeaponSpecializationCatalog, WEAPON_SPECIALIZATION } from './weapon
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticFeat = 'frost-snare' | 'shield' | 'barkskin' | 'spike-growth';
+type SyntheticFeat = 'frost-snare' | 'shield';
 type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
 const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
@@ -100,8 +100,22 @@ function rangerL6Available(mode: LocalScope['mode'], base: ContentCatalog): bool
     !Object.hasOwn(base,'classFeatCleave') &&
     Object.values(RANGER_L6).every(profile=>!Object.hasOwn(base.abilities,profile.id));
 }
+const RANGER_L8 = {
+  [BARKSKIN_CANDIDATE]: BARKSKIN,
+  [SPIKE_GROWTH_CANDIDATE]: SPIKE_GROWTH,
+} as const;
+
+function isRangerL8(candidateId: string): candidateId is keyof typeof RANGER_L8 {
+  return Object.hasOwn(RANGER_L8,candidateId);
+}
+function rangerL8Available(mode: LocalScope['mode'], base: ContentCatalog): boolean {
+  return rangerL6Available(mode,base) && !Object.hasOwn(base,'classFeatBarkskin') &&
+    !Object.hasOwn(base,'classFeatSpikeGrowth') &&
+    Object.values(RANGER_L8).every(profile=>!Object.hasOwn(base.abilities,profile.id));
+}
 function rangerEarnedPairAvailable(mode: LocalScope['mode'], base: ContentCatalog, tier: number): boolean {
-  return tier === 4 ? rangerL4Available(mode,base) : tier === 6 ? rangerL6Available(mode,base) : tier === 2;
+  return tier === 4 ? rangerL4Available(mode,base) : tier === 6 ? rangerL6Available(mode,base) :
+    tier === 8 ? rangerL8Available(mode,base) : tier === 2;
 }
 const MAGE_L4 = {
   [SCORCHING_RAY_CANDIDATE]: SCORCHING_RAY,
@@ -125,6 +139,7 @@ function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroI
     return candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : projectedFrostSnare(base,heroId,candidateId);
   }
   if (heroId === 'ranger') {
+    if (isRangerL8(candidateId)) return rangerL8Available(mode,base) ? RANGER_L8[candidateId].id : null;
     if (isRangerL6(candidateId)) return rangerL6Available(mode,base) ? RANGER_L6[candidateId].id : null;
     if (candidateId === RAPID_SHOT_CANDIDATE) return rangerL4Available(mode,base) ? RAPID_SHOT.id : null;
     return rangerL2Available(base) ? RANGER_L2.find(([id]) => id === candidateId)?.[1].id ?? null : null;
@@ -240,22 +255,24 @@ export function admitClassFeatCombatOption(admission: LocalScope | null, context
     return offer.earnedTier===4 && !mageL4Available(context.mode,base) ? 'unimplemented' : 'admitted';
   }
   if (heroId === 'ranger') {
-    const l4Candidate = isRangerL4(candidateId), l6Candidate = isRangerL6(candidateId);
+    const l4Candidate=isRangerL4(candidateId), l6Candidate=isRangerL6(candidateId), l8Candidate=isRangerL8(candidateId);
+    const scopedChoice=l4Candidate || l6Candidate || l8Candidate;
     if ((l4Candidate && !rangerL4Available(context.mode,base)) ||
-        (l6Candidate && !rangerL6Available(context.mode,base))) return 'unimplemented';
-    if (l4Candidate || l6Candidate || (context.mode === 'local-dungeon' && featText !== undefined)) {
+        (l6Candidate && !rangerL6Available(context.mode,base)) ||
+        (l8Candidate && !rangerL8Available(context.mode,base))) return 'unimplemented';
+    if (scopedChoice || (context.mode === 'local-dungeon' && featText !== undefined)) {
       const prior = decodeClassFeatSave(featText,context);
       if (!prior.ok) return 'inactive';
       const offer = nextClassFeatOffer(prior.ledgers[HERO_IDS.indexOf(heroId)]);
       // Carried choices still spend the newer slot: qualify that tier and
       // the same prior whole roster that ordinary combat must reload.
       const tier = offer?.earnedTier ?? 0;
-      if ((l6Candidate && tier!==6) || tier>6) return 'inactive';
-      if (l4Candidate || l6Candidate || tier>=4) {
+      if ((l6Candidate && tier<6) || (l8Candidate && tier!==8) || tier>8) return 'inactive';
+      if (scopedChoice || tier>=4) {
         if (!offer?.options.some(option=>option.id===candidateId) || !implementedLedger(context.mode,base,prior.ledgers)) return 'inactive';
         if (!rangerEarnedPairAvailable(context.mode,base,tier)) return 'unimplemented';
       }
-      if (l4Candidate || l6Candidate) return 'admitted';
+      if (scopedChoice) return 'admitted';
     }
   }
   if (heroId === 'fighter') {
@@ -308,20 +325,6 @@ export function projectSyntheticMageShieldBattle(admission: BattleAdmission | nu
     ? projectBattle(admission,source,base,'shield') : null;
 }
 
-/** Mechanics witness for a saved synthetic choice. Never opens the Ranger L8 pair. */
-export function projectSyntheticBarkskinBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, loadout?: BattleLoadout) {
-  return source.context.mode==='local-dungeon' && isEntryPhase(source) &&
-    rangerL6Available(source.context.mode,base) && !Object.hasOwn(base.abilities,BARKSKIN.id)
-    ? projectBattle(admission,source,base,'barkskin',loadout) : null;
-}
-
-/** Mechanics-only proof; neither L8 choice is yet admitted by the normal Party writer. */
-export function projectSyntheticSpikeGrowthBattle(admission:BattleAdmission|null, source:BattleSource, base:ContentCatalog, loadout?:BattleLoadout) {
-  return source.context.mode==='local-dungeon' && isEntryPhase(source) &&
-    rangerL6Available(source.context.mode,base) && !Object.hasOwn(base.abilities,SPIKE_GROWTH.id)
-    ? projectBattle(admission,source,base,'spike-growth',loadout) : null;
-}
-
 function isEntryPhase(source: BattleSource) {
   return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
 }
@@ -344,10 +347,7 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
     if (!hero || hero.xp !== ledger.xp) return null;
     const learned: AbilityId[] = [...INITIAL[heroId]];
     for (const { candidateId, earnedTier } of ledger.picks) {
-      const syntheticBarkskin=synthetic==='barkskin' && heroId==='ranger' && earnedTier===8 &&
-        candidateId===BARKSKIN_CANDIDATE;
-      const syntheticSpikes=synthetic==='spike-growth' && heroId==='ranger' && earnedTier===8 && candidateId===SPIKE_GROWTH_CANDIDATE;
-      if (!syntheticBarkskin && !syntheticSpikes && !implementedEarnedSlot(context.mode,base,heroId,earnedTier)) return null;
+      if (!implementedEarnedSlot(context.mode,base,heroId,earnedTier)) return null;
       if (heroId==='fighter' && candidateId===WEAPON_SPECIALIZATION.id) {
         if (earnedTier!==8) return null;
         weaponSpecialization=true;
@@ -365,9 +365,8 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
         continue; // The passive deliberately never appears in the action list.
       }
       const witnessAction = synthetic==='frost-snare' ? projectedFrostSnare(base,heroId,candidateId)
-        : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id
-        : syntheticBarkskin ? BARKSKIN.id : syntheticSpikes ? SPIKE_GROWTH.id : null;
-      const keepsQualifiedActions = heroId!=='mage' || !synthetic || synthetic==='barkskin' || synthetic==='spike-growth';
+        : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : null;
+      const keepsQualifiedActions = heroId!=='mage' || !synthetic;
       const action = witnessAction ?? (keepsQualifiedActions ? regularAction : null);
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
@@ -407,7 +406,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
   const abilities = { ...projected.abilities };
   // A mechanics-only Mage prototype cannot mint other qualified scopes.
-  if ((synthetic==='shield' || synthetic==='frost-snare') && (l4Profiles.length > 0 || rangerL4 || cleave || drivingBash || manyshot || entangle || weaponSpecialization || trippingStrike)) return null;
+  if ((synthetic==='shield' || synthetic==='frost-snare') && (l4Profiles.length > 0 || rangerL4 || cleave || drivingBash || manyshot || entangle || weaponSpecialization || trippingStrike || barkskin || spikes)) return null;
   if (shield) abilities[MAGE_SHIELD.id] = MAGE_SHIELD;
   if (scorchingRay) abilities[SCORCHING_RAY.id] = SCORCHING_RAY;
   if (falseLife) abilities[FALSE_LIFE.id] = FALSE_LIFE;

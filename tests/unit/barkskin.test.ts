@@ -5,7 +5,7 @@ import type { ContentCatalog } from '../../src/content/types';
 import type { ItemOwnership } from '../../src/content/itemTypes';
 import { BARKSKIN, BARKSKIN_CANDIDATE, scopedBarkskinProfile } from '../../src/domain/barkskin';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticBarkskinBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { previewAbility, previewAttack, previewMagicMissile } from '../../src/domain/combat';
@@ -58,7 +58,7 @@ function witness({picked=true,fighterHp=18,rangerHp=12}: {picked?:boolean;fighte
 
 function prepare(seed=19, options?:Parameters<typeof witness>[0]) {
   const {admission,source}=witness(options);
-  const projected=projectSyntheticBarkskinBattle(admission,source,trusted,{ownership,items:runContext.items});
+  const projected=projectClassFeatBattle(admission,source,trusted,{ownership,items:runContext.items});
   assert(projected);
   const {catalog}=projected;
   const initial=initializeDungeonBattle(mapId,seed,catalog,projected.party,ownership,true);
@@ -90,21 +90,19 @@ function until(state:BattleState,next:number,catalog:ContentCatalog,history:Comm
   throw Error('Actor did not get another turn');
 }
 
-it('issues only the exact synthetic Ranger L8 choice, never an ordinary half-tier or unscoped replay',()=>{
+it('issues only the exact persisted Ranger L8 choice, never an unpicked action or unscoped replay',()=>{
   const {source,admission}=witness(), saved=witness({picked:false});
-  expect(admitClassFeatCombatOption(admission,source.context,trusted,'ranger',BARKSKIN_CANDIDATE,saved.source.featText)).toBe('inactive');
-  expect(projectClassFeatBattle(admission,source,trusted)).toBeNull();
-  expect(projectSyntheticBarkskinBattle(saved.admission,saved.source,trusted)).toBeNull();
+  expect(admitClassFeatCombatOption(admission,source.context,trusted,'ranger',BARKSKIN_CANDIDATE,saved.source.featText)).toBe('admitted');
   for(const rejected of [null,{...admission,revision:6},{...admission,runId:'other'},{...admission,checkpoint:'other'}])
-    expect(projectSyntheticBarkskinBattle(rejected,source,trusted)).toBeNull();
-  expect(projectSyntheticBarkskinBattle(admission,{...source,phase:'reward'},trusted)).toBeNull();
-  expect(projectSyntheticBarkskinBattle(admission,{...source,hasActiveBattle:true},trusted)).toBeNull();
-  expect(projectSyntheticBarkskinBattle({...admission,mode:'short-run'},{...source,context:{...source.context,mode:'short-run'}},trusted)).toBeNull();
-  expect(projectSyntheticBarkskinBattle(admission,source,{...trusted,abilities:{...trusted.abilities,[BARKSKIN.id]:BARKSKIN}})).toBeNull();
+    expect(projectClassFeatBattle(rejected,source,trusted)).toBeNull();
+  expect(projectClassFeatBattle(admission,{...source,phase:'reward'},trusted)).toBeNull();
+  expect(projectClassFeatBattle(admission,{...source,hasActiveBattle:true},trusted)).toBeNull();
+  expect(projectClassFeatBattle({...admission,mode:'short-run'},{...source,context:{...source.context,mode:'short-run'}},trusted)).toBeNull();
+  expect(projectClassFeatBattle(admission,source,{...trusted,abilities:{...trusted.abilities,[BARKSKIN.id]:BARKSKIN}})).toBeNull();
   const {catalog,initial}=prepare();
   expect(scopedBarkskinProfile(catalog)).toBe(BARKSKIN);
   expect(catalog.abilities['ability:spike_growth']).toBeUndefined();
-  const different=projectSyntheticBarkskinBattle({...admission,checkpoint:'other-approved-checkpoint'},
+  const different=projectClassFeatBattle({...admission,checkpoint:'other-approved-checkpoint'},
     {...source,checkpoint:'other-approved-checkpoint'},trusted,{ownership,items:runContext.items});
   assert(different);
   expect(readBattleState(initial,different.catalog).ok).toBe(false);

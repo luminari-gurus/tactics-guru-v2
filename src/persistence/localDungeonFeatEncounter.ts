@@ -1,3 +1,5 @@
+import { scopedBarkskinProfile } from '../domain/barkskin';
+import { scopedSpikeGrowthProfile } from '../domain/spikeGrowth';
 import { dungeonContent } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
 import type { ContentCatalog } from '../content/types';
@@ -172,7 +174,8 @@ export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, exp
       // cloning it would lose the capability needed for legal preview casts.
       catalog: scopedMageShieldProfile(catalog) || scopedScorchingRayProfile(catalog) || scopedFalseLifeBonus(catalog)!==undefined ||
         ownsFighterL4Catalog(catalog) || ownsRangerL4Catalog(catalog) || ownsCleaveCatalog(catalog) ||
-        scopedDrivingBashProfile(catalog) || scopedManyshotProfile(catalog) || scopedEntangleProfile(catalog)
+        scopedDrivingBashProfile(catalog) || scopedManyshotProfile(catalog) || scopedEntangleProfile(catalog) ||
+        scopedBarkskinProfile(catalog) || scopedSpikeGrowthProfile(catalog)
         ? catalog : structuredClone(catalog),
       kind: selection.kind,
       async finish(commands: unknown) {
