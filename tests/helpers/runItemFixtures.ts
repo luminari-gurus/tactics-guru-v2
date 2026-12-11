@@ -26,7 +26,7 @@ export function preparedSnapshot(): RunSnapshot {
   if (!result.ok) throw Error('Invalid fixture');
   return { activeBattle: null, battlefield:null, items: { ...reward.items, run: result.state, offer: null, ownership: {
     consumables: [{ itemId: 'item:healing_draught', quantity: 2 }],
-    equipment: [{ instanceId: 'item-fixture:reward:0:option:0', itemId: 'item:warding_charm' }], assignments: [],
+    equipment: [{ instanceId: 'item-fixture:reward:0:option:1', itemId: 'item:warding_charm' }], assignments: [],
   } } };
 }
 export function activeSnapshot(): RunSnapshot {

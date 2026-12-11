@@ -224,8 +224,10 @@ it('keeps the authored catalog maximum roster, inventory and numeric widths insi
     ({ ...h, hp: runContext.catalog.heroes[h.heroId as keyof typeof runContext.catalog.heroes].stats.maxHp })) };
   snapshot.items.itemRevision = Number.MAX_SAFE_INTEGER;
   snapshot.items.ownership = { consumables: [{ itemId: 'item:healing_draught', quantity: 9 }],
-    equipment: [0, 1].flatMap(r => [0, 1].map(o => ({ instanceId: `item-fixture:reward:${r}:option:${o}`, itemId: 'item:warding_charm' }))),
-    assignments: ['fighter', 'ranger', 'mage'].map((heroId, i) => ({ heroId, slot: 'charm', instanceId: `item-fixture:reward:${Math.floor(i / 2)}:option:${i % 2}` })) };
+    equipment: [{ instanceId: 'item-fixture:reward:0:option:1', itemId: 'item:warding_charm' },
+      { instanceId: 'item-fixture:reward:1:option:0', itemId: 'item:aiming_charm' }],
+    assignments: [{ heroId: 'fighter', slot: 'charm', instanceId: 'item-fixture:reward:0:option:1' },
+      { heroId: 'ranger', slot: 'charm', instanceId: 'item-fixture:reward:1:option:0' }] };
   const catalog = runBattleCatalog(snapshot.items, runContext)!;
   const made = createBattle('map:ruined_approach', deriveRunSeed(snapshot.items.run.seed, 'encounter', 2), catalog); assert(made.ok);
   snapshot.battlefield = resolveRunBattlefield(snapshot.items,runContext)!.ok ? (resolveRunBattlefield(snapshot.items,runContext) as any).descriptor : null;
