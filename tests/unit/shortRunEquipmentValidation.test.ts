@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { authoredRun, runCatalog } from '../../src/content/encounters';
-import { itemCatalog } from '../../src/content/items';
+import { itemCatalog, previousItemCatalog } from '../../src/content/items';
 import type { ItemId } from '../../src/content/itemTypes';
 import { createRun, deriveRunSeed, runBoundaryId, transitionRun, type RunState } from '../../src/domain/run';
 import { rewardOffer } from '../../src/domain/rewards';
@@ -79,4 +80,33 @@ describe('validShortRunEquipment', () => {
     ];
     expect(validShortRunEquipment(equipment, run, itemCatalog)).toBe(false);
   });
+});
+
+/**
+ * Historical save fixtures hard-code a warding_charm equipment instance at option 0, but the seeded
+ * offer for reward:0 at seed 123 exposes a different item at that ordinal under both the current and
+ * the previous catalog. The helper therefore rejects these fixtures as-is; this block documents that
+ * incompatibility without touching the saved bytes.
+ */
+describe('historical fixture compatibility', () => {
+  const historicalFixtures = ['issue-165/run.json', 'issue-166/run.json', 'issue-172/run-active.json'];
+
+  function loadHistoricalItems(path: string) {
+    const payload = JSON.parse(readFileSync(path, 'utf8')) as { payload: { items: { run: RunState; ownership: { equipment: { instanceId: string; itemId: ItemId }[] } } } };
+    return payload.payload.items;
+  }
+
+  it.each(historicalFixtures)(
+    'rejects the hard-coded equipment from %s under the current catalog', (fixture) => {
+      const { run, ownership } = loadHistoricalItems(`tests/fixtures/saves/${fixture}`);
+      expect(validShortRunEquipment(ownership.equipment, run, itemCatalog)).toBe(false);
+    },
+  );
+
+  it.each(historicalFixtures)(
+    'rejects the hard-coded equipment from %s under the previous catalog', (fixture) => {
+      const { run, ownership } = loadHistoricalItems(`tests/fixtures/saves/${fixture}`);
+      expect(validShortRunEquipment(ownership.equipment, run, previousItemCatalog)).toBe(false);
+    },
+  );
 });
