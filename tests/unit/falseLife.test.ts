@@ -4,7 +4,7 @@ import { shieldBash } from '../../src/content/abilities';
 import { hobgoblinBattleContent } from '../../src/content/hobgoblin';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFalseLifeBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { previewAbility, previewAttack } from '../../src/domain/combat';
@@ -68,7 +68,7 @@ function saved({pick='false-life',mageLevel=4,prior=MAGE_SHIELD_CANDIDATE}:
     featText:found.snapshot.featText,party:found.snapshot.party} as const;
 }
 function selected(options?:Parameters<typeof saved>[0]) {
-  const projection=projectSyntheticFalseLifeBattle(grant,saved(options),authoredFixture());assert(projection);
+  const projection=projectClassFeatBattle(grant,saved(options),authoredFixture());assert(projection);
   return projection;
 }
 function accept(state:BattleState,command:Command,catalog:ContentCatalog,log:Command[]=[]){
@@ -102,19 +102,20 @@ function faces(sides:number,...values:number[]) {
 }
 const withFace=(state:BattleState,sides:number,face:number)=>({...state,rng:faces(sides,face)});
 
-it('uses only an exact saved L4 selection, retains either L2 selection, and keeps the pair closed',()=>{
+it('uses only an exact saved L4 selection, retains either L2 selection, and keeps copied scopes closed',()=>{
   const base=authoredFixture(), chosen=saved(), pending=saved({pick:'pending'});
   const ordinary=projectClassFeatBattle(grant,pending,base);assert(ordinary);
   expect(dispatch(begin(ordinary.catalog).active,cast,ordinary.catalog)).toEqual({ok:false,reason:'unknownAbility'});
-  expect(projectClassFeatBattle(grant,chosen,base)).toBeNull();
   for (const id of [FALSE_LIFE_CANDIDATE,SCORCHING_RAY_CANDIDATE])
-    expect(admitClassFeatCombatOption(grant,pending.context,base,'mage',id,pending.featText)).toBe('unimplemented');
-  for (const source of [pending,saved({pick:'ray'}),{...chosen,hasActiveBattle:true},{...chosen,phase:'reward' as const}])
-    expect(projectSyntheticFalseLifeBattle(grant,source,base)).toBeNull();
+    expect(admitClassFeatCombatOption(grant,pending.context,base,'mage',id,pending.featText)).toBe('admitted');
+  const ray=projectClassFeatBattle(grant,saved({pick:'ray'}),base);assert(ray);
+  expect(ray.catalog.abilities[FALSE_LIFE.id]).toBeUndefined();
+  for (const source of [{...chosen,hasActiveBattle:true},{...chosen,phase:'reward' as const}])
+    expect(projectClassFeatBattle(grant,source,base)).toBeNull();
   for (const admission of [null,{...grant,mode:'short-run' as const},{...grant,checkpoint:'other'},{...grant,revision:1},{...grant,runId:'other'}])
-    expect(projectSyntheticFalseLifeBattle(admission,chosen,base)).toBeNull();
+    expect(projectClassFeatBattle(admission,chosen,base)).toBeNull();
   const collision={...base,abilities:{...base.abilities,[FALSE_LIFE.id]:FALSE_LIFE}};
-  expect(projectSyntheticFalseLifeBattle(grant,chosen,collision)).toBeNull();
+  expect(projectClassFeatBattle(grant,chosen,collision)).toBeNull();
   expect(createBattle(mapId,19,collision)).toEqual({ok:false,reason:'invalidState'});
 
   const {catalog,party}=selected(), {initial,active,log}=begin(catalog);
@@ -124,7 +125,7 @@ it('uses only an exact saved L4 selection, retains either L2 selection, and keep
   expect(contentVersion(alias)).toBe(contentVersion(catalog));
   expect(readBattleState(active,alias).ok).toBe(false);
   const other={...grant,checkpoint:'other-valid-checkpoint'};
-  const moved=projectSyntheticFalseLifeBattle(other,{...chosen,checkpoint:other.checkpoint},base);assert(moved);
+  const moved=projectClassFeatBattle(other,{...chosen,checkpoint:other.checkpoint},base);assert(moved);
   expect(readBattleState(active,moved.catalog).ok).toBe(false);
   const accepted=accept(active,cast,catalog,log);
   const replay=replayCommandSequence(initial,log,catalog);assert(replay.ok);

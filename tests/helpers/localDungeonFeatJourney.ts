@@ -7,7 +7,7 @@ import { neighbors, poiCell } from '../../src/domain/exploration';
 import type { LocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
 import { progressHero } from '../../src/domain/progression';
 import { dispatch } from '../../src/domain/turns';
-import type { BattleState, Command } from '../../src/domain/types';
+import type { BattleEvent, BattleState, Command } from '../../src/domain/types';
 import { walkWitness } from './dungeonFixtures';
 import { playerDecision } from './playerPolicy';
 
@@ -49,7 +49,8 @@ export function descendLocalFeatJourney(snapshot: LocalDungeonFeatSnapshot) {
 }
 
 export function playLocalFeatEncounter(encounter: { initial: BattleState; catalog: ContentCatalog },
-  decide: (state: BattleState, catalog: ContentCatalog, finishTargets: boolean) => Command = playerDecision) {
+  decide: (state: BattleState, catalog: ContentCatalog, finishTargets: boolean) => Command = playerDecision,
+  onPlayerEvents?: (events: readonly BattleEvent[]) => void) {
   const { catalog } = encounter;
   let state = encounter.initial;
   const commands: Command[] = [];
@@ -60,6 +61,7 @@ export function playLocalFeatEncounter(encounter: { initial: BattleState; catalo
     } else {
       const command=decide(state,catalog,true);
       const result=dispatch(state,command,catalog); assert(result.ok);
+      onPlayerEvents?.(result.events);
       commands.push(command); state = result.state;
     }
   }

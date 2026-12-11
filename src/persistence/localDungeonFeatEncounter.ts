@@ -7,6 +7,7 @@ import { projectClassFeatHero } from '../domain/classFeatHeroProjection';
 import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
 import { dungeonBattle, initializeDungeonBattle, settleWonDungeonEncounter, stepDungeon, type DungeonState } from '../domain/dungeon';
+import { scopedFalseLifeBonus } from '../domain/falseLife';
 import { ownsFighterL4Catalog } from '../domain/fighterL4Scope';
 import { encounterBattleCatalog } from '../domain/dungeonEncounters';
 import { settleDraughts } from '../domain/items';
@@ -14,6 +15,7 @@ import { encodeLocalDungeonFeatSnapshot, type LocalDungeonFeatScope, type LocalD
 import { scopedMageShieldProfile } from '../domain/mageShield';
 import { ownsRangerL4Catalog } from '../domain/rangerL4Scope';
 import { progressHero } from '../domain/progression';
+import { scopedScorchingRayProfile } from '../domain/scorchingRay';
 import { dispatch } from '../domain/turns';
 import type { BattleState } from '../domain/types';
 import { isDenseArray } from '../domain/validation';
@@ -134,7 +136,8 @@ export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, exp
       initial: structuredClone(initial),
       // This scope's detached catalog is recursively frozen before issuance;
       // cloning it would lose the capability needed for legal preview casts.
-      catalog: scopedMageShieldProfile(catalog) || ownsFighterL4Catalog(catalog) || ownsRangerL4Catalog(catalog)
+      catalog: scopedMageShieldProfile(catalog) || scopedScorchingRayProfile(catalog) || scopedFalseLifeBonus(catalog)!==undefined ||
+        ownsFighterL4Catalog(catalog) || ownsRangerL4Catalog(catalog)
         ? catalog : structuredClone(catalog),
       kind: ordinary.selection.kind,
       async finish(commands: unknown) {

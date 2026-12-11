@@ -14,6 +14,8 @@ import { progressionLabel } from '../domain/progression';
 import type { LocalDungeonFeatScope } from '../domain/localDungeonFeatEnvelope';
 import { localDungeonFeatContext, localDungeonFeatTestChoiceAuthority, localDungeonFeatTestRevisions,
   type LocalFeatStorage, type LocalFeatTestGrant } from '../persistence/localDungeonFeatAuthority';
+import { FALSE_LIFE_CANDIDATE } from '../domain/falseLife';
+import { SCORCHING_RAY_CANDIDATE } from '../domain/scorchingRay';
 import { isLocalDungeonFeatTestDepth, LOCAL_DUNGEON_FEAT_PRE_L6_XP_LIMIT, openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
 import type { BattleDialogs } from '../ui/dialogs';
 import { renderDungeon, type DungeonPresentationMap, type DungeonPresentationSession } from '../ui/dungeon';
@@ -81,6 +83,16 @@ const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' 
     effect:'Stop the enemy’s ordinary movement until its next turn ends.',
     kind:'Active', timing:'One action.', targeting:'One living enemy 2–4 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
   },
+  [SCORCHING_RAY_CANDIDATE]: {
+    effect:'Deal 4d6 fire damage on a hit, doubled on a critical.',
+    kind:'Active', timing:'One action, once per battle. A miss spends the cast.',
+    targeting:'One living enemy 1–4 tiles away in line of sight. Rolls against normal armor class.',
+  },
+  [FALSE_LIFE_CANDIDATE]: {
+    effect:'Gain 1d10 + Mage level temporary HP (level bonus capped at +10). Absorbs damage before normal HP.',
+    kind:'Active', timing:'One action, once per battle.', targeting:'Mage only.',
+    limits:'Temporary HP cannot be healed. It lasts until depleted or the battle ends.',
+  },
   'class-feat:mage:shield': {
     effect:'Gain +4 shield armor class and block Magic Missile until the start of your second subsequent turn.',
     kind:'Active', timing:'One action.', targeting:'Mage only.', limits:'Once per battle; does not stack.',
@@ -116,7 +128,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     if (activity === 'closed' || !hasGrant()) return null;
     const read = writer.read();
     // Inspection does not grant encounter entry. Allow an earned L5 Mage
-    // to remount without admitting any previously unsupported Mage picks.
+    // to remount without admitting any Mage picks beyond the qualified pairs.
     // Fighter and Ranger can also inspect already-qualified L6 fixtures.
     return read && isLocalDungeonFeatTestDepth(read.state.world) && read.state.party.every(hero=>
       hero.xp < (hero.heroId==='mage'?LOCAL_DUNGEON_FEAT_PRE_L6_XP_LIMIT:CLASS_FEAT_XP_THRESHOLDS[6])) ? read : null;

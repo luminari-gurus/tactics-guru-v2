@@ -10,7 +10,7 @@ import { bindEntangleCatalog, ENTANGLE, ENTANGLE_CANDIDATE } from './entangle';
 import { projectClassFeatHero, type ClassFeatHeroRow } from './classFeatHeroProjection';
 import { CLASS_FEAT_PROGRESSION_VERSION, nextClassFeatOffer } from './classFeatProgression';
 import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
-import { bindFalseLifeCatalog, FALSE_LIFE, FALSE_LIFE_CANDIDATE, SYNTHETIC_FALSE_LIFE } from './falseLife';
+import { bindFalseLifeCatalog, FALSE_LIFE, FALSE_LIFE_CANDIDATE } from './falseLife';
 import { bindFighterL4Catalog, LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
 import { bindMageShieldCatalog, MAGE_SHIELD, MAGE_SHIELD_CANDIDATE, SYNTHETIC_MAGE_SHIELD } from './mageShield';
 import { bindManyshotCatalog, MANYSHOT, MANYSHOT_CANDIDATE } from './manyshot';
@@ -21,14 +21,14 @@ import { POINT_BLANK_SHOT, supportsPointBlankShot } from './pointBlankShot';
 import { bindRangerL4Catalog } from './rangerL4Scope';
 import { TOTAL_DEFENSE } from './totalDefense';
 import { RAPID_SHOT, RAPID_SHOT_CANDIDATE } from './rapidShot';
-import { bindScorchingRayCatalog, SCORCHING_RAY, SCORCHING_RAY_CANDIDATE, SYNTHETIC_SCORCHING_RAY } from './scorchingRay';
+import { bindScorchingRayCatalog, SCORCHING_RAY, SCORCHING_RAY_CANDIDATE } from './scorchingRay';
 import { isDenseArray } from './validation';
 import { bindWeaponSpecializationCatalog, WEAPON_SPECIALIZATION } from './weaponSpecialization';
 
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticFeat = 'frost-snare' | 'shield' | 'scorching-ray' | 'weapon-specialization' | 'false-life';
+type SyntheticFeat = 'frost-snare' | 'shield' | 'weapon-specialization';
 type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
 const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
@@ -100,8 +100,24 @@ function rangerL6Available(mode: LocalScope['mode'], base: ContentCatalog): bool
 function rangerEarnedPairAvailable(mode: LocalScope['mode'], base: ContentCatalog, tier: number): boolean {
   return tier === 4 ? rangerL4Available(mode,base) : tier === 6 ? rangerL6Available(mode,base) : tier === 2;
 }
+const MAGE_L4 = {
+  [SCORCHING_RAY_CANDIDATE]: SCORCHING_RAY,
+  [FALSE_LIFE_CANDIDATE]: FALSE_LIFE,
+} as const;
+
+function isMageL4(candidateId: string): candidateId is keyof typeof MAGE_L4 {
+  return Object.hasOwn(MAGE_L4,candidateId);
+}
+
+function mageL4Available(mode: LocalScope['mode'], base: ContentCatalog): boolean {
+  return mageL2Available(mode,base) && !Object.hasOwn(base,'classFeatCleave') &&
+    !Object.hasOwn(base,'classFeatWeaponSpecialization') && !Object.hasOwn(base,'classFeatMageL4') &&
+    Object.values(MAGE_L4).every(profile=>!Object.hasOwn(base.abilities,profile.id));
+}
+
 function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
   if (heroId==='mage') {
+    if (isMageL4(candidateId)) return mageL4Available(mode,base) ? MAGE_L4[candidateId].id : null;
     if (!mageL2Available(mode,base)) return null;
     return candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : projectedFrostSnare(base,heroId,candidateId);
   }
@@ -181,12 +197,13 @@ function hasStarterActions(base: ContentCatalog, heroId: HeroId): boolean {
 }
 
 const implementedEarnedSlot = (heroId: HeroId, tier: number) =>
-  heroId === 'mage' ? tier === 2 : tier <= 6;
+  heroId === 'mage' ? tier === 2 || tier === 4 : tier <= 6;
 
 function implementedLedger(mode: LocalScope['mode'],base: ContentCatalog,ledgers: Extract<ReturnType<typeof decodeClassFeatSave>,{ok:true}>['ledgers']) {
   return ledgers.every(ledger=>hasStarterActions(base,ledger.heroId) && ledger.picks.every(({candidateId,earnedTier})=>
     implementedEarnedSlot(ledger.heroId,earnedTier) &&
     (ledger.heroId!=='ranger' || rangerEarnedPairAvailable(mode,base,earnedTier)) &&
+    (ledger.heroId!=='mage' || earnedTier!==4 || mageL4Available(mode,base)) &&
     ((ledger.heroId==='fighter' && candidateId===CLEAVE_CANDIDATE && fighterL6Available(mode,base)) ||
       (ledger.heroId==='ranger' && candidateId===POINT_BLANK_SHOT.id && rangerL4Available(mode,base)) ||
       implementedAction(mode,base,ledger.heroId,candidateId)!==null)));
@@ -201,7 +218,9 @@ export function admitClassFeatCombatOption(admission: LocalScope | null, context
     const prior=decodeClassFeatSave(featText,context);
     if (!prior.ok || !implementedLedger(context.mode,base,prior.ledgers)) return 'inactive';
     const offer=nextClassFeatOffer(prior.ledgers[HERO_IDS.indexOf(heroId)]);
-    return offer?.earnedTier===2 && offer.options.some(option=>option.id===candidateId) ? 'admitted' : 'inactive';
+    if (!offer?.options.some(option=>option.id===candidateId) || (offer.earnedTier!==2 && offer.earnedTier!==4)) return 'inactive';
+    // A carried L2 option does not open a higher slot with an incomplete pair.
+    return offer.earnedTier===4 && !mageL4Available(context.mode,base) ? 'unimplemented' : 'admitted';
   }
   if (heroId === 'ranger') {
     const l4Candidate = isRangerL4(candidateId), l6Candidate = isRangerL6(candidateId);
@@ -271,18 +290,6 @@ export function projectSyntheticMageShieldBattle(admission: BattleAdmission | nu
     ? projectBattle(admission,source,base,'shield') : null;
 }
 
-/** Only a previously selected, exact L4 Ray ledger can enter this synthetic witness. */
-export function projectSyntheticScorchingRayBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return isEntryPhase(source) && mageL2Available(source.context.mode,base) && !Object.hasOwn(base.abilities,SCORCHING_RAY.id)
-    ? projectBattle(admission,source,base,'scorching-ray') : null;
-}
-
-/** Only a decoded synthetic Mage L4 selection may issue a temporary HP pool. */
-export function projectSyntheticFalseLifeBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
-  return isEntryPhase(source) && mageL2Available(source.context.mode,base) && !Object.hasOwn(base.abilities,FALSE_LIFE.id)
-    ? projectBattle(admission,source,base,'false-life') : null;
-}
-
 /** Mechanics-only witness; neither Fighter L8 option is admitted to normal choices. */
 export function projectSyntheticWeaponSpecializationBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
   return isEntryPhase(source) && fighterL6Available(source.context.mode,base)
@@ -298,7 +305,7 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
   if (!admission || !sameScope(admission, context) || !admission.checkpoint || admission.checkpoint !== source.checkpoint ||
       source.hasActiveBattle !== false ||
       Object.hasOwn(base, 'classFeatBattle') || Object.hasOwn(base, 'classFeatPassive') || Object.hasOwn(base,'classFeatCleave') ||
-      Object.hasOwn(base,'classFeatWeaponSpecialization')) return null;
+      Object.hasOwn(base,'classFeatWeaponSpecialization') || Object.hasOwn(base,'classFeatMageL4')) return null;
   const saved = decodeClassFeatSave(source.featText, context);
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
   const party: ProgressHero[] = [];
@@ -315,10 +322,9 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
         projectedSynthetic = true;
         continue; // A passive never appears in the action list.
       }
-      const rayPick = synthetic==='scorching-ray' && heroId==='mage' && earnedTier===4 && candidateId===SCORCHING_RAY_CANDIDATE;
-      const falseLifePick = synthetic==='false-life' && heroId==='mage' && earnedTier===4 && candidateId===FALSE_LIFE_CANDIDATE;
-      if ((!rayPick && !falseLifePick && !implementedEarnedSlot(heroId,earnedTier)) ||
-          (heroId==='ranger' && !rangerEarnedPairAvailable(context.mode,base,earnedTier))) return null;
+      if (!implementedEarnedSlot(heroId,earnedTier) ||
+          (heroId==='ranger' && !rangerEarnedPairAvailable(context.mode,base,earnedTier)) ||
+          (heroId==='mage' && earnedTier===4 && !mageL4Available(context.mode,base))) return null;
       if (heroId === CLEAVE.owner && candidateId === CLEAVE_CANDIDATE) {
         if (!fighterL6Available(context.mode,base)) return null;
         cleave = true;
@@ -331,9 +337,8 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
         continue; // The passive deliberately never appears in the action list.
       }
       const witnessAction = synthetic==='frost-snare' ? projectedFrostSnare(base,heroId,candidateId)
-        : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id
-        : rayPick ? SCORCHING_RAY.id : falseLifePick ? FALSE_LIFE.id : null;
-      const keepsQualifiedActions = heroId!=='mage' || !synthetic || synthetic==='scorching-ray' || synthetic==='false-life' || synthetic==='weapon-specialization';
+        : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : null;
+      const keepsQualifiedActions = heroId!=='mage' || !synthetic || synthetic==='weapon-specialization';
       const action = witnessAction ?? (keepsQualifiedActions ? regularAction : null);
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new
@@ -396,9 +401,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   // Protect the owned grant table after it becomes a cached content identity.
   for (const ability of Object.values(abilities)) { Object.freeze(ability.owners); Object.freeze(ability); }
   const version = synthetic==='shield' ? SYNTHETIC_MAGE_SHIELD :
-    synthetic==='frost-snare' ? 'synthetic-frost-snare-combat-preview-v1' :
-    synthetic==='scorching-ray' ? SYNTHETIC_SCORCHING_RAY :
-    synthetic==='false-life' ? SYNTHETIC_FALSE_LIFE : LOCAL_CLASS_FEAT_BATTLE_PREVIEW;
+    synthetic==='frost-snare' ? 'synthetic-frost-snare-combat-preview-v1' : LOCAL_CLASS_FEAT_BATTLE_PREVIEW;
   const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),
     ...(pointBlank ? {classFeatPassive:POINT_BLANK_SHOT} : {}),
     ...(cleave ? {classFeatCleave:CLEAVE} : {}),
@@ -406,8 +409,9 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
       checkpointDigest:hashJson(source.checkpoint)})} : {}),
     // rulesContent incorporates this new-only tag. Even identical action sets
     // must not be accepted by legacy or by a different mode/run/revision.
-    classFeatBattle: Object.freeze({ version, mode: context.mode, runId: context.runId, revision: context.revision,
-      ...(scorchingRay || falseLife ? {checkpointDigest:hashJson(source.checkpoint)} : {}) }) });
+    classFeatBattle: Object.freeze({ version, mode: context.mode, runId: context.runId, revision: context.revision }),
+    ...(scorchingRay || falseLife ? {classFeatMageL4:Object.freeze({abilityId:scorchingRay ? SCORCHING_RAY.id : FALSE_LIFE.id,
+      checkpointDigest:hashJson(source.checkpoint)})} : {}) });
   if (detached) freezeCatalogGraph(catalog);
   if (rangerL4) bindRangerL4Catalog(catalog);
   if (l4Profiles.length > 0) bindFighterL4Catalog(catalog);
