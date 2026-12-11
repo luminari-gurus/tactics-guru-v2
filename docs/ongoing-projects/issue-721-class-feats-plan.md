@@ -696,10 +696,10 @@ such as Magic Missile. The bonus doesn't stack with itself. It survives
 caster defeat but ends with target defeat or the encounter, and the used
 cast cannot be reclaimed when a protected ally falls.
 
-Only the exact synthetic selected Ranger ledger and matching issued
-checkpoint can project this profile. Ranger L8 still does not offer a
-pick in the regular tagged development Dungeon until Spike Growth also
-qualifies. Public, legacy, ranked and short-run paths remain unchanged.
+Only the selected Ranger ledger and matching issued checkpoint can
+project this profile. The initial synthetic scenario is now covered by
+the same paired tagged-dev admission as Spike Growth. Public, legacy,
+ranked and short-run paths remain unchanged.
 
 ## Mage mechanics, first increment
 
@@ -877,5 +877,16 @@ before casts and risky walks; risky moves must resolve separately from an
 ability and cannot be undone, even when False Life absorbs the whole packet.
 The read-only Danger view uses upcoming initiative (including expiration),
 without predicting dice; it rules out routes a mover cannot possibly survive.
-Only the trusted synthetic selection can issue the spell here. An ordinary
-opted-in picker still requires a separate Ranger L8 pair qualification.
+Barkskin and Spike Growth are both available at the tagged dev Party's
+earned L8 slot, which may also spend an earlier unchosen option. Both profiles
+and the preceding roster must remain supported at confirmation and under the
+existing writer locks. Remount issues only the saved action, with its exact
+checkpoint identity. Choice disclosure notes that dry terrain may leave Spike
+Growth without a legal cast.
+
+The floor-six checkpoint is still inspect-and-choose only once the first hero
+reaches L8. A fresh seed 73 replay reaches Ranger L8 through normal wins and
+confirms Barkskin through the actual Party picker; a focused floor-six victory
+also earns and selects Spike Growth. The saved choices each run in detached,
+tagged combat on vegetated test terrain. An actual post-L8 dungeon encounter
+requires a separate bounded progression increment and is not certified here.

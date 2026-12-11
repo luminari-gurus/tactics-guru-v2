@@ -1,12 +1,13 @@
 import { assert, expect, it, vi } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
+import { scopedBarkskinProfile } from '../../src/domain/barkskin';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { DRIVING_BASH, DRIVING_BASH_CANDIDATE } from '../../src/domain/drivingBash';
 import { FALSE_LIFE, FALSE_LIFE_CANDIDATE } from '../../src/domain/falseLife';
 import { MAGE_SHIELD_CANDIDATE } from '../../src/domain/mageShield';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticSpikeGrowthBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { previewSpikeGrowth } from '../../src/domain/combat';
@@ -69,7 +70,7 @@ function witness(pick:typeof SPIKE_GROWTH_CANDIDATE|'class-feat:ranger:barkskin'
 }
 function fixture(seed=19, baseCatalog=catalogFixture(), hp?:Parameters<typeof witness>[1]) {
   const {admission,source}=witness(SPIKE_GROWTH_CANDIDATE,hp);
-  const projected=projectSyntheticSpikeGrowthBattle(admission,source,baseCatalog);assert(projected);
+  const projected=projectClassFeatBattle(admission,source,baseCatalog);assert(projected);
   const {catalog}=projected;
   const initial=initializeDungeonBattle(mapId,seed,catalog,projected.party,{consumables:[],equipment:[],assignments:[]},false);
   assert(initial);
@@ -101,16 +102,19 @@ function withFaces(state:BattleState,sides:number,faces:readonly number[]):Battl
   throw Error('No deterministic test stream found');
 }
 
-it('binds only the selected Ranger L8 checkpoint and leaves the real half-tier closed',()=>{
+it('binds only the selected Ranger L8 checkpoint and does not grant its alternative',()=>{
   const {admission,source}=witness(), missing=witness(null), other=witness('class-feat:ranger:barkskin');
   const authored=catalogFixture();
-  expect(admitClassFeatCombatOption(admission,source.context,authored,'ranger',SPIKE_GROWTH_CANDIDATE,missing.source.featText)).toBe('inactive');
-  expect(projectClassFeatBattle(admission,source,authored)).toBeNull();
-  expect(projectSyntheticSpikeGrowthBattle(missing.admission,missing.source,authored)).toBeNull();
-  expect(projectSyntheticSpikeGrowthBattle(other.admission,other.source,authored)).toBeNull();
-  expect(projectSyntheticSpikeGrowthBattle({...admission,revision:9},source,authored)).toBeNull();
-  expect(projectSyntheticSpikeGrowthBattle({...admission,mode:'short-run'},{...source,context:{...source.context,mode:'short-run'}},authored)).toBeNull();
-  expect(projectSyntheticSpikeGrowthBattle(admission,{...source,hasActiveBattle:true},authored)).toBeNull();
+  expect(admitClassFeatCombatOption(admission,source.context,authored,'ranger',SPIKE_GROWTH_CANDIDATE,missing.source.featText)).toBe('admitted');
+  const pending=projectClassFeatBattle(missing.admission,missing.source,authored);
+  const alternative=projectClassFeatBattle(other.admission,other.source,authored);
+  assert(pending && alternative);
+  expect(scopedSpikeGrowthProfile(pending.catalog)).toBeNull();
+  expect(scopedSpikeGrowthProfile(alternative.catalog)).toBeNull();
+  expect(scopedBarkskinProfile(alternative.catalog)).not.toBeNull();
+  expect(projectClassFeatBattle({...admission,revision:9},source,authored)).toBeNull();
+  expect(projectClassFeatBattle({...admission,mode:'short-run'},{...source,context:{...source.context,mode:'short-run'}},authored)).toBeNull();
+  expect(projectClassFeatBattle(admission,{...source,hasActiveBattle:true},authored)).toBeNull();
   const {catalog,initial}=fixture();
   expect(scopedSpikeGrowthProfile(catalog)).toBe(SPIKE_GROWTH);
   expect(catalog.abilities['ability:barkskin']).toBeUndefined();
@@ -118,7 +122,7 @@ it('binds only the selected Ranger L8 checkpoint and leaves the real half-tier c
   expect(scopedSpikeGrowthProfile({...catalog})).toBeNull();
   expect(readBattleState(initial,{...catalog}).ok).toBe(false);
   const checkpoint='different-resting-checkpoint';
-  const reissued=projectSyntheticSpikeGrowthBattle({...admission,checkpoint},{...source,checkpoint},authored);assert(reissued);
+  const reissued=projectClassFeatBattle({...admission,checkpoint},{...source,checkpoint},authored);assert(reissued);
   expect(contentVersion(reissued.catalog)).not.toBe(contentVersion(catalog));
   expect(readBattleState(initial,reissued.catalog).ok).toBe(false);
   const stock=createBattle(mapId,19,authored);assert(stock.ok);

@@ -1,3 +1,8 @@
+import { BARKSKIN, BARKSKIN_CANDIDATE, scopedBarkskinProfile } from '../../src/domain/barkskin';
+import { SPIKE_GROWTH, SPIKE_GROWTH_CANDIDATE, scopedSpikeGrowthProfile } from '../../src/domain/spikeGrowth';
+import { combatStats } from '../../src/domain/effects';
+import { BattleSession } from '../../src/app/BattleSession';
+import { BattleSelection } from '../../src/ui/battleSelection';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
 import { mountLocalDungeonFeatTestParty } from '../../src/app/localDungeonFeatParty';
@@ -1205,7 +1210,7 @@ it.each([4,5,6])('checks staged floor %s crossings against the L8 witness bounds
   if(fighterAlive) {
     ui.button('dungeon-feat-party')!.click();
     expect(ui.button('feat-entry-mage')).toBeNull();
-    expect(ui.button('feat-entry-ranger')).toBeNull();
+    expect(ui.button('feat-entry-ranger')).not.toBeNull();
     ui.button('feat-entry-fighter')!.click();
     const dialog=ui.dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
     const options=dialog.querySelector('.feat-picker')!.querySelectorAll('input');
@@ -1226,6 +1231,25 @@ it.each([4,5,6])('checks staged floor %s crossings against the L8 witness bounds
     ui.button('dungeon-hero-fighter')!.click();
     expect(ui.dialogs.element.querySelector('.dungeon-sheet')?.textContent).toContain('Passive feats: Cleave, Weapon Specialization');
     ui.button('dungeon-sheet-close')!.click();
+
+    // Part of the existing real floor-six victory witness: the Ranger also
+    // crossed 1320 XP in that battle. Learn one of the two new Ranger cards.
+    ui.button('dungeon-feat-party')!.click();
+    expect(ui.button('feat-entry-fighter')).toBeNull();
+    expect(ui.button('feat-entry-mage')).toBeNull();
+    ui.button('feat-entry-ranger')!.click();
+    const rangerOptions=dialog.querySelector('.feat-picker')!.querySelectorAll('input');
+    expect(rangerOptions.map(input=>input.value)).toEqual([
+      BARKSKIN_CANDIDATE,SPIKE_GROWTH_CANDIDATE,'class-feat:ranger:pinning-shot','class-feat:ranger:rapid-shot',ENTANGLE_CANDIDATE,
+    ]);
+    const spike=rangerOptions[1];
+    spike.checked=true;spike.dispatchEvent(new Event('change'));
+    ui.button('feat-picker-confirm')!.click();
+    await vi.waitFor(()=>expect(dialog.textContent).toContain('Learned Spike Growth.'),{interval:10});
+    ui.button('feat-picker-defer')!.click();
+    expect(read().ledgers[1].picks.at(-1)).toEqual({earnedTier:8,candidateId:SPIKE_GROWTH_CANDIDATE});
+    expect(read().snapshot.world.revision).toBe(4);
+    expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(chosen.text);
   }
   expect(ui.button('dungeon-feat-party')).toBeNull();
   const after=target.inspectBytes();
@@ -1241,4 +1265,129 @@ it.each([4,5,6])('checks staged floor %s crossings against the L8 witness bounds
   }
   expect(target.inspectBytes()).toEqual(after);
   host.dispose();
+});
+
+it.each([[BARKSKIN_CANDIDATE,'Barkskin'],[SPIKE_GROWTH_CANDIDATE,'Spike Growth']] as const)(
+  'saves, remounts and executes the exact Ranger L8 pick %s in tagged grass combat', async(candidateId,label)=>{
+  const ui=setup(),{target,read}=await fresh(),{button,dialogs}=ui;
+  const writer=localDungeonFeatTestRevisions(target.storage,scope);assert(writer);
+  const before=writer.read();assert(before);
+  // Staged checkpoint to exercise the alternate pick independently from the
+  // separate honestly earned crossing above. No official encounter is opened.
+  const fixture=read(), xp=CLASS_FEAT_XP_THRESHOLDS[7], party=fixture.snapshot.party.map(h=>h.heroId==='ranger'?{...h,xp}:h);
+  const context={...scope,revision:1,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const picks=[{earnedTier:2,candidateId:'class-feat:ranger:mark-target'},{earnedTier:4,candidateId:POINT_BLANK_SHOT.id},
+    {earnedTier:6,candidateId:MANYSHOT_CANDIDATE}] as const;
+  const feats=encodeClassFeatSave(fixture.ledgers.map(ledger=>ledger.heroId==='ranger'?{...ledger,xp,picks}:ledger),context);assert(feats.ok);
+  const staged=encodeLocalDungeonFeatSnapshot({...fixture.snapshot,party,featText:feats.text,world:{...fixture.snapshot.world,revision:1}},scope);assert(staged);
+  expect(await writer.commit(before.checkpoint,()=>staged,()=>true)).toBe('committed');
+
+  const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,(expected,actual)=>expected.runId===scope.runId && actual===seed);
+  const host=mount();assert(host);
+  button('dungeon-hero-ranger')!.click();
+  const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
+  const sheet=dialog.querySelector('.dungeon-sheet');assert(sheet);
+  expect(sheet.textContent).toContain('Level 8 · XP 1320/1560');
+  expect(sheet.textContent).toContain('Passive feats: Point Blank Shot');
+  expect(sheet.textContent).not.toMatch(/barkskin|spike growth/i);
+  const launch=sheet.querySelectorAll('button').find(node=>node.textContent==='Choose Ranger feat');assert(launch);
+  launch.click();
+  expect(dialog.textContent).toContain('Barkskin · Tier 8 · Active');
+  expect(dialog.textContent).toContain('Spike Growth · Tier 8 · Active');
+  expect(dialog.textContent).toContain('Allies, enemies and the caster can all be hurt.');
+  expect(dialog.textContent).toContain('Dry battlefields may offer no legal cast.');
+  const options=dialog.querySelector('.feat-picker')!.querySelectorAll('input');
+  expect(options.map(input=>input.value)).toEqual([BARKSKIN_CANDIDATE,SPIKE_GROWTH_CANDIDATE,
+    'class-feat:ranger:pinning-shot','class-feat:ranger:rapid-shot',ENTANGLE_CANDIDATE]);
+  const select=options.find(input=>input.value===candidateId);assert(select);
+  select.checked=true;select.dispatchEvent(new Event('change'));
+  expect(read().text).toBe(staged);
+  const requests=ui.lockRequests.length, release=ui.hold();
+  button('feat-picker-confirm')!.click();
+  try {
+    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    expect(read().text).toBe(staged);
+  } finally {release();}
+  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  expect(ui.lockRequests.slice(requests)).toEqual([DUNGEON_KEYS.primary+':writer',DUNGEON_KEYS.primary]);
+  const chosen=read();
+  expect(chosen.snapshot.world.revision).toBe(2);
+  expect(chosen.snapshot.party).toEqual(party);
+  expect(chosen.ledgers[1].picks).toEqual([...picks,{earnedTier:8,candidateId}]);
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(staged);
+  button('feat-picker-defer')!.click();
+  expect(ui.active()).toBe(button('dungeon-hero-ranger'));
+  host.dispose();
+
+  const remount=mount();assert(remount);
+  expect(button('dungeon-feat-party')).toBeNull();
+  expect(read().text).toBe(chosen.text);
+  const unchanged=target.inspectBytes();
+  expect(remount.beginEncounter(approachLocalFeatEncounter(fixture.snapshot).path)).toBeNull();
+  expect(target.inspectBytes()).toEqual(unchanged);
+  const armor=candidateId===BARKSKIN_CANDIDATE;
+  button('dungeon-hero-ranger')!.click();
+  const reloadedSheet=dialog.querySelector('.dungeon-sheet')?.textContent;
+  expect(reloadedSheet).toContain(label.toLowerCase());
+  expect(reloadedSheet).toContain('high shot');
+  expect(reloadedSheet).toContain('manyshot');
+  expect(reloadedSheet).not.toContain(armor?'spike growth':'barkskin');
+  remount.dispose();
+
+  const saved=writer.read();assert(saved);
+  const source={checkpoint:saved.checkpoint,context:localDungeonFeatContext(scope,saved.state),phase:saved.state.world.phase,
+    hasActiveBattle:false,featText:saved.state.featText,party:saved.state.party};
+  const admission={...scope,revision:saved.revision,checkpoint:saved.checkpoint};
+  const authored=dungeonContent.catalog, mapId='map:forest_ruins', map=authored.maps[mapId];
+  const base={...authored,maps:{...authored.maps,[mapId]:{...map,cells:map.cells.map(cell=>({...cell,terrainId:'grass' as const,elevation:0})),
+    spawns:[
+      {id:1,side:'heroes',unitId:'fighter',x:1,y:5},{id:2,side:'heroes',unitId:'ranger',x:2,y:2},
+      {id:3,side:'heroes',unitId:'mage',x:2,y:3},{id:4,side:'enemies',unitId:'goblin_grunt',x:4,y:2},
+    ] as const,
+  }}};
+  const ownership=saved.state.world.ownership, loadout={ownership,items:dungeonContent.items};
+  expect(projectClassFeatBattle({...admission,revision:1},source,base,loadout)).toBeNull();
+  const view=projectClassFeatBattle(admission,source,base,loadout);assert(view);
+  const {catalog}=view;
+  expect(scopedBarkskinProfile(catalog)).toBe(armor?BARKSKIN:null);
+  expect(scopedSpikeGrowthProfile(catalog)).toBe(armor?null:SPIKE_GROWTH);
+  expect(catalog.abilities[armor?SPIKE_GROWTH.id:BARKSKIN.id]).toBeUndefined();
+  expect(scopedManyshotProfile(catalog)).toBe(MANYSHOT);
+  expect(Object.isFrozen(catalog.maps[mapId].cells[0])).toBe(true);
+  const original=initializeDungeonBattle(mapId,19,catalog,view.party,ownership,true);assert(original);
+  let battle=original;const commands:Command[]=[];
+  const accept=(command:Command)=>{
+    const next=dispatch(battle,command,catalog);assert(next.ok);
+    commands.push(command);battle=next.state;return next;
+  };
+  const waitFor=(actor:number)=>{
+    while(battle.initiative[battle.activeIndex]!==actor) accept({type:'endTurn',unitId:battle.initiative[battle.activeIndex]});
+  };
+  waitFor(2);
+  const bark={type:'useAbility',unitId:2,abilityId:BARKSKIN.id,target:{unitId:3}} as const;
+  const spikes={type:'useAbility',unitId:2,abilityId:SPIKE_GROWTH.id,target:{cell:{x:3,y:2}}} as const;
+  expect(dispatch(battle,armor?spikes:bark,catalog)).toEqual({ok:false,reason:'unknownAbility'});
+  const session=new BattleSession(catalog,battle,battle.seed,undefined,true), board=new BattleSelection(session);
+  const intent=armor?bark:spikes;
+  expect(board.commitSpecial(armor?{x:2,y:3}:spikes.target.cell,intent.abilityId)).toMatchObject({ok:true,commit:true});
+  expect(session.pending).toEqual(intent);
+  if(!armor)expect(board.message).toContain('allies, enemies and the caster');
+  const mage=()=>battle.units.find(u=>u.id===3)!;
+  const oldAc=combatStats(mage(),catalog).armorClass, oldHp=mage().hp;
+  const result=accept(intent);
+  const played=session.confirm();assert(played);
+  expect(played.events).toEqual(result.events);
+  if(armor) {
+    expect(combatStats(mage(),catalog).armorClass).toBe(oldAc+2);
+    expect(result.events).toContainEqual({type:'barkskinApplied',unitId:3,sourceId:2,naturalArmorBonus:2});
+  } else {
+    expect(result.events.some(e=>e.type==='spikeGrowthCast')).toBe(true);
+    expect(mage().hp).toBe(oldHp);
+    waitFor(3);
+    const crossed=accept({type:'move',unitId:3,to:{x:3,y:3}});
+    expect(crossed.events.some(e=>e.type==='spikeGrowthTriggered')).toBe(true);
+    expect(mage().hp).toBeLessThan(oldHp);
+  }
+  expect(replayCommandSequence(original,commands,catalog)).toMatchObject({ok:true,state:battle});
+  expect(target.inspectBytes()).toEqual(unchanged);
 });

@@ -1,3 +1,5 @@
+import { BARKSKIN_CANDIDATE } from '../domain/barkskin';
+import { SPIKE_GROWTH_CANDIDATE } from '../domain/spikeGrowth';
 import { dungeonContent } from '../content/dungeon';
 import { admitClassFeatCombatOption, projectLocalDungeonFeatParty } from '../domain/classFeatBattle';
 import { commitClassFeatChoice } from '../domain/classFeatChoice';
@@ -92,6 +94,18 @@ const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' 
     kind:'Active', timing:'One action, once per battle.',
     targeting:'Visible vegetated ground 1–4 tiles away and its vegetated cardinal neighbors. Can affect allies and the caster.',
     limits:'Requires vegetation. Dry battlefields, including generated deserts without grass, may offer no legal cast.',
+  },
+  [BARKSKIN_CANDIDATE]: {
+    effect:'Give +2 natural armor class for the rest of the battle.',
+    kind:'Active', timing:'One action, once per battle. Keeps normal movement.',
+    targeting:'The Ranger or one cardinal-adjacent living ally in line of sight.',
+    limits:'Stacks with Shield and other armor bonuses, but it does not stop automatic hits such as Magic Missile.',
+  },
+  [SPIKE_GROWTH_CANDIDATE]: {
+    effect:'Mark grass for two rounds. Each tile voluntarily entered deals 1d4 piercing damage; a failed Dexterity save (DC 12) halves the mover’s next move.',
+    kind:'Active', timing:'One action, once per battle. Keeps normal movement.',
+    targeting:'Visible grass 1–4 tiles away and its eligible cardinal neighbors. Allies, enemies and the caster can all be hurt.',
+    limits:'Dry battlefields may offer no legal cast. Standing still or being pushed does not trigger the spikes.',
   },
   'class-feat:mage:frost-snare': {
     effect:'Stop the enemy’s ordinary movement until its next turn ends.',

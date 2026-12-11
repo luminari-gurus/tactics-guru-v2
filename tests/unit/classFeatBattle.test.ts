@@ -1,3 +1,5 @@
+import { BARKSKIN, BARKSKIN_CANDIDATE, scopedBarkskinProfile } from '../../src/domain/barkskin';
+import { SPIKE_GROWTH, SPIKE_GROWTH_CANDIDATE, scopedSpikeGrowthProfile } from '../../src/domain/spikeGrowth';
 import { afterEach, assert, it, expect, vi } from 'vitest';
 import { TOTAL_DEFENSE } from '../../src/domain/totalDefense';
 import { BattleSession } from '../../src/app/BattleSession';
@@ -720,13 +722,14 @@ it('adds exactly four dodge AC until the Fighter starts a new turn; automatic hi
 const pointBlank='class-feat:ranger:point-blank-shot', rapid='class-feat:ranger:rapid-shot';
 const rangerL4Scope={...fighterL4Scope,runId:'ranger-level-four'};
 async function rangerL4Fixture(selected?: typeof pointBlank | typeof rapid, prior=rangerIds[0] as typeof rangerIds[number],
-  {xp=360, unsupportedMage=false, mageXp=0, magePrior, l4Prior}:{xp?:number;unsupportedMage?:boolean;mageXp?:number;
-    magePrior?:typeof frostCandidate|typeof shieldCandidate;l4Prior?:typeof pointBlank|typeof rapid} = {}) {
+  {xp=360, unsupportedMage=false, mageXp=0, magePrior, l4Prior, l6Prior}:{xp?:number;unsupportedMage?:boolean;mageXp?:number;
+    magePrior?:typeof frostCandidate|typeof shieldCandidate;l4Prior?:typeof pointBlank|typeof rapid;l6Prior?:typeof MANYSHOT_CANDIDATE|typeof ENTANGLE_CANDIDATE} = {}) {
   const scope=rangerL4Scope, fresh=freshLocalDungeonFeatSnapshot(scope.runId,17);
   const party=fresh.party.map(hero=>hero.heroId==='ranger'?{...hero,xp}:hero.heroId==='mage'?{...hero,xp:unsupportedMage?840:mageXp}:hero);
   const context={...scope,revision:5,party:party.map(({heroId,xp})=>({heroId,xp}))};
   const ledgers=party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,picks:heroId==='ranger'?
-    [{earnedTier:2,candidateId:prior}, ...(l4Prior?[{earnedTier:4,candidateId:l4Prior}]:[])] :unsupportedMage&&heroId==='mage'?
+    [{earnedTier:2,candidateId:prior}, ...(l4Prior?[{earnedTier:4,candidateId:l4Prior}]:[]),
+      ...(l6Prior?[{earnedTier:6,candidateId:l6Prior}]:[])] :unsupportedMage&&heroId==='mage'?
       [{earnedTier:2,candidateId:shieldCandidate},{earnedTier:4,candidateId:frostCandidate},
         {earnedTier:6,candidateId:'class-feat:mage:fireball'}]:heroId==='mage'&&magePrior?[{earnedTier:2,candidateId:magePrior}]:[]}));
   const featText=encodeClassFeatSave(ledgers,context); assert(featText.ok);
@@ -755,7 +758,7 @@ async function rangerL4Fixture(selected?: typeof pointBlank | typeof rapid, prio
     return {admission:{...scope,revision:allowedRevision,checkpoint:source.checkpoint},source:{...source,party:loaded.snapshot.party}};
   };
   const request={mode:scope.mode,runId:scope.runId,revision:context.revision,heroId:'ranger',earnedTier:4} as const;
-  const confirm=async(candidateId:typeof pointBlank|typeof rapid|typeof rangerIds[number]|typeof MANYSHOT_CANDIDATE|typeof ENTANGLE_CANDIDATE, earnedTier:4|6=4)=>{
+  const confirm=async(candidateId:typeof pointBlank|typeof rapid|typeof rangerIds[number]|typeof MANYSHOT_CANDIDATE|typeof ENTANGLE_CANDIDATE|typeof BARKSKIN_CANDIDATE|typeof SPIKE_GROWTH_CANDIDATE, earnedTier:4|6|8=4)=>{
     const result=await commitClassFeatChoice(authority(),{...request,revision:allowedRevision,candidateId,earnedTier}); assert(result.ok);
     allowedRevision=result.revision;
     return read();
@@ -1417,12 +1420,7 @@ it('can carry an earlier Ranger option into L6 without granting a new action fre
     .toEqual({ok:false,reason:'stale'});
   expect(await commitClassFeatChoice(f.authority(),{...f.request,revision:6,earnedTier:6,candidateId:ENTANGLE_CANDIDATE}))
     .toEqual({ok:false,reason:'noPendingPick'});
-  const future=await rangerL4Fixture(undefined,rangerIds[0],{xp:1320,l4Prior:pointBlank});
-  const learned=await future.confirm(MANYSHOT_CANDIDATE,6), read=decodeClassFeatSave(learned.source.featText,learned.source.context);
-  assert(read.ok);
-  const extra=chooseClassFeatCandidate(read.ledgers[1],{heroId:'ranger',earnedTier:8,candidateId:ENTANGLE_CANDIDATE});assert(extra.ok);
-  const forged=encodeClassFeatSave([read.ledgers[0],extra.ledger,read.ledgers[2]],learned.source.context);assert(forged.ok);
-  expect(projectClassFeatBattle(learned.admission,{...learned.source,featText:forged.text},base)).toBeNull();
+
 });
 
 it('does not spend or reload a carried Ranger L2 choice in an unqualified L4 slot',async()=>{
@@ -1450,4 +1448,53 @@ it.each([4,6] as const)('refuses a carried Fighter L2 pick when its earned L%s p
   expect(await commitClassFeatChoice(pending.authority(),{...pending.request,earnedTier:tier,candidateId:ids[1]}))
     .toEqual({ok:false,reason:'writeFailed'});
   expect(pending.writes).toEqual([]);
+});
+
+it('requires both Ranger L8 profiles and the whole preceding roster at confirm and again under the writer locks',async()=>{
+  const prior={xp:1320,l4Prior:pointBlank,l6Prior:MANYSHOT_CANDIDATE} as const;
+  const f=await rangerL4Fixture(undefined,rangerIds[0],prior);
+  const {admission,source}=f;
+  const read=decodeClassFeatSave(source.featText,source.context);assert(read.ok);
+  const offer=nextClassFeatOffer(read.ledgers[1]);assert(offer && offer.earnedTier===8);
+  const ids=[rangerIds[1],rapid,ENTANGLE_CANDIDATE,BARKSKIN_CANDIDATE,SPIKE_GROWTH_CANDIDATE];
+  expect(offer.options.map(o=>o.id)).toEqual(ids);
+  for(const id of ids) expect(admitClassFeatCombatOption(admission,source.context,base,'ranger',id,source.featText)).toBe('admitted');
+  for(const id of [BARKSKIN_CANDIDATE,SPIKE_GROWTH_CANDIDATE]){
+    const short={...source.context,mode:'short-run' as const};
+    expect(admitClassFeatCombatOption(short,short,base,'ranger',id,source.featText)).toBe('unimplemented');
+    expect(admitClassFeatCombatOption(admission,source.context,base,'ranger',id)).toBe('inactive');
+    expect(admitClassFeatCombatOption({...admission,revision:4},source.context,base,'ranger',id,source.featText)).toBe('inactive');
+  }
+  for(const blocked of [BARKSKIN,SPIKE_GROWTH]){
+    const occupied={...base,abilities:{...base.abilities,[blocked.id]:blocked}};
+    for(const id of ids) expect(admitClassFeatCombatOption(admission,source.context,occupied,'ranger',id,source.featText)).toBe('unimplemented');
+  }
+  const task={...f.request,earnedTier:8,candidateId:BARKSKIN_CANDIDATE} as const;
+  // The non-chosen peer becoming unavailable after review also blocks this write.
+  f.changeBaseOnLock({...base,abilities:{...base.abilities,[SPIKE_GROWTH.id]:SPIKE_GROWTH}});
+  expect(await commitClassFeatChoice(f.authority(),task)).toEqual({ok:false,reason:'writeFailed'});
+  expect(f.writes).toEqual([]);
+  const unsupported=await rangerL4Fixture(undefined,rangerIds[0],{...prior,unsupportedMage:true});
+  expect(await commitClassFeatChoice(unsupported.authority(),task)).toEqual({ok:false,reason:'optionNotActive'});
+  expect(unsupported.writes).toEqual([]);
+  const young=await rangerL4Fixture(undefined,rangerIds[0],{...prior,xp:1319});
+  expect(await commitClassFeatChoice(young.authority(),task)).toEqual({ok:false,reason:'noPendingPick'});
+  expect(young.writes).toEqual([]);
+});
+
+it('carries Entangle into a qualified Ranger L8 earned slot without granting either new ability',async()=>{
+  const f=await rangerL4Fixture(undefined,rangerIds[0],{xp:1320,l4Prior:pointBlank,l6Prior:MANYSHOT_CANDIDATE});
+  const picked=await f.confirm(ENTANGLE_CANDIDATE,8);
+  const view=projectClassFeatBattle(picked.admission,picked.source,base);assert(view);
+  expect(view.party[1].learned).toEqual(['ability:basic_attack','ability:entangle','ability:high_shot','ability:manyshot','ability:mark_target']);
+  expect(scopedBarkskinProfile(view.catalog)).toBeNull();
+  expect(scopedSpikeGrowthProfile(view.catalog)).toBeNull();
+  expect(f.writes).toEqual([DUNGEON_KEYS.primary,DUNGEON_KEYS.backup]);
+  expect(f.memory.get(DUNGEON_KEYS.backup)).toBe(f.text);
+  const saved=decodeClassFeatSave(picked.source.featText,picked.source.context);assert(saved.ok);
+  expect(saved.ledgers[1].picks.at(-1)).toEqual({earnedTier:8,candidateId:ENTANGLE_CANDIDATE});
+  expect(await commitClassFeatChoice(f.authority(),{...f.request,revision:6,earnedTier:8,candidateId:SPIKE_GROWTH_CANDIDATE}))
+    .toEqual({ok:false,reason:'noPendingPick'});
+  const reserved={...base,abilities:{...base.abilities,[SPIKE_GROWTH.id]:SPIKE_GROWTH}};
+  expect(projectClassFeatBattle(picked.admission,picked.source,reserved)).toBeNull();
 });
