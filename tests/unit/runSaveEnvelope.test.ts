@@ -52,9 +52,7 @@ it('loads the exact pre-consumable reward save, preserves its pending offer and 
   expect(decodeRunSave(current.text, runContext)).toEqual(read);
   const run = new RunItemSession(read.state, runContext, null);
   const offer = run.snapshot.items.offer!; expect(offer.version).toBe(1);
-  // The historical offer exposes warding_charm at option 1 — the ordinal the current catalog also
-  // seeds for reward:0 at this run seed, so the claim stays legal under both item catalogs.
-  const claimed = run.dispatch({ ...run.boundary(), type: 'claimReward', offerId: offer.id, itemId: offer.options[1].itemId });
+  const claimed = run.dispatch({ ...run.boundary(), type: 'claimReward', offerId: offer.id, itemId: offer.options[0].itemId });
   assert(claimed.ok); expect(claimed.state.run.phase).toBe('battle');
   expect(claimed.state.offer).toBeNull();
   expect(decodeRunSave(JSON.stringify({ ...previous, digest: `sha256:${'0'.repeat(64)}` }), runContext)).toEqual({ ok: false, reason: 'corrupt' });

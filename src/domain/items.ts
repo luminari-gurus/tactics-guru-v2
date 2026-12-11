@@ -3,7 +3,7 @@ import { HERO_IDS } from '../content/constants';
 import { ITEM_BOUNDS, isEquipmentSlot, type ItemCatalog, type ItemId, type ItemOwnership, type EquipmentSlot, type ItemDef } from '../content/itemTypes';
 import type { ContentCatalog, HeroId } from '../content/types';
 import { isIntegerIn } from './rng';
-import { HEALING_DRAUGHT_ID } from '../content/items';
+import { HEALING_DRAUGHT_ID, itemCatalog, previousItemCatalog } from '../content/items';
 import { draughtsSpent, type DraughtLedger } from './draughts';
 import { readRewardOffer, rewardOffer, type RewardOffer, type RewardClaimIntent } from './rewards';
 import { readRunState, runBoundaryId, transitionRun, deriveRunSeed, type RunDefinition, type RunState, type RunEvent } from './run';
@@ -100,20 +100,25 @@ export function readRunItems(input: unknown, definition: RunDefinition, base: Co
 
 /**
  * Validates that each equipment instance belongs to an already-acknowledged reward, that no reward contributes a
- * competing pair of options, and that the instance's item is exactly the one the seeded offer exposes at that ordinal.
+ * competing pair of options, and that the instance's item is exactly the one the seeded offer exposes at that
+ * ordinal. When re-validating against the current catalog, a v1-era instance also honors the ordinal its
+ * previousItemCatalog offer exposed — exactly the v1 support `readRewardOffer` gives stored offers — so claims
+ * made from legacy format-7 offers keep migrating.
  */
 export function validShortRunEquipment(equipment: ItemOwnership['equipment'], run: RunState, items: ItemCatalog): boolean {
   const claimed = new Set<number>();
   for (const instance of equipment) {
     const parts = instance.instanceId.split(':');
-    if (parts.length !== 5 || parts[1] !== 'reward' || parts[3] !== 'option') return false;
+    if (parts.length !== 5 || parts[0] !== run.id || parts[1] !== 'reward' || parts[3] !== 'option') return false;
     const rewardIndex = Number(parts[2]);
     const ordinal = Number(parts[4]);
-    if (!Number.isInteger(rewardIndex) || !Number.isInteger(ordinal) || !(rewardIndex < run.encounterIndex)) return false;
+    if (!Number.isInteger(rewardIndex) || rewardIndex < 0 || !Number.isInteger(ordinal) || ordinal < 0 ||
+      !(rewardIndex < run.encounterIndex)) return false;
     if (claimed.has(rewardIndex)) return false;
     claimed.add(rewardIndex);
-    const offer = rewardOffer({ id: `${run.id}:reward:${rewardIndex}`, seed: deriveRunSeed(run.seed, 'reward', rewardIndex) }, items);
-    if (offer?.options[ordinal]?.itemId !== instance.itemId) return false;
+    const boundary = { id: `${run.id}:reward:${rewardIndex}`, seed: deriveRunSeed(run.seed, 'reward', rewardIndex) };
+    const exposed = (catalog: ItemCatalog) => rewardOffer(boundary, catalog)?.options[ordinal]?.itemId === instance.itemId;
+    if (!exposed(items) && !(items === itemCatalog && exposed(previousItemCatalog))) return false;
   }
   return true;
 }

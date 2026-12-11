@@ -83,6 +83,20 @@ describe('validShortRunEquipment', () => {
     ];
     expect(validShortRunEquipment(equipment, run, itemCatalog)).toBe(false);
   });
+
+  it('honors the v1-era ordinal when the current catalog re-validates a legacy instance', () => {
+    const run = runAtEncounter(1);
+    // previousItemCatalog offers [aiming_charm, warding_charm], so a v1 claim of aiming_charm keeps
+    // ordinal 0 even though seed 123's reward:0 exposes warding_charm at option 1 under itemCatalog.
+    const [, second] = seededOptions(run, 0);
+    expect(second).toBe('item:warding_charm');
+    const legacy = [{ instanceId: `${run.id}:reward:0:option:0`, itemId: 'item:aiming_charm' as ItemId }];
+    expect(validShortRunEquipment(legacy, run, itemCatalog)).toBe(true);
+    expect(validShortRunEquipment(legacy, run, previousItemCatalog)).toBe(true);
+    // An item no catalog exposes at the claimed ordinal stays rejected under both.
+    expect(validShortRunEquipment([{ instanceId: `${run.id}:reward:0:option:0`, itemId: 'item:warding_charm' }],
+      run, itemCatalog)).toBe(false);
+  });
 });
 
 /**
