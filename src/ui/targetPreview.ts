@@ -1,6 +1,6 @@
 import type { CellPosition } from '../content/types';
 import type { BattleSession } from '../app/BattleSession';
-import { actionCommand, actionTargets, entangleCenters, previewEntangleArea, type Action } from './battleActions';
+import { actionCommand, actionTargets, groundSpellCenters, previewGroundArea, type Action } from './battleActions';
 import { lineOfSightBlocked, manhattanDistance } from '../domain/targeting';
 import { previewAbility } from '../domain/combat';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
@@ -18,7 +18,7 @@ export function hoverPreview(session: BattleSession, origin: CellPosition | null
   const map=catalog.maps[state.mapId],tile=map.cells.find(c=>c.x===origin.x && c.y===origin.y);
   if(!tile || !catalog.terrains[tile.terrainId].walkable
     || state.units.some(u=>u.hp>0 && u.id!==active.id && u.cell.x===origin.x && u.cell.y===origin.y))return null;
-  const abilities=Object.values(catalog.abilities).filter(a=>a.owners.includes(active.defId) && a.kind!=='secondWind' && a.kind!=='entangle');
+  const abilities=Object.values(catalog.abilities).filter(a=>a.owners.includes(active.defId) && a.kind!=='secondWind' && a.kind!=='entangle' && a.kind!=='spikeGrowth');
   const cells=map.cells.filter(cell=>{
     const distance=manhattanDistance(origin,cell);
     return abilities.some(a=>distance>=a.rangeMin && distance<=a.rangeMax)
@@ -43,11 +43,11 @@ export interface TargetOverlay {
 /** Presentation only: use the same preview as confirmation, without preparing a command or drawing RNG. */
 export function targetOverlays(session: BattleSession, action: Action | null, selected: CellPosition | null, move: Extract<Command,{type:'move'}> | null = null): TargetOverlay[] {
   if (session.phase !== 'player' || !action || action === 'move' || session.active.hasActed) return [];
-  const ground = entangleCenters(session,action,move?.to);
+  const ground = groundSpellCenters(session,action,move?.to);
   if (ground && selected) {
     const command=actionCommand(session,action,selected);
     if (command?.type==='useAbility') {
-      const preview=previewEntangleArea(session,command,move);
+      const preview=previewGroundArea(session,command,move);
       if (preview)
         return preview.cells.map(cell=>({cell,valid:true,selected:true,reason:null}));
     }

@@ -24,9 +24,9 @@ export function scopedSpikeGrowthProfile(catalog:ContentCatalog) {
   return issued.has(catalog)?SPIKE_GROWTH:null;
 }
 
-const vegetation=(terrain:string)=>terrain==='grass' || terrain==='grass_path';
+export const isSpikeGrowthVegetation=(terrain:string)=>terrain==='grass' || terrain==='grass_path';
 export function spikeGrowthCells(map:MapRecord,catalog:ContentCatalog,center:CellPosition) {
-  const eligible=map.cells.filter(cell=>manhattanDistance(cell,center)<=1 && vegetation(cell.terrainId) && catalog.terrains[cell.terrainId].walkable);
+  const eligible=map.cells.filter(cell=>manhattanDistance(cell,center)<=1 && isSpikeGrowthVegetation(cell.terrainId) && catalog.terrains[cell.terrainId].walkable);
   if (!eligible.some(cell=>manhattanDistance(cell,center)===0)) return [];
   return eligible.sort((a,b)=>a.y-b.y||a.x-b.x).map(({x,y})=>({x,y}));
 }

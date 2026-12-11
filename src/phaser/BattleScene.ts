@@ -19,7 +19,8 @@ import { track } from '../telemetry/telemetry';
 import { hoverPreview } from '../ui/targetPreview';
 import { previewDraught } from '../domain/turns';
 import { BattleSelection, selectableSpecials } from '../ui/battleSelection';
-import { BATTLE_KEYS, friendlyFire } from '../ui/battleActions';
+import { activeSpikeGrowthCells } from '../domain/spikeGrowth';
+import { BATTLE_KEYS, friendlyFire, spikeCrossingWarning } from '../ui/battleActions';
 import { BattleRadial, clientPointFromCanvas } from '../ui/battleRadial';
 import { resolveCombatControlsSkin, watchCombatControls, type CombatSkin } from '../ui/combatControls';
 import { lightHaptic, type RadialSliceId } from '../ui/radialGesture';
@@ -154,7 +155,8 @@ export class BattleScene extends Phaser.Scene {
       const captionText=board.pickingHint+(session.phase==='player' && action && action!=='move' && !session.active.hasActed
         ? 'Gold: active · ✓ valid target · × unavailable · Double outline: selected'
         : 'Gold: active · White: selected · Teal: reachable')+' · Purple dots: ability reach · Pink +: target in reach · Ring: preview origin'
-        +(selection.showDanger && session.phase==='player'?' · Orange triangle: hero potentially threatened':'');
+        +(selection.showDanger && session.phase==='player'?' · Orange triangle: hero potentially threatened':'')
+        +(activeSpikeGrowthCells(presentationStart??session.state,catalog).length?' · Pink spikes: crossing harms either side':'');
       if(caption.textContent!==captionText)caption.textContent=captionText;
       game.dataset.phase=session.phase;
       game.dataset.session=JSON.stringify({state:session.state,replay:session.replay,continuation:session.continuation,events:session.events,pending:session.pending,phase:session.phase});
@@ -324,16 +326,17 @@ export class BattleScene extends Phaser.Scene {
         if(focused)focusBattlePanel();
       };
       const command=plan?.ability??intent;
-      if(command && friendlyFire(session,command)){
+      const crossing=command?spikeCrossingWarning(session,command):'';
+      if(command && (crossing || friendlyFire(session,command))){
         const railTarget=skin==='rail'?hud.target:null;
         const cancelFriendlyAction=()=>{
           if(!railTarget){cancel();return;}
           selection.selectCell(null);
           refresh();
         };
-        dialogs.showChoices('Friendly fire?',selection.message,[
+        dialogs.showChoices(crossing?'Cross Spike Growth?':'Friendly fire?',crossing || selection.message,[
           {id:'battle-friendly-cancel',label:'Cancel',run:cancelFriendlyAction},
-          {id:'battle-friendly-confirm',label:'Confirm friendly action',run:accept},
+          {id:'battle-friendly-confirm',label:crossing?'Confirm hazardous move':'Confirm friendly action',run:accept},
         ],cancelFriendlyAction,railTarget?{returnFocus:()=>railTarget}:{});
       }else accept();
     };

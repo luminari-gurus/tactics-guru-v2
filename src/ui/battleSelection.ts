@@ -3,7 +3,7 @@ import type { BattleSession } from '../app/BattleSession';
 import type { Command } from '../domain/types';
 import { previewMovement } from '../domain/grid';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
-import { actionCommand, actionTargets, entangleCenters, friendlyFire, isIssuedPersonalTarget, isUiSelfTarget, ownedAbilities, type Action } from './battleActions';
+import { actionCommand, actionTargets, groundSpellCenters, friendlyFire, isIssuedPersonalTarget, isUiSelfTarget, ownedAbilities, type Action } from './battleActions';
 import { previewText, displayName } from './hud';
 import { targetOverlays } from './targetPreview';
 import type { RadialSliceId } from './radialGesture';
@@ -59,7 +59,7 @@ function specialHasFollowUp(session: BattleSession, abilityId: AbilityId, planMo
   if (!ability) return false;
   const cells = isUiSelfTarget(session.catalog,abilityId)
     ? [session.active.cell]
-    : entangleCenters(session,abilityId,planMove.to) ?? actionTargets(session, abilityId, planMove).map(unit => unit.cell);
+    : groundSpellCenters(session,abilityId,planMove.to) ?? actionTargets(session, abilityId, planMove).map(unit => unit.cell);
   return cells.some(cell => previewAction(session, abilityId, cell, planMove).preview?.ok === true);
 }
 
@@ -142,6 +142,10 @@ export class BattleSelection {
   describe(command: Command): string {
     if (this.planning && command.type === 'move') {
       const result = this.session.preview(command);
+      if(result.ok && 'path' in result && result.spikeCells) {
+        this.planMove=null;
+        return previewText({ok:false,reason:'spikeGrowthMoveFirst'});
+      }
       this.planMove = result.ok ? command : null;
       return result.ok ? 'Move planned. Choose an ability and target.' : previewText(result);
     }

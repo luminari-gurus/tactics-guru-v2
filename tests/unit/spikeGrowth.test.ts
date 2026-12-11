@@ -1,4 +1,4 @@
-import { assert, expect, it } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
@@ -20,8 +20,12 @@ import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/
 import type { BattleState, Command } from '../../src/domain/types';
 import { planEnemyTurn, runEnemyTurn } from '../../src/domain/ai';
 import { abilityPresentation } from '../../src/phaser/abilityPresentation';
-import { eventText, previewText } from '../../src/ui/hud';
+import { enemyThreats } from '../../src/domain/threat';
+import { actionCommand, friendlyFire, groundSpellCenters, spikeCrossingWarning } from '../../src/ui/battleActions';
+import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
+import { battleGroundTargetOptions, eventText, previewText } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
+import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
 
 const scope={policy:CLASS_FEAT_PROGRESSION_VERSION,mode:'local-dungeon',runId:'spike-witness',revision:8} as const;
 const mapId='map:forest_ruins', base=runContext.catalog, map=base.maps[mapId];
@@ -324,4 +328,131 @@ it('does not trigger Spike Growth when a real Driving Bash pushes a unit onto th
   expect(unit(push.state,4)).toMatchObject({hp:unit(before,4).hp,cell:xy(3,2)});
   expect(push.state.rng.cursor).toBe(prepared.rng.cursor+2);
   expect(push.events.map(e=>e.type)).toEqual(['abilityUsed','pushContested','pushed']);
+});
+
+it('reveals a legal empty patch in shared rail and radial controls, with no action on cancel',()=>{
+  const {catalog,initial}=fixture(19,catalogFixture('blocked'));
+  const state=until(initial,2,catalog), session=new BattleSession(catalog,state,state.seed,undefined,true);
+  const controls=new BattleSelection(session);
+  const patch=xy(1,4), blocked=xy(3,3);
+  const centers=groundSpellCenters(session,SPIKE_GROWTH.id);assert(centers);
+  expect(centers).toContainEqual(patch);
+  expect(centers).not.toContainEqual(xy(2,3)); // forest, not grass or grass path
+  expect(actionCommand(session,SPIKE_GROWTH.id,patch)).toEqual(cast(patch));
+  const {document,ElementNode}=syntheticPartyDom();
+  vi.stubGlobal('Option',class extends ElementNode {
+    constructor(label:string,value:string){super('option');this.textContent=label;this.value=value;}
+  });
+  try {
+    const select=document.createElement('select');
+    const options=battleGroundTargetOptions(session,SPIKE_GROWTH.id,null,centers) as unknown as InstanceType<typeof ElementNode>[];
+    select.replaceChildren(...options);
+    expect(select.options.find(option=>option.value==='1,4')?.textContent).toBe('(1, 4) · Spike Growth');
+    expect(select.options.some(option=>option.value==='3,3')).toBe(false); // blocked LOS despite vegetation
+  } finally {vi.unstubAllGlobals();}
+  controls.setAction(SPIKE_GROWTH.id); controls.selectCell(blocked);
+  expect(controls.canConfirm()).toBe(false);
+  expect(controls.overlays().find(o=>o.cell.x===3 && o.cell.y===3)).toMatchObject({selected:true,valid:false,reason:'blockedLos'});
+  controls.selectCell(patch);
+  expect(controls.canConfirm()).toBe(true);
+  const area=previewSpikeGrowth(state,cast(patch),catalog);assert(area.ok);
+  expect(controls.overlays().map(o=>o.cell)).toEqual(area.cells);
+  expect(controls.message).toContain('allies, enemies and the caster');
+  expect(friendlyFire(session,cast(patch))).toContain('if they move through');
+  controls.clear();
+  expect(session.confirm()).toBeNull();
+  expect(session.state).toEqual(state);
+
+  // Ground targeting does not require an occupant. Pointer gestures and
+  // keyboard shortcuts share the same guarded special selection and intent.
+  expect(selectableSpecials(session,patch).some(ability=>ability.id===SPIKE_GROWTH.id)).toBe(true);
+  expect(controls.commitSpecial(patch,SPIKE_GROWTH.id)).toMatchObject({ok:true,commit:true});
+  expect(session.pending).toEqual(cast(patch));
+  const casted=session.confirm();assert(casted);
+  session.finishPresentation(casted.token);
+  expect(activeSpikeGrowthCells(session.state,catalog)).toEqual(area.cells);
+  expect(session.state.rng).toEqual(state.rng);
+  controls.clear();expect(activeSpikeGrowthCells(session.state,catalog)).toEqual(area.cells);
+});
+
+it('previews the real post-move origin and demands standalone confirmation for an exposed walk',()=>{
+  const {catalog,initial}=fixture();
+  const before=until(initial,2,catalog);
+  const ranger=new BattleSession(catalog,before,before.seed,undefined,true), controls=new BattleSelection(ranger);
+  const nearer=move(2,1,4), distant=xy(1,8);
+  const plain=previewSpikeGrowth(before,cast(distant),catalog);
+  expect(plain).toEqual({ok:false,reason:'outOfRange'});
+  controls.startPlan();
+  expect(controls.choosePlanDestination(nearer.to)).toBe(true);
+  expect(controls.commitSpecial(nearer.to,SPIKE_GROWTH.id)).toMatchObject({ok:true,commit:false});
+  controls.selectCell(distant);
+  expect(ranger.pendingPlan).toEqual({move:nearer,ability:cast(distant)});
+  const expected=previewSpikeGrowth(use(before,nearer,catalog).state,cast(distant),catalog);assert(expected.ok);
+  expect(controls.overlays().map(o=>o.cell)).toEqual(expected.cells);
+  expect(ranger.state).toEqual(before);
+
+  const mageTurn=until(use(before,cast(),catalog).state,3,catalog);
+  const mage=new BattleSession(catalog,mageTurn,mageTurn.seed,undefined,true), movement=new BattleSelection(mage);
+  const risky=move(3,3,4), safe=move(3,2,5);
+  expect(spikeCrossingWarning(mage,safe)).toBe('');
+  movement.startPlan();
+  expect(movement.choosePlanDestination(risky.to)).toBe(false);
+  expect(movement.message).toContain('Cancel the plan');
+  expect(mage.pendingPlan).toBeNull();
+  movement.clear();
+  expect(movement.aimSlice(risky.to,'move')).toMatchObject({ok:true,commit:true});
+  expect(spikeCrossingWarning(mage,risky)).toMatch(/1 Spike Growth tile\..*cannot be undone/);
+  movement.clear();
+  expect(mage.confirm()).toBeNull();
+  expect(mage.state).toEqual(mageTurn);
+});
+
+it('forecasts true scoped next enemy turns across initiative wrap without revealing seeded rolls',()=>{
+  const authored=catalogFixture('grass',true);
+  // The only immediate attack route to the Fighter is across the patch.
+  const wounded={...authored,enemies:{...authored.enemies,goblin_grunt:{...authored.enemies.goblin_grunt,
+    stats:{...authored.enemies.goblin_grunt.stats,maxHp:1}}}};
+  const seed=1;
+  const {catalog,initial}=fixture(seed,wounded);
+  const before=until(initial,2,catalog);
+  expect(initial.initiative.indexOf(4)).toBeLessThan(initial.initiative.indexOf(2));
+  const threatBefore=enemyThreats(before,catalog);assert(threatBefore.ok);
+  expect(threatBefore.threats.find(t=>t.targetId===1)?.enemyIds).toContain(4);
+  const growing=use(before,cast(),catalog).state, retained=structuredClone(growing);
+  expect(activeSpikeGrowthCells(growing,catalog)).toEqual(cross);
+  const crossed=enemyThreats(growing,catalog);assert(crossed.ok);
+  expect(crossed.threats.find(t=>t.targetId===1)?.enemyIds??[]).not.toContain(4);
+  expect(growing).toEqual(retained);
+
+  // A living enemy who can survive must still be shown as possible even
+  // when its earliest turn is in the next round, not an invalid rewound slot.
+  const normal=fixture(seed,authored);
+  const normalCast=use(until(normal.initial,2,normal.catalog),cast(),normal.catalog).state;
+  const falseEarlier={...normalCast,activeIndex:normalCast.initiative.indexOf(4)};
+  expect(readBattleState(falseEarlier,normal.catalog).ok).toBe(false);
+  const laterThreat=enemyThreats(normalCast,normal.catalog);assert(laterThreat.ok);
+  expect(laterThreat.threats.find(t=>t.targetId===1)?.enemyIds).toContain(4);
+  expect(enemyThreats({...normalCast,rng:seedRng(77)},normal.catalog)).toEqual(laterThreat);
+
+  let after=growing;
+  while(after.round<growing.round+2 || active(after)!==2) {
+    after=use(after,wait(active(after)),catalog).state;
+  }
+  expect(activeSpikeGrowthCells(after,catalog)).toEqual([]);
+  const reopened=enemyThreats(after,catalog);assert(reopened.ok);
+  expect(reopened.threats.find(t=>t.targetId===1)?.enemyIds).toContain(4);
+
+  // At this snapshot the patch is still marked. It will, however, expire
+  // before the upcoming enemy's slot, so the same 1 HP foe can be a threat.
+  const opensSoon=fixture(4,wounded);
+  const castsSoon=use(until(opensSoon.initial,2,opensSoon.catalog),cast(),opensSoon.catalog).state;
+  let prior=castsSoon;
+  while(prior.round<castsSoon.round+2 || active(prior)!==3) {
+    prior=use(prior,wait(active(prior)),opensSoon.catalog).state;
+  }
+  expect(prior.initiative).toEqual([3,2,5,1,4]);
+  expect(activeSpikeGrowthCells(prior,opensSoon.catalog)).toEqual(cross);
+  const opensOnTurn=enemyThreats(prior,opensSoon.catalog);assert(opensOnTurn.ok);
+  expect(opensOnTurn.threats.find(t=>t.targetId===1)?.enemyIds).toContain(4);
+  expect(activeSpikeGrowthCells(prior,opensSoon.catalog)).toEqual(cross);
 });
