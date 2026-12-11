@@ -5,16 +5,20 @@ import { readBattleState } from '../../src/domain/battle';
 import { admitClassFeatCombatOption } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { CLASS_FEAT_PROGRESSION_VERSION, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
-import { decodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
-import { clearedDungeonSlots, dungeonSeed } from '../../src/domain/dungeon';
+import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
+import { resolveBattlefield } from '../../src/domain/battlefield';
+import { clearedDungeonSlots, dungeonSeed, floorMap, stepDungeon } from '../../src/domain/dungeon';
+import { dungeonBiome, encounterBattleCatalog, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, selectDungeonEncounter } from '../../src/domain/dungeonEncounters';
+import { neighbors, visit } from '../../src/domain/exploration';
+import { progressHero } from '../../src/domain/progression';
 import { decodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
-import { decodeLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
+import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
 import { MAGE_SHIELD, MAGE_SHIELD_CANDIDATE, scopedMageShieldProfile } from '../../src/domain/mageShield';
 import { previewAbility } from '../../src/domain/combat';
 import { createDungeonStorage, createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
-import { localDungeonFeatTestChoiceAuthority, provisionLocalDungeonFeatTestRun } from '../../src/persistence/localDungeonFeatAuthority';
+import { localDungeonFeatTestChoiceAuthority, localDungeonFeatTestRevisions, provisionLocalDungeonFeatTestRun } from '../../src/persistence/localDungeonFeatAuthority';
 import { openLocalDungeonFeatTestEncounter } from '../../src/persistence/localDungeonFeatEncounter';
-import { approachLocalFeatEncounter as approach, playLocalFeatEncounter as play } from '../helpers/localDungeonFeatJourney';
+import { approachLocalFeatEncounter as approach, descendLocalFeatJourney, playLocalFeatEncounter as play } from '../helpers/localDungeonFeatJourney';
 import { mageDecision, playerDecision, rangerDecision } from '../helpers/playerPolicy';
 
 const scope = { mode:'local-dungeon', policy:CLASS_FEAT_PROGRESSION_VERSION, runId:'earned-local-feats' } as const;
@@ -254,4 +258,44 @@ it('cannot mint XP from unbound storage, forged commands, loss, stale scope, or 
   Reflect.set(encounter.catalog.abilities,'ability:magic_missile',undefined);
   expect(await encounter.finish(plan.commands)).toBe('committed');
   expect((await read()).snapshot.party.find(hero=>hero.heroId==='mage')).toMatchObject({hp:0,xp:0});
+});
+
+it('does not open a newly generated floor that repeats a valid saved source biome',async()=>{
+  const requests=locks(), {target,read}=await provision(), start=await read();
+  const writer=localDungeonFeatTestRevisions(target.storage,scope); assert(writer);
+  const floor=start.snapshot.world.floors[0], policy=OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY;
+  const nextBiome=dungeonBiome(seed,2,policy), map=floorMap(floor.descriptor);
+  const origin=neighbors(floor.descriptor.downstairs,map.width,map.height).find(cell=>map.cells[cell]); assert(origin!==undefined);
+  const cleared=floor.descriptor.encounters.map((_,slot)=>slot);
+  const ready={...floor,position:origin,completed:cleared.length,
+    exploration:visit({...floor.exploration,cleared},origin,map)};
+
+  // The reader accepts saved encounter definitions, not a fresh reroll.
+  const selectionSeed=Array.from({length:100},(_,candidate)=>candidate)
+    .find(candidate=>dungeonBiome(candidate,1,policy)===nextBiome);
+  assert(selectionSeed!==undefined);
+  const encounters=cleared.map(slot=>{
+    const selection=selectDungeonEncounter(selectionSeed,1,slot,policy);
+    const result=resolveBattlefield(selection.encounter,dungeonSeed(seed,1,'battle',slot),encounterBattleCatalog(selection));
+    assert(result.ok);
+    return {selection,battlefield:result.descriptor};
+  });
+  const repeated={...ready,descriptor:{...ready.descriptor,biome:`${nextBiome}-v1` as const,encounters}};
+  expect(ready.descriptor.biome).not.toBe(repeated.descriptor.biome);
+
+  const revision=1, feats=encodeClassFeatSave(start.ledgers,{...start.source.context,revision}); assert(feats.ok);
+  const world={...start.snapshot.world,floors:[repeated],revision};
+  const candidate=encodeLocalDungeonFeatSnapshot({...start.snapshot,world,featText:feats.text},scope); assert(candidate);
+  expect(await writer.commit(start.source.checkpoint,()=>candidate,()=>true)).toBe('committed');
+  const stored=await read(), savedBytes=target.inspectBytes(), beforeRequests=requests.length;
+  expect(stored.snapshot.world.floors[0].descriptor.biome).toBe(repeated.descriptor.biome);
+  const ordinary={...stored.snapshot.world,party:stored.snapshot.party.map(row=>progressHero(row.heroId,row.xp,row.hp,dungeonContent.catalog))};
+  expect(stepDungeon(ordinary,{id:ordinary.id,depth:1,revision,destination:floor.descriptor.downstairs}))
+    .toEqual({ok:false,reason:'invalidBiomeProgression'});
+
+  const valid={...stored.snapshot,world:{...stored.snapshot.world,floors:[ready]}};
+  const stairs=descendLocalFeatJourney(valid), path=[...stairs.path,...approach(stairs.snapshot).path];
+  expect(openLocalDungeonFeatTestEncounter(target.storage,scope,stored.source.checkpoint,path,()=>true)).toBeNull();
+  expect(requests).toHaveLength(beforeRequests);
+  expect(target.inspectBytes()).toEqual(savedBytes);
 });

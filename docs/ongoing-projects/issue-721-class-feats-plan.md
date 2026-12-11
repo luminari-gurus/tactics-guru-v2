@@ -243,12 +243,12 @@ Fighter reaches L5 at full 42 HP; the defeated Ranger stays at L4/545 XP.
 Reloaded Party shows the same Fighter choices, no new L5 choice, and XP toward
 L6 rather than the legacy 600-XP cap. The Mage can also be inspected at a
 supported L5 checkpoint; the qualification of any Mage pair is separate.
-The isolated bridge can now enter an encounter through floor four and stops
-at the **first L6 resting checkpoint**. A bounded transient geometry view
-caps legacy XP at 600; through the permitted L5 entry, both curves have
-identical maximum HP and liveness. That view preserves the encountered
-map/enemy scaling and never supplies the tagged battle's XP, choices or
-ability catalog. Only a verified win on the existing exact checkpoint can
+The isolated bridge can enter an encounter through floor four and stops
+at the **first L6 resting checkpoint**. It now uses the tagged resting world
+and true projected hero HP for exploration and geometry. It does not cap
+temporary legacy XP or construct a legacy battle/save for preview. The
+same scoped battle replay and tagged ledger still own combat and XP.
+Only a verified win on the existing exact checkpoint can
 publish depth, loot, recovery and earned XP together. Travel alone, a fifth
 floor, or an encounter after reaching L6 cannot write; no active battle
 snapshot is persisted.
@@ -278,13 +278,12 @@ tick. Once the caller verifies a contact victory, a world-only projection
 can clear that slot and place the existing seeded ground reward on the
 contact tile without moving the party or advancing exploration. It does
 not adjudicate the battle, update the party or ownership, or admit a save.
-The old wrappers still validate their transitions and own revision updates.
-The existing seed-110 unit journey compares a real cross-floor win against
-a test-only detached projection using those world queries and actual
-projected HP. The comparison checks the same encounter, initial state,
-replay, resting world and saved bytes while only the original path takes
-the two locks and writes. The isolated bridge and its first-L6/four-floor
-limits are unchanged.
+The ordinary Dungeon wrappers still validate their transitions and own
+revision updates. The isolated bridge uses these queries internally while
+retaining its existing tagged reader, grant and two-lock writer. The
+seed-110 crossing compares against the ordinary wrappers and the pinned
+pre-switch initial state, replay and primary/backup bytes. The first-L6
+and four-floor limits are unchanged.
 
 An uncommitted preview is disposable. A malformed replay, defeat, stale
 checkpoint or lost grant leaves the last resting save alone. A duplicate

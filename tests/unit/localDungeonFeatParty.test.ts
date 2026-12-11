@@ -17,7 +17,9 @@ import { previewAbility, previewAttack } from '../../src/domain/combat';
 import { CLEAVE_CANDIDATE } from '../../src/domain/cleave';
 import { DRIVING_BASH_CANDIDATE } from '../../src/domain/drivingBash';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
-import { clearedDungeonSlots, dungeonSeed, initializeDungeonBattle, stepDungeon } from '../../src/domain/dungeon';
+import { clearedDungeonSlots, dungeonBattle, dungeonSeed, initializeDungeonBattle, settleWonDungeonEncounter, stepDungeon } from '../../src/domain/dungeon';
+import { hashCanonical, hashJson } from '../../src/domain/contentIdentity';
+import { settleDraughts } from '../../src/domain/items';
 import { encounterBattleCatalog, VAULT_DUNGEON_SLOT } from '../../src/domain/dungeonEncounters';
 import { MAGE_SHIELD, MAGE_SHIELD_CANDIDATE, scopedMageShieldProfile } from '../../src/domain/mageShield';
 import { scopedTotalDefenseProfile, TOTAL_DEFENSE } from '../../src/domain/totalDefense';
@@ -31,7 +33,6 @@ import { TRIPPING_STRIKE, TRIPPING_STRIKE_CANDIDATE, scopedTrippingStrikeProfile
 import { WEAPON_SPECIALIZATION, ownsWeaponSpecializationCatalog } from '../../src/domain/weaponSpecialization';
 import { BattleDialogs } from '../../src/ui/dialogs';
 import { approachLocalFeatEncounter, descendLocalFeatJourney, playLocalFeatEncounter } from '../helpers/localDungeonFeatJourney';
-import { planDetachedLocalFeatContact, planDetachedLocalFeatRest } from '../helpers/detachedLocalFeatPlan';
 import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
 import { playerDecision } from '../helpers/playerPolicy';
 
@@ -570,15 +571,8 @@ it('atomically earns L4 then L5 on real floors and retains only the saved Fighte
   const priorLockCount=ui.lockRequests.length;
   expect(entry.entry.depth).toBe(2);
   for (const rejected of [stairs.path, [Number.NaN], [...cross, cross.at(-1)!]]) {
-    expect(planDetachedLocalFeatContact(before.snapshot,rejected)).toBeNull();
     expect(host.beginEncounter(rejected)).toBeNull();
   }
-  const detached=planDetachedLocalFeatContact(before.snapshot,cross);
-  assert(detached);
-  expect(detached.contact).toEqual(entry.entry.encounterEntry);
-  expect(detached.world).toMatchObject({depth:2,phase:'ready',activeBattle:null,battlefield:null});
-  expect(detached.world).not.toHaveProperty('encounterEntry');
-  expect(detached.world.revision).toBe(entry.entry.revision);
   expect(ui.lockRequests).toHaveLength(priorLockCount);
   expect(target.inspectBytes()).toEqual(savedBytes);
   const abandoned=host.beginEncounter(cross); assert(abandoned);
@@ -596,25 +590,24 @@ it('atomically earns L4 then L5 on real floors and retains only the saved Fighte
   expect(staged.catalog.abilities[TOTAL_DEFENSE.id]).toBeUndefined();
   const victory=playLocalFeatEncounter(staged);
   expect(victory.state.outcome).toBe('playerWin');
-  const { geometry }=detached;
+  // Independent oracle: start and settle via the unchanged ordinary wrappers,
+  // not via the new detached approach or its resting save preparation.
+  const ordinary=dungeonBattle(entry.entry); assert(ordinary);
   const context=localDungeonFeatContext(scope,before.snapshot);
-  const base={...encounterBattleCatalog(geometry.selection), maps:{...geometry.baseline.maps,[geometry.map.id]:geometry.map}, enemies:geometry.baseline.enemies};
+  const base={...encounterBattleCatalog(ordinary.selection),maps:ordinary.catalog.maps,enemies:ordinary.catalog.enemies};
   const projected=projectClassFeatBattle({...context,checkpoint},
     {context,checkpoint,phase:before.snapshot.world.phase,hasActiveBattle:false,featText:before.snapshot.featText,party:before.snapshot.party},
-    base, {ownership:detached.world.ownership,items:dungeonContent.items});
+    base,{ownership:entry.entry.ownership,items:dungeonContent.items});
   assert(projected);
-  const initial=initializeDungeonBattle(geometry.map.id,geometry.seed,projected.catalog,projected.party,detached.world.ownership,true);
+  const initial=initializeDungeonBattle(ordinary.state.mapId,ordinary.state.seed,projected.catalog,projected.party,entry.entry.ownership,true);
   assert(initial);
   expect(initial).toEqual(staged.initial);
   expect(playLocalFeatEncounter({initial,catalog:projected.catalog})).toEqual(victory);
-  expect(planDetachedLocalFeatRest(detached,initial)).toBeNull();
-  const proposedWorld=planDetachedLocalFeatRest(detached,victory.state);
-  assert(proposedWorld);
-  const exhausted=planDetachedLocalFeatContact({...before.snapshot,
-    world:{...before.snapshot.world,revision:Number.MAX_SAFE_INTEGER-cross.length}},cross);
-  assert(exhausted);
-  expect(exhausted.world.revision).toBe(Number.MAX_SAFE_INTEGER);
-  expect(planDetachedLocalFeatRest(exhausted,victory.state)).toBeNull();
+  const ownership=settleDraughts(entry.entry.ownership,victory.state.draughts); assert(ownership);
+  const oracle=settleWonDungeonEncounter(entry.entry,victory.state,entry.entry.party,ownership);
+  assert(oracle.ok);
+  const {party:_,...settledWorld}=oracle.state;
+  const proposedWorld={...settledWorld,revision:before.snapshot.world.revision+1};
   const release=ui.hold(), settling=staged.finish(victory.commands);
   try {
     await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
@@ -633,6 +626,14 @@ it('atomically earns L4 then L5 on real floors and retains only the saved Fighte
   expect(ui.lockRequests.slice(priorLockCount)).toEqual([...pair,...pair]); // Revoked attempt, then accepted write.
   expect(second.snapshot.world).toEqual(proposedWorld);
   expect(second.text).toBe(encodeLocalDungeonFeatSnapshot({...second.snapshot,world:proposedWorld},scope));
+  // Pinned on the pre-switch main (1cd0d459): initial, command/result, primary, backup.
+  expect([hashJson(staged.initial),hashJson(victory),hashCanonical(second.text),
+    hashCanonical(target.inspectBytes().get(DUNGEON_KEYS.backup)!)]).toEqual([
+    'sha256:82416cea6173272f41ba868e6696934759f453a90640873730f28b81ee03a41f',
+    'sha256:3c4d0eb0abd73881762b5bfbc0c4ab2f7d6d40bc6fc77746d35aeafdf337a548',
+    'sha256:35ed7118d802df402d73fed88c5b54cc42c9a1e4e15f1f0454302af143bd251a',
+    'sha256:118d1a12f54699333f28e3ae8002f176fd17ac024287a3c90b6ea7f651f31174',
+  ]);
   expect(second.snapshot.world).toMatchObject({depth:2,revision:before.snapshot.world.revision+1,phase:'ready',activeBattle:null,battlefield:null});
   expect(second.snapshot.world.floors.map(({completed})=>completed)).toEqual([4,1]);
   expect(second.heroes.map(({xp})=>xp)).toEqual([275,275,0]);

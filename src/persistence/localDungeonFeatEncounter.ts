@@ -6,7 +6,8 @@ import { projectClassFeatBattle } from '../domain/classFeatBattle';
 import { projectClassFeatHero } from '../domain/classFeatHeroProjection';
 import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
-import { dungeonBattle, initializeDungeonBattle, settleWonDungeonEncounter, stepDungeon, type DungeonState } from '../domain/dungeon';
+import { initializeDungeonBattle, planDungeonContactVictory, planDungeonReadyStep, planDungeonStairArrival,
+  resolveDungeonEncounterGeometry } from '../domain/dungeon';
 import { scopedFalseLifeBonus } from '../domain/falseLife';
 import { ownsFighterL4Catalog } from '../domain/fighterL4Scope';
 import { encounterBattleCatalog } from '../domain/dungeonEncounters';
@@ -14,7 +15,6 @@ import { settleDraughts } from '../domain/items';
 import { encodeLocalDungeonFeatSnapshot, type LocalDungeonFeatScope, type LocalDungeonFeatSnapshot } from '../domain/localDungeonFeatEnvelope';
 import { scopedMageShieldProfile } from '../domain/mageShield';
 import { ownsRangerL4Catalog } from '../domain/rangerL4Scope';
-import { progressHero } from '../domain/progression';
 import { scopedScorchingRayProfile } from '../domain/scorchingRay';
 import { dispatch } from '../domain/turns';
 import type { BattleState } from '../domain/types';
@@ -26,40 +26,51 @@ const maxApproachSteps = 128, maxPlayerCommands = 512;
 const maxDepth = 4;
 const maxEntryXpExclusive = CLASS_FEAT_XP_THRESHOLDS[5];
 const maxAwardXpExclusive = CLASS_FEAT_XP_THRESHOLDS[6];
-const maxLegacyGeometryXp = HERO_PROGRESSION.thresholds[4];
 
 export function isLocalDungeonFeatTestDepth(world: LocalDungeonFeatSnapshot['world']) {
   return world.depth >= 1 && world.depth <= maxDepth && world.depth === world.floors.length;
 }
 
-export function isLocalDungeonFeatTestApproach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown): destinations is unknown[] {
+function isLocalDungeonFeatTestApproach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown): destinations is unknown[] {
   return snapshot.world.phase === 'ready' && isLocalDungeonFeatTestDepth(snapshot.world) &&
     !snapshot.party.some(h => h.xp >= maxEntryXpExclusive) && isDenseArray(destinations, maxApproachSteps) && destinations.length > 0;
 }
 
-export function isLocalDungeonFeatTestAward(snapshot: LocalDungeonFeatSnapshot, xp: number) {
+function isLocalDungeonFeatTestAward(snapshot: LocalDungeonFeatSnapshot, xp: number) {
   return !snapshot.party.some(hero => hero.hp > 0 && hero.xp + xp >= maxAwardXpExclusive);
 }
 
+// The checkpoint is already decoded and admitted. Only deterministic query
+// patches enter this preview; it never constructs or saves an active world.
 function approach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown) {
   if (!isLocalDungeonFeatTestApproach(snapshot, destinations)) return null;
-  // The ordinary geometry reader accepts at most 600 XP. Every admitted
-  // hero is L1–5 and has the same maximum HP in both policies, so cap only
-  // this transient view's XP. Preserve actual HP, survival and enemy scaling.
-  // Rebuild the real combat catalog/party from the tagged checkpoint below.
-  let entry: DungeonState = { ...snapshot.world, party: snapshot.party.map(hero =>
-    progressHero(hero.heroId, Math.min(hero.xp, maxLegacyGeometryXp), hero.hp, dungeonContent.catalog)) };
-  for (const destination of destinations) {
-    if (typeof destination !== 'number' || !Number.isSafeInteger(destination)) return null;
-    const { id, depth, revision } = entry;
-    const moved = stepDungeon(entry, { id, depth, revision, destination });
-    // Only ordinary cardinal travel downward within the witness is eligible.
-    // Ascents, travel beyond the development witness and stairs-only paths never write.
-    if (!moved.ok || moved.state.depth < depth || moved.state.depth > maxDepth) return null;
-    entry = moved.state;
+  let world = snapshot.world;
+  for (const [index, destination] of destinations.entries()) {
+    if (typeof destination !== 'number' || !Number.isSafeInteger(destination) || world.revision === Number.MAX_SAFE_INTEGER) return null;
+    const { id, depth, revision } = world;
+    const step = planDungeonReadyStep(world, { id, depth, revision, destination });
+    if (!step.ok) return null;
+    if (step.kind === 'contact') {
+      return index === destinations.length - 1 ? { world: { ...world, revision: revision + 1 }, contact: step.entry } : null;
+    }
+    world = { ...world, ...step.patch };
+    if (step.kind === 'stairs') {
+      // Only a new downward arrival within the dev witness may lead to combat.
+      if (step.direction !== 'descend' || depth >= maxDepth) return null;
+      const arrival = planDungeonStairArrival(world, step.direction, revision);
+      if (!arrival.ok) return null;
+      const next = arrival.patch.floors[depth];
+      // A saved floor can retain a valid older biome selection. Keep the
+      // ordinary reader's no-repeated-biome check at the generated crossing.
+      if (!next || next.descriptor.biome === world.floors[depth - 1].descriptor.biome) return null;
+      world = { ...world, ...arrival.patch };
+    }
+    world = { ...world, revision: revision + 1 };
   }
-  return entry.phase === 'battle' && entry.encounterEntry ? entry : null;
+  return null;
 }
+
+type ContactPreview = NonNullable<ReturnType<typeof approach>>;
 
 function replayVictory(initial: BattleState, catalog: ContentCatalog, commands: unknown): BattleState | null {
   if (!isDenseArray(commands, maxPlayerCommands) || !commands.length) return null;
@@ -86,10 +97,12 @@ function replayVictory(initial: BattleState, catalog: ContentCatalog, commands: 
   return state.outcome === 'playerWin' ? state : null;
 }
 
-function restingVictory(scope: LocalDungeonFeatScope, snapshot: LocalDungeonFeatSnapshot, entry: DungeonState, battle: BattleState, xp: number) {
+function restingVictory(scope: LocalDungeonFeatScope, snapshot: LocalDungeonFeatSnapshot, entry: ContactPreview, battle: BattleState, xp: number) {
+  const { world, contact } = entry;
+  if (world.revision === Number.MAX_SAFE_INTEGER) return null;
   const context = localDungeonFeatContext(scope, snapshot);
   const prior = decodeClassFeatSave(snapshot.featText, context);
-  const ownership = settleDraughts(entry.ownership, battle.draughts);
+  const ownership = settleDraughts(world.ownership, battle.draughts);
   if (!prior.ok || !ownership) return null;
   const ledgers = [], party = [];
   for (const [index, hero] of snapshot.party.entries()) {
@@ -103,14 +116,10 @@ function restingVictory(scope: LocalDungeonFeatScope, snapshot: LocalDungeonFeat
     ledgers.push(award.ledger);
     party.push({ heroId: hero.heroId, xp: after.xp, hp: recovered });
   }
-  // Only world/loot are reused. The tagged ledger and the scoped battle outcome
-  // determine all XP/HP; an untagged accepted combat state is never submitted.
-  const settled = settleWonDungeonEncounter(entry, battle, entry.party, ownership);
-  if (!settled.ok || settled.state.phase !== 'ready') return null;
-  const { party: _, ...world } = settled.state;
   const revision = context.revision + 1; // The full approach/victory is one durable mutation.
   const feats = encodeClassFeatSave(ledgers, { ...context, revision, party: party.map(({heroId, xp}) => ({heroId, xp})) });
-  return feats.ok ? encodeLocalDungeonFeatSnapshot({ world: {...world, revision}, party, featText: feats.text }, scope) : null;
+  const resting = { ...world, ...planDungeonContactVictory(world, contact), ownership, revision };
+  return feats.ok ? encodeLocalDungeonFeatSnapshot({ world: resting, party, featText: feats.text }, scope) : null;
 }
 
 /**
@@ -129,18 +138,29 @@ export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, exp
     const current = writer.read();
     if (!current || current.checkpoint !== checkpoint || localTestOnly(scope, current.seed) !== true) return null;
     const entry = approach(current.state, destinations);
-    const ordinary = entry && dungeonBattle(entry);
-    if (!entry || !ordinary) return null;
-    const xp = HERO_PROGRESSION.awards[ordinary.selection.kind];
+    if (!entry) return null;
+    const { world, contact: { slot } } = entry;
+    const plan = world.floors[world.depth - 1].descriptor.encounters[slot];
+    if (!plan) return null;
+    const xp = HERO_PROGRESSION.awards[plan.selection.kind];
     if (!isLocalDungeonFeatTestAward(current.state, xp)) return null;
+    const party = [];
+    for (const row of current.state.party) {
+      const hero = projectClassFeatHero(row, row.heroId, dungeonContent.catalog);
+      if (!hero) return null;
+      party.push(hero);
+    }
+    const geometry = resolveDungeonEncounterGeometry({ seed: world.seed, depth: world.depth, slot, plan, party });
+    if (!geometry) return null;
+    const { map, selection, baseline } = geometry;
     const context = localDungeonFeatContext(scope, current.state);
     const source = { checkpoint, context, phase: current.state.world.phase, hasActiveBattle: false, featText: current.state.featText, party: current.state.party };
-    const base = { ...encounterBattleCatalog(ordinary.selection), maps:ordinary.catalog.maps, enemies:ordinary.catalog.enemies };
+    const base = { ...encounterBattleCatalog(selection), maps:{ ...baseline.maps, [map.id]:map }, enemies:baseline.enemies };
     const projected = projectClassFeatBattle({ ...scope, revision: current.revision, checkpoint }, source, base,
-      { ownership:entry.ownership, items:dungeonContent.items });
+      { ownership:world.ownership, items:dungeonContent.items });
     if (!projected) return null;
     const { catalog } = projected;
-    const initial = initializeDungeonBattle(ordinary.state.mapId, ordinary.state.seed, catalog, projected.party, entry.ownership, true);
+    const initial = initializeDungeonBattle(map.id, geometry.seed, catalog, projected.party, world.ownership, true);
     if (!initial) return null;
     return {
       initial: structuredClone(initial),
@@ -149,13 +169,14 @@ export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, exp
       catalog: scopedMageShieldProfile(catalog) || scopedScorchingRayProfile(catalog) || scopedFalseLifeBonus(catalog)!==undefined ||
         ownsFighterL4Catalog(catalog) || ownsRangerL4Catalog(catalog)
         ? catalog : structuredClone(catalog),
-      kind: ordinary.selection.kind,
+      kind: selection.kind,
       async finish(commands: unknown) {
         try {
           if (import.meta.env.DEV !== true || localTestOnly(scope, current.seed) !== true) return 'notAdmitted' as const;
           if (writer.read()?.checkpoint !== checkpoint) return 'stale' as const;
           const victory = replayVictory(initial, catalog, commands);
-          const text = victory && restingVictory(scope, current.state, entry, victory, xp);
+          const text = victory && victory.seed === initial.seed && victory.mapId === initial.mapId &&
+            restingVictory(scope, current.state, entry, victory, xp);
           if (!text) return 'invalidVictory' as const;
           return await writer.commit(checkpoint, () => text, ({ seed }) => localTestOnly(scope, seed) === true);
         } catch { return 'failed' as const; }
