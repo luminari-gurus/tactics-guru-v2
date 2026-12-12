@@ -1,5 +1,6 @@
 {
   "$schema": "https://t3.codes/schema/t3.json",
+  "iconPath": "assets/tactics-guru-icon.svg",
   "scripts": [
     {
       "name": "Install dependencies (Node 22.12+)",
