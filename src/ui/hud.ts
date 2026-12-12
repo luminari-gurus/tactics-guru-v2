@@ -1,5 +1,7 @@
 import { activeHaste, HASTE, hasteTurnsEntered, scopedHasteProfile } from '../domain/haste';
 import { barkskinArmor } from '../domain/barkskin';
+import { activeMageShield } from '../domain/mageShield';
+import { activeTotalDefense } from '../domain/totalDefense';
 import { activeSpikeGrowthCells, SPIKE_GROWTH } from '../domain/spikeGrowth';
 import type { Threat } from '../domain/threat';
 import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
@@ -231,7 +233,13 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
   const formation=formationAccuracy(unit,session.state.units);
   const barkskin=barkskinArmor(unit,session.catalog);
   const haste=activeHaste(unit,session.catalog);
-  const statuses=[...(haste?[`Haste (+2 movement, +1 to attack rolls and AC)`]:[]),...(barkskin?[`Barkskin (+${barkskin} natural armor AC through this battle)`]:[]),...((unit.falseLifeHp??0)>0?[`False Life: ${unit.falseLifeHp} temporary HP`]:[]),...(formation?['Formation Fighting (+1 accuracy)']:[]),...(guard?[`Guarded (+${guard.armorClassBonus} AC, −${guard.attackPenalty} attack rolls; expires immediately before this unit’s next turn)`]:[]),
+  const shield=session.state.outcome==='ongoing'?activeMageShield(unit,session.catalog):null;
+  const defense=session.state.outcome==='ongoing'?activeTotalDefense(unit,session.catalog):null;
+  const shieldExpiry=unit.mageShield?.remaining===2?'this unit’s second turn from now':'this unit’s next turn';
+  const statuses=[
+    ...(shield?[`Shield (+${shield.shieldBonus} AC, blocks Magic Missile; expires at the start of ${shieldExpiry})`]:[]),
+    ...(defense?[`Total Defense (+${defense.dodgeBonus} dodge AC; expires at the start of this unit’s next turn)`]:[]),
+    ...(haste?[`Haste (+2 movement, +1 to attack rolls and AC)`]:[]),...(barkskin?[`Barkskin (+${barkskin} natural armor AC through this battle)`]:[]),...((unit.falseLifeHp??0)>0?[`False Life: ${unit.falseLifeHp} temporary HP`]:[]),...(formation?['Formation Fighting (+1 accuracy)']:[]),...(guard?[`Guarded (+${guard.armorClassBonus} AC, −${guard.attackPenalty} attack rolls; expires immediately before this unit’s next turn)`]:[]),
     ...(source?[`Taunted by ${displayName(source.defId)} #${source.id} (only offensive target; expires after this unit’s next turn ends)`]:[]),
     ...(marker?[`Marked by Ranger #${marker.id} (+2 on next player attack roll; consumed even on miss; expires on source/target defeat)`]:[]),
     ...(pinner?[`${unit.movementBlock!.abilityId === 'ability:frost_snare' ? 'Snared by Mage' : 'Pinned by Ranger'} #${pinner.id} (movement blocked; no damage or roll; expires after this unit’s next turn ends or source/target defeat)`]:[]),

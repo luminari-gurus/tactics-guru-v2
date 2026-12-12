@@ -4,7 +4,7 @@ import { barkskinArmor, removeBarkskinBonus } from './barkskin.ts';
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants.ts';
 import type { ContentCatalog, HeroId } from '../content/types.ts';
 import { manhattanDistance } from './targeting.ts';
-import { scopedTotalDefenseProfile } from './totalDefense.ts';
+import { activeTotalDefense } from './totalDefense.ts';
 import { entangleSource, removeEntangled } from './entangle.ts';
 import { activeMageShield, clearDefeatedMageShield } from './mageShield.ts';
 import { removeProne } from './trippingStrike.ts';
@@ -33,8 +33,7 @@ export function attackAccuracyModifiers(unit: UnitState, guarding = false) {
 export function combatStats(unit: UnitState, catalog: ContentCatalog, guarding = false) {
   const stats = unit.side === 'player' ? catalog.heroes[unit.defId].stats : catalog.enemies[unit.defId].stats;
   const guard = guardedEffect(unit) !== null;
-  const defense = unit.totalDefense === true && unit.hp > 0 && unit.side === 'player' && unit.defId === 'fighter'
-    ? scopedTotalDefenseProfile(catalog)?.dodgeBonus : undefined;
+  const defense = activeTotalDefense(unit,catalog)?.dodgeBonus;
   const { guardedStrike, weakened } = attackAccuracyModifiers(unit, guarding);
   const haste=activeHaste(unit,catalog);
   return { accuracy: stats.accuracy + guardedStrike + weakened + (haste?.attackBonus ?? 0),

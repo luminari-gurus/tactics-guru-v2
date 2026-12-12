@@ -18,7 +18,7 @@ import type { BattleState, Command } from '../../src/domain/types';
 import { actionCommand, actionTargets, friendlyFire, isIssuedPersonalTarget, ownedAbilities } from '../../src/ui/battleActions';
 import { BattleSelection, previewAction, selectableSpecials } from '../../src/ui/battleSelection';
 import { targetOverlays } from '../../src/ui/targetPreview';
-import { eventText, previewText } from '../../src/ui/hud';
+import { eventText, previewText, unitFeedback, unitLabel } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope = { policy:CLASS_FEAT_PROGRESSION_VERSION, mode:'local-dungeon', runId:'synthetic-mage-shield', revision:4 } as const;
@@ -213,6 +213,8 @@ it('rejects malformed status, releases protection on defeat and terminal victory
   const lethal=until(injuredCast,4,injured.catalog);
   const killed=accepted(lethal,melee,injured.catalog);
   expect(mage(killed.state)).toMatchObject({hp:0,mageShield:{remaining:0}});
+  const defeatedSession=new BattleSession(injured.catalog,killed.state,killed.state.seed);
+  expect(unitFeedback(defeatedSession,mage(defeatedSession.state)).status).toBe('Defeated');
   const attack=until(active,1,catalog);
   const won=accepted(attack,{type:'useAbility',unitId:1,abilityId:'ability:basic_attack',target:{unitId:4}},catalog);
   expect(won.state.outcome).toBe('playerWin');
@@ -234,6 +236,7 @@ it('offers issued Shield only on its caster and commits a legal move plus self c
   const session=new BattleSession(catalog,ready,ready.seed);
   const caster=session.active, ally=session.state.units.find(u=>u.id===2)!;
   const plan={type:'move',unitId:caster.id,to:{x:2,y:1}} as const;
+  expect(unitFeedback(session,caster).status).toBe('No status effects');
   expect(actionTargets(session,MAGE_SHIELD.id)).toEqual([caster]);
   expect(actionCommand(session,MAGE_SHIELD.id,caster.cell)).toEqual(shield);
   expect(friendlyFire(session,shield)).toBe('');
@@ -263,12 +266,27 @@ it('offers issued Shield only on its caster and commits a legal move plus self c
   expect(session.active).toMatchObject({cell:plan.to,hasMoved:true,hasActed:true,mageShield:{remaining:2}});
   expect(ward.after.rng).toEqual(ready.rng);
   expect(ward.events).toEqual([{type:'abilityUsed',unitId:3,abilityId:MAGE_SHIELD.id,target:{unitId:3}}]);
+
+  // Normal selected combat uses the same plain text for the actor HUD, inspection
+  // and the rail target labels. Reconstructing a session does not reset expiry.
+  const current=unitFeedback(session,mage(session.state));
+  expect(current.status).toBe('Shield (+4 AC, blocks Magic Missile; expires at the start of this unit’s second turn from now)');
+  expect(current.armorClass).toBe(catalog.heroes.mage.stats.armorClass+4);
+  expect(unitLabel(session,mage(session.state))).toContain(current.status);
   session.finishPresentation(ward.token);
   expect(selectableSpecials(session,plan.to).some(a=>a.id===MAGE_SHIELD.id)).toBe(false);
   const spent=until(session.state,3,catalog,[],true);
-  const next=new BattleSession(catalog,spent,ready.seed);
+  const restored=BattleSession.fromSnapshot(catalog,spent); assert(restored.ok);
+  const next=restored.session;
+  expect(unitFeedback(next,next.active).status)
+    .toBe('Shield (+4 AC, blocks Magic Missile; expires at the start of this unit’s next turn)');
   expect(previewAction(next,MAGE_SHIELD.id,next.active.cell).preview).toEqual({ok:false,reason:'useExhausted'});
   expect(targetOverlays(next,MAGE_SHIELD.id,next.active.cell)[0]).toMatchObject({valid:false,reason:'useExhausted'});
+  const expired=until(spent,3,catalog,[],true);
+  const expiredSession=new BattleSession(catalog,expired,expired.seed);
+  expect(mage(expiredSession.state).mageShield?.remaining).toBe(0);
+  expect(unitFeedback(expiredSession,mage(expiredSession.state)).status).toBe('No status effects');
+  expect(unitLabel(expiredSession,mage(expiredSession.state))).not.toContain('Shield');
   const otherTurn=until(ready,2,catalog);
   const ranger=new BattleSession(catalog,otherTurn,ready.seed);
   expect(actionTargets(ranger,MAGE_SHIELD.id)).toEqual([]);
