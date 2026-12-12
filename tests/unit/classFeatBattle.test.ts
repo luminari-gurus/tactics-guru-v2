@@ -7,6 +7,7 @@ import { TOTAL_DEFENSE } from '../../src/domain/totalDefense';
 import { BattleSession } from '../../src/app/BattleSession';
 import { actionCommand, actionTargets, friendlyFire, isIssuedPersonalTarget } from '../../src/ui/battleActions';
 import { BattleSelection, previewAction, selectableSpecials } from '../../src/ui/battleSelection';
+import { unitFeedback, unitLabel } from '../../src/ui/hud';
 import { abilityPresentation } from '../../src/phaser/abilityPresentation';
 import { HERO_IDS } from '../../src/content/constants';
 import type { AbilityId, ContentCatalog } from '../../src/content/types';
@@ -703,10 +704,18 @@ it('adds exactly four dodge AC until the Fighter starts a new turn; automatic hi
   expect(missed.events.find(event=>event.type==='attackRolled')).toMatchObject({result:'miss'});
   expect(missed.state.rng).toEqual(hit.state.rng);
   expect(missed.state.units.find(unit=>unit.id===1)?.totalDefense).toBe(true);
+  const restored=BattleSession.fromSnapshot(catalog,missed.state); assert(restored.ok);
+  const protectedFighter=restored.session.state.units.find(unit=>unit.id===1)!;
+  const activeDefense='Total Defense (+4 dodge AC; expires at the start of this unit’s next turn)';
+  expect(unitFeedback(restored.session,protectedFighter).status).toBe(activeDefense);
+  expect(unitLabel(restored.session,protectedFighter)).toContain(activeDefense);
+  expect(unitLabel(restored.session,protectedFighter)).not.toContain('Guarded');
   const start=advance(missed.state,1), fighterReady=start.units.find(unit=>unit.id===1)!;
   expect(fighterReady).not.toHaveProperty('totalDefense');
   expect(fighterReady).toMatchObject({hasActed:false});
   expect(combatStats(fighterReady,catalog).armorClass).toBe(normal.armorClass);
+  const nextTurn=new BattleSession(catalog,start,start.seed);
+  expect(unitFeedback(nextTurn,nextTurn.active).status).not.toContain('Total Defense');
   const renewed=dispatch(start,defend,catalog); assert(renewed.ok);
   expect(combatStats(renewed.state.units.find(unit=>unit.id===1)!,catalog).armorClass).toBe(normal.armorClass+4);
 
@@ -718,6 +727,10 @@ it('adds exactly four dodge AC until the Fighter starts a new turn; automatic hi
     expect(lethal.state.units.find(unit=>unit.id===1)).toMatchObject({hp:0});
     expect(lethal.state.units.find(unit=>unit.id===1)).not.toHaveProperty('totalDefense');
     expect(readBattleState(lethal.state,catalog).ok).toBe(true);
+    const after=new BattleSession(catalog,lethal.state,lethal.state.seed);
+    const defeatedFighter=after.state.units.find(unit=>unit.id===1)!;
+    expect(unitFeedback(after,defeatedFighter).status).toBe('Defeated');
+    expect(unitLabel(after,defeatedFighter)).not.toContain('Total Defense');
   }
 });
 

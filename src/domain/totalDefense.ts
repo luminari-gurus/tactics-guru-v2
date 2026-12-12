@@ -1,5 +1,6 @@
 import type { ContentCatalog, TotalDefenseAbility } from '../content/types.ts';
 import { ownsFighterL4Catalog } from './fighterL4Scope.ts';
+import type { UnitState } from './types.ts';
 import { hasShape, isDenseArray } from './validation.ts';
 
 export const TOTAL_DEFENSE = Object.freeze({
@@ -15,4 +16,9 @@ export function scopedTotalDefenseProfile(catalog: ContentCatalog): TotalDefense
     profile.requiredLevel === TOTAL_DEFENSE.requiredLevel && profile.rangeMin === TOTAL_DEFENSE.rangeMin &&
     profile.rangeMax === TOTAL_DEFENSE.rangeMax && profile.target === TOTAL_DEFENSE.target && profile.dodgeBonus === TOTAL_DEFENSE.dodgeBonus
     ? profile : null;
+}
+
+export function activeTotalDefense(unit: UnitState, catalog: ContentCatalog): TotalDefenseAbility | null {
+  return unit.totalDefense === true && unit.hp > 0 && unit.side === 'player' && unit.defId === 'fighter'
+    ? scopedTotalDefenseProfile(catalog) : null;
 }
