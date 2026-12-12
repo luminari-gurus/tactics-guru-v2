@@ -24,11 +24,13 @@ type FeedbackIdentity = {
   readonly unitId: number; readonly unitName: string; readonly kind: CombatFeedback['kind']; readonly message: string;
 };
 
-/** Name each displaced unit once, on its result or first available label. */
+/** Name each displaced unit once, on the visually first lane in its stack. */
 export function displacedFeedbackTexts(labels: readonly FeedbackIdentity[], compact: boolean): string[] {
+  const order = { defeat: 0, result: 1, guard: 2 } as const;
   const primary = new Map<number, number>();
   for (const [index, label] of labels.entries()) {
-    if (!primary.has(label.unitId) || label.kind==='result') primary.set(label.unitId,index);
+    const previous = primary.get(label.unitId);
+    if (previous===undefined || order[label.kind]<order[labels[previous].kind]) primary.set(label.unitId,index);
   }
   return labels.map(({unitId,unitName,message},index)=>{
     if (primary.get(unitId)!==index) return message;
