@@ -19,7 +19,7 @@ import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/
 import type { BattleState, Command } from '../../src/domain/types';
 import { actionCommand, entangleCenters, friendlyFire } from '../../src/ui/battleActions';
 import { BattleSelection } from '../../src/ui/battleSelection';
-import { eventText, previewText } from '../../src/ui/hud';
+import { eventText, previewText, unitFeedback } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope={mode:'local-dungeon',policy:CLASS_FEAT_PROGRESSION_VERSION,runId:'entangle-mechanics'} as const;
@@ -183,12 +183,22 @@ it('previews friendly effects against the legal post-move position before confir
 it('changes movement only, preserves attacks and forced pushes, then expires per recipient without refunding the cast',()=>{
   const catalog=selected(), {ranger}=begin(catalog);
   const applied=use({...ranger,rng:mixedReflexRng().rng},cast,catalog);
+  const status=(state:BattleState,id:number)=>{
+    const session=new BattleSession(catalog,state,state.seed);
+    return unitFeedback(session,unit(session.state,id)).status;
+  };
+  expect(applied.state.initiative[applied.state.activeIndex]).toBe(2);
+  const rootedStatus='Entangle: movement blocked until this unit ends its turn. Ends early if this unit or the caster is defeated.';
+  expect(status(applied.state,4)).toContain(rootedStatus);
+  expect(status(applied.state,3)).toContain('Entangle: half movement until this unit ends its turn.');
   expect(previewMovement(applied.state,2,catalog)).toEqual({ok:true,cells:[{cell:tile(3,3),cost:0}]});
   expect(previewPush(applied.state,unit(applied.state,1),unit(applied.state,4),catalog)).toMatchObject({ok:true,to:tile(5,2)});
   const selfEnds=use(applied.state,{type:'endTurn',unitId:2},catalog);
   expect(unit(selfEnds.state,2)).not.toHaveProperty('entangled');
   expect(unit(selfEnds.state,2)).toHaveProperty('entangleUsed',true);
   for (const id of [3,4]) expect(unit(selfEnds.state,id)).toHaveProperty('entangled');
+  expect(status(selfEnds.state,2)).not.toContain('Entangle');
+  expect(status(selfEnds.state,4)).toContain(rootedStatus);
   // Inspect each recipient's separate turn from the same post-cast state.
   const slowed=until(selfEnds.state,3,catalog), reachable=previewMovement(slowed,3,catalog);assert(reachable.ok);
   expect(Math.max(...reachable.cells.map(cell=>cell.cost))).toBe(2); // Move 5, rounded down.
@@ -197,6 +207,7 @@ it('changes movement only, preserves attacks and forced pushes, then expires per
   expect(moved.state.units.find(u=>u.id===3)?.entangled?.effect).toBe('slowed');
   const makesReady=use(moved.state,{type:'endTurn',unitId:3},catalog);
   expect(unit(makesReady.state,3)).not.toHaveProperty('entangled');
+  expect(status(makesReady.state,3)).not.toContain('Entangle');
   const nextMage=until(makesReady.state,3,catalog), normal=previewMovement(nextMage,3,catalog);assert(normal.ok);
   expect(Math.max(...normal.cells.map(cell=>cell.cost))).toBe(5);
   const rooted=until(selfEnds.state,4,catalog);
