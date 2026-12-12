@@ -22,13 +22,13 @@ test('workflow fixtures interpret LF and CRLF identically', () => {
 });
 function fixture() {
   const s = {
-    pr: {number: 7, base: {ref: 'main'}, state: 'open', merged: false, draft: false, head: {ref: 'feature', sha: A, repo: {full_name: repository}}, user: {login: 'author'}, labels: [{name: 'risk:low'}, {name: 'bug'}], body: ''},
+    pr: {number: 7, base: {ref: 'main', repo: {default_branch: 'main'}}, state: 'open', merged: false, draft: false, head: {ref: 'feature', sha: A, repo: {full_name: repository}}, user: {login: 'author'}, labels: [{name: 'risk:low'}, {name: 'bug'}], body: ''},
     comments: [{id: 9, node_id: 'COMMENT_9', user: {login: 'assessor'}, updated_at: '2026-11-05T12:00:00Z', body: body()}],
     events: [{id: 10, event: 'labeled', label: {name: 'risk:low'}, actor: {login: 'labeler'}}],
     roles: {author: 'maintain', assessor: 'admin', labeler: 'maintain'},
     runs: [{id: 11, head_sha: A, event: 'pull_request', status: 'completed', conclusion: 'success', run_number: 1, run_attempt: 1, pull_requests: [{number: 7, base: {ref: 'main'}}]}],
     jobs: [{name: 'verify', status: 'completed', conclusion: 'success'}], reviews: [],
-    merges: [], calls: [], hooks: {}, editor: null, lastEditedAt: null, closes: [], warnings: [], issues: {},
+    merges: [], calls: [], hooks: {}, editor: null, lastEditedAt: null, closes: [], warnings: [], issues: {}, referencePages: [[]],
     context: {repo: {owner: 'luminari-gurus', repo: 'tactics-guru-v2'}}
   };
   const api = (name, fn) => async args => {
@@ -70,6 +70,15 @@ function fixture() {
       listJobsForWorkflowRun: api('jobs', a => {assert.equal(a.filter, 'latest'); return s.jobs;})
     }
   }, graphql: async (_query, args) => {
+    if (_query.includes('closingIssuesReferences')) {
+      s.calls.push({name: 'closingReferences', args});
+      await s.hooks.closingReferences?.(args);
+      const index = args.cursor === null ? 0 : Number(args.cursor);
+      return {repository: {pullRequest: {closingIssuesReferences: {
+        nodes: s.referencePages[index].map(issue => typeof issue === 'number' ? {number: issue, repository: {nameWithOwner: repository}} : issue),
+        pageInfo: {hasNextPage: index + 1 < s.referencePages.length, endCursor: String(index + 1)}
+      }}}};
+    }
     const c = s.comments.find(c => c.node_id === args.id);
     return {node: c ? {body: c.body, author: c.user, editor: s.editor ? {login: s.editor} : null, lastEditedAt: s.lastEditedAt, updatedAt: c.updated_at} : null};
   }, paginate: async (method, args) => {assert.equal(args.per_page, 100); return (await method(args)).data;}};
@@ -315,46 +324,58 @@ test('completion during refresh re-reads labels cleared after the PR snapshot', 
   await s.go(); assert.equal(s.pr.labels.some(l => l.name === 'risk:pending'), false); assert.equal(s.merges.length, 1);
 });
 
-test('merged PR closes closing-keyword issues with state_reason completed', async () => {
-  const s = fixture(); s.pr.body = 'Fixes the timeout.\n\nCloses #42'; await s.go();
+test('merged PR closes authoritative references with state_reason completed', async () => {
+  const s = fixture(); s.referencePages = [[42]]; await s.go();
   assert.equal(s.merges.length, 1);
   assert.deepEqual(s.closes.map(c => [c.issue_number, c.state, c.state_reason]), [[42, 'closed', 'completed']]);
-  assert.equal(s.warnings.length, 0);
+  assert.ok(s.calls.findIndex(c => c.name === 'issueUpdate') > s.calls.findIndex(c => c.name === 'merge'));
 });
-test('closing keyword parses with trailing text (issue 813 regression shape)', async () => {
-  const s = fixture(); s.pr.body = 'Closes #412 (PR 2 of 2; PR 1 landed in #811). Both criteria verified.'; await s.go();
-  assert.equal(s.merges.length, 1);
-  assert.deepEqual(s.closes.map(c => c.issue_number), [412]);
+test('pagination deduplicates references and excludes other repositories', async () => {
+  const s = fixture(); s.referencePages = [[10, {number: 99, repository: {nameWithOwner: 'other/repo'}}], [11, 10]];
+  await s.go(); assert.deepEqual(s.closes.map(c => c.issue_number), [10, 11]);
 });
-test('multiple references close each referenced issue once', async () => {
-  const s = fixture(); s.pr.body = 'Closes #10 and fixes #11. Resolves #10 again.'; await s.go();
-  assert.equal(s.merges.length, 1);
-  assert.deepEqual(s.closes.map(c => c.issue_number), [10, 11]);
+test('stacked PR merges without reading or closing issues', async () => {
+  const s = fixture(); s.pr.base.ref = 'feature-parent'; s.runs[0].pull_requests[0].base.ref = 'feature-parent';
+  s.referencePages = [[42]]; await s.go(); assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 0);
+  assert.equal(s.calls.some(c => c.name === 'closingReferences'), false);
 });
-test('already-closed issues are skipped without a redundant update', async () => {
-  const s = fixture(); s.pr.body = 'Closes #42'; s.issues[42] = {number: 42, state: 'closed'}; await s.go();
-  assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 0); assert.equal(s.warnings.length, 0);
+test('renamed default branch supports issue closure', async () => {
+  const s = fixture(); s.pr.base.ref = 'trunk'; s.pr.base.repo.default_branch = 'trunk';
+  s.runs[0].pull_requests[0].base.ref = 'trunk'; s.referencePages = [[42]];
+  await s.go(); assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 1);
 });
-test('keyword-referenced pull requests are never closed', async () => {
-  const s = fixture(); s.pr.body = 'Closes #42'; s.issues[42] = {number: 42, state: 'open', pull_request: {}}; await s.go();
+test('body text alone never closes issues without authoritative references', async () => {
+  const s = fixture(); s.pr.body = 'Closes #42'; await s.go();
+  assert.equal(s.merges.length, 1); assert.equal(s.calls.some(c => c.name === 'issueGet'), false);
+});
+test('already closed issues and PR numbers are skipped', async () => {
+  const s = fixture(); s.referencePages = [[42, 43]]; s.issues[42] = {state: 'closed'};
+  s.issues[43] = {state: 'open', pull_request: {}}; await s.go();
   assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 0);
 });
-test('bodies without closing keywords make no issue reads or updates', async () => {
-  const s = fixture(); s.pr.body = 'Refs #815; no rollout or other feature changes.'; await s.go();
-  assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 0);
-  assert.equal(s.calls.filter(c => c.name === 'issueGet').length, 0);
+test('transient close failures retry, permanent failures warn and continue', async () => {
+  const s = fixture(); s.referencePages = [[42, 43, 44]]; let attempts = 0;
+  s.hooks.issueUpdate = a => {
+    if (a.issue_number === 42 && ++attempts < 3) throw Object.assign(new Error('Temporary'), {status: 503});
+    if (a.issue_number === 43) throw Object.assign(new Error('Forbidden'), {status: 403});
+  };
+  await s.go(); assert.equal(s.merges.length, 1); assert.equal(attempts, 3);
+  assert.deepEqual(s.closes.map(c => c.issue_number), [42, 44]); assert.equal(s.warnings.length, 1);
+  assert.match(s.warnings[0], /issues\/43/);
 });
-test('keywords inside fenced code blocks are ignored', async () => {
-  const s = fixture(); s.pr.body = 'Example:\n\n```\nCloses #42\n```\n\n~~~\nfixes #44\n~~~\n\nReal fix: Closes #43'; await s.go();
-  assert.equal(s.merges.length, 1);
-  assert.deepEqual(s.closes.map(c => c.issue_number), [43]);
+test('reference lookup failure warns after merge and never guesses from body', async () => {
+  const s = fixture(); s.pr.body = 'Closes #42';
+  s.hooks.closingReferences = () => {throw Object.assign(new Error('Unavailable'), {status: 503});};
+  await s.go(); assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 0);
+  assert.equal(s.calls.filter(c => c.name === 'closingReferences').length, 3); assert.equal(s.warnings.length, 1);
 });
-test('a failing close never fails the merge and remaining issues are still attempted', async () => {
-  const s = fixture(); s.pr.body = 'Closes #42. Fixes #43.';
-  s.hooks.issueUpdate = a => { if (a.issue_number === 42) throw Object.assign(new Error('Resource not accessible by integration'), {status: 403}); };
-  await s.go();
-  assert.equal(s.merges.length, 1);
-  assert.deepEqual(s.closes.map(c => c.issue_number), [43]);
-  assert.equal(s.calls.filter(c => c.name === 'issueUpdate').length, 2);
-  assert.equal(s.warnings.length, 1); assert.match(s.warnings[0], /#42/);
+test('failed merge never closes referenced issues', async () => {
+  const s = fixture(); s.referencePages = [[42]];
+  s.hooks.merge = () => {throw new Error('Merge failed');};
+  await assert.rejects(s.go(), /Merge failed/); assert.equal(s.closes.length, 0);
+});
+test('body change during reference lookup prevents stale-reference merge', async () => {
+  const s = fixture(); s.referencePages = [[42]];
+  s.hooks.closingReferences = () => {s.pr.body = 'Changed';};
+  await s.go(); assert.equal(s.merges.length, 0); assert.equal(s.closes.length, 0);
 });
