@@ -20,6 +20,8 @@ import { actionCommand, actionTargets, friendlyFire, groundSpellCenters, ownedAb
 import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
 import { battleGroundTargetOptions, eventText, previewText } from '../../src/ui/hud';
 import { previewTacticalPlan } from '../../src/domain/tacticalPlan';
+import { abilityPresentation } from '../../src/phaser/abilityPresentation';
+import { groupCombatFeedback } from '../../src/phaser/combatFeedbackLayout';
 import { drawFireballImpact, fireballImpactAlpha, fireballImpactCells } from '../../src/phaser/fireballImpact';
 import { runContext } from '../helpers/runItemFixtures';
 
@@ -197,6 +199,10 @@ it('rolls one typed 4d6 pool and stable Dexterity saves, ignores armor and physi
     });
   }
   expect(casted.events.some(e=>e.type==='attackRolled' || e.type==='markConsumed')).toBe(false);
+  const labels=groupCombatFeedback(abilityPresentation(casted.events,catalog).feedback);
+  expect(labels).toEqual(saves.map(({unitId,saved})=>({
+    unitId,kind:'result',text:`Reflex save ${saved?'succeeds':'fails'}\n−${saved?Math.floor(damage/2):damage}`,
+  })));
   for(const id of [2,6])expect(unit(casted.state,id)).toEqual(unit(ready,id));
   expect(casted.state.rng).toEqual(rng);
   expect(unit(casted.state,3)).toMatchObject({hasActed:true,hasMoved:false,fireballCastRound:ready.round});
@@ -233,6 +239,8 @@ it('clips odd damage at a tied save after a true prior False Life cast, and does
   expect(result.events.some(e=>e.type==='missileBlocked' || e.type==='damaged' && e.unitId===3)).toBe(false);
   expect(unit(result.state,3).hp).toBe(unit(exact,3).hp);
   expect(unit(result.state,3).falseLifeHp).toBe(temp-Math.floor(burst.damage/2));
+  expect(groupCombatFeedback(abilityPresentation(result.events,catalog).feedback).filter(label=>label.unitId===3))
+    .toEqual([{unitId:3,kind:'result',text:`Reflex save succeeds\n${Math.floor(burst.damage/2)} absorbed (False Life)`}]);
 });
 
 it('adopts all packets despite lethal self-cast, advances to a living actor once, and keeps the next session phase valid',()=>{
@@ -245,6 +253,13 @@ it('adopts all packets despite lethal self-cast, advances to a living actor once
   session.finishPresentation(acted.token);
   const result=use(ready,cast(),catalog,log);
   expect(result.events.filter(e=>e.type==='defeated').map(e=>e.unitId)).toEqual([1,3,4,5]);
+  const labels=groupCombatFeedback(abilityPresentation(acted.events,catalog).feedback);
+  for (const id of [1,3,4,5]) {
+    expect(labels.filter(label=>label.unitId===id)).toEqual([
+      {unitId:id,kind:'result',text:expect.stringMatching(/^Reflex save (?:succeeds|fails)\n−\d+$/)},
+      {unitId:id,kind:'defeat',text:'Defeated'},
+    ]);
+  }
   expect(result.state.outcome).toBe('ongoing');
   expect(result.state.commandCount).toBe(ready.commandCount+1);
   expect(result.state.rng.cursor).toBe(ready.rng.cursor+8);
