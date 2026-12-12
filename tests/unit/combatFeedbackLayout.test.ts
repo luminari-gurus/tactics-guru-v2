@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { CombatFeedback } from '../../src/phaser/abilityPresentation';
-import { feedbackLabelY, fitFeedbackColumns, groupCombatFeedback } from '../../src/phaser/combatFeedbackLayout';
+import { displacedFeedbackTexts, feedbackLabelY, fitFeedbackColumns, groupCombatFeedback } from '../../src/phaser/combatFeedbackLayout';
 
 it('preserves single and multi-unit feedback when different lanes already place it separately', () => {
   const outcomes = Object.freeze([
@@ -61,4 +61,26 @@ it('leaves a narrow stack alone when packing the first column would not fit the 
   // A greedy break after three rows would demand two 100 px columns.
   const columns=fitFeedbackColumns(stacks,124,34,2);
   expect(columns?.map(column=>column.stacks.map(stack=>stack.right))).toEqual([[22],[100,81,100]]);
+});
+
+
+it('identifies each displaced unit once, retaining distinct same-name targets and every result lane', () => {
+  const labels=[
+    {unitName:'Mage',unitId:3,kind:'defeat',message:'Defeated'},
+    {unitName:'Goblin Grunt',unitId:4,kind:'result',message:'Reflex save fails\n−9'},
+    {unitName:'Goblin Grunt',unitId:5,kind:'result',message:'Reflex save succeeds\n−4'},
+    {unitName:'Mage',unitId:3,kind:'result',message:'Reflex save fails\n−9'},
+    {unitName:'Ranger',unitId:2,kind:'guard',message:'Slowed'},
+  ] as const;
+  expect(displacedFeedbackTexts(labels,false)).toEqual([
+    'Defeated','Goblin Grunt #4\nReflex save fails\n−9','Goblin Grunt #5\nReflex save succeeds\n−4',
+    'Mage #3\nReflex save fails\n−9','Ranger #2\nSlowed',
+  ]);
+  expect(displacedFeedbackTexts(labels,true)).toEqual([
+    'Defeated','Reflex save fails\n−9 · Grunt #4','Reflex save succeeds\n−4 · Grunt #5',
+    'Reflex save fails\n−9 · Mage #3','Slowed · Ranger #2',
+  ]);
+  expect(labels.map(({message})=>message)).toEqual([
+    'Defeated','Reflex save fails\n−9','Reflex save succeeds\n−4','Reflex save fails\n−9','Slowed',
+  ]);
 });

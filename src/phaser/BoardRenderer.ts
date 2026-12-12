@@ -10,12 +10,13 @@ import { boardBounds, fitBoard, orderTiles, projectTile, tileFaces, BASE_THICKNE
 import { constrainView, DRAG_THRESHOLD, faceContainsPoint, MAX_ZOOM, pickTileCandidates, screenToBoard, type View } from '../geometry/picking';
 import { HEALTH_BAR, HEALTH_COLORS, healthArc, healthBarScale, healthColor, healthFraction } from './healthBar';
 import { abilityPresentation, showsSnareBadge, type CombatFeedback, type SignatureKind } from './abilityPresentation';
-import { feedbackLabelY, fitFeedbackColumns, groupCombatFeedback } from './combatFeedbackLayout';
+import { displacedFeedbackTexts, feedbackLabelY, fitFeedbackColumns, groupCombatFeedback } from './combatFeedbackLayout';
 import { combatPresentationTiming, type CombatPresentationTiming } from './combatPace';
 import { criticalImpacts, drawCriticalImpact, type CriticalImpact } from './criticalImpact';
 import { drawFireballImpact, fireballImpactAlpha, fireballImpactCells } from './fireballImpact';
 import type { TargetOverlay, HoverPreview } from '../ui/targetPreview';
 import { readCombatPacePreference } from '../ui/combatPacePreference';
+import { displayName } from '../ui/hud';
 import { drawDesertLandmark } from './desertLandmark';
 import { tintedTerrainSurface } from './terrainSurface';
 
@@ -37,6 +38,12 @@ export interface BoardStyle {
   readonly columnColors?: { readonly left: number; readonly right: number; readonly top: number };
   readonly surfaceTint?: number;
 }
+
+type FeedbackStack = { labels: Phaser.GameObjects.Text[]; left: number; right: number; top: number; bottom: number };
+type FeedbackLabel = {
+  text: Phaser.GameObjects.Text; anchor: Point; kind: CombatFeedback['kind']; unitId: number;
+  unitName: string; message: string; artHeight: number;
+};
 
 /** Draws snapshots and sends selection intent; combat state belongs to BattleScene. */
 export class BoardRenderer {
@@ -80,7 +87,7 @@ export class BoardRenderer {
   private presentation: CombatPresentationTiming | null = null;
   private effect: { kind: SignatureKind; actorId: number; targetId: number; progress: number;
     from: Point; to: Point; feedback: {unitId: number; text: string; x: number; y: number; visible: boolean}[] } | null = null;
-  private effectLabels: {text: Phaser.GameObjects.Text; anchor: Point; kind: CombatFeedback['kind']; unitId: number; artHeight: number}[] = [];
+  private effectLabels: FeedbackLabel[] = [];
   private fireballCells: readonly CellPosition[] = [];
   private criticalGraphics: Phaser.GameObjects.Graphics | null = null;
   private criticalEffects: (CriticalImpact & {center: Point; progress: number; visible: boolean; reducedMotion: boolean})[] = [];
@@ -457,7 +464,8 @@ export class BoardRenderer {
         color:item.kind==='guard'?'#a9f3e6':'#ffffff',backgroundColor:'#172033',padding:{x:4,y:2},align:'center'})
         .setResolution(2).setOrigin(0.5).setDepth(10001).setVisible(!signature || timing.reducedMotion);
       this.root.add(text);labels.push(text);
-      this.effectLabels.push({text,anchor:p,kind:item.kind,unitId:item.unitId,artHeight});
+      const unitName=displayName(before.units.find(unit=>unit.id===item.unitId)!.defId);
+      this.effectLabels.push({text,anchor:p,kind:item.kind,unitId:item.unitId,unitName,message:item.text,artHeight});
     }
     const graphics=signature && !timing.reducedMotion ? this.scene.add.graphics().setDepth(10000) : null;
     if(graphics && signature){
@@ -703,12 +711,13 @@ export class BoardRenderer {
     if(ratio>0)stroke(ratio,HEALTH_BAR.fill,healthColor(ratio));
   }
 
-  private layoutFeedback():void {
+  private measureFeedback(messages: readonly string[]): FeedbackStack[] {
     // Keep labels legible when the whole board is fitted into short mobile viewports.
     // Coordinates remain board-local, including the extra separation for defeat.
     const scale=Math.max(1,14/(18*this.view.scale));
     const resultHeights = new Map<number, number>();
-    for (const {text,kind,unitId} of this.effectLabels) {
+    for (const [index, {text,kind,unitId}] of this.effectLabels.entries()) {
+      if(text.text!==messages[index])text.setText(messages[index]);
       text.setScale(scale);
       if (kind==='result') resultHeights.set(unitId,text.height*scale);
     }
@@ -722,7 +731,7 @@ export class BoardRenderer {
     }
     // Keep each unit's result/defeat stack readable inside the clipped region.
     // Move the stack together so clamping cannot collapse two labels into one.
-    const stacks:{labels:Phaser.GameObjects.Text[];left:number;right:number;top:number;bottom:number}[]=[];
+    const stacks:FeedbackStack[]=[];
     for(const labels of labelsByUnit.values()){
       const left=Math.min(...labels.map(t=>t.x-t.displayWidth/2)),right=Math.max(...labels.map(t=>t.x+t.displayWidth/2));
       const top=Math.min(...labels.map(t=>t.y-t.displayHeight/2)),bottom=Math.max(...labels.map(t=>t.y+t.displayHeight/2));
@@ -732,19 +741,34 @@ export class BoardRenderer {
       labels.forEach(t=>t.setPosition(t.x+dx,t.y+dy));
       stacks.push({labels,left:left+dx,right:right+dx,top:top+dy,bottom:bottom+dy});
     }
+    return stacks;
+  }
+
+  private layoutFeedback():void {
+    const messages=this.effectLabels.map(label=>label.message);
+    let stacks=this.measureFeedback(messages);
     // Clamping can put different units at the same edge. Only on collision,
     // collect their intact stacks into columns. Reserve hidden impact labels
     // too, so the group does not jump when damage/defeat becomes visible.
     if(stacks.some((a,i)=>stacks.some((b,j)=>i<j && a.left<b.right && b.left<a.right && a.top<b.bottom && b.top<a.bottom))){
       const {x,y,scale}=this.view,r=this.region,gap=3/scale;
-      stacks.sort((a,b)=>a.top-b.top);
-      const single={
-        stacks,width:Math.max(...stacks.map(s=>s.right-s.left)),
-        height:stacks.reduce((sum,s)=>sum+s.bottom-s.top,0)+gap*(stacks.length-1),
-      };
       const clipWidth=(r.width-8)/scale,clipHeight=(r.height-8)/scale;
-      const columns=(single.height>clipHeight
-        ? fitFeedbackColumns(stacks,clipWidth,clipHeight,gap) : null) ?? [single];
+      // When detached from the unit anchors, measure the full unit names;
+      // compact to a short unit name and the existing #id if necessary.
+      // If neither fits, restore the original label geometry; the log still names the unit.
+      let columns=null;
+      for(const compact of [false,true]){
+        stacks=this.measureFeedback(displacedFeedbackTexts(this.effectLabels,compact)).sort((a,b)=>a.top-b.top);
+        columns=fitFeedbackColumns(stacks,clipWidth,clipHeight,gap);
+        if(columns)break;
+      }
+      if(!columns){
+        stacks=this.measureFeedback(messages).sort((a,b)=>a.top-b.top);
+        columns=fitFeedbackColumns(stacks,clipWidth,clipHeight,gap) ?? [{
+          stacks,width:Math.max(...stacks.map(s=>s.right-s.left)),
+          height:stacks.reduce((sum,s)=>sum+s.bottom-s.top,0)+gap*(stacks.length-1),
+        }];
+      }
       const width=columns.reduce((sum,c)=>sum+c.width,0)+gap*(columns.length-1);
       const center=(Math.min(...stacks.map(s=>s.left))+Math.max(...stacks.map(s=>s.right)))/2;
       let left=Math.max((r.x+4-x)/scale,Math.min(center-width/2,(r.x+r.width-4-x)/scale-width));
@@ -759,7 +783,9 @@ export class BoardRenderer {
         left+=column.width+gap;
       }
     }
-    if(this.effect)this.effectLabels.forEach(({text},i)=>{this.effect!.feedback[i].x=text.x;this.effect!.feedback[i].y=text.y;});
+    if(this.effect)this.effectLabels.forEach(({text},i)=>{
+      const label=this.effect!.feedback[i];label.x=text.x;label.y=text.y;label.text=text.text;
+    });
   }
 
   private feedbackBounds(){return this.effectLabels.filter(({text})=>text.visible).map(({text})=>{
