@@ -826,12 +826,61 @@ casts its previously chosen Shield, while the Ray witness retains previously
 chosen Frost Snare. This does not claim to earn Mage L4 from a fresh run or
 add active saves, public starts, short-run or ranked admission.
 
+## First player test: choices through L10
+
+**Verify through L10 in development → enable player selection for testing →
+resume L12–20 work.** This changes delivery order, not the final level cap.
+At [#812](https://github.com/luminari-gurus/tactics-guru-v2/pull/812),
+**11/30 class tiers** qualified in tagged development: all three through L6,
+plus Fighter and Ranger L8. That counts complete pairs, not natural journeys
+or visual sign-off. Mage L8 and all three L10 pairs bring the first set to
+**15/30 tiers (30 options)**. The picker is not live.
+
+1. **Finish the first set in dev.** Qualify both options and carry-forward
+   choices at every included tier. Record each option’s player-visible feedback
+   and test evidence in [#815](https://github.com/luminari-gurus/tactics-guru-v2/issues/815).
+   Reuse attack/cast animations or hit cues
+   when they explain the result. Show ongoing effects with readable status badges
+   and durations, area hazards with board overlays, and passives on the sheet
+   and where they affect a preview or result. For example, distinguish Shield
+   from Total Defense while active. Check expiry, reload and reduced motion.
+   A log line alone is insufficient; custom art for every feat is unnecessary.
+   Remove misleading automatic unlock hints in feat battles
+   ([#814](https://github.com/luminari-gurus/tactics-guru-v2/issues/814)).
+2. **Prove the journey.** Replace the isolated six-floor/first-L8 stop safely
+   before counting L10 as verified. From fresh L1 unranked Dungeon starts, earn
+   L10 (1,800 XP) for each class via legal victories. Defer, reload, confirm once
+   from Party, then enter and resolve a real subsequent encounter with the
+   selected effect and resume its saved outcome. Staged checkpoints and detached
+   battles supplement, never replace, these receipts. Keep long journeys out of
+   routine CI; prefer focused unit fixtures and reuse the shared picker smoke.
+3. **Build the player path only after that proof.** In separate PRs, wire the
+   victory notice, Party counts, accessible chooser, sheet and battle controls
+   to a default-off, explicitly opted-in **fresh local unranked Dungeon** start.
+   Recheck eligibility and empty storage under both locks. Never overwrite,
+   migrate or sidestep an existing, mixed, unreadable or backup-only save.
+   Prove recovery and stale-tab refusal. Resume both at rest and mid-battle
+   through the real app. Preserve ordinary starts, short runs, standalone,
+   legacy saves and ranked v1/v2 replay results exactly.
+4. **Keep playing past L10.** Pin this test’s offer set to L2–10. XP, HP and
+   encounters continue normally to the L20 hero cap and dungeon play continues
+   beyond it. Derive higher entitlements from XP but do not spend or advertise
+   them. Apply the same eligibility check to notices, counts, chooser and commit.
+   Test L11 and L12 after reload both with and without a deferred L10 pick:
+   allow the older pick, never an empty prompt, L12 choice or blocked encounter.
+5. **Launch separately.** Require independent review, exact-head checks, a
+   player-path smoke and release-owner go/no-go for the test cohort. Rehearse
+   disabling new test starts while compatible saves still resume and finish.
+   Pause on save loss, incorrect offers or replay drift. Confirm testers can
+   select and retain picks before resuming higher tiers. This plan authorizes
+   no flag change or deployment; new ranked admission remains a separate decision.
+
 ## Compatibility and rollout boundary
 
 1. Create an explicit new progression policy and separate legacy admission/projection **before** enabling the catalog. Existing active local/short-run games must continue with their old saves, learned actions, XP cap and legal commands. Preserve primary/backup bytes and recovery/export on read/validation failure; never "repair" by removing earned actions or auto-choosing replacements. New standing records, direct standalone starts and old ranked replays do not share a mutable global policy.
 2. The current [dungeon envelopes](../../src/domain/dungeonSaveEnvelope.ts) derive identities from content/progression. The [ranked verifier](../../src/domain/rankedDungeonReplay.ts) also compares its *built* versions to the [v1/v2 pins](../../src/domain/rankedDungeonVersions.ts). Changing a version string alone cannot preserve the old simulation. Freeze/select compatible content, reducers, identity and checkpoint validation end to end; prove old inputs produce identical results. Version new saves and ranked input/capture/admission explicitly.
 3. Record the earned-tier/hero/option decision, not UI navigation or client-computed stats. Both client and worker derive entitlement from prior verified history. Reject pick inputs with missing fields and future, duplicated, tampered or wrong-version picks atomically; allow intentionally deferred picks. Test old and new pending-finish outboxes, replay bounds, contention, backup/import and stale tabs using fixtures, never live scores.
-4. Initially keep new rules opt-in for development/tests. Enable only complete, verified catalogs for fresh unranked starts. New ranked admission is a separate release gate: API, client and worker must agree, leaderboards must not compare incompatible scores, old pins must continue verifying, and rollback must stop new starts without stranding active attempts. Required witnesses: resume and reload a legacy capped L5/600-XP fixture with its old actions and exact current HP; capped history contains no recoverable extra XP and earns no retroactive picks. In a new ruleset, defer a pick, reload, reopen it from Party, confirm once and use only the selected option. Check Magic Missile at L5/7/9/20 gives 3/4/5/5 with individual seeded damage order preserved. Do not deploy, modify infrastructure or submit live scores as implementation tests. If actual rollout evidence or approval is unavailable, leave new ranked admission off and report the gate.
+4. Initially keep new rules opt-in for development/tests. Enable only the complete, verified set for the admitted ruleset (L2–10 for the first player test). New ranked admission is a separate release gate: API, client and worker must agree, leaderboards must not compare incompatible scores, old pins must continue verifying, and rollback must stop new starts without stranding active attempts. Required witnesses: resume and reload a legacy capped L5/600-XP fixture with its old actions and exact current HP; capped history contains no recoverable extra XP and earns no retroactive picks. In a new ruleset, defer a pick, reload, reopen it from Party, confirm once and use only the selected option. Check Magic Missile at L5/7/9/20 gives 3/4/5/5 with individual seeded damage order preserved. Do not deploy, modify infrastructure or submit live scores as implementation tests. If actual rollout evidence or approval is unavailable, leave new ranked admission off and report the gate.
 
 ## Issues, incremental PRs and acceptance
 
@@ -842,9 +891,9 @@ Create linked implementation issues when their prerequisites are ready. Every is
 | A. Rules and catalog contract | A1 this design; A2 separate inactive catalog schema, structural checks and test data. | Validate ten bands and distinct options per class as each catalog becomes complete; existing runtime/IDs unchanged. |
 | B. Progression and storage (after A) | B1 pure XP/choice projection and legacy-policy selection; B2a tagged codec and compatibility fixtures; B2b isolated atomic choice transaction; B2c1 Dungeon writer seam; B2c2 separately tagged Dungeon snapshot and opt-in adapter; B2c3 short-run adapter. | Threshold neighbors, multi-level awards, cap/revival, no auto-learn; old bytes and new ledger round trips, stale writes and duplicate inputs. |
 | C. Choice and inspection (after B) | C1 safe picker and sheet; C2 learned action/passive HUD and resume witnesses in the opt-in mode. | Use the focused unit and shared browser coverage above; keep active combat inspection read-only. |
-| D/E/F. Fighter, Ranger, Mage (after A/B) | One issue per class. Five PR bands per issue: L2/4, 6/8, 10/12, 14/16 and 18/20. Split each band by pair, engine primitive or effect if needed; shared primitives land once, with an identified consumer. | Both options at every tier usable without any particular prior pick; preview and resolution agree. Representative high-level fixtures, seeded balance and old-mode regressions; reuse a legal HUD witness for changed browser behavior where policy calls for it. |
+| D/E/F. Fighter, Ranger, Mage (after A/B) | One issue per class. Deliver L2/4, 6/8 and 10 first. Pause for H1 before L12, 14/16 and 18/20. Split each band by pair, engine primitive or effect if needed; shared primitives land once, with an identified consumer. | Both options at every tier usable without any particular prior pick; preview and resolution agree. Representative high-level fixtures, seeded balance and old-mode regressions; reuse a legal HUD witness for changed browser behavior where policy calls for it. |
 | G. Ranked replay (after B; qualification after D/E/F) | G1 lock legacy v1/v2 replay results and isolate old simulation; G2 new pinned choice inputs and worker checkpoints; G3 admission/capability, standings separation and rollback rehearsal, new routing off. | Old attempts, outboxes and archived scores stay valid; new choice ordering and exact hashes survive reload/worker continuation. No live score. |
-| H. Release (after C–F and compatibility) | H1 fresh unranked activation and regression receipts; H2 separate new ranked activation only after G and matched deployed verifier proof or release-owner coordination. | Complete local journey and old-save fixture gates; exact-head CI, peer review and policy-approved ranked rollout. |
+| H. Release in stages | H1 first player test after C–F through L10 and compatibility checks. Then finish C–F through L20 and qualify fresh short-run and full Dungeon selection separately. H2 new ranked activation only after G and matched deployed verifier proof or release-owner coordination. | First-test gates above, then complete mode journeys and old-save fixtures; exact-head CI, peer review and policy-approved ranked rollout. |
 
 Whenever implementation or review reveals a confirmed bug or a concrete enhancement outside this feature, search existing issues first. File each new finding separately with minimal reproducible evidence/expected vs. actual for bugs, or a concrete use case for enhancements; link the existing or new issue from the relevant feature work. Fix feature regressions in their originating PR, rather than treating a filed issue as resolution. Keep unrelated enhancements out of the PR, exclude sensitive material from public reports and use private reporting for any security-sensitive vulnerability.
 
