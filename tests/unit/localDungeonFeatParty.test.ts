@@ -375,6 +375,13 @@ it.each([[WEAPON_SPECIALIZATION.id,'Weapon Specialization'],[TRIPPING_STRIKE_CAN
   const text=dialog.querySelector('.dungeon-sheet')?.textContent, weapon=candidateId===WEAPON_SPECIALIZATION.id;
   expect(text).toContain(weapon?'Passive feats: Cleave, Weapon Specialization':'tripping strike');
   expect(text).not.toContain(weapon?'tripping strike':'Weapon Specialization');
+  if (weapon) {
+    expect(text).toContain('Add +2 damage to Fighter sword hits before critical and physical modifiers.');
+    expect(text).toContain('Basic Attack, Guarded Strike and learned Power Attack, including qualifying Cleave follow-ups if learned.');
+    expect(text).toContain('Does not change accuracy or apply to spells or control actions.');
+  } else {
+    expect(text).not.toContain('Fighter sword hits');
+  }
   expect(text).toContain('guarded strike');
   expect(text).toContain('second wind');
   expect(text).toContain('power attack');

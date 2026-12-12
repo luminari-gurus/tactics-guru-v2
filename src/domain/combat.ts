@@ -35,6 +35,7 @@ type AttackPreviewBase = { readonly ok: true; readonly command: Extract<Command,
   readonly proneArmorPenalty?:4; readonly formationBonus?: number; readonly bonusBreakdown?: AttackBonusBreakdown; readonly push?: ReturnType<typeof previewPush> };
 export type AttackPreview = AttackPreviewBase & { readonly damage: number; readonly criticalDamage: number;
   readonly physical?: PhysicalDamage;
+  readonly weaponSpecializationBonus?: 2;
   readonly rapidShot?: { readonly shots:2; readonly followUpBonus:number };
   readonly manyshot?: { readonly arrows:2 } };
 type ScorchingRayPreview = AttackPreviewBase & { readonly scorchingRay: { readonly dice:4; readonly sides:6; readonly damageType:'fire' } };
@@ -115,8 +116,8 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
     armorClass:combatStats(target,catalog).armorClass-proneArmorPenalty};
   if (profile.kind==='scorchingRay') return {...common,
     scorchingRay:{dice:profile.damageDice,sides:profile.damageDie,damageType:profile.damageType}};
-  const base = profile.baseDamage + power + (rise > 0 ? profile.uphillDamage : 0) + trade + closeShot +
-    weaponSpecializationDamage(catalog,actor,command.abilityId,profile);
+  const specialization = weaponSpecializationDamage(catalog,actor,command.abilityId,profile);
+  const base = profile.baseDamage + power + (rise > 0 ? profile.uphillDamage : 0) + trade + closeShot + specialization;
   const defender = target.side === 'player' ? catalog.heroes[target.defId] : catalog.enemies[target.defId];
   const response = profile.damageType && defender.damageTraits?.[profile.damageType];
   const multiplier = response === 'resistant' ? 0.5 : response === 'vulnerable' ? 2 : 1;
@@ -125,6 +126,7 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
     ? Math.max(MIN_HIT_DAMAGE, Math.floor(base * critical * multiplier))
     : Math.max(MIN_HIT_DAMAGE, base) * critical;
   return { ...common,
+    ...(specialization ? {weaponSpecializationBonus:specialization} : {}),
     ...(profile.kind === 'manyshot' ? {manyshot:{arrows:profile.arrows}} : {}),
     ...(profile.kind === 'rapidShot' ? { rapidShot:{shots:2 as const,followUpBonus:bonus-markBonus} } : {}),
     ...(profile.kind === 'shieldBash' ? { push: previewPush(snapshot, actor, target, catalog) } : {}),
