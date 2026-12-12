@@ -11,7 +11,7 @@ function workflowFixture(text) {
 }
 const {yaml, script} = workflowFixture(readFileSync(new URL('../../.github/workflows/auto-merge-low-risk.yml', import.meta.url), 'utf8'));
 const relayYaml = normalizeWorkflow(readFileSync(new URL('../../.github/workflows/auto-merge-pr-events.yml', import.meta.url), 'utf8'));
-const execute = new (Object.getPrototypeOf(async function () {}).constructor)('github', 'context', 'core', script);
+const execute = new (Object.getPrototypeOf(async function () {}).constructor)('github', 'context', 'core', 'setTimeout', script);
 const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
 const repository = 'luminari-gurus/tactics-guru-v2';
 const relayPath = '.github/workflows/auto-merge-pr-events.yml';
@@ -28,7 +28,7 @@ function fixture() {
     roles: {author: 'maintain', assessor: 'admin', labeler: 'maintain'},
     runs: [{id: 11, head_sha: A, event: 'pull_request', status: 'completed', conclusion: 'success', run_number: 1, run_attempt: 1, pull_requests: [{number: 7, base: {ref: 'main'}}]}],
     jobs: [{name: 'verify', status: 'completed', conclusion: 'success'}], reviews: [],
-    merges: [], calls: [], hooks: {}, editor: null, lastEditedAt: null, closes: [], warnings: [], issues: {}, referencePages: [[]],
+    merges: [], calls: [], hooks: {}, editor: null, lastEditedAt: null, closes: [], warnings: [], issues: {}, referencePages: [[]], delays: [],
     context: {repo: {owner: 'luminari-gurus', repo: 'tactics-guru-v2'}}
   };
   const api = (name, fn) => async args => {
@@ -82,7 +82,7 @@ function fixture() {
     const c = s.comments.find(c => c.node_id === args.id);
     return {node: c ? {body: c.body, author: c.user, editor: s.editor ? {login: s.editor} : null, lastEditedAt: s.lastEditedAt, updatedAt: c.updated_at} : null};
   }, paginate: async (method, args) => {assert.equal(args.per_page, 100); return (await method(args)).data;}};
-  s.go = () => execute(github, s.context, {info() {}, warning(message) { s.warnings.push(String(message)); }});
+  s.go = () => execute(github, s.context, {info() {}, warning(message) { s.warnings.push(String(message)); }}, (resolve, delay) => {s.delays.push(delay); resolve();});
   s.workflow = (path = '.github/workflows/pr-verification.yml', sha = s.pr.head.sha) => {
     s.context.eventName = 'workflow_run';
     s.context.payload = {workflow_run: {
@@ -359,7 +359,7 @@ test('transient close failures retry, permanent failures warn and continue', asy
     if (a.issue_number === 42 && ++attempts < 3) throw Object.assign(new Error('Temporary'), {status: 503});
     if (a.issue_number === 43) throw Object.assign(new Error('Forbidden'), {status: 403});
   };
-  await s.go(); assert.equal(s.merges.length, 1); assert.equal(attempts, 3);
+  await s.go(); assert.equal(s.merges.length, 1); assert.equal(attempts, 3); assert.deepEqual(s.delays, [1000, 2000]);
   assert.deepEqual(s.closes.map(c => c.issue_number), [42, 44]); assert.equal(s.warnings.length, 1);
   assert.match(s.warnings[0], /issues\/43/);
 });
@@ -378,4 +378,37 @@ test('body change during reference lookup prevents stale-reference merge', async
   const s = fixture(); s.referencePages = [[42]];
   s.hooks.closingReferences = () => {s.pr.body = 'Changed';};
   await s.go(); assert.equal(s.merges.length, 0); assert.equal(s.closes.length, 0);
+});
+
+test('retry exhaustion warns and continues with remaining issues', async () => {
+  const s = fixture(); s.referencePages = [[42, 43]];
+  s.hooks.issueUpdate = a => {
+    if (a.issue_number === 42) throw Object.assign(new Error('Unavailable'), {status: 503});
+  };
+  await s.go();
+  assert.equal(s.merges.length, 1);
+  assert.deepEqual(s.delays, [1000, 2000]);
+  assert.equal(s.calls.filter(c => c.name === 'issueUpdate' && c.args.issue_number === 42).length, 3);
+  assert.deepEqual(s.closes.map(c => c.issue_number), [43]);
+  assert.equal(s.warnings.length, 1);
+});
+test('rate-limit retry honors server delay including secondary limit response', async () => {
+  const s = fixture(); s.referencePages = [[42]];
+  s.hooks.issueUpdate = (_, n) => {
+    if (n < 3) throw Object.assign(new Error('Rate limited'), {
+      status: n === 1 ? 429 : 403, response: {headers: {'retry-after': '3'}}
+    });
+  };
+  await s.go(); assert.deepEqual(s.delays, [3000, 3000]);
+  assert.equal(s.closes.length, 1); assert.equal(s.warnings.length, 0);
+});
+test('retry-after beyond delay budget warns without retrying early', async () => {
+  const s = fixture(); s.referencePages = [[42, 43]];
+  s.hooks.issueUpdate = a => {
+    if (a.issue_number === 42) throw Object.assign(new Error('Rate limited'), {
+      status: 429, response: {headers: {'retry-after': '60'}}
+    });
+  };
+  await s.go(); assert.deepEqual(s.delays, []);
+  assert.deepEqual(s.closes.map(c => c.issue_number), [43]); assert.equal(s.warnings.length, 1);
 });
