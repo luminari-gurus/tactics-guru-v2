@@ -1,11 +1,12 @@
 import { assert, expect, it } from 'vitest';
+import { BattleSession } from '../../src/app/BattleSession';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
 import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { CLEAVE_CANDIDATE, ownsCleaveCatalog } from '../../src/domain/cleave';
-import { previewAttack } from '../../src/domain/combat';
+import { previewAbility, previewAttack } from '../../src/domain/combat';
 import { DRIVING_BASH, DRIVING_BASH_CANDIDATE } from '../../src/domain/drivingBash';
 import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot, freshLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
 import { POWER_ATTACK } from '../../src/domain/powerAttack';
@@ -13,6 +14,8 @@ import { rollDie, seedRng } from '../../src/domain/rng';
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
 import { ownsWeaponSpecializationCatalog, WEAPON_SPECIALIZATION, weaponSpecializationDamage } from '../../src/domain/weaponSpecialization';
+import { BattleSelection } from '../../src/ui/battleSelection';
+import { previewText } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope={mode:'local-dungeon',policy:CLASS_FEAT_PROGRESSION_VERSION,runId:'fighter-sword-mechanics'} as const;
@@ -141,6 +144,10 @@ it.each([basic,guard,power] as const)('adds +2 damage, not accuracy or a draw, t
   const p=previewAttack(learned,command,scoped), ref=previewAttack(unpicked,command,normal);assert(p.ok&&ref.ok);
   expect({bonus:p.bonus,armorClass:p.armorClass,bonusBreakdown:p.bonusBreakdown}).toEqual({bonus:ref.bonus,armorClass:ref.armorClass,bonusBreakdown:ref.bonusBreakdown});
   expect([p.damage,p.criticalDamage]).toEqual([ref.damage+2,ref.criticalDamage+4]);
+  expect(p.weaponSpecializationBonus).toBe(2);
+  expect(previewText(p)).toContain('Includes Weapon Specialization: +2 damage on hit before critical and physical modifiers');
+  expect(ref).not.toHaveProperty('weaponSpecializationBonus');
+  expect(previewText(ref)).not.toContain('Weapon Specialization');
   for (const [face,expected] of [[1,0],[18,p.damage],[20,p.criticalDamage]]) {
     const rng=matchingRng(first=>first===face), before={...learned,rng};
     const result=use(before,command,scoped);
@@ -151,11 +158,32 @@ it.each([basic,guard,power] as const)('adds +2 damage, not accuracy or a draw, t
   }
 });
 
+it('shows the qualified on-hit bonus through both targeting paths without an extra action',()=>{
+  const scoped=selected().catalog, unpicked=pending().catalog;
+  for (const catalog of [scoped,unpicked]) {
+    const {fighter}=begin(catalog);
+    const session=new BattleSession(catalog,fighter,fighter.seed);
+    const selection=new BattleSelection(session), target=unit(fighter,4).cell;
+    const bonus='Includes Weapon Specialization: +2 damage on hit';
+    const radial=selection.slices(target).find(slice=>slice.id==='attack'); assert(radial && !radial.disabled);
+    selection.setAction('basic');
+    selection.selectCell(target);
+    expect(session.pending).toEqual(basic);
+    for (const text of [radial.detail,selection.message]) {
+      if(catalog===scoped) expect(text).toContain(bonus);
+      else expect(text).not.toContain('Weapon Specialization');
+    }
+    expect(session.events).toEqual([]);
+    expect(session.state).toEqual(fighter);
+  }
+});
+
 it('uses typed physical responses where present without reclassifying existing sword damage',()=>{
   const battleBase=base(true), buffed=selected(false,battleBase).catalog, regular=pending(false,battleBase).catalog;
   const before=begin(buffed).fighter, legacy=begin(regular).fighter;
   const p=previewAttack(before,guard,buffed), ref=previewAttack(legacy,guard,regular);assert(p.ok&&ref.ok);
   expect([p.damage,p.criticalDamage,p.physical]).toEqual([ref.damage+1,ref.criticalDamage+2,{type:'piercing',response:'resistant'}]);
+  expect(previewText(p)).toContain('Includes Weapon Specialization: +2 damage on hit before critical and physical modifiers');
   const result=use({...before,rng:matchingRng(natural=>natural===20)},guard,buffed);
   expect(result.events).toContainEqual({type:'damaged',unitId:4,damage:p.criticalDamage,hp:50-p.criticalDamage,physical:p.physical});
   expect(previewAttack(before,power,buffed)).not.toHaveProperty('physical');
@@ -193,6 +221,7 @@ it('does not boost the identical basic action from other units or a similarly na
   expect(weaponSpecializationDamage(scoped,unit(state,1),basic.abilityId,{...scoped.abilities[basic.abilityId]})).toBe(0);
   expect(use(state,{...basic,abilityId:'ability:taunt'},scoped).events.some(event=>event.type==='damaged')).toBe(false);
   const bash={...basic,abilityId:DRIVING_BASH.id,target:{unitId:6}};
+  expect(previewText(previewAbility(state,bash,scoped))).not.toContain('Weapon Specialization');
   const rng=matchingRng((a,b)=>a>=18&&b<=8);
   const result=use({...state,rng},bash,scoped);
   expect(result.events.some(event=>event.type==='damaged')).toBe(false);

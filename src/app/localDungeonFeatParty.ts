@@ -30,6 +30,12 @@ import { TRIPPING_STRIKE_CANDIDATE } from '../domain/trippingStrike';
 import { WEAPON_SPECIALIZATION } from '../domain/weaponSpecialization';
 import type { FeatPickerCard, FeatPickerOffer } from '../ui/featPickerState';
 
+const weaponSpecializationDetails = {
+  effect:`Add +${WEAPON_SPECIALIZATION.damageBonus} damage to Fighter sword hits before critical and physical modifiers.`,
+  targeting:'Basic Attack, Guarded Strike and learned Power Attack, including qualifying Cleave follow-ups if learned.',
+  limits:'Does not change accuracy or apply to spells or control actions.',
+};
+
 const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' | 'tier'>>> = Object.freeze({
   'class-feat:fighter:second-wind': {
     effect:'Restore up to 4 + your power in missing HP.',
@@ -58,10 +64,8 @@ const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' 
     targeting:'One adjacent living enemy with a safe, empty landing tile.', limits:'Deals no damage. Ties resist.',
   },
   [WEAPON_SPECIALIZATION.id]: {
-    effect:'Add +2 damage to qualifying Fighter sword hits before critical and physical modifiers.',
+    ...weaponSpecializationDetails,
     kind:'Passive', timing:'Automatic; no action or extra roll.',
-    targeting:'Basic Attack, Guarded Strike and learned Power Attack, including a qualifying Cleave follow-up.',
-    limits:'Does not change accuracy or apply to spells or control actions.',
   },
   [TRIPPING_STRIKE_CANDIDATE]: {
     effect:'Win an opposed roll to knock the target Prone: −4 AC against melee until it spends its next move standing up.',
@@ -271,7 +275,9 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     lootStatus:'',
     describeProgression:hero=>progressionLabel(hero,CLASS_FEAT_XP_THRESHOLDS),
     passiveFeats:heroId=>heroId==='fighter'
-      ? [...(learnedCleave?['Cleave']:[]),...(learnedWeaponSpecialization?['Weapon Specialization']:[])]
+      ? [...(learnedCleave?['Cleave']:[]),...(learnedWeaponSpecialization?[
+        `Weapon Specialization: ${weaponSpecializationDetails.effect} ${weaponSpecializationDetails.targeting} ${weaponSpecializationDetails.limits}`,
+      ]:[])]
       : heroId==='ranger' && learnedPointBlank ? ['Point Blank Shot'] : [],
     ownsRanked:()=>false, // Only a canonically issued isolated local store can mount.
     dispatch:async()=>false,
