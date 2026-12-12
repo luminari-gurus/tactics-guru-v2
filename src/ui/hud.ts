@@ -247,7 +247,7 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
     ...(pinner?[`${unit.movementBlock!.abilityId === 'ability:frost_snare' ? 'Snared by Mage' : 'Pinned by Ranger'} #${pinner.id} (movement blocked; no damage or roll; expires after this unit’s next turn ends or source/target defeat)`]:[]),
     ...(unit.spikeSlowRound!==undefined?[unit.spikeSlowRound===session.state.round?'Spike Growth: half movement next turn':'Spike Growth: half movement through this turn']:[]),
     ...(unit.prone?['Prone (−4 AC vs melee; spends its next move to stand)']:[]),
-    ...(unit.entangled?[`Entangle: ${unit.entangled.effect==='restrained'?'movement blocked':'half movement'} until this turn ends or source/target defeat`]:[]),
+    ...(unit.entangled?[`Entangle: ${unit.entangled.effect==='restrained'?'movement blocked':'half movement'} until this unit ends its turn. Ends early if this unit or the caster is defeated.`]:[]),
     ...(weakener?[`Weakened by Goblin Shaman #${weakener.id} (−2 accuracy; expires after this unit’s next turn ends or source/target defeat)`]:[]),
     ...(unit.defId==='fighter' && Object.values(session.catalog.abilities).some(a=>a.kind==='secondWind' && a.owners.includes(unit.defId))?[`Second Wind ${unit.secondWindUsed?'0':'1'}/1 use this battle`]:[])];
   const healCasts = unit.healGoblinRemaining === undefined ? '' :
