@@ -913,8 +913,7 @@ all foes counts as a loss, just as the ordinary outcome rule specifies. There
 is no early projectile impact, resistance system, object damage or terrain
 change. Preview and cancellation consume no action or RNG.
 
-Only a checkpoint-issued synthetic Fireball selection enables the board
-controls. The rail and radial menu preview the same clipped tiles and named
+Only a checkpoint-issued Fireball selection enables the board controls. The rail and radial menu preview the same clipped tiles and named
 occupants as the command, including after a planned move. Every cast requires
 explicit confirmation, even on empty ground. An ally or caster in the blast
 adds a friendly-fire warning. Danger advances passive turns in initiative
@@ -923,7 +922,7 @@ order rather than rewinding an enemy into the round before the Mage cast.
 A focused synthetic board check covered desktop keyboard review, Escape and
 focus return, portrait and landscape touch cancellation, and the confirmed
 burst matching the preview. This is not full #406 acceptance or a public
-start. Mage L6 stays closed in the ordinary picker until both options qualify.
+start. Fireball alone did not open the Mage L6 slot.
 
 #### Mage L6 Haste: scoped mechanics
 
@@ -944,8 +943,8 @@ trades movement. The extra attack cannot trigger Cleave. Moving first, casting,
 using an item, or using any special does not grant this choice. The ordinary
 action stays spent in all cases.
 
-This is a synthetic checkpoint-only mechanics witness. Board controls and
-full-pair qualification are separate; ordinary Mage L6 remains closed.
+The mechanics first ran in a synthetic checkpoint-only witness, before the
+board controls and whole-pair qualification.
 
 Scoped board controls reuse the same ally/self preview and allow Haste after a
 legal planned move. The battle HUD names the recipient and announces when the
@@ -955,5 +954,26 @@ action (H). In the radial, the normally spent Special slot offers Haste
 strike for a legal enemy; a normal attack remains unavailable and the strike
 is never the default gesture. Both routes ask for explicit confirmation that
 movement is lost even on a miss. Closing that confirmation, including with
-Escape, leaves the movement option intact. Mage L6 remains closed outside
-synthetic validation pending whole-pair qualification.
+Escape, leaves the movement option intact.
+
+
+#### Mage L6: whole-pair qualification in tagged development
+
+The earned local Party slot offers Fireball, Haste and still-available
+earlier options. Both spells and the preceding roster must qualify before
+any choice, including a carry-forward, and are rechecked under both writer
+locks. A single choice spends the slot. Remount retains the older choices
+and only the selected spell. Tagged combat uses the exact issued catalog;
+neither single-spell prototype bypass is needed.
+
+A fresh seed 73 witness replayed 14 legal victories from XP zero, matching
+every prior checkpoint digest through 880 Mage XP and 31 HP on floor four.
+In two independent copies of that journey, the real Party saved and
+remounted Fireball or Haste. Each spell was cast from the board controls in
+the next legal encounter, which settled at 910 Mage XP with the pick intact.
+Haste's optional movement trade is covered separately by its focused engine
+and board tests; it was not used in the fresh run. The shorter permanent
+choice tests use staged L6 checkpoints but finish genuine tagged victories.
+
+The tagged six-floor/first-L8 boundary stays unchanged. Legacy, untagged,
+short-run, ranked and public admissions are unchanged; Mage L8 is not open.

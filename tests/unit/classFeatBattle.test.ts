@@ -1,3 +1,5 @@
+import { FIREBALL, FIREBALL_CANDIDATE } from '../../src/domain/fireball';
+import { HASTE, HASTE_CANDIDATE } from '../../src/domain/haste';
 import { BARKSKIN, BARKSKIN_CANDIDATE, scopedBarkskinProfile } from '../../src/domain/barkskin';
 import { SPIKE_GROWTH, SPIKE_GROWTH_CANDIDATE, scopedSpikeGrowthProfile } from '../../src/domain/spikeGrowth';
 import { afterEach, assert, it, expect, vi } from 'vitest';
@@ -391,13 +393,13 @@ async function fighterL4Fixture({ xp=360, prior=ids[0] as typeof ids[number] | n
     l4Prior?:typeof powerId|typeof defenseId; l6Prior?:typeof CLEAVE_CANDIDATE|typeof DRIVING_BASH_CANDIDATE; unsupportedMage?:boolean} = {}) {
   const scope=fighterL4Scope, fresh=freshLocalDungeonFeatSnapshot(scope.runId,17);
   // Trusted resting fixture only. It is not an earned-level witness.
-  const party=fresh.party.map(hero=>hero.heroId==='fighter'?{...hero,xp}:hero.heroId==='mage'&&unsupportedMage?{...hero,xp:840}:hero);
+  const party=fresh.party.map(hero=>hero.heroId==='fighter'?{...hero,xp}:hero.heroId==='mage'&&unsupportedMage?{...hero,xp:1320}:hero);
   const context={...scope,revision:5,party:party.map(({heroId,xp})=>({heroId,xp}))};
   const ledgers=party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,picks:heroId==='fighter' && prior
     ? [{earnedTier:2 as const,candidateId:prior}, ...(l4Prior ? [{earnedTier:4 as const,candidateId:l4Prior}] : []),
       ...(l6Prior ? [{earnedTier:6 as const,candidateId:l6Prior}] : [])]
     : heroId==='mage'&&unsupportedMage ? [{earnedTier:2,candidateId:shieldCandidate},{earnedTier:4,candidateId:frostCandidate},
-        {earnedTier:6,candidateId:'class-feat:mage:fireball'}] : []}));
+        {earnedTier:6,candidateId:FIREBALL_CANDIDATE},{earnedTier:8,candidateId:'class-feat:mage:ice-storm'}] : []}));
   const featText=encodeClassFeatSave(ledgers,context); assert(featText.ok);
   const text=encodeLocalDungeonFeatSnapshot({...fresh,party,world:{...fresh.world,revision:context.revision},featText:featText.text},scope);
   assert(text);
@@ -722,16 +724,16 @@ it('adds exactly four dodge AC until the Fighter starts a new turn; automatic hi
 const pointBlank='class-feat:ranger:point-blank-shot', rapid='class-feat:ranger:rapid-shot';
 const rangerL4Scope={...fighterL4Scope,runId:'ranger-level-four'};
 async function rangerL4Fixture(selected?: typeof pointBlank | typeof rapid, prior=rangerIds[0] as typeof rangerIds[number],
-  {xp=360, unsupportedMage=false, mageXp=0, magePrior, l4Prior, l6Prior}:{xp?:number;unsupportedMage?:boolean;mageXp?:number;
-    magePrior?:typeof frostCandidate|typeof shieldCandidate;l4Prior?:typeof pointBlank|typeof rapid;l6Prior?:typeof MANYSHOT_CANDIDATE|typeof ENTANGLE_CANDIDATE} = {}) {
+  {xp=360, unsupportedMage=false, mageXp=0, magePrior, mageL4Prior, l4Prior, l6Prior}:{xp?:number;unsupportedMage?:boolean;mageXp?:number;
+    magePrior?:typeof frostCandidate|typeof shieldCandidate;mageL4Prior?:typeof FALSE_LIFE_CANDIDATE;l4Prior?:typeof pointBlank|typeof rapid;l6Prior?:typeof MANYSHOT_CANDIDATE|typeof ENTANGLE_CANDIDATE} = {}) {
   const scope=rangerL4Scope, fresh=freshLocalDungeonFeatSnapshot(scope.runId,17);
-  const party=fresh.party.map(hero=>hero.heroId==='ranger'?{...hero,xp}:hero.heroId==='mage'?{...hero,xp:unsupportedMage?840:mageXp}:hero);
+  const party=fresh.party.map(hero=>hero.heroId==='ranger'?{...hero,xp}:hero.heroId==='mage'?{...hero,xp:unsupportedMage?1320:mageXp}:hero);
   const context={...scope,revision:5,party:party.map(({heroId,xp})=>({heroId,xp}))};
   const ledgers=party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,picks:heroId==='ranger'?
     [{earnedTier:2,candidateId:prior}, ...(l4Prior?[{earnedTier:4,candidateId:l4Prior}]:[]),
       ...(l6Prior?[{earnedTier:6,candidateId:l6Prior}]:[])] :unsupportedMage&&heroId==='mage'?
       [{earnedTier:2,candidateId:shieldCandidate},{earnedTier:4,candidateId:frostCandidate},
-        {earnedTier:6,candidateId:'class-feat:mage:fireball'}]:heroId==='mage'&&magePrior?[{earnedTier:2,candidateId:magePrior}]:[]}));
+        {earnedTier:6,candidateId:FIREBALL_CANDIDATE},{earnedTier:8,candidateId:'class-feat:mage:ice-storm'}]:heroId==='mage'&&magePrior?[{earnedTier:2,candidateId:magePrior},...(mageL4Prior?[{earnedTier:4,candidateId:mageL4Prior}]:[])]:[]}));
   const featText=encodeClassFeatSave(ledgers,context); assert(featText.ok);
   const text=encodeLocalDungeonFeatSnapshot({...fresh,party,world:{...fresh.world,revision:context.revision},featText:featText.text},scope);
   assert(text);
@@ -1156,7 +1158,7 @@ it('admits only the complete Mage L4 offer and rechecks both reserved IDs and th
   const carried=projectClassFeatBattle(renewed,reread.source,base);assert(carried);
   expect(carried.party[2].learned).toEqual(['ability:basic_attack','ability:frost_snare','ability:magic_missile','ability:shield']);
   for (const id of [SCORCHING_RAY_CANDIDATE,FALSE_LIFE_CANDIDATE])
-    expect(admitClassFeatCombatOption(renewed,reread.source.context,base,'mage',id,reread.source.featText)).toBe('inactive');
+    expect(admitClassFeatCombatOption(renewed,reread.source.context,base,'mage',id,reread.source.featText)).toBe('admitted');
 
   const mixed=await rangerL4Fixture(undefined,rangerIds[0],{mageXp:360,magePrior:shieldCandidate,l4Prior:pointBlank});
   expect(await commitClassFeatChoice(mixed.authority(),{...mixed.request,heroId:'mage',candidateId:SCORCHING_RAY_CANDIDATE})).toEqual({ok:true,revision:6});
@@ -1497,4 +1499,45 @@ it('carries Entangle into a qualified Ranger L8 earned slot without granting eit
     .toEqual({ok:false,reason:'noPendingPick'});
   const reserved={...base,abilities:{...base.abilities,[SPIKE_GROWTH.id]:SPIKE_GROWTH}};
   expect(projectClassFeatBattle(picked.admission,picked.source,reserved)).toBeNull();
+});
+
+it('qualifies the whole Mage L6 pair and its carried options, rechecking both spells and the preceding roster under lock',async()=>{
+  const prior={mageXp:840,magePrior:shieldCandidate,mageL4Prior:FALSE_LIFE_CANDIDATE} as const;
+  const fixture=await rangerL4Fixture(undefined,rangerIds[0],prior);
+  const {admission,source}=fixture;
+  const options=[FIREBALL_CANDIDATE,HASTE_CANDIDATE,frostCandidate,SCORCHING_RAY_CANDIDATE];
+  const avail=(id:string,current=base)=>admitClassFeatCombatOption(admission,source.context,current,'mage',id,source.featText);
+  for(const id of options) expect(avail(id)).toBe('admitted');
+  const young=await rangerL4Fixture(undefined,rangerIds[0],{...prior,mageXp:839});
+  expect(admitClassFeatCombatOption(young.admission,young.source.context,base,'mage',HASTE_CANDIDATE,young.source.featText)).toBe('inactive');
+  const wrongMode={...source.context,mode:'short-run' as const};
+  expect(admitClassFeatCombatOption(wrongMode,wrongMode,base,'mage',FIREBALL_CANDIDATE,source.featText)).toBe('unimplemented');
+
+  const missingStarter={...base,abilities:{...base.abilities}};
+  delete missingStarter.abilities['ability:high_shot'];
+  const basic=base.abilities['ability:basic_attack'];
+  const driftedWeapon={...base,abilities:{...base.abilities,[basic.id]:{...basic,rangeMax:2}}};
+  const conflict=(profile:typeof FIREBALL|typeof HASTE)=>({...base,abilities:{...base.abilities,[profile.id]:profile}});
+  for(const [candidateId,blocked] of [
+    [HASTE_CANDIDATE,conflict(FIREBALL)],
+    [FIREBALL_CANDIDATE,conflict(HASTE)],
+    [frostCandidate,driftedWeapon],
+    [SCORCHING_RAY_CANDIDATE,missingStarter],
+  ] as const){
+    const pending=await rangerL4Fixture(undefined,rangerIds[0],prior), saved=new Map(pending.memory);
+    for(const id of options) expect(avail(id,blocked)).not.toBe('admitted');
+    pending.changeBaseOnLock(blocked);
+    expect(await commitClassFeatChoice(pending.authority(),{...pending.request,heroId:'mage',earnedTier:6,candidateId}))
+      .toEqual({ok:false,reason:'writeFailed'});
+    expect(pending.writes).toEqual([]);
+    expect(pending.memory).toEqual(saved);
+  }
+  const writer=await rangerL4Fixture(undefined,rangerIds[0],prior);
+  expect(await commitClassFeatChoice(writer.authority(),{...writer.request,heroId:'mage',earnedTier:6,candidateId:frostCandidate})).toEqual({ok:true,revision:6});
+  const carried=await writer.read(), renewed={...carried.admission,revision:6};
+  const projection=projectClassFeatBattle(renewed,carried.source,base);assert(projection);
+  expect(projection.party[2].learned).toEqual(['ability:basic_attack',FALSE_LIFE.id,'ability:frost_snare','ability:magic_missile','ability:shield']);
+  expect(projection.catalog.abilities[FIREBALL.id]).toBeUndefined();
+  expect(projection.catalog.abilities[HASTE.id]).toBeUndefined();
+  expect(projectClassFeatBattle(renewed,carried.source,conflict(HASTE))).toBeNull();
 });

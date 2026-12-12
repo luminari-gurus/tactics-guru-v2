@@ -1,3 +1,6 @@
+import { FIREBALL, FIREBALL_CANDIDATE, scopedFireballProfile } from '../../src/domain/fireball';
+import { HASTE, HASTE_CANDIDATE, scopedHasteProfile } from '../../src/domain/haste';
+import { groundSpellCenters } from '../../src/ui/battleActions';
 import { BARKSKIN, BARKSKIN_CANDIDATE, scopedBarkskinProfile } from '../../src/domain/barkskin';
 import { SPIKE_GROWTH, SPIKE_GROWTH_CANDIDATE, scopedSpikeGrowthProfile } from '../../src/domain/spikeGrowth';
 import { combatStats } from '../../src/domain/effects';
@@ -822,7 +825,7 @@ it('awards L6 from a staged near-threshold L5 checkpoint and preserves actual HP
   host=mount(); assert(host);
   const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
   button('dungeon-feat-party')!.click();
-  expect(button('feat-entry-mage')).toBeNull();
+  expect(button('feat-entry-mage')).not.toBeNull();
   button('feat-entry-ranger')!.click();
   const options=dialog.querySelector('.feat-picker')!.querySelectorAll('input');
   expect(options.map(option=>option.value)).toEqual([MANYSHOT_CANDIDATE,ENTANGLE_CANDIDATE,
@@ -831,7 +834,7 @@ it('awards L6 from a staged near-threshold L5 checkpoint and preserves actual HP
   button('dungeon-hero-mage')!.click();
   const mage=dialog.querySelector('.dungeon-sheet')?.textContent;
   expect(mage).toContain('Level 6 · XP 840/1080');
-  expect(mage).not.toContain('Choose Mage feat');
+  expect(mage).toContain('Choose Mage feat');
   button('dungeon-sheet-close')!.click();
   const continuedPath=approachLocalFeatEncounter({...l6.snapshot,party}).path, untouched=target.inspectBytes();
   const continued=host.beginEncounter(continuedPath); assert(continued);
@@ -1205,11 +1208,11 @@ it.each([4,5,6])('checks staged floor %s crossings against the L8 witness bounds
   host.dispose(); host=mount(); assert(host);
   ui.button('dungeon-hero-mage')!.click();
   expect(ui.dialogs.element.querySelector('.dungeon-sheet')?.textContent).toContain(`Level ${level} · XP ${awarded}/${l7Stage?1560:1320}`);
-  expect(ui.dialogs.element.querySelector('.dungeon-sheet')?.textContent).not.toContain('Choose Mage feat');
+  expect(ui.dialogs.element.querySelector('.dungeon-sheet')?.textContent).toContain('Choose Mage feat');
   ui.button('dungeon-sheet-close')!.click();
   if(fighterAlive) {
     ui.button('dungeon-feat-party')!.click();
-    expect(ui.button('feat-entry-mage')).toBeNull();
+    expect(ui.button('feat-entry-mage')).not.toBeNull();
     expect(ui.button('feat-entry-ranger')).not.toBeNull();
     ui.button('feat-entry-fighter')!.click();
     const dialog=ui.dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
@@ -1236,7 +1239,7 @@ it.each([4,5,6])('checks staged floor %s crossings against the L8 witness bounds
     // crossed 1320 XP in that battle. Learn one of the two new Ranger cards.
     ui.button('dungeon-feat-party')!.click();
     expect(ui.button('feat-entry-fighter')).toBeNull();
-    expect(ui.button('feat-entry-mage')).toBeNull();
+    expect(ui.button('feat-entry-mage')).not.toBeNull();
     ui.button('feat-entry-ranger')!.click();
     const rangerOptions=dialog.querySelector('.feat-picker')!.querySelectorAll('input');
     expect(rangerOptions.map(input=>input.value)).toEqual([
@@ -1251,7 +1254,7 @@ it.each([4,5,6])('checks staged floor %s crossings against the L8 witness bounds
     expect(read().snapshot.world.revision).toBe(4);
     expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(chosen.text);
   }
-  expect(ui.button('dungeon-feat-party')).toBeNull();
+  expect(ui.button('dungeon-feat-party')).not.toBeNull(); // Mage can still spend the deferred L6 pick.
   const after=target.inspectBytes();
   const next=approachLocalFeatEncounter({...earned.snapshot,party:fixture.snapshot.party}).path;
   const continuation=host.beginEncounter(next);
@@ -1390,4 +1393,115 @@ it.each([[BARKSKIN_CANDIDATE,'Barkskin'],[SPIKE_GROWTH_CANDIDATE,'Spike Growth']
   }
   expect(replayCommandSequence(original,commands,catalog)).toMatchObject({ok:true,state:battle});
   expect(target.inspectBytes()).toEqual(unchanged);
+});
+
+it.each([[FIREBALL_CANDIDATE,'Fireball',FIREBALL.id],[HASTE_CANDIDATE,'Haste',HASTE.id]] as const)(
+  'persists one Mage L6 Party choice and executes only %s in real tagged combat',async(candidateId,label,abilityId)=>{
+  const ui=setup(),{target,read}=await fresh(),{button,dialogs}=ui;
+  const writer=localDungeonFeatTestRevisions(target.storage,scope);assert(writer);
+  const before=writer.read();assert(before);
+  // Staged L6 checkpoint. The encounter is genuine; earning L6 from XP zero
+  // is verified separately rather than duplicating a full journey per choice.
+  const fixture=read(),party=fixture.snapshot.party.map(row=>row.heroId==='mage'?{...row,xp:840,hp:31}:row);
+  const prior=[{earnedTier:2,candidateId:MAGE_SHIELD_CANDIDATE},{earnedTier:4,candidateId:FALSE_LIFE_CANDIDATE}] as const;
+  const context={...scope,revision:1,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const feats=encodeClassFeatSave(fixture.ledgers.map(row=>row.heroId==='mage'?{...row,xp:840,picks:prior}:row),context);assert(feats.ok);
+  const text=encodeLocalDungeonFeatSnapshot({...fixture.snapshot,party,featText:feats.text,world:{...fixture.snapshot.world,revision:1}},scope);assert(text);
+  expect(await writer.commit(before.checkpoint,()=>text,()=>true)).toBe('committed');
+  const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,(expected,actual)=>expected.runId===scope.runId && actual===seed);
+  const host=mount();assert(host);
+  const path=approachLocalFeatEncounter(fixture.snapshot).path, untouched=target.inspectBytes();
+  const pending=host.beginEncounter(path);assert(pending);
+  expect(pending.catalog.abilities[FIREBALL.id]).toBeUndefined();
+  expect(pending.catalog.abilities[HASTE.id]).toBeUndefined();
+  pending.discard();
+  const fire=abilityId===FIREBALL.id,otherId=fire?HASTE_CANDIDATE:FIREBALL_CANDIDATE;
+  const otherAbility=fire?HASTE.id:FIREBALL.id;
+  const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
+  const open=()=>{button('dungeon-feat-party')!.click();button('feat-entry-mage')!.click();return dialog.querySelector('.feat-picker')!.querySelectorAll('input');};
+  let options=open();
+  expect(options.map(p=>p.value)).toEqual([FIREBALL_CANDIDATE,HASTE_CANDIDATE,'class-feat:mage:frost-snare',SCORCHING_RAY_CANDIDATE]);
+  expect(dialog.textContent).toContain('Can harm allies and the caster.');
+  expect(dialog.textContent).toContain('give up unused movement for a second basic attack');
+  function select() {const pick=options.find(p=>p.value===candidateId);assert(pick);pick.checked=true;pick.dispatchEvent(new Event('change'));}
+  select();
+  expect(target.inspectBytes()).toEqual(untouched);
+  button('feat-picker-defer')!.click();
+  expect(target.inspectBytes()).toEqual(untouched);
+  options=open();select();
+  const requests=ui.lockRequests.length,release=ui.hold();
+  button('feat-picker-confirm')!.click();
+  try {
+    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    expect(target.inspectBytes()).toEqual(untouched);
+  } finally {release();}
+  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  expect(ui.lockRequests.slice(requests)).toEqual([DUNGEON_KEYS.primary+':writer',DUNGEON_KEYS.primary]);
+  const chosen=read();
+  expect(chosen.snapshot.world.revision).toBe(2);
+  expect(chosen.snapshot.party).toEqual(party);
+  expect(chosen.ledgers[2].picks).toEqual([...prior,{earnedTier:6,candidateId}]);
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(text);
+  expect(encodeLocalDungeonFeatSnapshot(chosen.snapshot,scope)).toBe(chosen.text);
+  expect(decodeDungeon(chosen.text).ok).toBe(false);
+  button('feat-picker-defer')!.click();
+  host.dispose();
+
+  const remount=mount();assert(remount);
+  expect(read().text).toBe(chosen.text);
+  expect(button('dungeon-feat-party')).toBeNull();
+  button('dungeon-hero-mage')!.click();
+  const sheet=dialog.querySelector('.dungeon-sheet')?.textContent;
+  for(const action of ['magic missile','shield','false life',label.toLowerCase()]) expect(sheet).toContain(action);
+  expect(sheet).not.toContain(fire?'haste':'fireball');
+  button('dungeon-sheet-close')!.click();
+  const auth=localDungeonFeatTestChoiceAuthority(target.storage,scope,{localOnly:()=>true,
+    option:(context,hero,id,text)=>admitClassFeatCombatOption({...scope,revision:context.revision},context,dungeonContent.catalog,hero,id,text)});assert(auth);
+  const alternate={mode:scope.mode,runId:scope.runId,heroId:'mage',earnedTier:6,candidateId:otherId} as const;
+  expect(await commitClassFeatChoice(auth,{...alternate,revision:1})).toEqual({ok:false,reason:'stale'});
+  expect(await commitClassFeatChoice(auth,{...alternate,revision:2})).toEqual({ok:false,reason:'noPendingPick'});
+  expect(read().text).toBe(chosen.text);
+
+  const encounter=remount.beginEncounter(path);assert(encounter);
+  const {catalog}=encounter;
+  expect(scopedFireballProfile(catalog)).toBe(fire?FIREBALL:null);
+  expect(scopedHasteProfile(catalog)).toBe(fire?null:HASTE);
+  expect(scopedMageShieldProfile(catalog)).toBe(MAGE_SHIELD);
+  expect(scopedFalseLifeBonus(catalog)).toBe(6);
+  expect(catalog.abilities[otherAbility]).toBeUndefined();
+  expect(Object.isFrozen(catalog.maps[encounter.initial.mapId].cells[0])).toBe(true);
+  const accepted:BattleEvent[]=[];
+  let cast=false,activeHasteProven=false;
+  const victory=playLocalFeatEncounter(encounter,(state,catalog,finishTargets)=>{
+    const unitId=state.initiative[state.activeIndex],actor=state.units.find(u=>u.id===unitId)!;
+    if(actor.haste && !fire) activeHasteProven=true;
+    if(actor.defId==='mage' && !actor.hasActed && !cast) {
+      const session=new BattleSession(catalog,state,state.seed,undefined,true), board=new BattleSelection(session);
+      const centers=fire ? groundSpellCenters(session,FIREBALL.id) ?? [] : [actor.cell];
+      const target=centers.find(cell=>{
+        if(!fire)return true;
+        const preview=previewAbility(state,{type:'useAbility',unitId,abilityId,target:{cell}},catalog);
+        return preview.ok && 'kind' in preview && preview.kind==='fireball' && preview.targets.length>0 && preview.targets.every(u=>u.side==='enemy');
+      });
+      if(target) {
+        expect(board.commitSpecial(target,abilityId)).toMatchObject({ok:true,commit:true});
+        expect(dispatch(state,{type:'useAbility',unitId,abilityId:otherAbility,target:{cell:target}},catalog)).toEqual({ok:false,reason:'unknownAbility'});
+        const intent=session.pending;assert(intent);
+        const played=session.confirm();assert(played);
+        expect(played.events).toContainEqual(expect.objectContaining({type:'abilityUsed',abilityId}));
+        cast=true;return intent;
+      }
+    }
+    return playerDecision(state,catalog,finishTargets);
+  },events=>accepted.push(...events));
+  expect(cast).toBe(true);
+  if(fire) expect(accepted).toContainEqual(expect.objectContaining({type:'fireballBurst'}));
+  else expect(activeHasteProven).toBe(true);
+  expect(victory.state.outcome).toBe('playerWin');
+  expect(read().text).toBe(chosen.text);
+  expect(await encounter.finish(victory.commands)).toBe('committed');
+  expect(await encounter.finish(victory.commands)).toBe('stale');
+  expect(read().ledgers[2].picks).toEqual(chosen.ledgers[2].picks);
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(chosen.text);
+  remount.dispose();
 });

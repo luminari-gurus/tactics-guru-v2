@@ -3,7 +3,7 @@ import { BattleSession } from '../../src/app/BattleSession';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog, MapRecord, TerrainId } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticFireballBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { previewAbility, previewFireball, previewMagicMissile } from '../../src/domain/combat';
@@ -64,7 +64,7 @@ function witness(pick:typeof FIREBALL_CANDIDATE|'class-feat:mage:haste'|null=FIR
 }
 function fixture(seed=19,base=authored(),hp?:Health) {
   const {admission,source}=witness(FIREBALL_CANDIDATE,hp);
-  const projected=projectSyntheticFireballBattle(admission,source,base);assert(projected);
+  const projected=projectClassFeatBattle(admission,source,base);assert(projected);
   const {catalog}=projected;
   const initial=initializeDungeonBattle(mapId,seed,catalog,projected.party,ownership,false);assert(initial);
   return {catalog,initial};
@@ -82,21 +82,23 @@ function until(state:BattleState,id:number,catalog:ContentCatalog,history:Comman
   throw Error('No living actor');
 }
 
-it('issues only the exact synthetic Mage L6 choice and keeps the ordinary incomplete slot, Haste and foreign scopes closed',()=>{
+it('issues only the exact saved Mage L6 choice, not a pending, opposite, copied or foreign choice',()=>{
   const base=authored(), {admission,source}=witness(), pending=witness(null), other=witness('class-feat:mage:haste');
-  expect(admitClassFeatCombatOption(admission,source.context,base,'mage',FIREBALL_CANDIDATE,pending.source.featText)).toBe('unimplemented');
-  expect(admitClassFeatCombatOption(admission,source.context,base,'mage','class-feat:mage:haste',pending.source.featText)).toBe('unimplemented');
-  expect(projectClassFeatBattle(admission,source,base)).toBeNull();
-  expect(projectSyntheticFireballBattle(pending.admission,pending.source,base)).toBeNull();
-  expect(projectSyntheticFireballBattle(other.admission,other.source,base)).toBeNull();
+  expect(admitClassFeatCombatOption(admission,source.context,base,'mage',FIREBALL_CANDIDATE,pending.source.featText)).toBe('admitted');
+  expect(admitClassFeatCombatOption(admission,source.context,base,'mage','class-feat:mage:haste',pending.source.featText)).toBe('admitted');
+  const unpicked=projectClassFeatBattle(pending.admission,pending.source,base);assert(unpicked);
+  expect(unpicked.catalog.abilities[FIREBALL.id]).toBeUndefined();
+  const peer=projectClassFeatBattle(other.admission,other.source,base);assert(peer);
+  expect(peer.catalog.abilities[FIREBALL.id]).toBeUndefined();
+  expect(peer.catalog.abilities['ability:haste']).toBeDefined();
   for(const rejected of [null,{...admission,runId:'other'},{...admission,revision:8},{...admission,checkpoint:'other'}])
-    expect(projectSyntheticFireballBattle(rejected,source,base)).toBeNull();
-  expect(projectSyntheticFireballBattle(admission,{...source,phase:'reward'},base)).toBeNull();
-  expect(projectSyntheticFireballBattle(admission,{...source,hasActiveBattle:true},base)).toBeNull();
-  expect(projectSyntheticFireballBattle({...admission,mode:'short-run'},{...source,context:{...source.context,mode:'short-run'}},base)).toBeNull();
-  expect(projectSyntheticFireballBattle(admission,source,{...base,abilities:{...base.abilities,[FIREBALL.id]:FIREBALL}})).toBeNull();
+    expect(projectClassFeatBattle(rejected,source,base)).toBeNull();
+  expect(projectClassFeatBattle(admission,{...source,phase:'reward'},base)).toBeNull();
+  expect(projectClassFeatBattle(admission,{...source,hasActiveBattle:true},base)).toBeNull();
+  expect(projectClassFeatBattle({...admission,mode:'short-run'},{...source,context:{...source.context,mode:'short-run'}},base)).toBeNull();
+  expect(projectClassFeatBattle(admission,source,{...base,abilities:{...base.abilities,[FIREBALL.id]:FIREBALL}})).toBeNull();
   const checkpoint='another-issued-checkpoint';
-  const reissued=projectSyntheticFireballBattle({...admission,checkpoint},{...source,checkpoint},base);assert(reissued);
+  const reissued=projectClassFeatBattle({...admission,checkpoint},{...source,checkpoint},base);assert(reissued);
   const {catalog,initial}=fixture();
   expect(scopedFireballProfile(catalog)).toBe(FIREBALL);
   expect(catalog.abilities[MAGE_SHIELD.id]).toBe(MAGE_SHIELD);

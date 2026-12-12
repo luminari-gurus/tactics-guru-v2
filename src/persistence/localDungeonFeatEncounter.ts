@@ -1,3 +1,5 @@
+import { scopedFireballProfile } from '../domain/fireball';
+import { scopedHasteProfile } from '../domain/haste';
 import { scopedBarkskinProfile } from '../domain/barkskin';
 import { scopedSpikeGrowthProfile } from '../domain/spikeGrowth';
 import { dungeonContent } from '../content/dungeon';
@@ -175,7 +177,7 @@ export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, exp
       catalog: scopedMageShieldProfile(catalog) || scopedScorchingRayProfile(catalog) || scopedFalseLifeBonus(catalog)!==undefined ||
         ownsFighterL4Catalog(catalog) || ownsRangerL4Catalog(catalog) || ownsCleaveCatalog(catalog) ||
         scopedDrivingBashProfile(catalog) || scopedManyshotProfile(catalog) || scopedEntangleProfile(catalog) ||
-        scopedBarkskinProfile(catalog) || scopedSpikeGrowthProfile(catalog)
+        scopedBarkskinProfile(catalog) || scopedSpikeGrowthProfile(catalog) || scopedFireballProfile(catalog) || scopedHasteProfile(catalog)
         ? catalog : structuredClone(catalog),
       kind: selection.kind,
       async finish(commands: unknown) {
