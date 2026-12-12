@@ -21,6 +21,7 @@ import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/
 import type { BattleState, Command } from '../../src/domain/types';
 import { planEnemyTurn, runEnemyTurn } from '../../src/domain/ai';
 import { abilityPresentation } from '../../src/phaser/abilityPresentation';
+import { groupCombatFeedback } from '../../src/phaser/combatFeedbackLayout';
 import { enemyThreats } from '../../src/domain/threat';
 import { actionCommand, friendlyFire, groundSpellCenters, spikeCrossingWarning } from '../../src/ui/battleActions';
 import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
@@ -228,6 +229,10 @@ it('uses ordered per-tile piercing then one Reflex save, excluding the origin an
     [2,{type:'piercing',response:'resistant'}],[1,{type:'piercing',response:'resistant'}],[1,{type:'piercing',response:'resistant'}],
   ]);
   expect(after.events.filter(e=>e.type==='saveRolled')).toMatchObject([{natural:4,modifier:1,dc:12,saved:false}]);
+  expect(groupCombatFeedback(abilityPresentation(after.events,catalog).feedback)).toEqual([
+    {unitId:4,kind:'guard',text:'Spike Growth\nSlowed · next move'},
+    {unitId:4,kind:'result',text:'−2\n−1\n−1\nReflex save fails'},
+  ]);
   expect(after.state.rng.cursor).toBe(prepared.rng.cursor+4);
   expect(unit(after.state,4).spikeSlowRound).toBe(after.state.round);
   const slow=until(use(after.state,wait(4),catalog).state,4,catalog);

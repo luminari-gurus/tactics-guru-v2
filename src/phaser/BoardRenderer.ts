@@ -9,7 +9,8 @@ import { CANOPY_ART, canopyBounds, canopyOccludes, unitArtSize, unitBounds, unit
 import { boardBounds, fitBoard, orderTiles, projectTile, tileFaces, BASE_THICKNESS, ELEVATION_STEP, MAX_BOARD_SCALE, TILE_HEIGHT, TILE_WIDTH, type BoardRegion, type Bounds, type Point, type Tile } from '../geometry/iso';
 import { constrainView, DRAG_THRESHOLD, faceContainsPoint, MAX_ZOOM, pickTileCandidates, screenToBoard, type View } from '../geometry/picking';
 import { HEALTH_BAR, HEALTH_COLORS, healthArc, healthBarScale, healthColor, healthFraction } from './healthBar';
-import { abilityPresentation, showsSnareBadge, type SignatureKind } from './abilityPresentation';
+import { abilityPresentation, showsSnareBadge, type CombatFeedback, type SignatureKind } from './abilityPresentation';
+import { feedbackLabelY, groupCombatFeedback } from './combatFeedbackLayout';
 import { combatPresentationTiming, type CombatPresentationTiming } from './combatPace';
 import { criticalImpacts, drawCriticalImpact, type CriticalImpact } from './criticalImpact';
 import { drawFireballImpact, fireballImpactAlpha, fireballImpactCells } from './fireballImpact';
@@ -79,7 +80,7 @@ export class BoardRenderer {
   private presentation: CombatPresentationTiming | null = null;
   private effect: { kind: SignatureKind; actorId: number; targetId: number; progress: number;
     from: Point; to: Point; feedback: {unitId: number; text: string; x: number; y: number; visible: boolean}[] } | null = null;
-  private effectLabels: {text: Phaser.GameObjects.Text; anchor: Point; kind: 'result'|'defeat'|'guard'; artHeight: number}[] = [];
+  private effectLabels: {text: Phaser.GameObjects.Text; anchor: Point; kind: CombatFeedback['kind']; unitId: number; artHeight: number}[] = [];
   private fireballCells: readonly CellPosition[] = [];
   private criticalGraphics: Phaser.GameObjects.Graphics | null = null;
   private criticalEffects: (CriticalImpact & {center: Point; progress: number; visible: boolean; reducedMotion: boolean})[] = [];
@@ -431,7 +432,8 @@ export class BoardRenderer {
   /** Tween view objects only; snapshots and command results remain unchanged. */
   animate(before: BattleState, after: BattleState, events: readonly BattleEvent[]): { done: Promise<void>; cancel: () => void } {
     const move = events.find((e): e is Extract<BattleEvent,{type:'moved' | 'pushed'}> => e.type==='moved' || e.type==='pushed');
-    const {signature, feedback} = abilityPresentation(events, this.catalog);
+    const {signature, feedback: outcomes} = abilityPresentation(events, this.catalog);
+    const feedback = groupCombatFeedback(outcomes);
     const criticals = criticalImpacts(events);
     const fireball = fireballImpactCells(events);
     const criticalTargets = new Set(criticals.map(impact => impact.targetId));
@@ -452,10 +454,10 @@ export class BoardRenderer {
       const offsets=unitOverlayOffsets(artHeight);
       const y=p.y+(item.kind==='guard'?16:item.kind==='defeat'?offsets.defeat:offsets.damage);
       const text=this.scene.add.text(p.x,y,item.text,{fontFamily:'sans-serif',fontSize:'18px',fontStyle:'bold',
-        color:item.kind==='guard'?'#a9f3e6':'#ffffff',backgroundColor:'#172033',padding:{x:4,y:2}})
+        color:item.kind==='guard'?'#a9f3e6':'#ffffff',backgroundColor:'#172033',padding:{x:4,y:2},align:'center'})
         .setResolution(2).setOrigin(0.5).setDepth(10001).setVisible(!signature || timing.reducedMotion);
       this.root.add(text);labels.push(text);
-      this.effectLabels.push({text,anchor:p,kind:item.kind,artHeight});
+      this.effectLabels.push({text,anchor:p,kind:item.kind,unitId:item.unitId,artHeight});
     }
     const graphics=signature && !timing.reducedMotion ? this.scene.add.graphics().setDepth(10000) : null;
     if(graphics && signature){
@@ -705,19 +707,23 @@ export class BoardRenderer {
     // Keep labels legible when the whole board is fitted into short mobile viewports.
     // Coordinates remain board-local, including the extra separation for defeat.
     const scale=Math.max(1,14/(18*this.view.scale));
-    this.effectLabels.forEach(({text,anchor,kind,artHeight})=>{
+    const resultHeights = new Map<number, number>();
+    for (const {text,kind,unitId} of this.effectLabels) {
       text.setScale(scale);
+      if (kind==='result') resultHeights.set(unitId,text.height*scale);
+    }
+    const labelsByUnit = new Map<number, Phaser.GameObjects.Text[]>();
+    for (const {text,anchor,kind,unitId,artHeight} of this.effectLabels) {
       const height=text.height*scale;
-      const result=unitOverlayOffsets(artHeight).result;
-      const y=kind==='guard'?anchor.y+height/2+6/this.view.scale
-        :anchor.y+result-height/2-(kind==='defeat'?height+3/this.view.scale:0);
-      text.setPosition(anchor.x,y);
-    });
+      text.setPosition(anchor.x,feedbackLabelY(anchor.y,unitOverlayOffsets(artHeight).result,kind,height,this.view.scale,resultHeights.get(unitId)));
+      const labels=labelsByUnit.get(unitId);
+      if(labels)labels.push(text);
+      else labelsByUnit.set(unitId,[text]);
+    }
     // Keep each unit's result/defeat stack readable inside the clipped region.
     // Move the stack together so clamping cannot collapse two labels into one.
     const stacks:{labels:Phaser.GameObjects.Text[];left:number;right:number;top:number;bottom:number}[]=[];
-    for(const key of new Set(this.effectLabels.map(({anchor})=>`${anchor.x},${anchor.y}`))){
-      const labels=this.effectLabels.filter(({anchor})=>`${anchor.x},${anchor.y}`===key).map(({text})=>text);
+    for(const labels of labelsByUnit.values()){
       const left=Math.min(...labels.map(t=>t.x-t.displayWidth/2)),right=Math.max(...labels.map(t=>t.x+t.displayWidth/2));
       const top=Math.min(...labels.map(t=>t.y-t.displayHeight/2)),bottom=Math.max(...labels.map(t=>t.y+t.displayHeight/2));
       const {x,y,scale}=this.view,r=this.region;
