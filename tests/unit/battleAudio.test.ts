@@ -225,6 +225,7 @@ describe('scene audio lifetime',()=>{
     f.context.resume.mockImplementation(()=>{if(mode==='throw')throw Error('refused');return mode==='reject'?Promise.reject(Error('refused')):new Promise<void>(r=>resolve=r);});
     f.audio.setEnabled(true);expect(f.context.resume).toHaveBeenCalledTimes(1);await flush();
     await vi.advanceTimersByTimeAsync(UNLOCK_TIMEOUT_MS);expect(f.audio.snapshot().status).toBe('blocked');
+    expect(f.audio.snapshot().cause).toBe(mode==='pending'?'unlock-timeout':'unlock-refused');
     f.audio.present(1,move);resolve?.();await flush();expect(f.audio.snapshot().status).toBe('blocked');
     f.context.resume.mockResolvedValue();f.audio.unlock();await flush();f.audio.present(1,move);expect(f.sounds).toHaveLength(0);
     f.audio.present(2,move);expect(f.audio.snapshot().started).toBe(1);f.audio.destroy();
@@ -245,21 +246,83 @@ describe('scene audio lifetime',()=>{
     f.audio.present(1,move);expect(f.audio.snapshot().started).toBe(0);
     f.audio.present(2,move);expect(f.audio.snapshot().started).toBe(1);f.audio.destroy();
   });
+  it('reports a suspended audio context and recovers cleanly through a user-gesture retry',async()=>{
+    const f=fixture();f.audio.setEnabled(true);await flush();
+    f.context.state='suspended'; // no statechange event: the snapshot must stay honest
+    expect(f.audio.snapshot()).toMatchObject({status:'blocked',cause:'context-suspended',error:null});
+    f.audio.present(1,move);expect(f.audio.snapshot()).toMatchObject({dropped:1,started:0});
+    // Resume resolving without resuming names the browser block, not a playback timeout.
+    f.audio.unlock();await flush();
+    expect(f.audio.snapshot()).toMatchObject({status:'blocked',cause:'unlock-locked',error:'Sound is locked. Retry sound.'});
+    f.context.resume.mockImplementation(()=>{f.context.state='running';return Promise.resolve();});
+    f.audio.unlock();await flush(); // Retry sound from the focused document
+    expect(f.audio.snapshot()).toMatchObject({status:'ready',cause:null,error:null});
+    f.audio.present(2,move);expect(f.audio.snapshot()).toMatchObject({started:1,active:'move'});
+    f.sounds[0].emit('complete');
+    expect(f.audio.snapshot()).toMatchObject({completed:1,status:'ready',cause:null});
+    expect(vi.getTimerCount()).toBe(0);f.audio.destroy();
+  });
+  it('keeps reporting the unfocused window on Retry sound and recovers on focus',async()=>{
+    const f=fixture();f.audio.setEnabled(true);await flush();
+    f.window.dispatchEvent(new Event('blur'));
+    expect(f.audio.snapshot()).toMatchObject({status:'blocked',cause:'window-blurred',error:null});
+    f.audio.unlock();await flush(); // Retry cannot unlock an unfocused document
+    expect(f.context.resume).toHaveBeenCalledTimes(1); // only the enabling attempt
+    expect(f.audio.snapshot()).toMatchObject({status:'blocked',cause:'window-blurred',error:null});
+    f.window.dispatchEvent(new Event('focus'));await flush();
+    expect(f.audio.snapshot()).toMatchObject({status:'ready',cause:null,error:null});
+    f.audio.present(1,move);expect(f.audio.snapshot()).toMatchObject({started:1,active:'move'});
+    expect(vi.getTimerCount()).toBe(0);f.audio.destroy();
+  });
+  it('reports hidden without unlock side effects and recovers when visible',async()=>{
+    const f=fixture();f.audio.setEnabled(true);await flush();
+    f.document.hidden=true;f.document.dispatchEvent(new Event('visibilitychange'));
+    expect(f.audio.snapshot()).toMatchObject({status:'hidden',cause:null});
+    f.audio.unlock();await flush(); // Retry cannot run while hidden
+    expect(f.context.resume).toHaveBeenCalledTimes(1);
+    expect(f.audio.snapshot()).toMatchObject({status:'hidden',cause:null});
+    f.document.hidden=false;f.document.dispatchEvent(new Event('visibilitychange'));await flush();
+    expect(f.audio.snapshot()).toMatchObject({status:'ready',cause:null});
+    f.audio.destroy();expect(vi.getTimerCount()).toBe(0);
+  });
+  it('names unprimed native media after an interrupted unlock and primes on Retry',async()=>{
+    let primed=false;
+    class Media extends EventTarget {
+      dataset:Record<string,string>={};src='';muted=false;currentTime=0;preload='';
+      oncanplaythrough:(()=>void)|null=null;onerror:(()=>void)|null=null;
+      load(){queueMicrotask(()=>this.oncanplaythrough?.());}
+      pause=vi.fn();removeAttribute(){this.src='';}
+      play(){return primed?Promise.resolve():new Promise<void>(()=>{});}
+    }
+    vi.stubGlobal('Audio',Media);
+    const f=fixture(false,true);await flush();expect(f.audio.snapshot().load).toBe('ready');
+    f.audio.setEnabled(true);await flush(); // unlock starts: lock released, priming pending
+    f.window.dispatchEvent(new Event('blur')); // interrupts priming mid-flight
+    f.window.dispatchEvent(new Event('focus'));await flush(); // HTML5 has no context: no auto retry
+    expect(f.audio.snapshot()).toMatchObject({status:'blocked',cause:'media-unprimed',error:null});
+    primed=true;f.audio.unlock();await flush(); // Retry sound primes the tags
+    expect(f.audio.snapshot()).toMatchObject({status:'ready',cause:null,error:null});
+    f.audio.present(1,move);expect(f.audio.snapshot()).toMatchObject({started:1,active:'move'});
+    f.sounds[0].emit('complete');
+    expect(f.audio.snapshot()).toMatchObject({completed:1,status:'ready'});
+    expect(vi.getTimerCount()).toBe(0);f.audio.destroy();
+  });
   it.each(['refused','throw','stalled'] as const)('contains %s playback and clears its sequence',async mode=>{
     const f=fixture();f.audio.setEnabled(true);await flush();
     f.sound.add.mockImplementation(()=>{const s=new Sound();if(mode==='refused')s.play.mockReturnValue(false);if(mode==='throw')s.play.mockImplementation(()=>{throw Error('play failed');});f.sounds.push(s);return s;});
     f.audio.present(1,[...move,{type:'battleEnded',outcome:'playerWin'}]);f.time.advance(2000);
-    expect(f.audio.snapshot()).toMatchObject({status:'blocked',active:null});expect(f.sounds).toHaveLength(1);f.audio.destroy();expect(vi.getTimerCount()).toBe(0);
+    expect(f.audio.snapshot()).toMatchObject({status:'blocked',active:null,cause:mode==='refused'?'playback-refused':mode==='throw'?'playback-failed':'playback-timeout'});
+    expect(f.sounds).toHaveLength(1);f.audio.destroy();expect(vi.getTimerCount()).toBe(0);
   });
   it('releases a stalled cue, recovers through retry and plays the next cue',async()=>{
     const f=fixture();f.audio.setEnabled(true);await flush();
     f.audio.present(1,move);
     const stalled=f.sounds[0];
     f.time.advance(2000); // the completion event never arrives: the cue stalls
-    expect(f.audio.snapshot()).toMatchObject({status:'blocked',error:'Sound playback timed out. Retry sound.',active:null});
+    expect(f.audio.snapshot()).toMatchObject({status:'blocked',error:'Sound playback timed out. Retry sound.',cause:'playback-timeout',active:null});
     expect(stalled.stop).toHaveBeenCalledTimes(1); // the stalled instance is released once
     f.audio.unlock();await flush(); // Retry sound
-    expect(f.audio.snapshot()).toMatchObject({status:'ready',error:null});
+    expect(f.audio.snapshot()).toMatchObject({status:'ready',error:null,cause:null});
     f.audio.present(2,move);
     expect(f.audio.snapshot()).toMatchObject({started:2,active:'move'});
     f.sounds[0].emit('complete');
