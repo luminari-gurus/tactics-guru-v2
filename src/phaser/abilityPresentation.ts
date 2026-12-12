@@ -60,8 +60,10 @@ export function abilityPresentation(events: readonly BattleEvent[], catalog: Con
   }
   const absorbedElsewhere = new Set(events.flatMap(event=>event.type==='temporaryHpAbsorbed' && event.unitId!==attack?.targetId ? [event.unitId] : []));
   const displayed = new Set<number>();
+  const shieldBlocks = new Map<number, number>();
   const crossedSpikes=events.find(event=>event.type==='spikeGrowthTriggered');
   for (const event of events) {
+    if (event.type==='missileBlocked') shieldBlocks.set(event.targetId,(shieldBlocks.get(event.targetId)??0)+1);
     if (event.type==='temporaryHpGained') feedback.push({unitId:event.unitId,kind:'guard',text:`+${event.amount} temporary HP`});
     if (event.type==='temporaryHpAbsorbed' && absorbedElsewhere.has(event.unitId) && !displayed.has(event.unitId)) {
       displayed.add(event.unitId);
@@ -86,5 +88,8 @@ export function abilityPresentation(events: readonly BattleEvent[], catalog: Con
     if (event.type === 'entangled') feedback.push({unitId:event.unitId,kind:'guard',text:event.effect==='restrained'?'Restrained':'Slowed'});
     if (event.type === 'movementBlocked') feedback.push({unitId:event.unitId,kind:'guard',text:event.abilityId === 'ability:frost_snare' ? 'Snared' : 'Pinned'});
   }
+  // One explicit cue per protected target; only resolved blocks count.
+  for (const [unitId, count] of shieldBlocks)
+    feedback.push({unitId,kind:'result',text:`Shield blocked ${count} missile${count===1?'':'s'}`});
   return {signature, feedback};
 }
