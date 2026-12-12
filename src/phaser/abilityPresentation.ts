@@ -1,4 +1,5 @@
 import type { ContentCatalog } from '../content/types';
+import { DRIVING_BASH, scopedDrivingBashProfile } from '../domain/drivingBash';
 import { movementBlockSource } from '../domain/effects';
 import type { BattleEvent, UnitState } from '../domain/types';
 
@@ -81,6 +82,10 @@ export function abilityPresentation(events: readonly BattleEvent[], catalog: Con
     if (event.type === 'healed') feedback.push({unitId:event.unitId,kind:'result',text:`+${event.healing} HP`});
     if (event.type === 'saveRolled') feedback.push({unitId:event.unitId,kind:'result',text:`${event.saveKind==='reflex'?'Reflex':'Will'} save ${event.saved?'succeeds':'fails'}`});
     if (event.type === 'weakened') feedback.push({unitId:event.unitId,kind:'guard',text:'Weakened · −2 accuracy'});
+    if (event.type==='pushContested' && !event.won && used?.abilityId===DRIVING_BASH.id &&
+        scopedDrivingBashProfile(catalog) && event.unitId===used.unitId &&
+        'unitId' in used.target && event.targetId===used.target.unitId)
+      feedback.push({unitId:event.targetId,kind:'result',text:'Resists Driving Bash'});
     if (event.type==='tripContested') feedback.push({unitId:event.targetId,kind:event.won?'guard':'result',text:event.won?'Prone · −4 melee AC':'Resists trip'});
     if (event.type==='stoodFromProne') feedback.push({unitId:event.unitId,kind:'guard',text:'Stands · movement spent'});
     if (event.type === 'taunted') feedback.push({unitId:event.unitId,kind:'guard',text:'Taunted'});

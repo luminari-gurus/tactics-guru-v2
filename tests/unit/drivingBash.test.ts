@@ -12,6 +12,7 @@ import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot, freshLo
 import { rollDie } from '../../src/domain/rng';
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
+import { abilityPresentation } from '../../src/phaser/abilityPresentation';
 import { eventText, previewText } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
 
@@ -130,6 +131,7 @@ it('approaches through normal movement then uses independent Power to win, chang
     {type:'pushed',unitId:4,path:[{x:4,y:3},{x:5,y:3}]},
   ]);
   expect(eventText(result.events[1],id=>`Unit ${id}`)).toContain('Unit 4 is driven back');
+  expect(abilityPresentation(result.events,catalog)).toEqual({signature:null,feedback:[]});
   expect(result.state).toEqual({...moved,rng:defense.rng,commandCount:moved.commandCount+1,
     units:moved.units.map(row=>row.id===1?{...row,hasActed:true}:row.id===4?{...row,cell:{x:5,y:3}}:row)});
   expect(dispatch(result.state,bash,catalog)).toEqual({ok:false,reason:'alreadyActed'});
@@ -145,6 +147,17 @@ it.each([['tie',(a:number,b:number)=>a+8===b+3],['lower total',(a:number,b:numbe
   const result=use(start,bash,catalog);
   expect(result.events.map(e=>e.type)).toEqual(['abilityUsed','pushContested']);
   expect(result.events[1]).toMatchObject({attack:attack.value,defense:defense.value,won:false});
+  const [used, contest]=result.events; assert(used.type==='abilityUsed' && contest.type==='pushContested');
+  expect(abilityPresentation(result.events,catalog)).toEqual({
+    signature:null,feedback:[{unitId:4,kind:'result',text:'Resists Driving Bash'}],
+  });
+  for (const [events, rules] of [
+    [result.events,{...catalog}],
+    [[contest],catalog],
+    [[{...used,abilityId:punch.abilityId},contest],catalog],
+    [[used,{...contest,unitId:2}],catalog],
+    [[used,{...contest,targetId:5}],catalog],
+  ] as const) expect(abilityPresentation(events,rules)).toEqual({signature:null,feedback:[]});
   expect(result.state).toEqual({...start,rng:defense.rng,commandCount:start.commandCount+1,
     units:start.units.map(row=>row.id===1?{...row,hasActed:true}:row)});
   const onward=use(result.state,{type:'move',unitId:1,to:{x:3,y:4}},catalog);
