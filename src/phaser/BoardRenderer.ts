@@ -10,7 +10,7 @@ import { boardBounds, fitBoard, orderTiles, projectTile, tileFaces, BASE_THICKNE
 import { constrainView, DRAG_THRESHOLD, faceContainsPoint, MAX_ZOOM, pickTileCandidates, screenToBoard, type View } from '../geometry/picking';
 import { HEALTH_BAR, HEALTH_COLORS, healthArc, healthBarScale, healthColor, healthFraction } from './healthBar';
 import { abilityPresentation, showsSnareBadge, type CombatFeedback, type SignatureKind } from './abilityPresentation';
-import { feedbackLabelY, groupCombatFeedback } from './combatFeedbackLayout';
+import { feedbackLabelY, fitFeedbackColumns, groupCombatFeedback } from './combatFeedbackLayout';
 import { combatPresentationTiming, type CombatPresentationTiming } from './combatPace';
 import { criticalImpacts, drawCriticalImpact, type CriticalImpact } from './criticalImpact';
 import { drawFireballImpact, fireballImpactAlpha, fireballImpactCells } from './fireballImpact';
@@ -733,20 +733,30 @@ export class BoardRenderer {
       stacks.push({labels,left:left+dx,right:right+dx,top:top+dy,bottom:bottom+dy});
     }
     // Clamping can put different units at the same edge. Only on collision,
-    // collect their intact stacks into one column. Reserve hidden impact labels
+    // collect their intact stacks into columns. Reserve hidden impact labels
     // too, so the group does not jump when damage/defeat becomes visible.
     if(stacks.some((a,i)=>stacks.some((b,j)=>i<j && a.left<b.right && b.left<a.right && a.top<b.bottom && b.top<a.bottom))){
       const {x,y,scale}=this.view,r=this.region,gap=3/scale;
       stacks.sort((a,b)=>a.top-b.top);
-      const width=Math.max(...stacks.map(s=>s.right-s.left));
-      const height=stacks.reduce((sum,s)=>sum+s.bottom-s.top,0)+gap*(stacks.length-1);
+      const single={
+        stacks,width:Math.max(...stacks.map(s=>s.right-s.left)),
+        height:stacks.reduce((sum,s)=>sum+s.bottom-s.top,0)+gap*(stacks.length-1),
+      };
+      const clipWidth=(r.width-8)/scale,clipHeight=(r.height-8)/scale;
+      const columns=(single.height>clipHeight
+        ? fitFeedbackColumns(stacks,clipWidth,clipHeight,gap) : null) ?? [single];
+      const width=columns.reduce((sum,c)=>sum+c.width,0)+gap*(columns.length-1);
       const center=(Math.min(...stacks.map(s=>s.left))+Math.max(...stacks.map(s=>s.right)))/2;
-      const columnX=Math.max((r.x+4-x)/scale+width/2,Math.min(center,(r.x+r.width-4-x)/scale-width/2));
-      let top=Math.max((r.y+4-y)/scale,Math.min(stacks[0].top,(r.y+r.height-4-y)/scale-height));
-      for(const stack of stacks){
-        const dx=columnX-(stack.left+stack.right)/2,dy=top-stack.top;
-        stack.labels.forEach(t=>t.setPosition(t.x+dx,t.y+dy));
-        top+=stack.bottom-stack.top+gap;
+      let left=Math.max((r.x+4-x)/scale,Math.min(center-width/2,(r.x+r.width-4-x)/scale-width));
+      for(const column of columns){
+        const columnX=left+column.width/2;
+        let top=Math.max((r.y+4-y)/scale,Math.min(column.stacks[0].top,(r.y+r.height-4-y)/scale-column.height));
+        for(const stack of column.stacks){
+          const dx=columnX-(stack.left+stack.right)/2,dy=top-stack.top;
+          stack.labels.forEach(t=>t.setPosition(t.x+dx,t.y+dy));
+          top+=stack.bottom-stack.top+gap;
+        }
+        left+=column.width+gap;
       }
     }
     if(this.effect)this.effectLabels.forEach(({text},i)=>{this.effect!.feedback[i].x=text.x;this.effect!.feedback[i].y=text.y;});

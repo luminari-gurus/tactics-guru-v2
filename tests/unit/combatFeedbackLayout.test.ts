@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { CombatFeedback } from '../../src/phaser/abilityPresentation';
-import { feedbackLabelY, groupCombatFeedback } from '../../src/phaser/combatFeedbackLayout';
+import { feedbackLabelY, fitFeedbackColumns, groupCombatFeedback } from '../../src/phaser/combatFeedbackLayout';
 
 it('preserves single and multi-unit feedback when different lanes already place it separately', () => {
   const outcomes = Object.freeze([
@@ -43,4 +43,22 @@ it.each([0.4, 0.8, 1])('separates tall results and defeat by three screen pixels
   // The same offset remains valid when an entire unit stack gets clamped.
   const translated=-17;
   expect(((result+translated - resultHeight/2) - (defeat+translated + defeatHeight/2))*viewScale).toBeCloseTo(3);
+});
+
+it('keeps four ordered save/damage/defeat stacks intact in a short phone board', () => {
+  const stacks = [152,116,116,116].map((width,id)=>({id,left:0,right:width,top:0,bottom:57}));
+  const columns = fitFeedbackColumns(stacks,294,162,3);
+  expect(columns?.map(column=>column.stacks.map(stack=>stack.id))).toEqual([[0,1],[2,3]]);
+  expect(columns?.map(({width,height})=>({width,height}))).toEqual([
+    {width:152,height:117},{width:116,height:117},
+  ]);
+  expect(fitFeedbackColumns(stacks,270,162,3)).toBeNull();
+  expect(fitFeedbackColumns(stacks,920,700,3)?.map(column=>column.stacks)).toEqual([stacks]);
+});
+
+it('leaves a narrow stack alone when packing the first column would not fit the width', () => {
+  const stacks=[22,100,81,100].map(width=>({left:0,right:width,top:0,bottom:10}));
+  // A greedy break after three rows would demand two 100 px columns.
+  const columns=fitFeedbackColumns(stacks,124,34,2);
+  expect(columns?.map(column=>column.stacks.map(stack=>stack.right))).toEqual([[22],[100,81,100]]);
 });
