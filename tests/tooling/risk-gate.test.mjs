@@ -22,13 +22,13 @@ test('workflow fixtures interpret LF and CRLF identically', () => {
 });
 function fixture() {
   const s = {
-    pr: {number: 7, base: {ref: 'main'}, state: 'open', merged: false, draft: false, head: {ref: 'feature', sha: A, repo: {full_name: repository}}, user: {login: 'author'}, labels: [{name: 'risk:low'}, {name: 'bug'}]},
+    pr: {number: 7, base: {ref: 'main'}, state: 'open', merged: false, draft: false, head: {ref: 'feature', sha: A, repo: {full_name: repository}}, user: {login: 'author'}, labels: [{name: 'risk:low'}, {name: 'bug'}], body: ''},
     comments: [{id: 9, node_id: 'COMMENT_9', user: {login: 'assessor'}, updated_at: '2026-11-05T12:00:00Z', body: body()}],
     events: [{id: 10, event: 'labeled', label: {name: 'risk:low'}, actor: {login: 'labeler'}}],
     roles: {author: 'maintain', assessor: 'admin', labeler: 'maintain'},
     runs: [{id: 11, head_sha: A, event: 'pull_request', status: 'completed', conclusion: 'success', run_number: 1, run_attempt: 1, pull_requests: [{number: 7, base: {ref: 'main'}}]}],
     jobs: [{name: 'verify', status: 'completed', conclusion: 'success'}], reviews: [],
-    merges: [], calls: [], hooks: {}, editor: null, lastEditedAt: null,
+    merges: [], calls: [], hooks: {}, editor: null, lastEditedAt: null, closes: [], warnings: [], issues: {},
     context: {repo: {owner: 'luminari-gurus', repo: 'tactics-guru-v2'}}
   };
   const api = (name, fn) => async args => {
@@ -55,6 +55,13 @@ function fixture() {
     issues: {
       getLabel: api('getLabel', () => ({name: 'risk:pending'})), createLabel: api('createLabel', () => ({name: 'risk:pending'})),
       listComments: api('comments', () => s.comments), listEvents: api('events', () => s.events),
+      get: api('issueGet', a => s.issues[a.issue_number] ?? {number: a.issue_number, state: 'open'}),
+      update: api('issueUpdate', a => {
+        s.closes.push(a);
+        const issue = s.issues[a.issue_number] ??= {number: a.issue_number, state: 'open'};
+        issue.state = a.state;
+        return issue;
+      }),
       addLabels: api('add', a => { for (const name of a.labels) if (!s.pr.labels.some(l => l.name === name)) s.pr.labels.push({name}); return s.pr.labels; }),
       removeLabel: api('remove', a => { s.pr.labels = s.pr.labels.filter(l => l.name !== a.name); return s.pr.labels; })
     },
@@ -66,7 +73,7 @@ function fixture() {
     const c = s.comments.find(c => c.node_id === args.id);
     return {node: c ? {body: c.body, author: c.user, editor: s.editor ? {login: s.editor} : null, lastEditedAt: s.lastEditedAt, updatedAt: c.updated_at} : null};
   }, paginate: async (method, args) => {assert.equal(args.per_page, 100); return (await method(args)).data;}};
-  s.go = () => execute(github, s.context, {info() {}});
+  s.go = () => execute(github, s.context, {info() {}, warning(message) { s.warnings.push(String(message)); }});
   s.workflow = (path = '.github/workflows/pr-verification.yml', sha = s.pr.head.sha) => {
     s.context.eventName = 'workflow_run';
     s.context.payload = {workflow_run: {
@@ -306,4 +313,48 @@ test('completion during refresh re-reads labels cleared after the PR snapshot', 
   const s = racingAssessment(); s.pr.labels.push({name: 'risk:pending'});
   s.hooks.comments = (_, n) => {if (n === 2) s.publish();};
   await s.go(); assert.equal(s.pr.labels.some(l => l.name === 'risk:pending'), false); assert.equal(s.merges.length, 1);
+});
+
+test('merged PR closes closing-keyword issues with state_reason completed', async () => {
+  const s = fixture(); s.pr.body = 'Fixes the timeout.\n\nCloses #42'; await s.go();
+  assert.equal(s.merges.length, 1);
+  assert.deepEqual(s.closes.map(c => [c.issue_number, c.state, c.state_reason]), [[42, 'closed', 'completed']]);
+  assert.equal(s.warnings.length, 0);
+});
+test('closing keyword parses with trailing text (issue 813 regression shape)', async () => {
+  const s = fixture(); s.pr.body = 'Closes #412 (PR 2 of 2; PR 1 landed in #811). Both criteria verified.'; await s.go();
+  assert.equal(s.merges.length, 1);
+  assert.deepEqual(s.closes.map(c => c.issue_number), [412]);
+});
+test('multiple references close each referenced issue once', async () => {
+  const s = fixture(); s.pr.body = 'Closes #10 and fixes #11. Resolves #10 again.'; await s.go();
+  assert.equal(s.merges.length, 1);
+  assert.deepEqual(s.closes.map(c => c.issue_number), [10, 11]);
+});
+test('already-closed issues are skipped without a redundant update', async () => {
+  const s = fixture(); s.pr.body = 'Closes #42'; s.issues[42] = {number: 42, state: 'closed'}; await s.go();
+  assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 0); assert.equal(s.warnings.length, 0);
+});
+test('keyword-referenced pull requests are never closed', async () => {
+  const s = fixture(); s.pr.body = 'Closes #42'; s.issues[42] = {number: 42, state: 'open', pull_request: {}}; await s.go();
+  assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 0);
+});
+test('bodies without closing keywords make no issue reads or updates', async () => {
+  const s = fixture(); s.pr.body = 'Refs #815; no rollout or other feature changes.'; await s.go();
+  assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 0);
+  assert.equal(s.calls.filter(c => c.name === 'issueGet').length, 0);
+});
+test('keywords inside fenced code blocks are ignored', async () => {
+  const s = fixture(); s.pr.body = 'Example:\n\n```\nCloses #42\n```\n\n~~~\nfixes #44\n~~~\n\nReal fix: Closes #43'; await s.go();
+  assert.equal(s.merges.length, 1);
+  assert.deepEqual(s.closes.map(c => c.issue_number), [43]);
+});
+test('a failing close never fails the merge and remaining issues are still attempted', async () => {
+  const s = fixture(); s.pr.body = 'Closes #42. Fixes #43.';
+  s.hooks.issueUpdate = a => { if (a.issue_number === 42) throw Object.assign(new Error('Resource not accessible by integration'), {status: 403}); };
+  await s.go();
+  assert.equal(s.merges.length, 1);
+  assert.deepEqual(s.closes.map(c => c.issue_number), [43]);
+  assert.equal(s.calls.filter(c => c.name === 'issueUpdate').length, 2);
+  assert.equal(s.warnings.length, 1); assert.match(s.warnings[0], /#42/);
 });

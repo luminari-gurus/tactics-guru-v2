@@ -109,6 +109,26 @@ jobs:
               }
               return [...latest.values()].includes('CHANGES_REQUESTED');
             };
+            // This merge path does not process GitHub closing keywords, so close
+            // keyword-referenced issues explicitly after a successful merge. Runs
+            // only post-merge; a close failure is surfaced, never fatal.
+            const closeReferencedIssues = async pr => {
+              const body = (pr.body ?? '')
+                .replace(/```[\s\S]*?```/g, '').replace(/~~~[\s\S]*?~~~/g, '');
+              const numbers = [...new Set([...body.matchAll(
+                /\b(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s+#(\d+)/gi
+              )].map(match => Number(match[2])))];
+              for (const number of numbers) {
+                try {
+                  const issue = (await github.rest.issues.get({...repo, issue_number: number})).data;
+                  if (issue.state !== 'open' || issue.pull_request) continue; // Idempotent; keywords never close PRs.
+                  await github.rest.issues.update({...repo, issue_number: number, state: 'closed', state_reason: 'completed'});
+                  core.info(`Closed #${number} referenced from merged PR #${pr.number}.`);
+                } catch (error) {
+                  core.warning(`Could not close #${number} referenced from merged PR #${pr.number}: ${error.message}`);
+                }
+              }
+            };
             const triggerRun = context.payload.workflow_run;
             let numbers;
             let reconcileRisk = false;
@@ -212,5 +232,6 @@ jobs:
                 continue;
               }
               core.info(`Merged PR #${number} at assessed head ${sha} (verification ${run}).`);
+              await closeReferencedIssues(pr);
             }
             if (mergeFailures.length) throw new Error(mergeFailures.join('\n'));
