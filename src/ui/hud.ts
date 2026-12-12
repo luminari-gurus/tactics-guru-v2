@@ -14,7 +14,8 @@ import { previewTacticalPlan } from '../domain/tacticalPlan';
 import { previewMovement } from '../domain/grid';
 import { D20_SIDES, HEAL_GOBLIN_CAST_LIMIT, NATURAL_AUTO_MISS, NATURAL_CRITICAL } from '../domain/constants';
 import type { BattleSession, ActionPreview } from '../app/BattleSession';
-import type { BattleAudioSnapshot, BattleAudioCause } from '../phaser/BattleAudio';
+import type { BattleAudioSnapshot } from '../phaser/BattleAudio';
+import { mountBattleSoundControls } from './battleSoundControls';
 import { publicAssetUrl } from './publicAssetUrl';
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants';
 
@@ -28,24 +29,6 @@ import type { ClassGuidanceRun } from './classGuidance';
 import { mountClassGuidancePreferences } from './classGuidancePreferences';
 import { mountCombatPacePreference } from './combatPacePreference';
 export const displayName = (id: string) => id.replace(/^ability:/,'').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
-const soundStatusLabels:Record<BattleAudioSnapshot['status'],string>={muted:'Sound off',loading:'Loading sound',unavailable:'Sound unavailable',hidden:'Sound paused while hidden',unlocking:'Unlocking sound',blocked:'Sound blocked',ready:'Sound on'};
-const soundCauseReasons:Record<BattleAudioCause,string>={
-  'unlock-refused':'the browser refused the unlock request',
-  'unlock-timeout':'audio did not unlock in time',
-  'unlock-locked':'audio stayed locked after the unlock request',
-  'playback-refused':'the browser refused sound playback',
-  'playback-timeout':'sound playback timed out',
-  'playback-failed':'sound playback failed',
-  'window-blurred':'the window is unfocused',
-  'context-suspended':'the browser suspended audio',
-  'media-unprimed':'audio needs another unlock gesture',
-};
-/** Battle-sound status line: the recorded failure wins; an error-less block names its derived cause. */
-export function soundStatusText(snapshot:BattleAudioSnapshot):string {
-  const label=soundStatusLabels[snapshot.status];
-  if(snapshot.error) return `${label}: ${snapshot.error}`;
-  return snapshot.status==='blocked'&&snapshot.cause?`${label}: ${soundCauseReasons[snapshot.cause]}`:label;
-}
 /** Display copy only. Combat and Party keep their own independent admission checks. */
 export function battleAbilityProgressionHints(catalog:ContentCatalog, actor:UnitState, abilities:readonly Ability[], chosen?:Ability) {
   // Early encounters may pass a cloned catalog, even before the first pick.
@@ -313,6 +296,7 @@ export class BattleHud {
   private readonly disposeGuidancePreferences: () => void;
   private readonly disposePacePreference: () => void;
   private readonly abort=new AbortController();
+  private readonly updateSoundControls:ReturnType<typeof mountBattleSoundControls>;
   private readonly log: BattleLog;
   constructor(private readonly session:BattleSession, private readonly callbacks:{action:(a:Action)=>void;target:(c:CellPosition|null)=>void;confirm:()=>void;cancel:()=>void;wait:()=>void;sound:()=>void;retrySound:()=>void;inspect:(invoker:HTMLElement)=>void;inspectTarget:(id:number)=>void;danger:()=>void;plan:()=>void;undo:()=>void;draught:()=>void;log:(snapshot:BattleLogSnapshot,invoker:HTMLElement)=>void}, guidance?:ClassGuidanceRun) {
     this.turnQueue = new BattleTurnQueue(this.actorRoot, session.catalog);
@@ -366,7 +350,12 @@ export class BattleHud {
     draught.addEventListener('click', callbacks.draught, { signal });
     this.root.querySelector('.battle-tools')!.prepend(draught);
     this.root.querySelector('#battle-sound')!.addEventListener('click',callbacks.sound,{signal});
-    this.root.querySelector('#battle-sound-retry')!.addEventListener('click',callbacks.retrySound,{signal});
+    this.updateSoundControls=mountBattleSoundControls(
+      this.root.querySelector<HTMLButtonElement>('#battle-sound')!,
+      this.root.querySelector<HTMLButtonElement>('#battle-sound-retry')!,
+      this.root.querySelector<HTMLElement>('#battle-sound-status')!,
+      callbacks.retrySound,signal,
+    );
     this.root.querySelector('#battle-plan')!.addEventListener('click',callbacks.plan,{signal});
     this.root.querySelector('#battle-undo')!.addEventListener('click',callbacks.undo,{signal});
     this.root.querySelector('#battle-danger')!.addEventListener('click',callbacks.danger,{signal});
@@ -540,12 +529,7 @@ export class BattleHud {
     }
     this.root.querySelector<HTMLButtonElement>('#battle-move:not(:disabled), #battle-next:not(:disabled)')?.focus();
   }
-  renderSound(snapshot:BattleAudioSnapshot) {
-    const button=this.root.querySelector<HTMLButtonElement>('#battle-sound')!;
-    button.textContent=snapshot.enabled?'Mute':'Enable sound';button.setAttribute('aria-pressed',String(snapshot.enabled));
-    this.root.querySelector<HTMLButtonElement>('#battle-sound-retry')!.hidden=snapshot.status!=='blocked';
-    this.root.querySelector('#battle-sound-status')!.textContent=soundStatusText(snapshot);
-  }
+  renderSound(snapshot:BattleAudioSnapshot) { this.updateSoundControls(snapshot); }
   render(action:Action|null, selected:CellPosition|null, message:string, danger=false, threats:readonly Threat[] | null=null, planWaiting=false, planMove:Extract<Command,{type:'move'}>|null=null, presentationStart:BattleState|null=null) {
     // Hover refreshes only change the board. Rebuilding the live controls during
     // a pointer gesture can disturb native select interaction and scroll anchoring.
