@@ -10,8 +10,14 @@ export const UNLOCK_TIMEOUT_MS = 2000;
 const PLAY_GRACE_MS = 500;
 type Timer = ReturnType<typeof setTimeout>;
 type Host = Pick<Phaser.Scene, 'sound'|'cache'|'game'|'time'>;
+/** Why audio is blocked: a recorded failure or a derived browser-block state. */
+export type BattleAudioCause =
+  | 'unlock-refused'|'unlock-timeout'|'unlock-locked'
+  | 'playback-refused'|'playback-timeout'|'playback-failed'
+  | 'window-blurred'|'context-suspended'|'media-unprimed';
 export interface BattleAudioSnapshot {
   enabled: boolean; status: 'muted'|'loading'|'unavailable'|'hidden'|'unlocking'|'blocked'|'ready';
+  cause: BattleAudioCause|null;
   load: 'loading'|'ready'|'unavailable'; context: string; error: string|null;
   generation: number; lastToken: number; started: number; completed: number; dropped: number;
   active: BattleCue|null; recent: BattleCue[]; ownedSounds: number;
@@ -24,6 +30,7 @@ export class BattleAudio {
   private blurred = false;
   private load: BattleAudioSnapshot['load'] = 'loading';
   private error: string|null = null;
+  private errorCause: BattleAudioCause|null = null;
   private generation = 0;
   private attempt = 0;
   private lastToken = 0;
@@ -67,7 +74,11 @@ export class BattleAudio {
     const status = this.load === 'unavailable' ? 'unavailable' : !this.enabled ? 'muted' : document.hidden ? 'hidden'
       : this.unlockTimer ? 'unlocking' : this.error || this.blurred || context !== 'running' ? 'blocked'
       : this.load === 'loading' ? 'loading' : [...this.media.values()].some(media=>!media.primed) ? 'blocked' : 'ready';
-    return {enabled:this.enabled,status,load:this.load,context,error:this.error,generation:this.generation,lastToken:this.lastToken,
+    // A recorded failure names its own cause; otherwise the blocked branch reports the
+    // derived browser block so Retry sound can explain an error-less suspension.
+    const cause = status !== 'blocked' ? null : this.errorCause
+      ?? (this.blurred ? 'window-blurred' : context !== 'running' ? 'context-suspended' : 'media-unprimed');
+    return {enabled:this.enabled,status,cause,load:this.load,context,error:this.error,generation:this.generation,lastToken:this.lastToken,
       started:this.started,completed:this.completed,dropped:this.dropped,active:this.active,recent:[...this.recent],ownedSounds:this.sounds.size};
   }
   private notify() { if(this.live) this.changed(this.snapshot()); }
@@ -91,11 +102,11 @@ export class BattleAudio {
   /** Called directly in the DOM activation handler, before any await. */
   unlock(): void {
     if (!this.live || !this.enabled || document.hidden || this.blurred || this.load === 'unavailable') return;
-    this.cancelUnlock(); this.stop(); this.error = null;
+    this.cancelUnlock(); this.stop(); this.error = null; this.errorCause = null;
     const attempt = this.attempt;
     this.unlockTimer = setTimeout(()=>{
       if (!this.live || attempt !== this.attempt) return;
-      this.cancelUnlock(); this.block('Sound unlock timed out. Retry sound.');
+      this.cancelUnlock(); this.block('Sound unlock timed out. Retry sound.', 'unlock-timeout');
     }, UNLOCK_TIMEOUT_MS);
     try {
       const context = this.context();
@@ -114,20 +125,20 @@ export class BattleAudio {
       void resumed.then(()=>{
         if (!this.live || attempt !== this.attempt) return;
         this.cancelUnlock();
-        if (this.contextState() !== 'running') this.block('Sound is locked. Retry sound.');
+        if (this.contextState() !== 'running') this.block('Sound is locked. Retry sound.', 'unlock-locked');
         else this.notify();
       }, ()=>{
         if (!this.live || attempt !== this.attempt) return;
-        this.cancelUnlock(); this.block('Sound unlock refused. Retry sound.');
+        this.cancelUnlock(); this.block('Sound unlock refused. Retry sound.', 'unlock-refused');
       });
-    } catch { this.cancelUnlock(); this.block('Sound unlock refused. Retry sound.'); }
+    } catch { this.cancelUnlock(); this.block('Sound unlock refused. Retry sound.', 'unlock-refused'); }
     this.notify();
   }
   private cancelUnlock() {
     this.attempt++; clearTimeout(this.unlockTimer); this.unlockTimer=undefined;
     for(const {tag} of this.media.values()) { tag.pause(); tag.muted=false; }
   }
-  private block(message: string) { this.error=message; this.stop(); this.notify(); }
+  private block(message: string, cause: BattleAudioCause) { this.error=message; this.errorCause=cause; this.stop(); this.notify(); }
   private readonly onVisibility = () => {
     if(document.hidden) { this.cancelUnlock(); this.stop(); }
     else this.recover();
@@ -178,7 +189,7 @@ export class BattleAudio {
         tag.addEventListener('ended',ended);
         this.removeMediaCompletion=()=>tag.removeEventListener('ended',ended);
       }
-      if(!sound.play({volume:0.5})) {this.block('Sound playback refused. Retry sound.');return;}
+      if(!sound.play({volume:0.5})) {this.block('Sound playback refused. Retry sound.', 'playback-refused');return;}
       this.started++;this.recent.push(cue);this.recent=this.recent.slice(-32);
       // Scene clock on purpose: completion is polled by the sound manager on game steps, so the
       // watchdog must stop with the frames too. A wall-clock timer turns stalled frames into
@@ -186,10 +197,10 @@ export class BattleAudio {
       const actualMs=Math.max(sound.duration*1000,BATTLE_CUES[cue].durationMs);
       this.playTimer=this.host.time.delayedCall(actualMs+PLAY_GRACE_MS,()=>{
         this.playTimer=undefined;
-        if(this.live && generation === this.generation) this.block('Sound playback timed out. Retry sound.');
+        if(this.live && generation === this.generation) this.block('Sound playback timed out. Retry sound.', 'playback-timeout');
       });
       this.notify();
-    } catch {this.block('Sound playback failed. Retry sound.');}
+    } catch {this.block('Sound playback failed. Retry sound.', 'playback-failed');}
   }
 
   private async loadCues() {
