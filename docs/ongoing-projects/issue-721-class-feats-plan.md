@@ -828,8 +828,9 @@ add active saves, public starts, short-run or ranked admission.
 
 ## First player test: choices through L10
 
-**Verify through L10 in development → enable player selection for testing →
-resume L12–20 work.** This changes delivery order, not the final level cap.
+**Verify through L10 in development → confirm players can select and retain
+feats in a controlled test → resume L12–20 work.** This changes delivery
+order, not the final level cap.
 At [#812](https://github.com/luminari-gurus/tactics-guru-v2/pull/812),
 **11/30 class tiers** qualified in tagged development: all three through L6,
 plus Fighter and Ranger L8. That counts complete pairs, not natural journeys
@@ -870,10 +871,14 @@ or visual sign-off. Mage L8 and all three L10 pairs bring the first set to
    allow the older pick, never an empty prompt, L12 choice or blocked encounter.
 5. **Launch separately.** Require independent review, exact-head checks, a
    player-path smoke and release-owner go/no-go for the test cohort. Rehearse
-   disabling new test starts while compatible saves still resume and finish.
-   Pause on save loss, incorrect offers or replay drift. Confirm testers can
-   select and retain picks before resuming higher tiers. This plan authorizes
-   no flag change or deployment; new ranked admission remains a separate decision.
+   turning off new test starts while keeping the exact reader and rules needed
+   to resume and finish already-issued opt-in runs, both at rest and mid-battle.
+   Do not roll back to a build that cannot read those saves or silently move
+   them to the L12+ offer set when later tiers ship. Preserve recovery/export if
+   validation fails. Pause on save loss, incorrect offers or replay drift.
+   Confirm testers can select and retain picks before resuming higher tiers.
+   This plan authorizes no flag change or deployment; new ranked admission
+   remains a separate decision.
 
 ## Compatibility and rollout boundary
 
