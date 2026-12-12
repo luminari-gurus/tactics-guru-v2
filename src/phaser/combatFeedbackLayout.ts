@@ -20,6 +20,25 @@ export function feedbackLabelY(
     : anchorY + resultOffset - height / 2 - (kind === 'defeat' ? resultHeight + 3 / viewScale : 0);
 }
 
+type FeedbackIdentity = {
+  readonly unitId: number; readonly unitName: string; readonly kind: CombatFeedback['kind']; readonly message: string;
+};
+
+/** Name each displaced unit once, on the visually first lane in its stack. */
+export function displacedFeedbackTexts(labels: readonly FeedbackIdentity[], compact: boolean): string[] {
+  const order = { defeat: 0, result: 1, guard: 2 } as const;
+  const primary = new Map<number, number>();
+  for (const [index, label] of labels.entries()) {
+    const previous = primary.get(label.unitId);
+    if (previous===undefined || order[label.kind]<order[labels[previous].kind]) primary.set(label.unitId,index);
+  }
+  return labels.map(({unitId,unitName,message},index)=>{
+    if (primary.get(unitId)!==index) return message;
+    const shortName=unitName.split(' ').at(-1);
+    return compact ? `${message} · ${shortName} #${unitId}` : `${unitName} #${unitId}\n${message}`;
+  });
+}
+
 type FeedbackStack = { left: number; right: number; top: number; bottom: number };
 
 /** Partition ordered, intact stacks to fit a short clip without shrinking text. */
