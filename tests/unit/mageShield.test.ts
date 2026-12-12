@@ -12,6 +12,7 @@ import { initializeDungeonBattle } from '../../src/domain/dungeon';
 import { combatStats } from '../../src/domain/effects';
 import { emptyItemOwnership } from '../../src/domain/items';
 import { MAGE_SHIELD, MAGE_SHIELD_CANDIDATE } from '../../src/domain/mageShield';
+import { rollDie, seedRng } from '../../src/domain/rng';
 import { decodeBattleSave, encodeBattleSave } from '../../src/domain/saveEnvelope';
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
@@ -19,6 +20,7 @@ import { actionCommand, actionTargets, friendlyFire, isIssuedPersonalTarget, own
 import { BattleSelection, previewAction, selectableSpecials } from '../../src/ui/battleSelection';
 import { targetOverlays } from '../../src/ui/targetPreview';
 import { eventText, previewText, unitFeedback, unitLabel } from '../../src/ui/hud';
+import { abilityPresentation } from '../../src/phaser/abilityPresentation';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope = { policy:CLASS_FEAT_PROGRESSION_VERSION, mode:'local-dungeon', runId:'synthetic-mage-shield', revision:4 } as const;
@@ -174,11 +176,23 @@ it('negates only the shielded assignments and keeps the same seeded slots for un
   expect(protectedResult.state.rng).toEqual(control.state.rng);
   expect(protectedResult.state.units[1].hp).toBe(control.state.units[1].hp);
   expect(mage(protectedResult.state).hp).toBe(mage(blocked).hp);
+  const mixedImpact=abilityPresentation(protectedResult.events,catalog), ordinary=abilityPresentation(control.events,catalog);
+  const unaffected=ordinary.feedback.filter(label=>label.unitId!==3);
+  expect(mixedImpact.signature).toEqual({...ordinary.signature,targetId:2});
+  expect(mixedImpact.feedback).toEqual([...unaffected,{unitId:3,kind:'result',text:'Shield blocked 2 missiles'}]);
+  expect(ordinary.signature?.kind).toBe('magic_missile');
+  expect(ordinary.feedback.every(label=>!label.text.includes('Shield'))).toBe(true);
+  const singleBlock=accepted(blocked,missile(2,2,3),catalog);
+  expect(abilityPresentation(singleBlock.events,catalog).feedback.filter(label=>label.unitId===3))
+    .toEqual([{unitId:3,kind:'result',text:'Shield blocked 1 missile'}]);
   const replay=replayCommandSequence(created,history,catalog);assert(replay.ok);
   expect(replay.state).toEqual(protectedResult.state);
   expect(replay.events.slice(-protectedResult.events.length)).toEqual(protectedResult.events);
   const all=accepted(blocked,missile(3,3,3),catalog);
   expect(all.events.map(event=>event.type)).toEqual(['abilityUsed','missileBlocked','missileBlocked','missileBlocked']);
+  expect(abilityPresentation(all.events,catalog)).toEqual({
+    signature:null,feedback:[{unitId:3,kind:'result',text:'Shield blocked 3 missiles'}],
+  });
   expect(all.state.rng).toEqual(control.state.rng);
   expect(all.state.units.find(unit=>unit.id===4)?.hasActed).toBe(true);
   expect(eventText(all.events[1],(id)=>`Unit ${id}`)).toBe('Missile 1: blocked by Unit 3’s Shield');
@@ -192,6 +206,21 @@ it('negates only the shielded assignments and keeps the same seeded slots for un
   expect(previewMagicMissile(exhausted,missile(3,3,3),catalog).ok).toBe(true);
   expect(dispatch(exhausted,missile(3,3,3),catalog)).toEqual({ok:false,reason:'invalidState'});
   expect(exhausted).toEqual(unchanged);
+});
+
+it('does not label Shield activation, targeting or an ordinary miss as an interception',()=>{
+  const {created,catalog}=prepared();
+  const ready=until(created,3,catalog);
+  const cast=accepted(ready,shield,catalog);
+  expect(abilityPresentation(cast.events,catalog)).toEqual({signature:null,feedback:[]});
+  const casterTurn=until(cast.state,4,catalog);
+  expect(previewMagicMissile(casterTurn,missile(3,3,3),catalog)).toMatchObject({ok:true,blockedMissiles:[1,2,3]});
+  expect(abilityPresentation([],catalog)).toEqual({signature:null,feedback:[]});
+  const naturalOne=Array.from({length:100},(_,i)=>seedRng(i+1)).find(rng=>rollDie(rng,20).value===1);
+  assert(naturalOne);
+  const missed=accepted({...casterTurn,rng:naturalOne},melee,catalog);
+  const dodge=abilityPresentation(missed.events,catalog);
+  expect(dodge).toEqual({signature:null,feedback:[{unitId:3,kind:'result',text:'Miss'}]});
 });
 
 it('rejects malformed status, releases protection on defeat and terminal victory, and preserves active-use replay scope',()=>{
