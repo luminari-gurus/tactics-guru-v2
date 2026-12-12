@@ -3,7 +3,7 @@ import type { BattleSession } from '../app/BattleSession';
 import type { Command } from '../domain/types';
 import { previewMovement } from '../domain/grid';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
-import { actionCommand, actionTargets, groundSpellCenters, friendlyFire, isIssuedPersonalTarget, isUiSelfTarget, ownedAbilities, type Action } from './battleActions';
+import { actionCommand, actionTargets, groundSpellCenters, friendlyFire, hasteStrikeWindow, isIssuedPersonalTarget, isUiSelfTarget, ownedAbilities, type Action } from './battleActions';
 import { previewText, displayName } from './hud';
 import { targetOverlays } from './targetPreview';
 import type { RadialSliceId } from './radialGesture';
@@ -213,6 +213,8 @@ export class BattleSelection {
     return 'move';
   }
 
+  usesHasteStrikeSlice():boolean { return !this.planning && hasteStrikeWindow(this.session); }
+
   slices(cell: CellPosition): RadialSliceView[] {
     const s = this.session;
     const actor = s.active;
@@ -228,12 +230,15 @@ export class BattleSelection {
     const inspectUnit = occupant(s, cell);
     const moveDisabled = actor.hasMoved || (!reachable && !standing) || !movement?.ok;
     const attackDisabled = actor.hasActed || (!followUp && (subject !== 'enemy' || attackPreview.preview?.ok !== true));
-    const specialDisabled = actor.hasActed || specials.length === 0;
+    const hasteStrike=this.usesHasteStrikeSlice();
+    const strikePreview=hasteStrike ? previewAction(s,'haste-strike',cell).preview : null;
+    const specialDisabled=hasteStrike ? strikePreview?.ok!==true : actor.hasActed || specials.length===0;
     const inspectLabel = inspectUnit ? displayName(inspectUnit.defId) : 'Empty tile';
     const defaultId = this.planning && this.planMove ? 'attack' : this.defaultSlice(cell);
     const moveReason = actor.hasMoved ? 'Movement spent' : !movement?.ok ? 'No legal move' : !reachable && !standing ? 'Not reachable' : null;
     const attackReason = actor.hasActed ? 'Action spent' : followUp ? null : subject !== 'enemy' ? 'Need an enemy' : attackPreview.preview && !attackPreview.preview.ok ? previewText(attackPreview.preview) : null;
-    const specialReason = actor.hasActed ? 'Action spent' : specials.length === 0 ? (followUp || subject === 'enemy' ? 'No legal special' : 'Need a legal target') : null;
+    const specialReason = hasteStrike ? strikePreview && !strikePreview.ok ? previewText(strikePreview) : 'Need an enemy'
+      : actor.hasActed ? 'Action spent' : specials.length === 0 ? (followUp || subject === 'enemy' ? 'No legal special' : 'Need a legal target') : null;
     const planDisabled = actor.hasMoved || actor.hasActed || !movement?.ok;
     return [
       {
@@ -242,8 +247,8 @@ export class BattleSelection {
         disabled: attackDisabled, reason: attackDisabled ? attackReason : null, isDefault: defaultId === 'attack',
       },
       {
-        id: 'special', label: last ? displayName(last.id) : 'Special',
-        detail: specials.length ? `${specials.length} legal${last ? ` · ${displayName(last.id)}` : ''}` : (specialReason ?? 'Unavailable'),
+        id: 'special', label: hasteStrike ? 'Haste strike' : last ? displayName(last.id) : 'Special',
+        detail: strikePreview?.ok ? previewText(strikePreview) : specials.length ? `${specials.length} legal${last ? ` · ${displayName(last.id)}` : ''}` : (specialReason ?? 'Unavailable'),
         disabled: specialDisabled, reason: specialDisabled ? specialReason : null, isDefault: defaultId === 'special',
       },
       {
@@ -281,6 +286,11 @@ export class BattleSelection {
       this.selectedAction = 'basic';
       this.applyCell(cell);
       return { ok: this.canConfirm(), message: this.message, commit: this.canConfirm() };
+    }
+    if (this.usesHasteStrikeSlice()) {
+      this.selectedAction = 'haste-strike';
+      this.applyCell(cell);
+      return {ok:this.canConfirm(),message:this.message,commit:this.canConfirm()};
     }
     const specials = selectableSpecials(this.session, cell, this.planMove);
     const chosen = specials.find(ability => ability.id === this.lastUsedSpecial()) ?? specials[0];

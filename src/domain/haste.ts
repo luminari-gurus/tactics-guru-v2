@@ -30,12 +30,16 @@ export function activeHaste(unit: UnitState, catalog: ContentCatalog) {
 }
 
 /** Initiative never drops a defeated slot. Self and earlier recipients start next round. */
-export function hasteInEffect(caster:UnitState, initiative:readonly unknown[], round:number, activeIndex:number) {
-  if (!caster.hasteCast) return false;
+export function hasteTurnsEntered(caster:UnitState, initiative:readonly unknown[], round:number, activeIndex:number):number|null {
+  if (!caster.hasteCast) return null;
   const target=initiative.indexOf(caster.hasteCast.targetId);
   const start=caster.hasteCast.castRound + (target<=initiative.indexOf(caster.id) ? 1 : 0);
-  const elapsed=round-start-(activeIndex<target ? 1 : 0);
-  return elapsed>=0 && elapsed<HASTE.turns;
+  return round-start-(activeIndex<target ? 1 : 0);
+}
+
+export function hasteInEffect(caster:UnitState, initiative:readonly unknown[], round:number,activeIndex:number) {
+  const elapsed=hasteTurnsEntered(caster,initiative,round,activeIndex);
+  return elapsed!==null && elapsed>=0 && elapsed<HASTE.turns;
 }
 
 export function closeStrikeWindow(unit:UnitState):UnitState {

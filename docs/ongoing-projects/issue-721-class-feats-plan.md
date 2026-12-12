@@ -946,3 +946,14 @@ action stays spent in all cases.
 
 This is a synthetic checkpoint-only mechanics witness. Board controls and
 full-pair qualification are separate; ordinary Mage L6 remains closed.
+
+Scoped board controls reuse the same ally/self preview and allow Haste after a
+legal planned move. The battle HUD names the recipient and announces when the
+effect is waiting, on its first or second turn, expired, or ended by defeat.
+After a qualifying basic attack, the rail offers a separate Haste strike
+action (H). In the radial, the normally spent Special slot offers Haste
+strike for a legal enemy; a normal attack remains unavailable and the strike
+is never the default gesture. Both routes ask for explicit confirmation that
+movement is lost even on a miss. Closing that confirmation, including with
+Escape, leaves the movement option intact. Mage L6 remains closed outside
+synthetic validation pending whole-pair qualification.
