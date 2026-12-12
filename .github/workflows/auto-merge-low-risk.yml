@@ -109,6 +109,65 @@ jobs:
               }
               return [...latest.values()].includes('CHANGES_REQUESTED');
             };
+            // Use GitHub's own closing references, not a Markdown approximation.
+            // Snapshot before merging: closing references may change once a PR is closed.
+            const retryCleanup = async operation => {
+              for (let attempt = 0; ; attempt++) {
+                try { return await operation(); }
+                catch (error) {
+                  const retryAfter = error.response?.headers?.['retry-after'];
+                  const rateLimited = error.status === 403 && retryAfter != null;
+                  if (attempt >= 2 || (!rateLimited && ![429, 500, 502, 503, 504].includes(error.status))) throw error;
+                  const serverDelay = retryAfter == null ? 0 :
+                    /^\d+(\.\d+)?$/.test(String(retryAfter)) ? Number(retryAfter) * 1000 :
+                    Date.parse(retryAfter) - Date.now();
+                  // Do not retry earlier than requested or stall the shared merge queue.
+                  if (serverDelay > 10000) throw error;
+                  const delay = Math.max(1000 * 2 ** attempt, Number.isFinite(serverDelay) ? serverDelay : 0);
+                  await new Promise(resolve => setTimeout(resolve, delay));
+                }
+              }
+            };
+            const closingIssues = async pr => {
+              if (pr.base.ref !== pr.base.repo?.default_branch) return [];
+              const numbers = new Set();
+              let cursor = null;
+              do {
+                const {repository} = await retryCleanup(() => github.graphql(`query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
+                  repository(owner: $owner, name: $repo) {
+                    pullRequest(number: $number) {
+                      closingIssuesReferences(first: 100, after: $cursor) {
+                        nodes { number repository { nameWithOwner } }
+                        pageInfo { hasNextPage endCursor }
+                      }
+                    }
+                  }
+                }`, {...repo, number: pr.number, cursor}));
+                const refs = repository.pullRequest.closingIssuesReferences;
+                for (const issue of refs.nodes) {
+                  if (issue.repository.nameWithOwner === fullName) numbers.add(issue.number);
+                }
+                if (refs.pageInfo.hasNextPage && (!refs.pageInfo.endCursor || refs.pageInfo.endCursor === cursor)) {
+                  throw new Error('Invalid closing-reference pagination cursor');
+                }
+                cursor = refs.pageInfo.hasNextPage ? refs.pageInfo.endCursor : null;
+              } while (cursor);
+              return [...numbers];
+            };
+            const closeReferencedIssues = async (pr, numbers) => {
+              for (const number of numbers) {
+                try {
+                  await retryCleanup(async () => {
+                    const issue = (await github.rest.issues.get({...repo, issue_number: number})).data;
+                    if (issue.state !== 'open' || issue.pull_request) return;
+                    await github.rest.issues.update({...repo, issue_number: number, state: 'closed', state_reason: 'completed'});
+                    core.info(`Closed #${number} referenced from merged PR #${pr.number}.`);
+                  });
+                } catch (error) {
+                  core.warning(`Could not close #${number} referenced from merged PR #${pr.number}: ${error.message}. Verify and close manually: https://github.com/${fullName}/issues/${number}`);
+                }
+              }
+            };
             const triggerRun = context.payload.workflow_run;
             let numbers;
             let reconcileRisk = false;
@@ -204,6 +263,18 @@ jobs:
               pr = await getPR(number);
               if (!eligiblePR(pr) || pr.head.sha !== sha || pr.base.ref !== baseRef || !hasOnlyLow(pr) ||
                   !await trusted(pr.user.login) || !await trusted(appliedBy)) continue;
+              let references = [], referenceError;
+              try { references = await closingIssues(pr); }
+              catch (error) { referenceError = error; }
+              // Recheck after the reference lookup, which may require multiple API calls.
+              const current = await getPR(number);
+              if (!eligiblePR(current) || current.head.sha !== sha || current.base.ref !== baseRef ||
+                  !hasOnlyLow(current) || current.body !== pr.body ||
+                  current.base.repo?.default_branch !== pr.base.repo?.default_branch ||
+                  !sameAssessment(record, await assessment(number)) ||
+                  await labeler(number) !== appliedBy || !await trusted(appliedBy) ||
+                  !await trusted(current.user.login) || await verification(sha, number, baseRef) !== run ||
+                  await changesRequested(number)) continue;
               try {
                 const {data} = await github.rest.pulls.merge({...repo, pull_number: number, sha, merge_method: 'merge'});
                 if (!data.merged) throw new Error(data.message);
@@ -212,5 +283,7 @@ jobs:
                 continue;
               }
               core.info(`Merged PR #${number} at assessed head ${sha} (verification ${run}).`);
+              if (referenceError) core.warning(`Could not read closing references for merged PR #${pr.number}: ${referenceError.message}. Verify linked issues manually: https://github.com/${fullName}/pull/${pr.number}`);
+              await closeReferencedIssues(pr, references);
             }
             if (mergeFailures.length) throw new Error(mergeFailures.join('\n'));

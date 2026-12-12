@@ -11,7 +11,7 @@ function workflowFixture(text) {
 }
 const {yaml, script} = workflowFixture(readFileSync(new URL('../../.github/workflows/auto-merge-low-risk.yml', import.meta.url), 'utf8'));
 const relayYaml = normalizeWorkflow(readFileSync(new URL('../../.github/workflows/auto-merge-pr-events.yml', import.meta.url), 'utf8'));
-const execute = new (Object.getPrototypeOf(async function () {}).constructor)('github', 'context', 'core', script);
+const execute = new (Object.getPrototypeOf(async function () {}).constructor)('github', 'context', 'core', 'setTimeout', script);
 const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
 const repository = 'luminari-gurus/tactics-guru-v2';
 const relayPath = '.github/workflows/auto-merge-pr-events.yml';
@@ -22,13 +22,13 @@ test('workflow fixtures interpret LF and CRLF identically', () => {
 });
 function fixture() {
   const s = {
-    pr: {number: 7, base: {ref: 'main'}, state: 'open', merged: false, draft: false, head: {ref: 'feature', sha: A, repo: {full_name: repository}}, user: {login: 'author'}, labels: [{name: 'risk:low'}, {name: 'bug'}]},
+    pr: {number: 7, base: {ref: 'main', repo: {default_branch: 'main'}}, state: 'open', merged: false, draft: false, head: {ref: 'feature', sha: A, repo: {full_name: repository}}, user: {login: 'author'}, labels: [{name: 'risk:low'}, {name: 'bug'}], body: ''},
     comments: [{id: 9, node_id: 'COMMENT_9', user: {login: 'assessor'}, updated_at: '2026-11-05T12:00:00Z', body: body()}],
     events: [{id: 10, event: 'labeled', label: {name: 'risk:low'}, actor: {login: 'labeler'}}],
     roles: {author: 'maintain', assessor: 'admin', labeler: 'maintain'},
     runs: [{id: 11, head_sha: A, event: 'pull_request', status: 'completed', conclusion: 'success', run_number: 1, run_attempt: 1, pull_requests: [{number: 7, base: {ref: 'main'}}]}],
     jobs: [{name: 'verify', status: 'completed', conclusion: 'success'}], reviews: [],
-    merges: [], calls: [], hooks: {}, editor: null, lastEditedAt: null,
+    merges: [], calls: [], hooks: {}, editor: null, lastEditedAt: null, closes: [], warnings: [], issues: {}, referencePages: [[]], delays: [],
     context: {repo: {owner: 'luminari-gurus', repo: 'tactics-guru-v2'}}
   };
   const api = (name, fn) => async args => {
@@ -55,6 +55,13 @@ function fixture() {
     issues: {
       getLabel: api('getLabel', () => ({name: 'risk:pending'})), createLabel: api('createLabel', () => ({name: 'risk:pending'})),
       listComments: api('comments', () => s.comments), listEvents: api('events', () => s.events),
+      get: api('issueGet', a => s.issues[a.issue_number] ?? {number: a.issue_number, state: 'open'}),
+      update: api('issueUpdate', a => {
+        s.closes.push(a);
+        const issue = s.issues[a.issue_number] ??= {number: a.issue_number, state: 'open'};
+        issue.state = a.state;
+        return issue;
+      }),
       addLabels: api('add', a => { for (const name of a.labels) if (!s.pr.labels.some(l => l.name === name)) s.pr.labels.push({name}); return s.pr.labels; }),
       removeLabel: api('remove', a => { s.pr.labels = s.pr.labels.filter(l => l.name !== a.name); return s.pr.labels; })
     },
@@ -63,10 +70,19 @@ function fixture() {
       listJobsForWorkflowRun: api('jobs', a => {assert.equal(a.filter, 'latest'); return s.jobs;})
     }
   }, graphql: async (_query, args) => {
+    if (_query.includes('closingIssuesReferences')) {
+      s.calls.push({name: 'closingReferences', args});
+      await s.hooks.closingReferences?.(args);
+      const index = args.cursor === null ? 0 : Number(args.cursor);
+      return {repository: {pullRequest: {closingIssuesReferences: {
+        nodes: s.referencePages[index].map(issue => typeof issue === 'number' ? {number: issue, repository: {nameWithOwner: repository}} : issue),
+        pageInfo: {hasNextPage: index + 1 < s.referencePages.length, endCursor: String(index + 1)}
+      }}}};
+    }
     const c = s.comments.find(c => c.node_id === args.id);
     return {node: c ? {body: c.body, author: c.user, editor: s.editor ? {login: s.editor} : null, lastEditedAt: s.lastEditedAt, updatedAt: c.updated_at} : null};
   }, paginate: async (method, args) => {assert.equal(args.per_page, 100); return (await method(args)).data;}};
-  s.go = () => execute(github, s.context, {info() {}});
+  s.go = () => execute(github, s.context, {info() {}, warning(message) { s.warnings.push(String(message)); }}, (resolve, delay) => {s.delays.push(delay); resolve();});
   s.workflow = (path = '.github/workflows/pr-verification.yml', sha = s.pr.head.sha) => {
     s.context.eventName = 'workflow_run';
     s.context.payload = {workflow_run: {
@@ -306,4 +322,93 @@ test('completion during refresh re-reads labels cleared after the PR snapshot', 
   const s = racingAssessment(); s.pr.labels.push({name: 'risk:pending'});
   s.hooks.comments = (_, n) => {if (n === 2) s.publish();};
   await s.go(); assert.equal(s.pr.labels.some(l => l.name === 'risk:pending'), false); assert.equal(s.merges.length, 1);
+});
+
+test('merged PR closes authoritative references with state_reason completed', async () => {
+  const s = fixture(); s.referencePages = [[42]]; await s.go();
+  assert.equal(s.merges.length, 1);
+  assert.deepEqual(s.closes.map(c => [c.issue_number, c.state, c.state_reason]), [[42, 'closed', 'completed']]);
+  assert.ok(s.calls.findIndex(c => c.name === 'issueUpdate') > s.calls.findIndex(c => c.name === 'merge'));
+});
+test('pagination deduplicates references and excludes other repositories', async () => {
+  const s = fixture(); s.referencePages = [[10, {number: 99, repository: {nameWithOwner: 'other/repo'}}], [11, 10]];
+  await s.go(); assert.deepEqual(s.closes.map(c => c.issue_number), [10, 11]);
+});
+test('stacked PR merges without reading or closing issues', async () => {
+  const s = fixture(); s.pr.base.ref = 'feature-parent'; s.runs[0].pull_requests[0].base.ref = 'feature-parent';
+  s.referencePages = [[42]]; await s.go(); assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 0);
+  assert.equal(s.calls.some(c => c.name === 'closingReferences'), false);
+});
+test('renamed default branch supports issue closure', async () => {
+  const s = fixture(); s.pr.base.ref = 'trunk'; s.pr.base.repo.default_branch = 'trunk';
+  s.runs[0].pull_requests[0].base.ref = 'trunk'; s.referencePages = [[42]];
+  await s.go(); assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 1);
+});
+test('body text alone never closes issues without authoritative references', async () => {
+  const s = fixture(); s.pr.body = 'Closes #42'; await s.go();
+  assert.equal(s.merges.length, 1); assert.equal(s.calls.some(c => c.name === 'issueGet'), false);
+});
+test('already closed issues and PR numbers are skipped', async () => {
+  const s = fixture(); s.referencePages = [[42, 43]]; s.issues[42] = {state: 'closed'};
+  s.issues[43] = {state: 'open', pull_request: {}}; await s.go();
+  assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 0);
+});
+test('transient close failures retry, permanent failures warn and continue', async () => {
+  const s = fixture(); s.referencePages = [[42, 43, 44]]; let attempts = 0;
+  s.hooks.issueUpdate = a => {
+    if (a.issue_number === 42 && ++attempts < 3) throw Object.assign(new Error('Temporary'), {status: 503});
+    if (a.issue_number === 43) throw Object.assign(new Error('Forbidden'), {status: 403});
+  };
+  await s.go(); assert.equal(s.merges.length, 1); assert.equal(attempts, 3); assert.deepEqual(s.delays, [1000, 2000]);
+  assert.deepEqual(s.closes.map(c => c.issue_number), [42, 44]); assert.equal(s.warnings.length, 1);
+  assert.match(s.warnings[0], /issues\/43/);
+});
+test('reference lookup failure warns after merge and never guesses from body', async () => {
+  const s = fixture(); s.pr.body = 'Closes #42';
+  s.hooks.closingReferences = () => {throw Object.assign(new Error('Unavailable'), {status: 503});};
+  await s.go(); assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 0);
+  assert.equal(s.calls.filter(c => c.name === 'closingReferences').length, 3); assert.equal(s.warnings.length, 1);
+});
+test('failed merge never closes referenced issues', async () => {
+  const s = fixture(); s.referencePages = [[42]];
+  s.hooks.merge = () => {throw new Error('Merge failed');};
+  await assert.rejects(s.go(), /Merge failed/); assert.equal(s.closes.length, 0);
+});
+test('body change during reference lookup prevents stale-reference merge', async () => {
+  const s = fixture(); s.referencePages = [[42]];
+  s.hooks.closingReferences = () => {s.pr.body = 'Changed';};
+  await s.go(); assert.equal(s.merges.length, 0); assert.equal(s.closes.length, 0);
+});
+
+test('retry exhaustion warns and continues with remaining issues', async () => {
+  const s = fixture(); s.referencePages = [[42, 43]];
+  s.hooks.issueUpdate = a => {
+    if (a.issue_number === 42) throw Object.assign(new Error('Unavailable'), {status: 503});
+  };
+  await s.go();
+  assert.equal(s.merges.length, 1);
+  assert.deepEqual(s.delays, [1000, 2000]);
+  assert.equal(s.calls.filter(c => c.name === 'issueUpdate' && c.args.issue_number === 42).length, 3);
+  assert.deepEqual(s.closes.map(c => c.issue_number), [43]);
+  assert.equal(s.warnings.length, 1);
+});
+test('rate-limit retry honors server delay including secondary limit response', async () => {
+  const s = fixture(); s.referencePages = [[42]];
+  s.hooks.issueUpdate = (_, n) => {
+    if (n < 3) throw Object.assign(new Error('Rate limited'), {
+      status: n === 1 ? 429 : 403, response: {headers: {'retry-after': '3'}}
+    });
+  };
+  await s.go(); assert.deepEqual(s.delays, [3000, 3000]);
+  assert.equal(s.closes.length, 1); assert.equal(s.warnings.length, 0);
+});
+test('retry-after beyond delay budget warns without retrying early', async () => {
+  const s = fixture(); s.referencePages = [[42, 43]];
+  s.hooks.issueUpdate = a => {
+    if (a.issue_number === 42) throw Object.assign(new Error('Rate limited'), {
+      status: 429, response: {headers: {'retry-after': '60'}}
+    });
+  };
+  await s.go(); assert.deepEqual(s.delays, []);
+  assert.deepEqual(s.closes.map(c => c.issue_number), [43]); assert.equal(s.warnings.length, 1);
 });
