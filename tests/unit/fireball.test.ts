@@ -20,6 +20,7 @@ import { actionCommand, actionTargets, friendlyFire, groundSpellCenters, ownedAb
 import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
 import { battleGroundTargetOptions, eventText, previewText } from '../../src/ui/hud';
 import { previewTacticalPlan } from '../../src/domain/tacticalPlan';
+import { drawFireballImpact, fireballImpactAlpha, fireballImpactCells } from '../../src/phaser/fireballImpact';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope={policy:CLASS_FEAT_PROGRESSION_VERSION,mode:'local-dungeon',runId:'fireball-scope',revision:9} as const;
@@ -137,6 +138,43 @@ it('clips the deterministic radius through terrain, sharing the exact cells and 
   expect(result.events.filter(e=>e.type==='saveRolled').map(e=>e.unitId)).toEqual(preview.targets.map(t=>t.unitId));
 });
 
+it('uses one committed footprint, never an aimed, canceled, or remounted cast',()=>{
+  const {catalog,initial}=fixture(19,authored({foe:1}),{mage:1,fighter:1});
+  const ready=until(initial,3,catalog);
+  const session=new BattleSession(catalog,ready,ready.seed,undefined,true);
+  const preview=session.prepare(cast()); assert(preview.ok && 'kind' in preview && preview.kind==='fireball');
+  expect(fireballImpactCells(session.events)).toEqual([]);
+  session.cancel();
+  expect(session.confirm()).toBeNull();
+  expect(fireballImpactCells(session.events)).toEqual([]);
+  expect(session.prepare(cast()).ok).toBe(true);
+  const step=session.confirm(); assert(step);
+  const committed=step.events.find(event=>event.type==='fireballBurst'); assert(committed);
+  const readOnly=Object.freeze([...step.events,committed]);
+  expect(fireballImpactCells(readOnly)).toBe(committed.cells);
+  expect(fireballImpactCells(readOnly)).toEqual(preview.cells);
+  expect(step.events.filter(e=>e.type==='defeated').map(e=>e.unitId)).toContain(3);
+  // This result has one visual footprint even with simultaneous friendly/self
+  // outcomes, or if a duplicated event is accidentally inspected.
+  expect(step.events.filter(e=>e.type==='saveRolled').map(e=>e.unitId)).toEqual([1,3,4,5]);
+  expect(session.confirm()).toBeNull();
+  session.finishPresentation(step.token);
+  const remount=BattleSession.fromSnapshot(catalog,step.after); assert(remount.ok);
+  expect(fireballImpactCells(remount.session.events)).toEqual([]);
+});
+
+it('renders the same clearly shaped flare in reduced motion without fading',()=>{
+  const calls:string[]=[];
+  const graphics=new Proxy({}, { get:(_target,method)=>()=>{
+    calls.push(String(method)); return graphics;
+  }});
+  drawFireballImpact(graphics as Parameters<typeof drawFireballImpact>[0]);
+  expect(calls.filter(name=>name==='closePath')).toHaveLength(2);
+  expect(calls.filter(name=>name==='strokePath')).toHaveLength(3);
+  expect([0,0.5,1].map(progress=>fireballImpactAlpha(progress,true))).toEqual([1,1,1]);
+  expect([0,0.5,1].map(progress=>fireballImpactAlpha(progress,false))).toEqual([1,0.75,0]);
+});
+
 it('rolls one typed 4d6 pool and stable Dexterity saves, ignores armor and physical reactions, consumes only action, and replays',()=>{
   const {catalog,initial}=fixture(19,authored(),{mage:31}), log:Command[]=[];
   const ready=until(initial,3,catalog,log);
@@ -252,6 +290,7 @@ it('previews planned range from the moved cell and gracefully permits a legal em
   expect(preview.targets).toEqual([]);
   const result=use(ready,empty,catalog);
   expect(result.events.map(e=>e.type)).toEqual(['abilityUsed','fireballBurst']);
+  expect(fireballImpactCells(result.events)).toEqual(preview.cells);
   expect(result.state.rng.cursor).toBe(ready.rng.cursor+4);
   expect(unit(result.state,3).hasActed).toBe(true);
 });

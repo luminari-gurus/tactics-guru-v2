@@ -12,6 +12,7 @@ import { HEALTH_BAR, HEALTH_COLORS, healthArc, healthBarScale, healthColor, heal
 import { abilityPresentation, showsSnareBadge, type SignatureKind } from './abilityPresentation';
 import { combatPresentationTiming, type CombatPresentationTiming } from './combatPace';
 import { criticalImpacts, drawCriticalImpact, type CriticalImpact } from './criticalImpact';
+import { drawFireballImpact, fireballImpactAlpha, fireballImpactCells } from './fireballImpact';
 import type { TargetOverlay, HoverPreview } from '../ui/targetPreview';
 import { readCombatPacePreference } from '../ui/combatPacePreference';
 import { drawDesertLandmark } from './desertLandmark';
@@ -79,6 +80,7 @@ export class BoardRenderer {
   private effect: { kind: SignatureKind; actorId: number; targetId: number; progress: number;
     from: Point; to: Point; feedback: {unitId: number; text: string; x: number; y: number; visible: boolean}[] } | null = null;
   private effectLabels: {text: Phaser.GameObjects.Text; anchor: Point; kind: 'result'|'defeat'|'guard'; artHeight: number}[] = [];
+  private fireballCells: readonly CellPosition[] = [];
   private criticalGraphics: Phaser.GameObjects.Graphics | null = null;
   private criticalEffects: (CriticalImpact & {center: Point; progress: number; visible: boolean; reducedMotion: boolean})[] = [];
 
@@ -431,11 +433,12 @@ export class BoardRenderer {
     const move = events.find((e): e is Extract<BattleEvent,{type:'moved' | 'pushed'}> => e.type==='moved' || e.type==='pushed');
     const {signature, feedback} = abilityPresentation(events, this.catalog);
     const criticals = criticalImpacts(events);
+    const fireball = fireballImpactCells(events);
     const criticalTargets = new Set(criticals.map(impact => impact.targetId));
     // Preferences take effect on the next action, never midway through this tween.
     const timing = combatPresentationTiming(move
       ? { kind: 'move', steps: move.path.length - 1, hasFeedback: feedback.length > 0 }
-      : { kind: signature ? 'signature' : feedback.length ? 'feedback' : 'turn', hasFeedback: feedback.length > 0 },
+      : { kind: signature || fireball.length ? 'signature' : feedback.length ? 'feedback' : 'turn', hasFeedback: feedback.length > 0 || fireball.length > 0 },
     readCombatPacePreference(), this.reducedMotion.matches);
     this.presentation = timing;
     this.animatedSnapshot = before;
@@ -464,6 +467,18 @@ export class BoardRenderer {
         from:{x:a.x,y:a.y+fromChest},to:{x:b.x,y:b.y+toChest},
         feedback:feedback.map((item,i)=>({unitId:item.unitId,text:item.text,x:labels[i].x,y:labels[i].y,visible:false}))};
     }
+    // The accepted cast owns these tile-local overlays. Use the overlay layer
+    // below occupants and leave all save, damage and defeat labels untouched.
+    this.fireballCells=fireball;
+    const fireballGraphics=fireball.flatMap(cell=>{
+      const tile=this.byCell.get(cellKey(cell));
+      if(!tile || tile.terrain==='void')return [];
+      const point=projectTile(tile);
+      const flare=this.scene.add.graphics().setPosition(point.x,point.y).setDepth(tile.depth+2.1);
+      drawFireballImpact(flare);
+      this.root.add(flare);
+      return [flare];
+    });
     // Each accepted critical owns one burst for this presentation. Draw frames on
     // the existing tween; redraws, camera changes and resume never create impacts.
     this.criticalEffects = criticals.map(impact => {
@@ -489,6 +504,8 @@ export class BoardRenderer {
       labels.forEach(l=>{if(l.scene)l.destroy();});if(graphics?.scene)graphics.destroy();
       if(this.criticalGraphics?.scene)this.criticalGraphics.destroy();
       this.criticalGraphics=null;this.criticalEffects=[];
+      for(const flare of fireballGraphics)if(flare.scene)flare.destroy();
+      this.fireballCells=[];
       this.effectLabels=[];this.animatedSnapshot=undefined;this.presentation=null;this.effect=null;this.moving=null;
       // Scene shutdown destroys the display list before canceling this presentation.
       // Resolve cancellation without touching images whose scene/texture binding is gone.
@@ -500,6 +517,10 @@ export class BoardRenderer {
       if(!this.root.scene){finish();return;}
       // Reduced motion holds stationary feedback, then snaps to the accepted state.
       if(timing.reducedMotion)return;
+      if(fireballGraphics.length){
+        const alpha=fireballImpactAlpha(marker.progress,timing.reducedMotion);
+        for(const flare of fireballGraphics)flare.setAlpha(alpha);
+      }
       if(this.criticalEffects.length){
         const start=signature?0.45:0;
         for(const impact of this.criticalEffects){
@@ -881,6 +902,7 @@ export class BoardRenderer {
       }),
       effect: this.effect,
       criticalImpacts: this.criticalImpactReport(),
+      ...(this.fireballCells.length ? { fireballImpact: this.fireballCells } : {}),
       presentation: this.presentation,
       feedbackBounds: this.feedbackBounds(),
       depthOrder: this.root.list.map(object => Number('depth' in object ? object.depth : 0)),
