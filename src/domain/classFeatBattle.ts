@@ -33,7 +33,7 @@ import { bindWeaponSpecializationCatalog, WEAPON_SPECIALIZATION } from './weapon
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticFeat = 'frost-snare' | 'shield' | 'fireball' | 'haste';
+type SyntheticFeat = 'frost-snare' | 'shield';
 type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
 const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
@@ -134,8 +134,27 @@ function mageL4Available(mode: LocalScope['mode'], base: ContentCatalog): boolea
     Object.values(MAGE_L4).every(profile=>!Object.hasOwn(base.abilities,profile.id));
 }
 
+const MAGE_L6 = {
+  [FIREBALL_CANDIDATE]: FIREBALL,
+  [HASTE_CANDIDATE]: HASTE,
+} as const;
+
+function isMageL6(candidateId: string): candidateId is keyof typeof MAGE_L6 {
+  return Object.hasOwn(MAGE_L6,candidateId);
+}
+
+function mageL6Available(mode:LocalScope['mode'],base:ContentCatalog):boolean {
+  // Haste's optional second strike must be the real adjacent basic weapon.
+  const basic=base.abilities['ability:basic_attack'];
+  return mageL4Available(mode,base) && !Object.hasOwn(base,'classFeatFireball') && !Object.hasOwn(base,'classFeatHaste') &&
+    Object.values(MAGE_L6).every(profile=>!Object.hasOwn(base.abilities,profile.id)) &&
+    HERO_IDS.every(hero=>hasStarterActions(base,hero)) &&
+    basic.kind==='attack' && basic.rangeMin===1 && basic.rangeMax===1;
+}
+
 function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
   if (heroId==='mage') {
+    if (isMageL6(candidateId)) return mageL6Available(mode,base) ? MAGE_L6[candidateId].id : null;
     if (isMageL4(candidateId)) return mageL4Available(mode,base) ? MAGE_L4[candidateId].id : null;
     if (!mageL2Available(mode,base)) return null;
     return candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : projectedFrostSnare(base,heroId,candidateId);
@@ -226,7 +245,7 @@ function hasStarterActions(base: ContentCatalog, heroId: HeroId): boolean {
 }
 
 function implementedEarnedSlot(mode: LocalScope['mode'], base: ContentCatalog, heroId: HeroId, tier: number): boolean {
-  if (heroId==='mage') return tier===2 || (tier===4 && mageL4Available(mode,base));
+  if (heroId==='mage') return tier===2 || (tier===4 && mageL4Available(mode,base)) || (tier===6 && mageL6Available(mode,base));
   if (heroId==='ranger') return rangerEarnedPairAvailable(mode,base,tier);
   if (tier===4) return fighterL4Available(mode,base);
   if (tier===6) return fighterL6Available(mode,base);
@@ -252,9 +271,9 @@ export function admitClassFeatCombatOption(admission: LocalScope | null, context
     const prior=decodeClassFeatSave(featText,context);
     if (!prior.ok || !implementedLedger(context.mode,base,prior.ledgers)) return 'inactive';
     const offer=nextClassFeatOffer(prior.ledgers[HERO_IDS.indexOf(heroId)]);
-    if (!offer?.options.some(option=>option.id===candidateId) || (offer.earnedTier!==2 && offer.earnedTier!==4)) return 'inactive';
-    // A carried L2 option does not open a higher slot with an incomplete pair.
-    return offer.earnedTier===4 && !mageL4Available(context.mode,base) ? 'unimplemented' : 'admitted';
+    if (!offer?.options.some(option=>option.id===candidateId) || offer.earnedTier>6) return 'inactive';
+    // A carried L2/L4 choice spends the earned slot and cannot bypass its pair.
+    return implementedEarnedSlot(context.mode,base,heroId,offer.earnedTier) ? 'admitted' : 'unimplemented';
   }
   if (heroId === 'ranger') {
     const l4Candidate=isRangerL4(candidateId), l6Candidate=isRangerL6(candidateId), l8Candidate=isRangerL8(candidateId);
@@ -327,21 +346,6 @@ export function projectSyntheticMageShieldBattle(admission: BattleAdmission | nu
     ? projectBattle(admission,source,base,'shield') : null;
 }
 
-/** Mechanics-only witness for the confirmed spell; Mage L6 still needs a complete pair. */
-export function projectSyntheticFireballBattle(admission:BattleAdmission|null,source:BattleSource,base:ContentCatalog,loadout?:BattleLoadout) {
-  return isEntryPhase(source) && mageL4Available(source.context.mode,base) &&
-    !Object.hasOwn(base.abilities,FIREBALL.id) && !Object.hasOwn(base,'classFeatFireball')
-    ? projectBattle(admission,source,base,'fireball',loadout) : null;
-}
-
-// The Haste trade uses the basic weapon profile, never a special attack.
-export function projectSyntheticHasteBattle(admission:BattleAdmission|null,source:BattleSource,base:ContentCatalog,loadout?:BattleLoadout) {
-  const basic=base.abilities['ability:basic_attack'];
-  return isEntryPhase(source) && mageL4Available(source.context.mode,base) &&
-    !Object.hasOwn(base.abilities,HASTE.id) && basic?.kind==='attack' && basic.rangeMin===1 && basic.rangeMax===1
-    ? projectBattle(admission,source,base,'haste',loadout) : null;
-}
-
 function isEntryPhase(source: BattleSource) {
   return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
 }
@@ -365,9 +369,7 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
     if (!hero || hero.xp !== ledger.xp) return null;
     const learned: AbilityId[] = [...INITIAL[heroId]];
     for (const { candidateId, earnedTier } of ledger.picks) {
-      const fireballWitness=synthetic==='fireball' && heroId==='mage' && earnedTier===6 && candidateId===FIREBALL_CANDIDATE;
-      const hasteWitness=synthetic==='haste' && heroId==='mage' && earnedTier===6 && candidateId===HASTE_CANDIDATE;
-      if (!hasteWitness && !fireballWitness && !implementedEarnedSlot(context.mode,base,heroId,earnedTier)) return null;
+      if (!implementedEarnedSlot(context.mode,base,heroId,earnedTier)) return null;
       if (heroId==='fighter' && candidateId===WEAPON_SPECIALIZATION.id) {
         if (earnedTier!==8) return null;
         weaponSpecialization=true;
@@ -385,9 +387,8 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
         continue; // The passive deliberately never appears in the action list.
       }
       const witnessAction = synthetic==='frost-snare' ? projectedFrostSnare(base,heroId,candidateId)
-        : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id
-        : fireballWitness ? FIREBALL.id : hasteWitness ? HASTE.id : null;
-      const keepsQualifiedActions = heroId!=='mage' || !synthetic || synthetic==='fireball' || synthetic==='haste';
+        : synthetic==='shield' && heroId==='mage' && candidateId===MAGE_SHIELD_CANDIDATE ? MAGE_SHIELD.id : null;
+      const keepsQualifiedActions = heroId!=='mage' || !synthetic;
       const action = witnessAction ?? (keepsQualifiedActions ? regularAction : null);
       if (witnessAction) projectedSynthetic = true;
       // Unknown implementations must not make a saved choice disappear; new

@@ -1,3 +1,5 @@
+import { FIREBALL, FIREBALL_CANDIDATE } from '../domain/fireball';
+import { HASTE, HASTE_CANDIDATE } from '../domain/haste';
 import { BARKSKIN_CANDIDATE } from '../domain/barkskin';
 import { SPIKE_GROWTH_CANDIDATE } from '../domain/spikeGrowth';
 import { dungeonContent } from '../content/dungeon';
@@ -106,6 +108,18 @@ const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' 
     kind:'Active', timing:'One action, once per battle. Keeps normal movement.',
     targeting:'Visible grass 1–4 tiles away and its eligible cardinal neighbors. Allies, enemies and the caster can all be hurt.',
     limits:'Dry battlefields may offer no legal cast. Standing still or being pushed does not trigger the spikes.',
+  },
+  [FIREBALL_CANDIDATE]: {
+    effect:`Roll ${FIREBALL.damageDice}d${FIREBALL.damageDie} fire for all creatures in the blast. Each affected creature makes a Dexterity save (DC ${FIREBALL.dc}) for half damage.`,
+    kind:'Active', timing:'One action, once per battle. Keeps normal movement.',
+    targeting:`Visible ground ${FIREBALL.rangeMin}–${FIREBALL.rangeMax} tiles away; the blast spreads up to ${FIREBALL.radius} tiles, blocked by walls.`,
+    limits:'Can harm allies and the caster. Review the affected tiles and creatures before confirming.',
+  },
+  [HASTE_CANDIDATE]: {
+    effect:`Give +${HASTE.movementBonus} movement, +${HASTE.attackBonus} to attack rolls and +${HASTE.armorBonus} AC for the recipient’s next ${HASTE.turns} turns.`,
+    kind:'Active', timing:'One action, once per battle. Keeps the Mage’s movement when cast.',
+    targeting:`The Mage or one living ally up to ${HASTE.rangeMax} tiles away in line of sight.`,
+    limits:'After a basic attack, give up unused movement for a second basic attack. No additional spells or specials.',
   },
   'class-feat:mage:frost-snare': {
     effect:'Stop the enemy’s ordinary movement until its next turn ends.',

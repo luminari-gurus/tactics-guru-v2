@@ -3,7 +3,7 @@ import { BattleSession } from '../../src/app/BattleSession';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog, MapRecord, TerrainId } from '../../src/content/types';
 import { contentVersion, readBattleState, readReplay } from '../../src/domain/battle';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticHasteBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { previewAbility, previewHaste, previewAttack } from '../../src/domain/combat';
@@ -70,7 +70,7 @@ function witness(pick:typeof HASTE_CANDIDATE|'class-feat:mage:fireball'|null=HAS
 }
 function fixture(seed=19,base=authored(),hp?:Health,cleave=false) {
   const {admission,source}=witness(HASTE_CANDIDATE,hp,cleave);
-  const projected=projectSyntheticHasteBattle(admission,source,base);assert(projected);
+  const projected=projectClassFeatBattle(admission,source,base);assert(projected);
   const {catalog}=projected;
   const initial=initializeDungeonBattle(mapId,seed,catalog,projected.party,ownership,false);assert(initial);
   return {catalog,initial};
@@ -88,23 +88,25 @@ function until(state:BattleState,id:number,catalog:ContentCatalog,history:Comman
   throw Error('No living actor');
 }
 
-it('issues only the exact synthetic Mage L6 choice and keeps the ordinary incomplete slot, peer and foreign scopes closed',()=>{
+it('issues only the exact saved Mage L6 choice, not a pending, opposite, copied or foreign choice',()=>{
   const base=authored(), {admission,source}=witness(), pending=witness(null), other=witness('class-feat:mage:fireball');
-  expect(admitClassFeatCombatOption(admission,source.context,base,'mage',HASTE_CANDIDATE,pending.source.featText)).toBe('unimplemented');
-  expect(admitClassFeatCombatOption(admission,source.context,base,'mage','class-feat:mage:fireball',pending.source.featText)).toBe('unimplemented');
-  expect(projectClassFeatBattle(admission,source,base)).toBeNull();
-  expect(projectSyntheticHasteBattle(pending.admission,pending.source,base)).toBeNull();
-  expect(projectSyntheticHasteBattle(other.admission,other.source,base)).toBeNull();
+  expect(admitClassFeatCombatOption(admission,source.context,base,'mage',HASTE_CANDIDATE,pending.source.featText)).toBe('admitted');
+  expect(admitClassFeatCombatOption(admission,source.context,base,'mage','class-feat:mage:fireball',pending.source.featText)).toBe('admitted');
+  const unpicked=projectClassFeatBattle(pending.admission,pending.source,base);assert(unpicked);
+  expect(unpicked.catalog.abilities[HASTE.id]).toBeUndefined();
+  const peer=projectClassFeatBattle(other.admission,other.source,base);assert(peer);
+  expect(peer.catalog.abilities[HASTE.id]).toBeUndefined();
+  expect(peer.catalog.abilities['ability:fireball']).toBeDefined();
   for(const rejected of [null,{...admission,runId:'other'},{...admission,revision:8},{...admission,checkpoint:'other'}])
-    expect(projectSyntheticHasteBattle(rejected,source,base)).toBeNull();
-  expect(projectSyntheticHasteBattle(admission,{...source,phase:'reward'},base)).toBeNull();
-  expect(projectSyntheticHasteBattle(admission,{...source,hasActiveBattle:true},base)).toBeNull();
-  expect(projectSyntheticHasteBattle({...admission,mode:'short-run'},{...source,context:{...source.context,mode:'short-run'}},base)).toBeNull();
-  expect(projectSyntheticHasteBattle(admission,source,{...base,abilities:{...base.abilities,[HASTE.id]:HASTE}})).toBeNull();
+    expect(projectClassFeatBattle(rejected,source,base)).toBeNull();
+  expect(projectClassFeatBattle(admission,{...source,phase:'reward'},base)).toBeNull();
+  expect(projectClassFeatBattle(admission,{...source,hasActiveBattle:true},base)).toBeNull();
+  expect(projectClassFeatBattle({...admission,mode:'short-run'},{...source,context:{...source.context,mode:'short-run'}},base)).toBeNull();
+  expect(projectClassFeatBattle(admission,source,{...base,abilities:{...base.abilities,[HASTE.id]:HASTE}})).toBeNull();
   const altered={...base.abilities['ability:basic_attack'],rangeMax:4};
-  expect(projectSyntheticHasteBattle(admission,source,{...base,abilities:{...base.abilities,[altered.id]:altered}})).toBeNull();
+  expect(projectClassFeatBattle(admission,source,{...base,abilities:{...base.abilities,[altered.id]:altered}})).toBeNull();
   const checkpoint='another-issued-checkpoint';
-  const reissued=projectSyntheticHasteBattle({...admission,checkpoint},{...source,checkpoint},base);assert(reissued);
+  const reissued=projectClassFeatBattle({...admission,checkpoint},{...source,checkpoint},base);assert(reissued);
   const {catalog,initial}=fixture();
   expect(scopedHasteProfile(catalog)).toBe(HASTE);
   expect(catalog.abilities[MAGE_SHIELD.id]).toBe(MAGE_SHIELD);
