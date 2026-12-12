@@ -4,7 +4,9 @@ import { activeSpikeGrowthCells, SPIKE_GROWTH } from '../domain/spikeGrowth';
 import type { Threat } from '../domain/threat';
 import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
 import { saveFaceCounts } from '../domain/combat';
-import type { AbilityId, CellPosition } from '../content/types';
+import type { Ability, AbilityId, CellPosition, ContentCatalog } from '../content/types';
+import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from '../domain/fighterL4Scope';
+import { hasShape } from '../domain/validation';
 import type { AttackBonusBreakdown, AttackModifier, BattleEvent, BattleState, PhysicalDamage, UnitState, Command } from '../domain/types';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
 import { previewMovement } from '../domain/grid';
@@ -41,6 +43,21 @@ export function soundStatusText(snapshot:BattleAudioSnapshot):string {
   const label=soundStatusLabels[snapshot.status];
   if(snapshot.error) return `${label}: ${snapshot.error}`;
   return snapshot.status==='blocked'&&snapshot.cause?`${label}: ${soundCauseReasons[snapshot.cause]}`:label;
+}
+/** Display copy only. Combat and Party keep their own independent admission checks. */
+export function battleAbilityProgressionHints(catalog:ContentCatalog, actor:UnitState, abilities:readonly Ability[], chosen?:Ability) {
+  // Early encounters may pass a cloned catalog, even before the first pick.
+  const { classFeatBattle:scope } = catalog as ContentCatalog & { readonly classFeatBattle?:unknown };
+  if (Object.hasOwn(catalog,'classFeatBattle') && hasShape(scope,['version','mode','runId','revision']) &&
+      scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW && scope.mode==='local-dungeon') {
+    return {level:'', progression:actor.side==='player'?' · When you earn a class feat choice, make it in Party between battles':''};
+  }
+  const level=chosen?.requiredLevel?` · unlock level ${chosen.requiredLevel}`:'';
+  const progression=actor.defId==='fighter'?' · Second Wind unlocks at level 2; Taunt at level 3':
+    actor.defId==='ranger'?' · Mark Target unlocks at level 2; Pinning Shot at level 3':
+    actor.defId==='mage' && !abilities.some(a=>a.kind==='fireball' || a.kind==='haste')
+      ?' · Arc Bolt consolidated into Magic Missile (level 1); Frost Snare unlocks at level 3':'';
+  return {level, progression};
 }
 export function shortcutHint(control: HTMLElement, key: string, label: string) {
   const hint=key==='Escape'?key:key.toUpperCase();
@@ -622,12 +639,10 @@ export class BattleHud {
       if(keys.length)shortcutHint(button,keys.join(' '),displayName(ability.id));
       else {button.removeAttribute('aria-keyshortcuts');button.removeAttribute('title');}
     }
-    this.root.querySelector('#battle-ability-info')!.textContent=chosen
-      ? `${!enabled?locked+' ':displayActor.hasActed?'Action spent. ':''}Range ${chosen.rangeMin}–${chosen.rangeMax} · ${chosen.kind==='weakeningHex'?`Hostile target · Will save vs DC ${10+displayInfo.def.stats.power} · −2 accuracy on failure until target turn end or source/target defeat`:chosen.kind==='healGoblin'?'Living injured goblin ally · heal up to 4 HP · no self heal or revival · no roll':chosen.kind==='secondWind'?`Self only · heal up to ${chosen.healBase+displayInfo.def.stats.power} HP · ${displayActor.secondWindUsed?'0':'1'}/1 use this battle · no roll`:chosen.kind==='taunt'?'Hostile target · forced target until its next turn ends · no roll':chosen.kind==='markTarget'?'Hostile target · +2 on next player attack roll, consumed even on miss · no damage or roll':chosen.kind==='pinningShot'||chosen.kind==='frostSnare'?'Hostile target · blocks movement until its next turn ends or source/target defeat · no damage or roll':chosen.kind==='totalDefense'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.dodgeBonus} dodge AC until your next turn`:chosen.kind==='mageShield'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.shieldBonus} AC and blocks Magic Missile · ${displayActor.mageShield?'0':'1'}/1 cast this battle`:chosen.kind==='falseLife'?`Self only · separate temporary HP · ${displayActor.falseLifeHp===undefined?'1':'0'}/1 use this battle`:chosen.kind==='haste'?`Self or one living ally in sight · +2 movement, +1 to attack rolls and AC for the next two turns · ${displayActor.hasteCast?'0':'1'}/1 cast this battle`:chosen.kind==='barkskin'?`Self or one adjacent living ally · +2 natural armor AC through this battle · ${displayActor.barkskinCastRound===undefined?'1':'0'}/1 use this battle`:chosen.kind==='fireball'?`Visible tile · radius ${chosen.radius}, blocked by walls · ${chosen.damageDice}d${chosen.damageDie} fire to both sides · Dexterity DC ${chosen.dc} for half · ${displayActor.fireballCastRound===undefined?'1':'0'}/1 cast this battle`:chosen.kind==='spikeGrowth'?`Vegetated ground · hazardous to both sides · ${displayActor.spikeGrowth?'0':'1'}/1 cast this battle`:chosen.kind==='magicMissile'?'Living target, including allies · automatic force damage':chosen.kind==='guardedAttack'?'Hostile target · −2 attack / +2 AC until next turn':chosen.kind==='rapidShot'?'Two rolls against one enemy · Mark applies to arrow 1 only':'Hostile target · attack roll'}${chosen.requiredLevel?` · unlock level ${chosen.requiredLevel}`:''} · uses ${chosen.kind==='rapidShot'?'movement and action':'action'}`
-      : 'No owned abilities';
-    if(displayActor.defId==='fighter')this.root.querySelector('#battle-ability-info')!.textContent+=' · Second Wind unlocks at level 2; Taunt at level 3';
-    if(displayActor.defId==='ranger')this.root.querySelector('#battle-ability-info')!.textContent+=' · Mark Target unlocks at level 2; Pinning Shot at level 3';
-    if(displayActor.defId==='mage' && !abilities.some(a=>a.kind==='fireball' || a.kind==='haste'))this.root.querySelector('#battle-ability-info')!.textContent+=' · Arc Bolt consolidated into Magic Missile (level 1); Frost Snare unlocks at level 3';
+    const progressionHints=battleAbilityProgressionHints(s.catalog,displayActor,abilities,chosen);
+    this.root.querySelector('#battle-ability-info')!.textContent=(chosen
+      ? `${!enabled?locked+' ':displayActor.hasActed?'Action spent. ':''}Range ${chosen.rangeMin}–${chosen.rangeMax} · ${chosen.kind==='weakeningHex'?`Hostile target · Will save vs DC ${10+displayInfo.def.stats.power} · −2 accuracy on failure until target turn end or source/target defeat`:chosen.kind==='healGoblin'?'Living injured goblin ally · heal up to 4 HP · no self heal or revival · no roll':chosen.kind==='secondWind'?`Self only · heal up to ${chosen.healBase+displayInfo.def.stats.power} HP · ${displayActor.secondWindUsed?'0':'1'}/1 use this battle · no roll`:chosen.kind==='taunt'?'Hostile target · forced target until its next turn ends · no roll':chosen.kind==='markTarget'?'Hostile target · +2 on next player attack roll, consumed even on miss · no damage or roll':chosen.kind==='pinningShot'||chosen.kind==='frostSnare'?'Hostile target · blocks movement until its next turn ends or source/target defeat · no damage or roll':chosen.kind==='totalDefense'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.dodgeBonus} dodge AC until your next turn`:chosen.kind==='mageShield'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.shieldBonus} AC and blocks Magic Missile · ${displayActor.mageShield?'0':'1'}/1 cast this battle`:chosen.kind==='falseLife'?`Self only · separate temporary HP · ${displayActor.falseLifeHp===undefined?'1':'0'}/1 use this battle`:chosen.kind==='haste'?`Self or one living ally in sight · +2 movement, +1 to attack rolls and AC for the next two turns · ${displayActor.hasteCast?'0':'1'}/1 cast this battle`:chosen.kind==='barkskin'?`Self or one adjacent living ally · +2 natural armor AC through this battle · ${displayActor.barkskinCastRound===undefined?'1':'0'}/1 use this battle`:chosen.kind==='fireball'?`Visible tile · radius ${chosen.radius}, blocked by walls · ${chosen.damageDice}d${chosen.damageDie} fire to both sides · Dexterity DC ${chosen.dc} for half · ${displayActor.fireballCastRound===undefined?'1':'0'}/1 cast this battle`:chosen.kind==='spikeGrowth'?`Vegetated ground · hazardous to both sides · ${displayActor.spikeGrowth?'0':'1'}/1 cast this battle`:chosen.kind==='magicMissile'?'Living target, including allies · automatic force damage':chosen.kind==='guardedAttack'?'Hostile target · −2 attack / +2 AC until next turn':chosen.kind==='rapidShot'?'Two rolls against one enemy · Mark applies to arrow 1 only':'Hostile target · attack roll'}${progressionHints.level} · uses ${chosen.kind==='rapidShot'?'movement and action':'action'}`
+      : 'No owned abilities')+progressionHints.progression;
     if(chosen?.kind==='secondWind')this.root.querySelector('#battle-ability-info')!.textContent+=displayActor.secondWindUsed?' · Use exhausted':displayActor.hp===displayInfo.def.stats.maxHp?' · Full health':'';
     this.root.querySelectorAll<HTMLButtonElement>('[data-action]').forEach(b=>{
       if (b===strike) {
