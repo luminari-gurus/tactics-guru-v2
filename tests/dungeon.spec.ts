@@ -2421,10 +2421,16 @@ test('Dungeon tutorial: play both encounters, heal, descend and reload completio
  }
  await expect(page.locator('#dungeon-stair-descend')).toContainText('unlocked');
  if(isMobile)await expect.poll(async()=> (await snapshot(page)).floors[0].position).toBe(exit-1);
+ await activate(page.getByRole('button',{name:'Enable music'}));
+ const soundtrack=page.locator('#dungeon-music-status');
+ await expect(soundtrack).toHaveText('Music playing');
  await walkDungeon(page,exit,mode);
  await expect(page.locator('#tutorial-complete')).toBeVisible();
+ await expect(soundtrack).toBeHidden();
+ await expect(page.locator('#dungeon-screen audio')).toHaveCount(0);
  await page.reload();
  await expect(page.locator('#tutorial-complete')).toBeVisible();
+ await expect(soundtrack).toBeHidden();
  await activate(page.getByRole('link',{name:'Main menu'}));
  await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeEnabled({enabled:!isMobile});
  expect(await regularDungeonSlots(page)).toEqual(regular);

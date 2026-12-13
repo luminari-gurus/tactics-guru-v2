@@ -232,7 +232,7 @@ if(ordinary){
 
 const music = mountDungeonMusic(explorationTools, automaticStepEvents.signal);
 function syncMusic(state = session.snapshot) {
- const exploring = live && !playing && !loading && !loadError && !replacing && !startup && !defeatScreen && session.phase === 'ready';
+ const exploring = live && !session.tutorialComplete && !playing && !loading && !loadError && !replacing && !startup && !defeatScreen && session.phase === 'ready';
  music(exploring ? floorMusic(state.seed, state.depth) : null, dialogs.open);
 }
 explorationTools.append(returnLink());
