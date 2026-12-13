@@ -2,6 +2,11 @@ import { assert, expect, it } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
+import { planEnemyTurn, runEnemyTurn } from '../../src/domain/ai';
+import { battleEntryCost, battleLineOfSightBlocked } from '../../src/domain/battleTerrain';
+import { routeDistances } from '../../src/domain/routes';
+import { enemyThreats } from '../../src/domain/threat';
+import { hoverPreview } from '../../src/ui/targetPreview';
 import { readBattleState } from '../../src/domain/battle';
 import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticIceStormBattle, projectSyntheticSolidFogBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
@@ -164,4 +169,66 @@ it('clears the marker when combat ends before expiry',()=>{
   expect(result.state.outcome).toBe('playerWin');
   expect(result.state.units.every(unit=>!Object.hasOwn(unit,'solidFog'))).toBe(true);
   expect(result.events.at(-1)).toEqual({type:'battleEnded',outcome:'playerWin'});
+});
+
+it('charges full uphill entry once but not a direct exit, for both preview and recorded movement',()=>{
+  const uphill={...base,maps:{...base.maps,[mapId]:{...base.maps[mapId],cells:base.maps[mapId].cells.map(tile=>
+    tile.x===center.x && tile.y===center.y ? {...tile,elevation:1} : tile)}}};
+  const {ready,catalog,use}=fixture(25,uphill);
+  expect(previewMove(ready,move,catalog)).toMatchObject({ok:true,cost:2});
+  const fogged=use(ready,cast).state;
+  expect(previewMove(fogged,move,catalog)).toMatchObject({ok:true,cost:4});
+  const exit={...move,to:xy(1,1)};
+  expect(previewMove(fogged,exit,catalog)).toMatchObject({ok:true,cost:1});
+  const moved=use(fogged,exit);
+  expect(moved.events.map(event=>event.type)).toEqual(['moved']);
+  expect(moved.state.rng).toEqual(ready.rng);
+  expect(moved.state.units.map(unit=>unit.hp)).toEqual(ready.units.map(unit=>unit.hp));
+  // Reverse pursuit still charges the forward destination for uphill entry.
+  const stats={move:5,jump:1}, cost=battleEntryCost(fogged,catalog);
+  const map=catalog.maps[mapId], origin=xy(1,2);
+  expect(routeDistances(map,catalog,stats,origin,new Set(),false,cost).get('2,2')).toBe(4);
+  expect(routeDistances(map,catalog,stats,center,new Set(),true,cost).get('1,2')).toBe(4);
+  expect(routeDistances(map,catalog,stats,origin,new Set(),true,cost).get('2,2')).toBe(2);
+});
+
+it('blocks crossing shots in combat, planned actions, AI and hover until exact expiry',()=>{
+  const corridor:MapRecord={...base.maps[mapId],width:16,height:1,
+    cells:Array.from({length:16},(_,x)=>({x,y:0,elevation:0,terrainId:'grass'})),
+    spawns:[{id:1,side:'heroes',unitId:'fighter',x:0,y:0},{id:2,side:'heroes',unitId:'ranger',x:15,y:0},
+      {id:3,side:'heroes',unitId:'mage',x:1,y:0},{id:4,side:'enemies',unitId:'goblin_archer',x:5,y:0}]};
+  const archer=base.enemies.goblin_archer;
+  const content={...base,maps:{...base.maps,[mapId]:corridor},
+    enemies:{...base.enemies,goblin_archer:{...archer,stats:{...archer.stats,move:2}}}};
+  const {ready,catalog,use,wait}=fixture(25,content);
+  const burst={...cast,target:{cell:xy(3,0)}};
+  const mageCell=xy(1,0), archerCell=xy(5,0);
+  const missile={type:'useAbility',unitId:3,abilityId:'ability:magic_missile',target:{unitId:4}} as const;
+  const bow={type:'useAbility',unitId:4,abilityId:'ability:shortbow_shot',target:{unitId:3}} as const;
+  expect(previewAbility(ready,missile,catalog).ok).toBe(true);
+  expect(enemyThreats(ready,catalog)).toMatchObject({ok:true,targets:expect.arrayContaining([3])});
+  const castState=use(ready,burst).state;
+  expect(battleLineOfSightBlocked(catalog,castState,mageCell,archerCell)).toBe(true);
+  expect(battleLineOfSightBlocked(catalog,castState,archerCell,mageCell)).toBe(true);
+  expect(battleLineOfSightBlocked(catalog,castState,mageCell,xy(2,0))).toBe(false);
+  expect(battleLineOfSightBlocked(catalog,castState,xy(2,0),archerCell)).toBe(true);
+  const forecasts=enemyThreats(castState,catalog); assert(forecasts.ok);
+  expect(forecasts.targets).not.toContain(3);
+  let current=castState;
+  do {current=wait(current).state;} while(activeId(current)!==4);
+  const blocked={ok:false,reason:'blockedLos'};
+  expect(previewAbility(current,bow,catalog)).toEqual(blocked);
+  expect(dispatch(current,bow,catalog)).toEqual(blocked);
+  const plan=planEnemyTurn(current,4,catalog);assert(plan.ok);
+  expect(plan.commands.some(command=>command.type==='useAbility')).toBe(false);
+  expect(runEnemyTurn(current,4,catalog)).toMatchObject({ok:true,commands:plan.commands});
+  do {current=wait(current).state;} while(activeId(current)!==3);
+  const session=new BattleSession(catalog,current,current.seed,undefined,true);
+  expect(hoverPreview(session,mageCell)?.cells).not.toContainEqual(archerCell);
+  expect(previewAbility(current,missile,catalog)).toEqual(blocked);
+  expect(previewTacticalPlan(current,{...move,to:xy(2,0)},missile,catalog)).toEqual(blocked);
+  do {current=wait(current).state;} while(activeId(current)!==3);
+  expect(activeSolidFogCast(current,catalog)).toBeUndefined();
+  expect(previewAbility(current,missile,catalog).ok).toBe(true);
+  expect(enemyThreats(current,catalog)).toMatchObject({ok:true,targets:expect.arrayContaining([3])});
 });

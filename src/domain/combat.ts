@@ -25,7 +25,8 @@ import { pointBlankShotBonus } from './pointBlankShot';
 import { rollDie } from './rng';
 import { RAPID_SHOT } from './rapidShot';
 import { SCORCHING_RAY, scopedScorchingRayProfile } from './scorchingRay';
-import { lineOfSightBlocked, manhattanDistance } from './targeting';
+import { battleLineOfSightBlocked } from './battleTerrain';
+import { manhattanDistance } from './targeting';
 import { proneMeleePenalty, scopedTrippingStrikeProfile, trippingStrikeImmune } from './trippingStrike';
 import { scopedTotalDefenseProfile } from './totalDefense';
 import { weaponSpecializationDamage } from './weaponSpecialization';
@@ -106,7 +107,7 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
   const origin = charge ? {...actor,cell:charge.command.to} : actor;
   const distance = manhattanDistance(origin.cell, target.cell);
   if (distance < profile.rangeMin || distance > profile.rangeMax) return { ok: false, reason: 'outOfRange' };
-  if (lineOfSightBlocked(catalog, snapshot.mapId, origin.cell, target.cell)) return { ok: false, reason: 'blockedLos' };
+  if (battleLineOfSightBlocked(catalog,snapshot,origin.cell, target.cell)) return { ok: false, reason: 'blockedLos' };
   const rise = elevation(catalog, snapshot, origin) - elevation(catalog, snapshot, target);
   const height = rise > 0 ? HEIGHT_ATTACK_MODIFIER : rise < 0 ? -HEIGHT_ATTACK_MODIFIER : 0;
   const trade = profile.kind === 'powerAttack' ? profile.trade : 0;
@@ -410,7 +411,7 @@ export function previewMagicMissile(state: unknown, input: unknown, catalog: Con
     const distance = manhattanDistance(actor.cell, target.cell);
     if (distance < profile.rangeMin || distance > profile.rangeMax)
       return { ok: false, reason: 'outOfRange' };
-    if (lineOfSightBlocked(catalog, snapshot.mapId, actor.cell, target.cell)) return { ok: false, reason: 'blockedLos' };
+    if (battleLineOfSightBlocked(catalog,snapshot,actor.cell, target.cell)) return { ok: false, reason: 'blockedLos' };
     if (targets.some(other => manhattanDistance(other.cell, target.cell) > MAGIC_MISSILE.targetSpread))
       return { ok: false, reason: 'targetsTooFarApart' };
     targets.push(target);
@@ -488,7 +489,7 @@ export function previewFighterAbility(state: unknown, input: unknown, catalog: C
   }
   if(target.side===actor.side)return {ok:false,reason:'sameSide'};
   if(manhattanDistance(actor.cell,target.cell)!==profile.rangeMax)return {ok:false,reason:'outOfRange'};
-  if(lineOfSightBlocked(catalog,snapshot.mapId,actor.cell,target.cell))return {ok:false,reason:'blockedLos'};
+  if(battleLineOfSightBlocked(catalog,snapshot,actor.cell,target.cell))return {ok:false,reason:'blockedLos'};
   return {ok:true,kind:'taunt',command,targetId:target.id,sourceId:actor.id};
 }
 export type TotalDefensePreview = { readonly ok: true; readonly kind: 'totalDefense'; readonly dodgeBonus: 4;
@@ -531,7 +532,7 @@ function alliedTarget(snapshot:BattleState,caster:UnitState,command:AttackPrevie
   if (target.side!==caster.side) return {ok:false,reason:'ineligibleAlly'};
   const distance=manhattanDistance(caster.cell,target.cell);
   if (distance<profile.rangeMin || distance>profile.rangeMax) return {ok:false,reason:'outOfRange'};
-  if (lineOfSightBlocked(catalog,snapshot.mapId,caster.cell,target.cell)) return {ok:false,reason:'blockedLos'};
+  if (battleLineOfSightBlocked(catalog,snapshot,caster.cell,target.cell)) return {ok:false,reason:'blockedLos'};
   return target;
 }
 
@@ -681,7 +682,7 @@ export function previewDrivingBash(state: unknown, input: unknown, catalog: Cont
   if (target.hp===0) return {ok:false,reason:'targetDefeated'};
   if (target.side===actor.side) return {ok:false,reason:'sameSide'};
   if (manhattanDistance(actor.cell,target.cell)!==profile.rangeMax) return {ok:false,reason:'outOfRange'};
-  if (lineOfSightBlocked(catalog,snapshot.mapId,actor.cell,target.cell)) return {ok:false,reason:'blockedLos'};
+  if (battleLineOfSightBlocked(catalog,snapshot,actor.cell,target.cell)) return {ok:false,reason:'blockedLos'};
   const push=previewPush(snapshot,actor,target,catalog);
   if (!push.ok) return {ok:false,reason:blockedDriveReason[push.reason]};
   return {ok:true,kind:'drivingBash',command,targetId:target.id,
@@ -726,7 +727,7 @@ export function previewTrippingStrike(state: unknown, input: unknown, catalog: C
   if (target.hp===0) return {ok:false,reason:'targetDefeated'};
   if (target.side===actor.side) return {ok:false,reason:'sameSide'};
   if (manhattanDistance(actor.cell,target.cell)!==profile.rangeMax) return {ok:false,reason:'outOfRange'};
-  if (lineOfSightBlocked(catalog,snapshot.mapId,actor.cell,target.cell)) return {ok:false,reason:'blockedLos'};
+  if (battleLineOfSightBlocked(catalog,snapshot,actor.cell,target.cell)) return {ok:false,reason:'blockedLos'};
   if (trippingStrikeImmune(target,catalog)) return {ok:false,reason:'immune'};
   if (target.prone) return {ok:false,reason:'alreadyProne'};
   if (actor.trippingStrikeUsed) return {ok:false,reason:'useExhausted'};
@@ -768,7 +769,7 @@ export function previewFireball(state:unknown,input:unknown,catalog:ContentCatal
   if(center.x>=map.width || center.y>=map.height)return {ok:false,reason:'outOfBounds'} as const;
   const range=manhattanDistance(caster.cell,center);
   if(range<profile.rangeMin || range>profile.rangeMax)return {ok:false,reason:'outOfRange'} as const;
-  if(lineOfSightBlocked(catalog,snapshot.mapId,caster.cell,center))return {ok:false,reason:'blockedLos'} as const;
+  if(battleLineOfSightBlocked(catalog,snapshot,caster.cell,center))return {ok:false,reason:'blockedLos'} as const;
   const cells=fireballCells(map,catalog,center);
   if(!cells.length)return {ok:false,reason:'blockedBlastCenter'} as const;
   const {dc,damageDice,damageDie,damageType}=profile;
@@ -832,6 +833,8 @@ function checkedIceStorm(state:unknown,input:unknown,catalog:ContentCatalog) {
   if (caster.side!=='player' || caster.defId!=='mage') return {ok:false,reason:'abilityNotOwned'} as const;
   if (!('cell' in command.target)) return {ok:false,reason:'wrongTargetKind'} as const;
   const plan=planIceStorm(snapshot,catalog,caster,command.target.cell,caster.iceStorm);
+  if (plan.ok && battleLineOfSightBlocked(catalog,snapshot,caster.cell,command.target.cell))
+    return {ok:false,reason:'blockedLos'} as const;
   return plan.ok ? {ok:true,snapshot,command,plan} as const : plan;
 }
 
@@ -884,6 +887,8 @@ function checkedSolidFog(state:unknown,input:unknown,catalog:ContentCatalog) {
   if (caster.side!=='player' || caster.defId!=='mage') return {ok:false,reason:'abilityNotOwned'} as const;
   if (!('cell' in command.target)) return {ok:false,reason:'wrongTargetKind'} as const;
   const plan=planSolidFog(snapshot,catalog,caster,command.target.cell,caster.solidFog);
+  if (plan.ok && battleLineOfSightBlocked(catalog,snapshot,caster.cell,command.target.cell))
+    return {ok:false,reason:'blockedLos'} as const;
   return plan.ok ? {ok:true,snapshot,command,plan} as const : plan;
 }
 
@@ -918,7 +923,7 @@ export function previewSpikeGrowth(state:unknown,input:unknown,catalog:ContentCa
   if (center.x>=map.width || center.y>=map.height) return {ok:false,reason:'outOfBounds'} as const;
   const range=manhattanDistance(caster.cell,center);
   if (range<profile.rangeMin || range>profile.rangeMax) return {ok:false,reason:'outOfRange'} as const;
-  if (lineOfSightBlocked(catalog,snapshot.mapId,caster.cell,center)) return {ok:false,reason:'blockedLos'} as const;
+  if (battleLineOfSightBlocked(catalog,snapshot,caster.cell,center)) return {ok:false,reason:'blockedLos'} as const;
   const cells=spikeGrowthCells(map,catalog,center);
   return cells.length ? {ok:true,kind:'spikeGrowth',command,center,cells,die:profile.die,dc:profile.dc,duration:profile.duration} as const
     : {ok:false,reason:'noVegetation'} as const;
@@ -959,7 +964,7 @@ export function previewEntangle(state: unknown, input: unknown, catalog: Content
   if (!center) return {ok:false,reason:'outOfBounds'};
   const range=manhattanDistance(caster.cell,cell);
   if (range<profile.rangeMin || range>profile.rangeMax) return {ok:false,reason:'outOfRange'};
-  if (lineOfSightBlocked(catalog,snapshot.mapId,caster.cell,cell)) return {ok:false,reason:'blockedLos'};
+  if (battleLineOfSightBlocked(catalog,snapshot,caster.cell,cell)) return {ok:false,reason:'blockedLos'};
   if (!isEntangleVegetation(center.terrainId)) return {ok:false,reason:'noVegetation'};
   const cells=entangleCells(map,cell), {dc}=profile;
   const targets=snapshot.units.filter(unit=>unit.hp>0 && cells.some(tile=>manhattanDistance(tile,unit.cell)===0))
@@ -1065,7 +1070,7 @@ export function previewSupportAbility(state: unknown, input: unknown, catalog: C
   }
   const distance = manhattanDistance(actor.cell, target.cell);
   if (distance < profile.rangeMin || distance > profile.rangeMax) return { ok: false, reason: 'outOfRange' };
-  if (lineOfSightBlocked(catalog, snapshot.mapId, actor.cell, target.cell)) return { ok: false, reason: 'blockedLos' };
+  if (battleLineOfSightBlocked(catalog,snapshot,actor.cell, target.cell)) return { ok: false, reason: 'blockedLos' };
   const base = { ok: true as const, command, sourceId: actor.id, targetId: target.id };
   if (profile.kind === 'healGoblin') {
     const healing = Math.min(profile.healAmount, stats(catalog, target).maxHp - target.hp);
@@ -1125,7 +1130,7 @@ export function previewControlAbility(state: unknown, input: unknown, catalog: C
   if (target.side === actor.side) return { ok: false, reason: 'sameSide' };
   const distance = manhattanDistance(actor.cell, target.cell);
   if (distance < profile.rangeMin || distance > profile.rangeMax) return { ok: false, reason: 'outOfRange' };
-  if (lineOfSightBlocked(catalog, snapshot.mapId, actor.cell, target.cell)) return { ok: false, reason: 'blockedLos' };
+  if (battleLineOfSightBlocked(catalog,snapshot,actor.cell, target.cell)) return { ok: false, reason: 'blockedLos' };
   if (profile.kind !== 'markTarget' && target.movementBlock !== undefined) return { ok: false, reason: 'alreadyImmobilized' };
   return { ok: true, command, targetId: target.id, sourceId: actor.id, kind: profile.kind };
 }

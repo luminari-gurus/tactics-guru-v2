@@ -1,6 +1,6 @@
 import { activeHaste, closeStrikeWindow } from './haste';
 import { absorbDamage, appendDamage, releaseTerminalScopedEffects } from './battleDamage';
-import { activeIceStormCast, iceStormCells, iceStormEntryCost } from './iceStorm';
+import { battleEntryCost } from './battleTerrain';
 import { activeSpikeGrowthCells, SPIKE_GROWTH } from './spikeGrowth';
 import { advanceBattleTurn } from './turnTransition';
 import { rollDie } from './rng';
@@ -26,8 +26,7 @@ function search(state: BattleState, unitId: number, catalog: ContentCatalog): Ma
   const mobility=haste ? {move:stats.move+haste.movementBonus,jump:stats.jump} : stats;
   const moveBudget=(unit.entangled?.effect==='slowed' || unit.spikeSlowRound!==undefined)?Math.floor(mobility.move/2):mobility.move;
   const tiles = new Map(map.cells.map(c => [key(c), c]));
-  const storm = activeIceStormCast(state,catalog);
-  const ice = storm ? iceStormCells(map,catalog,storm.center) : null;
+  const entryCost = battleEntryCost(state,catalog);
   const occupied = new Set(state.units.filter(u => u.hp > 0 && u.id !== unitId).map(u => key(u.cell)));
   const start = { cell: { ...unit.cell }, cost: 0, path: [{ ...unit.cell }] };
   const routes = new Map<string, Route>([[key(start.cell), start]]);
@@ -44,7 +43,7 @@ function search(state: BattleState, unitId: number, catalog: ContentCatalog): Ma
       const terrain = catalog.terrains[tile.terrainId];
       const edge = movementEdgeCost(from, tile, terrain, mobility);
       if (edge === null) continue;
-      const cost = current.cost + (ice ? iceStormEntryCost(edge,cell,ice) : edge);
+      const cost = current.cost + (entryCost?.(edge,cell) ?? edge);
       if (cost > moveBudget || cost >= (routes.get(key(cell))?.cost ?? Infinity)) continue;
       const route = { cell, cost, path: [...current.path, cell] };
       routes.set(key(cell), route); frontier.push(route);

@@ -4,7 +4,9 @@ import { previewCommand, readBattleState } from './battle';
 import { previewAttack, previewSupportAbility, type AttackPreview } from './combat';
 import { D20_SIDES, NATURAL_AUTO_MISS, NATURAL_CRITICAL } from './constants';
 import { previewMovePosition, previewMovement } from './grid';
-import { lineOfSightBlocked, manhattanDistance } from './targeting';
+import { battleEntryCost, battleLineOfSightBlocked } from './battleTerrain';
+import { activeSolidFogCells } from './solidFog';
+import { manhattanDistance } from './targeting';
 import { cellKey, routeDistances } from './routes';
 import { dispatch } from './turns';
 import type { BattleEvent, BattleState, Command, Rejection, UnitState } from './types';
@@ -117,12 +119,15 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
   const map = catalog.maps[state.mapId];
   const occupied = new Set(state.units.filter(u => u.hp > 0 && u.id !== actor.id).map(u => cellKey(u.cell)));
   const stats = catalog.enemies[actor.defId].stats;
-  const fromOrigin = routeDistances(map, catalog, stats, actor.cell, occupied);
+  const fog = activeSolidFogCells(state,catalog);
+  // Preserve existing Ice-only pursuit; with active fog price entries in both directions.
+  const entryCost = fog.length ? battleEntryCost(state,catalog,fog) : undefined;
+  const fromOrigin = routeDistances(map, catalog, stats, actor.cell, occupied, false, entryCost);
   const goals = [];
   for (const ability of abilities) for (const target of abilityTargets(ability)) for (const cell of map.cells) {
     const distance = manhattanDistance(cell, target.cell);
     if (occupied.has(cellKey(cell)) || !catalog.terrains[cell.terrainId].walkable || distance < ability.rangeMin ||
-      distance > ability.rangeMax || lineOfSightBlocked(catalog, map.id, cell, target.cell)) continue;
+      distance > ability.rangeMax || battleLineOfSightBlocked(catalog,state,cell,target.cell,fog)) continue;
     if (ability.kind !== 'attack' && ability.kind !== 'shieldBash' && supportScore({ ...state, units: state.units.map(u => u.id === unitId ? { ...u, cell: { x: cell.x, y: cell.y } } : u) },
       { type: 'useAbility', unitId, abilityId: ability.id, target: { unitId: target.id } }, target) <= 0) continue;
     const cost = fromOrigin.get(cellKey(cell));
@@ -131,7 +136,7 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
   goals.sort((a,b) => a.cost-b.cost || a.targetId-b.targetId || lexical(a.abilityId,b.abilityId) || a.cell.y-b.cell.y || a.cell.x-b.cell.x);
   const goal = goals[0];
   if (goal) {
-    const remaining = routeDistances(map, catalog, stats, goal.cell, occupied, true);
+    const remaining = routeDistances(map, catalog, stats, goal.cell, occupied,true,entryCost);
     const formationAt = (p: Position) => formationAccuracy(p.state.units.find(u => u.id === unitId)!, p.state.units);
     const closer = positions.filter(p => p.move && (remaining.get(cellKey(p.cell)) ?? Infinity) < goal.cost)
       .sort((a,b) => remaining.get(cellKey(a.cell))! - remaining.get(cellKey(b.cell))! ||
