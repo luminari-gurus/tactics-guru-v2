@@ -1097,6 +1097,59 @@ async function expectSavedBattle(page: Page, state: BattleState) {
  }).toEqual(state);
 }
 
+const quarryTest = test.extend({ pinDungeonSeed:918 });
+quarryTest('Quarry Berserker charges once, shows both effects and resumes through victory', {
+  tag:'@desktop-chromium-portrait-webkit',
+}, async ({page,isMobile})=>{
+  test.setTimeout(180_000);
+  await page.addInitScript(key=>localStorage.setItem(key,JSON.stringify({version:1,pace:'fast'})),COMBAT_PACE_KEY);
+  const activate=(control:Locator)=>isMobile?control.tap():control.click();
+  await page.goto('./');
+  await activate(page.getByRole('button',{name:'New Game',exact:true}));
+  await expect(page.locator('#dungeon-map')).toHaveAttribute('data-biome','quarry');
+  const dungeon=await snapshot(page), floor=dungeon.floors[0];
+  expect(dungeon.seed).toBe(919);
+  const patrol=floor.exploration.pois.find(p=>p.encounterSlot===0)!;
+  await walkDungeon(page,poiCell(patrol,floor.descriptor.size??20),isMobile?'touch':'keyboard');
+  const game=page.locator('#game');
+  await expect(game).toHaveAttribute('data-phase','player',{timeout:15_000});
+  const source=dungeonBattle(await snapshot(page))!;
+  expect(source.selection).toMatchObject({compositionId:'quarry_berserker'});
+  let resumed=false;
+  for (let i=0;i<50 && (await snapshot(page)).phase==='battle';i++) {
+    const before=await readSession(page);
+    const orc=before.state.units.find(u=>u.defId==='orc_berserker')!;
+    if (!resumed && orc.recklessExposure) {
+      expect(orc.frenzyStacks).toBe(1);
+      expect(before.events.filter(e=>e.type==='abilityUsed' && e.abilityId==='ability:reckless_charge')).toHaveLength(1);
+      await activate(await battleTool(page,'#battle-party'));
+      await activate(page.locator(`#inspect-unit-${orc.id}`));
+      const dialog=page.getByRole('dialog');
+      await expect(dialog).toContainText('Blood Frenzy 1/3');
+      await expect(dialog).toContainText('Reckless Exposure (−2 AC)');
+      await activate(page.locator('#inspection-close'));
+      await activate(await battleTool(page,'#battle-log-open'));
+      await expect(dialog).toContainText('Reckless Charge');
+      await expect(dialog).toContainText('Blood Frenzy 1/3');
+      await activate(page.locator('#log-close'));
+      await expectSavedBattle(page,before.state);
+      await page.reload();
+      await expectDungeonResumed(page);
+      await expect(game).toHaveAttribute('data-phase','player',{timeout:15_000});
+      expect((await readSession(page)).state).toEqual(before.state);
+      resumed=true;
+    }
+    await playCommand(page,playerDecision(before.state,source.catalog),before.state,activate);
+    await expect.poll(async()=>{
+      const saved=await snapshot(page);
+      return saved.phase!=='battle' || saved.activeBattle!.commandCount>before.state.commandCount &&
+        await game.getAttribute('data-phase')==='player';
+    },{timeout:15_000}).toBe(true);
+  }
+  expect(resumed).toBe(true);
+  expect(JSON.parse((await game.getAttribute('data-dungeon-battle-record'))!).state.outcome).toBe('playerWin');
+});
+
 const graveyardTest = test.extend({ pinDungeonSeed:128 });
 graveyardTest('Graveyard Skeleton Archer fires Bone Arrow and the battle continues after reload', {
   tag:'@desktop-chromium-portrait-webkit',
