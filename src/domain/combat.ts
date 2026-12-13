@@ -1,6 +1,7 @@
 import { recklessCharge } from '../content/abilities';
 import { moveUnit, previewMove, previewMovement, type MovePreview } from './grid';
 import { activeHaste, scopedHasteProfile } from './haste';
+import { planSolidFog, scopedSolidFogProfile } from './solidFog';
 import { planIceStorm, rollIceStorm, scopedIceStormProfile } from './iceStorm';
 import { fireballCells, scopedFireballProfile } from './fireball';
 import { advanceBattleTurn } from './turnTransition';
@@ -195,6 +196,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveFireball(state,input,catalog);
   if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='iceStorm')
     return resolveIceStorm(state,input,catalog);
+  if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='solidFog')
+    return resolveSolidFog(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'spikeGrowth')
     return resolveSpikeGrowth(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'barkskin')
@@ -870,6 +873,35 @@ function resolveIceStorm(state:unknown,input:unknown,catalog:ContentCatalog):Com
   return next.ok ? {ok:true,state:next.state,events:[...events,...next.events]} : next;
 }
 
+function checkedSolidFog(state:unknown,input:unknown,catalog:ContentCatalog) {
+  const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
+  const {command}=intent;
+  if (command.type!=='useAbility') return {ok:false,reason:'malformedCommand'} as const;
+  const profile=scopedSolidFogProfile(catalog);
+  if (!profile || command.abilityId!==profile.id) return {ok:false,reason:'unknownAbility'} as const;
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, caster=snapshot.units.find(unit=>unit.id===command.unitId)!;
+  if (caster.side!=='player' || caster.defId!=='mage') return {ok:false,reason:'abilityNotOwned'} as const;
+  if (!('cell' in command.target)) return {ok:false,reason:'wrongTargetKind'} as const;
+  const plan=planSolidFog(snapshot,catalog,caster,command.target.cell,caster.solidFog);
+  return plan.ok ? {ok:true,snapshot,command,plan} as const : plan;
+}
+
+export function previewSolidFog(state:unknown,input:unknown,catalog:ContentCatalog) {
+  const checked=checkedSolidFog(state,input,catalog); if (!checked.ok) return checked;
+  return {ok:true,kind:'solidFog',command:checked.command,cells:checked.plan.cells} as const;
+}
+
+function resolveSolidFog(state:unknown,input:unknown,catalog:ContentCatalog):CommandResult {
+  const checked=checkedSolidFog(state,input,catalog); if (!checked.ok) return checked;
+  const {snapshot,command,plan}=checked;
+  const units=snapshot.units.map(unit=>unit.id===command.unitId ? {...unit,...plan.action,solidFog:plan.cast} : unit);
+  return {ok:true,state:{...snapshot,units,commandCount:snapshot.commandCount+1},events:[
+    {type:'abilityUsed',unitId:command.unitId,abilityId:command.abilityId,target:command.target},
+    {type:'solidFogCast',unitId:command.unitId,cells:plan.cells},
+  ]};
+}
+
 export function previewSpikeGrowth(state:unknown,input:unknown,catalog:ContentCatalog) {
   const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
   const {command}=intent;
@@ -981,6 +1013,7 @@ export function previewAbility(state: unknown, input: Command, catalog: ContentC
     kind==='haste'?previewHaste(state,input,catalog):
     kind==='fireball'?previewFireball(state,input,catalog):
     kind==='iceStorm'?previewIceStorm(state,input,catalog):
+    kind==='solidFog'?previewSolidFog(state,input,catalog):
     kind==='spikeGrowth'?previewSpikeGrowth(state,input,catalog):
     kind==='barkskin'?previewBarkskin(state,input,catalog):
     kind==='drivingBash'?previewDrivingBash(state,input,catalog):

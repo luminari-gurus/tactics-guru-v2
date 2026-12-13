@@ -3,6 +3,7 @@ import type { ContentCatalog } from '../content/types';
 import { RULE_BOUNDS } from './constants';
 import { expireBerserkerEffects, clearDefeatedDefenses, guardedEffect, removeDefenses, removeMovementBlock, removeTaunt, removeWeakened } from './effects';
 import { removeEntangled } from './entangle';
+import { activeSolidFogCast, solidFogActive, solidFogCells } from './solidFog';
 import { activeIceStormCast, iceStormActive, iceStormCells } from './iceStorm';
 import { onMageShieldTurn } from './mageShield';
 import { clearSpikeSlow, spikeGrowthActive, spikeGrowthCells } from './spikeGrowth';
@@ -21,6 +22,8 @@ export function advanceBattleTurn(snapshot:BattleState,outgoingUnitId:number,com
     }
   } while (snapshot.units.find(u => u.id === snapshot.initiative[index])!.hp === 0);
   const after={...snapshot,activeIndex:index,round};
+  const fog=activeSolidFogCast(snapshot,catalog);
+  const expiredFog=fog && !solidFogActive(after,fog) ? fog : undefined;
   const storm=activeIceStormCast(snapshot,catalog);
   const expiredStorm=storm && !iceStormActive(after,storm) ? storm : undefined;
   const caster=snapshot.units.find(unit=>spikeGrowthActive(snapshot,unit));
@@ -55,6 +58,8 @@ export function advanceBattleTurn(snapshot:BattleState,outgoingUnitId:number,com
       ...(slowExpired?[{type:'spikeGrowthSlowExpired' as const,unitId:outgoingUnitId}]:[]),
       ...(expired?[{type:'spikeGrowthExpired' as const,unitId:expired.id,
         cells:spikeGrowthCells(catalog.maps[snapshot.mapId],catalog,expired.spikeGrowth!.center)}]:[]),
+      ...(expiredFog ? [{type:'solidFogExpired' as const,unitId:expiredFog.casterId,
+        cells:solidFogCells(catalog.maps[snapshot.mapId],catalog,expiredFog.center)}] : []),
       ...(expiredStorm ? [{type:'iceStormExpired' as const,unitId:expiredStorm.casterId,
         cells:iceStormCells(catalog.maps[snapshot.mapId],catalog,expiredStorm.center)}] : []),
       ...(expires ? [{ type: 'guardExpired' as const, unitId: next }] : []), { type: 'turnStarted', unitId: next, round },

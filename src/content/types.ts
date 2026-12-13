@@ -90,6 +90,11 @@ export interface FireballAbility {
   readonly usesPerBattle: 1; readonly radius: 2; readonly damageDice: 4;
   readonly damageDie: 6; readonly damageType: 'fire'; readonly dc: 12;
 }
+export interface SolidFogAbility {
+  readonly id: AbilityId; readonly kind: 'solidFog'; readonly owners: readonly UnitId[];
+  readonly requiredLevel: number; readonly rangeMin: number; readonly rangeMax: number;
+  readonly usesPerBattle: 1; readonly duration: 2;
+}
 export interface IceStormAbility {
   readonly id: AbilityId; readonly kind: 'iceStorm'; readonly owners: readonly UnitId[];
   readonly requiredLevel: number; readonly rangeMin: number; readonly rangeMax: number; readonly usesPerBattle: 1;
@@ -125,7 +130,7 @@ export interface EntangleAbility {
   readonly radius: 1; readonly dc: 12; readonly usesPerBattle: 1;
   readonly terrain: readonly ['grass','grass_path']; readonly duration: 'targetTurnEnd';
 }
-export type Ability = AttackAbility | MagicMissileAbility | FighterAbility | RangerAbility | FrostSnareAbility | ShamanAbility | TotalDefenseAbility | MageShieldAbility | ScorchingRayAbility | HasteAbility | FireballAbility | IceStormAbility | FalseLifeAbility | BarkskinAbility | SpikeGrowthAbility | DrivingBashAbility | TrippingStrikeAbility | EntangleAbility;
+export type Ability = AttackAbility | MagicMissileAbility | FighterAbility | RangerAbility | FrostSnareAbility | ShamanAbility | TotalDefenseAbility | MageShieldAbility | ScorchingRayAbility | HasteAbility | FireballAbility | IceStormAbility | SolidFogAbility | FalseLifeAbility | BarkskinAbility | SpikeGrowthAbility | DrivingBashAbility | TrippingStrikeAbility | EntangleAbility;
 export type EffectImmunity = 'weakened' | 'debuff';
 /** `void` is open air: never walkable and never drawn (e.g. around the Q*bert pyramid). */
 export type TerrainId = typeof FIRST_MAP_TERRAIN_IDS[number] | typeof OPTIONAL_TERRAIN_IDS[number];
