@@ -1076,3 +1076,33 @@ reduced motion) while normal damage and defeat labels show actual outcomes.
 Marked icy tiles remain until exact expiry; the tile inspector and board
 legend explain the doubled entry cost and the combat log announces expiry.
 No new runtime route issues the witness; Mage L8 is still closed to players.
+
+#### Mage L8: Solid Fog rules only (#744)
+
+[Solid Fog](https://www.d20srd.org/srd/spells/solidFog.htm) is a fourth-rank
+Wizard spell that obscures sight and greatly slows movement. The adaptation
+uses a stationary cardinal cross like Ice Storm: cast on visible ground
+1–5 tiles away and clip out walls and void. Occupants do not bar the center.
+Spend one standard action and the single encounter use, without changing
+the move budget. The cast and cloud deal no damage, require no save, and
+draw no dice.
+
+Both sides pay double the existing edge cost (including ascent) when they
+enter fog, even if starting inside it. Exiting onto clear ground is normal.
+Overlapping ice and fog double the edge once, not twice. Fog blocks sight
+for both sides beyond cardinal adjacency whenever either endpoint or a
+sampled tile on the existing sight trace touches the cloud. Check fog
+symmetrically; ordinary terrain sight is unchanged. Adjacent and self
+targeting bypass only fog. No attack penalties, ray exception, wind rules,
+or flight mechanics. Step clear of the cloud or close to cardinal adjacency
+to regain sight where the base terrain allows it.
+
+The cloud lasts until the caster's slot two initiative rounds later, even
+if skipped, or battle end. Expiry doesn't refund the cast. This increment
+contains only tested rules. Next wire the synthetic learned action, battle
+state, deterministic replay, and shared LOS/movement (resolution, AI and
+forecasts). Then add distinct board targeting, scope and expiry feedback.
+Before opening the Mage L8 earned slot in tagged dev, independently earn,
+pick, reload, cast, settle, and persist both Ice Storm and Solid Fog on
+legal fresh journeys. Legacy, public, ranked, and short-run admission keep
+their current behavior.
