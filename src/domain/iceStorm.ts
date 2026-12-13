@@ -1,4 +1,5 @@
-import type { CellPosition, ContentCatalog, IceStormAbility, MapRecord } from '../content/types';
+import type { CellPosition, ContentCatalog, IceStormAbility } from '../content/types';
+import { clippedCardinalCross } from './groundFootprint';
 import { absorbDamage } from './battleDamage';
 import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
 import { hasShape } from './validation';
@@ -33,12 +34,7 @@ export type IceStormCast = {
   readonly center: CellPosition;
 };
 
-export function iceStormCells(map: MapRecord, catalog: ContentCatalog, center: CellPosition) {
-  const cells = map.cells.filter(tile => tile.terrainId !== 'void' &&
-    !catalog.terrains[tile.terrainId].blocksLineOfSight && manhattanDistance(tile, center) <= 1);
-  if (!cells.some(tile => manhattanDistance(tile, center) === 0)) return [];
-  return cells.sort((a,b) => a.y-b.y || a.x-b.x).map(({x,y}) => ({x,y}));
-}
+export const iceStormCells=clippedCardinalCross;
 
 /** Called after command shape, active Mage and learned-profile checks. Occupants
  * never block a center. Preview is deterministic and never advances the stream. */
