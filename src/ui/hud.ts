@@ -280,6 +280,27 @@ export function unitLabel(session:BattleSession, unit:UnitState) {
   const {def,name,status}=unitFeedback(session,unit);
   return `${name} #${unit.id} · HP ${unit.hp}/${def.stats.maxHp}${status==='No status effects'?'':` · ${status}`}`;
 }
+
+export function renderBattleTargetInfo(root:HTMLElement, s:BattleSession, action:Action|null,
+  selected:CellPosition|null, skin:CombatSkin, presentationStart:BattleState|null=null) {
+  const occupants=selected?s.state.units.filter(u=>u.cell.x===selected.x&&u.cell.y===selected.y):[];
+  const target=occupants.find(u=>u.hp>0)??(action===null?occupants[0]:undefined);
+  const targetSummary=target?`${action ? 'Target' : 'Inspecting'}: ${unitLabel(s,target)}`:'';
+  const shownState=presentationStart??s.state;
+  const spikeTile=selected && activeSpikeGrowthCells(shownState,s.catalog).some(cell=>cell.x===selected.x && cell.y===selected.y);
+  const icyTile=selected && activeIceStormCells(shownState,s.catalog).some(cell=>cell.x===selected.x && cell.y===selected.y);
+  const fog=activeSolidFogCast(shownState,s.catalog);
+  const fogTile=selected && fog && solidFogCells(s.catalog.maps[shownState.mapId],s.catalog,fog.center)
+    .some(cell=>cell.x===selected.x && cell.y===selected.y);
+  root.querySelector('#battle-target-info')!.textContent=[targetSummary,
+    spikeTile?'Spike Growth: entering harms either side.':'',
+    icyTile?"Ice Storm: double movement cost to enter until the caster's next initiative slot.":'',
+    fogTile?'Solid Fog: double entry cost and blocked sight beyond adjacent tiles, for both sides. No damage.':''].filter(Boolean).join(' · ');
+  const inspect=root.querySelector<HTMLButtonElement>('#battle-inspect-target')!;
+  inspect.hidden=skin==='radial'||!target;
+  inspect.dataset.unitId=target?String(target.id):'';
+}
+
 /** Existing rail target controls consume the same preflight as board and radial selection. */
 export function battleUnitTargetOptions(s:BattleSession, action:Action, planMove:Extract<Command,{type:'move'}> | null) {
   return actionTargets(s,action,planMove).map(unit=>{
@@ -689,20 +710,7 @@ export class BattleHud {
     const selectionLabel=this.root.querySelector<HTMLElement>('#battle-selection')!;
     selectionLabel.dataset.selected=String(!!selected);
     selectionLabel.textContent=selected?`Selected (${selected.x}, ${selected.y})`:'Select a tile';
-    const occupants=selected?s.state.units.filter(u=>u.cell.x===selected.x&&u.cell.y===selected.y):[];
-    const target=occupants.find(u=>u.hp>0)??occupants[0];
-    const targetSummary=target?`${action ? 'Target' : 'Inspecting'}: ${unitLabel(s,target)}`:'';
-    const spikeTile=selected && activeSpikeGrowthCells(presentationStart??s.state,s.catalog).some(cell=>cell.x===selected.x && cell.y===selected.y);
-    const icyTile=selected && activeIceStormCells(presentationStart??s.state,s.catalog).some(cell=>cell.x===selected.x && cell.y===selected.y);
-    const shownState=presentationStart??s.state;
-    const fog=activeSolidFogCast(shownState,s.catalog);
-    const fogTile=selected && fog && solidFogCells(s.catalog.maps[shownState.mapId],s.catalog,fog.center)
-      .some(cell=>cell.x===selected.x && cell.y===selected.y);
-    this.root.querySelector('#battle-target-info')!.textContent=[targetSummary,
-      spikeTile?'Spike Growth: entering harms either side.':'',
-      icyTile?"Ice Storm: double movement cost to enter until the caster's next initiative slot.":'',
-      fogTile?'Solid Fog: double entry cost and blocked sight beyond adjacent tiles, for both sides. No damage.':''].filter(Boolean).join(' · ');
-    const inspect=this.root.querySelector<HTMLButtonElement>('#battle-inspect-target')!;inspect.hidden=this.skin==='radial'||!target;inspect.dataset.unitId=target?String(target.id):'';
+    renderBattleTargetInfo(this.root,s,action,selected,this.skin,presentationStart);
     const selectedTile = selected && s.catalog.maps[s.state.mapId].cells.find(cell => cell.x === selected.x && cell.y === selected.y);
     const terrainNote = selectedTile?.terrainId === 'rock' && (!action || action === 'move')
       ? 'Rocky ground blocks movement and line of sight' : message;
