@@ -1031,3 +1031,31 @@ choice tests use staged L6 checkpoints but finish genuine tagged victories.
 
 The tagged six-floor/first-L8 boundary stays unchanged. Legacy, untagged,
 short-run, ranked and public admissions are unchanged; Mage L8 is not open.
+
+#### Mage L8: Ice Storm rules only (#744)
+
+[Ice Storm](https://www.d20srd.org/srd/spells/iceStorm.htm) is a fourth-rank
+Wizard spell. Our adaptation trades Fireball's larger area for a no-save
+burst and one round of difficult terrain. Once per encounter, spend the
+standard action without spending or restoring movement. Aim 1–5 cardinal
+steps away with line of sight. The center can be occupied. Solid sight
+blockers and void cannot be centers and are omitted from the four adjacent
+cardinal tiles. Spacing, cover and avoiding the affected tiles matter.
+
+Roll one seeded pool, even on empty ground. The first three d6 are
+bludgeoning, the last two cold. Modify only the physical part for each
+target's damage traits before combining for temporary HP and normal HP.
+All living occupants, including allies and caster, are hit in ID order;
+caster defeat does not cancel later hits. No further damage on movement.
+Entering each affected tile doubles the normal step cost including ascent,
+not the movement budget, through the instant before the caster's next
+initiative slot, even if skipped. Leaving for unaffected ground is normal.
+Expiry does not refund the cast.
+
+This increment tests pure rules only. Next: bind a learned synthetic profile,
+validate and replay commands, settle hits and expiry, and route voluntary
+movement through the entry cost. Then add board targeting, friendly-fire
+warnings, impact and duration cues. Keep the earned L8 picker closed until
+Solid Fog has separate approval and implementation, and both choices pass
+the tagged Party, persistence, reload and encounter checks. No change to
+public, legacy, short-run or ranked play.
