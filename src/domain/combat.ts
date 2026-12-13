@@ -1,3 +1,5 @@
+import { recklessCharge } from '../content/abilities';
+import { moveUnit, previewMove, previewMovement, type MovePreview } from './grid';
 import { activeHaste, scopedHasteProfile } from './haste';
 import { fireballCells, scopedFireballProfile } from './fireball';
 import { advanceBattleTurn } from './turnTransition';
@@ -31,6 +33,7 @@ const stats = (catalog: ContentCatalog, u: UnitState) => u.side === 'player' ? c
 const elevation = (catalog: ContentCatalog, state: BattleState, u: UnitState) =>
   catalog.maps[state.mapId].cells.find(c => c.x === u.cell.x && c.y === u.cell.y)!.elevation;
 type AttackPreviewBase = { readonly ok: true; readonly command: Extract<Command, { type: 'useAbility' }>; readonly targetId: number;
+  readonly charge?: MovePreview;
   readonly bonus: number; readonly armorClass: number; readonly markBonus?: number;
   readonly proneArmorPenalty?:4; readonly formationBonus?: number; readonly bonusBreakdown?: AttackBonusBreakdown; readonly push?: ReturnType<typeof previewPush> };
 export type AttackPreview = AttackPreviewBase & { readonly damage: number; readonly criticalDamage: number;
@@ -61,7 +64,7 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
   } else if (actor.hasActed) return { ok: false, reason: 'alreadyActed' };
   if (!Object.hasOwn(catalog.abilities, command.abilityId)) return { ok: false, reason: 'unknownAbility' };
   const profile = catalog.abilities[command.abilityId];
-  if (profile.kind !== 'attack' && profile.kind !== 'guardedAttack' && profile.kind !== 'shieldBash' && profile.kind !== 'powerAttack' && profile.kind !== 'rapidShot' && profile.kind !== 'manyshot' && profile.kind !== 'scorchingRay')
+  if (profile.kind !== 'attack' && profile.kind !== 'guardedAttack' && profile.kind !== 'shieldBash' && profile.kind !== 'recklessCharge' && profile.kind !== 'powerAttack' && profile.kind !== 'rapidShot' && profile.kind !== 'manyshot' && profile.kind !== 'scorchingRay')
     return { ok: false, reason: 'wrongTargetKind' };
   if (profile.kind === 'powerAttack' && (command.abilityId !== POWER_ATTACK.id || !isScopedPowerAttack(catalog, profile)))
     return { ok: false, reason: 'unknownAbility' };
@@ -81,10 +84,27 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
   if (target.side === actor.side) return { ok: false, reason: 'sameSide' };
   const source = tauntSource(actor, snapshot.units);
   if (source && target.id !== source.id) return { ok: false, reason: 'tauntedTargetRequired' };
-  const distance = manhattanDistance(actor.cell, target.cell);
+  let charge: MovePreview | undefined;
+  if (profile.kind === 'recklessCharge') {
+    if (command.abilityId !== recklessCharge.id || actor.defId !== 'orc_berserker')
+      return {ok:false,reason:'unknownAbility'};
+    const reach = previewMovement(snapshot,actor.id,catalog);
+    if (!reach.ok) return reach;
+    // Commit to the cheapest contact cell (grid tie-breaks y, x). Don't pad a
+    // short approach by picking a more distant endpoint or counting terrain cost.
+    const contact = reach.cells.find(({cell}) => manhattanDistance(cell,target.cell) === 1);
+    if (!contact) return {ok:false,reason:'unreachable'};
+    if (!contact.cost) return {ok:false,reason:'outOfRange'};
+    const route = previewMove(snapshot,{type:'move',unitId:actor.id,to:contact.cell},catalog);
+    if (!route.ok) return route;
+    if (route.path.length - 1 < profile.minSteps) return {ok:false,reason:'outOfRange'};
+    charge = route;
+  }
+  const origin = charge ? {...actor,cell:charge.command.to} : actor;
+  const distance = manhattanDistance(origin.cell, target.cell);
   if (distance < profile.rangeMin || distance > profile.rangeMax) return { ok: false, reason: 'outOfRange' };
-  if (lineOfSightBlocked(catalog, snapshot.mapId, actor.cell, target.cell)) return { ok: false, reason: 'blockedLos' };
-  const rise = elevation(catalog, snapshot, actor) - elevation(catalog, snapshot, target);
+  if (lineOfSightBlocked(catalog, snapshot.mapId, origin.cell, target.cell)) return { ok: false, reason: 'blockedLos' };
+  const rise = elevation(catalog, snapshot, origin) - elevation(catalog, snapshot, target);
   const height = rise > 0 ? HEIGHT_ATTACK_MODIFIER : rise < 0 ? -HEIGHT_ATTACK_MODIFIER : 0;
   const trade = profile.kind === 'powerAttack' ? profile.trade : 0;
   const closeShot = pointBlankShotBonus(catalog, actor, command.abilityId, profile, distance);
@@ -127,6 +147,7 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
     ? Math.max(MIN_HIT_DAMAGE, Math.floor(base * critical * multiplier))
     : Math.max(MIN_HIT_DAMAGE, base) * critical;
   return { ...common,
+    ...(charge ? {charge} : {}),
     ...(specialization ? {weaponSpecializationBonus:specialization} : {}),
     ...(profile.kind === 'manyshot' ? {manyshot:{arrows:profile.arrows}} : {}),
     ...(profile.kind === 'rapidShot' ? { rapidShot:{shots:2 as const,followUpBonus:bonus-markBonus} } : {}),
@@ -189,7 +210,17 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveSupportAbility(state, input, catalog);
   const preview = previewHostileAttack(state, input, catalog); if (!preview.ok) return preview;
   const checked = readBattleState(state, catalog); if (!checked.ok) return checked;
-  const snapshot = checked.state; const { command } = preview;
+  let snapshot = checked.state;
+  const { command, charge } = preview;
+  const events: BattleEvent[] = [];
+  if (charge) {
+    // Stage the ordinary crossing (including any hazard rolls) inside this
+    // command. A lethal crossing already charged the command and ended the turn.
+    const moved = moveUnit(snapshot,charge.command,catalog);
+    if (!moved.ok || !moved.state.units.find(u=>u.id===command.unitId)!.hp) return moved;
+    snapshot = moved.state;
+    events.push(...moved.events);
+  }
   if ('damage' in preview) {
     if (preview.manyshot) return resolveManyshot(snapshot,preview);
     if (preview.rapidShot) return resolveRapidShot(snapshot,preview,preview.rapidShot.followUpBonus);
@@ -228,7 +259,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
           ? {haste:'strikeReady' as const} : {}),
       ...('scorchingRay' in preview ? {scorchingRayUsed:true as const} : {}) })
     : u.id===preview.targetId ? {...u,...first.packet.health} : u));
-  const events: BattleEvent[] = [{ type: 'abilityUsed', unitId: command.unitId, abilityId: command.abilityId, target: command.target }];
+  events.push({ type: 'abilityUsed', unitId: command.unitId, abilityId: command.abilityId, target: command.target });
   for (const strike of followUp?[first,followUp]:[first]) {
     const {preview:{targetId,bonus,armorClass,markBonus,push,bonusBreakdown},roll,total,result,damage,hp,packet}=strike;
     events.push({ type:'attackRolled',unitId:command.unitId,targetId,natural:roll.value,bonus,total,armorClass,result,
@@ -240,7 +271,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     }
     appendDamage(events,strike.preview,packet);
     if (actorIsBerserker) units = units.map(unit => unit.id === command.unitId
-      ? afterBerserkerStrike(unit, snapshot.round, packet.damage, false) : unit);
+      ? afterBerserkerStrike(unit, snapshot.round, packet.damage, charge !== undefined) : unit);
     if (hp===0) events.push({type:'defeated',unitId:targetId});
     if (strike===first && followUp) {
       units=clearDefeatedTaunts(units,events);
@@ -257,7 +288,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   units = clearDefeatedControlEffects(units, events);
   units = releaseTerminalScopedEffects(units,outcome);
   if (outcome !== 'ongoing') events.push({ type: 'battleEnded', outcome });
-  return { ok: true, state: { ...snapshot, rng: (followUp??first).rng, units, outcome, commandCount: snapshot.commandCount + 1 }, events };
+  return { ok: true, state: { ...snapshot, rng: (followUp??first).rng, units, outcome, commandCount: checked.state.commandCount + 1 }, events };
 }
 
 /** Simultaneous arrows share one roll; only the first packet can use critical damage. */

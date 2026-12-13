@@ -23,6 +23,7 @@ interface AttackFields {
 export type AttackAbility = AttackFields & (
   | { readonly kind: 'attack' }
   | { readonly kind: 'shieldBash' }
+  | { readonly kind: 'recklessCharge'; readonly minSteps: 3 }
   | { readonly kind: 'powerAttack'; readonly trade: 2 }
   | { readonly kind: 'rapidShot'; readonly attackPenalty: 2 }
   | { readonly kind: 'manyshot'; readonly attackPenalty: 4; readonly arrows: 2 }

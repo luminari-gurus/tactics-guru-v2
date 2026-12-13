@@ -21,6 +21,7 @@ const name = (id: string) => id.replace(/^ability:/, '').replaceAll('_', ' ').re
 function skillTip(ability: Ability, hero: HeroId, catalog: ContentCatalog): ClassTip | null {
   let text: string;
   switch (ability.kind) {
+    case 'recklessCharge':
     case 'shieldBash': return null;
     case 'rapidShot':
     case 'manyshot':
