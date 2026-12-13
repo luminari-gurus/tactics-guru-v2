@@ -3,6 +3,7 @@ import type { ContentCatalog } from '../content/types';
 import { readBattleState } from './battle';
 import { previewAbility } from './combat';
 import { previewMovePosition, previewMovement } from './grid';
+import { scopedIceStormProfile } from './iceStorm';
 import { scopedFireballProfile } from './fireball';
 import { scopedSpikeGrowthProfile } from './spikeGrowth';
 import { advanceBattleTurn } from './turnTransition';
@@ -36,7 +37,7 @@ export function enemyThreats(input: BattleState, catalog: ContentCatalog): { rea
   if (state.outcome !== 'ongoing') return { ok: true, targets: [], threats: [] } as const;
   const byTarget = new Map<number, Set<number>>();
   // Rewinding activeIndex can put an already-spent cast in a future slot.
-  const timed=state.units.some(u=>u.frenzyStacks || u.recklessExposure) || scopedHasteProfile(catalog) || scopedSpikeGrowthProfile(catalog) || scopedFireballProfile(catalog)
+  const timed=state.units.some(u=>u.frenzyStacks || u.recklessExposure) || scopedHasteProfile(catalog) || scopedSpikeGrowthProfile(catalog) || scopedFireballProfile(catalog) || scopedIceStormProfile(catalog)
     ? passiveThreatTurns(state,catalog) : null;
   for (const enemy of state.units) {
     if (enemy.side !== 'enemy' || enemy.hp === 0) continue;

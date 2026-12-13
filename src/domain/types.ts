@@ -2,6 +2,7 @@ import type { AbilityId, CellPosition, DamageResponse, EnemyId, HeroId, MapId, P
 import type { RngState } from './rng.ts';
 import type { RNG_VERSION, RULES_VERSION, STATE_FORMAT_VERSION, BASE_REPLAY_FORMAT_VERSION, REPLAY_FORMAT_VERSION, DRAUGHT_REPLAY_FORMAT_VERSION } from './constants.ts';
 import type { DraughtLedger } from './draughts.ts';
+import type { IceStormCast } from './iceStorm.ts';
 export interface Versions {
   readonly rules: typeof RULES_VERSION;
   readonly rng: typeof RNG_VERSION;
@@ -40,6 +41,8 @@ export type UnitState = {
   readonly haste?: 'active' | 'strikeReady';
   /** Scoped Fireball's spent encounter action, including after caster defeat. */
   readonly fireballCastRound?: number;
+  /** Spent even after expiry or caster defeat. Synthetic Ice Storm witness only. */
+  readonly iceStorm?: IceStormCast;
   /** Scoped temporary HP remaining; zero retains the spent use until battle ends. */
   readonly falseLifeHp?: number;
   /** Present on Shamans in capped dungeon battles, including when exhausted. */
@@ -134,6 +137,8 @@ export type BattleEvent =
   | { readonly type: 'marked' | 'markConsumed' | 'markExpired'; readonly unitId: number; readonly sourceId: number }
   | { readonly type: 'movementBlocked' | 'movementBlockExpired'; readonly unitId: number; readonly sourceId: number; readonly abilityId: MovementBlock['abilityId'] }
   | ({ readonly type: 'entangled' | 'entangleExpired'; readonly unitId: number } & Entangled)
+  | { readonly type: 'iceStormBurst'; readonly unitId:number; readonly cells:readonly CellPosition[]; readonly dice:readonly number[]; readonly bludgeoning:number; readonly cold:number }
+  | { readonly type: 'iceStormExpired'; readonly unitId:number; readonly cells:readonly CellPosition[] }
   | { readonly type: 'fireballBurst'; readonly unitId:number; readonly cells:readonly CellPosition[]; readonly dice:readonly number[]; readonly damage:number }
   | { readonly type: 'spikeGrowthCast' | 'spikeGrowthExpired'; readonly unitId: number; readonly cells: readonly CellPosition[] }
   | { readonly type: 'spikeGrowthTriggered'; readonly unitId: number; readonly cell: CellPosition; readonly natural: number }

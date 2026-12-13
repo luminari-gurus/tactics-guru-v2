@@ -1059,3 +1059,11 @@ warnings, impact and duration cues. Keep the earned L8 picker closed until
 Solid Fog has separate approval and implementation, and both choices pass
 the tagged Party, persistence, reload and encounter checks. No change to
 public, legacy, short-run or ranked play.
+
+The synthetic runtime increment permits only an exact local, earned L8
+Ice Storm ledger in the explicit witness projection. The ordinary roster and
+picker still reject that tier. Live commands, move previews, enemy reach
+and replay share the same entry cost and expiry calculation. A terminal
+outcome clears the terrain; a defeated caster does not, and the expiry
+emits once as initiative crosses that slot. No board control, badge,
+animation or player-facing admission is added here.

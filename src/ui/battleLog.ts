@@ -49,6 +49,7 @@ function resultFor(event: BattleEvent) {
     case 'bloodFrenzy': return {stacks:event.stacks};
     case 'barkskinApplied': return { naturalArmorBonus:event.naturalArmorBonus };
     case 'spikeGrowthTriggered': return { natural:event.natural,cell:event.cell };
+    case 'iceStormBurst': return { dice:event.dice,bludgeoning:event.bludgeoning,cold:event.cold,cells:event.cells };
     case 'fireballBurst': return { dice:event.dice,damage:event.damage,cells:event.cells };
     case 'healed': return { healing: event.healing, hp: event.hp };
     case 'battleEnded': return { outcome: event.outcome };
@@ -224,6 +225,8 @@ const categoryByEvent = {
   entangled: 'statusSaves',
   entangleExpired: 'statusSaves',
   barkskinApplied: 'statusSaves',
+  iceStormBurst: 'damageHealing',
+  iceStormExpired: 'statusSaves',
   fireballBurst: 'damageHealing',
   spikeGrowthCast: 'actions',
   spikeGrowthExpired: 'statusSaves',
