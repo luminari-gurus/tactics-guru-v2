@@ -101,7 +101,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'guarded')) unitKeys.push('guarded');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'secondWindUsed')) unitKeys.push('secondWindUsed');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'tauntedBy')) unitKeys.push('tauntedBy');
-    for (const field of ['markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','hasteCast','haste','fireballCastRound','falseLifeHp','trippingStrikeUsed','prone','barkskinCastRound','barkskinFrom','spikeGrowth','spikeSlowRound']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
+    for (const field of ['frenzyStacks','frenzyRound','recklessExposure','markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','hasteCast','haste','fireballCastRound','falseLifeHp','trippingStrikeUsed','prone','barkskinCastRound','barkskinFrom','spikeGrowth','spikeSlowRound']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
     if (!shape(u, unitKeys) || (Object.hasOwn(u, 'guarded') && (u.guarded !== true || u.side !== 'player' || u.defId !== 'fighter')) ||
       (Object.hasOwn(u, 'totalDefense') && (u.totalDefense !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !scopedTotalDefenseProfile(catalog))) ||
@@ -160,6 +160,16 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     const spawn = map.spawns.find(s => s.id === u.id);
     if (!definition || !spawn || spawn.unitId !== u.defId || (spawn.side === 'heroes' ? 'player' : 'enemy') !== u.side ||
       !isIntegerIn(u.hp, { min: RULE_BOUNDS.hp.min, max: definition.stats.maxHp })) return bad;
+    if (Object.hasOwn(u,'frenzyStacks') || Object.hasOwn(u,'frenzyRound') || Object.hasOwn(u,'recklessExposure')) {
+      if (u.defId !== 'orc_berserker' || !u.hp || input.outcome !== 'ongoing' || !input.commandCount) return bad;
+      const round = input.round, active = input.activeIndex, index = input.initiative.indexOf(u.id);
+      const timing = (applied:unknown): applied is number => isIntegerIn(applied,{ min:1, max:round }) &&
+        (applied === round ? u.hasActed === true && index <= active : applied === round - 1 && active <= index);
+      if ((Object.hasOwn(u,'frenzyStacks') || Object.hasOwn(u,'frenzyRound')) &&
+          (!timing(u.frenzyRound) || !isIntegerIn(u.frenzyStacks, {min:1,max:Math.min(3, input.commandCount, u.frenzyRound)}))) return bad;
+      if (Object.hasOwn(u,'recklessExposure') && (!timing(u.recklessExposure) ||
+          (u.recklessExposure === round && !u.hasMoved))) return bad;
+    }
     const position = u.cell;
     const tile = map.cells.find(c => c.x === position.x && c.y === position.y);
     if (!tile || (u.hp > 0 && !catalog.terrains[tile.terrainId].walkable)) return bad;

@@ -63,7 +63,7 @@ const dexterity = {
   admiral_blackwake: 1,
   ruin_squire: 1, crossbow_levy: 1, rubble_imp: 1, gate_warden: 1, siege_engineer: 1,
   banner_knight: 1, arcane_bailiff: 1, gargoyle_sentinel: 1, iron_ram: 1, crownless_champion: 1,
-  crownless_regent: 1,
+  crownless_regent: 1, orc_berserker: -1,
 } as const;
 const base: ContentCatalog = copy(catalogFixture);
 const catalog: ContentCatalog = { ...base, maps: { [map.id]: map },
