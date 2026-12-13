@@ -18,6 +18,10 @@ export interface Entangled {
 export type UnitState = {
   readonly id: number; readonly cell: CellPosition; readonly hp: number;
   readonly hasMoved: boolean; readonly hasActed: boolean;
+  /** Berserker effects refresh separately. Round of application counts as the first owner turn. */
+  readonly frenzyStacks?: 1 | 2 | 3;
+  readonly frenzyRound?: number;
+  readonly recklessExposure?: number;
   /** Guarded Strike is active until this unit's next turn; absence means inactive. */
   readonly guarded?: true;
   /** Scoped Total Defense is active until this Fighter's next turn; absence means inactive. */
@@ -86,7 +90,7 @@ export type RejectionReason = 'malformedCommand' | 'invalidState' | 'battleOver'
 export type Rejection = { readonly ok: false; readonly reason: RejectionReason };
 export type CommandPreview = { readonly ok: true; readonly command: Command } | Rejection;
 export type AttackModifier = {
-  readonly kind: 'guardedStrike' | 'weakened' | 'elevation' | 'mark' | 'formation' |
+  readonly kind: 'guardedStrike' | 'weakened' | 'elevation' | 'mark' | 'formation' | 'bloodFrenzy' |
     'powerAttack' | 'pointBlankShot' | 'haste' | 'rapidShot' | 'manyshot';
   readonly amount: number;
 };

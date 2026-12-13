@@ -58,6 +58,7 @@ const attackModifierLabels: Record<AttackModifier['kind'], string> = {
   elevation: 'High ground',
   mark: 'Mark',
   formation: 'Formation',
+  bloodFrenzy: 'Blood Frenzy',
   powerAttack: 'Power Attack',
   pointBlankShot: 'Point-Blank Shot',
   haste: 'Haste',

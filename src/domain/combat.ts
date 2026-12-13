@@ -4,7 +4,7 @@ import { advanceBattleTurn } from './turnTransition';
 import { absorbDamage, appendDamage, releaseTerminalScopedEffects } from './battleDamage';
 import { scopedSpikeGrowthProfile, spikeGrowthCells } from './spikeGrowth';
 import { scopedBarkskinProfile } from './barkskin';
-import { attackAccuracyModifiers, clearDefeatedDefenses, clearDefeatedTaunts, clearDefeatedControlEffects, combatStats, formationAccuracy, grantGuard, markSource, removeMark, tauntSource, weakenedImmune } from './effects';
+import { afterBerserkerStrike, frenzyAccuracy, attackAccuracyModifiers, clearDefeatedDefenses, clearDefeatedTaunts, clearDefeatedControlEffects, combatStats, formationAccuracy, grantGuard, markSource, removeMark, tauntSource, weakenedImmune } from './effects';
 import type { CellPosition, ContentCatalog } from '../content/types';
 import { HEAL_GOBLIN_IDS, MAGIC_MISSILE } from '../content/constants';
 import { previewCommand, readBattleState } from './battle';
@@ -100,6 +100,7 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
     { kind: 'elevation', amount: height },
     { kind: 'mark', amount: markBonus },
     { kind: 'formation', amount: formationBonus },
+    { kind: 'bloodFrenzy', amount: frenzyAccuracy(actor) },
     { kind: 'powerAttack', amount: -trade },
     { kind: 'pointBlankShot', amount: closeShot },
   ];
@@ -218,6 +219,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
       }
     }
   } catch { return { ok: false, reason: 'invalidState' }; }
+  const actorIsBerserker = snapshot.units.find(unit => unit.id === command.unitId)!.defId === 'orc_berserker';
   const grantsGuard = catalog.abilities[command.abilityId].kind === 'guardedAttack';
   let units = snapshot.units.map(u => clearDefeatedDefenses(u.id === command.unitId
     ? (grantsGuard ? grantGuard({ ...u, hasActed: true }) : { ...u, hasActed: true,
@@ -237,6 +239,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
       units=units.map(unit=>unit.id===targetId?removeMark(unit):unit);
     }
     appendDamage(events,strike.preview,packet);
+    if (actorIsBerserker) units = units.map(unit => unit.id === command.unitId
+      ? afterBerserkerStrike(unit, snapshot.round, packet.damage, false) : unit);
     if (hp===0) events.push({type:'defeated',unitId:targetId});
     if (strike===first && followUp) {
       units=clearDefeatedTaunts(units,events);
