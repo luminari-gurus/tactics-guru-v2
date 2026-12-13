@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { ICE_STORM_CANDIDATE } from '../../src/domain/iceStorm';
+import { SOLID_FOG_CANDIDATE } from '../../src/domain/solidFog';
 import { FIREBALL, FIREBALL_CANDIDATE, scopedFireballProfile } from '../../src/domain/fireball';
 import { HASTE, HASTE_CANDIDATE, scopedHasteProfile } from '../../src/domain/haste';
 import { groundSpellCenters } from '../../src/ui/battleActions';
@@ -1512,3 +1515,82 @@ it.each([[FIREBALL_CANDIDATE,'Fireball',FIREBALL.id],[HASTE_CANDIDATE,'Haste',HA
   expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(chosen.text);
   remount.dispose();
 });
+
+it.each([[ICE_STORM_CANDIDATE,'Ice Storm'],[SOLID_FOG_CANDIDATE,'Solid Fog']] as const)(
+  'earns Mage L8 from XP zero, confirms %s in Party and remounts at the existing encounter fence', async (candidateId,label)=>{
+  const receipt=JSON.parse(readFileSync('tests/fixtures/encounters/mage-l8-seed73.json','utf8')) as {
+    seed:number; choices:{candidateId:string;revision:number}[];
+    battles:{path:number[];commands:unknown;seed:number;kind:string;revision:number;digest:string}[];
+  };
+  const ui=setup(),{target,read}=await fresh(receipt.seed),{button,dialogs}=ui;
+  const grant:LocalFeatTestGrant=(request,actual)=>request.runId===scope.runId && actual===receipt.seed;
+  const mount=()=>mountLocalDungeonFeatTestParty(ui.view,target.storage,scope,grant);
+  let host=mount();assert(host);
+  const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
+  function open(hero:string){
+    button('dungeon-feat-party')!.click();
+    button('feat-entry-'+hero)!.click();
+    return dialog.querySelector('.feat-picker')!.querySelectorAll('input');
+  }
+  async function choose(hero:string,id:string,name:string){
+    const option=open(hero).find(node=>node.value===id);assert(option);
+    option.checked=true;option.dispatchEvent(new Event('change'));
+    button('feat-picker-confirm')!.click();
+    await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${name}.`),{interval:10});
+    button('feat-picker-defer')!.click();
+  }
+  const names:Record<string,string>={shield:'Shield','false-life':'False Life','mark-target':'Mark Target',
+    'point-blank-shot':'Point Blank Shot',manyshot:'Manyshot'};
+  expect(read().heroes.map(hero=>hero.xp)).toEqual([0,0,0]);
+  expect(receipt.battles).toHaveLength(23);
+  for(const battle of receipt.battles){
+    const encounter=host.beginEncounter(battle.path);assert(encounter);
+    expect([encounter.initial.seed,encounter.kind]).toEqual([battle.seed,battle.kind]);
+    expect(await encounter.finish(battle.commands)).toBe('committed');
+    expect(read().snapshot.world.revision).toBe(battle.revision);
+    expect(hashCanonical(read().text)).toBe(battle.digest);
+    for(const pick of receipt.choices)if(pick.revision===read().snapshot.world.revision){
+      const [,hero,key]=pick.candidateId.split(':');
+      await choose(hero,pick.candidateId,names[key]);
+    }
+  }
+  expect(read().snapshot.world.depth).toBe(6);
+  expect(read().heroes.map(hero=>[hero.xp,hero.hp])).toEqual([[0,0],[1400,47],[1400,39]]);
+  // The prior natural transcript intentionally saved the Mage's L6 slot for
+  // later. At the same earned checkpoint, spend L6 first using the real UI.
+  await choose('mage',HASTE_CANDIDATE,'Haste');
+  const earned=read(), options=open('mage');
+  expect(options.map(option=>option.value)).toEqual([
+    ICE_STORM_CANDIDATE,SOLID_FOG_CANDIDATE,'class-feat:mage:frost-snare',SCORCHING_RAY_CANDIDATE,FIREBALL_CANDIDATE,
+  ]);
+  expect(dialog.textContent).toContain('Can harm allies and the caster');
+  expect(dialog.textContent).toContain('Affects both sides and deals no damage');
+  button('feat-picker-defer')!.click();
+  expect(read().text).toBe(earned.text);
+  const locksBefore=ui.lockRequests.length;
+  await choose('mage',candidateId,label);
+  expect(ui.lockRequests.slice(locksBefore)).toEqual([DUNGEON_KEYS.primary+':writer',DUNGEON_KEYS.primary]);
+  const picked=read(), mage=picked.ledgers.find(hero=>hero.heroId==='mage');assert(mage);
+  expect(mage.picks).toEqual([
+    {earnedTier:2,candidateId:MAGE_SHIELD_CANDIDATE},{earnedTier:4,candidateId:FALSE_LIFE_CANDIDATE},
+    {earnedTier:6,candidateId:HASTE_CANDIDATE},{earnedTier:8,candidateId},
+  ]);
+  expect(picked.snapshot.world.revision).toBe(earned.snapshot.world.revision+1);
+  host.dispose();host=mount();assert(host);
+  expect(read().text).toBe(picked.text);
+  button('dungeon-hero-mage')!.click();
+  const sheet=dialog.querySelector('.dungeon-sheet')?.textContent;assert(sheet);
+  expect(sheet).toContain(label.toLowerCase());
+  expect(sheet).not.toContain(label==='Ice Storm'?'solid fog':'ice storm');
+  // Do not widen the encounter bound or substitute a synthetic profile:
+  // no real post-pick cast is possible at this checkpoint.
+  const checkpoint=localDungeonFeatTestRevisions(target.storage,scope)?.read()?.checkpoint;assert(checkpoint);
+  const context=localDungeonFeatContext(scope,picked.snapshot);
+  expect(projectClassFeatBattle({...scope,revision:context.revision,checkpoint},
+    {context,checkpoint,phase:'ready',hasActiveBattle:false,featText:picked.snapshot.featText,party:picked.snapshot.party},
+    dungeonContent.catalog)).toBeNull();
+  expect(picked.snapshot.party.find(hero=>hero.heroId==='mage')?.xp).toBeGreaterThanOrEqual(CLASS_FEAT_XP_THRESHOLDS[7]);
+  expect(openLocalDungeonFeatTestEncounter(target.storage,scope,checkpoint,receipt.battles.at(-1)!.path,grant)).toBeNull();
+  expect(read().text).toBe(picked.text);
+  host.dispose();
+},30_000);
