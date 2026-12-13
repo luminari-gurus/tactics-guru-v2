@@ -7,6 +7,7 @@ import { createDungeonStorage, resumableDungeonSlot } from '../persistence/dunge
 import { captureMenuDungeonReview } from '../app/newDungeonEntry';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
 import { mountCombatControlsPreference } from './combatControls';
+import { mountAudioPreferences } from './audioPreferences';
 import { mountCutscenePreference } from './cutscenePreference';
 import { mountAutoCollectLootPreference } from './autoCollectLootPreference';
 import { mountClassGuidancePreferences } from './classGuidancePreferences';
@@ -303,7 +304,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
     },
     records: () => showRecords(),
     settings: () => show('Settings', () => {
-      body.append(element('p', 'Use the in-game Sound controls to enable or mute audio. Sound starts after your interaction.'));
+      mountAudioPreferences(body);
       mountCombatControlsPreference(body);
       mountCutscenePreference(body);
       const disposePace = mountCombatPacePreference(body);
