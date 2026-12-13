@@ -7,7 +7,7 @@ const fixedSeedTest = test.extend({ pinDungeonSeed: 28 });
 for (const backend of ['Web Audio', 'HTML5']) {
   fixedSeedTest(`${backend} dungeon audio loads at the base and plays a committed move`, {
     tag: '@touch-audio',
-  }, async ({ page }) => {
+  }, async ({ page, baseURL }) => {
   // This workload qualifies audio/base delivery, not random-layout pursuit. Use
   // the existing legal Fighter journey's initial floor for deterministic travel.
   if (backend === 'HTML5') await page.addInitScript(() => {
@@ -15,8 +15,16 @@ for (const backend of ['Web Audio', 'HTML5']) {
     Object.defineProperty(window, 'webkitAudioContext', { value: undefined });
   });
   await page.goto('./dungeon');
+  const music = page.locator('#dungeon-screen audio');
+  await expect(music).toHaveCount(0);
+  await page.getByRole('button',{name:'Enable music'}).click();
+  await expect(page.locator('#dungeon-music-status')).toHaveText('Music playing');
+  const src = await music.getAttribute('src');
+  expect(new URL(src!,baseURL).pathname.startsWith(new URL(baseURL!).pathname+'audio/music/')).toBe(true);
+  const voice = await music.elementHandle();
   await walkDungeon(page, undefined, test.info().project.use.hasTouch ? 'touch' : 'keyboard');
   await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+  expect(await voice!.evaluate(node => (node as HTMLAudioElement).paused && !node.isConnected)).toBe(true);
   await expect.poll(() => page.evaluate(() => window.fitDiagnostics().battleAudio!.load)).toBe('ready');
   await (await battleTool(page, '#battle-sound')).click();
   await expect.poll(() => page.evaluate(() => window.fitDiagnostics().battleAudio!.status)).toBe('ready');
@@ -25,6 +33,10 @@ for (const backend of ['Web Audio', 'HTML5']) {
   await page.locator('#battle-review').click();
   await expect.poll(() => page.evaluate(() => window.fitDiagnostics().battleAudio!.completed)).toBeGreaterThan(0);
   await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+  await page.goto('./');
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await expect(page.getByRole('checkbox',{name:'Battle sound effects'})).toBeChecked();
+  await expect(page.getByRole('checkbox',{name:'Dungeon music'})).toBeChecked();
 });
 }
 

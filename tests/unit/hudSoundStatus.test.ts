@@ -30,6 +30,7 @@ describe('battle sound status text',()=>{
       'playback-refused':'Sound blocked: the browser refused sound playback',
       'playback-timeout':'Sound blocked: sound playback timed out',
       'playback-failed':'Sound blocked: sound playback failed',
+      'gesture-required':'Sound blocked: interact to start sound',
       'window-blurred':'Sound blocked: the window is unfocused',
       'context-suspended':'Sound blocked: the browser suspended audio',
       'media-unprimed':'Sound blocked: audio needs another unlock gesture',

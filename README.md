@@ -103,7 +103,11 @@ or native activation confirms it; selecting a numbered ability never casts it.
 In the radial skin, **S** aims the legal ability currently offered by **Special**;
 number keys retain their displayed learned-ability order even at an illegal target.
 Radial actions that damage an ally show a friendly-fire dialog before committing.
-Sound starts off; **Enable sound** turns on battle cues.
+**Settings → Sound controls** remembers battle sound effects and dungeon music
+separately. Both default to off. Use **Enable sound** in battle or **Enable music**
+below the dungeon map. A saved choice still waits for interaction; use **Retry
+sound** or **Retry music** if the browser blocks playback. Music pauses during
+dialogs and stops before battle. [Soundtrack and loading evidence](docs/dungeon-music.md).
 
 ### Pick up where you left off
 
@@ -318,7 +322,6 @@ destination re-inspects its storage; requests carry no save bytes or review toke
 New Game opens the existing dungeon replacement confirmation and affects only
 dungeon saves. Main menu links warn before leaving progress reported as unsaved.
 
-Hall of Records is an empty-state dialog pending #176. Settings exposes existing
-privacy controls and explains current in-game Sound controls; it adds no audio or
-records subsystem. The menu starts no telemetry, Phaser engine or audio loader.
+Hall of Records is an empty-state dialog pending #176. Settings includes
+privacy and sound controls. The menu starts no telemetry, Phaser engine or audio loader.
 See [menu artwork and behavior](docs/main-menu.md) for implementation details.
