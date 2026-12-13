@@ -1,3 +1,4 @@
+import { recklessCharge } from './abilities.ts';
 import { SHORTBOW_OPTIONAL_ENEMY_IDS } from './constants.ts';
 import type { AssetId, AssetRecord, ContentCatalog, EnemyRecord, UnitStats } from './types.ts';
 import { BOSS_SPRITE_CANVAS } from '../geometry/canopy.ts';
@@ -139,5 +140,27 @@ export function quarryFamilyBattleContent(baseline: ContentCatalog): ContentCata
     },
     enemies: { ...baseline.enemies, ...quarryFamilyEnemies },
     assets: { ...baseline.assets, ...quarryFamilyAssets },
+  };
+}
+
+// Legacy content/classes/orc_berserker.tres (e9433f6). Reuse the approved
+// Pit Ogre sprite and portrait as a fallback; don't deploy the two together.
+export function berserkerBattleContent(baseline: ContentCatalog): ContentCatalog {
+  const basic = baseline.abilities['ability:basic_attack'];
+  const {spriteAssetId,portraitAssetId} = quarryFamilyEnemies.pit_ogre;
+  const orc = {
+    id:'orc_berserker', kind:'enemy', spriteAssetId, portraitAssetId,
+    stats:{maxHp:18,move:5,jump:1,accuracy:4,armorClass:11,power:5,dexterity:-1,will:-1},
+  } as const satisfies EnemyRecord;
+  return {
+    ...baseline,
+    abilities: {
+      ...baseline.abilities,
+      [basic.id]: {...basic,owners:[...basic.owners,orc.id]},
+      [recklessCharge.id]: recklessCharge,
+    },
+    enemies:{...baseline.enemies,[orc.id]:orc},
+    assets:{...baseline.assets,[spriteAssetId]:quarryFamilyAssets[spriteAssetId],
+      [portraitAssetId]:quarryFamilyAssets[portraitAssetId]},
   };
 }

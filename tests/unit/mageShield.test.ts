@@ -284,7 +284,7 @@ it('offers issued Shield only on its caster and commits a legal move plus self c
   expect(controls.choosePlanDestination(plan.to)).toBe(true);
   expect(controls.slices(plan.to).find(slice=>slice.id==='special')?.disabled).toBe(false);
   expect(controls.commitSpecial(plan.to,MAGE_SHIELD.id)).toMatchObject({ok:true,commit:true});
-  expect(controls.overlays()).toEqual([{cell:caster.cell,valid:true,selected:true,reason:null}]);
+  expect(controls.overlays()).toEqual([{cell:plan.to,valid:true,selected:true,reason:null}]);
   expect(controls.message).toContain('Shield');
   expect(controls.message).not.toContain('Friendly fire');
   expect(session.pendingPlan).toEqual({move:plan,ability:shield});
@@ -309,6 +309,7 @@ it('offers issued Shield only on its caster and commits a legal move plus self c
   const next=restored.session;
   expect(unitFeedback(next,next.active).status)
     .toBe('Shield (+4 AC, blocks Magic Missile; expires at the start of this unit’s next turn)');
+  expect(actionTargets(next,MAGE_SHIELD.id)).toEqual([]);
   expect(previewAction(next,MAGE_SHIELD.id,next.active.cell).preview).toEqual({ok:false,reason:'useExhausted'});
   expect(targetOverlays(next,MAGE_SHIELD.id,next.active.cell)[0]).toMatchObject({valid:false,reason:'useExhausted'});
   const expired=until(spent,3,catalog,[],true);

@@ -77,9 +77,18 @@ roster and its catalog identity are stored with the encounter selection. Previou
 encounter identities still resolve against their original catalog, and only the
 Hobgoblin battle loads the additional combat content.
 
+### Orc Berserker (#168)
+
+Encounter policy v9 adds an alternate Quarry patrol. The Orc replaces the
+Pit Ogre in its slot and uses its artwork. Reckless Charge needs at least three
+legal steps to contact and spends the move and action together. A resolved
+charge leaves the Orc at −2 AC even on a miss. Dealing HP damage grants a Blood
+Frenzy stack (+1 accuracy each, up to three). Exposure and unrefreshed frenzy
+expire at the end of the Orc’s next turn, not on a global round change.
+
 ### Skeleton Archer (#169)
 
-Fresh local Dungeon runs use encounter policy `dungeon-encounters-v8`. Existing
+Encounter policies v8 and v9 include the Skeleton Archer upgrade. Existing
 Graveyard and Winter Tundra rosters place the same units on the same seed.
 Only Skeleton Archer trades Shortbow Shot for Bone Arrow, an ordinary hostile
 attack with clear line of sight, Manhattan range 2–4, base damage 2, and piercing

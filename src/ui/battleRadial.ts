@@ -1,7 +1,7 @@
 import type { AbilityId, CellPosition } from '../content/types';
 import type { Point } from '../geometry/iso';
 import { displayName, previewText, shortcutHint } from './hud';
-import { BATTLE_KEYS, isUiSelfTarget, ownedAbilities, type Action } from './battleActions';
+import { BATTLE_KEYS, ownedAbilities, plannedPersonalCell, type Action } from './battleActions';
 import { BattleSelection, previewAction, selectableSpecials, type RadialSliceView } from './battleSelection';
 import { CARDINAL_SLICE, type RadialSliceId, cardinalFromVector, hubContains, specialSliceActivation } from './radialGesture';
 import { fitRadialLabels, stripUnavailablePrefix, uniqueHubLines } from './radialLabels';
@@ -308,12 +308,11 @@ export class BattleRadial {
   }
 
   private specialReview(abilityId: AbilityId) {
-    const self = isUiSelfTarget(this.selection.session.catalog,abilityId);
-    const needsTarget = Boolean(this.selection.planning && this.selection.planMove && !self);
-    const {command, preview} = needsTarget ? {command:null,preview:null} : previewAction(this.selection.session, abilityId,
-      self ? this.selection.session.active.cell : this.cell!, this.selection.planMove);
-    const detail = needsTarget ? 'Choose a target' : preview ? previewText(preview) : 'Unavailable target';
-    const prefix = !needsTarget && this.selection.planning && this.selection.planMove
+    const target = this.selection.specialTarget(this.cell!, abilityId);
+    const {command, preview} = target ? previewAction(this.selection.session, abilityId, target, this.selection.planMove)
+      : {command:null,preview:null};
+    const detail = !target ? 'Choose a target' : preview ? previewText(preview) : 'Unavailable target';
+    const prefix = target && this.selection.planning && this.selection.planMove
       ? `Move to (${this.selection.planMove.to.x}, ${this.selection.planMove.to.y}) + ability`
       : displayName(abilityId);
     const text = `${prefix} · ${detail}`;
@@ -335,6 +334,7 @@ export class BattleRadial {
   private review(action: Action | null, message: string): void {
     if (!this.open) return;
     if (this.selection.selectedAction !== action || action === null) this.selection.session.clearPrepared();
+    if (this.selection.planMove) this.selection.selectedCell = plannedPersonalCell(this.selection.session, action, this.selection.planMove) ?? this.cell;
     this.selection.selectedAction = action;
     this.selection.message = message;
     this.onPreview();

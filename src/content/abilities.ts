@@ -8,6 +8,11 @@ export const shieldBash = {
   rangeMin: 1, rangeMax: 1, baseDamage: 2, uphillDamage: 0,
 } as const satisfies Ability;
 
+export const recklessCharge = {
+  id: 'ability:reckless_charge', kind: 'recklessCharge', owners: ['orc_berserker'],
+  rangeMin: 1, rangeMax: 1, baseDamage: 6, uphillDamage: 0, minSteps: 3,
+} as const satisfies Ability;
+
 export const boneArrow = {
   id: 'ability:bone_arrow', kind: 'attack', owners: ['skeleton_archer'],
   rangeMin: 2, rangeMax: 4, baseDamage: 2, uphillDamage: 0, damageType: 'piercing',

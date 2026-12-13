@@ -58,6 +58,7 @@ const attackModifierLabels: Record<AttackModifier['kind'], string> = {
   elevation: 'High ground',
   mark: 'Mark',
   formation: 'Formation',
+  bloodFrenzy: 'Blood Frenzy',
   powerAttack: 'Power Attack',
   pointBlankShot: 'Point-Blank Shot',
   haste: 'Haste',
@@ -89,8 +90,10 @@ export function previewText(preview: ActionPreview): string {
     (preview.spikeCells ? ` · Warning: ${preview.spikeCells.length} Spike Growth tiles, 1d${SPIKE_GROWTH.die} piercing per tile; a failed Dexterity save (DC ${SPIKE_GROWTH.dc}) halves next move · Cannot undo` : '');
   if ('bonus' in preview) {
     const chance = hitPercent(preview.bonus, preview.armorClass);
-    const accuracy = `${signedAccuracy(preview.bonus)} vs AC ${preview.armorClass}`;
+    const accuracy = `${signedAccuracy(preview.bonus)} vs AC ${preview.armorClass}`+
+      (preview.exposed ? ' (Reckless Exposure −2 AC)' : '');
     const breakdown = attackBonusText(preview.bonusBreakdown, preview.rapidShot ? ' (first roll only)' : ' (consumed on roll)');
+    if (preview.charge) return `Reckless Charge · ${preview.charge.path.length-1} steps · Hit ${chance}% · attack ${accuracy} · damage ${preview.damage} (${preview.criticalDamage} critical) · uses movement and action · Reckless Exposure −2 AC even on a miss · Blood Frenzy +1 accuracy on HP damage (max +3)${breakdown}`;
     if (preview.rapidShot) {
       const second = hitPercent(preview.rapidShot.followUpBonus, preview.armorClass);
       return `Arrow 1: ${chance}% to hit · Arrow 2: ${second}% to hit if the target survives` +
@@ -167,6 +170,10 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'temporaryHpAbsorbed': return `${name(event.unitId)}’s False Life absorbs ${event.amount} damage · ${event.remaining} temporary HP left`;
     case 'damaged': return `${name(event.unitId)} takes ${event.damage}${event.damageType?` ${event.damageType}`:physicalDamageLabel(event.physical)} damage · ${event.hp} HP`;
     case 'defeated': return `${name(event.unitId)} defeated`;
+    case 'bloodFrenzy': return `${name(event.unitId)} Blood Frenzy ${event.stacks}/3 (+${event.stacks} accuracy)`;
+    case 'recklessExposure': return `${name(event.unitId)} Reckless Exposure (−2 AC until its next turn ends)`;
+    case 'exposureExpired': return `${name(event.unitId)} Reckless Exposure expires`;
+    case 'frenzyExpired': return `${name(event.unitId)} Blood Frenzy expires`;
     case 'guarded': return `${name(event.unitId)} Guarded (+2 AC)`;
     case 'guardExpired': return `${name(event.unitId)} Guarded expires`;
     case 'barkskinApplied': return `${name(event.unitId)} gains Barkskin (+${event.naturalArmorBonus} natural armor AC) through this battle`;
@@ -222,6 +229,8 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
   const defense=session.state.outcome==='ongoing'?activeTotalDefense(unit,session.catalog):null;
   const shieldExpiry=unit.mageShield?.remaining===2?'this unit’s second turn from now':'this unit’s next turn';
   const statuses=[
+    ...(unit.frenzyStacks?[`Blood Frenzy ${unit.frenzyStacks}/3 (+${unit.frenzyStacks} accuracy)`]:[]),
+    ...(unit.recklessExposure?['Reckless Exposure (−2 AC)']:[]),
     ...(shield?[`Shield (+${shield.shieldBonus} AC, blocks Magic Missile; expires at the start of ${shieldExpiry})`]:[]),
     ...(defense?[`Total Defense (+${defense.dodgeBonus} dodge AC; expires at the start of this unit’s next turn)`]:[]),
     ...(haste?[`Haste (+2 movement, +1 to attack rolls and AC)`]:[]),...(barkskin?[`Barkskin (+${barkskin} natural armor AC through this battle)`]:[]),...((unit.falseLifeHp??0)>0?[`False Life: ${unit.falseLifeHp} temporary HP`]:[]),...(formation?['Formation Fighting (+1 accuracy)']:[]),...(guard?[`Guarded (+${guard.armorClassBonus} AC, −${guard.attackPenalty} attack rolls; expires immediately before this unit’s next turn)`]:[]),
@@ -239,6 +248,7 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
     const target=u.side==='player'?session.catalog.heroes[u.defId]:session.catalog.enemies[u.defId];
     return `${displayName(u.defId)} #${u.id} ${weakenedImmune(u,session.catalog)?'immune to Weakened':`${saveFaceCounts(target.stats.will,10+def.stats.power).savedFaces*5}%`}`;
   }).join(', ')}. Heal Goblin range 1–4, clear LOS: injured living allied grunt, archer or Shaman, heal up to 4 HP, no revival/self heal, no roll. Each ability uses one action.${healCasts}` :
+    unit.defId === 'orc_berserker' ? 'Reckless Charge moves at least 3 steps and strikes for 6 + Power. Reckless Exposure costs 2 AC even on a miss. Blood Frenzy gains 1 accuracy per damaging hit (max 3). Each lasts through the next Orc turn unless refreshed.' :
     unit.defId === 'hobgoblin_warrior' ? 'Shield Bash pushes a surviving target one tile directly away on a hit if the destination is clear. Formation Fighting grants +1 accuracy beside a living Hobgoblin.' : '';
   const traits = Object.entries(def.damageTraits ?? {}).map(([type, response]) =>
     response === 'resistant' ? `Takes half ${type} damage.` : `Takes double ${type} damage.`);

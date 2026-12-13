@@ -18,6 +18,10 @@ export interface Entangled {
 export type UnitState = {
   readonly id: number; readonly cell: CellPosition; readonly hp: number;
   readonly hasMoved: boolean; readonly hasActed: boolean;
+  /** Berserker effects refresh separately. Round of application counts as the first owner turn. */
+  readonly frenzyStacks?: 1 | 2 | 3;
+  readonly frenzyRound?: number;
+  readonly recklessExposure?: number;
   /** Guarded Strike is active until this unit's next turn; absence means inactive. */
   readonly guarded?: true;
   /** Scoped Total Defense is active until this Fighter's next turn; absence means inactive. */
@@ -86,7 +90,7 @@ export type RejectionReason = 'malformedCommand' | 'invalidState' | 'battleOver'
 export type Rejection = { readonly ok: false; readonly reason: RejectionReason };
 export type CommandPreview = { readonly ok: true; readonly command: Command } | Rejection;
 export type AttackModifier = {
-  readonly kind: 'guardedStrike' | 'weakened' | 'elevation' | 'mark' | 'formation' |
+  readonly kind: 'guardedStrike' | 'weakened' | 'elevation' | 'mark' | 'formation' | 'bloodFrenzy' |
     'powerAttack' | 'pointBlankShot' | 'haste' | 'rapidShot' | 'manyshot';
   readonly amount: number;
 };
@@ -121,6 +125,8 @@ export type BattleEvent =
   | { readonly type: 'temporaryHpAbsorbed'; readonly unitId: number; readonly amount: number; readonly remaining: number }
   | { readonly type: 'damaged'; readonly unitId: number; readonly damage: number; readonly hp: number; readonly physical?: PhysicalDamage; readonly damageType?: 'fire' }
   | { readonly type: 'defeated'; readonly unitId: number }
+  | { readonly type: 'bloodFrenzy'; readonly unitId: number; readonly stacks: 1 | 2 | 3 }
+  | { readonly type: 'recklessExposure' | 'exposureExpired' | 'frenzyExpired'; readonly unitId: number }
   | { readonly type: 'guarded' | 'guardExpired'; readonly unitId: number }
   | { readonly type: 'barkskinApplied'; readonly unitId: number; readonly sourceId: number; readonly naturalArmorBonus: 2 }
   | { readonly type: 'healed'; readonly unitId: number; readonly healing: number; readonly hp: number }

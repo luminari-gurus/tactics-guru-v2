@@ -1,3 +1,4 @@
+import { audioEnabled } from '../ui/audioPreferences';
 import { testingProgress } from '../ui/testingProgress';
 import { resolveAppEntry, routeHref } from './routes';
 import { menuReturnLink } from '../ui/menuReturn';
@@ -42,7 +43,7 @@ mountBattleLayout();
 const shell = document.querySelector<HTMLElement>('#battle-shell')!;
 let host: RunBattleHost | null = null, mounted: (()=>void) | null = null;
 let live=true, playing=false, startup=true;
-const sound={enabled:false};
+const sound={enabled:audioEnabled('sfx')};
 const dialogs=new BattleDialogs(()=>host?.modalTransition(),()=>requestNew());
 window.fitDiagnostics=diagnosticsSnapshot;
 function button(label:string,run:()=>void,id?:string) {

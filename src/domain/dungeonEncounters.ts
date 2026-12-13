@@ -1,6 +1,7 @@
 import { dungeonBattleCatalog, dungeonEncounterCatalog, dungeonEncounterIdentity, hobgoblinDungeonBattleCatalog,
   hobgoblinDungeonEncounterCatalog, hobgoblinEncounterIdentity, type DungeonBiome, type EncounterKind } from '../content/dungeonEncounters';
 import { readBattlefieldEncounter, type BattlefieldEncounter } from '../content/battlefieldTypes';
+import { berserkerBattleContent } from '../content/quarryFamily';
 import { skeletonArcherBattleContent } from '../content/graveyardFamily';
 import { regionalTerrainContent } from '../content/regionalTerrain';
 import { HERO_PROGRESSION } from '../content/progression';
@@ -17,6 +18,7 @@ import {
   proceduralDungeonEncounterCatalog, proceduralDungeonEncounterIdentity,
   forestProceduralDungeonEncounterCatalog, forestProceduralDungeonEncounterIdentity,
   allProceduralDungeonEncounterCatalog, allProceduralDungeonEncounterIdentity,
+  berserkerEncounterCatalog, berserkerEncounterIdentity,
 } from '../content/expandedDungeonEncounters';
 
 export const DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v1';
@@ -27,7 +29,8 @@ export const FOREST_DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v5';
 export const ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v6';
 export const OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v7';
 export const SKELETON_ARCHER_ENCOUNTER_POLICY = 'dungeon-encounters-v8';
-export const CURRENT_DUNGEON_ENCOUNTER_POLICY = SKELETON_ARCHER_ENCOUNTER_POLICY;
+export const BERSERKER_ENCOUNTER_POLICY = 'dungeon-encounters-v9';
+export const CURRENT_DUNGEON_ENCOUNTER_POLICY = BERSERKER_ENCOUNTER_POLICY;
 export const ENEMY_SCALING_POLICY = 'enemy-depth-v1';
 export const LEGACY_ENCOUNTER_POLICY = 'legacy-fixed-v1';
 export const PARTY_SCALING_POLICY = 'enemy-party-v1';
@@ -38,6 +41,7 @@ const allProceduralEncounters = {
   identity: allProceduralDungeonEncounterIdentity, content: fullBiomeDungeonBattleCatalog,
   selectionStream: FULL_BIOME_ENCOUNTER_POLICY, requiresEndlessScaling: true,
 };
+const archerContent = skeletonArcherBattleContent(fullBiomeDungeonBattleCatalog);
 const expandedPolicies = {
   [EXPANDED_ENCOUNTER_POLICY]: {
     biomes: EXPANDED_BIOMES, catalog: expandedDungeonEncounterCatalog,
@@ -61,15 +65,17 @@ const expandedPolicies = {
   },
   [ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY]: allProceduralEncounters,
   [OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY]: allProceduralEncounters,
-  [SKELETON_ARCHER_ENCOUNTER_POLICY]: { ...allProceduralEncounters, content: skeletonArcherBattleContent(fullBiomeDungeonBattleCatalog) },
+  [SKELETON_ARCHER_ENCOUNTER_POLICY]: { ...allProceduralEncounters, content: archerContent },
+  [BERSERKER_ENCOUNTER_POLICY]: { ...allProceduralEncounters, catalog: berserkerEncounterCatalog,
+    identity: berserkerEncounterIdentity, content: berserkerBattleContent(archerContent) },
 };
 type SeededEncounterPolicy = typeof DUNGEON_ENCOUNTER_POLICY | keyof typeof expandedPolicies;
 export function isSeededEncounterPolicy(value: unknown): value is SeededEncounterPolicy {
   return value === DUNGEON_ENCOUNTER_POLICY || (typeof value === 'string' && Object.hasOwn(expandedPolicies, value));
 }
 export type DungeonEncounterPolicy = SeededEncounterPolicy | typeof LEGACY_ENCOUNTER_POLICY;
-export function supportsOptionalVault(policy: DungeonEncounterPolicy): policy is typeof OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY | typeof SKELETON_ARCHER_ENCOUNTER_POLICY {
-  return policy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY || policy === SKELETON_ARCHER_ENCOUNTER_POLICY;
+export function supportsOptionalVault(policy: DungeonEncounterPolicy): policy is typeof OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY | typeof SKELETON_ARCHER_ENCOUNTER_POLICY | typeof BERSERKER_ENCOUNTER_POLICY {
+  return policy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY || policy === SKELETON_ARCHER_ENCOUNTER_POLICY || policy === BERSERKER_ENCOUNTER_POLICY;
 }
 export const VAULT_DUNGEON_SLOT = 3;
 export interface DungeonEncounterSelection {

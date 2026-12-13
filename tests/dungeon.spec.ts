@@ -1097,6 +1097,59 @@ async function expectSavedBattle(page: Page, state: BattleState) {
  }).toEqual(state);
 }
 
+const quarryTest = test.extend({ pinDungeonSeed:918 });
+quarryTest('Quarry Berserker charges once, shows both effects and resumes through victory', {
+  tag:'@desktop-chromium-portrait-webkit',
+}, async ({page,isMobile})=>{
+  test.setTimeout(180_000);
+  await page.addInitScript(key=>localStorage.setItem(key,JSON.stringify({version:1,pace:'fast'})),COMBAT_PACE_KEY);
+  const activate=(control:Locator)=>isMobile?control.tap():control.click();
+  await page.goto('./');
+  await activate(page.getByRole('button',{name:'New Game',exact:true}));
+  await expect(page.locator('#dungeon-map')).toHaveAttribute('data-biome','quarry');
+  const dungeon=await snapshot(page), floor=dungeon.floors[0];
+  expect(dungeon.seed).toBe(919);
+  const patrol=floor.exploration.pois.find(p=>p.encounterSlot===0)!;
+  await walkDungeon(page,poiCell(patrol,floor.descriptor.size??20),isMobile?'touch':'keyboard');
+  const game=page.locator('#game');
+  await expect(game).toHaveAttribute('data-phase','player',{timeout:15_000});
+  const source=dungeonBattle(await snapshot(page))!;
+  expect(source.selection).toMatchObject({compositionId:'quarry_berserker'});
+  let resumed=false;
+  for (let i=0;i<50 && (await snapshot(page)).phase==='battle';i++) {
+    const before=await readSession(page);
+    const orc=before.state.units.find(u=>u.defId==='orc_berserker')!;
+    if (!resumed && orc.recklessExposure) {
+      expect(orc.frenzyStacks).toBe(1);
+      expect(before.events.filter(e=>e.type==='abilityUsed' && e.abilityId==='ability:reckless_charge')).toHaveLength(1);
+      await activate(await battleTool(page,'#battle-party'));
+      await activate(page.locator(`#inspect-unit-${orc.id}`));
+      const dialog=page.getByRole('dialog');
+      await expect(dialog).toContainText('Blood Frenzy 1/3');
+      await expect(dialog).toContainText('Reckless Exposure (−2 AC)');
+      await activate(page.locator('#inspection-close'));
+      await activate(await battleTool(page,'#battle-log-open'));
+      await expect(dialog).toContainText('Reckless Charge');
+      await expect(dialog).toContainText('Blood Frenzy 1/3');
+      await activate(page.locator('#log-close'));
+      await expectSavedBattle(page,before.state);
+      await page.reload();
+      await expectDungeonResumed(page);
+      await expect(game).toHaveAttribute('data-phase','player',{timeout:15_000});
+      expect((await readSession(page)).state).toEqual(before.state);
+      resumed=true;
+    }
+    await playCommand(page,playerDecision(before.state,source.catalog),before.state,activate);
+    await expect.poll(async()=>{
+      const saved=await snapshot(page);
+      return saved.phase!=='battle' || saved.activeBattle!.commandCount>before.state.commandCount &&
+        await game.getAttribute('data-phase')==='player';
+    },{timeout:15_000}).toBe(true);
+  }
+  expect(resumed).toBe(true);
+  expect(JSON.parse((await game.getAttribute('data-dungeon-battle-record'))!).state.outcome).toBe('playerWin');
+});
+
 const graveyardTest = test.extend({ pinDungeonSeed:128 });
 graveyardTest('Graveyard Skeleton Archer fires Bone Arrow and the battle continues after reload', {
   tag:'@desktop-chromium-portrait-webkit',
@@ -2375,4 +2428,73 @@ test('Dungeon tutorial: play both encounters, heal, descend and reload completio
  await activate(page.getByRole('link',{name:'Main menu'}));
  await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeEnabled({enabled:!isMobile});
  expect(await regularDungeonSlots(page)).toEqual(regular);
+});
+
+test('dungeon music: one voice follows a floor through travel, pause and return', {tag:'@desktop-chromium-portrait-webkit'}, async({page,isMobile})=>{
+ const base=freshDungeon('music-stairs',6074);
+ const approach=atStairApproach({...base,floors:[{...base.floors[0],completed:3}]});
+ await openSavedDungeon(page,approach);
+ const voice=page.locator('#dungeon-screen audio');
+ const status=page.locator('#dungeon-music-status');
+ await page.getByRole('button',{name:'Enable music'}).click();
+ await expect(status).toHaveText('Music playing');
+ const first=await voice.getAttribute('src');
+ const original=await voice.elementHandle();
+ await walkDungeon(page,approach.floors[0].descriptor.downstairs,isMobile?'touch':'keyboard');
+ await expect(status).toHaveText('Music playing');
+ await expect(voice).toHaveCount(1);
+ expect(await voice.getAttribute('src')).not.toBe(first);
+ expect(await original!.evaluate(node=>(node as HTMLAudioElement).paused&&!node.isConnected)).toBe(true);
+ await reenterDungeonStair(page,'ascend',isMobile?'touch':'keyboard');
+ await expect(voice).toHaveAttribute('src',first!);
+ await expect(status).toHaveText('Music playing');
+ await page.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{value:true,configurable:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
+ await expect(voice).toHaveJSProperty('paused',true);
+ await page.evaluate(()=>{
+   Reflect.deleteProperty(document,'hidden');
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
+ await expect(voice).toHaveJSProperty('paused',false);
+ await expect(voice).toHaveCount(1);
+});
+
+fixedSeedTest('dungeon music: refusal, missing media and stalled play never hold input or replay stale audio', {tag:'@desktop-chromium-portrait-webkit'}, async({page})=>{
+ await page.addInitScript(()=>{
+   const play=HTMLMediaElement.prototype.play;
+   let attempts=0;
+   HTMLMediaElement.prototype.play=function(){
+     if(this.src.includes('/audio/music/')){
+       attempts++;
+       if(attempts===1)return Promise.reject(new DOMException('blocked','NotAllowedError'));
+       if(attempts===3||attempts===4)return new Promise<void>(resolve=>window.addEventListener('test:late',()=>resolve(),{once:true}));
+     }
+     return play.call(this);
+   };
+ });
+ await page.goto('./dungeon');
+ const status=page.locator('#dungeon-music-status');
+ const retry=page.getByRole('button',{name:'Retry music'});
+ await page.getByRole('button',{name:'Enable music'}).click();
+ await expect(status).toHaveText('Music blocked by browser');
+ await page.route('**/audio/music/*.mp3',route=>route.fulfill({status:404}));
+ await retry.click();
+ await expect(status).toHaveText('Music unavailable');
+ await page.unroute('**/audio/music/*.mp3');
+ await retry.click();
+ await expect(status).toHaveText('Starting music');
+ await page.getByRole('button',{name:'Mute music'}).click();
+ await page.evaluate(()=>window.dispatchEvent(new Event('test:late')));
+ await expect(status).toHaveText('Music off');
+ await expect(page.locator('#dungeon-screen audio')).toHaveCount(0);
+ await page.getByRole('button',{name:'Enable music'}).click();
+ await page.locator('#dungeon-travel summary').click();
+ await expect(page.locator('#dungeon-travel')).toHaveJSProperty('open',true);
+ await expect(status).toHaveText('Music timed out',{timeout:10000});
+ await retry.click();
+ await expect(status).toHaveText('Music playing');
+ await page.evaluate(()=>window.dispatchEvent(new Event('test:late')));
+ await expect(page.locator('#dungeon-screen audio')).toHaveCount(1);
 });

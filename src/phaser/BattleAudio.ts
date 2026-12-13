@@ -14,7 +14,7 @@ type Host = Pick<Phaser.Scene, 'sound'|'cache'|'game'|'time'>;
 export type BattleAudioCause =
   | 'unlock-refused'|'unlock-timeout'|'unlock-locked'
   | 'playback-refused'|'playback-timeout'|'playback-failed'
-  | 'window-blurred'|'context-suspended'|'media-unprimed';
+  | 'gesture-required'|'window-blurred'|'context-suspended'|'media-unprimed';
 export interface BattleAudioSnapshot {
   enabled: boolean; status: 'muted'|'loading'|'unavailable'|'hidden'|'unlocking'|'blocked'|'ready';
   cause: BattleAudioCause|null;
@@ -28,6 +28,7 @@ export class BattleAudio {
   private live = true;
   private enabled: boolean;
   private blurred = false;
+  private needsGesture: boolean;
   private load: BattleAudioSnapshot['load'] = 'loading';
   private error: string|null = null;
   private errorCause: BattleAudioCause|null = null;
@@ -53,6 +54,12 @@ export class BattleAudio {
   constructor(private readonly host: Host, private readonly catalog: ContentCatalog, enabled: boolean,
     private readonly changed: (snapshot: BattleAudioSnapshot)=>void) {
     this.enabled = enabled;
+    // A restored preference is not permission to play during a cold battle resume.
+    this.needsGesture = enabled && !navigator.userActivation?.hasBeenActive;
+    if(this.needsGesture) {
+      document.addEventListener('click', this.firstGesture);
+      document.addEventListener('keydown', this.firstGesture);
+    }
     if(!this.context()) {
       // HTML5's automatic focus resume ignores stop(), so this adapter owns blur for its lifetime.
       this.priorPauseOnBlur=host.sound.pauseOnBlur;host.sound.pauseOnBlur=false;
@@ -72,12 +79,12 @@ export class BattleAudio {
   snapshot(): BattleAudioSnapshot {
     const context = this.contextState();
     const status = this.load === 'unavailable' ? 'unavailable' : !this.enabled ? 'muted' : document.hidden ? 'hidden'
-      : this.unlockTimer ? 'unlocking' : this.error || this.blurred || context !== 'running' ? 'blocked'
+      : this.unlockTimer ? 'unlocking' : this.error || this.needsGesture || this.blurred || context !== 'running' ? 'blocked'
       : this.load === 'loading' ? 'loading' : [...this.media.values()].some(media=>!media.primed) ? 'blocked' : 'ready';
     // A recorded failure names its own cause; otherwise the blocked branch reports the
     // derived browser block so Retry sound can explain an error-less suspension.
     const cause = status !== 'blocked' ? null : this.errorCause
-      ?? (this.blurred ? 'window-blurred' : context !== 'running' ? 'context-suspended' : 'media-unprimed');
+      ?? (this.needsGesture ? 'gesture-required' : this.blurred ? 'window-blurred' : context !== 'running' ? 'context-suspended' : 'media-unprimed');
     return {enabled:this.enabled,status,cause,load:this.load,context,error:this.error,generation:this.generation,lastToken:this.lastToken,
       started:this.started,completed:this.completed,dropped:this.dropped,active:this.active,recent:[...this.recent],ownedSounds:this.sounds.size};
   }
@@ -96,12 +103,25 @@ export class BattleAudio {
   setEnabled(enabled: boolean): void {
     if (!this.live) return;
     this.enabled = enabled;
+    this.clearGesture();
     this.cancelUnlock(); this.stop();
     if (enabled) this.unlock(); else this.notify();
+  }
+  private readonly firstGesture = (event: Event) => {
+    // A native button's click owns activation; don't move Retry focus on keydown.
+    if(event.type==='keydown' && event.target instanceof HTMLButtonElement) return;
+    if(event.isTrusted && this.needsGesture) this.unlock();
+  };
+  private clearGesture() {
+    if(!this.needsGesture) return;
+    this.needsGesture=false;
+    document.removeEventListener('click', this.firstGesture);
+    document.removeEventListener('keydown', this.firstGesture);
   }
   /** Called directly in the DOM activation handler, before any await. */
   unlock(): void {
     if (!this.live || !this.enabled || document.hidden || this.blurred || this.load === 'unavailable') return;
+    this.clearGesture();
     this.cancelUnlock(); this.stop(); this.error = null; this.errorCause = null;
     const attempt = this.attempt;
     this.unlockTimer = setTimeout(()=>{
@@ -153,7 +173,7 @@ export class BattleAudio {
   private readonly onFocus = () => { this.blurred=false;this.recover();this.notify(); };
   private recover() {
     // One bounded automatic attempt; refusal/timeout requires an explicit retry gesture.
-    if(this.context() && this.contextState() !== 'running' && !this.error && !this.unlockTimer) this.unlock();
+    if(!this.needsGesture && this.context() && this.contextState() !== 'running' && !this.error && !this.unlockTimer) this.unlock();
   }
   private clearActive() {
     this.playTimer?.remove();this.playTimer=undefined;
@@ -259,7 +279,7 @@ export class BattleAudio {
   }
   destroy(): void {
     if(!this.live) return;
-    this.live=false;this.cancelUnlock();this.stop();this.abortRequests();
+    this.live=false;this.clearGesture();this.cancelUnlock();this.stop();this.abortRequests();
     this.context()?.removeEventListener('statechange',this.onContext);
     this.host.sound.off('unlocked',this.onContext);
     document.removeEventListener('visibilitychange',this.onVisibility);

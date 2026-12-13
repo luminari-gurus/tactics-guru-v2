@@ -353,9 +353,10 @@ test('main menu: read-only root, separate artwork and isolated loading',async({p
  await page.getByRole('button',{name:'Settings',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('Sound controls');
  await expect(page.getByRole('dialog')).toContainText('Combat controls');
  await expect(page.getByRole('radio',{name:'Auto'})).toBeChecked();
- await page.getByRole('dialog').locator('summary').focus();await page.keyboard.press('Tab');
+ const privacy = page.getByRole('dialog').getByText('Privacy & analytics',{exact:true});
+ await privacy.focus();await page.keyboard.press('Tab');
  await expect(page.getByRole('button',{name:'Close',exact:true})).toBeFocused();await page.keyboard.press('Shift+Tab');
- await expect(page.getByRole('dialog').locator('summary')).toBeFocused();
+ await expect(privacy).toBeFocused();
  await page.keyboard.press('Escape');await expect(page.getByRole('button',{name:'Settings',exact:true})).toBeFocused();
  await page.screenshot({path:test.info().outputPath('menu.png'),fullPage:true});
  for(const art of ['dawn','midnight']){
@@ -839,4 +840,55 @@ test('guest starts a dungeon with only the static game origin available', async 
   if (isMobile) await newGame.tap(); else await newGame.click();
   await expect(page.locator('#dungeon-map')).toBeVisible();
   expect(unavailable).toEqual([]);
+});
+
+test('main menu: independent audio choices persist without loading music before interaction', async ({page,isMobile}) => {
+ const settings = page.getByRole('button',{name:'Settings',exact:true});
+ const music = page.getByRole('checkbox',{name:'Dungeon music'});
+ const sfx = page.getByRole('checkbox',{name:'Battle sound effects'});
+ const activate = async (control:Locator) => {
+   if (isMobile) await control.tap();
+   else { await control.focus(); await page.keyboard.press('Space'); }
+ };
+ const requests:string[]=[];
+ page.on('request',r=>{ if(r.url().includes('/audio/'))requests.push(r.url()); });
+ await page.goto('./');
+ await activate(settings);
+ await expect(music).not.toBeChecked();
+ await expect(sfx).not.toBeChecked();
+ await activate(music);
+ await expect(music).toBeChecked();
+ await expect(sfx).not.toBeChecked();
+ await activate(sfx);
+ await page.reload();
+ await activate(settings);
+ await expect(music).toBeChecked();
+ await expect(sfx).toBeChecked();
+ await activate(page.getByRole('button',{name:'Close',exact:true}));
+ if (!isMobile) await expect(settings).toBeFocused();
+ await activate(page.getByRole('button',{name:'New Game',exact:true}));
+ const status = page.locator('#dungeon-music-status');
+ await expect(status).toHaveText('Interact to start music');
+ expect(requests).toEqual([]);
+ await activate(page.getByRole('button',{name:'Play music',exact:true}));
+ await expect(status).toHaveText('Music playing');
+ const voice = page.locator('#dungeon-screen audio');
+ await expect(voice).toHaveJSProperty('paused',false);
+ const src = await voice.getAttribute('src');
+ await activate(page.locator('#dungeon-recovery'));
+ await expect(page.getByRole('dialog')).toBeVisible();
+ await expect(voice).toHaveJSProperty('paused',true);
+ await activate(page.locator('#dungeon-close-recovery'));
+ await expect(status).toHaveText('Music playing');
+ await page.reload();
+ await expect(voice).toHaveCount(0);
+ await activate(page.getByRole('button',{name:'Play music',exact:true}));
+ await expect(status).toHaveText('Music playing');
+ await expect(voice).toHaveAttribute('src',src!);
+ await activate(page.getByRole('button',{name:'Mute music',exact:true}));
+ await expect(voice).toHaveCount(0);
+ await page.getByRole('link',{name:'Main menu',exact:true}).click();
+ await activate(settings);
+ await expect(music).not.toBeChecked();
+ await expect(sfx).toBeChecked();
 });

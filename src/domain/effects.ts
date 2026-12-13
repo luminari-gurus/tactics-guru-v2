@@ -29,6 +29,32 @@ export function attackAccuracyModifiers(unit: UnitState, guarding = false) {
   };
 }
 
+export function frenzyAccuracy(unit: UnitState) {
+  return unit.hp > 0 && unit.defId === 'orc_berserker' ? unit.frenzyStacks ?? 0 : 0;
+}
+
+/** Positive normal HP loss only, after temporary HP. A hit at the cap still refreshes. */
+export function afterBerserkerStrike(unit: UnitState, round: number, damage: number, charged: boolean): UnitState {
+  if (unit.defId !== 'orc_berserker' || !unit.hp) return unit;
+  if (charged) unit = { ...unit, recklessExposure: round };
+  if (damage <= 0) return unit;
+  const frenzyStacks = !unit.frenzyStacks ? 1 : unit.frenzyStacks === 1 ? 2 : 3;
+  return { ...unit, frenzyStacks, frenzyRound: round };
+}
+
+/** At the owner's turn end, retain only effects refreshed this turn. Omit round for full cleanup. */
+export function expireBerserkerEffects(unit: UnitState, round?: number): UnitState {
+  if (unit.frenzyStacks && unit.frenzyRound !== round) {
+    const { frenzyStacks, frenzyRound, ...rest } = unit;
+    unit = rest;
+  }
+  if (unit.recklessExposure && unit.recklessExposure !== round) {
+    const { recklessExposure, ...rest } = unit;
+    unit = rest;
+  }
+  return unit;
+}
+
 /** Catalog stats already include equipment. */
 export function combatStats(unit: UnitState, catalog: ContentCatalog, guarding = false) {
   const stats = unit.side === 'player' ? catalog.heroes[unit.defId].stats : catalog.enemies[unit.defId].stats;
@@ -36,8 +62,8 @@ export function combatStats(unit: UnitState, catalog: ContentCatalog, guarding =
   const defense = activeTotalDefense(unit,catalog)?.dodgeBonus;
   const { guardedStrike, weakened } = attackAccuracyModifiers(unit, guarding);
   const haste=activeHaste(unit,catalog);
-  return { accuracy: stats.accuracy + guardedStrike + weakened + (haste?.attackBonus ?? 0),
-    armorClass: stats.armorClass + (defense ?? (guard ? GUARDED_STRIKE_TRADEOFF.armorClassBonus : 0)) +
+  return { accuracy: stats.accuracy + frenzyAccuracy(unit) + guardedStrike + weakened + (haste?.attackBonus ?? 0),
+    armorClass: stats.armorClass - (unit.hp && unit.recklessExposure ? 2 : 0) + (defense ?? (guard ? GUARDED_STRIKE_TRADEOFF.armorClassBonus : 0)) +
       (activeMageShield(unit,catalog)?.shieldBonus ?? 0) + barkskinArmor(unit,catalog) + (haste?.armorBonus ?? 0) };
 }
 export function removeGuard(unit: UnitState): UnitState {
@@ -56,7 +82,7 @@ export function removeDefenses(unit: UnitState): UnitState {
 }
 /** Historic inert Guarded flags still clear only on an accepted damage or turn transition. */
 export function clearDefeatedDefenses(unit: UnitState): UnitState {
-  return unit.hp === 0 ? removeHasteBonus(clearSpikeSlow(removeBarkskinBonus(clearDefeatedMageShield(removeDefenses(unit))))) : unit;
+  return unit.hp === 0 ? removeHasteBonus(clearSpikeSlow(removeBarkskinBonus(clearDefeatedMageShield(removeDefenses(expireBerserkerEffects(unit)))))) : unit;
 }
 
 export function tauntSource(unit: UnitState, units: readonly UnitState[]): UnitState | undefined {

@@ -8,6 +8,7 @@ const soundCauseReasons:Record<BattleAudioCause,string>={
   'playback-refused':'the browser refused sound playback',
   'playback-timeout':'sound playback timed out',
   'playback-failed':'sound playback failed',
+  'gesture-required':'interact to start sound',
   'window-blurred':'the window is unfocused',
   'context-suspended':'the browser suspended audio',
   'media-unprimed':'audio needs another unlock gesture',

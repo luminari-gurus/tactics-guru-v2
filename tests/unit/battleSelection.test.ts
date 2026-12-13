@@ -1,7 +1,9 @@
-import { expect, it } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
 import { battleCatalog } from '../../src/content/catalog';
-import { abilityCatalog, abilitySession } from '../helpers/abilityCatalog';
+import { abilityCatalog, abilitySession, personalActionSession } from '../helpers/abilityCatalog';
+import { battleUnitTargetOptions } from '../../src/ui/hud';
+import { actionCommand } from '../../src/ui/battleActions';
 import { BattleSelection, classifyCell, legalSpecials, selectableSpecials } from '../../src/ui/battleSelection';
 import { previewMovement } from '../../src/domain/grid';
 import { previewTacticalPlan } from '../../src/domain/tacticalPlan';
@@ -193,4 +195,62 @@ it('disables the planned Special slice when no ability would be legal from the d
   expect(selectableSpecials(session, dest, model.planMove)).toEqual([]);
   expect(model.slices(dest).find(slice => slice.id === 'special')?.disabled).toBe(true);
   expect(model.aimSlice(dest, 'special').ok).toBe(false);
+});
+
+it.each([
+  ['mage', 'ability:shield', 'Shield'],
+  ['fighter', 'ability:total_defense', 'Total Defense'],
+] as const)('reviews and confirms planned %s self casts at the destination in both skins', (hero, action, name) => {
+  const session = personalActionSession(hero);
+  const model = new BattleSelection(session);
+  const before = session.state, caster = session.active;
+  const reach = previewMovement(before, caster.id, session.catalog);
+  assert(reach.ok);
+  const to = reach.cells.find(entry => entry.cost > 0)!.cell;
+  const move = {type: 'move', unitId: caster.id, to} as const;
+  const ability = {type: 'useAbility', unitId: caster.id, abilityId: action, target: {unitId: caster.id}} as const;
+  const review = () => {
+    expect(model.selectedCell).toEqual(to);
+    expect(model.overlays()).toEqual([{cell: to, valid: true, selected: true, reason: null}]);
+    expect(model.message).toContain(name);
+    expect(model.message).not.toMatch(/friendly fire|choose a target|tap a target/i);
+    expect(model.followUp).toBeNull();
+    expect(session.pendingPlan).toEqual({move, ability});
+    expect(session.state).toEqual(before);
+  };
+
+  model.startPlan();
+  expect(model.choosePlanDestination(to)).toBe(true);
+  expect(selectableSpecials(session, to, move).some(a => a.id === action)).toBe(true);
+  vi.stubGlobal('Option', class { constructor(readonly label: string, readonly value: string) {} });
+  try {
+    const options = battleUnitTargetOptions(session, action, move);
+    expect(options.map(o => o.value)).toEqual([`${to.x},${to.y}`]);
+    expect(options[0].label).toContain(`#${caster.id}`);
+  } finally { vi.unstubAllGlobals(); }
+  expect(actionCommand(session, action, caster.cell, move)).toBeNull();
+  model.setAction(action);
+  review();
+  model.clear();
+  expect(session.pendingPlan).toBeNull();
+  expect(session.state).toEqual(before);
+
+  model.startPlan();
+  expect(model.choosePlanDestination(to)).toBe(true);
+  const enemy = session.state.units.find(unit => unit.side === 'enemy')!;
+  expect(model.specialTarget(enemy.cell, action)).toEqual(to);
+  model.rememberSpecial(action);
+  expect(model.aimSlice(enemy.cell, 'special')).toMatchObject({ok: true, commit: true});
+  review();
+  const relocation = session.confirmPlan();
+  assert(relocation);
+  session.finishPresentation(relocation.token);
+  const cast = session.confirmPlannedAbility();
+  assert(cast);
+  expect(cast.events).toEqual([{...ability, type: 'abilityUsed'}]);
+  expect(session.active).toMatchObject({id: caster.id, cell: to, hasMoved: true, hasActed: true});
+  const inactive = personalActionSession(hero);
+  inactive.dispose();
+  expect(selectableSpecials(inactive, caster.cell)).toEqual([]);
+  expect(selectableSpecials(inactive, to, move)).toEqual([]);
 });

@@ -1,6 +1,7 @@
 import { assert, expect, it, vi } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
 import { scopedBarkskinProfile } from '../../src/domain/barkskin';
+import { recklessCharge } from '../../src/content/abilities';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { DRIVING_BASH, DRIVING_BASH_CANDIDATE } from '../../src/domain/drivingBash';
@@ -283,6 +284,35 @@ it('spikes survive the caster dying to their own step and expire at the skipped 
     before=next.state;
   }
   expect(expired).toBe(true);
+});
+
+it.each([1,18])('resolves charge crossings before any attack and replays them at %i HP', maxHp=>{
+  const authored=catalogFixture('grass',true), arena=authored.maps[mapId];
+  const orc={...authored.enemies.goblin_grunt,id:'orc_berserker' as const,
+    stats:{...authored.enemies.goblin_grunt.stats,maxHp,move:5}};
+  const spawns=arena.spawns.map(s=>s.id===4 ? {...s,side:'enemies' as const,unitId:orc.id} : s.id===1 ? {...s,y:5} : s);
+  const {catalog,initial}=fixture(19,{...authored,
+    enemies:{...authored.enemies,[orc.id]:orc},
+    abilities:{...authored.abilities,[recklessCharge.id]:recklessCharge},
+    maps:{...authored.maps,[mapId]:{...arena,spawns}}});
+  const history:Command[]=[];
+  const before=until(use(until(initial,2,catalog,history),cast(),catalog,history).state,4,catalog,history);
+  const result=use(before,{type:'useAbility',unitId:4,abilityId:recklessCharge.id,target:{unitId:1}},catalog,history);
+  const actor=unit(result.state,4), events=result.events.map(e=>e.type);
+  expect(result.state.commandCount).toBe(before.commandCount+1);
+  if (maxHp===1) {
+    expect(actor).toMatchObject({hp:0,cell:xy(3,2)});
+    expect(actor.recklessExposure).toBeUndefined();
+    expect(events).not.toContain('attackRolled');
+    expect(result.state.rng.cursor).toBe(before.rng.cursor+1);
+    expect(active(result.state)).not.toBe(4);
+  } else {
+    expect(events.filter(e=>e==='spikeGrowthTriggered')).toHaveLength(3);
+    expect(events.indexOf('attackRolled')).toBeGreaterThan(events.indexOf('saveRolled'));
+    expect(actor.recklessExposure).toBe(before.round);
+    expect(result.state.rng.cursor).toBe(before.rng.cursor+5);
+  }
+  expect(replayCommandSequence(initial,history,catalog)).toMatchObject({ok:true,state:result.state});
 });
 
 it('stops a lethal enemy path without future rolls or commands and discards its queued attack even on same-side handoff',()=>{

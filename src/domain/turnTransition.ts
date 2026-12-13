@@ -1,7 +1,7 @@
 import { closeStrikeWindow, hasteInEffect, removeHasteBonus } from './haste';
 import type { ContentCatalog } from '../content/types';
 import { RULE_BOUNDS } from './constants';
-import { clearDefeatedDefenses, guardedEffect, removeDefenses, removeMovementBlock, removeTaunt, removeWeakened } from './effects';
+import { expireBerserkerEffects, clearDefeatedDefenses, guardedEffect, removeDefenses, removeMovementBlock, removeTaunt, removeWeakened } from './effects';
 import { removeEntangled } from './entangle';
 import { onMageShieldTurn } from './mageShield';
 import { clearSpikeSlow, spikeGrowthActive, spikeGrowthCells } from './spikeGrowth';
@@ -34,7 +34,7 @@ export function advanceBattleTurn(snapshot:BattleState,outgoingUnitId:number,com
     units: snapshot.units.map(u => {
       if (u.id===outgoingUnitId) {
         u=removeEntangled(removeWeakened(removeMovementBlock(removeTaunt(u))));
-        u=closeStrikeWindow(u);
+        u=expireBerserkerEffects(closeStrikeWindow(u),snapshot.round);
         if (slowExpired) u=clearSpikeSlow(u);
       }
       if (u.id !== next) return clearDefeatedDefenses(u);
@@ -47,6 +47,8 @@ export function advanceBattleTurn(snapshot:BattleState,outgoingUnitId:number,com
       ...(movementBlock!==undefined?[{type:'movementBlockExpired' as const,unitId:outgoingUnitId,...movementBlock}]:[]),
       ...(entangled ? [{type:'entangleExpired' as const,unitId:outgoingUnitId,...entangled}]:[]),
       ...(weakenedBy !== undefined ? [{ type: 'weakenedExpired' as const, unitId: outgoingUnitId, sourceId: weakenedBy }] : []),
+      ...(outgoing.frenzyRound && outgoing.frenzyRound<snapshot.round?[{type:'frenzyExpired' as const,unitId:outgoingUnitId}]:[]),
+      ...(outgoing.recklessExposure && outgoing.recklessExposure<snapshot.round?[{type:'exposureExpired' as const,unitId:outgoingUnitId}]:[]),
       ...(slowExpired?[{type:'spikeGrowthSlowExpired' as const,unitId:outgoingUnitId}]:[]),
       ...(expired?[{type:'spikeGrowthExpired' as const,unitId:expired.id,
         cells:spikeGrowthCells(catalog.maps[snapshot.mapId],catalog,expired.spikeGrowth!.center)}]:[]),

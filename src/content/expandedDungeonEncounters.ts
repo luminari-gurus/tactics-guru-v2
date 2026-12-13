@@ -323,6 +323,25 @@ export const allProceduralDungeonEncounterCatalog: DungeonEncounterCatalog = {
 };
 export const allProceduralDungeonEncounterIdentity = dungeonEncounterCatalogIdentity(allProceduralDungeonEncounterCatalog);
 
+// Only v9 opts into this alternate patrol. Keep every earlier composition and
+// map stable, swapping the Pit Ogre's slot rather than deploying its art twice.
+const quarryPatrol = allProceduralDungeonEncounterCatalog.compositions.find(c=>c.id==='quarry_patrol_3')!;
+const berserkerPatrol: DungeonComposition = {
+  id:'quarry_berserker',
+  roster:quarryPatrol.roster.map(spawn=>spawn.side==='enemies' && spawn.unitId==='pit_ogre'
+    ? {...spawn,unitId:'orc_berserker'} : spawn),
+};
+export const berserkerEncounterCatalog: DungeonEncounterCatalog = {
+  ...allProceduralDungeonEncounterCatalog,
+  compositions:[...allProceduralDungeonEncounterCatalog.compositions,berserkerPatrol],
+  pools:allProceduralDungeonEncounterCatalog.pools.map(pool=>pool.id!=='quarry' ? pool : {
+    ...pool,maps:pool.maps.map(map=>map.id!==quarryPatrol.id ? map : {
+      ...map,compositionIds:[...map.compositionIds,berserkerPatrol.id],
+    }),
+  }),
+};
+export const berserkerEncounterIdentity = dungeonEncounterCatalogIdentity(berserkerEncounterCatalog);
+
 export function expandedEncounterBattleCatalog(
   roster: readonly SpawnRecord[], mapId?: MapRecord['id'], catalog = expandedDungeonBattleCatalog,
 ): ContentCatalog {

@@ -199,7 +199,7 @@ it.each([
   expect([...kinds].sort()).toEqual(biomes.flatMap(biome => ENCOUNTER_KINDS.map(kind => `${biome.id}:${kind}`)).sort());
   expect([...seen.keys()].sort()).toEqual(checked.catalog.compositions.map(composition => composition.id).sort());
   const catalogOnlyEnemies = new Set<string>([...WINTER_TUNDRA_FAMILY_IDS, ...SUNSCORCHED_DESERT_FAMILY_IDS, ...STORM_COAST_FAMILY_IDS, ...SHATTERED_CITADEL_FAMILY_IDS]);
-  const enabledEnemies = ENEMY_IDS.filter(id => policy === FULL_BIOME_ENCOUNTER_POLICY || !catalogOnlyEnemies.has(id));
+  const enabledEnemies = ENEMY_IDS.filter(id => id !== 'orc_berserker' && (policy === FULL_BIOME_ENCOUNTER_POLICY || !catalogOnlyEnemies.has(id)));
   expect([...new Set([...seen.values()].flatMap(selection => selection.encounter.roster
     .filter(spawn => spawn.side === 'enemies').map(spawn => spawn.unitId)))].sort()).toEqual(enabledEnemies.sort());
 
