@@ -1135,3 +1135,28 @@ legend counts caster initiative slots to expiry, and the log announces expiry.
 The stationary marker works the same with reduced motion; no damage-style
 flash or screen motion is added. This change issues no new witness or mode
 admission, and does not qualify the earned Mage L8 pair.
+
+#### Mage L8: earned Party selection witness (#744)
+
+In two isolated seed 73 replays, start with revision-zero XP and earn 23
+legal victories across six floors. Each battle's accepted player transcript
+is replayed by the tagged provider with deterministic enemies and exact
+checkpoint digests. The final resting checkpoint is revision 28, with the
+Mage at 1,400 XP and 39 HP. Use the real Party to spend the deferred L6
+pick on Haste, then select either Ice Storm or Solid Fog at the newly
+visible L8 slot. Each branch commits one choice under both locks, retains
+Shield, False Life and Haste, and remounts the exact saved bytes with only
+the selected L8 action on the sheet.
+
+This is an **earned pick-and-reload witness**, not a post-pick combat
+qualification. The tagged encounter owner intentionally stops entry at
+1,320 XP and never descends beyond floor six; the seed's L8 checkpoint is
+past those entry bounds. Ordinary combat projection still rejects either
+new ledger. The prior synthetic command, board and expiration witnesses
+remain separate evidence. Before advancing the release, consider a
+separately reviewed one-battle dev-only checkpoint after L8: bind entry to
+the earned revision and one selected spell, permit at most one new legal
+contact, validate AI, cast and settlement using tagged replay, and keep the
+normal save schema, ordinary/public/ranked/short admissions and level
+thresholds unchanged. Do not count a synthetic grant or loosen the global
+bounds to stand in for that evidence.

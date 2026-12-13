@@ -154,8 +154,24 @@ function mageL6Available(mode:LocalScope['mode'],base:ContentCatalog):boolean {
     basic.kind==='attack' && basic.rangeMin===1 && basic.rangeMax===1;
 }
 
-function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroId: HeroId, candidateId: string): AbilityId | null {
+const MAGE_L8 = {
+  [ICE_STORM_CANDIDATE]: ICE_STORM,
+  [SOLID_FOG_CANDIDATE]: SOLID_FOG,
+} as const;
+function isMageL8(candidateId:string):candidateId is keyof typeof MAGE_L8 {
+  return Object.hasOwn(MAGE_L8,candidateId);
+}
+// The granted import.meta.env.DEV Party mount is the only caller that opts
+// into L8 choice/inspection. Its explicit opt-in never enters battle wiring.
+function mageL8PartyAvailable(mode:LocalScope['mode'], base:ContentCatalog, devParty:boolean) {
+  return devParty && mageL6Available(mode,base) &&
+    !Object.hasOwn(base,'classFeatIceStormWitness') && !Object.hasOwn(base,'classFeatSolidFogWitness') &&
+    Object.values(MAGE_L8).every(profile=>!Object.hasOwn(base.abilities,profile.id));
+}
+
+function implementedAction(mode: LocalScope['mode'], base: ContentCatalog, heroId: HeroId, candidateId: string, devParty=false): AbilityId | null {
   if (heroId==='mage') {
+    if (isMageL8(candidateId)) return mageL8PartyAvailable(mode,base,devParty) ? MAGE_L8[candidateId].id : null;
     if (isMageL6(candidateId)) return mageL6Available(mode,base) ? MAGE_L6[candidateId].id : null;
     if (isMageL4(candidateId)) return mageL4Available(mode,base) ? MAGE_L4[candidateId].id : null;
     if (!mageL2Available(mode,base)) return null;
@@ -246,8 +262,9 @@ function hasStarterActions(base: ContentCatalog, heroId: HeroId): boolean {
   });
 }
 
-function implementedEarnedSlot(mode: LocalScope['mode'], base: ContentCatalog, heroId: HeroId, tier: number): boolean {
-  if (heroId==='mage') return tier===2 || (tier===4 && mageL4Available(mode,base)) || (tier===6 && mageL6Available(mode,base));
+function implementedEarnedSlot(mode: LocalScope['mode'], base: ContentCatalog, heroId: HeroId, tier: number, devParty=false): boolean {
+  if (heroId==='mage') return tier===2 || (tier===4 && mageL4Available(mode,base)) || (tier===6 && mageL6Available(mode,base)) ||
+    (tier===8 && mageL8PartyAvailable(mode,base,devParty));
   if (heroId==='ranger') return rangerEarnedPairAvailable(mode,base,tier);
   if (tier===4) return fighterL4Available(mode,base);
   if (tier===6) return fighterL6Available(mode,base);
@@ -255,27 +272,28 @@ function implementedEarnedSlot(mode: LocalScope['mode'], base: ContentCatalog, h
   return tier===2;
 }
 
-function implementedLedger(mode: LocalScope['mode'],base: ContentCatalog,ledgers: Extract<ReturnType<typeof decodeClassFeatSave>,{ok:true}>['ledgers']) {
+function implementedLedger(mode: LocalScope['mode'],base: ContentCatalog,ledgers: Extract<ReturnType<typeof decodeClassFeatSave>,{ok:true}>['ledgers'],devParty:boolean) {
   return ledgers.every(ledger=>hasStarterActions(base,ledger.heroId) && ledger.picks.every(({candidateId,earnedTier})=>
-    implementedEarnedSlot(mode,base,ledger.heroId,earnedTier) &&
+    implementedEarnedSlot(mode,base,ledger.heroId,earnedTier,devParty) &&
     ((ledger.heroId==='fighter' && candidateId===CLEAVE_CANDIDATE && fighterL6Available(mode,base)) ||
       (ledger.heroId==='fighter' && candidateId===WEAPON_SPECIALIZATION.id && earnedTier===8) ||
       (ledger.heroId==='ranger' && candidateId===POINT_BLANK_SHOT.id && rangerL4Available(mode,base)) ||
-      implementedAction(mode,base,ledger.heroId,candidateId)!==null)));
+      implementedAction(mode,base,ledger.heroId,candidateId,devParty)!==null)));
 }
 
 /** Implementation check for the choice authority; it still owns tier, revision and write validity. */
 export function admitClassFeatCombatOption(admission: LocalScope | null, context: ClassFeatSaveContext, base: ContentCatalog,
-  heroId: HeroId, candidateId: string, featText?: string): ReturnType<ClassFeatChoiceAuthority['admitOption']> {
+  heroId: HeroId, candidateId: string, featText?: string, entry?: 'dev-party-inspection'): ReturnType<ClassFeatChoiceAuthority['admitOption']> {
   if (!sameScope(admission, context)) return 'inactive';
+  const devParty=entry==='dev-party-inspection' && context.mode==='local-dungeon';
   if (heroId==='mage') {
-    if (!implementedAction(context.mode,base,heroId,candidateId)) return 'unimplemented';
+    if (!implementedAction(context.mode,base,heroId,candidateId,devParty)) return 'unimplemented';
     const prior=decodeClassFeatSave(featText,context);
-    if (!prior.ok || !implementedLedger(context.mode,base,prior.ledgers)) return 'inactive';
+    if (!prior.ok || !implementedLedger(context.mode,base,prior.ledgers,devParty)) return 'inactive';
     const offer=nextClassFeatOffer(prior.ledgers[HERO_IDS.indexOf(heroId)]);
-    if (!offer?.options.some(option=>option.id===candidateId) || offer.earnedTier>6) return 'inactive';
+    if (!offer?.options.some(option=>option.id===candidateId) || offer.earnedTier>(devParty?8:6)) return 'inactive';
     // A carried L2/L4 choice spends the earned slot and cannot bypass its pair.
-    return implementedEarnedSlot(context.mode,base,heroId,offer.earnedTier) ? 'admitted' : 'unimplemented';
+    return implementedEarnedSlot(context.mode,base,heroId,offer.earnedTier,devParty) ? 'admitted' : 'unimplemented';
   }
   if (heroId === 'ranger') {
     const l4Candidate=isRangerL4(candidateId), l6Candidate=isRangerL6(candidateId), l8Candidate=isRangerL8(candidateId);
@@ -292,7 +310,7 @@ export function admitClassFeatCombatOption(admission: LocalScope | null, context
       const tier = offer?.earnedTier ?? 0;
       if ((l6Candidate && tier<6) || (l8Candidate && tier!==8) || tier>8) return 'inactive';
       if (scopedChoice || tier>=4) {
-        if (!offer?.options.some(option=>option.id===candidateId) || !implementedLedger(context.mode,base,prior.ledgers)) return 'inactive';
+        if (!offer?.options.some(option=>option.id===candidateId) || !implementedLedger(context.mode,base,prior.ledgers,devParty)) return 'inactive';
         if (!rangerEarnedPairAvailable(context.mode,base,tier)) return 'unimplemented';
       }
       if (scopedChoice) return 'admitted';
@@ -308,7 +326,7 @@ export function admitClassFeatCombatOption(admission: LocalScope | null, context
       const offer=nextClassFeatOffer(prior.ledgers[HERO_IDS.indexOf(heroId)]), tier=offer?.earnedTier ?? 0;
       if (l6Candidate || l8Candidate || tier>=4) {
         if ((tier!==4 && tier!==6 && tier!==8) || !offer?.options.some(option=>option.id===candidateId) ||
-            !implementedLedger(context.mode,base,prior.ledgers)) return 'inactive';
+            !implementedLedger(context.mode,base,prior.ledgers,devParty)) return 'inactive';
         if (!implementedEarnedSlot(context.mode,base,heroId,tier)) return 'unimplemented';
         if (l6Candidate || l8Candidate) return 'admitted';
       }
@@ -331,9 +349,9 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
 }
 
 /** Character-sheet projection may inspect a saved reward without admitting combat. */
-export function projectLocalDungeonFeatParty(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
+export function projectLocalDungeonFeatParty(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, entry?: 'dev-party-inspection') {
   if (source.context.mode !== 'local-dungeon' || (source.phase !== 'ready' && source.phase !== 'reward')) return null;
-  const roster = projectRoster(admission, source, base);
+  const roster = projectRoster(admission, source, base, undefined, entry==='dev-party-inspection');
   return roster && { party:roster.party, cleave:roster.cleave, pointBlank:roster.pointBlank, weaponSpecialization:roster.weaponSpecialization };
 }
 
@@ -364,7 +382,7 @@ function isEntryPhase(source: BattleSource) {
   return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
 }
 
-function projectRoster(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, synthetic?: SyntheticFeat) {
+function projectRoster(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, synthetic?: SyntheticFeat, devParty=false) {
   const { context } = source;
   if (!admission || !sameScope(admission, context) || !admission.checkpoint || admission.checkpoint !== source.checkpoint ||
       source.hasActiveBattle !== false ||
@@ -395,7 +413,7 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
         learned.push(SOLID_FOG.id);
         continue;
       }
-      if (!implementedEarnedSlot(context.mode,base,heroId,earnedTier)) return null;
+      if (!implementedEarnedSlot(context.mode,base,heroId,earnedTier,devParty)) return null;
       if (heroId==='fighter' && candidateId===WEAPON_SPECIALIZATION.id) {
         if (earnedTier!==8) return null;
         weaponSpecialization=true;
@@ -406,7 +424,7 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
         cleave = true;
         continue; // A passive never appears in the action list.
       }
-      const regularAction = implementedAction(context.mode, base, heroId, candidateId);
+      const regularAction = implementedAction(context.mode, base, heroId, candidateId,devParty);
       if (heroId === POINT_BLANK_SHOT.owner && candidateId === POINT_BLANK_SHOT.id) {
         if (!rangerL4Available(context.mode,base)) return null;
         pointBlank = true;

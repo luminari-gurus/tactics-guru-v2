@@ -1,3 +1,5 @@
+import { ICE_STORM_CANDIDATE } from '../domain/iceStorm';
+import { SOLID_FOG_CANDIDATE } from '../domain/solidFog';
 import { FIREBALL, FIREBALL_CANDIDATE } from '../domain/fireball';
 import { HASTE, HASTE_CANDIDATE } from '../domain/haste';
 import { BARKSKIN_CANDIDATE } from '../domain/barkskin';
@@ -113,6 +115,18 @@ const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' 
     targeting:'Visible grass 1–4 tiles away and its eligible cardinal neighbors. Allies, enemies and the caster can all be hurt.',
     limits:'Dry battlefields may offer no legal cast. Standing still or being pushed does not trigger the spikes.',
   },
+  [ICE_STORM_CANDIDATE]: {
+    effect:'Deal 3d6 bludgeoning plus 2d6 cold to all living creatures in the cross. No save. Entering the affected tiles costs double movement for one round; no repeat damage.',
+    kind:'Active', timing:'One action, once per battle. Keeps normal movement.',
+    targeting:'Visible ground 1–5 tiles away and its cardinal neighbors, clipped by walls and void.',
+    limits:'Can harm allies and the caster. The terrain effect ends at the caster’s next initiative slot.',
+  },
+  [SOLID_FOG_CANDIDATE]: {
+    effect:'A stationary cloud. Entering fog costs double movement and it blocks sight beyond adjacent tiles. Affects both sides and deals no damage.',
+    kind:'Active', timing:'One action, once per battle. Keeps normal movement.',
+    targeting:'Visible ground 1–5 tiles away and its cardinal neighbors, clipped by walls and void.',
+    limits:'Expires at the caster’s initiative two rounds later. Adjacent targeting still follows ordinary terrain rules.',
+  },
   [FIREBALL_CANDIDATE]: {
     effect:`Roll ${FIREBALL.damageDice}d${FIREBALL.damageDie} fire for all creatures in the blast. Each affected creature makes a Dexterity save (DC ${FIREBALL.dc}) for half damage.`,
     kind:'Active', timing:'One action, once per battle. Keeps normal movement.',
@@ -181,7 +195,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
   };
   const option: NonNullable<ReturnType<typeof localDungeonFeatTestChoiceAuthority>>['admitOption'] = (context, hero, id, text) =>
     Object.hasOwn(previewCards,id) && (activity === 'resting' || activity === 'confirming') && hasGrant()
-      ? admitClassFeatCombatOption({ ...scope, revision:context.revision },context,catalog,hero,id,text) : 'inactive';
+      ? admitClassFeatCombatOption({ ...scope, revision:context.revision },context,catalog,hero,id,text,'dev-party-inspection') : 'inactive';
   const authority = localDungeonFeatTestChoiceAuthority(storage, scope, {
     localOnly: () => (activity === 'resting' || activity === 'confirming') && current() !== null,
     option,
@@ -287,7 +301,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     if (activity === 'closed') return false;
     const read = current();
     const input = read && source(read);
-    const projection = input && projectLocalDungeonFeatParty({ ...scope, revision:input.context.revision, checkpoint:input.checkpoint },input,catalog);
+    const projection = input && projectLocalDungeonFeatParty({ ...scope, revision:input.context.revision, checkpoint:input.checkpoint },input,catalog,'dev-party-inspection');
     if (!read || !projection) {
       root.replaceChildren();
       return false;
