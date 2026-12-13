@@ -1,5 +1,5 @@
 import { expect,it } from 'vitest';
-import { abilityCatalog,abilitySession } from '../helpers/abilityCatalog';
+import { abilityCatalog,abilitySession,personalActionSession } from '../helpers/abilityCatalog';
 import { actionCommand,ownedAbilities,actionTargets,friendlyFire } from '../../src/ui/battleActions';
 import { BattleSession } from '../../src/app/BattleSession';
 import { previewText } from '../../src/ui/hud';
@@ -38,4 +38,27 @@ it('allocates all missiles to one legal friendly target and preserves atomic can
   s.prepare(command);const step=s.confirm()!;expect(step.events.filter(e=>e.type==='missileRolled')).toHaveLength(2);
   expect(s.confirm()).toBeNull();s.finishPresentation(step.token);
   expect(s.prepare(command)).toMatchObject({ok:false,reason:'alreadyActed'});
+});
+
+it.each([
+  ['mage', 'ability:shield', 'ability:total_defense'],
+  ['fighter', 'ability:total_defense', 'ability:shield'],
+] as const)('only offers the ready %s for its issued personal action', (hero, action, foreign) => {
+  const session = personalActionSession(hero);
+  const caster = session.active;
+  const cast = {type: 'useAbility', unitId: caster.id, abilityId: action, target: {unitId: caster.id}} as const;
+  expect(session.preview(cast)).toMatchObject({ok: true});
+  expect(actionTargets(session, action)).toEqual([caster]);
+  expect(actionTargets(session, foreign)).toEqual([]);
+  expect(actionTargets(abilitySession(hero), action)).toEqual([]);
+  expect(friendlyFire(session, cast)).toBe('');
+  expect(session.prepare(cast).ok).toBe(true);
+  const step = session.confirm()!;
+  expect(actionTargets(session, action)).toEqual([]);
+  session.finishPresentation(step.token);
+  expect(actionTargets(session, action)).toEqual([]);
+
+  const inactive = personalActionSession(hero);
+  inactive.dispose();
+  expect(actionTargets(inactive, action)).toEqual([]);
 });

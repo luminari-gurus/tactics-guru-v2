@@ -309,6 +309,7 @@ it('offers issued Shield only on its caster and commits a legal move plus self c
   const next=restored.session;
   expect(unitFeedback(next,next.active).status)
     .toBe('Shield (+4 AC, blocks Magic Missile; expires at the start of this unit’s next turn)');
+  expect(actionTargets(next,MAGE_SHIELD.id)).toEqual([]);
   expect(previewAction(next,MAGE_SHIELD.id,next.active.cell).preview).toEqual({ok:false,reason:'useExhausted'});
   expect(targetOverlays(next,MAGE_SHIELD.id,next.active.cell)[0]).toMatchObject({valid:false,reason:'useExhausted'});
   const expired=until(spent,3,catalog,[],true);
