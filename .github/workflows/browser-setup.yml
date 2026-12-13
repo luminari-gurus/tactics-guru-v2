@@ -8,9 +8,9 @@ on:
         options: [tactics-browser-01, tactics-browser-02]
         default: tactics-browser-01
       suite:
-        description: Browser setup or bounded progression migration measurement
+        description: Browser setup, progression migration or WebKit stair reload diagnostics
         type: choice
-        options: [setup, progression]
+        options: [setup, progression, stairs]
         default: setup
       source_ref:
         description: Optional exact source commit for a matched baseline measurement
@@ -46,6 +46,14 @@ jobs:
       - run: npm run build
       - run: npm run test:browser-smoke -- --diagnostics
         if: inputs.suite != 'progression'
+      - name: Capture repeated WebKit stair reloads on the selected build
+        if: inputs.suite == 'stairs'
+        run: |
+          mkdir -p verification-receipts/stairs
+          git rev-parse HEAD > verification-receipts/stairs/commit.txt
+          sha256sum package-lock.json > verification-receipts/stairs/lock.sha256
+          find dist -type f -print0 | sort -z | xargs -0 sha256sum > verification-receipts/stairs/build.sha256
+          npm run test:browser -- -c playwright.stairs.config.ts --diagnostics --repeat-each=3
       - name: Measure retained progression UI boundaries in Chromium and WebKit
         if: inputs.suite == 'progression'
         run: |

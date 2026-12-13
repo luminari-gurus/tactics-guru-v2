@@ -35,16 +35,29 @@ test('dungeon startup evidence retains failed boundaries with bounded private da
     writeFileSync(join(fixture,'contract.spec.ts'),`
       import {test,expect} from '${helper}';
       for(const noisy of [false,true])test('failed startup '+noisy,async({page})=>{
+        let reloading=false;
         await page.route('**/*',route=>{
           const path=new URL(route.request().url()).pathname;
           if(new URL(route.request().url()).hostname==='foreign.invalid')return route.fulfill({contentType:'text/javascript',body:''});
           if(path.endsWith('.css'))return route.abort('failed');
+          if(path.endsWith('/index-12345678.js'))return reloading?route.abort('failed'):route.fulfill({contentType:'text/javascript',body:''});
           if(path.endsWith('.js'))return route.fulfill({contentType:'text/javascript',body:"throw new TypeError('ERR_PRIVATE_SENTINEL private-error-sentinel')"});
-          return route.fulfill({contentType:'text/html',body:'<p id="fit-status">Loading</p><link rel="stylesheet" href="/assets/style-12345678.css?private=query-sentinel"><script src="/assets/probe-12345678.js?private=query-sentinel"></script><script src="https://foreign.invalid/assets/private-12345678.js"></script>'});
+          return route.fulfill({contentType:'text/html',body:'<p id="fit-status">Loading</p><link rel="stylesheet" href="/assets/style-12345678.css?private=query-sentinel"><script type="module" src="/assets/index-12345678.js?private=query-sentinel"></script><script src="/assets/probe-12345678.js?private=query-sentinel"></script><script src="https://foreign.invalid/assets/private-12345678.js"></script>'});
         });
         const error=page.waitForEvent('pageerror');
         await page.goto('https://diagnostics.invalid/dungeon?private=query-sentinel');await error;
         expect(await page.evaluate(()=>crypto.getRandomValues(new Uint32Array(1))[0])).toBe(100);
+        if(noisy){
+          reloading=true;
+          await page.reload();
+          // Synthetic signatures test classification only, not the origin of the historical stall.
+          const textureError=page.waitForEvent('pageerror',e=>e.message.includes('glTexture'));
+          await page.evaluate(()=>{
+            console.error('WebKit encountered an internal error private-console-sentinel');
+            setTimeout(()=>{ throw new TypeError('texture __DEFAULT glTexture private-error-sentinel'); },0);
+          });
+          await textureError;
+        }
         await page.evaluate(noisy=>{localStorage.setItem('private-save','private-save-sentinel');if(noisy)for(let i=0;i<300;i++)console.error('private-console-sentinel');},noisy);
         await expect(page.locator('#dungeon-screen')).toBeVisible({timeout:100});
       });
@@ -69,10 +82,19 @@ test('dungeon startup evidence retains failed boundaries with bounded private da
       assert.ok(evidence.browser.samples.length<=32);assert.ok(evidence.browser.resources.length<=64);
       assert.ok(evidence.browser.samples.some(s=>!s.screen&&s.status==='loading'));
       assert.ok(evidence.browser.scripts.includes('/assets/probe-12345678.js'));
-      if(entry.title.endsWith('false')) {
-        assert.ok(evidence.events.some(e=>e.kind==='requestfailed'&&e.path==='/assets/style-12345678.css'));
-        assert.ok(evidence.events.some(e=>e.kind==='pageerror'&&e.name==='TypeError'&&e.error==='[redacted]'));
-      } else assert.equal(evidence.events.length,128,'noisy errors must remain bounded');
+      assert.ok(evidence.events.some(e=>e.kind==='requestfailed'&&e.path==='/assets/style-12345678.css'));
+      assert.ok(evidence.events.some(e=>e.kind==='pageerror'&&e.name==='TypeError'&&e.error==='[redacted]'));
+      if(entry.title.endsWith('true')) {
+        assert.equal(evidence.events.length,128,'noisy errors must remain bounded');
+        assert.ok(evidence.dropped.events>0);
+        assert.deepEqual(evidence.events.filter(e=>e.kind==='navigation').map(e=>e.route),['dungeon','dungeon']);
+        assert.ok(evidence.events.some(e=>e.kind==='requestfailed'&&e.type==='script'&&e.path==='/assets/index-12345678.js'));
+        assert.ok(evidence.events.some(e=>e.kind==='console-error'&&e.error==='WebKit encountered an internal error'));
+        assert.ok(evidence.events.some(e=>e.kind==='pageerror'&&e.error==='glTexture'));
+        assert.equal(evidence.browser.navigation.type,'reload');
+        assert.ok(evidence.browser.navigation.loadEndMs>0);
+        assert.ok(evidence.browser.samples.some(s=>s.moduleError&&!s.moduleLoaded));
+      } else assert.ok(evidence.browser.samples.some(s=>s.moduleLoaded&&!s.moduleError));
     }
     verified = true;
   } finally { finishStartupFixture(fixture, verified); }

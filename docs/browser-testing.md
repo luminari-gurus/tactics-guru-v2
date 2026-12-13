@@ -85,6 +85,29 @@ CLI for other custom reporting workflows. `npm test` selects seven Dungeon and
 menu journeys. Use `npm run test:regression -- <filters>` for other Dungeon
 browser cases.
 
+## Investigate a WebKit stair reload (#268)
+
+After the clean setup and production build above, run
+`npm run test:browser -- -c playwright.stairs.config.ts --diagnostics --repeat-each=3`.
+The manual **Browser setup smoke** workflow's `stairs` suite runs the same command
+on a qualified VM and retains the checked-out commit, lockfile and built-file
+SHA-256s alongside the browser receipts. Each repetition is independent, not a
+retry. This opt-in config runs the current stair journey and an unavailable-stair
+compass loop on desktop, portrait and landscape WebKit without expanding routine CI.
+The loop seeds the current persistent route before navigation; it recreates the
+rapid reload boundary, not the obsolete Continue UI or the original build.
+
+For a failure, compare the trace and JSON report's `startup-evidence` attachment:
+check the last main-frame route (a menu redirect is not a Loading shell), request
+failures, navigation timing, module element load/error, then dungeon screen/boot
+samples. Module load does not imply asynchronous startup completed. The 128-event
+window reserves up to 32 older navigation and failure events against unrelated
+noise; inspect dropped counts. A native WebKit request failure before module load
+and a later `glTexture` page error with a ready dungeon are different observations.
+Neither a matching symptom nor a passing probe identifies the cause of the
+[original untraced run](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/41344487694).
+See [the separate #263 evidence](qa/issue-263/README.md).
+
 ## Compare an isolated failure against the exact base
 
 1. Record the failing commit, its base SHA, config, test title, project, server
