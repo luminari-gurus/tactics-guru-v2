@@ -34,6 +34,7 @@ const elevation = (catalog: ContentCatalog, state: BattleState, u: UnitState) =>
   catalog.maps[state.mapId].cells.find(c => c.x === u.cell.x && c.y === u.cell.y)!.elevation;
 type AttackPreviewBase = { readonly ok: true; readonly command: Extract<Command, { type: 'useAbility' }>; readonly targetId: number;
   readonly charge?: MovePreview;
+  readonly exposed?: true;
   readonly bonus: number; readonly armorClass: number; readonly markBonus?: number;
   readonly proneArmorPenalty?:4; readonly formationBonus?: number; readonly bonusBreakdown?: AttackBonusBreakdown; readonly push?: ReturnType<typeof previewPush> };
 export type AttackPreview = AttackPreviewBase & { readonly damage: number; readonly criticalDamage: number;
@@ -131,6 +132,7 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
   const bonus = modifiers.reduce((total, modifier) => total + modifier.amount, baseAccuracy);
   const proneArmorPenalty=proneMeleePenalty(target,profile,catalog);
   const common = {ok:true as const,command,targetId,bonus,
+    ...(target.recklessExposure ? {exposed:true as const} : {}),
     ...(proneArmorPenalty ? {proneArmorPenalty} : {}),
     ...(modifiers.length ? { bonusBreakdown: { baseAccuracy, modifiers } } : {}),
     ...(formationBonus ? {formationBonus} : {}), ...(markBonus ? {markBonus} : {}),
@@ -250,7 +252,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
       }
     }
   } catch { return { ok: false, reason: 'invalidState' }; }
-  const actorIsBerserker = snapshot.units.find(unit => unit.id === command.unitId)!.defId === 'orc_berserker';
+
   const grantsGuard = catalog.abilities[command.abilityId].kind === 'guardedAttack';
   let units = snapshot.units.map(u => clearDefeatedDefenses(u.id === command.unitId
     ? (grantsGuard ? grantGuard({ ...u, hasActed: true }) : { ...u, hasActed: true,
@@ -270,8 +272,6 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
       units=units.map(unit=>unit.id===targetId?removeMark(unit):unit);
     }
     appendDamage(events,strike.preview,packet);
-    if (actorIsBerserker) units = units.map(unit => unit.id === command.unitId
-      ? afterBerserkerStrike(unit, snapshot.round, packet.damage, charge !== undefined) : unit);
     if (hp===0) events.push({type:'defeated',unitId:targetId});
     if (strike===first && followUp) {
       units=clearDefeatedTaunts(units,events);
@@ -284,6 +284,14 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
   }
   const outcome = !units.some(u => u.side === 'player' && u.hp > 0) ? 'playerLoss' : !units.some(u => u.side === 'enemy' && u.hp > 0) ? 'playerWin' : 'ongoing';
   if (grantsGuard) events.push({ type: 'guarded', unitId: command.unitId });
+  const attacker = units.find(unit=>unit.id===command.unitId)!;
+  if (outcome==='ongoing' && attacker.defId==='orc_berserker') {
+    const updated=afterBerserkerStrike(attacker,snapshot.round,first.packet.damage,!!charge);
+    if (charge) events.push({type:'recklessExposure',unitId:attacker.id});
+    if (first.packet.damage>0 && updated.frenzyStacks)
+      events.push({type:'bloodFrenzy',unitId:attacker.id,stacks:updated.frenzyStacks});
+    units=units.map(unit=>unit===attacker?updated:unit);
+  }
   units = clearDefeatedTaunts(units, events);
   units = clearDefeatedControlEffects(units, events);
   units = releaseTerminalScopedEffects(units,outcome);

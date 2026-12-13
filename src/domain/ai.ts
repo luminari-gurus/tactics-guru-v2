@@ -1,3 +1,4 @@
+import { recklessCharge } from '../content/abilities';
 import type { Ability, CellPosition, ContentCatalog } from '../content/types';
 import { previewCommand, readBattleState } from './battle';
 import { previewAttack, previewSupportAbility, type AttackPreview } from './combat';
@@ -37,12 +38,12 @@ type AttackCandidate = Position & { readonly command: Extract<Command, { type: '
 const lexical = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const cellOrder = (a: Position, b: Position) => a.cell.y - b.cell.y || a.cell.x - b.cell.x;
 /** Sum damage across all equally likely d20 faces. Previews supply every combat modifier; no RNG is drawn. */
-function damageScore(preview: AttackPreview, targetHp: number): number {
+function damageScore(preview: AttackPreview, targetHp: number, capOverkill = false): number {
   let score = 0;
   for (let natural = 1; natural <= D20_SIDES; natural++) {
     const damage = natural === NATURAL_CRITICAL ? preview.criticalDamage :
       natural !== NATURAL_AUTO_MISS && natural + preview.bonus >= preview.armorClass ? preview.damage : 0;
-    score += damage;
+    score += capOverkill ? Math.min(damage,targetHp) : damage;
     if (damage > 0 && damage < targetHp && preview.push?.ok) score++;
   }
   return score;
@@ -86,11 +87,26 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
     return preview.failedSaveFaces * Math.max(1, combatStats(target, catalog).accuracy + power);
   };
   const attacks: AttackCandidate[] = [];
+  // A charge already includes the entire move. Compare actual HP at stake
+  // (no overkill reward) and price −2 AC as two extra d20 faces of one
+  // ordinary counterattack. Both attacks use the same 20-face scale.
+  if (actor.defId === 'orc_berserker' && !actor.hasMoved) for (const target of targets) {
+    const command = {type:'useAbility',unitId,abilityId:recklessCharge.id,target:{unitId:target.id}} as const;
+    const preview = previewAttack(state,command,catalog);
+    if (!preview.ok || !preview.charge || target.side !== 'player') continue;
+    const {cost,command:{to:cell},spikeCells} = preview.charge;
+    const counter = catalog.abilities['ability:basic_attack'];
+    const exposure = counter?.kind === 'attack' ? 2 * (counter.baseDamage + catalog.heroes[target.defId].stats.power) : 0;
+    const score = damageScore(preview,target.hp+(target.falseLifeHp??0),true)-exposure;
+    if (score>0) attacks.push({state,cell,cost,spikeRisk:spikeCells?.length,command,score,targetId:target.id});
+  }
   for (const position of positions) for (const ability of abilities) for (const target of abilityTargets(ability)) {
     const command = { type: 'useAbility', unitId, abilityId: ability.id, target: { unitId: target.id } } as const;
     if (ability.kind === 'attack' || ability.kind === 'shieldBash') {
       const preview = previewAttack(position.state, command, catalog);
-      if (preview.ok) attacks.push({ ...position, command, score: damageScore(preview, target.hp), targetId: target.id });
+      if (preview.ok) attacks.push({ ...position, command,
+        score: actor.defId==='orc_berserker' ? damageScore(preview,target.hp+(target.falseLifeHp??0),true)
+          : damageScore(preview,target.hp), targetId: target.id });
     } else {
       const score = supportScore(position.state, command, target);
       if (score > 0) attacks.push({ ...position, command, score, targetId: target.id });

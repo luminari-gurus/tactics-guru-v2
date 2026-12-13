@@ -125,6 +125,8 @@ export type BattleEvent =
   | { readonly type: 'temporaryHpAbsorbed'; readonly unitId: number; readonly amount: number; readonly remaining: number }
   | { readonly type: 'damaged'; readonly unitId: number; readonly damage: number; readonly hp: number; readonly physical?: PhysicalDamage; readonly damageType?: 'fire' }
   | { readonly type: 'defeated'; readonly unitId: number }
+  | { readonly type: 'bloodFrenzy'; readonly unitId: number; readonly stacks: 1 | 2 | 3 }
+  | { readonly type: 'recklessExposure' | 'exposureExpired' | 'frenzyExpired'; readonly unitId: number }
   | { readonly type: 'guarded' | 'guardExpired'; readonly unitId: number }
   | { readonly type: 'barkskinApplied'; readonly unitId: number; readonly sourceId: number; readonly naturalArmorBonus: 2 }
   | { readonly type: 'healed'; readonly unitId: number; readonly healing: number; readonly hp: number }
