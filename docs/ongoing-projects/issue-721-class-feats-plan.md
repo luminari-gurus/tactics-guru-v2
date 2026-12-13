@@ -1160,3 +1160,19 @@ contact, validate AI, cast and settlement using tagged replay, and keep the
 normal save schema, ordinary/public/ranked/short admissions and level
 thresholds unchanged. Do not count a synthetic grant or loosen the global
 bounds to stand in for that evidence.
+
+The detached cast verification uses the exact revision-30 checkpoint read
+after the Party remount in each seed 73 branch. An explicitly test-only
+wrapper delegates to the same roster, equipment and catalog projection as
+an encounter, with no save, URL, provider or gameplay call site. Its arena
+is separately authored and uses battle seed 19. The unselected spell is
+absent. The board confirms the exact wall-clipped cross and the engine
+replays it; Ice Storm damages the Ranger, Mage, and the near enemy and
+leaves the expected one-round terrain. Solid Fog deals no damage, consumes
+no RNG, obstructs both sight directions beyond adjacency, and marks the
+terrain for exactly two caster slots. Both double entry cost and emit the
+exact expiry footprint. No primary or backup bytes change in this detached
+phase. The ordinary projection and the real encounter provider still
+reject these post-cap checkpoints. This confirms casts from actual earned,
+reloaded picks on test terrain, **not** a natural subsequent victory or
+permission to open the existing cap.

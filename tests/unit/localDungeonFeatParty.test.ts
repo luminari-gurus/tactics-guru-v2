@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { ICE_STORM_CANDIDATE } from '../../src/domain/iceStorm';
-import { SOLID_FOG_CANDIDATE } from '../../src/domain/solidFog';
+import { ICE_STORM, ICE_STORM_CANDIDATE, activeIceStormCells, scopedIceStormProfile } from '../../src/domain/iceStorm';
+import { SOLID_FOG, SOLID_FOG_CANDIDATE, activeSolidFogCells, scopedSolidFogProfile, solidFogSlotsRemaining } from '../../src/domain/solidFog';
 import { FIREBALL, FIREBALL_CANDIDATE, scopedFireballProfile } from '../../src/domain/fireball';
 import { HASTE, HASTE_CANDIDATE, scopedHasteProfile } from '../../src/domain/haste';
 import { groundSpellCenters } from '../../src/ui/battleActions';
@@ -13,10 +13,11 @@ import { afterEach, assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
 import { mountLocalDungeonFeatTestParty } from '../../src/app/localDungeonFeatParty';
 import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS } from '../../src/domain/classFeatProgression';
-import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle, projectDetachedMageL8Witness } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { FALSE_LIFE, FALSE_LIFE_CANDIDATE, scopedFalseLifeBonus } from '../../src/domain/falseLife';
-import { previewMovement } from '../../src/domain/grid';
+import { battleLineOfSightBlocked } from '../../src/domain/battleTerrain';
+import { previewMove, previewMovement } from '../../src/domain/grid';
 import { SCORCHING_RAY, SCORCHING_RAY_CANDIDATE, scopedScorchingRayProfile } from '../../src/domain/scorchingRay';
 import { ENTANGLE, ENTANGLE_CANDIDATE, scopedEntangleProfile } from '../../src/domain/entangle';
 import { MANYSHOT, MANYSHOT_CANDIDATE, scopedManyshotProfile } from '../../src/domain/manyshot';
@@ -43,6 +44,7 @@ import { localDungeonFeatContext, localDungeonFeatTestChoiceAuthority, localDung
 import { isLocalDungeonFeatTestDepth, openLocalDungeonFeatTestEncounter } from '../../src/persistence/localDungeonFeatEncounter';
 import { TRIPPING_STRIKE, TRIPPING_STRIKE_CANDIDATE, scopedTrippingStrikeProfile } from '../../src/domain/trippingStrike';
 import { WEAPON_SPECIALIZATION, ownsWeaponSpecializationCatalog } from '../../src/domain/weaponSpecialization';
+import { iceStormImpactCells } from '../../src/phaser/iceStormImpact';
 import { BattleDialogs } from '../../src/ui/dialogs';
 import { approachLocalFeatEncounter, descendLocalFeatJourney, playLocalFeatEncounter } from '../helpers/localDungeonFeatJourney';
 import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
@@ -1517,7 +1519,7 @@ it.each([[FIREBALL_CANDIDATE,'Fireball',FIREBALL.id],[HASTE_CANDIDATE,'Haste',HA
 });
 
 it.each([[ICE_STORM_CANDIDATE,'Ice Storm'],[SOLID_FOG_CANDIDATE,'Solid Fog']] as const)(
-  'earns Mage L8 from XP zero, confirms %s in Party and remounts at the existing encounter fence', async (candidateId,label)=>{
+  'earns Mage L8 from XP zero, confirms %s in Party and casts it only in detached combat from the reloaded checkpoint', async (candidateId,label)=>{
   const receipt=JSON.parse(readFileSync('tests/fixtures/encounters/mage-l8-seed73.json','utf8')) as {
     seed:number; choices:{candidateId:string;revision:number}[];
     battles:{path:number[];commands:unknown;seed:number;kind:string;revision:number;digest:string}[];
@@ -1560,6 +1562,7 @@ it.each([[ICE_STORM_CANDIDATE,'Ice Storm'],[SOLID_FOG_CANDIDATE,'Solid Fog']] as
   // later. At the same earned checkpoint, spend L6 first using the real UI.
   await choose('mage',HASTE_CANDIDATE,'Haste');
   const earned=read(), options=open('mage');
+  const earnedCheckpoint=localDungeonFeatTestRevisions(target.storage,scope)?.read()?.checkpoint;assert(earnedCheckpoint);
   expect(options.map(option=>option.value)).toEqual([
     ICE_STORM_CANDIDATE,SOLID_FOG_CANDIDATE,'class-feat:mage:frost-snare',SCORCHING_RAY_CANDIDATE,FIREBALL_CANDIDATE,
   ]);
@@ -1582,15 +1585,96 @@ it.each([[ICE_STORM_CANDIDATE,'Ice Storm'],[SOLID_FOG_CANDIDATE,'Solid Fog']] as
   const sheet=dialog.querySelector('.dungeon-sheet')?.textContent;assert(sheet);
   expect(sheet).toContain(label.toLowerCase());
   expect(sheet).not.toContain(label==='Ice Storm'?'solid fog':'ice storm');
-  // Do not widen the encounter bound or substitute a synthetic profile:
-  // no real post-pick cast is possible at this checkpoint.
-  const checkpoint=localDungeonFeatTestRevisions(target.storage,scope)?.read()?.checkpoint;assert(checkpoint);
-  const context=localDungeonFeatContext(scope,picked.snapshot);
-  expect(projectClassFeatBattle({...scope,revision:context.revision,checkpoint},
-    {context,checkpoint,phase:'ready',hasActiveBattle:false,featText:picked.snapshot.featText,party:picked.snapshot.party},
-    dungeonContent.catalog)).toBeNull();
-  expect(picked.snapshot.party.find(hero=>hero.heroId==='mage')?.xp).toBeGreaterThanOrEqual(CLASS_FEAT_XP_THRESHOLDS[7]);
+  // Use the exact authoritative decode after the actual remount, never the
+  // staged synthetic grant. Only the detached terrain is a fixture.
+  const saved=localDungeonFeatTestRevisions(target.storage,scope)?.read();assert(saved);
+  const {checkpoint,state:resting}=saved, context=localDungeonFeatContext(scope,resting);
+  const source={context,checkpoint,phase:resting.world.phase,hasActiveBattle:resting.world.activeBattle!==null,featText:resting.featText,party:resting.party} as const;
+  const admission={...scope,revision:context.revision,checkpoint};
+  expect(resting.party.find(hero=>hero.heroId==='mage')?.xp).toBeGreaterThanOrEqual(CLASS_FEAT_XP_THRESHOLDS[7]);
   expect(openLocalDungeonFeatTestEncounter(target.storage,scope,checkpoint,receipt.battles.at(-1)!.path,grant)).toBeNull();
-  expect(read().text).toBe(picked.text);
   host.dispose();
+
+  const authored=dungeonContent.catalog, mapId='map:forest_ruins';
+  const base={...authored,maps:{...authored.maps,[mapId]:{...authored.maps[mapId],cells:authored.maps[mapId].cells.map(cell=>
+    ({...cell,terrainId:cell.x===3 && cell.y===2?'forest' as const:'grass' as const,elevation:0})),
+    spawns:[
+      {id:1,side:'heroes',unitId:'fighter',x:1,y:5},{id:2,side:'heroes',unitId:'ranger',x:3,y:4},
+      {id:3,side:'heroes',unitId:'mage',x:2,y:3},{id:4,side:'enemies',unitId:'goblin_grunt',x:4,y:3},
+      {id:5,side:'enemies',unitId:'goblin_archer',x:7,y:3},
+    ] as const,
+  }}};
+  const loadout={ownership:resting.world.ownership,items:dungeonContent.items};
+  const unopened=target.inspectBytes();
+  expect(projectClassFeatBattle(admission,source,base,loadout)).toBeNull();
+  expect(projectDetachedMageL8Witness({...admission,revision:context.revision-1},source,base,loadout)).toBeNull();
+  expect(projectDetachedMageL8Witness({...admission,checkpoint:'wrong'},source,base,loadout)).toBeNull();
+  expect(projectDetachedMageL8Witness(admission,{...source,hasActiveBattle:true},base,loadout)).toBeNull();
+  const unpickedContext=localDungeonFeatContext(scope,earned.snapshot);
+  expect(projectDetachedMageL8Witness({...admission,revision:unpickedContext.revision,checkpoint:earnedCheckpoint},
+    {...source,context:unpickedContext,checkpoint:earnedCheckpoint,featText:earned.snapshot.featText,party:earned.snapshot.party},base,loadout)).toBeNull();
+  expect(projectDetachedMageL8Witness({...admission,mode:'short-run'},{...source,context:{...context,mode:'short-run'}},base,loadout)).toBeNull();
+  const view=projectDetachedMageL8Witness(admission,source,base,loadout);assert(view);
+  const {catalog}=view, ice=candidateId===ICE_STORM_CANDIDATE;
+  const spell=ice?ICE_STORM:SOLID_FOG, other=ice?SOLID_FOG:ICE_STORM;
+  expect(scopedIceStormProfile(catalog)).toBe(ice?ICE_STORM:null);
+  expect(scopedSolidFogProfile(catalog)).toBe(ice?null:SOLID_FOG);
+  expect(catalog.abilities[other.id]).toBeUndefined();
+  expect(scopedHasteProfile(catalog)).toBe(HASTE);
+  expect(Object.isFrozen(catalog.maps[mapId].cells[0])).toBe(true);
+  const initial=initializeDungeonBattle(mapId,19,catalog,view.party,loadout.ownership,true);assert(initial);
+  expect(initial.units.filter(unit=>unit.side==='player').map(unit=>[unit.defId,unit.hp]))
+    .toEqual([['fighter',0],['ranger',47],['mage',39]]);
+  let battle=initial;
+  const commands:Command[]=[], events:BattleEvent[]=[];
+  function accept(command:Command) {
+    const result=dispatch(battle,command,catalog);assert(result.ok);
+    commands.push(command);events.push(...result.events);battle=result.state;
+    return result;
+  }
+  const wait=()=>accept({type:'endTurn',unitId:battle.initiative[battle.activeIndex]});
+  for(let i=0;i<battle.units.length && battle.initiative[battle.activeIndex]!==3;i++)wait();
+  expect(battle.initiative[battle.activeIndex]).toBe(3);
+  const beforeCast=battle, center={x:3,y:3};
+  const wrong={type:'useAbility',unitId:3,abilityId:other.id,target:{cell:center}} as const;
+  expect(dispatch(battle,wrong,catalog)).toEqual({ok:false,reason:'unknownAbility'});
+  const session=new BattleSession(catalog,battle,battle.seed,undefined,true), board=new BattleSelection(session);
+  expect(board.commitSpecial(center,spell.id)).toMatchObject({ok:true,commit:true});
+  const footprint=[{x:2,y:3},center,{x:4,y:3},{x:3,y:4}];
+  expect(board.overlays().map(tile=>tile.cell)).toEqual(footprint);
+  expect(board.message).toContain(ice?'Friendly fire':'both sides');
+  const cast=session.pending;assert(cast);
+  const played=session.confirm(), castResult=accept(cast);
+  assert(played);
+  expect(played.events).toEqual(castResult.events);
+  expect(battle.units.find(unit=>unit.id===3)).toMatchObject({hasActed:true,hasMoved:false});
+  const affected=(current:typeof battle)=>ice?activeIceStormCells(current,catalog):activeSolidFogCells(current,catalog);
+  expect(affected(battle)).toEqual(footprint);
+  expect(previewMove(battle,{type:'move',unitId:3,to:center},catalog)).toMatchObject({ok:true,cost:2});
+  if (ice) {
+    expect(iceStormImpactCells(castResult.events)).toEqual(footprint);
+    expect(castResult.events.filter(event=>event.type==='damaged').map(event=>event.unitId)).toEqual([2,3,4]);
+  } else {
+    const cloud=battle.units.find(unit=>unit.id===3)?.solidFog;assert(cloud);
+    expect(solidFogSlotsRemaining(battle,cloud)).toBe(2);
+    expect(castResult.events).toContainEqual({type:'solidFogCast',unitId:3,cells:footprint});
+    expect(battle.units.map(unit=>unit.hp)).toEqual(beforeCast.units.map(unit=>unit.hp));
+    expect(battle.rng).toEqual(beforeCast.rng);
+    const from={x:2,y:3}, to={x:7,y:3};
+    expect(battleLineOfSightBlocked(catalog,beforeCast,from,to)).toBe(false);
+    expect(battleLineOfSightBlocked(catalog,battle,from,to)).toBe(true);
+    expect(battleLineOfSightBlocked(catalog,battle,to,from)).toBe(true);
+    expect(battleLineOfSightBlocked(catalog,battle,from,center)).toBe(false);
+  }
+  const expireEvent=ice?'iceStormExpired':'solidFogExpired';
+  const expiresRound=beforeCast.round+(ice?1:2);
+  for(let i=0;i<battle.units.length*2 && affected(battle).length;i++)wait();
+  expect(affected(battle)).toEqual([]);
+  expect(battle.round).toBe(expiresRound);
+  expect(battle.initiative[battle.activeIndex]).toBe(3);
+  expect(events.filter(event=>event.type===expireEvent)).toEqual([{type:expireEvent,unitId:3,cells:footprint}]);
+  expect(dispatch(battle,cast,catalog)).toEqual({ok:false,reason:'useExhausted'});
+  expect(replayCommandSequence(initial,commands,catalog)).toMatchObject({ok:true,state:battle,events});
+  expect(target.inspectBytes()).toEqual(unopened);
+  expect(read().text).toBe(picked.text);
 },30_000);

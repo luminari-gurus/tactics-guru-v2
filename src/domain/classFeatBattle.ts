@@ -348,6 +348,16 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
   return isEntryPhase(source) ? projectBattle(admission, source, base, undefined, loadout) : null;
 }
 
+/**
+ * Unit-test witness only. Reuse the ordinary decoded-checkpoint projection on
+ * detached fixture terrain without widening the encounter provider. This has
+ * no storage, route, rollout or settlement hook; the app never calls it.
+ */
+export function projectDetachedMageL8Witness(admission:BattleAdmission|null,source:BattleSource,base:ContentCatalog,loadout:BattleLoadout) {
+  return source.context.mode==='local-dungeon' && source.phase==='ready'
+    ? projectBattle(admission,source,base,undefined,loadout,true) : null;
+}
+
 /** Character-sheet projection may inspect a saved reward without admitting combat. */
 export function projectLocalDungeonFeatParty(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, entry?: 'dev-party-inspection') {
   if (source.context.mode !== 'local-dungeon' || (source.phase !== 'ready' && source.phase !== 'reward')) return null;
@@ -447,8 +457,8 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
   return { party, pointBlank, cleave, weaponSpecialization };
 }
 
-function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, synthetic?: SyntheticFeat, loadout?: BattleLoadout) {
-  const roster = projectRoster(admission, source, base, synthetic);
+function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, synthetic?: SyntheticFeat, loadout?: BattleLoadout, detachedMageL8=false) {
+  const roster = projectRoster(admission, source, base, synthetic, detachedMageL8);
   if (!roster) return null;
   const { party, pointBlank, cleave, weaponSpecialization } = roster;
   const { context } = source;
@@ -469,8 +479,9 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const entangle = party[HERO_IDS.indexOf('ranger')].learned.includes(ENTANGLE.id);
   const barkskin = party[HERO_IDS.indexOf('ranger')].learned.includes(BARKSKIN.id);
   const spikes = party[HERO_IDS.indexOf('ranger')].learned.includes(SPIKE_GROWTH.id);
-  const iceStorm=synthetic==='ice-storm';
-  const solidFog=synthetic==='solid-fog';
+  const iceStorm=mage.learned.includes(ICE_STORM.id);
+  const solidFog=mage.learned.includes(SOLID_FOG.id);
+  if (detachedMageL8 && iceStorm===solidFog) return null;
   const detached = solidFog || iceStorm || haste || fireball || spikes || barkskin || weaponSpecialization || shield || scorchingRay || falseLife || cleave || drivingBash || trippingStrike || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
   const authored: ContentCatalog = detached ? JSON.parse(JSON.stringify(base)) : base;
   const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
