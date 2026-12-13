@@ -284,7 +284,7 @@ it('offers issued Shield only on its caster and commits a legal move plus self c
   expect(controls.choosePlanDestination(plan.to)).toBe(true);
   expect(controls.slices(plan.to).find(slice=>slice.id==='special')?.disabled).toBe(false);
   expect(controls.commitSpecial(plan.to,MAGE_SHIELD.id)).toMatchObject({ok:true,commit:true});
-  expect(controls.overlays()).toEqual([{cell:caster.cell,valid:true,selected:true,reason:null}]);
+  expect(controls.overlays()).toEqual([{cell:plan.to,valid:true,selected:true,reason:null}]);
   expect(controls.message).toContain('Shield');
   expect(controls.message).not.toContain('Friendly fire');
   expect(session.pendingPlan).toEqual({move:plan,ability:shield});

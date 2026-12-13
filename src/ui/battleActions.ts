@@ -25,8 +25,15 @@ export function ownedAbilities(session: BattleSession, owner = session.active.de
 }
 type PlannedMove = Extract<Command,{type:'move'}> | null;
 function alliedTargetCell(session: BattleSession, action: Action, unit: BattleSession['active'], move: PlannedMove) {
-  return move && move.unitId===unit.id && unit.id===session.active.id &&
-    (action===BARKSKIN.id && scopedBarkskinProfile(session.catalog) || action===HASTE.id && scopedHasteProfile(session.catalog)) ? move.to : unit.cell;
+  if (!move || move.unitId!==unit.id || unit.id!==session.active.id) return unit.cell;
+  if (action===BARKSKIN.id && scopedBarkskinProfile(session.catalog) || action===HASTE.id && scopedHasteProfile(session.catalog)) return move.to;
+  return plannedPersonalCell(session,action,move) ?? unit.cell;
+}
+
+/** Project the selected caster for review without relocating the live unit. */
+export function plannedPersonalCell(session: BattleSession, action: Action | null, move: PlannedMove) {
+  const id=action && abilityForAction(action);
+  return move && id && isIssuedPersonalTarget(session.catalog,id) ? move.to : null;
 }
 function abilityForAction(action:Action):AbilityId|null {
   if (action==='move') return null;
@@ -84,10 +91,11 @@ export function actionTargets(session: BattleSession, action: Action, move: Plan
   if (needsIssuedPersonalTarget(ability)) {
     if (session.phase!=='player') return [];
     const caster=session.active;
-    const command=actionCommand(session,id,caster.cell,move);
+    const cell=alliedTargetCell(session,id,caster,move);
+    const command=actionCommand(session,id,cell,move);
     if (command?.type!=='useAbility') return [];
     const ready=move ? previewTacticalPlan(session.state,move,command,session.catalog) : session.preview(command);
-    return ready.ok ? [caster] : [];
+    return ready.ok ? [cell===caster.cell ? caster : {...caster,cell}] : [];
   }
   const self=isUiSelfTarget(session.catalog,id);
   if (ability?.kind==='spikeGrowth' || ability?.kind==='fireball') return [];
