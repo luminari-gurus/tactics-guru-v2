@@ -1125,3 +1125,13 @@ entry doubles the edge once, even for uphill or overlapping ice and fog;
 reverse enemy pursuit still charges the forward destination. No active fog
 means the usual reach and shot behavior. No board action is exposed in this
 increment; visible scope and expiry cues are the next slice.
+
+The witness board increment uses the same ground selection and confirmed
+preview on rail, radial and planned moves. The preview names every clipped
+tile and explains the two-sided sight and movement effects without suggesting
+damage or a save. Stationary horizontal fog bands contrast with Ice Storm
+crystals and Spike Growth thorns. The tile inspector explains costs, the
+legend counts caster initiative slots to expiry, and the log announces expiry.
+The stationary marker works the same with reduced motion; no damage-style
+flash or screen motion is added. This change issues no new witness or mode
+admission, and does not qualify the earned Mage L8 pair.

@@ -77,6 +77,13 @@ export function difficultTerrainEntryCost(edge:number,destination:CellPosition,.
   return areas.some(area=>area.some(tile=>manhattanDistance(tile,destination)===0)) ? edge*2 : edge;
 }
 
+/** Countdown to the expiry slot, including a caster slot that will be skipped. */
+export function solidFogSlotsRemaining(state:Pick<BattleState,'round'|'initiative'|'activeIndex'|'outcome'>,cast:SolidFogCast) {
+  if (!solidFogActive(state,cast)) return 0;
+  const beforeSlot=state.activeIndex<state.initiative.indexOf(cast.casterId);
+  return SOLID_FOG_RULES.duration-(state.round-cast.castRound)+(beforeSlot?1:0);
+}
+
 export function activeSolidFogCast(state:BattleState,catalog:ContentCatalog) {
   return scopedSolidFogProfile(catalog) ? state.units.find(unit=>unit.solidFog && solidFogActive(state,unit.solidFog))?.solidFog : undefined;
 }

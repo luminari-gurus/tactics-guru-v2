@@ -1,4 +1,4 @@
-import { assert, expect, it } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
@@ -17,11 +17,14 @@ import { FALSE_LIFE_CANDIDATE } from '../../src/domain/falseLife';
 import { FIREBALL, FIREBALL_CANDIDATE } from '../../src/domain/fireball';
 import { previewMove } from '../../src/domain/grid';
 import { MAGE_SHIELD_CANDIDATE } from '../../src/domain/mageShield';
-import { activeSolidFogCast, SOLID_FOG, SOLID_FOG_CANDIDATE, scopedSolidFogProfile } from '../../src/domain/solidFog';
+import { activeSolidFogCast, activeSolidFogCells, solidFogSlotsRemaining, SOLID_FOG, SOLID_FOG_CANDIDATE, scopedSolidFogProfile } from '../../src/domain/solidFog';
 import { previewTacticalPlan } from '../../src/domain/tacticalPlan';
 import { dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
-import { actionCommand, ownedAbilities } from '../../src/ui/battleActions';
+import { actionCommand, friendlyFire, groundSpellCenters, ownedAbilities } from '../../src/ui/battleActions';
+import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
+import { battleGroundTargetOptions, eventText } from '../../src/ui/hud';
+import { drawSolidFogMarker } from '../../src/phaser/solidFogMarker';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope={policy:CLASS_FEAT_PROGRESSION_VERSION,mode:'local-dungeon',runId:'fog-witness',revision:8} as const;
@@ -95,8 +98,15 @@ it('admits only a selected synthetic Mage ledger, rejecting ordinary, copied and
     solidFog:{casterId:4,castRound:ready.round,center}}:unit)};
   expect(readBattleState(fakeMarker,catalog)).toEqual({ok:false,reason:'invalidState'});
   const session=new BattleSession(catalog,ready,ready.seed,undefined,true);
-  expect(ownedAbilities(session)).not.toContain(SOLID_FOG);
-  expect(actionCommand(session,SOLID_FOG.id,center)).toBeNull();
+  expect(ownedAbilities(session)).toContain(SOLID_FOG);
+  expect(actionCommand(session,SOLID_FOG.id,center)).toEqual(cast);
+  const unissued:BattleSession=Object.create(session,{catalog:{value:{...catalog}}});
+  expect(ownedAbilities(unissued)).not.toContain(SOLID_FOG);
+  expect(actionCommand(unissued,SOLID_FOG.id,center)).toBeNull();
+  expect(groundSpellCenters(unissued,SOLID_FOG.id)).toBeNull();
+  const ordinary=projectClassFeatBattle(pending.admission,pending.source,base);
+  assert(ordinary);
+  expect(ordinary.catalog.abilities[SOLID_FOG.id]).toBeUndefined();
 });
 
 it('casts without HP or RNG changes, retains movement, expires once at two circuits and replays exactly',()=>{
@@ -231,4 +241,79 @@ it('blocks crossing shots in combat, planned actions, AI and hover until exact e
   expect(activeSolidFogCast(current,catalog)).toBeUndefined();
   expect(previewAbility(current,missile,catalog).ok).toBe(true);
   expect(enemyThreats(current,catalog)).toMatchObject({ok:true,targets:expect.arrayContaining([3])});
+});
+
+it('shares clipped target preview and cancel between direct rail and radial ground controls',()=>{
+  const clipped={...base,maps:{...base.maps,[mapId]:{...base.maps[mapId],cells:base.maps[mapId].cells.map(tile=>
+    tile.x===3 && tile.y===2 ? {...tile,terrainId:'forest' as const} : tile)}}};
+  const {ready,catalog}=fixture(25,clipped);
+  const session=new BattleSession(catalog,ready,ready.seed,undefined,true), controls=new BattleSelection(session);
+  const centers=groundSpellCenters(session,SOLID_FOG.id);
+  assert(centers);
+  vi.stubGlobal('Option',class {constructor(readonly label:string,readonly value:string){}});
+  try {
+    const options=battleGroundTargetOptions(session,SOLID_FOG.id,null,centers);
+    expect(options.find(option=>option.value==='2,2')?.label).toContain('Solid Fog');
+    expect(options.some(option=>option.value==='3,2' || option.value==='4,2')).toBe(false);
+  } finally {vi.unstubAllGlobals();}
+  controls.setAction(SOLID_FOG.id);
+  controls.selectCell(center);
+  expect(session.pending).toEqual(cast);
+  expect(controls.overlays().map(tile=>tile.cell)).toEqual([xy(2,1),xy(1,2),center,xy(2,3)]);
+  expect(controls.message).toMatch(/both sides: double movement cost.*blocks sight.*no damage or save/);
+  expect(friendlyFire(session,cast)).toBe('');
+  controls.clear();
+  const empty=xy(1,1);
+  expect(selectableSpecials(session,empty)).toContain(SOLID_FOG);
+  expect(controls.commitSpecial(empty,SOLID_FOG.id)).toMatchObject({ok:true,commit:true});
+  expect(session.pending).toMatchObject({target:{cell:empty}});
+  controls.clear();
+  expect(session.confirm()).toBeNull();
+  expect(session.state).toEqual(ready);
+});
+
+it('prepares the exact moved-origin cloud and cancels the compound choice without spending either budget',()=>{
+  const {ready,catalog}=fixture();
+  const session=new BattleSession(catalog,ready,ready.seed,undefined,true), controls=new BattleSelection(session);
+  const distant=xy(7,2), follow={...cast,target:{cell:distant}};
+  expect(previewAbility(ready,follow,catalog)).toEqual({ok:false,reason:'outOfRange'});
+  controls.startPlan();
+  expect(controls.choosePlanDestination(center)).toBe(true);
+  expect(controls.commitSpecial(center,SOLID_FOG.id)).toMatchObject({ok:true,commit:false});
+  controls.selectCell(distant);
+  const preview=previewTacticalPlan(ready,move,follow,catalog);
+  assert(preview.ok && 'kind' in preview.preview && preview.preview.kind==='solidFog');
+  expect(controls.overlays().map(tile=>tile.cell)).toEqual(preview.preview.cells);
+  expect(session.pendingPlan).toEqual({move,ability:follow});
+  expect(controls.message).toContain('Solid Fog');
+  controls.clear();
+  expect(session.confirmPlan()).toBeNull();
+  expect(session.state).toEqual(ready);
+});
+
+it('renders stationary bands and shows duration and one truthful expiry from the active state',()=>{
+  const {ready,catalog,use,wait}=fixture();
+  const castResult=use(ready,cast);
+  const fog=activeSolidFogCast(castResult.state,catalog);
+  assert(fog);
+  const recorded=castResult.events.find(event=>event.type==='solidFogCast');
+  assert(recorded?.type==='solidFogCast');
+  expect(activeSolidFogCells(castResult.state,catalog)).toEqual(recorded.cells);
+  expect(solidFogSlotsRemaining(castResult.state,fog)).toBe(2);
+  const marker={lineStyle:vi.fn(),lineBetween:vi.fn()};
+  for(const method of Object.values(marker))method.mockReturnValue(marker);
+  drawSolidFogMarker(marker as unknown as Parameters<typeof drawSolidFogMarker>[0]);
+  expect(marker.lineBetween.mock.calls.every(([,fromY,,toY])=>fromY===toY)).toBe(true);
+  expect(marker.lineBetween).toHaveBeenCalledTimes(6);
+  let current=castResult.state, expiries=0;
+  for(let i=0;i<current.units.length*2;i++){
+    const next=wait(current); current=next.state;
+    if(current.round===ready.round+1 && activeId(current)===3)expect(solidFogSlotsRemaining(current,fog)).toBe(1);
+    for(const event of next.events)if(event.type==='solidFogExpired'){
+      expect(eventText(event,id=>String(id))).toBe('Solid Fog expires'); expiries++;
+    }
+  }
+  expect(expiries).toBe(1);
+  expect(solidFogSlotsRemaining(current,fog)).toBe(0);
+  expect(activeSolidFogCells(current,catalog)).toEqual([]);
 });

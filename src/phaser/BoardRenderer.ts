@@ -1,3 +1,5 @@
+import { activeSolidFogCells } from '../domain/solidFog';
+import { drawSolidFogMarker } from './solidFogMarker';
 import { activeIceStormCells } from '../domain/iceStorm';
 import { drawIceStormImpact, drawIceStormMark, iceStormImpactCells } from './iceStormImpact';
 import { activeSpikeGrowthCells } from '../domain/spikeGrowth';
@@ -338,6 +340,7 @@ export class BoardRenderer {
         graphics.lineStyle(2,0xffffff).lineBetween(-5,10,valid?-1:5,16).lineBetween(valid?-1:-5,16,6,8);
         if(flags&64) graphics.lineStyle(2,0xffffff).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.82,p.y*0.82)),true);
       }
+      if(flags&8192) drawSolidFogMarker(graphics);
       if(flags&4096) drawIceStormMark(graphics,7);
       if(flags&2048) {
         // A thorn shape distinct from movement, target checks, and the danger triangle.
@@ -361,6 +364,7 @@ export class BoardRenderer {
     const activeId = snapshot.initiative[snapshot.activeIndex];
     const active = snapshot.units.find(unit => unit.id === activeId)!;
     const dangerKeys = new Set((this.animatedSnapshot ? [] : danger).map(cellKey));
+    const fogKeys = new Set(activeSolidFogCells(snapshot,this.catalog).map(cellKey));
     const iceKeys = new Set(activeIceStormCells(snapshot,this.catalog).map(cellKey));
     const spikeKeys = new Set(activeSpikeGrowthCells(snapshot,this.catalog).map(cellKey));
     const reachableKeys = new Set(reachable.map(cellKey));
@@ -375,7 +379,7 @@ export class BoardRenderer {
         | (key === cellKey(active.cell) ? 2 : 0) | (pathKeys.has(key) ? 4 : 0) | (this.selected === tile && !target ? 8 : 0)
         | (target ? target.valid ? 16 : 32 : 0) | (target?.selected ? 64 : 0)
         | (hoverKeys.has(key) ? 128 : 0) | (this.hoverPreview && key===cellKey(this.hoverPreview.origin) ? 256 : 0)
-        | (hoverTargetKeys.has(key) && !target ? 512 : 0) | (dangerKeys.has(key) ? 1024 : 0) | (spikeKeys.has(key) ? 2048 : 0) | (iceKeys.has(key) ? 4096 : 0);
+        | (hoverTargetKeys.has(key) && !target ? 512 : 0) | (dangerKeys.has(key) ? 1024 : 0) | (spikeKeys.has(key) ? 2048 : 0) | (iceKeys.has(key) ? 4096 : 0) | (fogKeys.has(key) ? 8192 : 0);
       this.highlights.get(key)!.setTexture(this.highlightTexture(flags));
     }
     for (const unit of snapshot.units) {
