@@ -1,4 +1,11 @@
 import { assert, expect, it } from 'vitest';
+import { BattleSession } from '../../src/app/BattleSession';
+import { berserkerBattleContent } from '../../src/content/quarryFamily';
+import { validateContent } from '../../src/content/validate';
+import { planEnemyTurn } from '../../src/domain/ai';
+import { abilityPresentation } from '../../src/phaser/abilityPresentation';
+import { BattleLog, filterBattleLog } from '../../src/ui/battleLog';
+import { eventText, previewText, unitFeedback } from '../../src/ui/hud';
 import { recklessCharge } from '../../src/content/abilities';
 import { REPLAY_FORMAT_VERSION, RNG_WARMUP_DRAWS, UINT32_RANGE } from '../../src/domain/constants';
 import { battleCatalog } from '../../src/content/catalog';
@@ -20,10 +27,7 @@ function setup(natural = 15, distance = 1, terrain?: Partial<MapRecord['cells'][
     spawns:[{id:1,side:'heroes',unitId:'fighter',x:distance,y:0},{id:2,side:'enemies',unitId:'orc_berserker',x:0,y:0},
       ...(occupied?[{id:3,side:'enemies',unitId:'goblin_grunt',x:2,y:0} as const]:[])],
   };
-  const basic=battleCatalog.abilities[attack.abilityId];
-  const catalog: ContentCatalog = {...battleCatalog, maps:{[map.id]:map},
-    enemies:{...battleCatalog.enemies,orc_berserker:{...battleCatalog.enemies.goblin_grunt,id:'orc_berserker'}},
-    abilities:{...battleCatalog.abilities,[recklessCharge.id]:recklessCharge,[basic.id]:{...basic,owners:[...basic.owners,'orc_berserker']}}};
+  const catalog=berserkerBattleContent({...battleCatalog,maps:{[map.id]:map}});
   for (let seed=0;seed<2000;seed++) {
     const created=createBattle(map.id,seed,catalog);
     assert(created.ok);
@@ -138,4 +142,52 @@ it('rejects short, costly, steep, impassable, occupied and partial approaches wi
   expect(noDraw.units).toEqual(exhausted.units);
   const moved=act(state,catalog,{type:'move',unitId:2,to:{x:1,y:0}});
   expect(dispatch(moved,charge,catalog)).toEqual({ok:false,reason:'alreadyMoved'});
+});
+
+it('validates the optional enemy, its fallback and exclusive charge profile',()=>{
+  const catalog=berserkerBattleContent(battleCatalog);
+  const checked=validateContent(catalog);
+  assert(checked.ok,JSON.stringify(checked.ok?[]:checked.errors));
+  expect(catalog.enemies.orc_berserker).toMatchObject({spriteAssetId:'asset:pit_ogre_sprite',
+    portraitAssetId:'asset:pit_ogre_portrait',stats:{maxHp:18,move:5,jump:1,accuracy:4,armorClass:11,power:5,dexterity:-1,will:-1}});
+  for (const patch of [{owners:['goblin_grunt']},{minSteps:2},{baseDamage:7},{rangeMax:2}]) {
+    expect(validateContent({...catalog,abilities:{...catalog.abilities,
+      [charge.abilityId]:{...recklessCharge,...patch}}}).ok).toBe(false);
+  }
+});
+
+it('risks exposure for extra damage, not overkill, independent of the next roll and input order',()=>{
+  const {state,catalog}=setup(15,4);
+  const expected={ok:true,commands:[charge,{type:'endTurn',unitId:2}]};
+  expect(planEnemyTurn(state,2,catalog)).toEqual(expected);
+  const miss=setup(1,4);
+  expect(planEnemyTurn({...miss.state,units:[...miss.state.units].reverse()},2,miss.catalog)).toEqual(expected);
+  const weak={...state,units:[{...state.units[0],hp:5},state.units[1]]};
+  expect(planEnemyTurn(weak,2,catalog)).toEqual({ok:true,commands:[
+    {type:'move',unitId:2,to:{x:3,y:0}},attack,{type:'endTurn',unitId:2}]});
+});
+
+it('projects and logs the same effects, without replaying the strike from presentation',()=>{
+  const {state,catalog}=setup(15,4);
+  const session=new BattleSession(catalog,state,state.seed,undefined,true);
+  const log=new BattleLog(state,false,id=>id,eventText);
+  expect(previewText(previewAttack(state,charge,catalog))).toContain('Reckless Exposure');
+  const step=session.nextEnemy(); assert(step);
+  log.append(step.before,step.events);
+  const rows=log.snapshot().entries.slice(1);
+  expect(rows.every(e=>e.context.action.type==='ability')).toBe(true);
+  expect(filterBattleLog(rows,'statusSaves').map(e=>e.type)).toEqual(['recklessExposure','bloodFrenzy']);
+  expect(rows.map(e=>e.text).join(' ')).toContain('Blood Frenzy 1/3');
+  expect(rows.map(e=>e.text).join(' ')).toContain('Reckless Exposure');
+  expect(unitFeedback(session,session.active)).toMatchObject({accuracy:5,armorClass:9,
+    status:expect.stringContaining('Blood Frenzy 1/3'),support:expect.stringContaining('Reckless Charge')});
+  expect(abilityPresentation(step.events,catalog).feedback).toContainEqual(expect.objectContaining({unitId:1,text:expect.stringContaining('11')}));
+  expect(session.nextEnemy()).toBeNull();
+  session.finishPresentation(step.token);
+  session.finishPresentation(step.token);
+  const end=session.nextEnemy();assert(end);
+  expect(end.after.units[0].hp).toBe(state.units[0].hp-11);
+  expect(session.replay?.commands).toHaveLength(2);
+  const reply=previewAttack(end.after,{...attack,unitId:1,target:{unitId:2}},catalog);
+  expect(previewText(reply)).toContain('AC 9 (Reckless Exposure −2 AC)');
 });

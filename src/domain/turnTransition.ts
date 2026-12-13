@@ -47,6 +47,8 @@ export function advanceBattleTurn(snapshot:BattleState,outgoingUnitId:number,com
       ...(movementBlock!==undefined?[{type:'movementBlockExpired' as const,unitId:outgoingUnitId,...movementBlock}]:[]),
       ...(entangled ? [{type:'entangleExpired' as const,unitId:outgoingUnitId,...entangled}]:[]),
       ...(weakenedBy !== undefined ? [{ type: 'weakenedExpired' as const, unitId: outgoingUnitId, sourceId: weakenedBy }] : []),
+      ...(outgoing.frenzyRound && outgoing.frenzyRound<snapshot.round?[{type:'frenzyExpired' as const,unitId:outgoingUnitId}]:[]),
+      ...(outgoing.recklessExposure && outgoing.recklessExposure<snapshot.round?[{type:'exposureExpired' as const,unitId:outgoingUnitId}]:[]),
       ...(slowExpired?[{type:'spikeGrowthSlowExpired' as const,unitId:outgoingUnitId}]:[]),
       ...(expired?[{type:'spikeGrowthExpired' as const,unitId:expired.id,
         cells:spikeGrowthCells(catalog.maps[snapshot.mapId],catalog,expired.spikeGrowth!.center)}]:[]),

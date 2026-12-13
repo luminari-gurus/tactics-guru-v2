@@ -46,6 +46,7 @@ function resultFor(event: BattleEvent) {
     case 'temporaryHpGained': return { temporaryHp:event.amount, natural:event.natural, levelBonus:event.levelBonus };
     case 'temporaryHpAbsorbed': return { absorbed:event.amount, temporaryHpRemaining:event.remaining };
     case 'damaged': return { damage: event.damage, hp: event.hp, ...(event.physical ? { physical:event.physical } : {}), ...(event.damageType ? {damageType:event.damageType} : {}) };
+    case 'bloodFrenzy': return {stacks:event.stacks};
     case 'barkskinApplied': return { naturalArmorBonus:event.naturalArmorBonus };
     case 'spikeGrowthTriggered': return { natural:event.natural,cell:event.cell };
     case 'fireballBurst': return { dice:event.dice,damage:event.damage,cells:event.cells };
@@ -99,7 +100,8 @@ export class BattleLog {
       round: before.round,
       actor: unit(before.initiative[before.activeIndex]),
       commandNumber,
-      action: actionFor(first, this.displayName),
+      // A compound charge also emits movement before its attack.
+      action: actionFor(events.find(e=>e.type==='abilityUsed') ?? first, this.displayName),
     };
     let turnStart: LogContext | undefined;
     for (const event of events) {
@@ -206,6 +208,10 @@ const categoryByEvent = {
   stoodFromProne: 'statusSaves',
   weakened: 'statusSaves',
   weakenedExpired: 'statusSaves',
+  bloodFrenzy: 'statusSaves',
+  frenzyExpired: 'statusSaves',
+  recklessExposure: 'statusSaves',
+  exposureExpired: 'statusSaves',
   guarded: 'statusSaves',
   guardExpired: 'statusSaves',
   taunted: 'statusSaves',
