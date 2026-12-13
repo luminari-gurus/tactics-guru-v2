@@ -618,7 +618,7 @@ it('uses the same checked personal control for issued Total Defense',async()=>{
   const controls=new BattleSelection(session);
   controls.startPlan();expect(controls.choosePlanDestination(move.to)).toBe(true);
   expect(controls.commitSpecial(move.to,defend.abilityId)).toMatchObject({ok:true,commit:true});
-  expect(controls.overlays()).toEqual([{cell:caster.cell,valid:true,selected:true,reason:null}]);
+  expect(controls.overlays()).toEqual([{cell:move.to,valid:true,selected:true,reason:null}]);
   expect(session.pendingPlan).toEqual({move,ability:defend});
   const prefix=session.confirmPlan();assert(prefix);session.finishPresentation(prefix.token);
   const protectedTurn=session.confirmPlannedAbility();assert(protectedTurn);

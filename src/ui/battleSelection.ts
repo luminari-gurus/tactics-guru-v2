@@ -3,7 +3,7 @@ import type { BattleSession } from '../app/BattleSession';
 import type { Command } from '../domain/types';
 import { previewMovement } from '../domain/grid';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
-import { actionCommand, actionTargets, groundSpellCenters, friendlyFire, hasteStrikeWindow, isIssuedPersonalTarget, isUiSelfTarget, ownedAbilities, type Action } from './battleActions';
+import { actionCommand, actionTargets, groundSpellCenters, friendlyFire, hasteStrikeWindow, isIssuedPersonalTarget, isUiSelfTarget, ownedAbilities, plannedPersonalCell, type Action } from './battleActions';
 import { previewText, displayName } from './hud';
 import { targetOverlays } from './targetPreview';
 import type { RadialSliceId } from './radialGesture';
@@ -51,20 +51,19 @@ export function previewAction(session: BattleSession, action: Action, cell: Cell
 }
 
 export function legalSpecials(session: BattleSession, cell: CellPosition, planMove: Extract<Command, { type: 'move' }> | null = null) {
+  if (session.phase !== 'player') return [];
   return ownedAbilities(session).filter(ability => previewAction(session, ability.id, cell, planMove).preview?.ok === true);
 }
 
 function specialHasFollowUp(session: BattleSession, abilityId: AbilityId, planMove: Extract<Command, { type: 'move' }>): boolean {
-  const ability = session.catalog.abilities[abilityId];
-  if (!ability) return false;
-  const cells = isUiSelfTarget(session.catalog,abilityId)
-    ? [session.active.cell]
-    : groundSpellCenters(session,abilityId,planMove.to) ?? actionTargets(session, abilityId, planMove).map(unit => unit.cell);
+  if (isIssuedPersonalTarget(session.catalog,abilityId)) return actionTargets(session,abilityId,planMove).length > 0;
+  const cells = groundSpellCenters(session,abilityId,planMove.to) ?? actionTargets(session, abilityId, planMove).map(unit => unit.cell);
   return cells.some(cell => previewAction(session, abilityId, cell, planMove).preview?.ok === true);
 }
 
 /** Specials the player can pick now. After a planned move the destination is empty, so legality is against eventual targets. */
 export function selectableSpecials(session: BattleSession, cell: CellPosition, planMove: Extract<Command, { type: 'move' }> | null = null) {
+  if (session.phase !== 'player') return [];
   if (planMove) return ownedAbilities(session).filter(ability => specialHasFollowUp(session, ability.id, planMove));
   return legalSpecials(session, cell);
 }
@@ -117,7 +116,10 @@ export class BattleSelection {
       return;
     }
     if (this.planning && action === 'move') this.planMove = null;
-    if (this.planning && action !== 'move') this.selectedCell = null;
+    if (this.planning && action !== 'move') {
+      this.followUp = null;
+      this.selectedCell = plannedPersonalCell(this.session, action, this.planMove);
+    }
     this.selectedAction = action;
     this.message = 'Select a target';
     if (this.selectedCell) this.applyCell(this.selectedCell);
@@ -298,18 +300,25 @@ export class BattleSelection {
     return this.commitSpecial(cell, chosen.id);
   }
 
+  /** Radial aim and commit must agree on whether a second target tap is needed. */
+  specialTarget(cell: CellPosition, abilityId: AbilityId): CellPosition | null {
+    if (isUiSelfTarget(this.session.catalog, abilityId)) {
+      return plannedPersonalCell(this.session, abilityId, this.planMove) ?? this.session.active.cell;
+    }
+    return this.planning && this.planMove ? null : cell;
+  }
+
   commitSpecial(cell: CellPosition, abilityId: AbilityId): { ok: boolean; message: string; commit: boolean } {
     const legal = selectableSpecials(this.session, cell, this.planMove).some(ability => ability.id === abilityId);
     if (!legal) return { ok: false, message: 'Unavailable', commit: false };
     this.selectedCell = cell;
-    const self = isUiSelfTarget(this.session.catalog,abilityId);
-    if (this.planning && this.planMove && !self) {
+    const target = this.specialTarget(cell, abilityId);
+    if (!target) {
       this.armFollowUp(abilityId);
       this.rememberSpecial(abilityId);
       return { ok: true, message: this.message, commit: false };
     }
     this.selectedAction = abilityId;
-    const target = self ? this.session.active.cell : cell;
     if (isIssuedPersonalTarget(this.session.catalog,abilityId)) this.selectedCell=target;
     this.applyCell(target);
     if (this.canConfirm()) this.rememberSpecial(abilityId);
