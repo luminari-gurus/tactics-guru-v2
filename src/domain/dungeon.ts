@@ -628,22 +628,25 @@ export function dungeonItem(s: DungeonState, command: DungeonItemCommand): Dunge
   return result.ok ? advance(pickupDungeonLoot({ ...s, ownership: result.ownership, party: result.party }), {}) : result;
 }
 
+export type ExplorationMode = 'standard' | 'tutorial';
 export interface ExplorationCommand { readonly id: string; readonly depth: number; readonly revision: number; readonly destination: number }
 type DungeonStepPatch = Pick<DungeonStepWorld, 'floors' | 'ownership' | 'stats'>;
 type DungeonStepPlan =
-  | { readonly ok: false; readonly reason: 'invalidCommand' | 'staleBoundary' | 'wrongPhase' | 'blockedStep' }
+  | { readonly ok: false; readonly reason: 'invalidCommand' | 'staleBoundary' | 'wrongPhase' | 'blockedStep' | 'guardianLocked' }
   | { readonly ok: true; readonly kind: 'contact'; readonly entry: DungeonEncounterEntry }
   | { readonly ok: true; readonly kind: 'walk'; readonly patch: DungeonStepPatch }
   | { readonly ok: true; readonly kind: 'stairs'; readonly direction: 'ascend' | 'descend'; readonly patch: DungeonStepPatch };
 
 /** Query one step on an already validated world. No party, revision or battle is adopted here. */
-export function planDungeonReadyStep(s: DungeonStepWorld, command: ExplorationCommand): DungeonStepPlan {
+export function planDungeonReadyStep(s: DungeonStepWorld, command: ExplorationCommand, mode: ExplorationMode = 'standard'): DungeonStepPlan {
   if (!hasShape(command, ['id','depth','revision','destination'])) return {ok:false,reason:'invalidCommand'};
   if (command.id !== s.id || command.depth !== s.depth || command.revision !== s.revision) return {ok:false,reason:'staleBoundary'};
   if (s.phase !== 'ready') return {ok:false,reason:'wrongPhase'};
   const f = floorAtDepth(s), map = floorMap(f.descriptor);
   if (!neighbors(f.position, map.width, map.height).includes(command.destination) || !map.cells[command.destination]) return {ok:false,reason:'blockedStep'};
   const contact = dungeonContactAt(f, command.destination, map.width);
+  if (mode === 'tutorial' && contact?.encounterSlot === 2 && !clearedDungeonSlots(f).includes(0))
+    return {ok:false,reason:'guardianLocked'};
   if (contact) return {ok:true,kind:'contact',entry:{origin:f.position,contact:command.destination,slot:contact.encounterSlot}};
   const floors = [...s.floors];
   floors[s.depth-1] = { ...f, position: command.destination, exploration: visit(f.exploration, command.destination, map) };
@@ -651,7 +654,7 @@ export function planDungeonReadyStep(s: DungeonStepWorld, command: ExplorationCo
     floors, depth:s.depth, phase:s.phase, ownership:s.ownership, encounterPolicy:s.encounterPolicy,
     ...(s.stats ? { stats: { ...s.stats, movesTaken: boundedStat(s.stats.movesTaken + 1) } } : {}) };
   candidate = pickupDungeonLoot(candidate);
-  candidate = moveDungeonEnemies(candidate, f.position);
+  if (mode !== 'tutorial') candidate = moveDungeonEnemies(candidate, f.position);
   const patch = {floors:candidate.floors,ownership:candidate.ownership,...(candidate.stats ? {stats:candidate.stats} : {})};
   // Only accepted movement enters stairs; arrival, rendering and restore never travel.
   if (command.destination === f.descriptor.upstairs && worldStairStatus(candidate, 'ascend') === 'available')
@@ -661,8 +664,8 @@ export function planDungeonReadyStep(s: DungeonStepWorld, command: ExplorationCo
   return {ok:true,kind:'walk',patch};
 }
 
-export function stepDungeon(s: DungeonState, command: ExplorationCommand): DungeonResult {
-  const planned = planDungeonReadyStep(s,command);
+export function stepDungeon(s: DungeonState, command: ExplorationCommand, mode: ExplorationMode = 'standard'): DungeonResult {
+  const planned = planDungeonReadyStep(s,command,mode);
   if (!planned.ok) return planned;
   if (planned.kind==='contact') return startDungeonBattle(s,planned.entry.contact);
   const candidate = { ...s, ...planned.patch };
