@@ -1067,3 +1067,12 @@ and replay share the same entry cost and expiry calculation. A terminal
 outcome clears the terrain; a defeated caster does not, and the expiry
 emits once as initiative crosses that slot. No board control, badge,
 animation or player-facing admission is added here.
+
+The witness board increment supports rail and radial ground selection, with
+the same preview after a legal planned move. Confirm the clipped footprint
+even on an empty tile, and name every affected living unit with ally, enemy
+or caster attribution. The resolved cross flashes once (stationary with
+reduced motion) while normal damage and defeat labels show actual outcomes.
+Marked icy tiles remain until exact expiry; the tile inspector and board
+legend explain the doubled entry cost and the combat log announces expiry.
+No new runtime route issues the witness; Mage L8 is still closed to players.

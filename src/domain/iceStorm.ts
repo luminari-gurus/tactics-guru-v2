@@ -102,6 +102,11 @@ export function activeIceStormCast(state:BattleState,catalog:ContentCatalog) {
   return scopedIceStormProfile(catalog) ? state.units.find(unit=>unit.iceStorm && iceStormActive(state,unit.iceStorm))?.iceStorm : undefined;
 }
 
+export function activeIceStormCells(state:BattleState,catalog:ContentCatalog) {
+  const cast=activeIceStormCast(state,catalog);
+  return cast ? iceStormCells(catalog.maps[state.mapId],catalog,cast.center) : [];
+}
+
 export function clearIceStorm(unit:UnitState):UnitState {
   if (!unit.iceStorm) return unit;
   const {iceStorm,...rest}=unit;
