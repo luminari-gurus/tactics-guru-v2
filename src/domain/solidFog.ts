@@ -81,6 +81,11 @@ export function activeSolidFogCast(state:BattleState,catalog:ContentCatalog) {
   return scopedSolidFogProfile(catalog) ? state.units.find(unit=>unit.solidFog && solidFogActive(state,unit.solidFog))?.solidFog : undefined;
 }
 
+export function activeSolidFogCells(state:BattleState,catalog:ContentCatalog) {
+  const cast=activeSolidFogCast(state,catalog);
+  return cast ? solidFogCells(catalog.maps[state.mapId],catalog,cast.center) : [];
+}
+
 export function clearSolidFog(unit:UnitState):UnitState {
   if (!unit.solidFog) return unit;
   const {solidFog,...rest}=unit;

@@ -1116,3 +1116,12 @@ replayed from the scoped initial snapshot. The targeting and movement effects
 are intentionally **not active yet**: the next runtime increment must wire
 them through every common engine path before the board can expose the action.
 Ordinary roster/picker admission is unchanged.
+
+The synthetic effects increment applies the existing cast's footprint to
+battle LOS, movement, previewed plans, hover reach, and enemy planning and
+forecasts. It uses the same active-round decision for direct and projected
+positions; map-only LOS and terrain validation are unchanged. Voluntary
+entry doubles the edge once, even for uphill or overlapping ice and fog;
+reverse enemy pursuit still charges the forward destination. No active fog
+means the usual reach and shot behavior. No board action is exposed in this
+increment; visible scope and expiry cues are the next slice.

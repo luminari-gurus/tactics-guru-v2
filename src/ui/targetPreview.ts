@@ -1,7 +1,9 @@
 import type { CellPosition } from '../content/types';
 import type { BattleSession } from '../app/BattleSession';
 import { actionCommand, actionTargets, groundSpellCenters, previewGroundArea, type Action } from './battleActions';
-import { lineOfSightBlocked, manhattanDistance } from '../domain/targeting';
+import { battleLineOfSightBlocked } from '../domain/battleTerrain';
+import { activeSolidFogCells } from '../domain/solidFog';
+import { manhattanDistance } from '../domain/targeting';
 import { previewAbility } from '../domain/combat';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
 import type { Command } from '../domain/types';
@@ -19,10 +21,11 @@ export function hoverPreview(session: BattleSession, origin: CellPosition | null
   if(!tile || !catalog.terrains[tile.terrainId].walkable
     || state.units.some(u=>u.hp>0 && u.id!==active.id && u.cell.x===origin.x && u.cell.y===origin.y))return null;
   const abilities=Object.values(catalog.abilities).filter(a=>a.owners.includes(active.defId) && a.kind!=='secondWind' && a.kind!=='entangle' && a.kind!=='spikeGrowth' && a.kind!=='fireball' && a.kind!=='iceStorm' && a.kind!=='solidFog');
+  const fog=activeSolidFogCells(state,catalog);
   const cells=map.cells.filter(cell=>{
     const distance=manhattanDistance(origin,cell);
     return abilities.some(a=>distance>=a.rangeMin && distance<=a.rangeMax)
-      && !lineOfSightBlocked(catalog,state.mapId,origin,cell);
+      && !battleLineOfSightBlocked(catalog,state,origin,cell,fog);
   }).map(({x,y})=>({x,y}));
   // Query a relocated snapshot only; never prepare or resolve a command in the live session.
   const hypothetical={...state,units:state.units.map(u=>u.id===active.id?{...u,cell:origin}:u)};
