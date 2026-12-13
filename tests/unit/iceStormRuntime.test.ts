@@ -1,4 +1,9 @@
-import { assert, expect, it } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
+import { BattleSession } from '../../src/app/BattleSession';
+import { drawIceStormImpact, iceStormImpactCells } from '../../src/phaser/iceStormImpact';
+import { actionCommand, friendlyFire, groundSpellCenters, ownedAbilities } from '../../src/ui/battleActions';
+import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
+import { battleGroundTargetOptions } from '../../src/ui/hud';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { readBattleState } from '../../src/domain/battle';
@@ -10,7 +15,7 @@ import { initializeDungeonBattle } from '../../src/domain/dungeon';
 import { FALSE_LIFE_CANDIDATE } from '../../src/domain/falseLife';
 import { FIREBALL_CANDIDATE } from '../../src/domain/fireball';
 import { previewMove, previewMovement } from '../../src/domain/grid';
-import { activeIceStormCast, ICE_STORM, ICE_STORM_CANDIDATE, scopedIceStormProfile } from '../../src/domain/iceStorm';
+import { activeIceStormCast, activeIceStormCells, ICE_STORM, ICE_STORM_CANDIDATE, scopedIceStormProfile } from '../../src/domain/iceStorm';
 import { MAGE_SHIELD_CANDIDATE } from '../../src/domain/mageShield';
 import { dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
@@ -145,4 +150,69 @@ it('can cast after moving and clears terrain on an atomic win',()=>{
   expect(result.state.units.find(unit=>unit.id===3)).toMatchObject({hasMoved:true,hasActed:true});
   expect(result.state.units.every(unit=>!Object.hasOwn(unit,'iceStorm'))).toBe(true);
   expect(result.events.at(-1)).toEqual({type:'battleEnded',outcome:'playerWin'});
+});
+
+it('offers direct and radial ground controls only for the issued learned spell',()=>{
+  const clipped={...base,maps:{...base.maps,[mapId]:{...base.maps[mapId],cells:base.maps[mapId].cells.map(tile=>
+    tile.x===3 && tile.y===2 ? {...tile,terrainId:'forest' as const} : tile)}}};
+  const {ready,catalog}=fixture(25,clipped);
+  const session=new BattleSession(catalog,ready,ready.seed,undefined,true), controls=new BattleSelection(session);
+  const centers=groundSpellCenters(session,ICE_STORM.id);
+  assert(centers);
+  expect(centers).toContainEqual(center);
+  expect(centers).not.toContainEqual(xy(3,2));
+  vi.stubGlobal('Option',class {constructor(readonly label:string,readonly value:string){}});
+  try {
+    const options=battleGroundTargetOptions(session,ICE_STORM.id,null,centers);
+    expect(options.find(o=>o.value==='2,2')?.label).toContain('Ice Storm');
+    expect(options.some(o=>o.value==='4,2')).toBe(false); // LOS blocked by forest
+  } finally {vi.unstubAllGlobals();}
+  controls.setAction(ICE_STORM.id);
+  controls.selectCell(center);
+  expect(session.pending).toEqual(cast);
+  expect(controls.overlays().map(o=>o.cell)).toEqual([xy(2,1),xy(1,2),center,xy(2,3)]);
+  expect(controls.message.match(/Friendly fire/g)).toHaveLength(1);
+  expect(controls.message).toMatch(/Fighter #1 \(ally\).*Mage #3 \(caster\).*Goblin Grunt #4 \(enemy\).*3d6 bludgeoning \+ 2d6 cold, no save.*no repeat damage/);
+  controls.clear();
+  expect(selectableSpecials(session,center)).toContain(ICE_STORM);
+  expect(controls.commitSpecial(center,ICE_STORM.id)).toMatchObject({ok:true,commit:true});
+  controls.clear();
+  expect(session.confirm()).toBeNull();
+  expect(session.state).toEqual(ready);
+  const unissued:BattleSession=Object.create(session,{catalog:{value:{...catalog}}});
+  expect(ownedAbilities(unissued)).not.toContain(ICE_STORM);
+  expect(groundSpellCenters(unissued,ICE_STORM.id)).toBeNull();
+  expect(actionCommand(unissued,ICE_STORM.id,center)).toBeNull();
+});
+
+it('names the moved caster in the plan and cancels without spending either budget',()=>{
+  const {ready,catalog}=fixture();
+  const session=new BattleSession(catalog,ready,ready.seed,undefined,true), controls=new BattleSelection(session);
+  const near=xy(3,2), follow={...cast,target:{cell:near}};
+  expect(friendlyFire(session,follow)).toBe('');
+  controls.startPlan();
+  expect(controls.choosePlanDestination(center)).toBe(true);
+  expect(controls.commitSpecial(center,ICE_STORM.id)).toMatchObject({ok:true,commit:false});
+  controls.selectCell(near);
+  expect(session.pendingPlan).toEqual({move,ability:follow});
+  expect(controls.message).toContain('Mage #3 (caster)');
+  expect(controls.overlays().map(o=>o.cell)).toEqual([xy(3,1),center,near,xy(4,2),xy(3,3)]);
+  controls.clear();
+  expect(session.confirmPlan()).toBeNull();
+  expect(session.state).toEqual(ready);
+});
+
+it('uses the accepted burst tiles for impact, with a persistent marker only until expiry',()=>{
+  const {ready,catalog,use,wait}=fixture();
+  const burst=use(ready,cast);
+  expect(iceStormImpactCells(burst.events)).toEqual(activeIceStormCells(burst.state,catalog));
+  const chain={beginPath:vi.fn(),moveTo:vi.fn(),lineTo:vi.fn(),closePath:vi.fn(),fillStyle:vi.fn(),
+    fillPath:vi.fn(),lineStyle:vi.fn(),strokePath:vi.fn(),lineBetween:vi.fn()};
+  for(const method of Object.values(chain))method.mockReturnValue(chain);
+  drawIceStormImpact(chain as unknown as Parameters<typeof drawIceStormImpact>[0]);
+  expect(chain.strokePath).toHaveBeenCalledTimes(2);
+  expect(chain.lineBetween).toHaveBeenCalledTimes(6);
+  let current=burst.state;
+  do {current=wait(current).state;} while(current.round===ready.round || activeId(current)!==3);
+  expect(activeIceStormCells(current,catalog)).toEqual([]);
 });

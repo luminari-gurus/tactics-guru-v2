@@ -2,6 +2,7 @@ import { activeHaste, HASTE, hasteTurnsEntered, scopedHasteProfile } from '../do
 import { barkskinArmor } from '../domain/barkskin';
 import { activeMageShield } from '../domain/mageShield';
 import { activeTotalDefense } from '../domain/totalDefense';
+import { activeIceStormCells } from '../domain/iceStorm';
 import { activeSpikeGrowthCells, SPIKE_GROWTH } from '../domain/spikeGrowth';
 import type { Threat } from '../domain/threat';
 import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
@@ -19,7 +20,7 @@ import { mountBattleSoundControls } from './battleSoundControls';
 import { publicAssetUrl } from './publicAssetUrl';
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants';
 
-import { BATTLE_KEYS, FIREBALL_WARNING, ownedAbilities, actionCommand, actionTargets, groundSpellCenters, friendlyFire, legalHasteStrike, isUiSelfTarget, type Action } from './battleActions';
+import { BATTLE_KEYS, FIREBALL_WARNING, ICE_STORM_WARNING, ownedAbilities, actionCommand, actionTargets, groundSpellCenters, friendlyFire, legalHasteStrike, isUiSelfTarget, type Action } from './battleActions';
 import { mountCombatControlsPreference, type CombatSkin } from './combatControls';
 import { draughtsSpent } from '../domain/draughts';
 import { BattleTurnQueue } from './battleTurnQueue';
@@ -122,6 +123,12 @@ export function previewText(preview: ActionPreview): string {
   if ('kind' in preview && preview.kind==='barkskin') return `Barkskin · +${preview.naturalArmorBonus} natural armor AC through this battle · uses action and 1 battle use · no roll`;
   if ('kind' in preview && preview.kind==='falseLife') return `False Life · 1d${preview.die} + ${preview.levelBonus} temporary HP · cannot be healed · uses action and 1 battle use`;
   if ('kind' in preview && preview.kind === 'mageShield') return `Shield · +${preview.shieldBonus} shield AC and blocks Magic Missile · uses action and 1 battle use · no roll`;
+  if ('kind' in preview && preview.kind==='iceStorm') {
+    const allies=preview.targets.some(target=>target.side==='player');
+    const tiles=preview.cells.map(({x,y})=>`(${x}, ${y})`).join(', ');
+    const targets=preview.targets.map(target=>`${displayName(target.defId)} #${target.unitId} (${target.unitId===preview.command.unitId?'caster':target.side==='player'?'ally':'enemy'})`).join(', ');
+    return `${allies?ICE_STORM_WARNING:''}Ice Storm · tiles ${tiles} · ${targets||'No living targets'} · 3d6 bludgeoning + 2d6 cold, no save; hits either side and caster · double entry cost until caster's next initiative slot, no repeat damage · uses action and 1 battle use`;
+  }
   if ('kind' in preview && preview.kind==='fireball') {
     const allies=preview.targets.some(target=>target.side==='player');
     const tiles=preview.cells.map(({x,y})=>`(${x}, ${y})`).join(', ');
@@ -647,7 +654,7 @@ export class BattleHud {
     }
     const progressionHints=battleAbilityProgressionHints(s.catalog,displayActor,abilities,chosen);
     this.root.querySelector('#battle-ability-info')!.textContent=(chosen
-      ? `${!enabled?locked+' ':displayActor.hasActed?'Action spent. ':''}Range ${chosen.rangeMin}–${chosen.rangeMax} · ${chosen.kind==='weakeningHex'?`Hostile target · Will save vs DC ${10+displayInfo.def.stats.power} · −2 accuracy on failure until target turn end or source/target defeat`:chosen.kind==='healGoblin'?'Living injured goblin ally · heal up to 4 HP · no self heal or revival · no roll':chosen.kind==='secondWind'?`Self only · heal up to ${chosen.healBase+displayInfo.def.stats.power} HP · ${displayActor.secondWindUsed?'0':'1'}/1 use this battle · no roll`:chosen.kind==='taunt'?'Hostile target · forced target until its next turn ends · no roll':chosen.kind==='markTarget'?'Hostile target · +2 on next player attack roll, consumed even on miss · no damage or roll':chosen.kind==='pinningShot'||chosen.kind==='frostSnare'?'Hostile target · blocks movement until its next turn ends or source/target defeat · no damage or roll':chosen.kind==='totalDefense'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.dodgeBonus} dodge AC until your next turn`:chosen.kind==='mageShield'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.shieldBonus} AC and blocks Magic Missile · ${displayActor.mageShield?'0':'1'}/1 cast this battle`:chosen.kind==='falseLife'?`Self only · separate temporary HP · ${displayActor.falseLifeHp===undefined?'1':'0'}/1 use this battle`:chosen.kind==='haste'?`Self or one living ally in sight · +2 movement, +1 to attack rolls and AC for the next two turns · ${displayActor.hasteCast?'0':'1'}/1 cast this battle`:chosen.kind==='barkskin'?`Self or one adjacent living ally · +2 natural armor AC through this battle · ${displayActor.barkskinCastRound===undefined?'1':'0'}/1 use this battle`:chosen.kind==='fireball'?`Visible tile · radius ${chosen.radius}, blocked by walls · ${chosen.damageDice}d${chosen.damageDie} fire to both sides · Dexterity DC ${chosen.dc} for half · ${displayActor.fireballCastRound===undefined?'1':'0'}/1 cast this battle`:chosen.kind==='spikeGrowth'?`Vegetated ground · hazardous to both sides · ${displayActor.spikeGrowth?'0':'1'}/1 cast this battle`:chosen.kind==='magicMissile'?'Living target, including allies · automatic force damage':chosen.kind==='guardedAttack'?'Hostile target · −2 attack / +2 AC until next turn':chosen.kind==='rapidShot'?'Two rolls against one enemy · Mark applies to arrow 1 only':'Hostile target · attack roll'}${progressionHints.level} · uses ${chosen.kind==='rapidShot'?'movement and action':'action'}`
+      ? `${!enabled?locked+' ':displayActor.hasActed?'Action spent. ':''}Range ${chosen.rangeMin}–${chosen.rangeMax} · ${chosen.kind==='weakeningHex'?`Hostile target · Will save vs DC ${10+displayInfo.def.stats.power} · −2 accuracy on failure until target turn end or source/target defeat`:chosen.kind==='healGoblin'?'Living injured goblin ally · heal up to 4 HP · no self heal or revival · no roll':chosen.kind==='secondWind'?`Self only · heal up to ${chosen.healBase+displayInfo.def.stats.power} HP · ${displayActor.secondWindUsed?'0':'1'}/1 use this battle · no roll`:chosen.kind==='taunt'?'Hostile target · forced target until its next turn ends · no roll':chosen.kind==='markTarget'?'Hostile target · +2 on next player attack roll, consumed even on miss · no damage or roll':chosen.kind==='pinningShot'||chosen.kind==='frostSnare'?'Hostile target · blocks movement until its next turn ends or source/target defeat · no damage or roll':chosen.kind==='totalDefense'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.dodgeBonus} dodge AC until your next turn`:chosen.kind==='mageShield'&&isUiSelfTarget(s.catalog,chosen.id)?`Self only · +${chosen.shieldBonus} AC and blocks Magic Missile · ${displayActor.mageShield?'0':'1'}/1 cast this battle`:chosen.kind==='falseLife'?`Self only · separate temporary HP · ${displayActor.falseLifeHp===undefined?'1':'0'}/1 use this battle`:chosen.kind==='haste'?`Self or one living ally in sight · +2 movement, +1 to attack rolls and AC for the next two turns · ${displayActor.hasteCast?'0':'1'}/1 cast this battle`:chosen.kind==='barkskin'?`Self or one adjacent living ally · +2 natural armor AC through this battle · ${displayActor.barkskinCastRound===undefined?'1':'0'}/1 use this battle`:chosen.kind==='iceStorm'?`Visible tile · clipped cross · hits either side and caster · ${displayActor.iceStorm?'0':'1'}/1 cast this battle`:chosen.kind==='fireball'?`Visible tile · radius ${chosen.radius}, blocked by walls · ${chosen.damageDice}d${chosen.damageDie} fire to both sides · Dexterity DC ${chosen.dc} for half · ${displayActor.fireballCastRound===undefined?'1':'0'}/1 cast this battle`:chosen.kind==='spikeGrowth'?`Vegetated ground · hazardous to both sides · ${displayActor.spikeGrowth?'0':'1'}/1 cast this battle`:chosen.kind==='magicMissile'?'Living target, including allies · automatic force damage':chosen.kind==='guardedAttack'?'Hostile target · −2 attack / +2 AC until next turn':chosen.kind==='rapidShot'?'Two rolls against one enemy · Mark applies to arrow 1 only':'Hostile target · attack roll'}${progressionHints.level} · uses ${chosen.kind==='rapidShot'?'movement and action':'action'}`
       : 'No owned abilities')+progressionHints.progression;
     if(chosen?.kind==='secondWind')this.root.querySelector('#battle-ability-info')!.textContent+=displayActor.secondWindUsed?' · Use exhausted':displayActor.hp===displayInfo.def.stats.maxHp?' · Full health':'';
     this.root.querySelectorAll<HTMLButtonElement>('[data-action]').forEach(b=>{
@@ -657,7 +664,7 @@ export class BattleHud {
       }
       const spent=b.dataset.action==='move'?actor.hasMoved:actor.hasActed;
       const ability=b.dataset.action?.startsWith('ability:')?s.catalog.abilities[b.dataset.action as AbilityId]:null;
-      const useReason=ability?.kind==='haste' && displayActor.hasteCast?'Use exhausted':ability?.kind==='fireball' && displayActor.fireballCastRound!==undefined?'Use exhausted':ability?.kind==='secondWind'?(displayActor.secondWindUsed?'Use exhausted':displayActor.hp===displayInfo.def.stats.maxHp?'Full health':''):'';
+      const useReason=ability?.kind==='haste' && displayActor.hasteCast?'Use exhausted':ability?.kind==='iceStorm' && displayActor.iceStorm?'Use exhausted':ability?.kind==='fireball' && displayActor.fireballCastRound!==undefined?'Use exhausted':ability?.kind==='secondWind'?(displayActor.secondWindUsed?'Use exhausted':displayActor.hp===displayInfo.def.stats.maxHp?'Full health':''):'';
       const needsMove=ability?.kind==='rapidShot';
       const reason=!enabled?'Unavailable':spent?'Spent':needsMove && actor.hasMoved?'Movement spent':useReason || (b.dataset.action==='move' && !movement?.ok?'Unavailable':'');
       b.disabled=!!reason;
@@ -679,8 +686,10 @@ export class BattleHud {
     const target=occupants.find(u=>u.hp>0)??occupants[0];
     const targetSummary=target?`${action ? 'Target' : 'Inspecting'}: ${unitLabel(s,target)}`:'';
     const spikeTile=selected && activeSpikeGrowthCells(presentationStart??s.state,s.catalog).some(cell=>cell.x===selected.x && cell.y===selected.y);
-    this.root.querySelector('#battle-target-info')!.textContent=
-      (targetSummary && spikeTile ? targetSummary+' · ' : targetSummary)+(spikeTile?'Spike Growth: entering harms either side.':'');
+    const icyTile=selected && activeIceStormCells(presentationStart??s.state,s.catalog).some(cell=>cell.x===selected.x && cell.y===selected.y);
+    this.root.querySelector('#battle-target-info')!.textContent=[targetSummary,
+      spikeTile?'Spike Growth: entering harms either side.':'',
+      icyTile?"Ice Storm: double movement cost to enter until the caster's next initiative slot.":''].filter(Boolean).join(' · ');
     const inspect=this.root.querySelector<HTMLButtonElement>('#battle-inspect-target')!;inspect.hidden=this.skin==='radial'||!target;inspect.dataset.unitId=target?String(target.id):'';
     const selectedTile = selected && s.catalog.maps[s.state.mapId].cells.find(cell => cell.x === selected.x && cell.y === selected.y);
     const terrainNote = selectedTile?.terrainId === 'rock' && (!action || action === 'move')

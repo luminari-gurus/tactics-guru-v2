@@ -1,3 +1,5 @@
+import { activeIceStormCells } from '../domain/iceStorm';
+import { drawIceStormImpact, drawIceStormMark, iceStormImpactCells } from './iceStormImpact';
 import { activeSpikeGrowthCells } from '../domain/spikeGrowth';
 import { regionalTerrainTints } from '../terrain/materials';
 import Phaser from 'phaser';
@@ -88,6 +90,7 @@ export class BoardRenderer {
   private effect: { kind: SignatureKind; actorId: number; targetId: number; progress: number;
     from: Point; to: Point; feedback: {unitId: number; text: string; x: number; y: number; visible: boolean}[] } | null = null;
   private effectLabels: FeedbackLabel[] = [];
+  private iceStormCells: readonly CellPosition[] = [];
   private fireballCells: readonly CellPosition[] = [];
   private criticalGraphics: Phaser.GameObjects.Graphics | null = null;
   private criticalEffects: (CriticalImpact & {center: Point; progress: number; visible: boolean; reducedMotion: boolean})[] = [];
@@ -335,6 +338,7 @@ export class BoardRenderer {
         graphics.lineStyle(2,0xffffff).lineBetween(-5,10,valid?-1:5,16).lineBetween(valid?-1:-5,16,6,8);
         if(flags&64) graphics.lineStyle(2,0xffffff).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.82,p.y*0.82)),true);
       }
+      if(flags&4096) drawIceStormMark(graphics,7);
       if(flags&2048) {
         // A thorn shape distinct from movement, target checks, and the danger triangle.
         for(const x of [-8,0,8]){
@@ -357,6 +361,7 @@ export class BoardRenderer {
     const activeId = snapshot.initiative[snapshot.activeIndex];
     const active = snapshot.units.find(unit => unit.id === activeId)!;
     const dangerKeys = new Set((this.animatedSnapshot ? [] : danger).map(cellKey));
+    const iceKeys = new Set(activeIceStormCells(snapshot,this.catalog).map(cellKey));
     const spikeKeys = new Set(activeSpikeGrowthCells(snapshot,this.catalog).map(cellKey));
     const reachableKeys = new Set(reachable.map(cellKey));
     const pathKeys = new Set(path.map(cellKey));
@@ -370,7 +375,7 @@ export class BoardRenderer {
         | (key === cellKey(active.cell) ? 2 : 0) | (pathKeys.has(key) ? 4 : 0) | (this.selected === tile && !target ? 8 : 0)
         | (target ? target.valid ? 16 : 32 : 0) | (target?.selected ? 64 : 0)
         | (hoverKeys.has(key) ? 128 : 0) | (this.hoverPreview && key===cellKey(this.hoverPreview.origin) ? 256 : 0)
-        | (hoverTargetKeys.has(key) && !target ? 512 : 0) | (dangerKeys.has(key) ? 1024 : 0) | (spikeKeys.has(key) ? 2048 : 0);
+        | (hoverTargetKeys.has(key) && !target ? 512 : 0) | (dangerKeys.has(key) ? 1024 : 0) | (spikeKeys.has(key) ? 2048 : 0) | (iceKeys.has(key) ? 4096 : 0);
       this.highlights.get(key)!.setTexture(this.highlightTexture(flags));
     }
     for (const unit of snapshot.units) {
@@ -442,12 +447,13 @@ export class BoardRenderer {
     const {signature, feedback: outcomes} = abilityPresentation(events, this.catalog);
     const feedback = groupCombatFeedback(outcomes);
     const criticals = criticalImpacts(events);
-    const fireball = fireballImpactCells(events);
+    const fireball = fireballImpactCells(events), iceStorm = iceStormImpactCells(events);
+    const blast = iceStorm.length ? iceStorm : fireball;
     const criticalTargets = new Set(criticals.map(impact => impact.targetId));
     // Preferences take effect on the next action, never midway through this tween.
     const timing = combatPresentationTiming(move
       ? { kind: 'move', steps: move.path.length - 1, hasFeedback: feedback.length > 0 }
-      : { kind: signature || fireball.length ? 'signature' : feedback.length ? 'feedback' : 'turn', hasFeedback: feedback.length > 0 || fireball.length > 0 },
+      : { kind: signature || blast.length ? 'signature' : feedback.length ? 'feedback' : 'turn', hasFeedback: feedback.length > 0 || blast.length > 0 },
     readCombatPacePreference(), this.reducedMotion.matches);
     this.presentation = timing;
     this.animatedSnapshot = before;
@@ -480,12 +486,13 @@ export class BoardRenderer {
     // The accepted cast owns these tile-local overlays. Use the overlay layer
     // below occupants and leave all save, damage and defeat labels untouched.
     this.fireballCells=fireball;
-    const fireballGraphics=fireball.flatMap(cell=>{
+    this.iceStormCells=iceStorm;
+    const blastGraphics=blast.flatMap(cell=>{
       const tile=this.byCell.get(cellKey(cell));
       if(!tile || tile.terrain==='void')return [];
       const point=projectTile(tile);
       const flare=this.scene.add.graphics().setPosition(point.x,point.y).setDepth(tile.depth+2.1);
-      drawFireballImpact(flare);
+      if(iceStorm.length)drawIceStormImpact(flare);else drawFireballImpact(flare);
       this.root.add(flare);
       return [flare];
     });
@@ -514,8 +521,9 @@ export class BoardRenderer {
       labels.forEach(l=>{if(l.scene)l.destroy();});if(graphics?.scene)graphics.destroy();
       if(this.criticalGraphics?.scene)this.criticalGraphics.destroy();
       this.criticalGraphics=null;this.criticalEffects=[];
-      for(const flare of fireballGraphics)if(flare.scene)flare.destroy();
+      for(const flare of blastGraphics)if(flare.scene)flare.destroy();
       this.fireballCells=[];
+      this.iceStormCells=[];
       this.effectLabels=[];this.animatedSnapshot=undefined;this.presentation=null;this.effect=null;this.moving=null;
       // Scene shutdown destroys the display list before canceling this presentation.
       // Resolve cancellation without touching images whose scene/texture binding is gone.
@@ -527,9 +535,9 @@ export class BoardRenderer {
       if(!this.root.scene){finish();return;}
       // Reduced motion holds stationary feedback, then snaps to the accepted state.
       if(timing.reducedMotion)return;
-      if(fireballGraphics.length){
+      if(blastGraphics.length){
         const alpha=fireballImpactAlpha(marker.progress,timing.reducedMotion);
-        for(const flare of fireballGraphics)flare.setAlpha(alpha);
+        for(const flare of blastGraphics)flare.setAlpha(alpha);
       }
       if(this.criticalEffects.length){
         const start=signature?0.45:0;
@@ -944,6 +952,7 @@ export class BoardRenderer {
       }),
       effect: this.effect,
       criticalImpacts: this.criticalImpactReport(),
+      ...(this.iceStormCells.length ? { iceStormImpact: this.iceStormCells } : {}),
       ...(this.fireballCells.length ? { fireballImpact: this.fireballCells } : {}),
       presentation: this.presentation,
       feedbackBounds: this.feedbackBounds(),
