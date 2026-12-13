@@ -9,13 +9,14 @@ import { HERO_PROGRESSION } from '../content/progression';
 import { hashJson } from '../domain/contentIdentity';
 import type { RankedDungeonAdmission } from '../domain/rankedDungeonAdmission';
 import { testingProgress } from '../ui/testingProgress';
-import { consumeEntryIntent, routeHref } from './routes';
+import { consumeEntryIntent, dungeonTutorialHref, routeHref } from './routes';
 import { appEntry } from './entry';
 import { menuReturnLink, confirmMenuDeparture } from '../ui/menuReturn';
 import { DungeonMap, dungeonBiomeLabel, dungeonEncounterLabel } from '../ui/dungeonMap';
 import '../style.css';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
 import { reportDungeonFailure } from '../telemetry/dungeon';
+import { TUTORIAL_PREFIX } from './dungeonTutorial';
 import { DungeonSession, EncounterStartError } from './DungeonSession';
 import { DelayedDungeonStep } from './DelayedDungeonStep';
 import { createDungeonEngineLoad } from './dungeonEngineLoad';
@@ -39,12 +40,16 @@ import type { ClassGuidanceRun } from '../ui/classGuidance';
 function newSeed(previous?: number) {
  return newDungeonSeed(()=>crypto.getRandomValues(new Uint32Array(1))[0],previous);
 }
-const storage = appEntry.persistent ? createDungeonStorage() : null;
-const account = storage ? createPlayerAccount() : undefined;
+const tutorial = !!appEntry.tutorial;
+const ordinary = appEntry.persistent && !tutorial;
+const account = ordinary ? createPlayerAccount() : undefined;
 await account?.ready();
 const ranked = account ? new RankedDungeonCapture(account) : undefined;
-const session = new DungeonSession((storage ? freshLocalDungeon : freshDungeon)(crypto.randomUUID(), newSeed()),
- storage, storage ? new RunHistory('dungeon') : null, undefined, serializeBrowserDungeonWrite, ranked);
+const session = tutorial ? DungeonSession.tutorial(crypto.randomUUID(), serializeBrowserDungeonWrite)
+ : new DungeonSession((ordinary ? freshLocalDungeon : freshDungeon)(crypto.randomUUID(), newSeed()),
+   ordinary ? createDungeonStorage() : null, ordinary ? new RunHistory('dungeon') : null, undefined, serializeBrowserDungeonWrite, ranked);
+const storage = session.storage;
+const restartLabel = tutorial ? 'Restart tutorial' : 'Start new dungeon';
 const cache = new FloorCache();
 let guidanceScope: { id: string; run: ClassGuidanceRun; persistent: boolean } | null = null;
 const stopGuidanceWatch = watchClassGuidancePreferences(reset => { if (reset) guidanceScope?.run.dismissed.clear(); });
@@ -67,7 +72,7 @@ let live=true,playing=false,startup=true,reviewing=false,loading=false,loadError
 let replacing=false, submittingStep=false;
 let defeatScreen: HTMLElement | null = null;
 let defeatRankedStatus: HTMLElement | undefined;
-const pendingDefeatKey = 'tactics-guru:pending-dungeon-defeat';
+const pendingDefeatKey = (tutorial ? TUTORIAL_PREFIX : '') + 'tactics-guru:pending-dungeon-defeat';
 const dungeonEngine=createDungeonEngineLoad(()=>Promise.all([import('../phaser/start'),import('../phaser/BattleScene')]));
 let engine: ReturnType<typeof import('../phaser/start').createGame> | null = null;
 let deferredStart: (()=>void) | null = null;
@@ -76,7 +81,7 @@ const automaticStep = new DelayedDungeonStep();
 const automaticStepEvents = new AbortController();
 function cancelAutomaticStep() { pendingVictory = null; automaticStep.cancel(); }
 function activeExploration() {
- return live&&!playing&&!loading&&!reviewing&&!startup&&!loadError&&!replacing&&!submittingStep&&!dialogs.open&&
+ return live&&!session.tutorialComplete&&!playing&&!loading&&!reviewing&&!startup&&!loadError&&!replacing&&!submittingStep&&!dialogs.open&&
   !document.hidden&&!screen.hidden&&screen.isConnected&&session.phase==='ready';
 }
 const sound={enabled:false};
@@ -86,7 +91,7 @@ const dialogs=new BattleDialogs(()=>{
  if(!playing||reviewing)cancelAutomaticStep();
  playtime?.pause();host?.modalTransition();queueMicrotask(()=>{playtime?.sync();deferredStart?.();});
 },()=>requestNew(),()=>screen.querySelector<HTMLElement>('h1')?.focus());
-const playtime=storage?observeActivePlaytime(active=>session.setPlaytimeActive(active),()=>live&&!reviewing&&!startup&&!loading&&!loadError&&!replacing&&!dialogs.open&&(playing?container.dataset.ready==='true'&&host?.session.state.outcome==='ongoing':session.phase==='ready'),async()=>await pauseForReview() && confirmMenuDeparture(()=>!startup&&session.hasUnsavedProgress,recovery)):null;
+const playtime=storage?observeActivePlaytime(active=>session.setPlaytimeActive(active),()=>live&&!session.tutorialComplete&&!reviewing&&!startup&&!loading&&!loadError&&!replacing&&!dialogs.open&&(playing?container.dataset.ready==='true'&&host?.session.state.outcome==='ongoing':session.phase==='ready'),async()=>await pauseForReview() && confirmMenuDeparture(()=>!startup&&session.hasUnsavedProgress,recovery)):null;
 async function pauseForReview() {
  cancelAutomaticStep();
  reviewing=true;playtime?.pause();
@@ -177,7 +182,7 @@ function requestEndRun(invoker: HTMLButtonElement){
    ],cancel,{focusTitle:true,returnFocus});
   }finally{if(endingRun===request)endingRun=null;}
  };
- dialogs.showChoices('End Run?', 'Permanently end this dungeon? It will no longer be resumable. Ranked attempts are abandoned without a leaderboard score.',[
+ dialogs.showChoices('End Run?', tutorial ? 'End this tutorial and discard its practice save? Your regular dungeon stays safe.' : 'Permanently end this dungeon? It will no longer be resumable. Ranked attempts are abandoned without a leaderboard score.',[
   {id:'dungeon-cancel-end',label:'Cancel',run:cancel},
   {id:'dungeon-confirm-end',label:'End Run',keepOpen:true,run:()=>void confirm()},
  ],cancel,{focusTitle:true,returnFocus});
@@ -216,6 +221,12 @@ const unwatchAccount = account?.onSessionChanged(() => {
 if (unwatchAccount) automaticStepEvents.signal.addEventListener('abort', unwatchAccount, { once: true });
 const sandboxNotice = storage ? null : testingProgress('dungeon');
 if (sandboxNotice) explorationTools.append(sandboxNotice);
+if(ordinary){
+ const lesson=returnLink();
+ lesson.textContent='Dungeon tutorial';
+ lesson.href=dungeonTutorialHref(import.meta.env.BASE_URL);
+ explorationTools.append(lesson);
+}
 explorationTools.append(returnLink());
 mountTelemetryPreferences(explorationTools);
 function render(){
@@ -236,13 +247,21 @@ function render(){
  }else if(loading){
   const title=el('h1','Loading encounter');title.tabIndex=-1;
   const message=el('p','Preparing the battle.');message.setAttribute('role','status');
-  screen.replaceChildren(title,message,button('Start new dungeon',requestNew));
+  screen.replaceChildren(title,message,button(restartLabel,requestNew));
   if(storage)screen.append(button('Save recovery',recovery));
  }else if(startup){
   // Recovery and replacement confirmation can open before a run is selected.
   screen.replaceChildren();
+ }else if(session.tutorialComplete){
+  if(!screen.querySelector('#tutorial-complete')){
+   const title=el('h1','Tutorial complete');title.id='tutorial-complete';title.tabIndex=-1;
+   screen.replaceChildren(title,el('p','You beat the Guardian and took the stairs. In a regular dungeon, markers roam and you clear all three encounters yourself.'),
+    el('p','Choose New Game from the main menu for a fresh run. Your regular save and Hall of Records are unchanged.'),
+    button(restartLabel,requestNew));
+   title.focus();
+  }
  }else {
-  renderDungeon(screen,state,session,dialogs,{start,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined},cache,mapView,explorationTools);
+  renderDungeon(screen,state,session,dialogs,{start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined},cache,mapView,explorationTools);
   if(loadError){
    const error=el('p',storage?'Could not load the encounter. Reload the page to try again, or open Save recovery.':'Could not load the encounter. Reload the page to try again, or start a new dungeon.');
    error.id='dungeon-load-error';error.tabIndex=-1;error.setAttribute('role','alert');
@@ -282,6 +301,13 @@ function rankedStart(client: PlayerAccount, mode: RankedStart['mode']): RankedSt
  return { mode, revision: client.sessionRevision, owner: client.rankedOwner };
 }
 function confirmNew(review: DungeonReview, request: StartRequest = 'new') {
+ if(tutorial){
+  dialogs.showChoices('Restart tutorial?', 'Only the practice save will be replaced. Your regular dungeon stays safe.',[
+   {id:'dungeon-confirm-new',label:restartLabel,run:()=>void replace(review),keepOpen:true},
+   {id:'dungeon-cancel-new',label:'Cancel',run:cancelNew},
+  ],cancelNew);
+  return;
+ }
  const recovering = typeof request !== 'string' && request.mode === 'recover';
  const local = request === 'local';
  const message = newDungeonEntryAction(review, null) === 'unsaved'
@@ -609,7 +635,7 @@ async function finishDefeat(generation:number){
   }
   session.reconcileSavedDefeat();
   if(!confirmMenuDeparture(()=>session.savesProgress&&session.hasUnsavedProgress,recovery))return;
-  const record=dungeonRunRecord(session.snapshot,Date.now());
+  const record=tutorial ? null : dungeonRunRecord(session.snapshot,Date.now());
   if(record) try {
    sessionStorage.setItem('tactics-guru:defeat-summary',JSON.stringify({record, retryHistory:!!storage&&session.hasUnsavedProgress}));
   } catch { /* The menu remains accessible without temporary storage. */ }
@@ -641,10 +667,10 @@ async function start(){
     currentEngine.resume();
     clearBattleLogExport();
     loading=false;playing=true;screen.hidden=true;shell.hidden=false;panel.hidden=false;controls.hidden=false;container.style.visibility='visible';
-    const state=session.snapshot,title=`Dungeon · Floor ${state.depth} · ${dungeonBiomeLabel(state)} · ${dungeonEncounterLabel(state,state.floors[state.depth-1].exploration.active ?? state.floors[state.depth-1].completed)}`;
+    const state=session.snapshot,title=`${tutorial?'Tutorial':'Dungeon'} · Floor ${state.depth} · ${dungeonBiomeLabel(state)} · ${dungeonEncounterLabel(state,state.floors[state.depth-1].exploration.active ?? state.floors[state.depth-1].completed)}`;
     document.querySelector<HTMLElement>('#battle-heading h1')!.textContent=title;
     document.querySelector<HTMLElement>('#board-caption')!.textContent='Tap to select · Drag to pan · Wheel/pinch to zoom · Arrows and Enter to select';
-    restart.textContent='Start new dungeon';persistence.hidden=false;persistence.replaceChildren(...(storage?[button('Save recovery',recovery),button('End Run',requestEndRun)]:[]),el('span',session.status), returnLink());
+    restart.textContent=restartLabel;persistence.hidden=false;persistence.replaceChildren(...(storage?[button('Save recovery',recovery),button('End Run',requestEndRun)]:[]),el('span',session.status), returnLink());
     host={catalog:battle.catalog,session:battle,dialogs,sound,showOutcomeCutscenes:true,rememberDefeat,guidance:guidanceForRun(state.id),modalTransition:()=>{},ended:exportBattleLog=>{
      if(!live||!playing||generation!==loadGeneration)return;
      // This callback follows encounter-return presentation (including #397's
@@ -706,7 +732,13 @@ if(!storage){
  const review=session.inspect();
  void session.history?.reconcileDungeonDefeat(review);
  session.history?.reconcileDungeonEnds();
- if (entryIntent === 'ranked-recovery') {
+ if (tutorial) {
+  // Never consume a regular menu approval or start account recovery on this route.
+  if(!restoreDefeat(review)&&!resumeDungeon(review)){
+   if(resumableDungeonSlot(review)||newDungeonEntryAction(review,null)==='unsaved')void recovery();
+   else void replace(review);
+  }
+ } else if (entryIntent === 'ranked-recovery') {
   void prepareRankedRecovery();
  } else if(entryIntent==='new'){
   let approved: MenuDungeonReview | null=null;

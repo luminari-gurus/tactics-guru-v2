@@ -1,7 +1,7 @@
 export type AppRoute = 'menu' | 'battle' | 'run' | 'dungeon' | 'map' | 'qbert';
 export type EntryIntent = 'continue' | 'new' | 'recovery' | 'ranked-recovery';
 export type GameMode = 'battle' | 'run' | 'dungeon';
-export interface AppEntry { route: AppRoute; persistent: boolean; redirectToMenu?: true }
+export interface AppEntry { route: AppRoute; persistent: boolean; tutorial?: true; redirectToMenu?: true }
 /** Self-contained so the production preload script uses this exact policy too. */
 export function resolveAppEntry(pathname: string, search = '', base = '/'): AppEntry {
   const root = base.replace(/\/+$/, '');
@@ -17,6 +17,7 @@ export function resolveAppEntry(pathname: string, search = '', base = '/'): AppE
     const games = params.getAll('game');
     if (games.length === 1) {
       const [game] = games;
+      if (game === 'dungeon' && params.get('tutorial') === '1') return { route: 'dungeon', persistent: true, tutorial: true };
       if (game === 'dungeon') return { route: 'dungeon', persistent: true };
       if ((game === 'battle' || game === 'run') && params.get('entry') === 'new') {
         return { route: game, persistent: false };
@@ -27,9 +28,9 @@ export function resolveAppEntry(pathname: string, search = '', base = '/'): AppE
   return { route: 'menu', persistent: false, ...(invalid ? { redirectToMenu: true as const } : {}) };
 }
 /** Routes with an approved collection taxonomy. The transient `/dungeon` testing entry,
- * the menu and the /qbert prototype stay excluded; only the persistent dungeon collects. */
+ * the menu and the /qbert prototype stay excluded; tutorial practice is not a normal run. */
 export function telemetryEligible(entry: AppEntry): entry is AppEntry & { route: 'battle' | 'run' | 'map' | 'dungeon' } {
-  return entry.route === 'battle' || entry.route === 'run' || entry.route === 'map' || entry.route === 'dungeon' && entry.persistent;
+  return entry.route === 'battle' || entry.route === 'run' || entry.route === 'map' || entry.route === 'dungeon' && entry.persistent && !entry.tutorial;
 }
 export function classifyRoute(pathname: string, search = '', base = '/'): AppRoute {
   return resolveAppEntry(pathname, search, base).route;
@@ -39,6 +40,9 @@ export function routeHref(route: AppRoute, base = '/'): string {
 }
 export function menuGameHref(mode: GameMode, base = '/', intent?: EntryIntent): string {
   return `${routeHref('menu', base)}?game=${mode}${intent ? `&entry=${intent}` : ''}`;
+}
+export function dungeonTutorialHref(base = '/') {
+  return menuGameHref('dungeon', base) + '&tutorial=1';
 }
 export function otherModeHref(mode: 'run' | 'battle' | 'map', base: string): string {
   return mode === 'map' ? routeHref(mode, base) : menuGameHref(mode, base, 'new');

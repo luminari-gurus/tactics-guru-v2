@@ -7,5 +7,5 @@
 
 ## 2. Player journey
 
-- [ ] 2.1 Add opt-in entry, context-sensitive instructions and a clear exit at stair arrival.
-- [ ] 2.2 Verify skip, real input, reload, combat and completion on desktop and touch browsers.
+- [x] 2.1 Add opt-in entry, context-sensitive instructions and a clear exit at stair arrival.
+- [x] 2.2 Verify skip, real input, reload, combat and completion on desktop and touch browsers.

@@ -1,5 +1,12 @@
 # Dungeon floors
 
+**Dungeon tutorial** on the main menu or in a saved Dungeon opens a separate
+practice save (`?game=dungeon&tutorial=1`). Scouts have secured one marker.
+Follow the eastward approach to Normal, collect the Healing Draught, then
+defeat the Guardian and take the stairs. Markers stay put in practice.
+Return through Dungeon tutorial to resume or restart; New Game and Continue
+still use the regular save. Practice never enters ranked play or device records.
+
 Source audit: `b343ab02ae033a57f8c5f613f07883764f0752c0`, extended by qualified Shaman source `f4616ae301da4be133455334d4c2b38e3583c8f7`. Current save/reward compatibility and growing-floor integration are tracked in [PR #279](https://github.com/luminari-gurus/tactics-guru-v2/pull/279), including source-specific qualification and retained failures. Historical evidence retains its original revision and test limits.
 
 Issue #159 supplies the encounter foundation in `content/dungeonEncounters.ts` and `domain/dungeonEncounters.ts`, integrated with durable dungeon floors. [Hero progression](hero-progression.md) adds level/XP/HP carryover and versioned saves. The catalog admits existing Forest Ruins (with one dungeon-only access step at 4,2), Woodland Crossing, Ruined Approach and generated Desert rosters, including a goblin guardian. Every pairing passes the existing reachability/survivor/fallback checks. The original standalone and short-run maps remain unchanged. The summary shows the saved biome and depth, and the battle heading also shows the encounter kind. Undiscovered POIs remain hidden. Exploration uses existing Forest/Desert treatment; prior games retain Grassland. Missing or failed legacy artwork uses Simple fallback, including Desert's currently unavailable legacy art.

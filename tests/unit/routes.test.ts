@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { classifyRoute, consumeEntryIntent, menuGameHref, otherModeHref, resolveAppEntry, routeHref } from '../../src/app/routes';
+import { dungeonTutorialHref, telemetryEligible, classifyRoute, consumeEntryIntent, menuGameHref, otherModeHref, resolveAppEntry, routeHref } from '../../src/app/routes';
 afterEach(() => vi.unstubAllGlobals());
 describe('base-aware menu routing', () => {
   for (const base of ['/', '/prototype/']) {
@@ -7,6 +7,14 @@ describe('base-aware menu routing', () => {
       expect(otherModeHref('run', base)).toBe(`${base}?game=run&entry=new`);
       expect(otherModeHref('battle', base)).toBe(`${base}?game=battle&entry=new`);
       expect(otherModeHref('map', base)).toBe(`${base}map`);
+    });
+    it(`isolates a base-aware practice link from regular starts and telemetry at ${base}`, () => {
+      const url = new URL(dungeonTutorialHref(base), 'https://test.invalid');
+      const practice = resolveAppEntry(url.pathname, url.search, base);
+      expect(practice).toEqual({ route: 'dungeon', persistent: true, tutorial: true });
+      expect(telemetryEligible(practice)).toBe(false);
+      expect(resolveAppEntry(base, '?game=dungeon&entry=new', base)).toEqual({route:'dungeon',persistent:true});
+      expect(resolveAppEntry(base + 'dungeon', url.search, base)).toEqual({route:'dungeon',persistent:false});
     });
     it(`keeps supported paths and scene diagnostics at ${base}`, () => {
       expect(classifyRoute(base, '', base)).toBe('menu');
