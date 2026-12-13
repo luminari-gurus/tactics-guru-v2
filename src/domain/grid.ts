@@ -12,7 +12,7 @@ import type { BattleEvent, BattleState, Command, CommandResult, PhysicalDamage, 
 
 type ReachableCell = { readonly cell: CellPosition; readonly cost: number };
 type Route = ReachableCell & { readonly path: readonly CellPosition[] };
-type MovePreview = { readonly ok: true; readonly command: Extract<Command, {type:'move'}>;
+export type MovePreview = { readonly ok: true; readonly command: Extract<Command, {type:'move'}>;
   readonly path: readonly CellPosition[]; readonly cost: number; readonly spikeCells?:readonly CellPosition[] };
 const key = (cell: CellPosition): string => `${cell.x},${cell.y}`;
 const compare = (a: ReachableCell, b: ReachableCell): number => a.cost - b.cost || a.cell.y - b.cell.y || a.cell.x - b.cell.x;

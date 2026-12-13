@@ -1,6 +1,6 @@
 import { ATTACK_BOUNDS, BASIC_ATTACK_OPTIONAL_ENEMY_IDS, CONTENT_BOUNDS, CORE_ENEMY_IDS, ENEMY_IDS, GUARDED_STRIKE_TRADEOFF, FIRST_MAP_TERRAIN_IDS, HERO_IDS, OPTIONAL_ENEMY_IDS, OPTIONAL_TERRAIN_IDS, ORIGINAL_TERRAIN_TEXTURE_SPEC, SHORTBOW_OPTIONAL_ENEMY_IDS, TERRAIN_TEXTURE_SPEC } from './constants';
 import type { ContentCatalog } from './types';
-import { attackAbilities, boneArrow, shieldBash } from './abilities';
+import { attackAbilities, boneArrow, recklessCharge, shieldBash } from './abilities';
 import { hasShape, isDenseArray, isPlainRecord, type JsonRecord } from '../domain/validation';
 
 export type ContentErrorCode = 'shape' | 'id' | 'duplicateId' | 'number' | 'reference' | 'cells' | 'duplicateCell' | 'coordinate' | 'walkability' | 'occupiedSpawn';
@@ -79,10 +79,16 @@ export function validateContent(input: unknown): ContentValidation {
       if (!keys.includes('requiredLevel')) keys.push('requiredLevel');
       if (typeof ability.requiredLevel !== 'number' || !Number.isInteger(ability.requiredLevel) || ability.requiredLevel < 1 || ability.requiredLevel > 5 || !isDenseArray(ability.owners) || ability.owners.some(id => !HERO_IDS.includes(id as typeof HERO_IDS[number]))) fail('number', `${path}.requiredLevel`, 'Expected hero ability level 1–5.');
     }
+    if (ability.kind === 'recklessCharge') keys.push('minSteps');
     if (ability.kind === 'guardedAttack') keys.push('attackPenalty','armorClassBonus');
     if (!shape(ability, keys, path)) continue;
-    const expected = id === boneArrow.id ? boneArrow : id === shieldBash.id ? shieldBash :
+    const expected = id === recklessCharge.id ? recklessCharge : id === boneArrow.id ? boneArrow : id === shieldBash.id ? shieldBash :
       Object.hasOwn(attackAbilities, id) ? attackAbilities[id as keyof typeof attackAbilities] : undefined;
+    if (id === recklessCharge.id) {
+      ref('orc_berserker', 'enemies', `${path}.owners`, 'enemy');
+      if (Object.entries(recklessCharge).some(([key, value]) => key !== 'owners' && ability[key] !== value))
+        fail('shape', path, 'Expected the approved Reckless Charge profile.');
+    }
     if (id === boneArrow.id) {
       ref('skeleton_archer', 'enemies', `${path}.owners`, 'enemy');
       if (Object.entries(boneArrow).some(([key, value]) => key !== 'owners' && ability[key] !== value))
@@ -158,6 +164,7 @@ export function validateContent(input: unknown): ContentValidation {
         unit.damageTraits.bludgeoning !== 'vulnerable' || !isDenseArray(unit.immunities, 2) ||
         !unit.immunities.includes('weakened') || !unit.immunities.includes('debuff')))
       fail('shape', path, 'Expected the Bone Arrow archer’s damage traits and status immunities.');
+    if (id === 'orc_berserker') ref(recklessCharge.id, 'abilities', path, 'recklessCharge');
     if (id === 'hobgoblin_warrior') ref(shieldBash.id, 'abilities', path, 'shieldBash');
     if (Object.hasOwn(unit, 'immunities') && (!isDenseArray(unit.immunities, 2) || unit.immunities.length === 0 ||
       new Set(unit.immunities).size !== unit.immunities.length || unit.immunities.some(id => id !== 'weakened' && id !== 'debuff')))
