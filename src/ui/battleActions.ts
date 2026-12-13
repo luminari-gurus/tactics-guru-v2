@@ -79,8 +79,17 @@ export function isUiSelfTarget(catalog: ContentCatalog, id: AbilityId): boolean 
 export function actionTargets(session: BattleSession, action: Action, move: PlannedMove = null) {
   const id=abilityForAction(action);
   if (!id) return [];
-  const ability=session.catalog.abilities[id], self=isUiSelfTarget(session.catalog,id);
-  if (needsIssuedPersonalTarget(ability) && (!self || !ability?.owners.includes(session.active.defId))) return [];
+  const ability=session.catalog.abilities[id];
+  if (!ability) return [];
+  if (needsIssuedPersonalTarget(ability)) {
+    if (session.phase!=='player') return [];
+    const caster=session.active;
+    const command=actionCommand(session,id,caster.cell,move);
+    if (command?.type!=='useAbility') return [];
+    const ready=move ? previewTacticalPlan(session.state,move,command,session.catalog) : session.preview(command);
+    return ready.ok ? [caster] : [];
+  }
+  const self=isUiSelfTarget(session.catalog,id);
   if (ability?.kind==='spikeGrowth' || ability?.kind==='fireball') return [];
   if (ability?.kind==='barkskin' || ability?.kind==='haste') return (
     ability===scopedBarkskinProfile(session.catalog) || ability===scopedHasteProfile(session.catalog)) &&
