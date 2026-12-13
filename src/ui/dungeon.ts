@@ -2,6 +2,7 @@ import { dungeonStairLabel } from './dungeonStairLabel';
 import { progressionLabel, type ProgressHero } from '../domain/progression';
 import { DungeonMap, dungeonBiomeLabel } from './dungeonMap';
 import { poiCell } from '../domain/exploration';
+import { HEALING_DRAUGHT_ID } from '../content/items';
 import { dungeonContent } from '../content/dungeon';
 import { dungeonBoundary, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
 import type { DungeonSession } from '../app/DungeonSession';
@@ -48,14 +49,41 @@ export type DungeonPresentationSession = Pick<DungeonSession, 'explorationStatus
 export type DungeonPresentationMap = Pick<DungeonMap, 'root' | 'controlsRoot' | 'render' | 'fitPendingViewport'>;
 type DungeonPresentationActions =
   | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never }
-  | { inspectOnly?: false; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void };
+  | { inspectOnly?: false; tutorial?: boolean; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void };
+// Derive the next lesson from the saved world, including automatic pickup and reload.
+function tutorialHint(s: DungeonState): string {
+  const floor = currentFloor(s), cleared = clearedDungeonSlots(floor);
+  const exit = floor.descriptor.downstairs;
+  const direction = (cell: number) => {
+    const width = floor.descriptor.size ?? 20, row = Math.floor(cell / width);
+    if (Math.floor(floor.position / width) !== row) return `row ${row + 1}, column ${cell % width + 1}`;
+    return cell > floor.position ? 'east →' : 'west ←';
+  };
+  if (!cleared.includes(0)) {
+    const normal = poiCell(floor.exploration.pois[0]);
+    if (floor.position === exit - 4) return 'Scouts cleared one marker. Tap → or use Arrow Right to approach N (Normal).';
+    return `Step toward N (Normal) · ${direction(normal)}. Read the label, then Confirm or Cancel.`;
+  }
+  if (!cleared.includes(2)) {
+    const drop = floor.loot?.find(item => item.slot === 0 && item.remaining);
+    if (drop) return `Victory restores 25% of missing HP. Step onto ◆ · ${direction(drop.cell)} for a Healing Draught.`;
+    const guardian = `G (Guardian) · ${direction(poiCell(floor.exploration.pois[2]))}`;
+    if (s.ownership.consumables.some(item => item.itemId === HEALING_DRAUGHT_ID))
+      return `Victory restores 25% of missing HP. Use a Healing Draught in Owned items if hurt, then face ${guardian}.`;
+    return `Defeat ${guardian} to unlock the stairs.`;
+  }
+  return floor.position === exit ? 'Stairs unlocked. Step off and back onto ↓ to finish.'
+    : `Stairs unlocked! Walk onto ↓ · ${direction(exit)} to finish. Loot is optional.`;
+}
+
 export function renderDungeon(root: HTMLElement, s: DungeonState, session: DungeonPresentationSession, dialogs: BattleDialogs,
   actions: DungeonPresentationActions,
   cache: FloorCache, mapView: DungeonPresentationMap, tools: HTMLElement, featEntry?: FeatEntryPort) {
   const active = root.contains(document.activeElement) ? document.activeElement : null;
   const focusId = active?.id;
   const el = dungeonElement, floor = currentFloor(s);
-  const titleText = s.phase === 'defeat' ? `Dungeon defeat · ${dungeonBiomeLabel(s)} · Floor ${s.depth}` : `Dungeon · Floor ${s.depth} · ${dungeonBiomeLabel(s)}`;
+  const tutorial = !actions.inspectOnly && actions.tutorial;
+  const titleText = tutorial ? 'Dungeon tutorial · Forest' : s.phase === 'defeat' ? `Dungeon defeat · ${dungeonBiomeLabel(s)} · Floor ${s.depth}` : `Dungeon · Floor ${s.depth} · ${dungeonBiomeLabel(s)}`;
   let header=root.querySelector<HTMLElement>(':scope > .dungeon-header');
   let play=root.querySelector<HTMLElement>(':scope > .dungeon-play');
   let sidebar=play?.querySelector<HTMLElement>('.dungeon-sidebar');
@@ -112,7 +140,8 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   const progressRow=(id:string,text:string)=>{const item=progress.querySelector<HTMLElement>(`#${id}`)!;if(item.textContent!==text)item.textContent=text;};
   const remaining = dungeonEncountersRemaining(floor);
   const optionalVault = floor.descriptor.encounters[VAULT_DUNGEON_SLOT] !== undefined;
-  progressRow('dungeon-encounter-progress', `Encounters: ${3 - remaining} / 3 cleared`);
+  if (tutorial) progress.setAttribute('aria-live', 'polite');
+  progressRow('dungeon-encounter-progress', tutorial ? tutorialHint(s) : `Encounters: ${3 - remaining} / 3 cleared`);
   progress.querySelector<HTMLElement>('#dungeon-vault-progress')!.hidden = !optionalVault;
   if (optionalVault) {
     progressRow('dungeon-vault-progress', `Optional vault ${clearedDungeonSlots(floor).includes(VAULT_DUNGEON_SLOT) ? 'cleared' : 'available'}`);
@@ -120,6 +149,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   for (const direction of ['descend', 'ascend'] as const) {
     progressRow(`dungeon-stair-${direction}`, dungeonStairLabel(s, direction));
   }
+  progress.querySelector<HTMLElement>('#dungeon-stair-ascend')!.hidden = !!tutorial;
   const feats = readDungeonFeatEntry(featEntry, s, () => session.ownsRanked(s));
   const latestFeats = () => {
     if (!featEntry) return null;
@@ -332,16 +362,19 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   }
   if (!after.querySelector('#dungeon-travel')) {
     const travel=disclosure('dungeon-travel','Travel and map guide');
+    if(tutorial)travel.append(el('p','Practice is saved separately. Reopen Dungeon tutorial to resume. It never counts in the Hall of Records.'));
     travel.append(
-      el('p','Use the direction buttons around the map, tap an adjacent cell, or press the arrow keys or WASD (when enabled) to move. Scroll within the map to inspect the floor; the view follows your next step. Enemies move when you move.'),
+      el('p','Use the direction buttons around the map, tap an adjacent cell, or press the arrow keys or WASD (when enabled) to move. Scroll within the map to inspect the floor; the view follows your next step. ' + (tutorial ? 'Practice markers stay put.' : 'Enemies move when you move.')),
       el('p','● Player · N Normal · E Elite · V Vault · G Guardian · ◆ loot · ✓ cleared · ↑ upstairs · ↓ downstairs. Raised edges mark walls. Hatching marks remembered terrain.'),
-      el('p','Step toward an uncleared encounter and confirm to start combat from your current tile. Clear all three encounters to unlock descent. Loot can be left behind without blocking travel.'),
+      el('p',tutorial
+        ? 'Step toward N and confirm to start combat. Scouts cleared one marker, so defeating N and then G unlocks the stairs. Loot is optional.'
+        : 'Step toward an uncleared encounter and confirm to start combat from your current tile. Clear all three encounters to unlock descent. Loot can be left behind without blocking travel.'),
       el('p','Stepping onto loot collects what fits. Remaining items stay on the ground. Freeing inventory space while standing on a pile retries pickup without moving enemies. Loot does not equip gear or use healing items.'),
       el('p','Move onto an available stair to travel automatically. On arrival or after continuing a save, step off and back onto the stair to travel again. Upstairs is unavailable on floor 1.'),
     );
     after.append(travel);
     if(actions.recover)after.append(button('Save recovery',actions.recover,false,'dungeon-recovery'));
-    if(actions.restart)after.append(button('Start new dungeon',actions.restart,false,'dungeon-restart'));
+    if(actions.restart)after.append(button(tutorial ? 'Restart tutorial' : 'Start new dungeon',actions.restart,false,'dungeon-restart'));
     if(actions.end)after.append(button('End Run',actions.end,false,'dungeon-end-run'));
     if (!actions.inspectOnly) {
       const nav = el('nav');

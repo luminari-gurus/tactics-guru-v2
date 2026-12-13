@@ -2,7 +2,7 @@ import { leaderboardAccess, leaderboardConfiguredForBrowser } from '../accounts/
 import { inspectMenuSave } from '../app/menuSaves';
 import { RunHistory } from '../app/RunHistory';
 import { readRunRecord, type RunRecord } from '../domain/runRecords';
-import { menuGameHref, otherModeHref } from '../app/routes';
+import { dungeonTutorialHref, menuGameHref, otherModeHref } from '../app/routes';
 import { createDungeonStorage, resumableDungeonSlot } from '../persistence/dungeonStorage';
 import { captureMenuDungeonReview } from '../app/newDungeonEntry';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
@@ -322,7 +322,10 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
   }
   const recovery = element('button', 'Save recovery'); recovery.type = 'button'; recovery.className = 'menu-recovery';
   recovery.onclick = () => { recovery.focus(); showRecovery(); };
+  const tutorial = element('a', 'Dungeon tutorial');
+  tutorial.href = dungeonTutorialHref(import.meta.env.BASE_URL);
   const secondary = element('nav'); secondary.className = 'menu-secondary'; secondary.setAttribute('aria-label', 'Other modes');
+  secondary.append(tutorial);
   for (const [route, label] of [['battle', 'Standalone battle'], ['run', 'Three-encounter run'], ['map', 'Map inspection']] as const) {
     const link = element('a', label); link.href = otherModeHref(route, import.meta.env.BASE_URL); secondary.append(link);
   }

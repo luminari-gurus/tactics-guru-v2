@@ -2314,6 +2314,128 @@ test('battle log close stays hit-testable after a turn', async ({page,isMobile})
  await openLog(); await page.keyboard.press('Escape'); await expect(dialog).toBeHidden(); await expect(launcher).toBeFocused(); await expect(next).toBeEnabled();
 });
 
+function regularDungeonSlots(page:Page) {
+ return page.evaluate(keys=>keys.map(key=>localStorage.getItem(key)),[...Object.values(DUNGEON_KEYS),...Object.values(RUN_RECORD_KEYS)]);
+}
+
+test('Dungeon tutorial: skip with New Game, cancel entry, resume and preserve regular saves', async ({page,isMobile}) => {
+ const activate=(control:Locator)=>isMobile ? control.tap() : control.press('Enter');
+ await page.goto('./');
+ await activate(page.getByRole('button',{name:'New Game',exact:true}));
+ await expect(page.locator('#dungeon-map')).toBeVisible();
+ const ordinary=await snapshot(page);
+ expect(ordinary.floors[0].completed).toBe(0);
+ await activate(page.getByRole('link',{name:'Dungeon tutorial'}));
+ await expect(page.locator('#dungeon-title')).toContainText('Dungeon tutorial');
+ const saved=await regularDungeonSlots(page);
+ expect(saved[0]).not.toBeNull();
+ const first=await snapshot(page);
+ expect(first.id).not.toBe(ordinary.id);
+ await expectDungeonMovementVisible(page);
+ await activate(page.locator('#dungeon-travel-summary'));
+ await expect(page.locator('#dungeon-travel')).toContainText('defeating N and then G');
+ await activate(page.locator('#dungeon-travel-summary'));
+ const east=async()=>isMobile ? page.locator('#dungeon-step-east').tap() : page.locator('#dungeon-map').press('ArrowRight');
+ await east();
+ const approach=await acceptedDungeonSnapshot(page, first);
+ await expect(page.getByRole('list',{name:'Adjacent encounters'})).toContainText('East · Normal');
+ await east();
+ await expect(page.getByRole('dialog',{name:'Enter encounter?'})).toContainText('Normal');
+ await activate(page.locator('#dungeon-cancel-encounter'));
+ expectSameProgress(await settledDungeonSnapshot(page),approach);
+ await page.reload();
+ await expect(page.locator('#dungeon-map')).toBeVisible();
+ expectSameProgress(await snapshot(page),approach);
+ await expectDungeonMovementVisible(page);
+ await activate(page.locator('#dungeon-restart'));
+ await activate(page.locator('#dungeon-confirm-new'));
+ await expect(page.locator('#dungeon-encounter-progress')).toContainText('Scouts');
+ expect((await snapshot(page)).id).not.toBe(first.id);
+ expect(await regularDungeonSlots(page)).toEqual(saved);
+ await activate(page.getByRole('link',{name:'Main menu'}));
+ await activate(page.getByRole('button',{name:'Continue',exact:true}));
+ await expect(page.locator('#dungeon-map')).toBeVisible();
+ expectSameProgress(await snapshot(page),ordinary);
+});
+
+test('Dungeon tutorial: play both encounters, heal, descend and reload completion', {tag:'@desktop-chromium-portrait-webkit'}, async ({page,isMobile})=>{
+ test.setTimeout(180_000);
+ const activate=(control:Locator)=>isMobile ? control.tap() : control.press('Enter');
+ await page.goto('./');
+ if(!isMobile){
+  await activate(page.getByRole('button',{name:'New Game',exact:true}));
+  await expect(page.locator('#dungeon-map')).toBeVisible();
+  await activate(page.getByRole('link',{name:'Main menu'}));
+  await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeEnabled();
+ }
+ const regular=await regularDungeonSlots(page);
+ expect(regular[0]===null).toBe(isMobile);
+ await page.evaluate(({loot,pace,touch})=>{
+  localStorage.setItem(loot,touch?'on':'off');
+  localStorage.setItem(pace,JSON.stringify({version:1,pace:'fast'}));
+ },{loot:AUTO_COLLECT_LOOT_KEY,pace:COMBAT_PACE_KEY,touch:isMobile});
+ await activate(page.getByRole('link',{name:'Dungeon tutorial'}));
+ await expect(page.locator('#dungeon-map')).toBeVisible();
+ const exit=(await snapshot(page)).floors[0].descriptor.downstairs;
+ const mode=isMobile?'touch':'keyboard';
+ let taunted=false;
+ for(const slot of [0,2]){
+  await walkDungeon(page,undefined,mode);
+  const game=page.locator('#game');
+  await expect(game).toHaveAttribute('data-phase','player');
+  const encounter=await snapshot(page);
+  expect(encounter.encounterEntry?.slot).toBe(slot);
+  await page.reload();
+  await expect(game).toHaveAttribute('data-phase','player');
+  expectSameProgress(await snapshot(page),encounter);
+  const catalog=dungeonBattle(encounter)!.catalog;
+  for(let decision=0;decision<100;decision++){
+   const {state}=await readSession(page);
+   const command=fighterDecision(state,catalog,taunted);
+   await playCommand(page,command,state,activate);
+   taunted ||= command.type==='useAbility'&&command.abilityId==='ability:taunt';
+   await page.waitForFunction(count=>{
+    const game=document.querySelector<HTMLElement>('#game')!;
+    return JSON.parse(game.dataset.dungeonSnapshot!).phase!=='battle' ||
+      game.dataset.phase==='player' && JSON.parse(game.dataset.session!).state.commandCount>count;
+   },state.commandCount,{timeout:DUNGEON_OUTCOME_TIMEOUT_MS});
+   if((await snapshot(page)).phase!=='battle')break;
+  }
+  await expect(page.locator('#dungeon-map')).toBeVisible({timeout:DUNGEON_OUTCOME_TIMEOUT_MS});
+  if(slot===0){
+   const lesson=page.locator('#dungeon-encounter-progress');
+   await expect(lesson).toContainText('25% of missing HP');
+   if(!isMobile)await walkDungeon(page,exit-2,mode);
+   await expect(lesson).toContainText('Owned items');
+   const before=await snapshot(page);
+   await openDungeonInventory(page);
+   await activate(page.getByRole('button',{name:'Use Healing Draught'}));
+   await activate(page.locator('#dungeon-item-confirm'));
+   const healed=await acceptedDungeonSnapshot(page,before);
+   expect(healed.party.some((hero,i)=>hero.hp>before.party[i].hp)).toBe(true);
+   await expect(lesson).toContainText('Guardian');
+   await page.reload();
+   await expect(page.locator('#dungeon-map')).toBeVisible();
+   expectSameProgress(await snapshot(page),healed);
+  }
+ }
+ await expect(page.locator('#dungeon-stair-descend')).toContainText('unlocked');
+ if(isMobile)await expect.poll(async()=> (await snapshot(page)).floors[0].position).toBe(exit-1);
+ await activate(page.getByRole('button',{name:'Enable music'}));
+ const soundtrack=page.locator('#dungeon-music-status');
+ await expect(soundtrack).toHaveText('Music playing');
+ await walkDungeon(page,exit,mode);
+ await expect(page.locator('#tutorial-complete')).toBeVisible();
+ await expect(soundtrack).toBeHidden();
+ await expect(page.locator('#dungeon-screen audio')).toHaveCount(0);
+ await page.reload();
+ await expect(page.locator('#tutorial-complete')).toBeVisible();
+ await expect(soundtrack).toBeHidden();
+ await activate(page.getByRole('link',{name:'Main menu'}));
+ await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeEnabled({enabled:!isMobile});
+ expect(await regularDungeonSlots(page)).toEqual(regular);
+});
+
 test('dungeon music: one voice follows a floor through travel, pause and return', {tag:'@desktop-chromium-portrait-webkit'}, async({page,isMobile})=>{
  const base=freshDungeon('music-stairs',6074);
  const approach=atStairApproach({...base,floors:[{...base.floors[0],completed:3}]});
