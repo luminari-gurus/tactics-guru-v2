@@ -1,3 +1,5 @@
+import { floorMusic, mountDungeonMusic } from '../ui/dungeonMusic';
+import { audioEnabled } from '../ui/audioPreferences';
 import { leaderboardAccess } from '../accounts/leaderboardFlag';
 import { AccountError, createPlayerAccount, type PlayerAccount } from '../accounts/playerAccount';
 import { rankedFinishMessage } from '../persistence/rankedFinishOutbox';
@@ -79,12 +81,12 @@ function activeExploration() {
  return live&&!playing&&!loading&&!reviewing&&!startup&&!loadError&&!replacing&&!submittingStep&&!dialogs.open&&
   !document.hidden&&!screen.hidden&&screen.isConnected&&session.phase==='ready';
 }
-const sound={enabled:false};
+const sound={enabled:audioEnabled('sfx')};
 const dialogs=new BattleDialogs(()=>{
  // Battle outcome cutscenes own this dialog until host.ended. Their skip or
  // close must not cancel the newly earned loot before exploration is shown.
  if(!playing||reviewing)cancelAutomaticStep();
- playtime?.pause();host?.modalTransition();queueMicrotask(()=>{playtime?.sync();deferredStart?.();});
+ playtime?.pause();host?.modalTransition();queueMicrotask(()=>{syncMusic();playtime?.sync();deferredStart?.();});
 },()=>requestNew(),()=>screen.querySelector<HTMLElement>('h1')?.focus());
 const playtime=storage?observeActivePlaytime(active=>session.setPlaytimeActive(active),()=>live&&!reviewing&&!startup&&!loading&&!loadError&&!replacing&&!dialogs.open&&(playing?container.dataset.ready==='true'&&host?.session.state.outcome==='ongoing':session.phase==='ready'),async()=>await pauseForReview() && confirmMenuDeparture(()=>!startup&&session.hasUnsavedProgress,recovery)):null;
 async function pauseForReview() {
@@ -216,10 +218,15 @@ const unwatchAccount = account?.onSessionChanged(() => {
 if (unwatchAccount) automaticStepEvents.signal.addEventListener('abort', unwatchAccount, { once: true });
 const sandboxNotice = storage ? null : testingProgress('dungeon');
 if (sandboxNotice) explorationTools.append(sandboxNotice);
+const music = mountDungeonMusic(explorationTools, automaticStepEvents.signal);
+function syncMusic(state = session.snapshot) {
+ const exploring = live && !playing && !loading && !loadError && !replacing && !startup && !defeatScreen && session.phase === 'ready';
+ music(exploring ? floorMusic(state.seed, state.depth) : null, dialogs.open);
+}
 explorationTools.append(returnLink());
 mountTelemetryPreferences(explorationTools);
 function render(){
- if(!live)return;const state=session.snapshot;guidanceForRun(state.id);evidence(state);
+ if(!live)return;const state=session.snapshot;guidanceForRun(state.id);evidence(state);syncMusic(state);
  if(playing){persistence.querySelector('span')!.textContent=session.status;playtime?.sync();return;}
  if(!shell.hidden)shell.hidden=true;
  if(!panel.hidden)panel.hidden=true;

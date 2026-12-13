@@ -2260,3 +2260,72 @@ test('battle log close stays hit-testable after a turn', async ({page,isMobile})
  const next=page.locator('#battle-next'); await expect(next).toBeEnabled();
  await openLog(); await page.keyboard.press('Escape'); await expect(dialog).toBeHidden(); await expect(launcher).toBeFocused(); await expect(next).toBeEnabled();
 });
+
+test('dungeon music: one voice follows a floor through travel, pause and return', {tag:'@desktop-chromium-portrait-webkit'}, async({page,isMobile})=>{
+ const base=freshDungeon('music-stairs',6074);
+ const approach=atStairApproach({...base,floors:[{...base.floors[0],completed:3}]});
+ await openSavedDungeon(page,approach);
+ const voice=page.locator('#dungeon-screen audio');
+ const status=page.locator('#dungeon-music-status');
+ await page.getByRole('button',{name:'Enable music'}).click();
+ await expect(status).toHaveText('Music playing');
+ const first=await voice.getAttribute('src');
+ const original=await voice.elementHandle();
+ await walkDungeon(page,approach.floors[0].descriptor.downstairs,isMobile?'touch':'keyboard');
+ await expect(status).toHaveText('Music playing');
+ await expect(voice).toHaveCount(1);
+ expect(await voice.getAttribute('src')).not.toBe(first);
+ expect(await original!.evaluate(node=>(node as HTMLAudioElement).paused&&!node.isConnected)).toBe(true);
+ await reenterDungeonStair(page,'ascend',isMobile?'touch':'keyboard');
+ await expect(voice).toHaveAttribute('src',first!);
+ await expect(status).toHaveText('Music playing');
+ await page.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{value:true,configurable:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
+ await expect(voice).toHaveJSProperty('paused',true);
+ await page.evaluate(()=>{
+   Reflect.deleteProperty(document,'hidden');
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
+ await expect(voice).toHaveJSProperty('paused',false);
+ await expect(voice).toHaveCount(1);
+});
+
+fixedSeedTest('dungeon music: refusal, missing media and stalled play never hold input or replay stale audio', {tag:'@desktop-chromium-portrait-webkit'}, async({page})=>{
+ await page.addInitScript(()=>{
+   const play=HTMLMediaElement.prototype.play;
+   let attempts=0;
+   HTMLMediaElement.prototype.play=function(){
+     if(this.src.includes('/audio/music/')){
+       attempts++;
+       if(attempts===1)return Promise.reject(new DOMException('blocked','NotAllowedError'));
+       if(attempts===3||attempts===4)return new Promise<void>(resolve=>window.addEventListener('test:late',()=>resolve(),{once:true}));
+     }
+     return play.call(this);
+   };
+ });
+ await page.goto('./dungeon');
+ const status=page.locator('#dungeon-music-status');
+ const retry=page.getByRole('button',{name:'Retry music'});
+ await page.getByRole('button',{name:'Enable music'}).click();
+ await expect(status).toHaveText('Music blocked by browser');
+ await page.route('**/audio/music/*.mp3',route=>route.fulfill({status:404}));
+ await retry.click();
+ await expect(status).toHaveText('Music unavailable');
+ await page.unroute('**/audio/music/*.mp3');
+ await retry.click();
+ await expect(status).toHaveText('Starting music');
+ await page.getByRole('button',{name:'Mute music'}).click();
+ await page.evaluate(()=>window.dispatchEvent(new Event('test:late')));
+ await expect(status).toHaveText('Music off');
+ await expect(page.locator('#dungeon-screen audio')).toHaveCount(0);
+ await page.getByRole('button',{name:'Enable music'}).click();
+ await page.locator('#dungeon-travel summary').click();
+ await expect(page.locator('#dungeon-travel')).toHaveJSProperty('open',true);
+ await expect(status).toHaveText('Music timed out',{timeout:10000});
+ await retry.click();
+ await expect(status).toHaveText('Music playing');
+ await page.evaluate(()=>window.dispatchEvent(new Event('test:late')));
+ await expect(page.locator('#dungeon-screen audio')).toHaveCount(1);
+});

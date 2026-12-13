@@ -28,6 +28,7 @@ import { lightHaptic, type RadialSliceId } from '../ui/radialGesture';
 import { BoardRenderer, type BoardStyle } from './BoardRenderer';
 import { bindBoardInput } from './BoardInput';
 import { contentLoadPlan, loadContentAssets } from './contentLoading';
+import { audioEnabled, setAudioEnabled } from '../ui/audioPreferences';
 import { BattleAudio } from './BattleAudio';
 import type { ClassGuidanceRun } from '../ui/classGuidance';
 
@@ -56,7 +57,7 @@ export class BattleScene extends Phaser.Scene {
   private restartAction: (()=>void) | null = null;
   private soundEnabled = false;
   private testingSeed = 1;
-  constructor(private readonly status: (state: 'loading'|'ready'|'error') => void, private readonly error: (message:string)=>void, private readonly host?: RunBattleHost, private readonly variant?: BattleVariant) {super('battle'); this.soundEnabled=host?.sound.enabled??false;}
+  constructor(private readonly status: (state: 'loading'|'ready'|'error') => void, private readonly error: (message:string)=>void, private readonly host?: RunBattleHost, private readonly variant?: BattleVariant) {super('battle'); this.soundEnabled=host?.sound.enabled??audioEnabled('sfx');}
   requestRestart(){this.restartAction?.();}
   create():void {
     this.status('loading');measurements.begin(performance.now());
@@ -429,7 +430,12 @@ ${selection.message}`,[
           {id:'battle-end-turn-confirm',label:'End Turn',run:accept},
         ],releaseRadial);
       },
-      sound:()=>{this.soundEnabled=!this.soundEnabled;if(this.host)this.host.sound.enabled=this.soundEnabled;audio.setEnabled(this.soundEnabled);},
+      sound:()=>{
+        this.soundEnabled=!this.soundEnabled;
+        if(this.host)this.host.sound.enabled=this.soundEnabled;
+        setAudioEnabled('sfx',this.soundEnabled);
+        audio.setEnabled(this.soundEnabled);
+      },
       retrySound:()=>audio.unlock(),
     },this.host?.guidance);
     const audio=new BattleAudio(this,catalog,this.soundEnabled,snapshot=>hud.renderSound(snapshot));

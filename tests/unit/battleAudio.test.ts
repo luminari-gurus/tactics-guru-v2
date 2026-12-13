@@ -33,7 +33,7 @@ class SceneClock {
   }
   get pending(){return this.events.size;}
 }
-function fixture(cached=true, html5=false) {
+function fixture(cached=true, html5=false, enabled=false) {
   const document = Object.assign(new EventTarget(),{hidden:false}); vi.stubGlobal('document',document);
   const window=new EventTarget();vi.stubGlobal('window',window);
   const context=Object.assign(new EventTarget(), {state:'running',resume:vi.fn(()=>Promise.resolve()),decodeAudioData:vi.fn(()=>Promise.resolve({duration:.2}))});
@@ -44,7 +44,7 @@ function fixture(cached=true, html5=false) {
   const time=new SceneClock();
   const host={sound,cache:{audio:{exists:(k:string)=>cache.has(k),add:(k:string,v:unknown)=>cache.set(k,v),remove:(k:string)=>cache.delete(k)}},game:{config:{audio:{}},device:{audio:{mp3:true,webAudio:true,audioData:true}}},time};
   const render=vi.fn();
-  const audio=new BattleAudio(host as unknown as ConstructorParameters<typeof BattleAudio>[0],catalog,false,render);
+  const audio=new BattleAudio(host as unknown as ConstructorParameters<typeof BattleAudio>[0],catalog,enabled,render);
   return {audio,document,window,context,sounds,sound,cache,render,time};
 }
 beforeEach(()=>{vi.useFakeTimers();vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,arrayBuffer:async()=>new ArrayBuffer(1)})));});
@@ -376,4 +376,20 @@ describe('scene audio lifetime',()=>{
       expect(f.sound.listenerCount('unlocked')).toBe(0);
     }
   });
+});
+
+it('does not treat a saved preference, focus or synthetic click as a gesture on cold resume', async()=>{
+  vi.stubGlobal('navigator',{userActivation:{hasBeenActive:false}});
+  const f=fixture(true,false,true);
+  await flush();
+  f.audio.present(1,move);
+  f.document.dispatchEvent(new Event('click'));
+  f.context.state='suspended';f.window.dispatchEvent(new Event('focus'));
+  expect(f.context.resume).not.toHaveBeenCalled();
+  expect(f.audio.snapshot()).toMatchObject({cause:'gesture-required',started:0});
+  f.context.state='running';f.audio.unlock();await flush();
+  expect(f.audio.snapshot()).toMatchObject({status:'ready',started:0});
+  f.audio.present(2,move);
+  expect(f.audio.snapshot().started).toBe(1);
+  f.audio.destroy();
 });
