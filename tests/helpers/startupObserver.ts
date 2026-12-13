@@ -1,6 +1,7 @@
 import { type ConsoleMessage, type Frame, type Page, type Request, type Response, type TestInfo } from '@playwright/test';
 import { availableParallelism, freemem, loadavg, totalmem } from 'node:os';
 import { performance as hostClock } from 'node:perf_hooks';
+import { classifyRoute } from '../../src/app/routes';
 
 const marks = ['fit:scene-start', 'fit:scene-ready', 'fit:controls-usable'];
 const phases = ['player', 'enemy', 'presenting', 'ended', 'error', 'disposed'];
@@ -13,6 +14,7 @@ const requestTypes = new Set(['document', 'script', 'stylesheet', 'image', 'medi
 const failureTokens = ['ERR_ABORTED', 'ERR_FAILED', 'ERR_INTERNET_DISCONNECTED',
   'ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_NAME_NOT_RESOLVED',
   'ERR_TIMED_OUT', 'ERR_NETWORK_CHANGED', 'ERR_BLOCKED_BY_CLIENT',
+  'WebKit encountered an internal error', 'glTexture',
   'Load request cancelled', 'Importing a module script failed',
   'Failed to fetch dynamically imported module', 'Unable to preload CSS', 'Load failed'];
 
@@ -48,6 +50,7 @@ function samples(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) return [];
   return value.slice(-32).filter(entry => entry && typeof entry === 'object').map(entry => ({
     at: number(entry.at), ready: choice(entry.ready, ['loading', 'interactive', 'complete']),
+    moduleLoaded: entry.moduleLoaded === true, moduleError: entry.moduleError === true,
     screen: entry.screen === true, boot: entry.boot === true,
     game: entry.game === true, gameReady: entry.gameReady === true,
     phase: choice(entry.phase, ['absent', ...phases]),
@@ -65,11 +68,20 @@ export async function startStartupDiagnostics(page: Page, info: TestInfo, buildF
   const assetPath = (raw: string) => asset(raw, base, buildFiles);
   const started = hostClock.now();
   const elapsed = () => hostClock.now() - started;
-  const events: Record<string, unknown>[] = [];
+  type StartupEvent = { kind: string; [key: string]: unknown };
+  const events: StartupEvent[] = [];
+  const boundaries = new Set(['navigation', 'requestfailed', 'http-error', 'pageerror', 'crash']);
   const pending = new Map<Request, { path: string; type: string; startedMs: number }>();
   const dropped = { events: 0, pending: 0, runner: 0 };
-  const record = (value: Record<string, unknown>) => {
-    if (events.length === 128) { events.shift(); dropped.events++; }
+  const record = (value: StartupEvent) => {
+    if (events.length === 128) {
+      // Keep the latest 96 events plus up to 32 older failure/navigation boundaries in order.
+      // A burst of console messages or successful requests must not erase the failed reload.
+      const ordinary = events.findIndex(event => !boundaries.has(event.kind)
+        && !(event.kind === 'console-error' && event.error !== '[redacted]'));
+      events.splice(ordinary < 0 || ordinary > 32 ? 0 : ordinary, 1);
+      dropped.events++;
+    }
     events.push({ at: Date.now(), elapsedMs: elapsed(), ...value });
   };
   const runner = { cpus: availableParallelism(), totalMemoryBytes: totalmem(), samples: [] as Record<string, unknown>[] };
@@ -107,7 +119,10 @@ export async function startStartupDiagnostics(page: Page, info: TestInfo, buildF
   };
   const crashListener = () => record({ kind: 'crash' });
   const navigationListener = (frame: Frame) => {
-    if (frame === page.mainFrame()) record({ kind: 'navigation' });
+    if (frame !== page.mainFrame()) return;
+    const url = URL.parse(frame.url());
+    record({ kind: 'navigation', route: base && url?.origin === base.origin
+      ? classifyRoute(url.pathname, url.search, base.pathname) : 'other' });
   };
   page.on('request', onRequest);
   page.on('requestfinished', onFinished);
@@ -133,13 +148,13 @@ export async function startStartupDiagnostics(page: Page, info: TestInfo, buildF
     await page.addInitScript(({ phases }) => {
       const samples: Record<string, unknown>[] = [];
       (window as unknown as { __tacticsStartupProbe: unknown }).__tacticsStartupProbe = samples;
-      let previous = '';
+      let previous = '', moduleLoaded = false, moduleError = false;
       const sample = () => {
         const text = document.querySelector('#fit-status')?.textContent ?? '';
         const dungeon = document.querySelector<HTMLElement>('#dungeon-screen');
         const game = document.querySelector<HTMLElement>('#game');
         const phase = game?.dataset.phase;
-        const state = { ready: document.readyState, screen: !!dungeon, boot: dungeon?.dataset.boot === 'ready',
+        const state = { ready: document.readyState, moduleLoaded, moduleError, screen: !!dungeon, boot: dungeon?.dataset.boot === 'ready',
           game: !!game, gameReady: game?.dataset.ready === 'true',
           phase: phase === undefined ? 'absent' : phases.includes(phase) ? phase : 'other',
           status: /error/i.test(text) ? 'error' : /ready/i.test(text) ? 'ready' : /loading/i.test(text) ? 'loading' : 'other',
@@ -152,6 +167,15 @@ export async function startStartupDiagnostics(page: Page, info: TestInfo, buildF
       };
       new MutationObserver(sample).observe(document, { subtree: true, childList: true, characterData: true,
         attributes: true, attributeFilter: ['data-boot', 'data-ready', 'data-phase'] });
+      // A module element's load event is not proof that asynchronous dungeon boot finished.
+      const moduleEvent = (event: Event) => {
+        if (!(event.target instanceof HTMLScriptElement) || event.target.type !== 'module' || !event.target.src) return;
+        if (event.type === 'error') moduleError = true;
+        else moduleLoaded = true;
+        sample();
+      };
+      document.addEventListener('load', moduleEvent, true);
+      document.addEventListener('error', moduleEvent, true);
       document.addEventListener('DOMContentLoaded', sample);
       window.addEventListener('load', sample);
       sample();
@@ -177,7 +201,10 @@ export async function startStartupDiagnostics(page: Page, info: TestInfo, buildF
             sceneStartedMs: numeric(sceneStartedMs), sceneReadyMs: numeric(sceneReadyMs), controlsUsableMs: numeric(controlsUsableMs) };
         }
       } catch { /* An unavailable diagnostic provider must not hide other evidence. */ }
+      const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
       return {
+        navigation: nav && { type: nav.type, responseEndMs: nav.responseEnd,
+          domContentLoadedMs: nav.domContentLoadedEventEnd, loadEndMs: nav.loadEventEnd },
         samples: (window as unknown as { __tacticsStartupProbe: unknown }).__tacticsStartupProbe,
         ready: document.readyState, visibility: document.visibilityState, measurements,
         marks: markNames.flatMap(name => performance.getEntriesByName(name, 'mark').slice(-8).map(entry => ({ name, at: entry.startTime }))),
@@ -190,7 +217,10 @@ export async function startStartupDiagnostics(page: Page, info: TestInfo, buildF
     let timer: ReturnType<typeof setTimeout> | undefined;
     const snapshot = await Promise.race([capture, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 1500); })]);
     clearTimeout(timer);
+    const nav = snapshot?.navigation;
     const browser = snapshot ? { samples: samples(snapshot.samples),
+      navigation: nav ? { type: choice(nav.type, ['navigate', 'reload', 'back_forward', 'prerender']),
+        responseEndMs: number(nav.responseEndMs), domContentLoadedMs: number(nav.domContentLoadedMs), loadEndMs: number(nav.loadEndMs) } : null,
       ready: choice(snapshot.ready, ['loading', 'interactive', 'complete']), visibility: choice(snapshot.visibility, ['visible', 'hidden']),
       marks: snapshot.marks.map(mark => ({ name: choice(mark.name, marks), at: number(mark.at) })), measurements: snapshot.measurements,
       scripts: snapshot.scripts.map(assetPath), styles: snapshot.styles.map(style => ({ url: assetPath(style.url), sheet: style.sheet })),
