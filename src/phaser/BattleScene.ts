@@ -238,10 +238,9 @@ export class BattleScene extends Phaser.Scene {
     const radial=new BattleRadial(selection,{
       preview:refresh,
       commit:(cell,slice,abilityId)=>commitSlice(cell,slice,abilityId),
-      inspect:()=>{
-        const unit=selection.selectedCell?session.state.units.find(u=>u.hp>0&&u.cell.x===selection.selectedCell!.x&&u.cell.y===selection.selectedCell!.y):null;
+      inspect:unitId=>{
         clearRadial();
-        inspect(unit?.id ?? session.active.id);
+        inspect(unitId);
       },
       plan:()=>{if(session.phase==='player' && !dialogs.open){selection.startPlan();refresh();}},
       cancel:()=>{clearRadial();refresh();},
