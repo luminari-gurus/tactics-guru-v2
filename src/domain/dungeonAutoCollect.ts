@@ -1,5 +1,5 @@
 import { clearedDungeonSlots, collectableDungeonLoot, currentFloor, dungeonContactAt, dungeonStairStatus, floorMap, stepDungeon,
-  type DungeonResult, type DungeonState } from './dungeon';
+  type DungeonResult, type DungeonState, type ExplorationMode } from './dungeon';
 import { neighbors } from './exploration';
 import { hasShape } from './validation';
 
@@ -26,7 +26,7 @@ export function victoryAutoCollectIntent(before: DungeonState, after: DungeonSta
 }
 
 /** An automatic move is the ordinary step reducer after stricter, current-state preflight. */
-export function autoCollectDungeon(state: DungeonState, intent: DungeonAutoCollectIntent): DungeonResult {
+export function autoCollectDungeon(state: DungeonState, intent: DungeonAutoCollectIntent, mode: ExplorationMode = 'standard'): DungeonResult {
   const fail = (reason: string): DungeonResult => ({ ok: false, reason });
   if (!hasShape(intent, ['id', 'depth', 'revision', 'origin', 'destination', 'slot', 'lootId'])) return fail('invalidCommand');
   if (intent.id !== state.id || intent.depth !== state.depth || intent.revision !== state.revision) return fail('staleBoundary');
@@ -42,5 +42,5 @@ export function autoCollectDungeon(state: DungeonState, intent: DungeonAutoColle
   if (intent.destination === floor.descriptor.upstairs && dungeonStairStatus(state, 'ascend') === 'available' ||
       intent.destination === floor.descriptor.downstairs && dungeonStairStatus(state, 'descend') === 'available') return fail('automaticStairs');
   if (collectableDungeonLoot(state, intent.destination) === 0) return fail('capacity');
-  return stepDungeon(state, { id: intent.id, depth: intent.depth, revision: intent.revision, destination: intent.destination });
+  return stepDungeon(state, { id: intent.id, depth: intent.depth, revision: intent.revision, destination: intent.destination }, mode);
 }

@@ -1,6 +1,7 @@
+import { freshDungeonTutorial, tutorialStorage } from './dungeonTutorial';
 import { levelUpFeedback } from '../domain/progression';
 import { BattleSession } from './BattleSession';
-import { stepDungeon, type ExplorationCommand, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
+import { stepDungeon, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../domain/dungeonSaveEnvelope';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
 import { createDungeonStorage, hasSavedDungeonDefeat, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
@@ -45,6 +46,14 @@ export function inspectionIssue(review: DungeonInspection): SaveIssue | null {
   return slots.some(slot => slot.status === 'unavailable') ? 'unavailable' : null;
 }
 export class DungeonSession {
+  /** Keep a practice session's movement, storage and absence of record writers together. */
+  static tutorial(id: string, serializeWrite?: typeof serializeBrowserDungeonWrite, access?: Parameters<typeof tutorialStorage>[0]) {
+    const session = new DungeonSession(freshDungeonTutorial(id), tutorialStorage(access), null, undefined, serializeWrite);
+    session.mode = 'tutorial';
+    return session;
+  }
+  private mode: ExplorationMode = 'standard';
+  get tutorialComplete() { return this.mode === 'tutorial' && this.current.depth > 1; }
   private current: DungeonState;
   private battle: BattleSession | null = null;
   private disposed = false;
@@ -308,7 +317,7 @@ export class DungeonSession {
   playUnsaved(startingLayout?: FloorDescriptor['generator']) {
     if (!this.storage) return;
     const fresh = !this.started;
-    if (fresh && startingLayout !== undefined && startingLayout !== this.current.floors[0].descriptor.generator) {
+    if (this.mode !== 'tutorial' && fresh && startingLayout !== undefined && startingLayout !== this.current.floors[0].descriptor.generator) {
       this.current = freshLocalDungeon(this.current.id, this.current.seed, startingLayout);
     }
     this.unsaved = true; this.started = true;
@@ -316,7 +325,7 @@ export class DungeonSession {
     this.report('Playing unsaved. Floor travel requires saving; open Save recovery.');
   }
   private publishSpatial(candidate: ReturnType<typeof stepDungeon>, input?: RankedDungeonInput, preparation = false, pickup: PickupMode = 'manual') {
-    if (!candidate.ok) { this.report(`Movement refused: ${{blockedStep:'Choose an adjacent walkable cell',staleBoundary:'The floor changed; choose again',wrongPhase:'Finish the current encounter or reward first',remoteEncounter:'Walk onto the available encounter marker',resourceLimit:'Progress has reached a storage or counter limit'}[candidate.reason] ?? 'This step is unavailable'}. Nothing changed.`); return false; }
+    if (!candidate.ok) { this.report(`Movement refused: ${{guardianLocked:'Clear the Normal marker first',blockedStep:'Choose an adjacent walkable cell',staleBoundary:'The floor changed; choose again',wrongPhase:'Finish the current encounter or reward first',remoteEncounter:'Walk onto the available encounter marker',resourceLimit:'Progress has reached a storage or counter limit'}[candidate.reason] ?? 'This step is unavailable'}. Nothing changed.`); return false; }
     const traveling = candidate.state.depth !== this.current.depth;
     if (traveling && this.unsaved) { this.report('Travel requires saving. Open Save recovery to retry or export.'); return false; }
     if (this.storage && !this.unsaved) {
@@ -340,9 +349,9 @@ export class DungeonSession {
   }
   step(command: ExplorationCommand) { return this.mutate(() => this.stepNow(command), false, !this.unsaved); }
   private stepNow(command: ExplorationCommand) {
-    if (this.disposed || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
+    if (this.disposed || this.tutorialComplete || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
     const source = this.storage && !this.current.stats ? { ...this.current, stats: freshRunStats('since-upgrade') } : this.current;
-    const candidate = stepDungeon(source, command);
+    const candidate = stepDungeon(source, command, this.mode);
     const input = { type: 'walk', destination: command.destination } as const;
     if (candidate.ok && this.capturePlaytime()) return this.publishSpatial({ ...candidate,
       state: { ...candidate.state, stats: { ...candidate.state.stats!, activeMs: this.current.stats!.activeMs } } }, input);
@@ -358,7 +367,7 @@ export class DungeonSession {
         return false;
       }
       const source = this.storage && !this.current.stats ? { ...this.current, stats: freshRunStats('since-upgrade') } : this.current;
-      const candidate = autoCollectDungeon(source, intent);
+      const candidate = autoCollectDungeon(source, intent, this.mode);
       if (!candidate.ok) {
         this.report('', candidate.reason === 'capacity'
           ? 'Inventory full. Loot remains on the ground; the party has not moved.'
@@ -649,12 +658,14 @@ export class DungeonSession {
   }
   private replaceNow(review: DungeonInspection, id: string, seed: number, old: DungeonState | null, admission?: RankedDungeonAdmission,
     startingLayout?: FloorDescriptor['generator']) {
-    if (!this.storage || this.disposed || review !== this.review || id === this.current.id || (!admission && seed === this.current.seed)) return false;
+    if (!this.storage || this.disposed || review !== this.review || id === this.current.id) return false;
+    if (this.mode === 'tutorial' ? !!admission : !admission && seed === this.current.seed) return false;
     if (admission && !isRankedDungeonAdmission(admission, admission.playerId)) {
       this.report('The ranked admission has an unsupported ruleset.');
       return false;
     }
-    const next = admission ? freshDungeon(id, seed, admission.ruleset.encounterPolicy, true) : freshLocalDungeon(id, seed, startingLayout);
+    const next = this.mode === 'tutorial' ? freshDungeonTutorial(id)
+      : admission ? freshDungeon(id, seed, admission.ruleset.encounterPolicy, true) : freshLocalDungeon(id, seed, startingLayout);
     if (admission && !this.ranked?.begin(admission, next)) {
       reportDungeonFailure('save_reset', this.current.phase, 'unavailable');
       this.report('Ranked replay storage is unavailable.');
