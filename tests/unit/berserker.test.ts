@@ -1,8 +1,17 @@
 import { assert, expect, it } from 'vitest';
+import { readDungeonEncounterCatalog } from '../../src/content/dungeonEncounters';
+import { berserkerEncounterCatalog, fullBiomeDungeonBattleCatalog } from '../../src/content/expandedDungeonEncounters';
+import { skeletonArcherBattleContent } from '../../src/content/graveyardFamily';
+import { acceptDungeonBattle, dungeonBattle, freshDungeon, freshLocalDungeon, startDungeonBattle } from '../../src/domain/dungeon';
+import { BERSERKER_ENCOUNTER_POLICY, SKELETON_ARCHER_ENCOUNTER_POLICY, encounterBattleCatalog, readDungeonEncounterSelection } from '../../src/domain/dungeonEncounters';
+import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
+import { rankedDungeonV1, rankedDungeonV2 } from '../../src/domain/rankedDungeonVersions';
+import { atEncounter, checkedDungeon } from '../helpers/dungeonFixtures';
+import { playerDecision } from '../helpers/playerPolicy';
 import { BattleSession } from '../../src/app/BattleSession';
 import { berserkerBattleContent } from '../../src/content/quarryFamily';
 import { validateContent } from '../../src/content/validate';
-import { planEnemyTurn } from '../../src/domain/ai';
+import { planEnemyTurn, runEnemyTurn } from '../../src/domain/ai';
 import { abilityPresentation } from '../../src/phaser/abilityPresentation';
 import { BattleLog, filterBattleLog } from '../../src/ui/battleLog';
 import { eventText, previewText, unitFeedback } from '../../src/ui/hud';
@@ -15,7 +24,7 @@ import { previewAttack } from '../../src/domain/combat';
 import { afterBerserkerStrike, combatStats } from '../../src/domain/effects';
 import { rollDie } from '../../src/domain/rng';
 import { decodeBattleSave, encodeBattleSave } from '../../src/domain/saveEnvelope';
-import { createBattle, dispatch, replayBattle } from '../../src/domain/turns';
+import { createBattle, dispatch, replayBattle, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
 
 const attack = {type:'useAbility',unitId:2,abilityId:'ability:basic_attack',target:{unitId:1}} as const;
@@ -190,4 +199,56 @@ it('projects and logs the same effects, without replaying the strike from presen
   expect(session.replay?.commands).toHaveLength(2);
   const reply=previewAttack(end.after,{...attack,unitId:1,target:{unitId:2}},catalog);
   expect(previewText(reply)).toContain('AC 9 (Reckless Exposure −2 AC)');
+});
+
+it('enables the variant only in the new local Quarry pack and preserves older battle identities',()=>{
+  const content=berserkerBattleContent(skeletonArcherBattleContent(fullBiomeDungeonBattleCatalog));
+  const checked=readDungeonEncounterCatalog(berserkerEncounterCatalog,content);
+  assert(checked.ok,JSON.stringify(checked.ok ? [] : checked));
+  const local=dungeonBattle(freshLocalDungeon('orc',919))!;
+  expect(local.selection).toMatchObject({policy:BERSERKER_ENCOUNTER_POLICY,biome:'quarry',compositionId:'quarry_berserker'});
+  const authored=validateContent(encounterBattleCatalog(local.selection));
+  assert(authored.ok,JSON.stringify(authored.ok?[]:authored.errors));
+  for(const policy of [rankedDungeonV1.encounterPolicy,rankedDungeonV2.encounterPolicy,SKELETON_ARCHER_ENCOUNTER_POLICY] as const) {
+    const prior=checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('orc',919,policy,true))));
+    const encoded=encodeDungeon(prior); assert(encoded.ok);
+    const restored=checkedDungeon(decodeDungeon(encoded.text));
+    const previous=dungeonBattle(restored)!;
+    expect(restored.activeBattle).toEqual(prior.activeBattle);
+    expect(previous.selection).toMatchObject({policy,compositionId:'quarry_patrol_3'});
+    expect(previous.state.versions.content).toBe('sha256:01fdfff2802f4c2902ff56f1922d46e41a753f3e643bda9ecd6d8d8c29a2f186');
+    expect(previous.catalog.enemies.orc_berserker).toBeUndefined();
+    expect(previous.catalog.abilities[recklessCharge.id]).toBeUndefined();
+    expect(readDungeonEncounterSelection({...local.selection,policy},1,0,'quarry',policy)).toBeNull();
+  }
+}, 30_000); // Includes validating the full authored Dungeon encounter catalogue.
+
+it('continues a saved Quarry charge at the pending Wait, with replay-identical HP, effects and RNG',()=>{
+  let dungeon=checkedDungeon(startDungeonBattle(atEncounter(freshLocalDungeon('witness',919))));
+  const {state:initial,catalog}=dungeonBattle(dungeon)!;
+  let state=initial;
+  const history:Command[]=[];
+  for (let i=0;i<3;i++) {
+    const command=playerDecision(state,catalog);
+    history.push(command);
+    state=act(state,catalog,command);
+    dungeon=checkedDungeon(acceptDungeonBattle(dungeon,state));
+  }
+  const actor=state.initiative[state.activeIndex];
+  const plan=planEnemyTurn(state,actor,catalog);assert(plan.ok);
+  const command=plan.commands[0];
+  expect(command).toMatchObject({type:'useAbility',abilityId:recklessCharge.id});
+  const uninterrupted=runEnemyTurn(state,actor,catalog);assert(uninterrupted.ok);
+  const charged=act(state,catalog,command);
+  expect(charged.units.find(u=>u.id===actor)).toMatchObject({frenzyStacks:1,recklessExposure:1});
+  const save=encodeDungeon(checkedDungeon(acceptDungeonBattle(dungeon,charged)));assert(save.ok);
+  const loaded=checkedDungeon(decodeDungeon(save.text));
+  expect(loaded.activeBattle).toEqual(charged);
+  const resumed=runEnemyTurn(loaded.activeBattle,actor,dungeonBattle(loaded)!.catalog);assert(resumed.ok);
+  expect(resumed.commands).toEqual([{type:'endTurn',unitId:actor}]);
+  expect(resumed.state).toEqual(uninterrupted.state);
+  const replay=replayCommandSequence(initial,[...history,command,...resumed.commands],catalog);
+  assert(replay.ok);
+  expect(replay.state).toEqual(resumed.state);
+  expect(replay.events.filter(e=>e.type==='recklessExposure')).toHaveLength(1);
 });
