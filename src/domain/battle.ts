@@ -1,4 +1,5 @@
 import { HASTE, hasteInEffect, scopedHasteProfile } from './haste.ts';
+import { SOLID_FOG, scopedSolidFogProfile, solidFogCells } from './solidFog.ts';
 import { ICE_STORM, iceStormCells, scopedIceStormProfile } from './iceStorm.ts';
 import { FIREBALL, scopedFireballProfile } from './fireball.ts';
 import { SPIKE_GROWTH, scopedSpikeGrowthProfile, spikeGrowthCells } from './spikeGrowth.ts';
@@ -68,6 +69,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (!spikes && (Object.hasOwn(catalog,'classFeatSpikeGrowth') || catalog.abilities[SPIKE_GROWTH.id]?.kind==='spikeGrowth')) return bad;
   const haste=scopedHasteProfile(catalog);
   if (!haste && (Object.hasOwn(catalog,'classFeatHaste') || catalog.abilities[HASTE.id]?.kind==='haste')) return bad;
+  const solidFog=scopedSolidFogProfile(catalog);
+  if (!solidFog && (Object.hasOwn(catalog,'classFeatSolidFogWitness') || Object.hasOwn(catalog.abilities,SOLID_FOG.id))) return bad;
   const iceStorm=scopedIceStormProfile(catalog);
   if (!iceStorm && (Object.hasOwn(catalog,'classFeatIceStormWitness') ||
       Object.hasOwn(catalog.abilities,ICE_STORM.id))) return bad;
@@ -93,7 +96,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     !isIntegerIn(input.round, RULE_BOUNDS.round) || !isIntegerIn(input.commandCount, RULE_BOUNDS.commandCount) ||
     !['ongoing','playerWin','playerLoss'].includes(input.outcome as string)) return bad;
   const map = catalog.maps[input.mapId as keyof typeof catalog.maps];
-  if ((haste || fireball || iceStorm || shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
+  if ((haste || fireball || iceStorm || solidFog || shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
   if (trip && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='fighter').length > 1) return bad;
   if ((entangle || barkskin || spikes) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
   if (input.units.length !== map.spawns.length) return bad;
@@ -105,7 +108,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'guarded')) unitKeys.push('guarded');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'secondWindUsed')) unitKeys.push('secondWindUsed');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'tauntedBy')) unitKeys.push('tauntedBy');
-    for (const field of ['frenzyStacks','frenzyRound','recklessExposure','markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','hasteCast','haste','fireballCastRound','iceStorm','falseLifeHp','trippingStrikeUsed','prone','barkskinCastRound','barkskinFrom','spikeGrowth','spikeSlowRound']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
+    for (const field of ['frenzyStacks','frenzyRound','recklessExposure','markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','hasteCast','haste','fireballCastRound','iceStorm','solidFog','falseLifeHp','trippingStrikeUsed','prone','barkskinCastRound','barkskinFrom','spikeGrowth','spikeSlowRound']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
     if (!shape(u, unitKeys) || (Object.hasOwn(u, 'guarded') && (u.guarded !== true || u.side !== 'player' || u.defId !== 'fighter')) ||
       (Object.hasOwn(u, 'totalDefense') && (u.totalDefense !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !scopedTotalDefenseProfile(catalog))) ||
@@ -129,6 +132,10 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
       (Object.hasOwn(u,'haste') && (!haste || u.side!=='player' || u.hp===0 || input.outcome!=='ongoing' ||
         (u.haste!=='active' && u.haste!=='strikeReady') || (u.haste==='strikeReady' &&
           (!u.hasActed || u.hasMoved || u.guarded || u.totalDefense || u.id!==input.initiative[input.activeIndex])))) ||
+      (Object.hasOwn(u,'solidFog') && (!solidFog || u.side!=='player' || u.defId!=='mage' ||
+        input.outcome!=='ongoing' || input.commandCount===0 || !shape(u.solidFog,['center','castRound','casterId']) ||
+        !cell(u.solidFog.center) || !solidFogCells(map,catalog,u.solidFog.center).length || u.solidFog.casterId!==u.id ||
+        !isIntegerIn(u.solidFog.castRound,{min:RULE_BOUNDS.round.min,max:input.round}))) ||
       (Object.hasOwn(u,'iceStorm') && (!iceStorm || u.side!=='player' || u.defId!=='mage' ||
         input.outcome!=='ongoing' || input.commandCount===0 || !shape(u.iceStorm,['center','castRound','casterId']) ||
         !cell(u.iceStorm.center) || !iceStormCells(map,catalog,u.iceStorm.center).length || u.iceStorm.casterId!==u.id ||
@@ -225,9 +232,11 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     for (const unit of units) {
       if (Boolean(unit.haste)!==(unit===expected)) return bad;
       if (unit.haste==='strikeReady' && (unit.mageShield?.castRound===input.round ||
-          unit.barkskinCastRound===input.round || unit.spikeGrowth?.castRound===input.round || unit.iceStorm?.castRound===input.round)) return bad;
+          unit.barkskinCastRound===input.round || unit.spikeGrowth?.castRound===input.round || unit.iceStorm?.castRound===input.round || unit.solidFog?.castRound===input.round)) return bad;
     }
   }
+  if (solidFog && units.some(unit=>unit.solidFog?.castRound===input.round &&
+    (!unit.hasActed || initiative.indexOf(unit.id)>activeIndex))) return bad;
   if (iceStorm && units.some(unit=>unit.iceStorm?.castRound===input.round &&
     (!unit.hasActed || initiative.indexOf(unit.id)>activeIndex))) return bad;
   if (fireball && units.some(unit=>unit.fireballCastRound===input.round &&

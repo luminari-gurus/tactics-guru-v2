@@ -2,6 +2,7 @@ import type { AbilityId, CellPosition, DamageResponse, EnemyId, HeroId, MapId, P
 import type { RngState } from './rng.ts';
 import type { RNG_VERSION, RULES_VERSION, STATE_FORMAT_VERSION, BASE_REPLAY_FORMAT_VERSION, REPLAY_FORMAT_VERSION, DRAUGHT_REPLAY_FORMAT_VERSION } from './constants.ts';
 import type { DraughtLedger } from './draughts.ts';
+import type { SolidFogCast } from './solidFog.ts';
 import type { IceStormCast } from './iceStorm.ts';
 export interface Versions {
   readonly rules: typeof RULES_VERSION;
@@ -43,6 +44,8 @@ export type UnitState = {
   readonly fireballCastRound?: number;
   /** Spent even after expiry or caster defeat. Synthetic Ice Storm witness only. */
   readonly iceStorm?: IceStormCast;
+  /** Spent even after expiry or caster defeat. Synthetic Solid Fog witness only. */
+  readonly solidFog?: SolidFogCast;
   /** Scoped temporary HP remaining; zero retains the spent use until battle ends. */
   readonly falseLifeHp?: number;
   /** Present on Shamans in capped dungeon battles, including when exhausted. */
@@ -88,7 +91,7 @@ export type Command =
 export type RejectionReason = 'malformedCommand' | 'invalidState' | 'battleOver' | 'commandLimit' | 'unknownUnit' |
   'unitDefeated' | 'notActiveUnit' | 'alreadyMoved' | 'outOfBounds' | 'sameCell' | 'notWalkable' |
   'occupied' | 'unreachable' | 'unsafePushElevation' | 'alreadyActed' | 'unknownAbility' | 'abilityNotOwned' |
-  'wrongTargetKind' | 'missingTarget' | 'targetDefeated' | 'sameSide' | 'outOfRange' | 'blockedLos' | 'noVegetation' | 'noEntangleTargets' | 'blockedBlastCenter' | 'spikeGrowthMoveFirst' | 'wrongMissileCount' | 'targetsTooFarApart' |
+  'wrongTargetKind' | 'missingTarget' | 'targetDefeated' | 'sameSide' | 'outOfRange' | 'blockedLos' | 'noVegetation' | 'noEntangleTargets' | 'blockedBlastCenter' | 'blockedFogCenter' | 'spikeGrowthMoveFirst' | 'wrongMissileCount' | 'targetsTooFarApart' |
   'fullHealth' | 'useExhausted' | 'selfTargetRequired' | 'tauntedTargetRequired' | 'alreadyImmobilized' | 'alreadyProne' | 'immobilized' | 'ineligibleAlly' | 'immune' | 'noDraught';
 export type Rejection = { readonly ok: false; readonly reason: RejectionReason };
 export type CommandPreview = { readonly ok: true; readonly command: Command } | Rejection;
@@ -137,6 +140,7 @@ export type BattleEvent =
   | { readonly type: 'marked' | 'markConsumed' | 'markExpired'; readonly unitId: number; readonly sourceId: number }
   | { readonly type: 'movementBlocked' | 'movementBlockExpired'; readonly unitId: number; readonly sourceId: number; readonly abilityId: MovementBlock['abilityId'] }
   | ({ readonly type: 'entangled' | 'entangleExpired'; readonly unitId: number } & Entangled)
+  | { readonly type: 'solidFogCast' | 'solidFogExpired'; readonly unitId:number; readonly cells:readonly CellPosition[] }
   | { readonly type: 'iceStormBurst'; readonly unitId:number; readonly cells:readonly CellPosition[]; readonly dice:readonly number[]; readonly bludgeoning:number; readonly cold:number }
   | { readonly type: 'iceStormExpired'; readonly unitId:number; readonly cells:readonly CellPosition[] }
   | { readonly type: 'fireballBurst'; readonly unitId:number; readonly cells:readonly CellPosition[]; readonly dice:readonly number[]; readonly damage:number }

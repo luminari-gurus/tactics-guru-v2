@@ -1,9 +1,29 @@
-import type { CellPosition, ContentCatalog } from '../content/types';
+import type { CellPosition, ContentCatalog, SolidFogAbility } from '../content/types';
+import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
+import { hasShape } from './validation';
 import { clippedCardinalCross } from './groundFootprint';
 import { lineCellsBetween, lineOfSightBlocked, manhattanDistance } from './targeting';
 import type { BattleState, UnitState } from './types';
 
 export const SOLID_FOG_RULES=Object.freeze({rangeMin:1,rangeMax:5,duration:2,usesPerBattle:1} as const);
+export const SOLID_FOG_CANDIDATE='class-feat:mage:solid-fog';
+export const SOLID_FOG=Object.freeze({
+  id:'ability:solid_fog',kind:'solidFog',owners:Object.freeze(['mage'] as const),requiredLevel:8,...SOLID_FOG_RULES,
+} as const satisfies SolidFogAbility);
+const issued=new WeakSet<ContentCatalog>();
+export function bindSyntheticSolidFogCatalog(catalog:ContentCatalog & {readonly classFeatBattle?:unknown;readonly classFeatSolidFogWitness?:unknown}) {
+  const {classFeatBattle:scope,classFeatSolidFogWitness:grant}=catalog;
+  if (Object.isFrozen(catalog) && Object.isFrozen(catalog.abilities) && Object.hasOwn(catalog.abilities,SOLID_FOG.id) &&
+      catalog.abilities[SOLID_FOG.id]===SOLID_FOG && Object.isFrozen(scope) &&
+      hasShape(scope,['version','mode','runId','revision']) && scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW &&
+      scope.mode==='local-dungeon' && Object.hasOwn(catalog,'classFeatSolidFogWitness') && Object.isFrozen(grant) &&
+      hasShape(grant,['checkpointDigest']) && typeof grant.checkpointDigest==='string' &&
+      /^sha256:[a-f0-9]{64}$/.test(grant.checkpointDigest)) issued.add(catalog);
+}
+export function scopedSolidFogProfile(catalog:ContentCatalog) {
+  return issued.has(catalog) ? SOLID_FOG : null;
+}
+
 export type SolidFogCast={
   readonly casterId:number;
   readonly castRound:number;
@@ -55,4 +75,14 @@ export function solidFogBlocksSight(from:CellPosition,to:CellPosition,cloud:read
  * sets together. Ice and fog overlap without multiplying the penalty. */
 export function difficultTerrainEntryCost(edge:number,destination:CellPosition,...areas:readonly (readonly CellPosition[])[]) {
   return areas.some(area=>area.some(tile=>manhattanDistance(tile,destination)===0)) ? edge*2 : edge;
+}
+
+export function activeSolidFogCast(state:BattleState,catalog:ContentCatalog) {
+  return scopedSolidFogProfile(catalog) ? state.units.find(unit=>unit.solidFog && solidFogActive(state,unit.solidFog))?.solidFog : undefined;
+}
+
+export function clearSolidFog(unit:UnitState):UnitState {
+  if (!unit.solidFog) return unit;
+  const {solidFog,...rest}=unit;
+  return rest;
 }

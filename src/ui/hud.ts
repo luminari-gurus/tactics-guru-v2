@@ -192,6 +192,8 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'markExpired': return `${name(event.unitId)} Mark expires`;
     case 'movementBlocked': return `${name(event.unitId)} ${event.abilityId === 'ability:frost_snare' ? 'Snared' : 'Pinned'} by ${name(event.sourceId)} until its next turn ends or source/target defeat · no damage or roll`;
     case 'iceStormBurst': return `${name(event.unitId)} casts Ice Storm: ${event.bludgeoning} bludgeoning and ${event.cold} cold before adjustments`;
+    case 'solidFogCast': return 'Solid Fog appears';
+    case 'solidFogExpired': return 'Solid Fog expires';
     case 'iceStormExpired': return 'Ice Storm expires';
     case 'fireballBurst': return `${name(event.unitId)} rolls ${event.dice.join(' + ')} = ${event.damage} fire before saves`;
     case 'spikeGrowthCast': return `${name(event.unitId)} grows spikes on ${event.cells.length} tiles`;

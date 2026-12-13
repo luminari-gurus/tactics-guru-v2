@@ -226,6 +226,8 @@ const categoryByEvent = {
   entangleExpired: 'statusSaves',
   barkskinApplied: 'statusSaves',
   iceStormBurst: 'damageHealing',
+  solidFogCast: 'statusSaves',
+  solidFogExpired: 'statusSaves',
   iceStormExpired: 'statusSaves',
   fireballBurst: 'damageHealing',
   spikeGrowthCast: 'actions',

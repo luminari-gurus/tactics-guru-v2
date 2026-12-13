@@ -1106,3 +1106,13 @@ Before opening the Mage L8 earned slot in tagged dev, independently earn,
 pick, reload, cast, settle, and persist both Ice Storm and Solid Fog on
 legal fresh journeys. Legacy, public, ranked, and short-run admission keep
 their current behavior.
+
+The synthetic action/state increment issues Solid Fog only for an exact
+local checkpoint containing the earned choice through the explicit witness
+projection. Dispatch keeps HP, RNG and room geometry unchanged and records
+the cast footprint. The cast survives defeat, expires once as initiative
+crosses the second slot, and is cleared on battle end. The action can be
+replayed from the scoped initial snapshot. The targeting and movement effects
+are intentionally **not active yet**: the next runtime increment must wire
+them through every common engine path before the board can expose the action.
+Ordinary roster/picker admission is unchanged.
