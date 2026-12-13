@@ -1176,3 +1176,22 @@ phase. The ordinary projection and the real encounter provider still
 reject these post-cap checkpoints. This confirms casts from actual earned,
 reloaded picks on test terrain, **not** a natural subsequent victory or
 permission to open the existing cap.
+
+#### Fighter L10: Improved Critical mechanics only (#740)
+
+[Improved Critical](https://www.d20srd.org/srd/feats.htm#improvedCritical)
+doubles the threat range for one trained weapon and does not stack with
+other expansions. Tactics Guru keeps the existing single attack roll rather
+than introducing tabletop's separate [confirmation roll](https://www.d20srd.org/srd/combat/actionsInCombat.htm#criticalHits).
+A natural 19 is critical only if the total meets AC; natural 20 remains an
+automatic critical and natural 1 still misses. The same multiplier and
+damage packet apply without another RNG draw. Weapon Specialization still
+adds its existing damage bonus, not another threat expansion.
+
+The scoped passive applies to the Fighter's actual sword Basic Attack,
+Guarded Strike and Power Attack, including a legal Cleave or Haste follow-up
+using those weapons. It does not grant an extra strike or alter the conditions
+for those actions. Shields, bash, trip, ranged attacks and spells don't
+benefit. The first synthetic learned-checkpoint witness checks attack and
+replay; the ordinary Fighter L10 pair, feedback review and natural L10
+continuation remain gated. Spring Attack is not changed.

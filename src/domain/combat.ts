@@ -1,6 +1,7 @@
 import { recklessCharge } from '../content/abilities';
 import { moveUnit, previewMove, previewMovement, type MovePreview } from './grid';
 import { activeHaste, scopedHasteProfile } from './haste';
+import { improvedCriticalThreatMin } from './improvedCritical';
 import { planSolidFog, scopedSolidFogProfile } from './solidFog';
 import { planIceStorm, rollIceStorm, scopedIceStormProfile } from './iceStorm';
 import { fireballCells, scopedFireballProfile } from './fireball';
@@ -40,7 +41,7 @@ type AttackPreviewBase = { readonly ok: true; readonly command: Extract<Command,
   readonly exposed?: true;
   readonly bonus: number; readonly armorClass: number; readonly markBonus?: number;
   readonly proneArmorPenalty?:4; readonly formationBonus?: number; readonly bonusBreakdown?: AttackBonusBreakdown; readonly push?: ReturnType<typeof previewPush> };
-export type AttackPreview = AttackPreviewBase & { readonly damage: number; readonly criticalDamage: number;
+export type AttackPreview = AttackPreviewBase & { readonly damage: number; readonly criticalDamage: number; readonly criticalThreatMin?:19;
   readonly physical?: PhysicalDamage;
   readonly weaponSpecializationBonus?: 2;
   readonly rapidShot?: { readonly shots:2; readonly followUpBonus:number };
@@ -142,6 +143,7 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
     armorClass:combatStats(target,catalog).armorClass-proneArmorPenalty};
   if (profile.kind==='scorchingRay') return {...common,
     scorchingRay:{dice:profile.damageDice,sides:profile.damageDie,damageType:profile.damageType}};
+  const criticalThreatMin=improvedCriticalThreatMin(catalog,actor,command.abilityId,profile);
   const specialization = weaponSpecializationDamage(catalog,actor,command.abilityId,profile);
   const base = profile.baseDamage + power + (rise > 0 ? profile.uphillDamage : 0) + trade + closeShot + specialization;
   const defender = target.side === 'player' ? catalog.heroes[target.defId] : catalog.enemies[target.defId];
@@ -153,6 +155,7 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
     : Math.max(MIN_HIT_DAMAGE, base) * critical;
   return { ...common,
     ...(charge ? {charge} : {}),
+    ...(criticalThreatMin ? {criticalThreatMin} : {}),
     ...(specialization ? {weaponSpecializationBonus:specialization} : {}),
     ...(profile.kind === 'manyshot' ? {manyshot:{arrows:profile.arrows}} : {}),
     ...(profile.kind === 'rapidShot' ? { rapidShot:{shots:2 as const,followUpBonus:bonus-markBonus} } : {}),
@@ -161,13 +164,16 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
     damage: packet(1), criticalDamage: packet(CRITICAL_DAMAGE_MULTIPLIER) };
 }
 
-function attackResult(natural:number,total:number,armorClass:number): 'critical' | 'hit' | 'miss' {
-  return natural === NATURAL_CRITICAL ? 'critical' : natural !== NATURAL_AUTO_MISS && total >= armorClass ? 'hit' : 'miss';
+function attackResult(natural:number,total:number,armorClass:number,criticalThreatMin=NATURAL_CRITICAL): 'critical' | 'hit' | 'miss' {
+  if (natural===NATURAL_CRITICAL) return 'critical';
+  if (natural===NATURAL_AUTO_MISS || total<armorClass) return 'miss';
+  return natural>=criticalThreatMin ? 'critical' : 'hit';
 }
 
 function rollStrike(snapshot: BattleState, preview: HostileAttackPreview, rng: BattleState['rng']) {
   const roll=rollDie(rng,D20_SIDES), total=roll.value+preview.bonus;
-  const result=attackResult(roll.value,total,preview.armorClass);
+  const result=attackResult(roll.value,total,preview.armorClass,
+    'criticalThreatMin' in preview ? preview.criticalThreatMin : undefined);
   let damage=0, nextRng=roll.rng;
   if (result!=='miss') {
     if ('scorchingRay' in preview) {

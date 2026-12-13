@@ -1,3 +1,4 @@
+import { ownsImprovedCriticalCatalog } from './improvedCritical.ts';
 import { HASTE, hasteInEffect, scopedHasteProfile } from './haste.ts';
 import { SOLID_FOG, scopedSolidFogProfile, solidFogCells } from './solidFog.ts';
 import { ICE_STORM, iceStormCells, scopedIceStormProfile } from './iceStorm.ts';
@@ -56,6 +57,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (Object.hasOwn(catalog,'classFeatPassive') && !ownsScopedPointBlankShot(catalog)) return bad;
   if (Object.hasOwn(catalog,'classFeatCleave') && !ownsCleaveCatalog(catalog)) return bad;
   if (Object.hasOwn(catalog,'classFeatWeaponSpecialization') && !ownsWeaponSpecializationCatalog(catalog)) return bad;
+  const improvedCritical=Object.hasOwn(catalog,'classFeatImprovedCritical');
+  if (improvedCritical && !ownsImprovedCriticalCatalog(catalog)) return bad;
   if (catalog.abilities[DRIVING_BASH.id]?.kind==='drivingBash' && !scopedDrivingBashProfile(catalog)) return bad;
   if (catalog.abilities[MANYSHOT.id]?.kind === 'manyshot' && !scopedManyshotProfile(catalog)) return bad;
   if (catalog.abilities[RAPID_SHOT.id]?.kind === 'rapidShot' && !ownsScopedRapidShot(catalog)) return bad;
@@ -97,7 +100,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     !['ongoing','playerWin','playerLoss'].includes(input.outcome as string)) return bad;
   const map = catalog.maps[input.mapId as keyof typeof catalog.maps];
   if ((haste || fireball || iceStorm || solidFog || shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
-  if (trip && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='fighter').length > 1) return bad;
+  if ((trip || improvedCritical) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='fighter').length > 1) return bad;
   if ((entangle || barkskin || spikes) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
   if (input.units.length !== map.spawns.length) return bad;
   const ids = new Set<number>(); const occupied = new Set<string>();
