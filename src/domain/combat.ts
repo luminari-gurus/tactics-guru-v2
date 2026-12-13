@@ -1,6 +1,7 @@
 import { recklessCharge } from '../content/abilities';
 import { moveUnit, previewMove, previewMovement, type MovePreview } from './grid';
 import { activeHaste, scopedHasteProfile } from './haste';
+import { planIceStorm, rollIceStorm, scopedIceStormProfile } from './iceStorm';
 import { fireballCells, scopedFireballProfile } from './fireball';
 import { advanceBattleTurn } from './turnTransition';
 import { absorbDamage, appendDamage, releaseTerminalScopedEffects } from './battleDamage';
@@ -192,6 +193,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveHaste(state,input,catalog);
   if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='fireball')
     return resolveFireball(state,input,catalog);
+  if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='iceStorm')
+    return resolveIceStorm(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'spikeGrowth')
     return resolveSpikeGrowth(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'barkskin')
@@ -815,6 +818,58 @@ function resolveFireball(state:unknown,input:unknown,catalog:ContentCatalog):Com
   return next.ok?{ok:true,state:next.state,events:[...events,...next.events]}:next;
 }
 
+function checkedIceStorm(state:unknown,input:unknown,catalog:ContentCatalog) {
+  const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
+  const {command}=intent;
+  if (command.type!=='useAbility') return {ok:false,reason:'malformedCommand'} as const;
+  const profile=scopedIceStormProfile(catalog);
+  if (!profile || command.abilityId!==profile.id) return {ok:false,reason:'unknownAbility'} as const;
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, caster=snapshot.units.find(unit=>unit.id===command.unitId)!;
+  if (caster.side!=='player' || caster.defId!=='mage') return {ok:false,reason:'abilityNotOwned'} as const;
+  if (!('cell' in command.target)) return {ok:false,reason:'wrongTargetKind'} as const;
+  const plan=planIceStorm(snapshot,catalog,caster,command.target.cell,caster.iceStorm);
+  return plan.ok ? {ok:true,snapshot,command,plan} as const : plan;
+}
+
+export function previewIceStorm(state:unknown,input:unknown,catalog:ContentCatalog) {
+  const checked=checkedIceStorm(state,input,catalog); if (!checked.ok) return checked;
+  const {command,plan}=checked;
+  return {ok:true,kind:'iceStorm',command,cells:plan.cells,
+    targets:plan.targets.map(unit=>({unitId:unit.id,side:unit.side,defId:unit.defId}))} as const;
+}
+
+function resolveIceStorm(state:unknown,input:unknown,catalog:ContentCatalog):CommandResult {
+  const checked=checkedIceStorm(state,input,catalog); if (!checked.ok) return checked;
+  const {snapshot,command,plan}=checked, casterId=command.unitId;
+  let burst:ReturnType<typeof rollIceStorm>;
+  try { burst=rollIceStorm(plan,catalog,snapshot.rng); }
+  catch { return {ok:false,reason:'invalidState'}; }
+  const {dice,bludgeoning,cold,hits,rng}=burst;
+  const events:BattleEvent[]=[
+    {type:'abilityUsed',unitId:casterId,abilityId:command.abilityId,target:command.target},
+    {type:'iceStormBurst',unitId:casterId,cells:plan.cells,dice,bludgeoning,cold},
+  ];
+  for (const {unitId,packet} of hits) {
+    appendDamage(events,{targetId:unitId},packet);
+    if (packet.health.hp===0) events.push({type:'defeated',unitId});
+  }
+  const packets=new Map(hits.map(hit=>[hit.unitId,hit.packet]));
+  let units=snapshot.units.map(unit=>{
+    const actor=unit.id===casterId ? {...unit,...plan.action,iceStorm:plan.cast} : unit;
+    const packet=packets.get(unit.id);
+    return packet ? clearDefeatedDefenses({...actor,...packet.health}) : actor;
+  });
+  units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
+  const outcome=!units.some(unit=>unit.hp>0 && unit.side==='player') ? 'playerLoss' :
+    !units.some(unit=>unit.hp>0 && unit.side==='enemy') ? 'playerWin' : 'ongoing';
+  const settled={...snapshot,units:releaseTerminalScopedEffects(units,outcome),rng,outcome,commandCount:snapshot.commandCount+1} as const;
+  if (outcome!=='ongoing') return {ok:true,state:settled,events:[...events,{type:'battleEnded',outcome}]};
+  if (units.find(unit=>unit.id===casterId)!.hp>0) return {ok:true,state:settled,events};
+  const next=advanceBattleTurn(settled,casterId,settled.commandCount,catalog);
+  return next.ok ? {ok:true,state:next.state,events:[...events,...next.events]} : next;
+}
+
 export function previewSpikeGrowth(state:unknown,input:unknown,catalog:ContentCatalog) {
   const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
   const {command}=intent;
@@ -925,6 +980,7 @@ export function previewAbility(state: unknown, input: Command, catalog: ContentC
     kind==='entangle'?previewEntangle(state,input,catalog):
     kind==='haste'?previewHaste(state,input,catalog):
     kind==='fireball'?previewFireball(state,input,catalog):
+    kind==='iceStorm'?previewIceStorm(state,input,catalog):
     kind==='spikeGrowth'?previewSpikeGrowth(state,input,catalog):
     kind==='barkskin'?previewBarkskin(state,input,catalog):
     kind==='drivingBash'?previewDrivingBash(state,input,catalog):

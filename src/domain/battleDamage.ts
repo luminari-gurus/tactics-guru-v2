@@ -1,5 +1,6 @@
 import { expireBerserkerEffects } from './effects';
 import { clearHaste } from './haste';
+import { clearIceStorm } from './iceStorm';
 import { clearFireball } from './fireball';
 import { clearBarkskin } from './barkskin';
 import { RULE_BOUNDS } from './constants';
@@ -32,6 +33,6 @@ export function appendDamage(events: BattleEvent[], preview: DamageTarget, packe
 
 export function releaseTerminalScopedEffects(units:UnitState[],outcome:BattleState['outcome']) {
   return outcome!=='ongoing' && units.some(unit=>unit.frenzyStacks || unit.recklessExposure || unit.mageShield || unit.falseLifeHp!==undefined || unit.trippingStrikeUsed ||
-    unit.hasteCast || unit.barkskinCastRound!==undefined || unit.fireballCastRound!==undefined || unit.spikeGrowth || unit.spikeSlowRound!==undefined)
-    ? units.map(unit=>clearHaste(clearFireball(clearSpikeGrowth(clearBarkskin(removeTrippingStrikeUse(removeFalseLife(removeMageShield(expireBerserkerEffects(unit))))))))) : units;
+    unit.hasteCast || unit.barkskinCastRound!==undefined || unit.fireballCastRound!==undefined || unit.iceStorm || unit.spikeGrowth || unit.spikeSlowRound!==undefined)
+    ? units.map(unit=>clearIceStorm(clearHaste(clearFireball(clearSpikeGrowth(clearBarkskin(removeTrippingStrikeUse(removeFalseLife(removeMageShield(expireBerserkerEffects(unit)))))))))) : units;
 }

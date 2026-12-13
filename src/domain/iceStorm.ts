@@ -1,11 +1,32 @@
-import type { CellPosition, ContentCatalog, MapRecord } from '../content/types';
+import type { CellPosition, ContentCatalog, IceStormAbility, MapRecord } from '../content/types';
 import { absorbDamage } from './battleDamage';
+import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
+import { hasShape } from './validation';
 import { MIN_HIT_DAMAGE } from './constants';
 import { rollDie, type RngState } from './rng';
 import { lineOfSightBlocked, manhattanDistance } from './targeting';
 import type { BattleState, UnitState } from './types';
 
-/** Internal rules only. No catalog admission, command handler or pick is issued here. */
+export const ICE_STORM_CANDIDATE='class-feat:mage:ice-storm';
+export const ICE_STORM=Object.freeze({
+  id:'ability:ice_storm',kind:'iceStorm',owners:Object.freeze(['mage'] as const),requiredLevel:8,
+  rangeMin:1,rangeMax:5,usesPerBattle:1,
+} as const satisfies IceStormAbility);
+
+const issued=new WeakSet<ContentCatalog>();
+export function bindSyntheticIceStormCatalog(catalog:ContentCatalog & {readonly classFeatBattle?:unknown;readonly classFeatIceStormWitness?:unknown}) {
+  const {classFeatBattle:scope,classFeatIceStormWitness:grant}=catalog;
+  if (Object.isFrozen(catalog) && Object.isFrozen(catalog.abilities) && Object.hasOwn(catalog.abilities,ICE_STORM.id) &&
+      catalog.abilities[ICE_STORM.id]===ICE_STORM &&
+      Object.isFrozen(scope) && hasShape(scope,['version','mode','runId','revision']) &&
+      scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW && scope.mode==='local-dungeon' &&
+      Object.hasOwn(catalog,'classFeatIceStormWitness') && Object.isFrozen(grant) &&
+      hasShape(grant,['checkpointDigest']) && typeof grant.checkpointDigest==='string' &&
+      /^sha256:[a-f0-9]{64}$/.test(grant.checkpointDigest)) issued.add(catalog);
+}
+export function scopedIceStormProfile(catalog:ContentCatalog) {
+  return issued.has(catalog) ? ICE_STORM : null;
+}
 export type IceStormCast = {
   readonly casterId: number;
   readonly castRound: number;
@@ -29,7 +50,7 @@ export function planIceStorm(state: Pick<BattleState,'mapId'|'units'|'round'>, c
   if (center.x < 0 || center.y < 0 || center.x >= map.width || center.y >= map.height)
     return {ok:false, reason:'outOfBounds'} as const;
   const distance = manhattanDistance(caster.cell, center);
-  if (distance < 1 || distance > 5) return {ok:false, reason:'outOfRange'} as const;
+  if (distance < ICE_STORM.rangeMin || distance > ICE_STORM.rangeMax) return {ok:false, reason:'outOfRange'} as const;
   if (lineOfSightBlocked(catalog, state.mapId, caster.cell, center)) return {ok:false, reason:'blockedLos'} as const;
   const cells = iceStormCells(map, catalog, center);
   if (!cells.length) return {ok:false, reason:'blockedBlastCenter'} as const;
@@ -75,4 +96,14 @@ export function iceStormActive(state: Pick<BattleState,'round'|'initiative'|'act
  * Only the destination matters. No damage or RNG on movement. */
 export function iceStormEntryCost(edge: number, destination: CellPosition, activeCells: readonly CellPosition[]) {
   return activeCells.some(cell => manhattanDistance(cell,destination) === 0) ? edge*2 : edge;
+}
+
+export function activeIceStormCast(state:BattleState,catalog:ContentCatalog) {
+  return scopedIceStormProfile(catalog) ? state.units.find(unit=>unit.iceStorm && iceStormActive(state,unit.iceStorm))?.iceStorm : undefined;
+}
+
+export function clearIceStorm(unit:UnitState):UnitState {
+  if (!unit.iceStorm) return unit;
+  const {iceStorm,...rest}=unit;
+  return rest;
 }
