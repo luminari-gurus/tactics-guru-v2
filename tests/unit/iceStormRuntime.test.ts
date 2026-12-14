@@ -19,6 +19,7 @@ import { activeIceStormCast, activeIceStormCells, ICE_STORM, ICE_STORM_CANDIDATE
 import { MAGE_SHIELD_CANDIDATE } from '../../src/domain/mageShield';
 import { dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
+import { hudTargetInfo } from '../helpers/hudTargetInfo';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope={policy:CLASS_FEAT_PROGRESSION_VERSION,mode:'local-dungeon',runId:'ice-witness',revision:8} as const;
@@ -215,4 +216,16 @@ it('uses the accepted burst tiles for impact, with a persistent marker only unti
   let current=burst.state;
   do {current=wait(current).state;} while(current.round===ready.round || activeId(current)!==3);
   expect(activeIceStormCells(current,catalog)).toEqual([]);
+});
+
+it('keeps the Ice Storm warning on a defeated-only Move destination',()=>{
+  const {ready,catalog,use}=fixture();
+  const {state}=use(ready,cast);
+  const units=state.units.map(u=>u.id===4?{...u,hp:0,cell:center}:u);
+  const session=new BattleSession(catalog,{...state,units},state.seed);
+  const {info,inspect,render}=hudTargetInfo(session,center);
+  render('move');
+  expect(info.textContent.startsWith('Ice Storm: double movement cost to enter')).toBe(true);
+  expect(inspect.hidden).toBe(true);
+  expect(inspect.dataset.unitId).toBe('');
 });

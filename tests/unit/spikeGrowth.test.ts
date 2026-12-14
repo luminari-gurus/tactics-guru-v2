@@ -27,6 +27,7 @@ import { enemyThreats } from '../../src/domain/threat';
 import { actionCommand, friendlyFire, groundSpellCenters, spikeCrossingWarning } from '../../src/ui/battleActions';
 import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
 import { battleGroundTargetOptions, eventText, previewText } from '../../src/ui/hud';
+import { hudTargetInfo } from '../helpers/hudTargetInfo';
 import { runContext } from '../helpers/runItemFixtures';
 import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
 
@@ -494,4 +495,16 @@ it('forecasts true scoped next enemy turns across initiative wrap without reveal
   const opensOnTurn=enemyThreats(prior,opensSoon.catalog);assert(opensOnTurn.ok);
   expect(opensOnTurn.threats.find(t=>t.targetId===1)?.enemyIds).toContain(4);
   expect(activeSpikeGrowthCells(prior,opensSoon.catalog)).toEqual(cross);
+});
+
+it('keeps the Spike Growth warning when a Move destination has only a defeated occupant',()=>{
+  const {initial,catalog}=fixture();
+  const growing=use(until(initial,2,catalog),cast(),catalog).state;
+  const units=growing.units.map(u=>u.id===4?{...u,hp:0,cell:center}:u);
+  const session=new BattleSession(catalog,{...growing,units},growing.seed);
+  const {info,inspect,render}=hudTargetInfo(session,center);
+  render('move');
+  expect(info.textContent).toBe('Spike Growth: entering harms either side.');
+  expect(inspect.hidden).toBe(true);
+  expect(inspect.dataset.unitId).toBe('');
 });
