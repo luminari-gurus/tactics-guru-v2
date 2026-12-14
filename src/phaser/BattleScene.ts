@@ -1,3 +1,4 @@
+import { showSpringAttackReview } from '../ui/springAttackReview';
 import { routeHref } from '../app/routes';
 import { testingProgress } from '../ui/testingProgress';
 import { enemyThreats, type Threat } from '../domain/threat';
@@ -294,7 +295,7 @@ export class BattleScene extends Phaser.Scene {
     },()=>({width:this.scale.width,height:this.scale.height}),point=>ready && !initialFit && !dialogs.open
       && point.x>=region.x && point.x<region.x+region.width && point.y>=region.y && point.y<region.y+region.height,
     {reducedMotion:()=>matchMedia('(prefers-reduced-motion: reduce)').matches});
-    const present=async(step:Presentation|null,followPlan=false)=>{
+    const present=async(step:Presentation|null,followPlan=false,staticFinal=false)=>{
       if(!step){refresh();return;}
       presentationStart=step.before;
       if(followPlan){planInFlight=true;planInterrupted=false;}
@@ -304,7 +305,10 @@ export class BattleScene extends Phaser.Scene {
         defeatLog = serializeBattleLog(hud.logSnapshot(), __BUILD_INFO__, step.after.versions);
         this.host.rememberDefeat(defeatLog);
       }
-      refresh();animation=board.animate(step.before,step.after,step.events);
+      refresh();
+      // The compound command is atomic. Until two-leg animation is supported,
+      // show the exact final board, not a misleading one-leg move animation.
+      animation=staticFinal ? {done:Promise.resolve(),cancel:()=>{}} : board.animate(step.before,step.after,step.events);
       const moving=step.events.some(event=>event.type==='moved' || event.type==='pushed');movingPresentation=moving;
       if(moving)measurements.workload('move',performance.now());
       // Suspension may finish presentation early, but never resolve the command again.
@@ -396,6 +400,11 @@ ${selection.message}`,[
       action:a=>{board.resetPicking();hovered=null;selection.setAction(a);refresh();},
       plan:()=>{if(session.phase==='player' && !dialogs.open){board.resetPicking();hovered=null;selection.startPlan();refresh();}},
       undo:()=>{if(session.phase==='player' && !dialogs.open)void present(session.undoMove());},
+      springAttack:invoker=>{
+        if(!live || !ready || dialogs.open || document.hidden || session.phase!=='player')return;
+        showSpringAttackReview(session,dialogs,invoker,id=>`${unitFeedback(session,session.state.units.find(unit=>unit.id===id)!).name} #${id}`,
+          command=>{if(live && !document.hidden && session.prepare(command).ok)void present(session.confirm(),false,true);});
+      },
       draught:()=>{
         if(!live || !ready || dialogs.open || session.phase!=='player')return;
         const reviewed = session.state;

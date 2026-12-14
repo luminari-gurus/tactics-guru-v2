@@ -1226,3 +1226,13 @@ retreat in the transcript before battle end. The Basic Attack uses normal
 attack math and damage without creating a Cleave or Haste follow-up. If
 either leg is unavailable or dangerous, nothing is spent or rolled.
 The board controls, real earned tier and natural journey are still gated.
+
+The first witness UI provides a Spring Attack review button in both control
+skins. Choose approach, target and retreat in order with native selectors.
+Review the exact paths and final tile, plus movement cost out of the shared
+budget. Cancellation never prepares or spends the command. The once-used
+button is unavailable for the rest of the encounter; Basic Attack retains
+its normal controls. The compound playback shows the final board without
+animating just the first leg; the combat log records both movements in
+order. Two-leg motion is separate visual work for full qualification.
+No change to who can earn the feat or enter a real run.

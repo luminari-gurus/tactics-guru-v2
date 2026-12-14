@@ -1,3 +1,5 @@
+import { springAttackAvailability } from './springAttackReview';
+import { ownsSpringAttackCatalog } from '../domain/springAttackScope';
 import { activeHaste, HASTE, hasteTurnsEntered, scopedHasteProfile } from '../domain/haste';
 import { barkskinArmor } from '../domain/barkskin';
 import { activeMageShield } from '../domain/mageShield';
@@ -345,7 +347,7 @@ export class BattleHud {
   private readonly abort=new AbortController();
   private readonly updateSoundControls:ReturnType<typeof mountBattleSoundControls>;
   private readonly log: BattleLog;
-  constructor(private readonly session:BattleSession, private readonly callbacks:{action:(a:Action)=>void;target:(c:CellPosition|null)=>void;confirm:()=>void;cancel:()=>void;wait:()=>void;sound:()=>void;retrySound:()=>void;inspect:(invoker:HTMLElement)=>void;inspectTarget:(id:number)=>void;danger:()=>void;plan:()=>void;undo:()=>void;draught:()=>void;log:(snapshot:BattleLogSnapshot,invoker:HTMLElement)=>void}, guidance?:ClassGuidanceRun) {
+  constructor(private readonly session:BattleSession, private readonly callbacks:{action:(a:Action)=>void;target:(c:CellPosition|null)=>void;confirm:()=>void;cancel:()=>void;wait:()=>void;sound:()=>void;retrySound:()=>void;inspect:(invoker:HTMLElement)=>void;inspectTarget:(id:number)=>void;danger:()=>void;plan:()=>void;undo:()=>void;springAttack:(invoker:HTMLElement)=>void;draught:()=>void;log:(snapshot:BattleLogSnapshot,invoker:HTMLElement)=>void}, guidance?:ClassGuidanceRun) {
     this.turnQueue = new BattleTurnQueue(this.actorRoot, session.catalog);
     this.openingEnemyTurn = !session.resumed && session.phase === 'enemy';
     // Snapshot construction has no command events. Establish the current turn
@@ -376,6 +378,12 @@ export class BattleHud {
     const help=document.createElement('details');help.id='battle-shortcuts';
     help.innerHTML=`<summary>Keyboard shortcuts</summary><p>${BATTLE_KEYS.move.toUpperCase()}: Move · ${BATTLE_KEYS.basic.toUpperCase()}: Basic attack · ${BATTLE_KEYS.ability.toUpperCase()}: selected ability (rail) or offered Special (radial) · 1–9: learned abilities · ${BATTLE_KEYS.wait.toUpperCase()}: Wait / End turn · ${BATTLE_KEYS.confirm.toUpperCase()}: confirm · ${BATTLE_KEYS.cancel}: cancel.</p><p>Rail: choose an action, then a target. Radial: choose a target with the board cursor first, then aim an action; confirm with C or activate its focused button. Arrow keys navigate the board; Enter/Space select a cell or activate a focused control. Tab moves focus. Shortcuts pause while editing, in dialogs, or while holding modifiers. Held keys never repeat actions.</p><ol aria-label="Learned ability shortcuts"></ol>`;
     this.root.querySelector('.battle-tools')!.append(help);
+    if (ownsSpringAttackCatalog(session.catalog)) {
+      const spring=document.createElement('button');
+      spring.type='button';spring.id='battle-spring-attack';spring.hidden=true;
+      spring.addEventListener('click',()=>callbacks.springAttack(spring),{signal:this.abort.signal});
+      this.root.querySelector('.battle-tools')!.prepend(spring);
+    }
     for(const [selector,key,label] of [
       ['#battle-move',BATTLE_KEYS.move,'Move'],['[data-action="basic"]',BATTLE_KEYS.basic,'Basic attack'],
       ['#battle-next',BATTLE_KEYS.wait,'End turn'],['#battle-review',BATTLE_KEYS.confirm,'Confirm action'],
@@ -603,6 +611,13 @@ export class BattleHud {
     if(results.textContent!==dangerText)results.textContent=dangerText;
     this.root.querySelector<HTMLButtonElement>('#battle-plan')!.disabled=!enabled || actor.hasMoved || actor.hasActed || !movement?.ok;
     this.root.querySelector<HTMLButtonElement>('#battle-undo')!.disabled=!s.canUndoMove;
+    const spring=this.root.querySelector<HTMLButtonElement>('#battle-spring-attack');
+    if(spring){
+      const reason=springAttackAvailability(s);
+      spring.hidden=reason===null;
+      spring.disabled=!enabled || reason!=='';
+      spring.textContent=reason?`Spring Attack · ${reason}`:'Spring Attack';
+    }
     const info=unitFeedback(s,actor);
     const draught = this.root.querySelector<HTMLButtonElement>('#battle-draught')!;
     const ledger = s.state.draughts;
