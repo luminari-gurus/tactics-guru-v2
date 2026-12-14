@@ -1,3 +1,4 @@
+import { scopedFarShotHighShot } from './farShot.ts';
 import { attackAbilities } from '../content/abilities.ts';
 import type { Ability, ContentCatalog } from '../content/types.ts';
 import { MANYSHOT, scopedManyshotProfile } from './manyshot.ts';
@@ -28,7 +29,7 @@ export function pointBlankShotBonus(catalog: ContentCatalog, actor: UnitState, a
       distance < POINT_BLANK_SHOT.minDistance || distance > POINT_BLANK_SHOT.maxDistance ||
       (abilityId !== POINT_BLANK_SHOT.abilityId && abilityId !== RAPID_SHOT.id && abilityId !== MANYSHOT.id) ||
       !ownsScopedPointBlankShot(catalog)) return 0;
-  const bow = abilityId === POINT_BLANK_SHOT.abilityId ? supportsPointBlankShot(profile)
+  const bow = abilityId === POINT_BLANK_SHOT.abilityId ? supportsPointBlankShot(profile) || profile===scopedFarShotHighShot(catalog)
     : abilityId === RAPID_SHOT.id ? profile.kind === RAPID_SHOT.kind && ownsScopedRapidShot(catalog)
     : profile === scopedManyshotProfile(catalog);
   return bow ? POINT_BLANK_SHOT.bonus : 0;
