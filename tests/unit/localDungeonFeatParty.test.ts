@@ -11,7 +11,7 @@ import { BattleSession } from '../../src/app/BattleSession';
 import { BattleSelection } from '../../src/ui/battleSelection';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
-import { mountLocalDungeonFeatTestParty } from '../../src/app/localDungeonFeatParty';
+import { mountLocalDungeonFeatTestParty } from '../../src/persistence/localDungeonFeatEncounter';
 import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS } from '../../src/domain/classFeatProgression';
 import { admitClassFeatCombatOption, projectClassFeatBattle, projectDetachedMageL8Witness } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';

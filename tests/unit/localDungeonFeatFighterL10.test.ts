@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, assert, expect, it, vi } from 'vitest';
-import { createLocalDungeonFeatFighterL10ChoiceWitness, mountLocalDungeonFeatTestParty } from '../../src/app/localDungeonFeatParty';
+import { createLocalDungeonFeatFighterL10ChoiceWitness, mountLocalDungeonFeatTestParty } from '../../src/persistence/localDungeonFeatEncounter';
 import { dungeonContent } from '../../src/content/dungeon';
 import { runEnemyTurn } from '../../src/domain/ai';
 import { dispatch, replayCommandSequence } from '../../src/domain/turns';
@@ -177,7 +177,11 @@ it.each([[IMPROVED_CRITICAL.id,'Improved Critical','Spring Attack'],[SPRING_ATTA
   expect(mount()).toBeNull();
   expect(mountL10(selected.checkpoint)).toBeNull();
   expect(otherWitness(view)).toBeNull();
+  allowed=false;expect(witness(view)).toBeNull();allowed=true;
+  expect(openPostPick(path)).toBeNull();
+  expect(bytes()).toEqual(chosen);
   special=witness(view);assert(special);
+  expect(special.refresh()).toBe(true);
   button('dungeon-hero-fighter')!.click();
   const sheet=dialog.querySelector('.dungeon-sheet')?.textContent;
   expect(sheet).toContain('Level 10 feat: '+label);

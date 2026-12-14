@@ -24,7 +24,10 @@ import { localDungeonFeatContext, localDungeonFeatTestChoiceAuthority, localDung
   type LocalFeatStorage, type LocalFeatTestGrant } from '../persistence/localDungeonFeatAuthority';
 import { FALSE_LIFE_CANDIDATE } from '../domain/falseLife';
 import { SCORCHING_RAY_CANDIDATE } from '../domain/scorchingRay';
-import { createFighterL10TestEncounterLifecycle, isLocalDungeonFeatTestDepth, openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
+import type { ContentCatalog } from '../content/types';
+import type { EncounterKind } from '../content/encounterKinds';
+import type { BattleState } from '../domain/types';
+import { isLocalDungeonFeatTestDepth } from '../persistence/localDungeonFeatTestBounds';
 import type { BattleDialogs } from '../ui/dialogs';
 import { renderDungeon, type DungeonPresentationMap, type DungeonPresentationSession } from '../ui/dungeon';
 import { DungeonMap } from '../ui/dungeonMap';
@@ -177,7 +180,7 @@ const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' 
   },
 });
 const { catalog } = dungeonContent;
-type View = { root: HTMLElement; dialogs: BattleDialogs; tools: HTMLElement; map?: DungeonPresentationMap };
+export type LocalDungeonFeatPartyView = { root: HTMLElement; dialogs: BattleDialogs; tools: HTMLElement; map?: DungeonPresentationMap };
 type Activity = 'resting' | 'preview' | 'settling' | 'confirming' | 'uncertain' | 'closed';
 const mountedStores = new WeakSet<LocalFeatStorage>();
 
@@ -186,32 +189,18 @@ type FighterL10ChoiceWitness = {
   saved(before:string,after:string):void;
 };
 
-/**
- * Explicit test-only factory, bound to one issued storage handle and exact
- * earned checkpoint. Only a successful Party choice can authorize remount
- * from the successor checkpoint. The mounted Party itself cannot open combat.
- */
-export function createLocalDungeonFeatFighterL10ChoiceWitness(storage:LocalFeatStorage, expected:LocalDungeonFeatScope,
-  checkpoint:string, granted:LocalFeatTestGrant) {
-  const lifecycle=createFighterL10TestEncounterLifecycle(storage,expected,checkpoint,granted);
-  if (!lifecycle) return null;
-  const scope=Object.freeze({...expected});
-  const mount=(view:View)=>lifecycle.mount(()=>mountTestParty(view,storage,scope,granted,lifecycle.witness));
-  return Object.assign(mount,{openNextEncounter:lifecycle.open});
-}
+type EncounterOutcome=Awaited<ReturnType<NonNullable<ReturnType<typeof localDungeonFeatTestRevisions>>['commit']>>;
+type TestEncounterPreview={
+  initial:BattleState;
+  catalog:ContentCatalog;
+  kind:EncounterKind;
+  finish(commands:unknown):Promise<EncounterOutcome|'notAdmitted'|'invalidVictory'>;
+};
 
-/**
- * Explicit development-only mount. No URL, storage preference or legacy
- * DungeonSession can mint this host. The preview's movement/combat is separate
- * from this screen; all other production commands are inspection-only here.
- */
-export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatStorage, expected: LocalDungeonFeatScope,
-  granted?: LocalFeatTestGrant) {
-  return mountTestParty(view,storage,expected,granted);
-}
-
-function mountTestParty(view:View,storage:LocalFeatStorage,expected:LocalDungeonFeatScope,granted?:LocalFeatTestGrant,
-  fighterL10?:FighterL10ChoiceWitness) {
+/** Actual test Party view; the isolated encounter owner controls the host lifecycle. */
+export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
+  granted?:LocalFeatTestGrant,fighterL10?:FighterL10ChoiceWitness,
+  openPreview?:(checkpoint:string,destinations:unknown,grant:LocalFeatTestGrant)=>TestEncounterPreview|null) {
   if (import.meta.env.DEV !== true || !granted || mountedStores.has(storage)) return null;
   const scope = Object.freeze({ ...expected });
   const revisions = localDungeonFeatTestRevisions(storage, scope);
@@ -391,9 +380,9 @@ function mountTestParty(view:View,storage:LocalFeatStorage,expected:LocalDungeon
       return render();
     },
     beginEncounter(destinations: unknown) {
-      if (fighterL10 || activity!=='resting' || dialogs.open) return null;
+      if (!openPreview || fighterL10 || activity!=='resting' || dialogs.open) return null;
       const read = current();
-      const encounter = read && openLocalDungeonFeatTestEncounter(storage,scope,read.checkpoint,destinations,
+      const encounter = read && openPreview(read.checkpoint,destinations,
         (requested, requestedSeed) => activity !== 'closed' && granted(requested, requestedSeed));
       if (!encounter) return null;
       setActivity('preview');

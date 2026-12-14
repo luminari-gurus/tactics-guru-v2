@@ -1,3 +1,6 @@
+import { mountTestPartyView, type LocalDungeonFeatPartyView } from '../app/localDungeonFeatPartyView';
+import { LOCAL_DUNGEON_FEAT_TEST_MAX_DEPTH } from './localDungeonFeatTestBounds';
+export { isLocalDungeonFeatTestDepth } from './localDungeonFeatTestBounds';
 import { scopedFireballProfile } from '../domain/fireball';
 import { scopedHasteProfile } from '../domain/haste';
 import { scopedBarkskinProfile } from '../domain/barkskin';
@@ -30,7 +33,7 @@ import { isDenseArray } from '../domain/validation';
 import { localDungeonFeatContext, localDungeonFeatTestRevisions, type LocalFeatStorage, type LocalFeatTestGrant } from './localDungeonFeatAuthority';
 
 const maxApproachSteps = 128, maxPlayerCommands = 512;
-const defaultWitness = { depth:6, entryXpExclusive:CLASS_FEAT_XP_THRESHOLDS[7],
+const defaultWitness = { depth:LOCAL_DUNGEON_FEAT_TEST_MAX_DEPTH, entryXpExclusive:CLASS_FEAT_XP_THRESHOLDS[7],
   awardXpExclusive:CLASS_FEAT_XP_THRESHOLDS[8] } as const;
 // A separate test entry can prove actual victories up to an earned L10
 // checkpoint. It deliberately cannot enter after the first L10 award.
@@ -42,10 +45,6 @@ type WitnessBounds = typeof defaultWitness | typeof earnL10Witness | typeof afte
 
 function withinDepth(world: LocalDungeonFeatSnapshot['world'], bounds: WitnessBounds) {
   return world.depth >= 1 && world.depth <= bounds.depth && world.depth === world.floors.length;
-}
-
-export function isLocalDungeonFeatTestDepth(world: LocalDungeonFeatSnapshot['world']) {
-  return withinDepth(world, defaultWitness);
 }
 
 function isLocalDungeonFeatTestApproach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown, bounds: WitnessBounds): destinations is unknown[] {
@@ -158,11 +157,19 @@ export function openLocalDungeonFeatL10EarnTestEncounter(storage: LocalFeatStora
   return openEncounter(storage, expected, checkpoint, destinations, earnL10Witness, localTestOnly);
 }
 
+/** Existing six-floor test Party; neither this host nor its preview admits floor nine. */
+export function mountLocalDungeonFeatTestParty(view:LocalDungeonFeatPartyView,storage:LocalFeatStorage,
+  expected:LocalDungeonFeatScope,granted?:LocalFeatTestGrant) {
+  const scope=Object.freeze({...expected});
+  return mountTestPartyView(view,storage,scope,granted,undefined,(checkpoint,destinations,previewGrant)=>
+    openLocalDungeonFeatTestEncounter(storage,scope,checkpoint,destinations,previewGrant));
+}
+
 /**
  * The only floor-nine test entry owns the whole Party lifecycle. The raw
  * encounter opener stays private; a checkpoint and grant alone cannot open it.
  */
-export function createFighterL10TestEncounterLifecycle(storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
+export function createLocalDungeonFeatFighterL10ChoiceWitness(storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
   checkpoint:string,granted:LocalFeatTestGrant) {
   if (import.meta.env.DEV!==true || !checkpoint) return null;
   const scope=Object.freeze({...expected});
@@ -186,33 +193,31 @@ export function createFighterL10TestEncounterLifecycle(storage:LocalFeatStorage,
       if (saved?.checkpoint===next && saved.revision===origin.revision+1 && inspect(saved)?.fighterL10Pick) selected=next;
     },
   };
-  return {
-    witness,
-    mount(create:()=>{refresh():boolean;dispose():void}|null) {
-      if (active) return null;
-      const current=writer.read();
-      if (!current || !witness.allows(current.checkpoint)) return null;
-      const host=create();
-      if (!host) return null;
-      const isReload=selected!==undefined;
-      let disposed=false;
-      active=true;
-      return {
-        refresh:host.refresh,
-        dispose() {
-          if (disposed) return;
-          host.dispose();
-          disposed=true;active=false;
-          if (isReload) disposedReload=true;
-        },
-      };
-    },
-    open(destinations:unknown) {
-      if (active || !disposedReload || !selected) return null;
-      return openEncounter(storage,scope,selected,destinations,afterFighterL10Witness,
-        (request,seed)=>!active && disposedReload && granted(request,seed));
-    },
+  const mount=(view:LocalDungeonFeatPartyView)=>{
+    if (active) return null;
+    const current=writer.read();
+    if (!current || !witness.allows(current.checkpoint)) return null;
+    const host=mountTestPartyView(view,storage,scope,granted,witness);
+    if (!host) return null;
+    const isReload=selected!==undefined;
+    let disposed=false;
+    active=true;
+    return {
+      refresh:host.refresh,
+      dispose() {
+        if (disposed) return;
+        host.dispose();
+        disposed=true;active=false;
+        if (isReload) disposedReload=true;
+      },
+    };
   };
+  const openNextEncounter=(destinations:unknown)=>{
+    if (active || !disposedReload || !selected) return null;
+    return openEncounter(storage,scope,selected,destinations,afterFighterL10Witness,
+      (request,seed)=>!active && disposedReload && granted(request,seed));
+  };
+  return Object.assign(mount,{openNextEncounter});
 }
 
 function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScope, checkpoint: string,
