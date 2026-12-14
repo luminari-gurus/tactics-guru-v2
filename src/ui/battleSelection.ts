@@ -23,14 +23,13 @@ function sameCell(a: CellPosition | null, b: CellPosition | null): boolean {
   return a?.x === b?.x && a?.y === b?.y;
 }
 
-function occupant(session: BattleSession, cell: CellPosition) {
-  const units = session.state.units.filter(u => u.cell.x === cell.x && u.cell.y === cell.y);
-  return units.find(u => u.hp > 0) ?? units[0] ?? null;
+function livingOccupant(session: BattleSession, cell: CellPosition) {
+  return session.state.units.find(unit => unit.hp > 0 && sameCell(unit.cell, cell));
 }
 
 export function classifyCell(session: BattleSession, cell: CellPosition): RadialSubject {
-  const unit = occupant(session, cell);
-  if (!unit || unit.hp <= 0) return 'empty';
+  const unit = livingOccupant(session, cell);
+  if (!unit) return 'empty';
   if (unit.id === session.active.id) return 'self';
   return unit.side === session.active.side ? 'ally' : 'enemy';
 }
@@ -217,6 +216,10 @@ export class BattleSelection {
 
   usesHasteStrikeSlice():boolean { return !this.planning && hasteStrikeWindow(this.session); }
 
+  radialInspectTarget(cell: CellPosition) {
+    return livingOccupant(this.session, cell) ?? this.session.active;
+  }
+
   slices(cell: CellPosition): RadialSliceView[] {
     const s = this.session;
     const actor = s.active;
@@ -229,13 +232,11 @@ export class BattleSelection {
     const movement = s.phase === 'player' ? previewMovement(s.state, actor.id, s.catalog) : null;
     const movePreview = previewAction(s, 'move', cell);
     const attackPreview = previewAction(s, 'basic', cell, this.planMove);
-    const inspectUnit = occupant(s, cell);
     const moveDisabled = actor.hasMoved || (!reachable && !standing) || !movement?.ok;
     const attackDisabled = actor.hasActed || (!followUp && (subject !== 'enemy' || attackPreview.preview?.ok !== true));
     const hasteStrike=this.usesHasteStrikeSlice();
     const strikePreview=hasteStrike ? previewAction(s,'haste-strike',cell).preview : null;
     const specialDisabled=hasteStrike ? strikePreview?.ok!==true : actor.hasActed || specials.length===0;
-    const inspectLabel = inspectUnit ? displayName(inspectUnit.defId) : 'Empty tile';
     const defaultId = this.planning && this.planMove ? 'attack' : this.defaultSlice(cell);
     const moveReason = actor.hasMoved ? 'Movement spent' : !movement?.ok ? 'No legal move' : !reachable && !standing ? 'Not reachable' : null;
     const attackReason = actor.hasActed ? 'Action spent' : followUp ? null : subject !== 'enemy' ? 'Need an enemy' : attackPreview.preview && !attackPreview.preview.ok ? previewText(attackPreview.preview) : null;
@@ -254,7 +255,7 @@ export class BattleSelection {
         disabled: specialDisabled, reason: specialDisabled ? specialReason : null, isDefault: defaultId === 'special',
       },
       {
-        id: 'inspect', label: 'Inspect', detail: inspectLabel,
+        id: 'inspect', label: 'Inspect', detail: displayName(this.radialInspectTarget(cell).defId),
         disabled: false, reason: null, isDefault: defaultId === 'inspect',
       },
       {
