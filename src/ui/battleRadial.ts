@@ -26,7 +26,7 @@ export class BattleRadial {
   private subOpen = false;
   private leftHub = false;
   private readonly onCommit: (cell: CellPosition, slice: RadialSliceId, abilityId?: AbilityId) => void;
-  private readonly onInspect: () => void;
+  private readonly onInspect: (unitId: number) => void;
   private readonly onPlan: () => void;
   private readonly onCancel: () => void;
   private readonly onPreview: () => void;
@@ -34,7 +34,7 @@ export class BattleRadial {
     private readonly selection: BattleSelection,
     callbacks: {
       commit: (cell: CellPosition, slice: RadialSliceId, abilityId?: AbilityId) => void;
-      inspect: () => void;
+      inspect: (unitId: number) => void;
       plan: () => void;
       cancel: () => void;
       preview: () => void;
@@ -262,7 +262,12 @@ export class BattleRadial {
       if (this.mode === 'hold') { this.cancel(); return 'cancel'; }
       return 'none';
     }
-    if (slice === 'inspect') { this.hide(); this.onInspect(); return 'inspect'; }
+    if (slice === 'inspect') {
+      const target = this.selection.radialInspectTarget(this.cell);
+      this.hide();
+      this.onInspect(target.id);
+      return 'inspect';
+    }
     if (slice === 'plan') { this.hide(); this.onPlan(); return 'plan'; }
     if (slice === 'special' && !this.selection.usesHasteStrikeSlice()) {
       const specials = selectableSpecials(this.selection.session, this.cell, this.selection.planMove);
