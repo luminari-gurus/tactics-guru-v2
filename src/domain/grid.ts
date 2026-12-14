@@ -17,14 +17,20 @@ export type MovePreview = { readonly ok: true; readonly command: Extract<Command
   readonly path: readonly CellPosition[]; readonly cost: number; readonly spikeCells?:readonly CellPosition[] };
 const key = (cell: CellPosition): string => `${cell.x},${cell.y}`;
 const compare = (a: ReachableCell, b: ReachableCell): number => a.cost - b.cost || a.cell.y - b.cell.y || a.cell.x - b.cell.x;
-/** Occupancy is derived from the current validated snapshot, never cached separately. */
-function search(state: BattleState, unitId: number, catalog: ContentCatalog): Map<string, Route> {
-  const unit = state.units.find(u => u.id === unitId)!;
-  const map = catalog.maps[state.mapId];
+/** Shared terrain-independent allowance, including existing speed modifiers. */
+export function movementAllowance(unit:BattleState['units'][number],catalog:ContentCatalog) {
   const stats = unit.side === 'player' ? catalog.heroes[unit.defId].stats : catalog.enemies[unit.defId].stats;
   const haste=activeHaste(unit,catalog);
   const mobility=haste ? {move:stats.move+haste.movementBonus,jump:stats.jump} : stats;
   const moveBudget=(unit.entangled?.effect==='slowed' || unit.spikeSlowRound!==undefined)?Math.floor(mobility.move/2):mobility.move;
+  return {mobility,moveBudget};
+}
+
+/** Occupancy is derived from the current validated snapshot, never cached separately. */
+function search(state: BattleState, unitId: number, catalog: ContentCatalog): Map<string, Route> {
+  const unit = state.units.find(u => u.id === unitId)!;
+  const map = catalog.maps[state.mapId];
+  const {mobility,moveBudget}=movementAllowance(unit,catalog);
   const tiles = new Map(map.cells.map(c => [key(c), c]));
   const entryCost = battleEntryCost(state,catalog);
   const occupied = new Set(state.units.filter(u => u.hp > 0 && u.id !== unitId).map(u => key(u.cell)));
