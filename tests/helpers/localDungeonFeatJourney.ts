@@ -13,7 +13,12 @@ import { walkWitness } from './dungeonFixtures';
 import { playerDecision } from './playerPolicy';
 
 function overworld(snapshot: LocalDungeonFeatSnapshot): DungeonState {
-  return { ...snapshot.world, party: snapshot.party.map(hero=>progressHero(hero.heroId,Math.min(hero.xp,HERO_PROGRESSION.thresholds[4]),hero.hp,dungeonContent.catalog)) };
+  return { ...snapshot.world, party: snapshot.party.map(hero=>{
+    const xp=Math.min(hero.xp,HERO_PROGRESSION.thresholds[4]);
+    const {maxHp}=progressHero(hero.heroId,xp,0,dungeonContent.catalog);
+    // Route planning uses the legacy stat reader, never the real battle roster.
+    return progressHero(hero.heroId,xp,Math.min(hero.hp,maxHp),dungeonContent.catalog);
+  }) };
 }
 
 export function approachLocalFeatEncounter(snapshot: LocalDungeonFeatSnapshot) {
