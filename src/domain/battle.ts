@@ -1,3 +1,4 @@
+import { ownsSpringAttackCatalog } from './springAttackScope.ts';
 import { ownsImprovedCriticalCatalog } from './improvedCritical.ts';
 import { HASTE, hasteInEffect, scopedHasteProfile } from './haste.ts';
 import { SOLID_FOG, scopedSolidFogProfile, solidFogCells } from './solidFog.ts';
@@ -57,6 +58,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (Object.hasOwn(catalog,'classFeatPassive') && !ownsScopedPointBlankShot(catalog)) return bad;
   if (Object.hasOwn(catalog,'classFeatCleave') && !ownsCleaveCatalog(catalog)) return bad;
   if (Object.hasOwn(catalog,'classFeatWeaponSpecialization') && !ownsWeaponSpecializationCatalog(catalog)) return bad;
+  const springAttack=ownsSpringAttackCatalog(catalog);
+  if (Object.hasOwn(catalog,'classFeatSpringAttack') && !springAttack) return bad;
   const improvedCritical=Object.hasOwn(catalog,'classFeatImprovedCritical');
   if (improvedCritical && !ownsImprovedCriticalCatalog(catalog)) return bad;
   if (catalog.abilities[DRIVING_BASH.id]?.kind==='drivingBash' && !scopedDrivingBashProfile(catalog)) return bad;
@@ -100,7 +103,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     !['ongoing','playerWin','playerLoss'].includes(input.outcome as string)) return bad;
   const map = catalog.maps[input.mapId as keyof typeof catalog.maps];
   if ((haste || fireball || iceStorm || solidFog || shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
-  if ((trip || improvedCritical) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='fighter').length > 1) return bad;
+  if ((trip || improvedCritical || springAttack) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='fighter').length > 1) return bad;
   if ((entangle || barkskin || spikes) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
   if (input.units.length !== map.spawns.length) return bad;
   const ids = new Set<number>(); const occupied = new Set<string>();
@@ -111,7 +114,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'guarded')) unitKeys.push('guarded');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'secondWindUsed')) unitKeys.push('secondWindUsed');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'tauntedBy')) unitKeys.push('tauntedBy');
-    for (const field of ['frenzyStacks','frenzyRound','recklessExposure','markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','hasteCast','haste','fireballCastRound','iceStorm','solidFog','falseLifeHp','trippingStrikeUsed','prone','barkskinCastRound','barkskinFrom','spikeGrowth','spikeSlowRound']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
+    for (const field of ['frenzyStacks','frenzyRound','recklessExposure','markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','hasteCast','haste','fireballCastRound','iceStorm','solidFog','falseLifeHp','trippingStrikeUsed','springAttackUsed','prone','barkskinCastRound','barkskinFrom','spikeGrowth','spikeSlowRound']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
     if (!shape(u, unitKeys) || (Object.hasOwn(u, 'guarded') && (u.guarded !== true || u.side !== 'player' || u.defId !== 'fighter')) ||
       (Object.hasOwn(u, 'totalDefense') && (u.totalDefense !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !scopedTotalDefenseProfile(catalog))) ||
@@ -151,6 +154,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
         input.commandCount===0 || input.outcome!=='ongoing' || !isIntegerIn(u.falseLifeHp,{min:0,max:FALSE_LIFE.die+falseLifeBonus}) ||
         (u.hp===0 && u.falseLifeHp!==0))) ||
       (Object.hasOwn(u,'entangleUsed') && (!entangle || u.entangleUsed!==true || u.side!=='player' || u.defId!=='ranger' || input.commandCount===0)) ||
+      (Object.hasOwn(u,'springAttackUsed') && (!springAttack || u.springAttackUsed!==true ||
+        input.outcome!=='ongoing' || u.side!=='player' || u.defId!=='fighter' || input.commandCount===0)) ||
       (Object.hasOwn(u,'trippingStrikeUsed') && (!trip || u.trippingStrikeUsed!==true || input.outcome!=='ongoing' ||
         u.side!=='player' || u.defId!=='fighter' || input.commandCount===0)) ||
       (Object.hasOwn(u,'prone') && (!trip || input.outcome!=='ongoing' || u.side!=='enemy' ||
@@ -300,6 +305,9 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   return { ok: true, state: clone(input) as unknown as BattleState };
 }
 function isCommand(input: unknown, catalog: ContentCatalog): input is Command {
+  if (shape(input,['type','unitId','approach','targetId','retreat']))
+    return input.type==='springAttack' && ownsSpringAttackCatalog(catalog) && unitId(input.unitId) &&
+      cell(input.approach) && unitId(input.targetId) && cell(input.retreat);
   if (shape(input, ['type','unitId'])) return (input.type === 'endTurn' || input.type === 'drinkDraught') && unitId(input.unitId);
   if (shape(input, ['type','unitId','to'])) return input.type === 'move' && unitId(input.unitId) && cell(input.to);
   // A repeat click on Attack is never consent to spend movement. Legacy

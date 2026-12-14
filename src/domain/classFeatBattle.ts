@@ -1,3 +1,4 @@
+import { bindSpringAttackCatalog, SPRING_ATTACK_CANDIDATE } from './springAttackScope';
 import { bindImprovedCriticalCatalog, IMPROVED_CRITICAL } from './improvedCritical';
 import { HASTE, HASTE_CANDIDATE, bindHasteCatalog } from './haste';
 import { SOLID_FOG, SOLID_FOG_CANDIDATE, bindSyntheticSolidFogCatalog } from './solidFog';
@@ -36,7 +37,7 @@ import { bindWeaponSpecializationCatalog, WEAPON_SPECIALIZATION } from './weapon
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticFeat = 'frost-snare' | 'shield' | 'ice-storm' | 'solid-fog' | 'improved-critical';
+type SyntheticFeat = 'frost-snare' | 'shield' | 'ice-storm' | 'solid-fog' | 'improved-critical' | 'spring-attack';
 type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
 const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
@@ -395,6 +396,12 @@ export function projectSyntheticImprovedCriticalBattle(admission:BattleAdmission
     ? projectBattle(admission,source,base,'improved-critical') : null;
 }
 
+/** Exact learned mechanics fixture only; no ordinary Fighter L10 admission. */
+export function projectSyntheticSpringAttackBattle(admission:BattleAdmission|null,source:BattleSource,base:ContentCatalog) {
+  return source.context.mode==='local-dungeon' && isEntryPhase(source) && fighterL8Available(source.context.mode,base)
+    ? projectBattle(admission,source,base,'spring-attack') : null;
+}
+
 function isEntryPhase(source: BattleSource) {
   return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
 }
@@ -408,7 +415,8 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
       Object.hasOwn(base,'classFeatTrippingStrike') || Object.hasOwn(base,'classFeatBarkskin') || Object.hasOwn(base,'classFeatSpikeGrowth') || Object.hasOwn(base,'classFeatFireball') ||
       Object.hasOwn(base,'classFeatHaste') || Object.hasOwn(base,'classFeatIceStormWitness') ||
       Object.hasOwn(base,'classFeatSolidFogWitness') || Object.hasOwn(base.abilities,ICE_STORM.id) ||
-      Object.hasOwn(base.abilities,SOLID_FOG.id) || Object.hasOwn(base,'classFeatImprovedCritical')) return null;
+      Object.hasOwn(base.abilities,SOLID_FOG.id) || Object.hasOwn(base,'classFeatImprovedCritical') ||
+      Object.hasOwn(base,'classFeatSpringAttack')) return null;
   const saved = decodeClassFeatSave(source.featText, context);
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
   const party: ProgressHero[] = [];
@@ -420,6 +428,10 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
     if (!hero || hero.xp !== ledger.xp) return null;
     const learned: AbilityId[] = [...INITIAL[heroId]];
     for (const { candidateId, earnedTier } of ledger.picks) {
+      if (synthetic==='spring-attack' && heroId==='fighter' && earnedTier===10 && candidateId===SPRING_ATTACK_CANDIDATE) {
+        projectedSynthetic=true;
+        continue; // The compound intent is not a generic ability entry.
+      }
       if (synthetic==='improved-critical' && heroId==='fighter' && earnedTier===10 && candidateId===IMPROVED_CRITICAL.id) {
         projectedSynthetic=true;
         continue; // Improved Critical never adds an action.
@@ -494,7 +506,8 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const solidFog=mage.learned.includes(SOLID_FOG.id);
   if (detachedMageL8 && iceStorm===solidFog) return null;
   const improvedCritical=synthetic==='improved-critical';
-  const detached = improvedCritical || solidFog || iceStorm || haste || fireball || spikes || barkskin || weaponSpecialization || shield || scorchingRay || falseLife || cleave || drivingBash || trippingStrike || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
+  const springAttack=synthetic==='spring-attack';
+  const detached = springAttack || improvedCritical || solidFog || iceStorm || haste || fireball || spikes || barkskin || weaponSpecialization || shield || scorchingRay || falseLife || cleave || drivingBash || trippingStrike || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
   const authored: ContentCatalog = detached ? JSON.parse(JSON.stringify(base)) : base;
   const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
   const abilities = { ...projected.abilities };
@@ -542,6 +555,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     ...(fireball ? {classFeatFireball:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(spikes ? {classFeatSpikeGrowth:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(barkskin ? {classFeatBarkskin:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
+    ...(springAttack ? {classFeatSpringAttack:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(improvedCritical ? {classFeatImprovedCritical:Object.freeze({profile:IMPROVED_CRITICAL,
       checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(weaponSpecialization ? {classFeatWeaponSpecialization:Object.freeze({profile:WEAPON_SPECIALIZATION,
@@ -571,6 +585,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (spikes) bindSpikeGrowthCatalog(catalog);
   if (weaponSpecialization) bindWeaponSpecializationCatalog(catalog);
   if (improvedCritical) bindImprovedCriticalCatalog(catalog);
+  if (springAttack) bindSpringAttackCatalog(catalog);
   return { catalog, party };
 }
 

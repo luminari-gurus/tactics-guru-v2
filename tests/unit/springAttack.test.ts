@@ -1,15 +1,19 @@
 import { assert, expect, it } from 'vitest';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
-import { projectClassFeatBattle } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticSpringAttackBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
+import { readBattleState, readReplay } from '../../src/domain/battle';
+import { HASTE, HASTE_CANDIDATE } from '../../src/domain/haste';
+import { rollDie } from '../../src/domain/rng';
 import { previewAttack } from '../../src/domain/combat';
-import { RULE_BOUNDS } from '../../src/domain/constants';
+import { REPLAY_FORMAT_VERSION, RULE_BOUNDS } from '../../src/domain/constants';
 import { planSpringAttack } from '../../src/domain/springAttack';
 import { SPIKE_GROWTH, SPIKE_GROWTH_CANDIDATE } from '../../src/domain/spikeGrowth';
-import { createBattle, dispatch } from '../../src/domain/turns';
+import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState } from '../../src/domain/types';
+import { ownsSpringAttackCatalog, SPRING_ATTACK_CANDIDATE } from '../../src/domain/springAttackScope';
 import { runContext } from '../helpers/runItemFixtures';
 
 const mapId='map:forest_ruins';
@@ -106,4 +110,116 @@ it('declines either deterministic route when it enters damaging Spike Growth, wi
     expect(planSpringAttack(state,intent,catalog,false)).toEqual({ok:false,reason:'springAttackHazard',leg});
     expect(state).toEqual(before);
   }
+});
+
+const execute={type:'springAttack',...intent} as const;
+function witness({choice=SPRING_ATTACK_CANDIDATE,haste=false,spikes=false}:
+  {choice?:string|null;haste?:boolean;spikes?:boolean}={}) {
+  const party=HERO_IDS.map(heroId=>({heroId,xp:heroId==='fighter'?1800:heroId==='mage'&&haste?840:heroId==='ranger'&&spikes?1320:0,hp:8}));
+  const context={mode:'local-dungeon',policy:CLASS_FEAT_PROGRESSION_VERSION,runId:'spring-attack-fixture',revision:1,
+    party:party.map(({heroId,xp})=>({heroId,xp}))} as const;
+  const feats=encodeClassFeatSave(party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,picks:heroId==='fighter'?[
+    {earnedTier:2,candidateId:'class-feat:fighter:second-wind'},{earnedTier:4,candidateId:'class-feat:fighter:power-attack'},
+    {earnedTier:6,candidateId:'class-feat:fighter:cleave'},{earnedTier:8,candidateId:'class-feat:fighter:weapon-specialization'},
+    ...(choice?[{earnedTier:10 as const,candidateId:choice}]:[]),
+  ]:heroId==='mage'&&haste?[
+    {earnedTier:2,candidateId:'class-feat:mage:shield'},{earnedTier:4,candidateId:'class-feat:mage:false-life'},
+    {earnedTier:6,candidateId:HASTE_CANDIDATE},
+  ]:heroId==='ranger'&&spikes?[
+    {earnedTier:2,candidateId:'class-feat:ranger:mark-target'},{earnedTier:4,candidateId:'class-feat:ranger:point-blank-shot'},
+    {earnedTier:6,candidateId:'class-feat:ranger:manyshot'},{earnedTier:8,candidateId:SPIKE_GROWTH_CANDIDATE},
+  ]:[]})),context);
+  assert(feats.ok);
+  const checkpoint='exact-spring-attack-choice';
+  return {admission:{...context,checkpoint},source:{context,checkpoint,phase:'ready',hasActiveBattle:false,party,featText:feats.text} as const};
+}
+function issued(opts:Parameters<typeof witness>[0]={}) {
+  const {admission,source}=witness(opts);
+  const view=projectSyntheticSpringAttackBattle(admission,source,base());
+  assert(view);
+  return view.catalog;
+}
+function withFace(catalog:ContentCatalog,face:number) {
+  for(let seed=1;seed<2000;seed++){
+    const first=createBattle(mapId,seed,catalog);assert(first.ok);
+    if(rollDie(first.state.rng,20).value===face)return until(first.state,1,catalog);
+  }
+  throw Error('No seeded attack face');
+}
+
+it('issues the compound command only from an exact synthetic learned L10 ledger',()=>{
+  const {admission,source}=witness(), {source:pending}=witness({choice:null});
+  expect(projectClassFeatBattle(admission,source,base())).toBeNull();
+  expect(projectSyntheticSpringAttackBattle(admission,pending,base())).toBeNull();
+  expect(projectSyntheticSpringAttackBattle(admission,witness({choice:'class-feat:fighter:improved-critical'}).source,base())).toBeNull();
+  expect(projectSyntheticSpringAttackBattle({...admission,checkpoint:'wrong'},source,base())).toBeNull();
+  expect(projectSyntheticSpringAttackBattle({...admission,mode:'short-run'},
+    {...source,context:{...source.context,mode:'short-run'}},base())).toBeNull();
+  expect(admitClassFeatCombatOption(admission,pending.context,base(),'fighter',SPRING_ATTACK_CANDIDATE,pending.featText)).not.toBe('admitted');
+  const catalog=issued();
+  expect(ownsSpringAttackCatalog(catalog)).toBe(true);
+  expect(ownsSpringAttackCatalog({...catalog})).toBe(false);
+  const clean=initial(catalog);
+  expect(readBattleState(clean,{...catalog})).toEqual({ok:false,reason:'invalidState'});
+  expect(readReplay({format:REPLAY_FORMAT_VERSION,versions:clean.versions,initial:clean,commands:[execute]},catalog).ok).toBe(true);
+  const ordinary=initial(base());
+  expect(readReplay({format:REPLAY_FORMAT_VERSION,versions:ordinary.versions,initial:ordinary,commands:[execute]},base()).ok).toBe(false);
+});
+
+it('miss still retreats and spends both budgets once, even with one command slot remaining',()=>{
+  const catalog=issued(), ready=withFace(catalog,1);
+  const boundary={...ready,commandCount:RULE_BOUNDS.commandCount.max-1};
+  const accepted=dispatch(boundary,execute,catalog);assert(accepted.ok);
+  expect(accepted.state.commandCount).toBe(RULE_BOUNDS.commandCount.max);
+  expect(accepted.state.rng).toEqual(rollDie(boundary.rng,20).rng);
+  expect(accepted.state.units.find(unit=>unit.id===1)).toMatchObject({cell:intent.retreat,hasMoved:true,hasActed:true,springAttackUsed:true});
+  expect(accepted.events).toMatchObject([
+    {type:'moved',unitId:1,path:[cell(1,1),intent.approach]},
+    {type:'abilityUsed',abilityId:'ability:basic_attack'},
+    {type:'attackRolled',natural:1,result:'miss'},
+    {type:'moved',unitId:1,path:[intent.approach,cell(1,1),intent.retreat]},
+  ]);
+  expect(readBattleState(accepted.state,catalog).ok).toBe(true);
+  expect(replayCommandSequence(boundary,[execute],catalog)).toMatchObject({ok:true,state:accepted.state,events:accepted.events});
+  const ordinary=dispatch(ready,execute,catalog);assert(ordinary.ok);
+  const end=dispatch(ordinary.state,{type:'endTurn',unitId:1},catalog);assert(end.ok);
+  const refreshed=until(end.state,1,catalog);
+  expect(dispatch(refreshed,execute,catalog)).toEqual({ok:false,reason:'useExhausted'});
+});
+
+it('invalid or hazardous retreat accepts no prefix, damage, debit or roll',()=>{
+  const catalog=issued(), ready=withFace(catalog,20), before=structuredClone(ready);
+  expect(dispatch(ready,{...execute,retreat:cell(3,1)},catalog)).toEqual({ok:false,reason:'occupied'});
+  expect(ready).toEqual(before);
+  const thorny=issued({spikes:true}), ranger=until(initial(thorny),2,thorny);
+  const cast=dispatch(ranger,{type:'useAbility',unitId:2,abilityId:SPIKE_GROWTH.id,target:{cell:cell(1,3)}},thorny);assert(cast.ok);
+  const fighter=until(cast.state,1,thorny), saved=structuredClone(fighter);
+  expect(dispatch(fighter,execute,thorny)).toMatchObject({ok:false,reason:'springAttackHazard',leg:'retreat'});
+  expect(fighter).toEqual(saved);
+});
+
+it('a lethal sword roll retires safely without creating a Cleave or Haste strike',()=>{
+  const catalog=issued({haste:true}), turn=until(initial(catalog),3,catalog);
+  const mage={...turn,units:turn.units.map(u=>u.id===3?{...u,cell:cell(1,3)}:u)};
+  const hasted=dispatch(mage,{type:'useAbility',unitId:3,abilityId:HASTE.id,target:{unitId:1}},catalog);assert(hasted.ok);
+  const ready=until(hasted.state,1,catalog);
+  // Keep a second enemy adjacent to the approach, so a normal sword kill
+  // could legitimately Cleave. Spring Attack must not use that route.
+  const prepared={...ready,rng:withFace(catalog,20).rng,units:ready.units.map(u=>u.id===4?{...u,hp:1}:u.id===5?{...u,cell:cell(2,2)}:u)};
+  expect(prepared.units.find(u=>u.id===1)?.haste).toBe('active');
+  const win=dispatch(prepared,execute,catalog);assert(win.ok);
+  expect(win.events.filter(e=>e.type==='attackRolled')).toMatchObject([{targetId:4,natural:20,result:'critical'}]);
+  expect(win.state.rng).toEqual(rollDie(prepared.rng,20).rng);
+  expect(win.state.units.find(u=>u.id===1)).toMatchObject({haste:'active',hasMoved:true,hasActed:true,cell:intent.retreat});
+  expect(win.state.units.find(u=>u.id===5)?.hp).toBe(prepared.units.find(u=>u.id===5)?.hp);
+  expect(readBattleState(win.state,catalog).ok).toBe(true);
+
+  const final={...prepared,units:prepared.units.map(u=>u.id===5?{...u,hp:0}:u)};
+  const ending=dispatch(final,execute,catalog);assert(ending.ok);
+  expect(ending.events.slice(-2)).toEqual([
+    {type:'moved',unitId:1,path:[intent.approach,cell(1,1),intent.retreat]},
+    {type:'battleEnded',outcome:'playerWin'},
+  ]);
+  expect(ending.state.units.find(u=>u.id===1)).not.toHaveProperty('springAttackUsed');
+  expect(readBattleState(ending.state,catalog).ok).toBe(true);
 });

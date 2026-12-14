@@ -138,6 +138,7 @@ export async function playCommand(
   activate: (control: Locator) => Promise<void> = control => control.click(),
 ) {
   if(command.type==='endTurn')return endTurn(page, selector => activate(page.locator(selector)));
+  if(command.type==='springAttack')throw Error('Spring Attack has no board control yet');
   const skin=await combatSkin(page);
   if(command.type==='drinkDraught') {
     await reviewDraught(page);
