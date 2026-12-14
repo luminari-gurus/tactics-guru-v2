@@ -1247,7 +1247,9 @@ encounter, a Ranger may use their action on themself or a wounded living
 cardinally adjacent ally in sight and retain unused movement. It never revives,
 creates temporary HP, heals outside a fight, or targets hostile creatures.
 Only the selected synthetic fixture can cast it. Preview uses no RNG; one
-accepted cast records its actual heal and spends one die. The next board slice
-will show eligible targets, capped heal range, use state, and actual HP gained
-on both input skins. Far Shot and the earned pair are separate; normal Party,
+accepted cast records its actual heal and spends one die. The synthetic rail
+and radial controls show eligible direct or planned targets, a capped heal
+range, remaining use, and the actual HP gained on the recipient. Reduced
+motion keeps the readable, stationary heal label. Far Shot and the earned
+pair are separate; normal Party,
 ranked, short and live admission remain unchanged.

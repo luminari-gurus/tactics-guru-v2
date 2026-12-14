@@ -1,6 +1,6 @@
 import { SPIKE_GROWTH_CANDIDATE } from '../../src/domain/spikeGrowth';
 import { hoverPreview } from '../../src/ui/targetPreview';
-import { assert, expect, it } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
@@ -19,7 +19,11 @@ import { rollDie } from '../../src/domain/rng';
 import { dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleEvent, BattleState, Command } from '../../src/domain/types';
 import { REPLAY_FORMAT_VERSION } from '../../src/domain/constants';
-import { actionCommand, ownedAbilities } from '../../src/ui/battleActions';
+import { abilityPresentation } from '../../src/phaser/abilityPresentation';
+import { combatPresentationTiming } from '../../src/phaser/combatPace';
+import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
+import { battleUnitTargetOptions, eventText } from '../../src/ui/hud';
+import { actionCommand, actionTargets, friendlyFire, ownedAbilities } from '../../src/ui/battleActions';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope={policy:CLASS_FEAT_PROGRESSION_VERSION,mode:'local-dungeon',runId:'cure-witness',revision:10} as const;
@@ -84,8 +88,10 @@ it('requires a selected exact synthetic Ranger checkpoint and excludes normal, s
   const normal=initializeDungeonBattle(mapId,19,ordinary.catalog,ordinary.party,{consumables:[],equipment:[],assignments:[]},false);assert(normal);
   expect(readReplay({format:REPLAY_FORMAT_VERSION,versions:normal.versions,initial:normal,commands:[cure(2)]},ordinary.catalog)).toEqual({ok:false,reason:'invalidReplay'});
   const session=new BattleSession(catalog,ready,ready.seed,undefined,true);
-  expect(ownedAbilities(session)).not.toContain(CURE_LIGHT_WOUNDS);
-  expect(actionCommand(session,CURE_LIGHT_WOUNDS.id,session.active.cell)).toBeNull(); // Board scope is a later increment.
+  expect(ownedAbilities(session)).toContain(CURE_LIGHT_WOUNDS);
+  const unissued:BattleSession=Object.create(session,{catalog:{value:{...catalog}}});
+  expect(ownedAbilities(unissued)).not.toContain(CURE_LIGHT_WOUNDS);
+  expect(actionCommand(unissued,CURE_LIGHT_WOUNDS.id,session.active.cell)).toBeNull();
 });
 
 it('heals self with one deterministic d8, retains unused move and stays consumed after the turn cycles',()=>{
@@ -146,7 +152,7 @@ it('adds only ordinary HP alongside an existing temporary HP effect',()=>{
   });
 });
 
-it('keeps Cure hidden in hover reach and ally marks while leaving other target overlays intact',()=>{
+it('keeps Cure out of generic movement hover and leaves other target overlays intact',()=>{
   const {catalog,ready}=fixture(false,SPIKE_GROWTH_CANDIDATE); // Do not mask Cure with Barkskin's allied footprint.
   const session=new BattleSession(catalog,ready,ready.seed,undefined,true);
   const origin=session.active.cell;
@@ -158,4 +164,69 @@ it('keeps Cure hidden in hover reach and ally marks while leaving other target o
   expect(hover.cells).not.toContainEqual(origin);
   expect(hover.targets).not.toContainEqual(ally.cell);
   expect(hover.targets).toContainEqual(enemy.cell);
+});
+
+it('uses the same legal self/ally targets in rail and radial, shows actual healing, and reports spent use',()=>{
+  const {catalog,ready}=fixture();
+  const session=new BattleSession(catalog,ready,ready.seed,undefined,true), controls=new BattleSelection(session);
+  const ranger=ready.units.find(u=>u.id===2)!, fighter=ready.units.find(u=>u.id===1)!, enemy=ready.units.find(u=>u.id===4)!;
+  const id=CURE_LIGHT_WOUNDS.id;
+  expect(actionTargets(session,id).map(u=>u.id)).toEqual([fighter.id,ranger.id]);
+  vi.stubGlobal('Option',class {constructor(readonly label:string,readonly value:string){}});
+  try {
+    expect(battleUnitTargetOptions(session,id,null).map(o=>o.value)).toEqual(['2,1','2,2']);
+  } finally {vi.unstubAllGlobals();}
+  controls.setAction(id);controls.selectCell(fighter.cell);
+  expect(session.pending).toEqual(cure(fighter.id));
+  expect(controls.message).toMatch(/Restore 6–10 HP.*keeps unused movement/);
+  expect(friendlyFire(session,cure(fighter.id))).toBe('');
+  controls.selectCell(enemy.cell);
+  expect(controls.message).toContain('Unavailable');
+  expect(session.pending).toBeNull();
+  controls.clear();
+  expect(selectableSpecials(session,enemy.cell)).not.toContain(CURE_LIGHT_WOUNDS);
+  expect(controls.commitSpecial(fighter.cell,id)).toMatchObject({ok:true,commit:true});
+  expect(session.pending).toEqual(cure(fighter.id));
+  controls.clear();
+  expect(session.confirm()).toBeNull();
+  expect(session.state).toEqual(ready);
+  expect(controls.commitSpecial(ranger.cell,id)).toMatchObject({ok:true,commit:true});
+  const full={...ready,units:ready.units.map(unit=>unit.id===1?{...unit,hp:catalog.heroes.fighter.stats.maxHp}:unit)};
+  const healthy=new BattleSession(catalog,full,full.seed,undefined,true), invalid=new BattleSelection(healthy);
+  invalid.setAction(id);invalid.selectCell(fighter.cell);
+  expect(invalid.message).toContain('Full Health');
+  expect(healthy.pending).toBeNull();
+  expect(actionTargets(healthy,id).map(unit=>unit.id)).toEqual([ranger.id]);
+  const result=session.confirm();assert(result);
+  const heal=result.events.find(event=>event.type==='healed');assert(heal);
+  const name=(unitId:number)=>unitId===2?'Ranger':'Fighter';
+  expect(result.events.map(event=>eventText(event,name))).toEqual([
+    'Ranger casts Cure Light Wounds on Ranger',`Ranger heals ${heal.healing} HP · ${heal.hp} HP`,
+  ]);
+  expect(abilityPresentation(result.events,catalog)).toMatchObject({signature:null,feedback:[
+    {unitId:ranger.id,text:`Cure Light Wounds · +${heal.healing} HP`},
+  ]});
+  expect(combatPresentationTiming({kind:'feedback',hasFeedback:true},'normal',true)).toMatchObject({reducedMotion:true,durationMs:180});
+  session.finishPresentation(result.token);
+  expect(actionTargets(session,id)).toEqual([]);
+  expect(selectableSpecials(session,ranger.cell)).not.toContain(CURE_LIGHT_WOUNDS);
+});
+
+it('uses the planned move forecast for self and nearby injured allies without changing live HP or position before confirmation',()=>{
+  const {catalog,ready}=fixture();
+  const session=new BattleSession(catalog,ready,ready.seed,undefined,true), controls=new BattleSelection(session);
+  const mage=ready.units.find(u=>u.id===3)!;
+  const to={x:3,y:2}, move={type:'move',unitId:2,to} as const, id=CURE_LIGHT_WOUNDS.id;
+  controls.startPlan();
+  expect(controls.choosePlanDestination(to)).toBe(true);
+  expect(actionTargets(session,id,move).map(u=>[u.id,u.cell])).toEqual([[2,to],[3,mage.cell]]);
+  expect(controls.commitSpecial(to,id)).toMatchObject({ok:true,commit:false});
+  controls.selectCell(to);
+  expect(session.pendingPlan).toEqual({move,ability:cure(2)});
+  controls.selectCell(mage.cell);
+  expect(session.pendingPlan).toEqual({move,ability:cure(3)});
+  expect(session.state).toEqual(ready);
+  controls.clear();
+  expect(session.confirmPlan()).toBeNull();
+  expect(session.state).toEqual(ready);
 });
