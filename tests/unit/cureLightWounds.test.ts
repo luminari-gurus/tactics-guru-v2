@@ -1,3 +1,5 @@
+import { SPIKE_GROWTH_CANDIDATE } from '../../src/domain/spikeGrowth';
+import { hoverPreview } from '../../src/ui/targetPreview';
 import { assert, expect, it } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
 import { HERO_IDS } from '../../src/content/constants';
@@ -31,12 +33,12 @@ const spawns:MapRecord['spawns']=[
 const content=runContext.catalog,map=content.maps[mapId];
 const base:ContentCatalog={...content,maps:{...content.maps,[mapId]:{...map,spawns,
   cells:map.cells.map(tile=>({...tile,elevation:0,terrainId:'grass'}))}}};
-function checkpoint(learned=true,support=false) {
+function checkpoint(learned=true,support=false,tier8='class-feat:ranger:barkskin') {
   const party=HERO_IDS.map(heroId=>({heroId,xp:heroId==='ranger'?1800:heroId==='mage'&&support?360:0,hp:heroId==='ranger'?17:8}));
   const context={...scope,party:party.map(({heroId,xp})=>({heroId,xp}))};
   const save=encodeClassFeatSave(party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,picks:heroId==='ranger'?[
     {earnedTier:2,candidateId:'class-feat:ranger:mark-target'},{earnedTier:4,candidateId:'class-feat:ranger:point-blank-shot'},
-    {earnedTier:6,candidateId:'class-feat:ranger:manyshot'},{earnedTier:8,candidateId:'class-feat:ranger:barkskin'},
+    {earnedTier:6,candidateId:'class-feat:ranger:manyshot'},{earnedTier:8,candidateId:tier8},
     ...(learned?[{earnedTier:10 as const,candidateId:CURE_LIGHT_WOUNDS_CANDIDATE}]:[]),
   ]:heroId==='mage'&&support?[{earnedTier:2,candidateId:MAGE_SHIELD_CANDIDATE},
     {earnedTier:4,candidateId:FALSE_LIFE_CANDIDATE}]:[]})),context);
@@ -47,8 +49,8 @@ function checkpoint(learned=true,support=false) {
 const cure=(targetId:number,unitId=2)=>({type:'useAbility',abilityId:CURE_LIGHT_WOUNDS.id,unitId,target:{unitId:targetId}} as const);
 const active=(state:BattleState)=>state.initiative[state.activeIndex];
 
-function fixture(support=false) {
-  const {admission,source}=checkpoint(true,support);
+function fixture(support=false,tier8?:string) {
+  const {admission,source}=checkpoint(true,support,tier8);
   const authored=support?{...base,maps:{...base.maps,[mapId]:{...base.maps[mapId],
     spawns:spawns.map(spawn=>spawn.id===3?{...spawn,y:2}:spawn)}}}:base;
   const projection=projectSyntheticCureLightWoundsBattle(admission,source,authored);assert(projection);
@@ -142,4 +144,18 @@ it('adds only ordinary HP alongside an existing temporary HP effect',()=>{
   expect(healed.state.units.find(unit=>unit.id===3)).toMatchObject({
     hp:Math.min(catalog.heroes.mage.stats.maxHp,target.hp+rollDie(ranger.rng,8).value+5),falseLifeHp:target.falseLifeHp,
   });
+});
+
+it('keeps Cure hidden in hover reach and ally marks while leaving other target overlays intact',()=>{
+  const {catalog,ready}=fixture(false,SPIKE_GROWTH_CANDIDATE); // Do not mask Cure with Barkskin's allied footprint.
+  const session=new BattleSession(catalog,ready,ready.seed,undefined,true);
+  const origin=session.active.cell;
+  const ally=ready.units.find(unit=>unit.id===1)!, enemy=ready.units.find(unit=>unit.id===4)!;
+  // At this origin Cure could genuinely target both participants.
+  expect(previewCureLightWounds(ready,cure(2),catalog).ok).toBe(true);
+  expect(previewCureLightWounds(ready,cure(1),catalog).ok).toBe(true);
+  const hover=hoverPreview(session,origin);assert(hover);
+  expect(hover.cells).not.toContainEqual(origin);
+  expect(hover.targets).not.toContainEqual(ally.cell);
+  expect(hover.targets).toContainEqual(enemy.cell);
 });
