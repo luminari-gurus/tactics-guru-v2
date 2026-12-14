@@ -1,4 +1,8 @@
-import { assert, expect, it } from 'vitest';
+import { BattleSession } from '../../src/app/BattleSession';
+import { BattleDialogs } from '../../src/ui/dialogs';
+import { showSpringAttackReview, springAttackAvailability, springAttackReviewOptions } from '../../src/ui/springAttackReview';
+import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
+import { assert, expect, it, vi } from 'vitest';
 import { HERO_IDS } from '../../src/content/constants';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticSpringAttackBattle } from '../../src/domain/classFeatBattle';
@@ -222,4 +226,53 @@ it('a lethal sword roll retires safely without creating a Cleave or Haste strike
   ]);
   expect(ending.state.units.find(u=>u.id===1)).not.toHaveProperty('springAttackUsed');
   expect(readBattleState(ending.state,catalog).ok).toBe(true);
+});
+
+it('shows three synthetic-only review controls, refuses an incomplete plan, restores focus on cancel, then presents one exact command',()=>{
+  const dom=syntheticPartyDom();
+  vi.stubGlobal('document',dom.document);
+  vi.stubGlobal('Element',dom.ElementNode);
+  const dialogs=new BattleDialogs(()=>{},()=>{});
+  try {
+    const trigger=dom.document.createElement('button');dom.body.append(trigger);trigger.focus();
+    const catalog=issued(), ready=withFace(catalog,1), session=new BattleSession(catalog,ready,ready.seed,undefined,true);
+    const ordinary=fixture(), normal=new BattleSession(ordinary.catalog,ordinary.state,ordinary.state.seed,undefined,true);
+    expect(springAttackAvailability(normal)).toBeNull();
+    expect(springAttackReviewOptions(normal)).toBeNull();
+    const onConfirm=vi.fn((command:Extract<import('../../src/domain/types').Command,{type:'springAttack'}>)=>{
+      expect(session.prepare(command).ok).toBe(true);
+      expect(session.confirm()).not.toBeNull();
+    });
+    const open=()=>showSpringAttackReview(session,dialogs,trigger as unknown as HTMLElement,id=>`Goblin #${id}`,onConfirm);
+    const field=(id:string)=>{const node=dom.document.querySelector('#spring-attack-'+id);assert(node);return node;};
+    const choose=(id:string,value:string)=>{const select=field(id);expect(select.disabled).toBe(false);select.value=value;select.dispatchEvent(new Event('change'));};
+    const tab=()=>{
+      const event=new Event('keydown',{cancelable:true});
+      Object.defineProperty(event,'key',{value:'Tab'});
+      dialogs.element.dispatchEvent(event);
+    };
+    open();
+    expect(dom.active()).toBe(field('approach'));
+    expect(field('confirm').disabled).toBe(true);
+    choose('approach','2,1');tab();
+    expect(dom.active()).toBe(field('target'));
+    choose('target','4');tab();
+    expect(dom.active()).toBe(field('retreat'));
+    expect(field('retreat').options.some(option=>option.value==='3,1')).toBe(false);
+    choose('retreat','1,2');
+    expect(dialogs.element.textContent).toContain('Approach: (1, 1) → (2, 1). Strike: Goblin #4. Retreat: (2, 1) → (1, 1) → (1, 2). Ends at (1, 2). Movement cost 3 of 4.');
+    expect(field('confirm').disabled).toBe(false);
+    dialogs.dismiss();
+    expect(dom.active()).toBe(trigger);
+    expect(session.state).toEqual(ready);
+    expect(onConfirm).not.toHaveBeenCalled();
+    open();choose('approach','2,1');choose('target','4');choose('retreat','1,2');
+    field('confirm').click();
+    expect(onConfirm).toHaveBeenCalledExactlyOnceWith(execute);
+    expect(session.state.units.find(unit=>unit.id===1)).toMatchObject({cell:intent.retreat,springAttackUsed:true});
+    expect(springAttackAvailability(session)).toBe('Used this encounter');
+  } finally {
+    dialogs.dispose();
+    vi.unstubAllGlobals();
+  }
 });
