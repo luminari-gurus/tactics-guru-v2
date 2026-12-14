@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, assert, expect, it, vi } from 'vitest';
-import { mountLocalDungeonFeatTestParty } from '../../src/app/localDungeonFeatParty';
+import { createLocalDungeonFeatFighterL10ChoiceWitness, mountLocalDungeonFeatTestParty } from '../../src/app/localDungeonFeatParty';
 import { dungeonContent } from '../../src/content/dungeon';
-import { admitClassFeatCombatOption } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { CLASS_FEAT_PROGRESSION_VERSION, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
 import { decodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
@@ -31,7 +31,8 @@ type BattleReceipt = {
 const scope={mode:'local-dungeon',policy:CLASS_FEAT_PROGRESSION_VERSION,runId:'dev-party-test'} as const;
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
 
-it('replays Fighter from XP zero to an earned L10 pair, retaining the real L8 Party pick after remount',async()=>{
+it.each([[IMPROVED_CRITICAL.id,'Improved Critical','Spring Attack'],[SPRING_ATTACK_CANDIDATE,'Spring Attack','Improved Critical']] as const)(
+  'selects, saves and remounts exactly earned Fighter L10 %s from XP zero',async(l10Id,label,otherLabel)=>{
   const receipt=JSON.parse(readFileSync('tests/fixtures/encounters/fighter-l10-seed110.json','utf8')) as {
     seed:number;weaponSpecializationDigest:string;battles:BattleReceipt[];
   };
@@ -51,6 +52,7 @@ it('replays Fighter from XP zero to an earned L10 pair, retaining the real L8 Pa
   const button=(id:string)=>dom.document.querySelector('#'+id);
   const view={root,dialogs,tools:make('div'),map:{root:make('section'),controlsRoot:make('div') as HTMLDivElement,
     render:vi.fn(),fitPendingViewport:vi.fn()}};
+  let allowed=true;
   const mount=()=>mountLocalDungeonFeatTestParty(view,target.storage,scope,grant);
   expect(await provisionLocalDungeonFeatTestRun(target.storage,scope,receipt.seed,grant)).toBe('committed');
   const writer=localDungeonFeatTestRevisions(target.storage,scope);
@@ -123,5 +125,60 @@ it('replays Fighter from XP zero to an earned L10 pair, retaining the real L8 Pa
   expect(openLocalDungeonFeatTestEncounter(target.storage,scope,earned.checkpoint,path,grant)).toBeNull();
   expect(openLocalDungeonFeatL10EarnTestEncounter(target.storage,scope,earned.checkpoint,path,grant)).toBeNull();
   expect(bytes()).toEqual(saved);
-  dialogs.dispose();
+  const mountL10=(checkpoint=earned.checkpoint,storage=target.storage)=>createLocalDungeonFeatFighterL10ChoiceWitness(storage,scope,checkpoint,
+    (expected,seed)=>allowed && grant(expected,seed));
+  expect(mountL10(l8.checkpoint)).toBeNull();
+  expect(mountL10(earned.checkpoint,createIsolatedDungeonProvisioningStorage().storage)).toBeNull();
+  vi.stubEnv('DEV',false);
+  expect(mountL10()).toBeNull();
+  vi.stubEnv('DEV',true);
+  expect(createLocalDungeonFeatFighterL10ChoiceWitness(target.storage,{...scope,runId:'wrong-run'},earned.checkpoint,grant)).toBeNull();
+  const witness=mountL10(), otherWitness=mountL10();assert(witness&&otherWitness);
+  allowed=false;expect(witness(view)).toBeNull();allowed=true;
+  expect(bytes()).toEqual(saved);
+
+  let special=witness(view);assert(special);
+  expect(special).not.toHaveProperty('beginEncounter');
+  expect(otherWitness(view)).toBeNull();
+  expect(mount()).toBeNull();
+  const picker=()=>{
+    button('dungeon-feat-party')!.click();
+    expect(button('feat-entry-ranger')).toBeNull();
+    expect(button('feat-entry-mage')).toBeNull();
+    button('feat-entry-fighter')!.click();
+    return dialog.querySelector('.feat-picker')!.querySelectorAll('input');
+  };
+  const l10Options=picker();
+  expect(l10Options.map(option=>option.value)).toEqual([IMPROVED_CRITICAL.id, SPRING_ATTACK_CANDIDATE]);
+  const l10Option=l10Options.find(option=>option.value===l10Id);assert(l10Option);
+  l10Option.checked=true;l10Option.dispatchEvent(new Event('change'));
+  button('feat-picker-confirm')!.click();
+  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  const selected=read();expect(selected.revision).toBe(earned.revision+1);
+  expect(selected.state.party).toEqual(earned.state.party);
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(saved.find(([key])=>key===DUNGEON_KEYS.primary)?.[1]);
+  const context=localDungeonFeatContext(scope,selected.state);
+  const reloaded=decodeClassFeatSave(selected.state.featText,context);assert(reloaded.ok);
+  expect(reloaded.ledgers[0].picks.at(-1)).toEqual({earnedTier:10,candidateId:l10Id});
+  expect(reloaded.ledgers[0].picks.filter(pick=>pick.earnedTier===10)).toHaveLength(1);
+  expect(reloaded.ledgers.slice(1)).toEqual(ledgers.ledgers.slice(1));
+  const chosen=bytes();
+  special.dispose();
+  expect(mount()).toBeNull();
+  expect(mountL10(selected.checkpoint)).toBeNull();
+  expect(otherWitness(view)).toBeNull();
+  special=witness(view);assert(special);
+  button('dungeon-hero-fighter')!.click();
+  const sheet=dialog.querySelector('.dungeon-sheet')?.textContent;
+  expect(sheet).toContain('Level 10 feat: '+label);
+  expect(sheet).not.toContain(otherLabel);
+  expect(button('dungeon-feat-party')).toBeNull();
+  expect(read().checkpoint).toBe(selected.checkpoint);
+  expect(projectClassFeatBattle({...scope,revision:context.revision,checkpoint:selected.checkpoint},
+    {context,phase:'ready',hasActiveBattle:false,featText:selected.state.featText,party:selected.state.party,checkpoint:selected.checkpoint},
+    dungeonContent.catalog)).toBeNull();
+  expect(openLocalDungeonFeatTestEncounter(target.storage,scope,selected.checkpoint,path,grant)).toBeNull();
+  expect(openLocalDungeonFeatL10EarnTestEncounter(target.storage,scope,selected.checkpoint,path,grant)).toBeNull();
+  expect(bytes()).toEqual(chosen);
+  special.dispose();dialogs.dispose();
 },20_000);
