@@ -3,7 +3,7 @@ import type { BattleSession } from '../app/BattleSession';
 import type { Command } from '../domain/types';
 import { previewMovement } from '../domain/grid';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
-import { actionCommand, actionTargets, groundSpellCenters, friendlyFire, hasteStrikeWindow, isIssuedPersonalTarget, isUiSelfTarget, ownedAbilities, plannedPersonalCell, type Action } from './battleActions';
+import { actionCommand, actionTargets, groundSpellCenters, farShotNote, friendlyFire, hasteStrikeWindow, isIssuedPersonalTarget, isUiSelfTarget, ownedAbilities, plannedPersonalCell, type Action } from './battleActions';
 import { previewText, displayName } from './hud';
 import { targetOverlays } from './targetPreview';
 import type { RadialSliceId } from './radialGesture';
@@ -164,7 +164,7 @@ export class BattleSelection {
     const effect = ability.kind === 'guardedAttack' ? ` · −${ability.attackPenalty} attack / +${ability.armorClassBonus} AC until your next turn` : '';
     // A blast's full preview already names the affected allies, including after a planned move.
     const warning=ability.kind==='fireball' || ability.kind==='iceStorm' ? '' : friendlyFire(this.session,command,this.planning?this.planMove:null);
-    return `${warning}${text} · range ${ability.rangeMin}–${ability.rangeMax}${effect}`;
+    return `${warning}${text} · range ${ability.rangeMin}–${ability.rangeMax}${farShotNote(this.session.catalog,ability)}${effect}`;
   }
 
   rememberSpecial(id: AbilityId): void { this.lastSpecial.set(this.session.active.id, id); }

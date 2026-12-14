@@ -17,7 +17,8 @@ import { RAPID_SHOT, RAPID_SHOT_CANDIDATE } from '../../src/domain/rapidShot';
 import { rollDie } from '../../src/domain/rng';
 import { createBattle, dispatch, replayBattle } from '../../src/domain/turns';
 import type { BattleEvent, BattleState, Command } from '../../src/domain/types';
-import { actionCommand } from '../../src/ui/battleActions';
+import { actionCommand, farShotNote, ownedAbilities } from '../../src/ui/battleActions';
+import { BattleSelection } from '../../src/ui/battleSelection';
 import { hoverPreview } from '../../src/ui/targetPreview';
 import { runContext } from '../helpers/runItemFixtures';
 
@@ -146,4 +147,16 @@ it('does not affect line of sight, control, Manyshot, Rapid Shot, or an already-
       expect(close).toEqual(previewAttack(before,attack(8),ordinary));
     } else expect(previewAttack(after,attack(6,RAPID_SHOT.id),scoped)).toEqual({ok:false,reason:'outOfRange'});
   }
+});
+
+it('explains the extra tile on existing High Shot without adding a separate action',()=>{
+  const {scoped,ordinary}=witness();
+  const session=(catalog:ContentCatalog)=>new BattleSession(catalog,prepared(catalog).ready,19,undefined,true);
+  const extended=session(scoped), baseline=session(ordinary);
+  expect(ownedAbilities(extended).map(row=>row.id)).toEqual(ownedAbilities(baseline).map(row=>row.id));
+  const review=new BattleSelection(extended);
+  expect(review.reviewText(attack(6),'Hit')).toBe('Hit · range 2–6 · Far Shot: High Shot reaches one tile farther');
+  expect(review.reviewText(attack(5,MANYSHOT.id),'Hit')).not.toContain('Far Shot');
+  expect(new BattleSelection(baseline).reviewText(attack(5),'Hit')).toBe('Hit · range 2–5');
+  expect(farShotNote({...scoped},scoped.abilities[shot.id])).toBe('');
 });
