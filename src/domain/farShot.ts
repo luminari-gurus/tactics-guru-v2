@@ -23,3 +23,11 @@ export function bindSyntheticFarShotCatalog(catalog:ContentCatalog & {readonly c
 export function scopedFarShotHighShot(catalog:ContentCatalog) {
   return issued.has(catalog)?FAR_SHOT_HIGH_SHOT:null;
 }
+
+/** The canonical six-tile High Shot variant is reserved, even after a data-only copy. */
+export function hasUnissuedFarShot(catalog:ContentCatalog) {
+  if (issued.has(catalog)) return false;
+  const profile=catalog.abilities[bow.id];
+  return Object.hasOwn(catalog,'classFeatFarShot') ||
+    (profile?.id===bow.id && profile.kind===bow.kind && profile.rangeMax===FAR_SHOT_HIGH_SHOT.rangeMax);
+}

@@ -93,6 +93,22 @@ it('only issues an exact selected synthetic Ranger; ordinary and copied catalogs
   expect(ordinary.abilities[shot.id].rangeMax).toBe(5);
 });
 
+it('validates a fresh battle against the issued High Shot variant without reserving unrelated six-tile attacks',()=>{
+  const {scoped}=witness();
+  const authored=base();
+  const widened=structuredClone(scoped.abilities[shot.id]);
+  const isolated={...authored,abilities:{...authored.abilities,[shot.id]:widened}};
+  expect(createBattle(mapId,19,isolated)).toEqual({ok:false,reason:'invalidState'});
+  expect(createBattle(mapId,19,scoped).ok).toBe(true);
+
+  const otherId='ability:alternate_bow';
+  const alternate={...shot,id:otherId,rangeMax:6} as const;
+  const unrelated={...authored,abilities:{...authored.abilities,[otherId]:alternate}};
+  const {ready}=prepared(unrelated);
+  expect(previewAttack(ready,attack(6,shot.id),unrelated)).toEqual({ok:false,reason:'outOfRange'});
+  expect(previewAttack(ready,attack(6,otherId),unrelated).ok).toBe(true);
+});
+
 it('changes only High Shot reach at 1, 5, 6 and 7 tiles and preserves its attack roll and action',()=>{
   const {scoped,ordinary}=witness(), {ready,commands,events,initial}=prepared(scoped), control=prepared(ordinary).ready;
   const expected=[[4,false,false],[5,true,true],[6,true,false],[7,false,false]] as const;

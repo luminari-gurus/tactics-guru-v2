@@ -1,4 +1,4 @@
-import { FAR_SHOT_HIGH_SHOT, scopedFarShotHighShot } from './farShot.ts';
+import { hasUnissuedFarShot, scopedFarShotHighShot } from './farShot.ts';
 import { CURE_LIGHT_WOUNDS, scopedCureLightWoundsProfile } from './cureLightWounds.ts';
 import { ownsSpringAttackCatalog } from './springAttackScope.ts';
 import { ownsImprovedCriticalCatalog } from './improvedCritical.ts';
@@ -72,7 +72,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   const entangle = scopedEntangleProfile(catalog);
   if (catalog.abilities[ENTANGLE.id]?.kind==='entangle' && !entangle) return bad;
   const farShot=scopedFarShotHighShot(catalog);
-  if (!farShot && (Object.hasOwn(catalog,'classFeatFarShot') || catalog.abilities[FAR_SHOT_HIGH_SHOT.id]===FAR_SHOT_HIGH_SHOT)) return bad;
+  if (hasUnissuedFarShot(catalog)) return bad;
   const cure=scopedCureLightWoundsProfile(catalog);
   if (!cure && (Object.hasOwn(catalog,'classFeatCureLightWounds') || Object.hasOwn(catalog.abilities,CURE_LIGHT_WOUNDS.id))) return bad;
   const barkskin = scopedBarkskinProfile(catalog);
