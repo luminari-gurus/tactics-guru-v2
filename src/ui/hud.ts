@@ -92,6 +92,7 @@ export function previewText(preview: ActionPreview): string {
   if (!preview.ok) return `Unavailable: ${displayName(preview.reason.replace(/([A-Z])/g,' $1'))}`;
   if ('path' in preview) return `Move ${preview.path.length-1} steps · cost ${preview.cost} · uses movement`+
     (preview.spikeCells ? ` · Warning: ${preview.spikeCells.length} Spike Growth tiles, 1d${SPIKE_GROWTH.die} piercing per tile; a failed Dexterity save (DC ${SPIKE_GROWTH.dc}) halves next move · Cannot undo` : '');
+  if ('kind' in preview && preview.kind==='cureLightWounds') return `Cure Light Wounds · Restore ${preview.minimumHealing}–${preview.maximumHealing} HP · Uses action · Once per encounter`;
   if ('bonus' in preview) {
     const chance = hitPercent(preview.bonus, preview.armorClass);
     const accuracy = `${signedAccuracy(preview.bonus)} vs AC ${preview.armorClass}`+

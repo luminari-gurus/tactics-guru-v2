@@ -18,7 +18,7 @@ import type { Command } from '../domain/types';
 export type Action = 'move' | 'basic' | 'haste-strike' | AbilityId;
 export const BATTLE_KEYS = { move: 'm', basic: 'a', hasteStrike: 'h', ability: 's', wait: 'w', confirm: 'c', cancel: 'Escape' } as const;
 export function ownedAbilities(session: BattleSession, owner = session.active.defId) {
-  return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && a.owners.includes(owner) &&
+  return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && a.kind!=='cureLightWounds' && a.owners.includes(owner) &&
     (a.kind!=='haste' || a===scopedHasteProfile(session.catalog)) &&
     (a.kind!=='solidFog' || a===scopedSolidFogProfile(session.catalog)) &&
     (a.kind!=='iceStorm' || a===scopedIceStormProfile(session.catalog)) &&
@@ -63,6 +63,7 @@ export function actionCommand(session: BattleSession, action: Action, cell: Cell
   if(!abilityId)return null;
   const ability=session.catalog.abilities[abilityId];
   if(!ability?.owners.includes(actor.defId) || (needsIssuedPersonalTarget(ability) && !isIssuedPersonalTarget(session.catalog,abilityId)))return null;
+  if(ability.kind==='cureLightWounds')return null; // Ground/ally presentation gets a separate scoped increment.
   if(ability.kind==='haste' && ability!==scopedHasteProfile(session.catalog))return null;
   if(ability.kind==='barkskin' && ability!==scopedBarkskinProfile(session.catalog))return null;
   if(ability.kind==='spikeGrowth' && ability!==scopedSpikeGrowthProfile(session.catalog))return null;

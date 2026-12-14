@@ -1,3 +1,4 @@
+import { scopedCureLightWoundsProfile } from './cureLightWounds';
 import { recklessCharge } from '../content/abilities';
 import { moveUnit, previewMove, previewMovement, type MovePreview } from './grid';
 import { activeHaste, scopedHasteProfile } from './haste';
@@ -247,6 +248,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveSolidFog(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'spikeGrowth')
     return resolveSpikeGrowth(state,input,catalog);
+  if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='cureLightWounds')
+    return resolveCureLightWounds(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'barkskin')
     return resolveBarkskin(state,input,catalog);
   if (intent.command.type === 'useAbility' && catalog.abilities[intent.command.abilityId]?.kind === 'mageShield')
@@ -798,6 +801,49 @@ function resolveTrippingStrike(state: unknown, input: unknown, catalog: ContentC
   ]};
 }
 
+/** Validate the exact wounded target before drawing a die or spending the action. */
+export function previewCureLightWounds(state:unknown,input:unknown,catalog:ContentCatalog) {
+  const intent=previewCommand(state,input,catalog);if(!intent.ok)return intent;
+  const {command}=intent;
+  if(command.type!=='useAbility')return {ok:false,reason:'malformedCommand'} as const;
+  const profile=scopedCureLightWoundsProfile(catalog);
+  if(!profile || command.abilityId!==profile.id)return {ok:false,reason:'unknownAbility'} as const;
+  const checked=readBattleState(state,catalog);if(!checked.ok)return checked;
+  const snapshot=checked.state,actor=snapshot.units.find(unit=>unit.id===command.unitId)!;
+  if(actor.side!=='player' || actor.defId!=='ranger')return {ok:false,reason:'abilityNotOwned'} as const;
+  if(actor.hasActed)return {ok:false,reason:'alreadyActed'} as const;
+  if(actor.cureLightWoundsCastRound!==undefined)return {ok:false,reason:'useExhausted'} as const;
+  if(!('unitId' in command.target))return {ok:false,reason:'wrongTargetKind'} as const;
+  const {unitId:targetId}=command.target;
+  const target=snapshot.units.find(unit=>unit.id===targetId);
+  if(!target)return {ok:false,reason:'missingTarget'} as const;
+  if(target.side!==actor.side)return {ok:false,reason:'ineligibleAlly'} as const;
+  if(target.hp===0)return {ok:false,reason:'targetDefeated'} as const;
+  if(manhattanDistance(actor.cell,target.cell)>profile.rangeMax)return {ok:false,reason:'outOfRange'} as const;
+  if(battleLineOfSightBlocked(catalog,snapshot,actor.cell,target.cell))return {ok:false,reason:'blockedLos'} as const;
+  const missing=stats(catalog,target).maxHp-target.hp;
+  if(!missing)return {ok:false,reason:'fullHealth'} as const;
+  return {ok:true,kind:'cureLightWounds',command,targetId:target.id,missing,die:profile.die,healBonus:profile.bonus,
+    minimumHealing:Math.min(missing,1+profile.bonus),maximumHealing:Math.min(missing,profile.die+profile.bonus)} as const;
+}
+
+function resolveCureLightWounds(state:unknown,input:unknown,catalog:ContentCatalog):CommandResult {
+  const preview=previewCureLightWounds(state,input,catalog);if(!preview.ok)return preview;
+  const checked=readBattleState(state,catalog);if(!checked.ok)return checked;
+  const snapshot=checked.state,{command,targetId,die,healBonus,missing}=preview;
+  let roll:ReturnType<typeof rollDie>;
+  try {roll=rollDie(snapshot.rng,die);} catch {return {ok:false,reason:'invalidState'};}
+  const healing=Math.min(missing,roll.value+healBonus);
+  const units=snapshot.units.map(unit=>{
+    const target=unit.id===targetId?{...unit,hp:unit.hp+healing}:unit;
+    return unit.id===command.unitId?{...target,hasActed:true,cureLightWoundsCastRound:snapshot.round}:target;
+  });
+  return {ok:true,state:{...snapshot,units,rng:roll.rng,commandCount:snapshot.commandCount+1},events:[
+    {type:'abilityUsed',unitId:command.unitId,abilityId:command.abilityId,target:command.target},
+    {type:'healed',unitId:targetId,healing,hp:units.find(unit=>unit.id===targetId)!.hp},
+  ]};
+}
+
 /** One terrain-clipped area for preview and resolution; no initiative or dice consumed here. */
 export function previewFireball(state:unknown,input:unknown,catalog:ContentCatalog) {
   const intent=previewCommand(state,input,catalog); if(!intent.ok)return intent;
@@ -1066,6 +1112,7 @@ export function previewAbility(state: unknown, input: Command, catalog: ContentC
     kind==='iceStorm'?previewIceStorm(state,input,catalog):
     kind==='solidFog'?previewSolidFog(state,input,catalog):
     kind==='spikeGrowth'?previewSpikeGrowth(state,input,catalog):
+    kind==='cureLightWounds'?previewCureLightWounds(state,input,catalog):
     kind==='barkskin'?previewBarkskin(state,input,catalog):
     kind==='drivingBash'?previewDrivingBash(state,input,catalog):
     kind==='trippingStrike'?previewTrippingStrike(state,input,catalog):
