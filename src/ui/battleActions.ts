@@ -1,3 +1,4 @@
+import { scopedFarShotHighShot } from '../domain/farShot';
 import { CURE_LIGHT_WOUNDS, scopedCureLightWoundsProfile } from '../domain/cureLightWounds';
 import { HASTE, scopedHasteProfile } from '../domain/haste';
 import { BARKSKIN, scopedBarkskinProfile } from '../domain/barkskin';
@@ -18,6 +19,9 @@ import type { Command } from '../domain/types';
 
 export type Action = 'move' | 'basic' | 'haste-strike' | AbilityId;
 export const BATTLE_KEYS = { move: 'm', basic: 'a', hasteStrike: 'h', ability: 's', wait: 'w', confirm: 'c', cancel: 'Escape' } as const;
+export function farShotNote(catalog:ContentCatalog,ability:Ability) {
+  return ability===scopedFarShotHighShot(catalog) ? ' · Far Shot: High Shot reaches one tile farther' : '';
+}
 // The synthetic spell never leaks into board controls copied from a raw catalog.
 const hasBoardControls=(catalog:ContentCatalog,ability:Ability)=>
   ability.kind!=='cureLightWounds' || ability===scopedCureLightWoundsProfile(catalog);
