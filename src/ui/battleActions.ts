@@ -1,3 +1,4 @@
+import { CURE_LIGHT_WOUNDS, scopedCureLightWoundsProfile } from '../domain/cureLightWounds';
 import { HASTE, scopedHasteProfile } from '../domain/haste';
 import { BARKSKIN, scopedBarkskinProfile } from '../domain/barkskin';
 import type { Ability, AbilityId, CellPosition, ContentCatalog } from '../content/types';
@@ -17,11 +18,12 @@ import type { Command } from '../domain/types';
 
 export type Action = 'move' | 'basic' | 'haste-strike' | AbilityId;
 export const BATTLE_KEYS = { move: 'm', basic: 'a', hasteStrike: 'h', ability: 's', wait: 'w', confirm: 'c', cancel: 'Escape' } as const;
-// Some issued profiles intentionally have mechanics but not board controls yet.
-export const hasBoardControls=(ability:Ability)=>ability.kind!=='cureLightWounds';
+// The synthetic spell never leaks into board controls copied from a raw catalog.
+const hasBoardControls=(catalog:ContentCatalog,ability:Ability)=>
+  ability.kind!=='cureLightWounds' || ability===scopedCureLightWoundsProfile(catalog);
 
 export function ownedAbilities(session: BattleSession, owner = session.active.defId) {
-  return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && hasBoardControls(a) && a.owners.includes(owner) &&
+  return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && hasBoardControls(session.catalog,a) && a.owners.includes(owner) &&
     (a.kind!=='haste' || a===scopedHasteProfile(session.catalog)) &&
     (a.kind!=='solidFog' || a===scopedSolidFogProfile(session.catalog)) &&
     (a.kind!=='iceStorm' || a===scopedIceStormProfile(session.catalog)) &&
@@ -33,7 +35,7 @@ export function ownedAbilities(session: BattleSession, owner = session.active.de
 type PlannedMove = Extract<Command,{type:'move'}> | null;
 function alliedTargetCell(session: BattleSession, action: Action, unit: BattleSession['active'], move: PlannedMove) {
   if (!move || move.unitId!==unit.id || unit.id!==session.active.id) return unit.cell;
-  if (action===BARKSKIN.id && scopedBarkskinProfile(session.catalog) || action===HASTE.id && scopedHasteProfile(session.catalog)) return move.to;
+  if (action===CURE_LIGHT_WOUNDS.id && scopedCureLightWoundsProfile(session.catalog) || action===BARKSKIN.id && scopedBarkskinProfile(session.catalog) || action===HASTE.id && scopedHasteProfile(session.catalog)) return move.to;
   return plannedPersonalCell(session,action,move) ?? unit.cell;
 }
 
@@ -66,7 +68,7 @@ export function actionCommand(session: BattleSession, action: Action, cell: Cell
   if(!abilityId)return null;
   const ability=session.catalog.abilities[abilityId];
   if(!ability?.owners.includes(actor.defId) || (needsIssuedPersonalTarget(ability) && !isIssuedPersonalTarget(session.catalog,abilityId)))return null;
-  if(!hasBoardControls(ability))return null;
+  if(!hasBoardControls(session.catalog,ability))return null;
   if(ability.kind==='haste' && ability!==scopedHasteProfile(session.catalog))return null;
   if(ability.kind==='barkskin' && ability!==scopedBarkskinProfile(session.catalog))return null;
   if(ability.kind==='spikeGrowth' && ability!==scopedSpikeGrowthProfile(session.catalog))return null;
@@ -108,6 +110,17 @@ export function actionTargets(session: BattleSession, action: Action, move: Plan
     return ready.ok ? [cell===caster.cell ? caster : {...caster,cell}] : [];
   }
   const self=isUiSelfTarget(session.catalog,id);
+  if (ability.kind==='cureLightWounds') {
+    if (!hasBoardControls(session.catalog,ability) || session.phase!=='player') return [];
+    return session.state.units.flatMap(unit=>{
+      if (unit.hp<=0 || unit.side!==session.active.side) return [];
+      const cell=alliedTargetCell(session,action,unit,move);
+      const command=actionCommand(session,action,cell,move);
+      if (command?.type!=='useAbility') return [];
+      const preview=move ? previewTacticalPlan(session.state,move,command,session.catalog) : session.preview(command);
+      return preview.ok ? [cell===unit.cell ? unit : {...unit,cell}] : [];
+    });
+  }
   if (ability.kind==='spikeGrowth' || ability.kind==='fireball' || ability.kind==='iceStorm' || ability.kind==='solidFog') return [];
   if (ability?.kind==='barkskin' || ability?.kind==='haste') return (
     ability===scopedBarkskinProfile(session.catalog) || ability===scopedHasteProfile(session.catalog)) &&
@@ -189,6 +202,7 @@ export function friendlyFire(session: BattleSession, command: Command,
   if(command.type!=='useAbility')return '';
   const kind=session.catalog.abilities[command.abilityId]?.kind;
   if(isUiSelfTarget(session.catalog,command.abilityId) ||
+      command.abilityId===CURE_LIGHT_WOUNDS.id && scopedCureLightWoundsProfile(session.catalog) ||
       command.abilityId===BARKSKIN.id && scopedBarkskinProfile(session.catalog) ||
       command.abilityId===HASTE.id && scopedHasteProfile(session.catalog))return '';
   if(kind==='fireball' || kind==='iceStorm'){

@@ -1,3 +1,4 @@
+import { CURE_LIGHT_WOUNDS } from '../domain/cureLightWounds';
 import type { ContentCatalog } from '../content/types';
 import { DRIVING_BASH, scopedDrivingBashProfile } from '../domain/drivingBash';
 import { movementBlockSource } from '../domain/effects';
@@ -79,7 +80,8 @@ export function abilityPresentation(events: readonly BattleEvent[], catalog: Con
     if (event.type==='spikeGrowthSlowed') feedback.push({unitId:event.unitId,kind:'guard',text:'Slowed · next move'});
     if (event.type === 'barkskinApplied') feedback.push({unitId:event.unitId,kind:'guard',text:`Barkskin · +${event.naturalArmorBonus} AC`});
     if (event.type === 'guarded') feedback.push({unitId: event.unitId, kind: 'guard', text: 'Guarded'});
-    if (event.type === 'healed') feedback.push({unitId:event.unitId,kind:'result',text:`+${event.healing} HP`});
+    if (event.type === 'healed') feedback.push({unitId:event.unitId,kind:'result',
+      text:used?.abilityId===CURE_LIGHT_WOUNDS.id ? `Cure Light Wounds · +${event.healing} HP` : `+${event.healing} HP`});
     if (event.type === 'saveRolled') feedback.push({unitId:event.unitId,kind:'result',text:`${event.saveKind==='reflex'?'Reflex':'Will'} save ${event.saved?'succeeds':'fails'}`});
     if (event.type === 'weakened') feedback.push({unitId:event.unitId,kind:'guard',text:'Weakened · −2 accuracy'});
     if (event.type==='pushContested' && !event.won && used?.abilityId===DRIVING_BASH.id &&
