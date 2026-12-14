@@ -86,7 +86,7 @@ const pairs = {
   10: {
     fighter: [rule('improved-critical', 'Improved Critical', 'feat', 'Expand qualified critical threat, not all attacks or automatic-hit spells.'),
       rule('spring-attack', 'Spring Attack', 'feat', 'Split one existing move budget around one legal melee strike.')],
-    ranger: [rule('evasion', 'Evasion', 'ranger', 'Apply only to supported half-damage saves and eligible armor.'),
+    ranger: [rule('far-shot', 'Far Shot', 'feat', 'Increase High Shot’s maximum range from five to six tiles; no prerequisite or wider control shots.'),
       spell('cure-light-wounds', 'Cure Light Wounds', 'cureLightWounds', 2, 'Bound healing of a living target; not revival or free healing outside battle.')],
     mage: [spell('cone-of-cold', 'Cone of Cold', 'coneOfCold', 5, 'Preview an oriented cold cone with reduced damage on a save.'),
       spell('wall-of-force', 'Wall of Force', 'wallOfForce', 5, 'Create a bounded temporary barrier without invalidating the board.')],

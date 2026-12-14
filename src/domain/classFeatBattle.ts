@@ -1,3 +1,4 @@
+import { FAR_SHOT_CANDIDATE, FAR_SHOT_HIGH_SHOT, bindSyntheticFarShotCatalog } from './farShot';
 import { CURE_LIGHT_WOUNDS, CURE_LIGHT_WOUNDS_CANDIDATE, bindSyntheticCureLightWoundsCatalog } from './cureLightWounds';
 import { bindSpringAttackCatalog, SPRING_ATTACK_CANDIDATE } from './springAttackScope';
 import { bindImprovedCriticalCatalog, IMPROVED_CRITICAL } from './improvedCritical';
@@ -38,7 +39,7 @@ import { bindWeaponSpecializationCatalog, WEAPON_SPECIALIZATION } from './weapon
 type LocalScope = Pick<ClassFeatSaveContext, 'mode' | 'policy' | 'runId' | 'revision'>;
 type BattleAdmission = LocalScope & { readonly checkpoint: string };
 type BattleSource = ClassFeatChoiceSnapshot & { readonly party: readonly ClassFeatHeroRow[] };
-type SyntheticFeat = 'frost-snare' | 'shield' | 'ice-storm' | 'solid-fog' | 'improved-critical' | 'spring-attack' | 'cure-light-wounds';
+type SyntheticFeat = 'frost-snare' | 'shield' | 'ice-storm' | 'solid-fog' | 'improved-critical' | 'spring-attack' | 'cure-light-wounds' | 'far-shot';
 type BattleLoadout = { readonly ownership: ItemOwnership; readonly items: ItemCatalog };
 const FROST_SNARE_CANDIDATE = 'class-feat:mage:frost-snare';
 const FIGHTER_L2 = [
@@ -437,6 +438,12 @@ export function projectSyntheticCureLightWoundsBattle(admission:BattleAdmission|
     ? projectBattle(admission,source,base,'cure-light-wounds') : null;
 }
 
+/** Separate exact selected Ranger fixture; never admits ordinary Ranger L10. */
+export function projectSyntheticFarShotBattle(admission:BattleAdmission|null,source:BattleSource,base:ContentCatalog) {
+  return source.context.mode==='local-dungeon' && isEntryPhase(source) && rangerL8Available(source.context.mode,base)
+    ? projectBattle(admission,source,base,'far-shot') : null;
+}
+
 function isEntryPhase(source: BattleSource) {
   return source.phase === (source.context.mode === 'local-dungeon' ? 'ready' : 'preparation');
 }
@@ -451,7 +458,7 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
       Object.hasOwn(base,'classFeatHaste') || Object.hasOwn(base,'classFeatIceStormWitness') ||
       Object.hasOwn(base,'classFeatSolidFogWitness') || Object.hasOwn(base.abilities,ICE_STORM.id) ||
       Object.hasOwn(base.abilities,SOLID_FOG.id) || Object.hasOwn(base,'classFeatImprovedCritical') ||
-      Object.hasOwn(base,'classFeatSpringAttack') || Object.hasOwn(base,'classFeatCureLightWounds') ||
+      Object.hasOwn(base,'classFeatSpringAttack') || Object.hasOwn(base,'classFeatCureLightWounds') || Object.hasOwn(base,'classFeatFarShot') ||
       Object.hasOwn(base.abilities,CURE_LIGHT_WOUNDS.id)) return null;
   const saved = decodeClassFeatSave(source.featText, context);
   if (!saved.ok || !isDenseArray(source.party, HERO_IDS.length) || source.party.length !== HERO_IDS.length) return null;
@@ -464,6 +471,10 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
     if (!hero || hero.xp !== ledger.xp) return null;
     const learned: AbilityId[] = [...INITIAL[heroId]];
     for (const { candidateId, earnedTier } of ledger.picks) {
+      if (synthetic==='far-shot' && heroId==='ranger' && earnedTier===10 && candidateId===FAR_SHOT_CANDIDATE) {
+        projectedSynthetic=true;
+        continue; // Widen an already-learned starter attack; never add a separate move.
+      }
       if (synthetic==='cure-light-wounds' && heroId==='ranger' && earnedTier===10 && candidateId===CURE_LIGHT_WOUNDS_CANDIDATE) {
         projectedSynthetic=true;
         learned.push(CURE_LIGHT_WOUNDS.id);
@@ -549,7 +560,8 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const improvedCritical=synthetic==='improved-critical';
   const springAttack=synthetic==='spring-attack';
   const cure=synthetic==='cure-light-wounds';
-  const detached = cure || springAttack || improvedCritical || solidFog || iceStorm || haste || fireball || spikes || barkskin || weaponSpecialization || shield || scorchingRay || falseLife || cleave || drivingBash || trippingStrike || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
+  const farShot=synthetic==='far-shot';
+  const detached = farShot || cure || springAttack || improvedCritical || solidFog || iceStorm || haste || fireball || spikes || barkskin || weaponSpecialization || shield || scorchingRay || falseLife || cleave || drivingBash || trippingStrike || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
   const authored: ContentCatalog = detached ? JSON.parse(JSON.stringify(base)) : base;
   const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
   const abilities = { ...projected.abilities };
@@ -562,6 +574,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (fireball) abilities[FIREBALL.id]=FIREBALL;
   if (iceStorm) abilities[ICE_STORM.id]=ICE_STORM;
   if (cure) abilities[CURE_LIGHT_WOUNDS.id]=CURE_LIGHT_WOUNDS;
+  if (farShot) abilities[FAR_SHOT_HIGH_SHOT.id]=FAR_SHOT_HIGH_SHOT;
   if (solidFog) abilities[SOLID_FOG.id]=SOLID_FOG;
   if (drivingBash) abilities[DRIVING_BASH.id] = DRIVING_BASH;
   if (trippingStrike) abilities[TRIPPING_STRIKE.id] = TRIPPING_STRIKE;
@@ -598,6 +611,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
     ...(fireball ? {classFeatFireball:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(spikes ? {classFeatSpikeGrowth:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(barkskin ? {classFeatBarkskin:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
+    ...(farShot ? {classFeatFarShot:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(cure ? {classFeatCureLightWounds:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(springAttack ? {classFeatSpringAttack:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
     ...(improvedCritical ? {classFeatImprovedCritical:Object.freeze({profile:IMPROVED_CRITICAL,
@@ -630,6 +644,7 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (weaponSpecialization) bindWeaponSpecializationCatalog(catalog);
   if (improvedCritical) bindImprovedCriticalCatalog(catalog);
   if (springAttack) bindSpringAttackCatalog(catalog);
+  if (farShot) bindSyntheticFarShotCatalog(catalog);
   if (cure) bindSyntheticCureLightWoundsCatalog(catalog);
   return { catalog, party };
 }

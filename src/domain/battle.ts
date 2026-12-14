@@ -1,3 +1,4 @@
+import { FAR_SHOT_HIGH_SHOT, scopedFarShotHighShot } from './farShot.ts';
 import { CURE_LIGHT_WOUNDS, scopedCureLightWoundsProfile } from './cureLightWounds.ts';
 import { ownsSpringAttackCatalog } from './springAttackScope.ts';
 import { ownsImprovedCriticalCatalog } from './improvedCritical.ts';
@@ -70,6 +71,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (!trip && (Object.hasOwn(catalog,'classFeatTrippingStrike') || catalog.abilities[TRIPPING_STRIKE.id]?.kind==='trippingStrike')) return bad;
   const entangle = scopedEntangleProfile(catalog);
   if (catalog.abilities[ENTANGLE.id]?.kind==='entangle' && !entangle) return bad;
+  const farShot=scopedFarShotHighShot(catalog);
+  if (!farShot && (Object.hasOwn(catalog,'classFeatFarShot') || catalog.abilities[FAR_SHOT_HIGH_SHOT.id]===FAR_SHOT_HIGH_SHOT)) return bad;
   const cure=scopedCureLightWoundsProfile(catalog);
   if (!cure && (Object.hasOwn(catalog,'classFeatCureLightWounds') || Object.hasOwn(catalog.abilities,CURE_LIGHT_WOUNDS.id))) return bad;
   const barkskin = scopedBarkskinProfile(catalog);
@@ -107,7 +110,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   const map = catalog.maps[input.mapId as keyof typeof catalog.maps];
   if ((haste || fireball || iceStorm || solidFog || shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
   if ((trip || improvedCritical || springAttack) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='fighter').length > 1) return bad;
-  if ((entangle || barkskin || spikes || cure) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
+  if ((entangle || barkskin || spikes || cure || farShot) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
   if (input.units.length !== map.spawns.length) return bad;
   const ids = new Set<number>(); const occupied = new Set<string>();
   let previous = 0;

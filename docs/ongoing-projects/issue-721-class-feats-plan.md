@@ -83,7 +83,7 @@ These are **candidates, not an approved spell implementation or a promise of tab
 | 4 | Power Attack / Total Defense | Point Blank Shot / Rapid Shot | Scorching Ray / False Life |
 | 6 | Cleave / Driving Bash (bull rush) | Manyshot / Entangle | Fireball / Haste |
 | 8 | Weapon Specialization / Tripping Strike | Barkskin / Spike Growth | Ice Storm / Solid Fog |
-| 10 | Improved Critical / Spring Attack | Evasion / Cure Light Wounds | Cone of Cold / Wall of Force |
+| 10 | Improved Critical / Spring Attack | Far Shot / Cure Light Wounds | Cone of Cold / Wall of Force |
 | 12 | Greater Weapon Specialization / Disarming Strike | Improved Precise Shot / Cure Moderate Wounds | Chain Lightning / Greater Heroism |
 | 14 | Great Cleave / Combat Reflexes | Camouflage / Wind Wall | Delayed Blast Fireball / Spell Turning |
 | 16 | Whirlwind Attack / Overrunning Assault | Freedom of Movement / Cure Serious Wounds | Polar Ray / Greater Shout |
@@ -1253,3 +1253,14 @@ range, remaining use, and the actual HP gained on the recipient. Reduced
 motion keeps the readable, stationary heal label. Far Shot and the earned
 pair are separate; normal Party,
 ranked, short and live admission remain unchanged.
+
+
+#### Ranger L10: Far Shot scoped range (#721)
+
+The [3.5e SRD feat](https://www.d20srd.org/srd/feats.htm#farShot) extends bow
+range. Here it extends only the Ranger’s existing High Shot from 2–5 to 2–6
+tiles; it does not add an action or change accuracy, damage, sight, Manyshot,
+Rapid Shot, marking, or control. Point Blank Shot is not a prerequisite; its
+usual close bonus still works if already learned. Only the exact selected
+synthetic catalog can use the wider profile. Earned Party selection and
+post-pick combat, presentation, and player rollout are separate increments.
