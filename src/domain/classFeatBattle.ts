@@ -388,6 +388,13 @@ export function inspectEarnedFighterL10TestParty(admission:BattleAdmission,sourc
     weaponSpecialization:roster.weaponSpecialization,fighterL10Pick:kind ? picked : undefined};
 }
 
+/** Scoped test encounter only: reuse the exact earned selection and owned loadout. */
+export function projectEarnedFighterL10TestBattle(admission:BattleAdmission,source:BattleSource,base:ContentCatalog,loadout:BattleLoadout) {
+  const pick=inspectEarnedFighterL10TestParty(admission,source,base)?.fighterL10Pick;
+  const selected=pick===IMPROVED_CRITICAL.id?'improved-critical':pick===SPRING_ATTACK_CANDIDATE?'spring-attack':null;
+  return selected ? projectBattle(admission,source,base,selected,loadout) : null;
+}
+
 /** Explicit synthetic mechanics witness only; never use this for normal battle admission. */
 export function projectSyntheticFrostSnareBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
   return isEntryPhase(source) ? projectBattle(admission, source, base, 'frost-snare') : null;

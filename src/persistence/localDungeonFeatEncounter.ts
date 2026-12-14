@@ -6,7 +6,7 @@ import { dungeonContent } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
 import type { ContentCatalog } from '../content/types';
 import { runEnemyTurn } from '../domain/ai';
-import { projectClassFeatBattle } from '../domain/classFeatBattle';
+import { projectClassFeatBattle, projectEarnedFighterL10TestBattle } from '../domain/classFeatBattle';
 import { projectClassFeatHero } from '../domain/classFeatHeroProjection';
 import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
@@ -36,7 +36,9 @@ const defaultWitness = { depth:6, entryXpExclusive:CLASS_FEAT_XP_THRESHOLDS[7],
 // checkpoint. It deliberately cannot enter after the first L10 award.
 const earnL10Witness = { depth:8, entryXpExclusive:CLASS_FEAT_XP_THRESHOLDS[9],
   awardXpExclusive:CLASS_FEAT_XP_THRESHOLDS[10] } as const;
-type WitnessBounds = typeof defaultWitness | typeof earnL10Witness;
+const afterFighterL10Witness = { depth:9, entryXpExclusive:CLASS_FEAT_XP_THRESHOLDS[10],
+  awardXpExclusive:CLASS_FEAT_XP_THRESHOLDS[10] } as const;
+type WitnessBounds = typeof defaultWitness | typeof earnL10Witness | typeof afterFighterL10Witness;
 
 function withinDepth(world: LocalDungeonFeatSnapshot['world'], bounds: WitnessBounds) {
   return world.depth >= 1 && world.depth <= bounds.depth && world.depth === world.floors.length;
@@ -156,6 +158,12 @@ export function openLocalDungeonFeatL10EarnTestEncounter(storage: LocalFeatStora
   return openEncounter(storage, expected, checkpoint, destinations, earnL10Witness, localTestOnly);
 }
 
+/** Called only by the test Party's selected-and-remounted checkpoint witness. */
+export function openLocalDungeonFeatFighterL10TestEncounter(storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
+  checkpoint:string,destinations:unknown,localTestOnly:LocalFeatTestGrant) {
+  return openEncounter(storage,expected,checkpoint,destinations,afterFighterL10Witness,localTestOnly);
+}
+
 function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScope, checkpoint: string,
   destinations: unknown, bounds: WitnessBounds, localTestOnly?: LocalFeatTestGrant) {
   if (import.meta.env.DEV !== true || !localTestOnly) return null;
@@ -165,8 +173,12 @@ function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScop
     if (!writer) return null;
     const current = writer.read();
     if (!current || current.checkpoint !== checkpoint || localTestOnly(scope, current.seed) !== true) return null;
+    const postPick=bounds===afterFighterL10Witness;
+    const fighter=current.state.party[0];
+    if (postPick && (current.state.world.depth!==8 || fighter?.heroId!=='fighter' ||
+      fighter.hp<=0 || fighter.xp<CLASS_FEAT_XP_THRESHOLDS[9])) return null;
     const entry = approach(current.state, destinations, bounds);
-    if (!entry) return null;
+    if (!entry || (postPick && entry.world.depth!==9)) return null;
     const { world, contact: { slot } } = entry;
     const plan = world.floors[world.depth - 1].descriptor.encounters[slot];
     if (!plan) return null;
@@ -184,7 +196,8 @@ function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScop
     const context = localDungeonFeatContext(scope, current.state);
     const source = { checkpoint, context, phase: current.state.world.phase, hasActiveBattle: false, featText: current.state.featText, party: current.state.party };
     const base = { ...encounterBattleCatalog(selection), maps:{ ...baseline.maps, [map.id]:map }, enemies:baseline.enemies };
-    const projected = projectClassFeatBattle({ ...scope, revision: current.revision, checkpoint }, source, base,
+    const project = postPick?projectEarnedFighterL10TestBattle:projectClassFeatBattle;
+    const projected = project({ ...scope, revision: current.revision, checkpoint }, source, base,
       { ownership:world.ownership, items:dungeonContent.items });
     if (!projected) return null;
     const { catalog } = projected;
@@ -194,7 +207,7 @@ function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScop
       initial: structuredClone(initial),
       // This scope's detached catalog is recursively frozen before issuance;
       // cloning it would lose the capability needed for legal preview casts.
-      catalog: scopedMageShieldProfile(catalog) || scopedScorchingRayProfile(catalog) || scopedFalseLifeBonus(catalog)!==undefined ||
+      catalog: postPick || scopedMageShieldProfile(catalog) || scopedScorchingRayProfile(catalog) || scopedFalseLifeBonus(catalog)!==undefined ||
         ownsFighterL4Catalog(catalog) || ownsRangerL4Catalog(catalog) || ownsCleaveCatalog(catalog) ||
         scopedDrivingBashProfile(catalog) || scopedManyshotProfile(catalog) || scopedEntangleProfile(catalog) ||
         scopedBarkskinProfile(catalog) || scopedSpikeGrowthProfile(catalog) || scopedFireballProfile(catalog) || scopedHasteProfile(catalog)

@@ -24,7 +24,7 @@ import { localDungeonFeatContext, localDungeonFeatTestChoiceAuthority, localDung
   type LocalFeatStorage, type LocalFeatTestGrant } from '../persistence/localDungeonFeatAuthority';
 import { FALSE_LIFE_CANDIDATE } from '../domain/falseLife';
 import { SCORCHING_RAY_CANDIDATE } from '../domain/scorchingRay';
-import { isLocalDungeonFeatTestDepth, openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
+import { isLocalDungeonFeatTestDepth, openLocalDungeonFeatFighterL10TestEncounter, openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
 import type { BattleDialogs } from '../ui/dialogs';
 import { renderDungeon, type DungeonPresentationMap, type DungeonPresentationSession } from '../ui/dungeon';
 import { DungeonMap } from '../ui/dungeonMap';
@@ -189,7 +189,7 @@ type FighterL10ChoiceWitness = {
 /**
  * Explicit test-only factory, bound to one issued storage handle and exact
  * earned checkpoint. Only a successful Party choice can authorize remount
- * from the successor checkpoint. There is deliberately no encounter method.
+ * from the successor checkpoint. The mounted Party itself cannot open combat.
  */
 export function createLocalDungeonFeatFighterL10ChoiceWitness(storage:LocalFeatStorage, expected:LocalDungeonFeatScope,
   checkpoint:string, granted:LocalFeatTestGrant) {
@@ -202,15 +202,21 @@ export function createLocalDungeonFeatFighterL10ChoiceWitness(storage:LocalFeatS
     featText:origin.state.featText,party:origin.state.party};
   const projected=inspectEarnedFighterL10TestParty({...scope,revision:context.revision,checkpoint},source,catalog);
   if (!projected || projected.fighterL10Pick) return null;
-  let savedCheckpoint:string|undefined;
+  let savedCheckpoint:string|undefined, reloaded=false;
   const witness:FighterL10ChoiceWitness={
     allows:candidate=>candidate===(savedCheckpoint??checkpoint),
     saved(before,after) { if (!savedCheckpoint && before===checkpoint) savedCheckpoint=after; },
   };
-  return (view:View) => {
+  const mount=(view:View)=>{
     const host=mountTestParty(view,storage,scope,granted,witness);
-    return host && { refresh:host.refresh, dispose:host.dispose };
+    if (host && savedCheckpoint) reloaded=true;
+    return host && {refresh:host.refresh,dispose:host.dispose};
   };
+  return Object.assign(mount,{openNextEncounter(destinations:unknown) {
+    if (!reloaded || !savedCheckpoint || mountedStores.has(storage)) return null;
+    return openLocalDungeonFeatFighterL10TestEncounter(storage,scope,savedCheckpoint,destinations,granted);
+  }});
+
 }
 
 /**
