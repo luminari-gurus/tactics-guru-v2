@@ -1,4 +1,5 @@
 import type { Ability, AbilityId, ContentCatalog } from '../content/types.ts';
+import { isFighterSwordStrike } from './fighterSwordStrike.ts';
 import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope.ts';
 import type { UnitState } from './types.ts';
 import { hasShape } from './validation.ts';
@@ -28,9 +29,6 @@ export function ownsWeaponSpecializationCatalog(catalog: ContentCatalog): boolea
 
 /** Only the Fighter's modeled sword strikes, including the same Cleave follow-up, qualify. */
 export function weaponSpecializationDamage(catalog: ContentCatalog, actor: UnitState, id: AbilityId, profile: Ability): 0 | 2 {
-  if (actor.side!=='player' || actor.defId!==WEAPON_SPECIALIZATION.owner || actor.hp===0 || !ownsWeaponSpecializationCatalog(catalog) ||
-      catalog.abilities[id]!==profile || profile.id!==id || profile.rangeMin!==1 || profile.rangeMax!==1) return 0;
-  return (id==='ability:basic_attack' && profile.kind==='attack' ||
-    id==='ability:guarded_strike' && profile.kind==='guardedAttack' ||
-    id==='ability:power_attack' && profile.kind==='powerAttack') ? WEAPON_SPECIALIZATION.damageBonus : 0;
+  return ownsWeaponSpecializationCatalog(catalog) && isFighterSwordStrike(catalog,actor,id,profile)
+    ? WEAPON_SPECIALIZATION.damageBonus : 0;
 }
