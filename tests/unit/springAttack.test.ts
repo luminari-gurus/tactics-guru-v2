@@ -1,3 +1,4 @@
+import { playSpringAttack, springAttackFrames } from '../../src/phaser/springAttackPlayback';
 import { BattleSession } from '../../src/app/BattleSession';
 import { BattleDialogs } from '../../src/ui/dialogs';
 import { showSpringAttackReview, springAttackAvailability, springAttackReviewOptions } from '../../src/ui/springAttackReview';
@@ -275,4 +276,58 @@ it('shows three synthetic-only review controls, refuses an incomplete plan, rest
     dialogs.dispose();
     vi.unstubAllGlobals();
   }
+});
+
+
+it('projects a lethal Spring Attack into approach, one sword result, then retreat before battle end',()=>{
+  const catalog=issued(), ready=withFace(catalog,20);
+  const before={...ready,units:ready.units.map(u=>u.id===4?{...u,hp:1}:u.id===5?{...u,hp:0}:u)};
+  const result=dispatch(before,execute,catalog);assert(result.ok);
+  const packet={before,after:result.state,events:result.events};
+  const original=structuredClone(packet);
+  const [inbound,strike,outbound]=springAttackFrames(packet);
+  expect(inbound.events.map(e=>e.type)).toEqual(['moved']);
+  expect(inbound.after.units.find(u=>u.id===1)!.cell).toEqual(intent.approach);
+  expect(inbound.after.units.find(u=>u.id===4)!.hp).toBe(1);
+  expect(inbound.after).toBe(strike.before);
+  expect(strike.events.filter(e=>e.type==='attackRolled')).toMatchObject([{result:'critical',targetId:4}]);
+  expect(strike.after.units.find(u=>u.id===1)!.cell).toEqual(intent.approach);
+  expect(strike.after.units.find(u=>u.id===4)!.hp).toBe(0);
+  expect(strike.after.outcome).toBe('ongoing');
+  expect(strike.after).toBe(outbound.before);
+  expect(outbound.events.map(e=>e.type)).toEqual(['moved','battleEnded']);
+  expect(outbound.after).toBe(result.state);
+  expect(packet).toEqual(original);
+  expect(springAttackFrames({...packet,events:strike.events})).toEqual([]);
+});
+
+it('plays three ordered frames on a miss, and cancellation never starts extra frames',async()=>{
+  const catalog=issued(), before=withFace(catalog,1);
+  const result=dispatch(before,execute,catalog);assert(result.ok);
+  const frames=springAttackFrames({before,after:result.state,events:result.events});
+  expect(frames[1].events).toMatchObject([{type:'abilityUsed'},{type:'attackRolled',result:'miss'}]);
+  expect(frames[2].after.units.find(u=>u.id===1)!.cell).toEqual(intent.retreat);
+  const complete=vi.fn(()=>({done:Promise.resolve(),cancel:vi.fn()}));
+  await playSpringAttack(frames,complete,()=>true).done;
+  expect(complete.mock.calls).toEqual(frames.map((frame,index)=>[frame,index]));
+  for (const stopAt of [0,1,2]) {
+    let finish!:()=>void;
+    const stop=vi.fn(()=>finish());
+    const animate=vi.fn((_:unknown,index:number)=>index===stopAt
+      ? {done:new Promise<void>(resolve=>{finish=resolve;}),cancel:stop}
+      : {done:Promise.resolve(),cancel:vi.fn()});
+    const playback=playSpringAttack(frames,animate,()=>true);
+    for(let index=0;index<stopAt;index++)await Promise.resolve();
+    playback.cancel();playback.cancel();await playback.done;
+    expect(stop).toHaveBeenCalledOnce();
+    expect(animate).toHaveBeenCalledTimes(stopAt+1);
+  }
+  const cannotStart=vi.fn(()=>({done:Promise.resolve(),cancel:vi.fn()}));
+  await playSpringAttack(frames,cannotStart,()=>false).done;
+  expect(cannotStart).not.toHaveBeenCalled();
+  let visible=true, release!:()=>void;
+  const hiddenBetween=vi.fn(()=>({done:new Promise<void>(resolve=>{release=resolve;}),cancel:vi.fn()}));
+  const pending=playSpringAttack(frames,hiddenBetween,()=>visible);
+  visible=false;release();await pending.done;
+  expect(hiddenBetween).toHaveBeenCalledOnce();
 });
