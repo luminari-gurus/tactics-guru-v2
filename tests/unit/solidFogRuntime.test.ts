@@ -25,6 +25,7 @@ import { actionCommand, friendlyFire, groundSpellCenters, ownedAbilities } from 
 import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
 import { battleGroundTargetOptions, eventText } from '../../src/ui/hud';
 import { drawSolidFogMarker } from '../../src/phaser/solidFogMarker';
+import { hudTargetInfo } from '../helpers/hudTargetInfo';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope={policy:CLASS_FEAT_PROGRESSION_VERSION,mode:'local-dungeon',runId:'fog-witness',revision:8} as const;
@@ -316,4 +317,16 @@ it('renders stationary bands and shows duration and one truthful expiry from the
   expect(expiries).toBe(1);
   expect(solidFogSlotsRemaining(current,fog)).toBe(0);
   expect(activeSolidFogCells(current,catalog)).toEqual([]);
+});
+
+it('keeps the Solid Fog warning on a defeated-only Move destination',()=>{
+  const {ready,catalog,use}=fixture();
+  const {state}=use(ready,cast);
+  const units=state.units.map(u=>u.id===4?{...u,hp:0,cell:center}:u);
+  const session=new BattleSession(catalog,{...state,units},state.seed);
+  const {info,inspect,render}=hudTargetInfo(session,center);
+  render('move');
+  expect(info.textContent.startsWith('Solid Fog: double entry cost and blocked sight')).toBe(true);
+  expect(inspect.hidden).toBe(true);
+  expect(inspect.dataset.unitId).toBe('');
 });
