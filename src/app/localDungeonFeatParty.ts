@@ -5,9 +5,11 @@ import { HASTE, HASTE_CANDIDATE } from '../domain/haste';
 import { BARKSKIN_CANDIDATE } from '../domain/barkskin';
 import { SPIKE_GROWTH_CANDIDATE } from '../domain/spikeGrowth';
 import { dungeonContent } from '../content/dungeon';
-import { admitClassFeatCombatOption, projectLocalDungeonFeatParty } from '../domain/classFeatBattle';
+import { admitClassFeatCombatOption, inspectEarnedFighterL10TestParty, projectLocalDungeonFeatParty } from '../domain/classFeatBattle';
 import { commitClassFeatChoice } from '../domain/classFeatChoice';
 import { classFeatLevel, CLASS_FEAT_XP_THRESHOLDS, nextClassFeatOffer } from '../domain/classFeatProgression';
+import { IMPROVED_CRITICAL } from '../domain/improvedCritical';
+import { SPRING_ATTACK_CANDIDATE } from '../domain/springAttackScope';
 import { CLEAVE_CANDIDATE } from '../domain/cleave';
 import { decodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
 import { DRIVING_BASH_CANDIDATE } from '../domain/drivingBash';
@@ -37,6 +39,22 @@ const weaponSpecializationDetails = {
   targeting:'Basic Attack, Guarded Strike and learned Power Attack, including qualifying Cleave follow-ups if learned.',
   limits:'Does not change accuracy or apply to spells or control actions.',
 };
+
+const fighterL10Cards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' | 'tier'>>> = Object.freeze({
+  [IMPROVED_CRITICAL.id]:{
+    effect:'Your sword critical range expands to natural 19–20.',
+    kind:'Passive', timing:'On a sword attack.',
+    targeting:'Basic Attack, Guarded Strike, and learned Power Attack, including qualifying follow-ups.',
+    limits:'A natural 19 must still hit. No change to critical damage, spells, or shield attacks.',
+  },
+  [SPRING_ATTACK_CANDIDATE]:{
+    effect:'Move in, make one basic sword attack, then retreat.',
+    kind:'Active', timing:'Uses your action and movement, even on a miss.',
+    targeting:'One adjacent enemy at the approach tile.',
+    limits:'Once per encounter. Both legs use one shared movement budget.',
+  },
+});
+const fighterL10Name=(id:string)=>id===IMPROVED_CRITICAL.id?'Improved Critical':'Spring Attack';
 
 const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' | 'tier'>>> = Object.freeze({
   'class-feat:fighter:second-wind': {
@@ -163,6 +181,38 @@ type View = { root: HTMLElement; dialogs: BattleDialogs; tools: HTMLElement; map
 type Activity = 'resting' | 'preview' | 'settling' | 'confirming' | 'uncertain' | 'closed';
 const mountedStores = new WeakSet<LocalFeatStorage>();
 
+type FighterL10ChoiceWitness = {
+  allows(checkpoint:string):boolean;
+  saved(before:string,after:string):void;
+};
+
+/**
+ * Explicit test-only factory, bound to one issued storage handle and exact
+ * earned checkpoint. Only a successful Party choice can authorize remount
+ * from the successor checkpoint. There is deliberately no encounter method.
+ */
+export function createLocalDungeonFeatFighterL10ChoiceWitness(storage:LocalFeatStorage, expected:LocalDungeonFeatScope,
+  checkpoint:string, granted:LocalFeatTestGrant) {
+  if (import.meta.env.DEV!==true || !checkpoint) return null;
+  const scope=Object.freeze({...expected});
+  const origin=localDungeonFeatTestRevisions(storage,scope)?.read();
+  if (origin?.checkpoint!==checkpoint) return null;
+  const context=localDungeonFeatContext(scope,origin.state);
+  const source={checkpoint,context,phase:origin.state.world.phase,hasActiveBattle:false,
+    featText:origin.state.featText,party:origin.state.party};
+  const projected=inspectEarnedFighterL10TestParty({...scope,revision:context.revision,checkpoint},source,catalog);
+  if (!projected || projected.fighterL10Pick) return null;
+  let savedCheckpoint:string|undefined;
+  const witness:FighterL10ChoiceWitness={
+    allows:candidate=>candidate===(savedCheckpoint??checkpoint),
+    saved(before,after) { if (!savedCheckpoint && before===checkpoint) savedCheckpoint=after; },
+  };
+  return (view:View) => {
+    const host=mountTestParty(view,storage,scope,granted,witness);
+    return host && { refresh:host.refresh, dispose:host.dispose };
+  };
+}
+
 /**
  * Explicit development-only mount. No URL, storage preference or legacy
  * DungeonSession can mint this host. The preview's movement/combat is separate
@@ -170,6 +220,11 @@ const mountedStores = new WeakSet<LocalFeatStorage>();
  */
 export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatStorage, expected: LocalDungeonFeatScope,
   granted?: LocalFeatTestGrant) {
+  return mountTestParty(view,storage,expected,granted);
+}
+
+function mountTestParty(view:View,storage:LocalFeatStorage,expected:LocalDungeonFeatScope,granted?:LocalFeatTestGrant,
+  fighterL10?:FighterL10ChoiceWitness) {
   if (import.meta.env.DEV !== true || !granted || mountedStores.has(storage)) return null;
   const scope = Object.freeze({ ...expected });
   const revisions = localDungeonFeatTestRevisions(storage, scope);
@@ -180,6 +235,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
   let activity: Activity = 'resting';
   let rendered: DungeonState;
   let learnedCleave = false, learnedPointBlank = false, learnedWeaponSpecialization = false;
+  let learnedFighterL10:string|undefined;
   const hasGrant = () => {
     try { return import.meta.env.DEV === true && granted(scope, seed) === true; }
     catch { return false; }
@@ -187,15 +243,32 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
   const current = () => {
     if (activity === 'closed' || !hasGrant()) return null;
     const read = writer.read();
+    if (fighterL10) {
+      const fighter=read?.state.party[0];
+      return read && fighterL10.allows(read.checkpoint) && read.state.world.depth===8 && read.state.world.phase==='ready' &&
+        fighter?.heroId==='fighter' && fighter.hp>0 && fighter.xp>=CLASS_FEAT_XP_THRESHOLDS[9] &&
+        read.state.party.every(hero=>hero.xp<CLASS_FEAT_XP_THRESHOLDS[10]) ? read : null;
+    }
     // Inspection does not grant encounter entry or an unsupported pick.
     // All three can inspect the L8 resting checkpoint. Only implemented
     // pairs may still offer a pick, and encounter admission is separate.
     return read && isLocalDungeonFeatTestDepth(read.state.world) &&
       read.state.party.every(hero=>hero.xp < CLASS_FEAT_XP_THRESHOLDS[8]) ? read : null;
   };
-  const option: NonNullable<ReturnType<typeof localDungeonFeatTestChoiceAuthority>>['admitOption'] = (context, hero, id, text) =>
-    Object.hasOwn(previewCards,id) && (activity === 'resting' || activity === 'confirming') && hasGrant()
-      ? admitClassFeatCombatOption({ ...scope, revision:context.revision },context,catalog,hero,id,text,'dev-party-inspection') : 'inactive';
+  const source = (read: NonNullable<ReturnType<typeof current>>) => ({
+    checkpoint:read.checkpoint, context:localDungeonFeatContext(scope, read.state), phase:read.state.world.phase,
+    hasActiveBattle:false, featText:read.state.featText, party:read.state.party,
+  });
+  const cards=fighterL10?fighterL10Cards:previewCards;
+  const option: NonNullable<ReturnType<typeof localDungeonFeatTestChoiceAuthority>>['admitOption'] = (context,hero,id,text) => {
+    if (!Object.hasOwn(cards,id) || (activity!=='resting' && activity!=='confirming') || !hasGrant()) return 'inactive';
+    if (!fighterL10) return admitClassFeatCombatOption({...scope,revision:context.revision},context,catalog,hero,id,text,'dev-party-inspection');
+    const read=current();
+    if (hero!=='fighter' || !read || context.revision!==read.revision || context.runId!==scope.runId ||
+        context.mode!==scope.mode || context.policy!==scope.policy || text!==read.state.featText) return 'inactive';
+    const projected=inspectEarnedFighterL10TestParty({...scope,revision:read.revision,checkpoint:read.checkpoint},source(read),catalog);
+    return projected && !projected.fighterL10Pick ? 'admitted' : 'inactive';
+  };
   const authority = localDungeonFeatTestChoiceAuthority(storage, scope, {
     localOnly: () => (activity === 'resting' || activity === 'confirming') && current() !== null,
     option,
@@ -205,10 +278,6 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
   if (!current() || mountedStores.has(storage)) return null;
   const ownMap = view.map ? null : new DungeonMap(()=>{},()=>true,false);
   const map = view.map ?? ownMap!;
-  const source = (read: NonNullable<ReturnType<typeof current>>) => ({
-    checkpoint:read.checkpoint, context:localDungeonFeatContext(scope, read.state), phase:read.state.world.phase,
-    hasActiveBattle:false, featText:read.state.featText, party:read.state.party,
-  });
   function offers(): { checkpoint: string; projection: FeatEntryProjection } | null {
     if (activity !== 'resting') return null;
     const read = current();
@@ -219,6 +288,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     const { mode, runId, revision } = context;
     const available: FeatPickerOffer[] = [];
     for (const ledger of ledgers.ledgers) {
+      if (fighterL10 && ledger.heroId!=='fighter') continue;
       const pick = nextClassFeatOffer(ledger);
       if (!pick) continue;
       const heroId = ledger.heroId;
@@ -228,7 +298,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
       if (admitted.filter(option=>option.tier===pick.earnedTier).length !== 2) continue;
       available.push({ mode, runId, revision, heroId, heroLabel:heroId[0].toUpperCase()+heroId.slice(1), tier:pick.earnedTier,
         remaining:Math.floor(classFeatLevel(ledger.xp)!/2)-ledger.picks.length,
-        cards:admitted.map(({id,name,tier})=>({ id, label:name, tier, ...previewCards[id] })) });
+        cards:admitted.map(({id,name,tier})=>({ id, label:name, tier, ...cards[id] })) });
     }
     return { checkpoint:read.checkpoint, projection:{ kind:'opt-in-local-feats', mode, runId, revision, phase, offers:available } };
   }
@@ -261,6 +331,12 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
             const candidate = await choices.read();
             return candidate?.checkpoint===checkpoint ? candidate : null;
           } },choice);
+          if (fighterL10 && result.ok) {
+            const saved=writer.read();
+            const projected=saved && inspectEarnedFighterL10TestParty({...scope,revision:saved.revision,checkpoint:saved.checkpoint},source(saved),catalog);
+            if (saved?.revision===result.revision && projected?.fighterL10Pick===choice.candidateId)
+              fighterL10.saved(checkpoint,saved.checkpoint);
+          }
           setActivity(!result.ok && result.reason==='writeUncertain' ? 'uncertain' : 'resting');
           render();
           return result.ok ? 'saved' : result.reason==='writeUncertain' ? 'uncertain'
@@ -287,7 +363,8 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
         : activity==='uncertain' ? 'Check the saved Dungeon before retrying.' : '';
     },
     lootStatus:'',
-    describeProgression:hero=>progressionLabel(hero,CLASS_FEAT_XP_THRESHOLDS),
+    describeProgression:hero=>progressionLabel(hero,CLASS_FEAT_XP_THRESHOLDS)+
+      (hero.heroId==='fighter' && learnedFighterL10 ? ' · Level 10 feat: '+fighterL10Name(learnedFighterL10) : ''),
     passiveFeats:heroId=>heroId==='fighter'
       ? [...(learnedCleave?['Cleave']:[]),...(learnedWeaponSpecialization?[
         `Weapon Specialization: ${weaponSpecializationDetails.effect} ${weaponSpecializationDetails.targeting} ${weaponSpecializationDetails.limits}`,
@@ -301,11 +378,14 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
     if (activity === 'closed') return false;
     const read = current();
     const input = read && source(read);
-    const projection = input && projectLocalDungeonFeatParty({ ...scope, revision:input.context.revision, checkpoint:input.checkpoint },input,catalog,'dev-party-inspection');
+    const admission=input && {...scope,revision:input.context.revision,checkpoint:input.checkpoint};
+    const l10Projection=fighterL10 && input && admission && inspectEarnedFighterL10TestParty(admission,input,catalog);
+    const projection=fighterL10 ? l10Projection : input && admission && projectLocalDungeonFeatParty(admission,input,catalog,'dev-party-inspection');
     if (!read || !projection) {
       root.replaceChildren();
       return false;
     }
+    learnedFighterL10=l10Projection?.fighterL10Pick;
     learnedCleave = projection.cleave;
     learnedWeaponSpecialization = projection.weaponSpecialization;
     learnedPointBlank = projection.pointBlank;
@@ -324,7 +404,7 @@ export function mountLocalDungeonFeatTestParty(view: View, storage: LocalFeatSto
       return render();
     },
     beginEncounter(destinations: unknown) {
-      if (activity!=='resting' || dialogs.open) return null;
+      if (fighterL10 || activity!=='resting' || dialogs.open) return null;
       const read = current();
       const encounter = read && openLocalDungeonFeatTestEncounter(storage,scope,read.checkpoint,destinations,
         (requested, requestedSeed) => activity !== 'closed' && granted(requested, requestedSeed));

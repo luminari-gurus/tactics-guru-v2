@@ -367,6 +367,27 @@ export function projectLocalDungeonFeatParty(admission: BattleAdmission | null, 
   return roster && { party:roster.party, cleave:roster.cleave, pointBlank:roster.pointBlank, weaponSpecialization:roster.weaponSpecialization };
 }
 
+/**
+ * Test Party inspection only. Recognize the exact earned Fighter pair from a
+ * guarded checkpoint without issuing any combat catalog or normal admission.
+ */
+export function inspectEarnedFighterL10TestParty(admission:BattleAdmission,source:BattleSource,base:ContentCatalog) {
+  if (source.context.mode!=='local-dungeon' || source.phase!=='ready' || !fighterL8Available(source.context.mode,base)) return null;
+  const saved=decodeClassFeatSave(source.featText,source.context);
+  if (!saved.ok) return null;
+  const fighter=saved.ledgers[0], picked=fighter.picks.find(p=>p.earnedTier===10)?.candidateId;
+  const kind=picked===IMPROVED_CRITICAL.id?'improved-critical':picked===SPRING_ATTACK_CANDIDATE?'spring-attack':undefined;
+  if (picked && !kind) return null;
+  if (!picked) {
+    const offer=nextClassFeatOffer(fighter);
+    if (offer?.earnedTier!==10 ||
+      ![IMPROVED_CRITICAL.id,SPRING_ATTACK_CANDIDATE].every(id=>offer.options.some(option=>option.id===id && option.tier===10))) return null;
+  }
+  const roster=projectRoster(admission,source,base,kind,true);
+  return roster && {party:roster.party,cleave:roster.cleave,pointBlank:roster.pointBlank,
+    weaponSpecialization:roster.weaponSpecialization,fighterL10Pick:kind ? picked : undefined};
+}
+
 /** Explicit synthetic mechanics witness only; never use this for normal battle admission. */
 export function projectSyntheticFrostSnareBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
   return isEntryPhase(source) ? projectBattle(admission, source, base, 'frost-snare') : null;
