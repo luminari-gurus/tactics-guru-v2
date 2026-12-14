@@ -42,6 +42,7 @@ export type UnitState = {
   readonly haste?: 'active' | 'strikeReady';
   /** Scoped Fireball's spent encounter action, including after caster defeat. */
   readonly fireballCastRound?: number;
+  readonly cureLightWoundsCastRound?: number;
   /** Spent even after expiry or caster defeat. Synthetic Ice Storm witness only. */
   readonly iceStorm?: IceStormCast;
   /** Spent even after expiry or caster defeat. Synthetic Solid Fog witness only. */

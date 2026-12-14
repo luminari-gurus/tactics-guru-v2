@@ -1236,3 +1236,18 @@ its normal controls. Playback shows the approach, the single sword result, then 
 Reduced motion or interruption snaps to the accepted final board; the
 combat log records both movements in order in every case.
 No change to who can earn the feat or enter a real run.
+
+
+#### Ranger L10: Cure Light Wounds mechanics only (#721)
+
+The [3.5e SRD spell](https://www.d20srd.org/srd/spells/cureLightWounds.htm)
+provides touch healing; a level-10 Ranger's caster level is five. The scoped
+version heals 1d8 + 5 ordinary HP, up to the recipient's max HP. Once per
+encounter, a Ranger may use their action on themself or a wounded living
+cardinally adjacent ally in sight and retain unused movement. It never revives,
+creates temporary HP, heals outside a fight, or targets hostile creatures.
+Only the selected synthetic fixture can cast it. Preview uses no RNG; one
+accepted cast records its actual heal and spends one die. The next board slice
+will show eligible targets, capped heal range, use state, and actual HP gained
+on both input skins. Far Shot and the earned pair are separate; normal Party,
+ranked, short and live admission remain unchanged.

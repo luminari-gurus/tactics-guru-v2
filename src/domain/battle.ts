@@ -1,3 +1,4 @@
+import { CURE_LIGHT_WOUNDS, scopedCureLightWoundsProfile } from './cureLightWounds.ts';
 import { ownsSpringAttackCatalog } from './springAttackScope.ts';
 import { ownsImprovedCriticalCatalog } from './improvedCritical.ts';
 import { HASTE, hasteInEffect, scopedHasteProfile } from './haste.ts';
@@ -69,6 +70,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (!trip && (Object.hasOwn(catalog,'classFeatTrippingStrike') || catalog.abilities[TRIPPING_STRIKE.id]?.kind==='trippingStrike')) return bad;
   const entangle = scopedEntangleProfile(catalog);
   if (catalog.abilities[ENTANGLE.id]?.kind==='entangle' && !entangle) return bad;
+  const cure=scopedCureLightWoundsProfile(catalog);
+  if (!cure && (Object.hasOwn(catalog,'classFeatCureLightWounds') || Object.hasOwn(catalog.abilities,CURE_LIGHT_WOUNDS.id))) return bad;
   const barkskin = scopedBarkskinProfile(catalog);
   if (!barkskin && (Object.hasOwn(catalog,'classFeatBarkskin') || catalog.abilities[BARKSKIN.id]?.kind==='barkskin')) return bad;
   const spikes=scopedSpikeGrowthProfile(catalog);
@@ -104,7 +107,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   const map = catalog.maps[input.mapId as keyof typeof catalog.maps];
   if ((haste || fireball || iceStorm || solidFog || shieldProfile || scorchingRay || falseLifeBonus!==undefined) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='mage').length > 1) return bad;
   if ((trip || improvedCritical || springAttack) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='fighter').length > 1) return bad;
-  if ((entangle || barkskin || spikes) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
+  if ((entangle || barkskin || spikes || cure) && map.spawns.filter(spawn=>spawn.side==='heroes' && spawn.unitId==='ranger').length > 1) return bad;
   if (input.units.length !== map.spawns.length) return bad;
   const ids = new Set<number>(); const occupied = new Set<string>();
   let previous = 0;
@@ -114,7 +117,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'guarded')) unitKeys.push('guarded');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'secondWindUsed')) unitKeys.push('secondWindUsed');
     if (u !== null && typeof u === 'object' && Object.hasOwn(u, 'tauntedBy')) unitKeys.push('tauntedBy');
-    for (const field of ['frenzyStacks','frenzyRound','recklessExposure','markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','hasteCast','haste','fireballCastRound','iceStorm','solidFog','falseLifeHp','trippingStrikeUsed','springAttackUsed','prone','barkskinCastRound','barkskinFrom','spikeGrowth','spikeSlowRound']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
+    for (const field of ['frenzyStacks','frenzyRound','recklessExposure','markedBy','movementBlock','weakenedBy','healGoblinRemaining','totalDefense','mageShield','entangled','entangleUsed','scorchingRayUsed','hasteCast','haste','fireballCastRound','iceStorm','solidFog','falseLifeHp','trippingStrikeUsed','springAttackUsed','prone','barkskinCastRound','barkskinFrom','cureLightWoundsCastRound','spikeGrowth','spikeSlowRound']) if (u !== null && typeof u === 'object' && Object.hasOwn(u, field)) unitKeys.push(field);
     if (!shape(u, unitKeys) || (Object.hasOwn(u, 'guarded') && (u.guarded !== true || u.side !== 'player' || u.defId !== 'fighter')) ||
       (Object.hasOwn(u, 'totalDefense') && (u.totalDefense !== true || u.side !== 'player' || u.defId !== 'fighter' ||
         u.hp === 0 || u.hasActed !== true || u.guarded === true || input.commandCount === 0 || !scopedTotalDefenseProfile(catalog))) ||
@@ -122,6 +125,8 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
         input.outcome!=='ongoing' || input.commandCount===0 || !shape(u.mageShield,['castRound','remaining']) ||
         !isIntegerIn(u.mageShield.castRound,{min:RULE_BOUNDS.round.min,max:input.round}) ||
         (u.mageShield.remaining!==0 && u.mageShield.remaining!==1 && u.mageShield.remaining!==2))) ||
+      (Object.hasOwn(u,'cureLightWoundsCastRound') && (!cure || u.side!=='player' || u.defId!=='ranger' ||
+        input.outcome!=='ongoing' || input.commandCount===0 || !isIntegerIn(u.cureLightWoundsCastRound,{min:RULE_BOUNDS.round.min,max:input.round}))) ||
       (Object.hasOwn(u,'barkskinCastRound') && (!barkskin || u.side!=='player' || u.defId!=='ranger' ||
         input.outcome!=='ongoing' || input.commandCount===0 || !isIntegerIn(u.barkskinCastRound,{min:RULE_BOUNDS.round.min,max:input.round}))) ||
       (Object.hasOwn(u,'barkskinFrom') && (!barkskin || u.side!=='player' || u.hp===0 ||
@@ -240,9 +245,11 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
     for (const unit of units) {
       if (Boolean(unit.haste)!==(unit===expected)) return bad;
       if (unit.haste==='strikeReady' && (unit.mageShield?.castRound===input.round ||
-          unit.barkskinCastRound===input.round || unit.spikeGrowth?.castRound===input.round || unit.iceStorm?.castRound===input.round || unit.solidFog?.castRound===input.round)) return bad;
+          unit.barkskinCastRound===input.round || unit.cureLightWoundsCastRound===input.round || unit.spikeGrowth?.castRound===input.round || unit.iceStorm?.castRound===input.round || unit.solidFog?.castRound===input.round)) return bad;
     }
   }
+  if (cure && units.some(unit=>unit.cureLightWoundsCastRound===input.round &&
+    (!unit.hasActed || initiative.indexOf(unit.id)>activeIndex))) return bad;
   if (solidFog && units.some(unit=>unit.solidFog?.castRound===input.round &&
     (!unit.hasActed || initiative.indexOf(unit.id)>activeIndex))) return bad;
   if (iceStorm && units.some(unit=>unit.iceStorm?.castRound===input.round &&
@@ -316,6 +323,7 @@ function isCommand(input: unknown, catalog: ContentCatalog): input is Command {
     return input.type==='useAbility' && input.abilityId==='ability:basic_attack' && input.hasteStrike===true &&
       unitId(input.unitId) && shape(input.target,['unitId']) && unitId(input.target.unitId);
   if (!shape(input, ['type','unitId','abilityId','target']) || input.type !== 'useAbility' || !unitId(input.unitId) || !prefixedId(input.abilityId, 'ability')) return false;
+  if (input.abilityId===CURE_LIGHT_WOUNDS.id && !scopedCureLightWoundsProfile(catalog)) return false;
   return (shape(input.target, ['missileTargets']) && isDenseArray(input.target.missileTargets, 5) && input.target.missileTargets.length > 0 && input.target.missileTargets.every(unitId)) || (shape(input.target, ['unitId']) && unitId(input.target.unitId)) || (shape(input.target, ['cell']) && cell(input.target.cell));
 }
 /** Foundation intent preview only: NOT movement/ability legality or resolution. No RNG access. */
