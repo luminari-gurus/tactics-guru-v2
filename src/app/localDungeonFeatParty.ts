@@ -24,7 +24,7 @@ import { localDungeonFeatContext, localDungeonFeatTestChoiceAuthority, localDung
   type LocalFeatStorage, type LocalFeatTestGrant } from '../persistence/localDungeonFeatAuthority';
 import { FALSE_LIFE_CANDIDATE } from '../domain/falseLife';
 import { SCORCHING_RAY_CANDIDATE } from '../domain/scorchingRay';
-import { isLocalDungeonFeatTestDepth, openLocalDungeonFeatFighterL10TestEncounter, openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
+import { createFighterL10TestEncounterLifecycle, isLocalDungeonFeatTestDepth, openLocalDungeonFeatTestEncounter } from '../persistence/localDungeonFeatEncounter';
 import type { BattleDialogs } from '../ui/dialogs';
 import { renderDungeon, type DungeonPresentationMap, type DungeonPresentationSession } from '../ui/dungeon';
 import { DungeonMap } from '../ui/dungeonMap';
@@ -193,30 +193,11 @@ type FighterL10ChoiceWitness = {
  */
 export function createLocalDungeonFeatFighterL10ChoiceWitness(storage:LocalFeatStorage, expected:LocalDungeonFeatScope,
   checkpoint:string, granted:LocalFeatTestGrant) {
-  if (import.meta.env.DEV!==true || !checkpoint) return null;
+  const lifecycle=createFighterL10TestEncounterLifecycle(storage,expected,checkpoint,granted);
+  if (!lifecycle) return null;
   const scope=Object.freeze({...expected});
-  const origin=localDungeonFeatTestRevisions(storage,scope)?.read();
-  if (origin?.checkpoint!==checkpoint) return null;
-  const context=localDungeonFeatContext(scope,origin.state);
-  const source={checkpoint,context,phase:origin.state.world.phase,hasActiveBattle:false,
-    featText:origin.state.featText,party:origin.state.party};
-  const projected=inspectEarnedFighterL10TestParty({...scope,revision:context.revision,checkpoint},source,catalog);
-  if (!projected || projected.fighterL10Pick) return null;
-  let savedCheckpoint:string|undefined, reloaded=false;
-  const witness:FighterL10ChoiceWitness={
-    allows:candidate=>candidate===(savedCheckpoint??checkpoint),
-    saved(before,after) { if (!savedCheckpoint && before===checkpoint) savedCheckpoint=after; },
-  };
-  const mount=(view:View)=>{
-    const host=mountTestParty(view,storage,scope,granted,witness);
-    if (host && savedCheckpoint) reloaded=true;
-    return host && {refresh:host.refresh,dispose:host.dispose};
-  };
-  return Object.assign(mount,{openNextEncounter(destinations:unknown) {
-    if (!reloaded || !savedCheckpoint || mountedStores.has(storage)) return null;
-    return openLocalDungeonFeatFighterL10TestEncounter(storage,scope,savedCheckpoint,destinations,granted);
-  }});
-
+  const mount=(view:View)=>lifecycle.mount(()=>mountTestParty(view,storage,scope,granted,lifecycle.witness));
+  return Object.assign(mount,{openNextEncounter:lifecycle.open});
 }
 
 /**

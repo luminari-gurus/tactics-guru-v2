@@ -140,7 +140,10 @@ it.each([[IMPROVED_CRITICAL.id,'Improved Critical','Spring Attack'],[SPRING_ATTA
   allowed=false;expect(witness(view)).toBeNull();allowed=true;
   expect(bytes()).toEqual(saved);
 
-  expect(witness.openNextEncounter(path)).toBeNull();
+  // The detached callable is owned by persistence, not by the Party wrapper.
+  const openPostPick=witness.openNextEncounter;
+  expect(openPostPick(path)).toBeNull();
+  expect(bytes()).toEqual(saved);
   let special=witness(view);assert(special);
   expect(special).not.toHaveProperty('beginEncounter');
   expect(otherWitness(view)).toBeNull();
@@ -167,8 +170,10 @@ it.each([[IMPROVED_CRITICAL.id,'Improved Critical','Spring Attack'],[SPRING_ATTA
   expect(reloaded.ledgers[0].picks.filter(pick=>pick.earnedTier===10)).toHaveLength(1);
   expect(reloaded.ledgers.slice(1)).toEqual(ledgers.ledgers.slice(1));
   const chosen=bytes();
+  expect(openPostPick(path)).toBeNull();
   special.dispose();
-  expect(witness.openNextEncounter(path)).toBeNull();
+  expect(openPostPick(path)).toBeNull();
+  expect(bytes()).toEqual(chosen);
   expect(mount()).toBeNull();
   expect(mountL10(selected.checkpoint)).toBeNull();
   expect(otherWitness(view)).toBeNull();
@@ -185,7 +190,8 @@ it.each([[IMPROVED_CRITICAL.id,'Improved Critical','Spring Attack'],[SPRING_ATTA
   expect(openLocalDungeonFeatTestEncounter(target.storage,scope,selected.checkpoint,path,grant)).toBeNull();
   expect(openLocalDungeonFeatL10EarnTestEncounter(target.storage,scope,selected.checkpoint,path,grant)).toBeNull();
   expect(bytes()).toEqual(chosen);
-  expect(witness.openNextEncounter(path)).toBeNull();
+  expect(openPostPick(path)).toBeNull();
+  expect(bytes()).toEqual(chosen);
   special.dispose();dialogs.dispose();
 
   const postPick=JSON.parse(readFileSync('tests/fixtures/encounters/fighter-l10-seed110-floor9.json','utf8')) as
@@ -195,7 +201,7 @@ it.each([[IMPROVED_CRITICAL.id,'Improved Critical','Spring Attack'],[SPRING_ATTA
   expect(otherWitness.openNextEncounter(path)).toBeNull();
   allowed=false;expect(witness.openNextEncounter(path)).toBeNull();allowed=true;
   expect(witness.openNextEncounter(path.slice(0,-1))).toBeNull();
-  const battle=witness.openNextEncounter(path);assert(battle);
+  const battle=openPostPick(path);assert(battle);
   expect([battle.initial.seed,battle.kind]).toEqual([fight.seed,fight.kind]);
   expect(ownsImprovedCriticalCatalog(battle.catalog)).toBe(l10Id===IMPROVED_CRITICAL.id);
   expect(ownsSpringAttackCatalog(battle.catalog)).toBe(l10Id===SPRING_ATTACK_CANDIDATE);

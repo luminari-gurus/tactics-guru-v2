@@ -6,7 +6,7 @@ import { dungeonContent } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
 import type { ContentCatalog } from '../content/types';
 import { runEnemyTurn } from '../domain/ai';
-import { projectClassFeatBattle, projectEarnedFighterL10TestBattle } from '../domain/classFeatBattle';
+import { inspectEarnedFighterL10TestParty, projectClassFeatBattle, projectEarnedFighterL10TestBattle } from '../domain/classFeatBattle';
 import { projectClassFeatHero } from '../domain/classFeatHeroProjection';
 import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
@@ -158,10 +158,61 @@ export function openLocalDungeonFeatL10EarnTestEncounter(storage: LocalFeatStora
   return openEncounter(storage, expected, checkpoint, destinations, earnL10Witness, localTestOnly);
 }
 
-/** Called only by the test Party's selected-and-remounted checkpoint witness. */
-export function openLocalDungeonFeatFighterL10TestEncounter(storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
-  checkpoint:string,destinations:unknown,localTestOnly:LocalFeatTestGrant) {
-  return openEncounter(storage,expected,checkpoint,destinations,afterFighterL10Witness,localTestOnly);
+/**
+ * The only floor-nine test entry owns the whole Party lifecycle. The raw
+ * encounter opener stays private; a checkpoint and grant alone cannot open it.
+ */
+export function createFighterL10TestEncounterLifecycle(storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
+  checkpoint:string,granted:LocalFeatTestGrant) {
+  if (import.meta.env.DEV!==true || !checkpoint) return null;
+  const scope=Object.freeze({...expected});
+  const writer=localDungeonFeatTestRevisions(storage,scope);
+  const origin=writer?.read();
+  if (!writer || origin?.checkpoint!==checkpoint) return null;
+  function inspect(read:NonNullable<typeof origin>) {
+    const context=localDungeonFeatContext(scope,read.state);
+    const input={checkpoint:read.checkpoint,context,phase:read.state.world.phase,hasActiveBattle:false,
+      featText:read.state.featText,party:read.state.party};
+    return inspectEarnedFighterL10TestParty({...scope,revision:read.revision,checkpoint:read.checkpoint},input,dungeonContent.catalog);
+  }
+  const before=inspect(origin);
+  if (!before || before.fighterL10Pick) return null;
+  let active=false, disposedReload=false, selected:string|undefined;
+  const witness={
+    allows:(candidate:string)=>candidate===(selected??checkpoint),
+    saved(previous:string,next:string) {
+      if (!active || selected || previous!==checkpoint) return;
+      const saved=writer.read();
+      if (saved?.checkpoint===next && saved.revision===origin.revision+1 && inspect(saved)?.fighterL10Pick) selected=next;
+    },
+  };
+  return {
+    witness,
+    mount(create:()=>{refresh():boolean;dispose():void}|null) {
+      if (active) return null;
+      const current=writer.read();
+      if (!current || !witness.allows(current.checkpoint)) return null;
+      const host=create();
+      if (!host) return null;
+      const isReload=selected!==undefined;
+      let disposed=false;
+      active=true;
+      return {
+        refresh:host.refresh,
+        dispose() {
+          if (disposed) return;
+          host.dispose();
+          disposed=true;active=false;
+          if (isReload) disposedReload=true;
+        },
+      };
+    },
+    open(destinations:unknown) {
+      if (active || !disposedReload || !selected) return null;
+      return openEncounter(storage,scope,selected,destinations,afterFighterL10Witness,
+        (request,seed)=>!active && disposedReload && granted(request,seed));
+    },
+  };
 }
 
 function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScope, checkpoint: string,
