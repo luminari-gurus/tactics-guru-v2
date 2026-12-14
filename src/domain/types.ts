@@ -65,6 +65,8 @@ export type UnitState = {
   readonly spikeSlowRound?: number;
   /** Set after the single scoped attempt, whether won or resisted. */
   readonly trippingStrikeUsed?: true;
+  /** Scoped compound sword attack, once per encounter. */
+  readonly springAttackUsed?: true;
   /** Enemy is prone until entering its next turn; source death does not undo a completed trip. */
   readonly prone?: { readonly sourceId: number; readonly castRound: number };
   /** One living opposing Shaman; expires at this target's next accepted turn end. */
@@ -82,6 +84,7 @@ export interface BattleState {
 /** Ability identities are syntactic intent; validated content defines available profiles. */
 export type { AbilityId } from '../content/types.ts';
 export type Command =
+  | ({ readonly type: 'springAttack' } & import('./springAttack.ts').SpringAttackIntent)
   | { readonly type: 'move'; readonly unitId: number; readonly to: CellPosition }
   | { readonly type: 'drinkDraught'; readonly unitId: number }
   | { readonly type: 'useAbility'; readonly unitId: number; readonly abilityId: AbilityId;
@@ -91,7 +94,7 @@ export type Command =
 export type RejectionReason = 'malformedCommand' | 'invalidState' | 'battleOver' | 'commandLimit' | 'unknownUnit' |
   'unitDefeated' | 'notActiveUnit' | 'alreadyMoved' | 'outOfBounds' | 'sameCell' | 'notWalkable' |
   'occupied' | 'unreachable' | 'unsafePushElevation' | 'alreadyActed' | 'unknownAbility' | 'abilityNotOwned' |
-  'wrongTargetKind' | 'missingTarget' | 'targetDefeated' | 'sameSide' | 'outOfRange' | 'blockedLos' | 'noVegetation' | 'noEntangleTargets' | 'blockedBlastCenter' | 'blockedFogCenter' | 'spikeGrowthMoveFirst' | 'wrongMissileCount' | 'targetsTooFarApart' |
+  'wrongTargetKind' | 'missingTarget' | 'targetDefeated' | 'sameSide' | 'outOfRange' | 'blockedLos' | 'noVegetation' | 'noEntangleTargets' | 'blockedBlastCenter' | 'blockedFogCenter' | 'spikeGrowthMoveFirst' | 'springAttackHazard' | 'springAttackBudget' | 'wrongMissileCount' | 'targetsTooFarApart' |
   'fullHealth' | 'useExhausted' | 'selfTargetRequired' | 'tauntedTargetRequired' | 'alreadyImmobilized' | 'alreadyProne' | 'immobilized' | 'ineligibleAlly' | 'immune' | 'noDraught';
 export type Rejection = { readonly ok: false; readonly reason: RejectionReason };
 export type CommandPreview = { readonly ok: true; readonly command: Command } | Rejection;

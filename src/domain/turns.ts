@@ -1,7 +1,7 @@
 import { advanceBattleTurn } from './turnTransition';
 import type { ContentCatalog, MapId } from '../content/types';
 import { contentVersion, previewCommand, readBattleState, readReplay, type ReplayRead } from './battle';
-import { resolveAttack } from './combat';
+import { resolveAttack, resolveSpringAttack } from './combat';
 import { canonical } from './contentIdentity';
 import { D20_SIDES, RNG_VERSION, RULES_VERSION, RULE_BOUNDS, STATE_FORMAT_VERSION } from './constants';
 import { moveUnit } from './grid';
@@ -67,7 +67,7 @@ export function dispatch(state: unknown, input: unknown, catalog: ContentCatalog
       units: snapshot.units.map(unit => unit.id === actor.id ? { ...unit, hp, hasActed: true } : unit) },
       events: [{ type: 'healed', unitId: actor.id, healing, hp }] };
   }
-  const resolve = { move: moveUnit, useAbility: resolveAttack, endTurn }[intent.command.type];
+  const resolve = { move: moveUnit, useAbility: resolveAttack, springAttack: resolveSpringAttack, endTurn }[intent.command.type];
   return resolve(state, intent.command, catalog);
 }
 

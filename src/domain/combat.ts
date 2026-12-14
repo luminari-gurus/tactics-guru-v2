@@ -1,6 +1,7 @@
 import { recklessCharge } from '../content/abilities';
 import { moveUnit, previewMove, previewMovement, type MovePreview } from './grid';
 import { activeHaste, scopedHasteProfile } from './haste';
+import { planSpringAttack } from './springAttack';
 import { improvedCriticalThreatMin } from './improvedCritical';
 import { planSolidFog, scopedSolidFogProfile } from './solidFog';
 import { planIceStorm, rollIceStorm, scopedIceStormProfile } from './iceStorm';
@@ -185,6 +186,45 @@ function rollStrike(snapshot: BattleState, preview: HostileAttackPreview, rng: B
   }
   const packet=absorbDamage(snapshot.units.find(unit=>unit.id===preview.targetId)!,damage);
   return {preview,roll,total,result,damage,packet,hp:packet.health.hp,rng:nextRng};
+}
+
+/** Commit both planned legs and exactly one sword roll as one accepted intent. */
+export function resolveSpringAttack(state:unknown,input:unknown,catalog:ContentCatalog):CommandResult {
+  const intent=previewCommand(state,input,catalog);
+  if (!intent.ok) return intent;
+  const {command}=intent;
+  if (command.type!=='springAttack') return {ok:false,reason:'malformedCommand'};
+  const checked=readBattleState(state,catalog);
+  if (!checked.ok) return checked;
+  const snapshot=checked.state, actor=snapshot.units.find(u=>u.id===command.unitId)!;
+  const plan=planSpringAttack(snapshot,command,catalog,actor.springAttackUsed===true);
+  if (!plan.ok) return plan;
+  let strike:ReturnType<typeof rollStrike>;
+  try {strike=rollStrike(snapshot,plan.strike,snapshot.rng);}
+  catch {return {ok:false,reason:'invalidState'};}
+  const {unitId,retreat,targetId}=command;
+  const {roll,total,result,packet,hp,preview:{bonus,armorClass,bonusBreakdown,markBonus}}=strike;
+  const events:BattleEvent[]=[
+    {type:'moved',unitId,path:plan.approach.path},
+    {type:'abilityUsed',unitId,abilityId:plan.strike.command.abilityId,target:{unitId:targetId}},
+    {type:'attackRolled',unitId,targetId,natural:roll.value,bonus,total,armorClass,result,
+      ...(bonusBreakdown ? {bonusBreakdown} : {})},
+  ];
+  let units=snapshot.units.map(unit=>{
+    if (unit.id===unitId) return {...unit,cell:retreat,hasMoved:true,hasActed:true,springAttackUsed:true as const};
+    if (unit.id!==targetId) return unit;
+    const updated=clearDefeatedDefenses({...unit,...packet.health});
+    return markBonus ? removeMark(updated) : updated;
+  });
+  if (markBonus) events.push({type:'markConsumed',unitId:targetId,sourceId:snapshot.units.find(unit=>unit.id===targetId)!.markedBy!});
+  appendDamage(events,plan.strike,packet);
+  if (hp===0) events.push({type:'defeated',unitId:targetId});
+  units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
+  events.push({type:'moved',unitId,path:plan.retreat.path});
+  const outcome=units.some(u=>u.side==='enemy' && u.hp>0) ? 'ongoing' : 'playerWin';
+  if (outcome!=='ongoing') events.push({type:'battleEnded',outcome});
+  return {ok:true,state:{...snapshot,units:releaseTerminalScopedEffects(units,outcome),rng:strike.rng,
+    outcome,commandCount:snapshot.commandCount+1},events};
 }
 
 /** Ordinary attacks never end a turn. Scoped Ray damage or a Cleave follow-up is staged before committing. */

@@ -1217,3 +1217,12 @@ No accepted command, turn/use marker, picker, or player rollout is added.
 Next: an atomic learned, scoped action and deterministic replay, then
 accessible board review of both routes. Keep the tier closed until the
 whole pair and natural L10 journey qualify.
+
+The separate synthetic execution witness issues an exact learned permit and
+only then accepts the compound intent. One accepted command commits the two
+validated moves and one sword roll; a miss still retreats and spends both
+budgets plus the encounter use. A lethal final strike leaves the planned
+retreat in the transcript before battle end. The Basic Attack uses normal
+attack math and damage without creating a Cleave or Haste follow-up. If
+either leg is unavailable or dangerous, nothing is spent or rolled.
+The board controls, real earned tier and natural journey are still gated.
