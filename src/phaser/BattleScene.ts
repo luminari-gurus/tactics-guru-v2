@@ -1,3 +1,4 @@
+import { playSpringAttack, springAttackFrames } from './springAttackPlayback';
 import { showSpringAttackReview } from '../ui/springAttackReview';
 import { routeHref } from '../app/routes';
 import { testingProgress } from '../ui/testingProgress';
@@ -116,7 +117,7 @@ export class BattleScene extends Phaser.Scene {
     let defeatLog: string | undefined;
     let live=true,ready=false,outcomeShown=false,initialFit=true,skin:CombatSkin=resolveCombatControlsSkin();
     let keepRadialDuringDialog=false;
-    let movingPresentation=false,planInFlight=false,planInterrupted=false;
+    let movingPresentation=false,planInFlight=false,planInterrupted=false,springPlaybackActive=false;
     let presentationStart:Presentation['before']|null=null;
     let threatState: typeof session.state | null=null, threatIds: readonly number[]=[], threats: readonly Threat[] | null=null;
     let hovered:CellPosition|null=null;
@@ -278,7 +279,7 @@ export class BattleScene extends Phaser.Scene {
       zoom:(factor:number,anchor:Point)=>{const now=performance.now();if(board.zoom(factor,anchor))measurements.interaction('zoom',now);},
       hold:(point:Point)=>{
         // Plan destination and follow-up picking use the same selection path on release.
-        if(!radialMode() || selection.planning)return false;
+        if(springPlaybackActive || !radialMode() || selection.planning)return false;
         const cell=board.cellAt(point);if(!cell)return false;
         // Aiming changes the legend; keep that text scrollable in its current
         // space so its own reflow cannot cancel the gesture through fit().
@@ -295,24 +296,30 @@ export class BattleScene extends Phaser.Scene {
     },()=>({width:this.scale.width,height:this.scale.height}),point=>ready && !initialFit && !dialogs.open
       && point.x>=region.x && point.x<region.x+region.width && point.y>=region.y && point.y<region.y+region.height,
     {reducedMotion:()=>matchMedia('(prefers-reduced-motion: reduce)').matches});
-    const present=async(step:Presentation|null,followPlan=false,staticFinal=false)=>{
+    const present=async(step:Presentation|null,followPlan=false,springAttack=false)=>{
       if(!step){refresh();return;}
       presentationStart=step.before;
       if(followPlan){planInFlight=true;planInterrupted=false;}
       clear(followPlan);selection.selectedCell=null;removeInput.reset();hud.append(step.before, step.events);audio.present(step.token,step.events);
+      const frames=springAttack && !matchMedia('(prefers-reduced-motion: reduce)').matches ? springAttackFrames(step) : [];
+      springPlaybackActive=frames.length>0;
       // Capture the accepted result before the final animation and the asynchronous save.
       if (step.after.outcome === 'playerLoss' && this.host?.rememberDefeat) {
         defeatLog = serializeBattleLog(hud.logSnapshot(), __BUILD_INFO__, step.after.versions);
         this.host.rememberDefeat(defeatLog);
       }
       refresh();
-      // The compound command is atomic. Until two-leg animation is supported,
-      // show the exact final board, not a misleading one-leg move animation.
-      animation=staticFinal ? {done:Promise.resolve(),cancel:()=>{}} : board.animate(step.before,step.after,step.events);
+      // Keep a single presentation token/input lock across the three view frames.
+      // For reduced motion or skipped frames, refresh shows the accepted final snapshot.
+      animation=frames.length ? playSpringAttack(frames,frame=>{
+        presentationStart=frame.before;
+        return board.animate(frame.before,frame.after,frame.events);
+      },()=>live && !document.hidden) : springAttack ? {done:Promise.resolve(),cancel:()=>{}} :
+        board.animate(step.before,step.after,step.events);
       const moving=step.events.some(event=>event.type==='moved' || event.type==='pushed');movingPresentation=moving;
       if(moving)measurements.workload('move',performance.now());
       // Suspension may finish presentation early, but never resolve the command again.
-      await animation.done;if(!live)return;animation=null;
+      await animation.done;if(!live)return;animation=null;springPlaybackActive=false;
       if(moving)measurements.workload('move',performance.now(),0);movingPresentation=false;
       presentationStart=null;
       session.finishPresentation(step.token);cursor=session.active.cell;
