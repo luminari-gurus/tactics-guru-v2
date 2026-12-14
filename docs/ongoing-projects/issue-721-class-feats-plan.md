@@ -309,7 +309,7 @@ public flag, ranked identity, active save/resume or browser journey is added.
 
 ### Isolated local Party and chooser
 
-The explicit [development host](../../src/app/localDungeonFeatParty.ts) mounts
+The explicit [development host](../../src/persistence/localDungeonFeatEncounter.ts) mounts
 the existing Dungeon Party, character sheet and chooser from the freshly
 decoded tagged checkpoint. It accepts one mount per issued disposable store;
 the exact grant/seed and resting state are required. It suppresses choices

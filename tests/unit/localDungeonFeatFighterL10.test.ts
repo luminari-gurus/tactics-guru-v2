@@ -1,14 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, assert, expect, it, vi } from 'vitest';
-import { createLocalDungeonFeatFighterL10ChoiceWitness, mountLocalDungeonFeatTestParty } from '../../src/app/localDungeonFeatParty';
+import { createLocalDungeonFeatFighterL10ChoiceWitness, mountLocalDungeonFeatTestParty } from '../../src/persistence/localDungeonFeatEncounter';
 import { dungeonContent } from '../../src/content/dungeon';
+import { runEnemyTurn } from '../../src/domain/ai';
+import { dispatch, replayCommandSequence } from '../../src/domain/turns';
+import type { BattleEvent, Command } from '../../src/domain/types';
 import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { CLASS_FEAT_PROGRESSION_VERSION, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
 import { decodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { hashCanonical } from '../../src/domain/contentIdentity';
-import { IMPROVED_CRITICAL } from '../../src/domain/improvedCritical';
-import { SPRING_ATTACK_CANDIDATE } from '../../src/domain/springAttackScope';
+import { IMPROVED_CRITICAL, ownsImprovedCriticalCatalog } from '../../src/domain/improvedCritical';
+import { SPRING_ATTACK_CANDIDATE, ownsSpringAttackCatalog } from '../../src/domain/springAttackScope';
 import { TRIPPING_STRIKE_CANDIDATE, scopedTrippingStrikeProfile } from '../../src/domain/trippingStrike';
 import { WEAPON_SPECIALIZATION, ownsWeaponSpecializationCatalog } from '../../src/domain/weaponSpecialization';
 import { createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
@@ -32,7 +35,7 @@ const scope={mode:'local-dungeon',policy:CLASS_FEAT_PROGRESSION_VERSION,runId:'d
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
 
 it.each([[IMPROVED_CRITICAL.id,'Improved Critical','Spring Attack'],[SPRING_ATTACK_CANDIDATE,'Spring Attack','Improved Critical']] as const)(
-  'selects, saves and remounts exactly earned Fighter L10 %s from XP zero',async(l10Id,label,otherLabel)=>{
+  'earns Fighter L10 %s from XP zero and replays its first real victory after selecting and reloading',async(l10Id,label,otherLabel)=>{
   const receipt=JSON.parse(readFileSync('tests/fixtures/encounters/fighter-l10-seed110.json','utf8')) as {
     seed:number;weaponSpecializationDigest:string;battles:BattleReceipt[];
   };
@@ -137,6 +140,10 @@ it.each([[IMPROVED_CRITICAL.id,'Improved Critical','Spring Attack'],[SPRING_ATTA
   allowed=false;expect(witness(view)).toBeNull();allowed=true;
   expect(bytes()).toEqual(saved);
 
+  // The detached callable is owned by persistence, not by the Party wrapper.
+  const openPostPick=witness.openNextEncounter;
+  expect(openPostPick(path)).toBeNull();
+  expect(bytes()).toEqual(saved);
   let special=witness(view);assert(special);
   expect(special).not.toHaveProperty('beginEncounter');
   expect(otherWitness(view)).toBeNull();
@@ -163,11 +170,18 @@ it.each([[IMPROVED_CRITICAL.id,'Improved Critical','Spring Attack'],[SPRING_ATTA
   expect(reloaded.ledgers[0].picks.filter(pick=>pick.earnedTier===10)).toHaveLength(1);
   expect(reloaded.ledgers.slice(1)).toEqual(ledgers.ledgers.slice(1));
   const chosen=bytes();
+  expect(openPostPick(path)).toBeNull();
   special.dispose();
+  expect(openPostPick(path)).toBeNull();
+  expect(bytes()).toEqual(chosen);
   expect(mount()).toBeNull();
   expect(mountL10(selected.checkpoint)).toBeNull();
   expect(otherWitness(view)).toBeNull();
+  allowed=false;expect(witness(view)).toBeNull();allowed=true;
+  expect(openPostPick(path)).toBeNull();
+  expect(bytes()).toEqual(chosen);
   special=witness(view);assert(special);
+  expect(special.refresh()).toBe(true);
   button('dungeon-hero-fighter')!.click();
   const sheet=dialog.querySelector('.dungeon-sheet')?.textContent;
   expect(sheet).toContain('Level 10 feat: '+label);
@@ -180,5 +194,58 @@ it.each([[IMPROVED_CRITICAL.id,'Improved Critical','Spring Attack'],[SPRING_ATTA
   expect(openLocalDungeonFeatTestEncounter(target.storage,scope,selected.checkpoint,path,grant)).toBeNull();
   expect(openLocalDungeonFeatL10EarnTestEncounter(target.storage,scope,selected.checkpoint,path,grant)).toBeNull();
   expect(bytes()).toEqual(chosen);
+  expect(openPostPick(path)).toBeNull();
+  expect(bytes()).toEqual(chosen);
   special.dispose();dialogs.dispose();
+
+  const postPick=JSON.parse(readFileSync('tests/fixtures/encounters/fighter-l10-seed110-floor9.json','utf8')) as
+    Record<string,{seed:number;kind:string;path:number[];commands:Command[];digest:string;checkpoint:string}>;
+  const fight=postPick[l10Id];
+  expect(fight.path).toEqual(path);
+  expect(otherWitness.openNextEncounter(path)).toBeNull();
+  allowed=false;expect(witness.openNextEncounter(path)).toBeNull();allowed=true;
+  expect(witness.openNextEncounter(path.slice(0,-1))).toBeNull();
+  const battle=openPostPick(path);assert(battle);
+  expect([battle.initial.seed,battle.kind]).toEqual([fight.seed,fight.kind]);
+  expect(ownsImprovedCriticalCatalog(battle.catalog)).toBe(l10Id===IMPROVED_CRITICAL.id);
+  expect(ownsSpringAttackCatalog(battle.catalog)).toBe(l10Id===SPRING_ATTACK_CANDIDATE);
+  expect(ownsWeaponSpecializationCatalog(battle.catalog)).toBe(true);
+  let state=battle.initial;
+  const full:Command[]=[], events:BattleEvent[]=[];
+  const settleEnemyTurns=()=>{
+    while(state.outcome==='ongoing'){
+      const actor=state.units.find(unit=>unit.id===state.initiative[state.activeIndex])!;
+      if(actor.side==='player')break;
+      const turn=runEnemyTurn(state,actor.id,battle.catalog);assert(turn.ok);
+      full.push(...turn.commands);events.push(...turn.events);state=turn.state;
+    }
+  };
+  settleEnemyTurns();
+  let springUses=0;
+  for(const command of fight.commands){
+    const result=dispatch(state,command,battle.catalog);assert(result.ok);
+    if(command.type==='springAttack'){
+      springUses++;
+      expect(result.events.filter(event=>event.type==='moved').map(event=>event.path.at(-1))).toEqual([command.approach,command.retreat]);
+      expect(result.events.filter(event=>event.type==='attackRolled')).toHaveLength(1);
+      expect(result.state.units.find(unit=>unit.id===command.unitId)?.cell).toEqual(command.retreat);
+    }
+    full.push(command);events.push(...result.events);state=result.state;settleEnemyTurns();
+  }
+  expect(springUses).toBe(l10Id===SPRING_ATTACK_CANDIDATE?1:0);
+  if(l10Id===IMPROVED_CRITICAL.id)expect(events).toEqual(expect.arrayContaining([expect.objectContaining({
+    type:'attackRolled',unitId:1,natural:19,result:'critical',
+  })]));
+  expect(state.outcome).toBe('playerWin');
+  expect(replayCommandSequence(battle.initial,full,battle.catalog)).toMatchObject({ok:true,state,events});
+  expect(await battle.finish([])).toBe('invalidVictory');
+  allowed=false;expect(await battle.finish(fight.commands)).toBe('notAdmitted');allowed=true;
+  expect(bytes()).toEqual(chosen);
+  expect(await battle.finish(fight.commands)).toBe('committed');
+  expect(await battle.finish(fight.commands)).toBe('stale');
+  expect(witness.openNextEncounter(path)).toBeNull();
+  const finished=read();
+  expect([finished.state.world.depth,finished.checkpoint,digest()]).toEqual([9,fight.checkpoint,fight.digest]);
+  expect(finished.state.party[0].xp).toBe(1875);
+  expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(chosen.find(([key])=>key===DUNGEON_KEYS.primary)?.[1]);
 },20_000);
