@@ -30,28 +30,35 @@ import { isDenseArray } from '../domain/validation';
 import { localDungeonFeatContext, localDungeonFeatTestRevisions, type LocalFeatStorage, type LocalFeatTestGrant } from './localDungeonFeatAuthority';
 
 const maxApproachSteps = 128, maxPlayerCommands = 512;
-// Development only; leave the first L8 checkpoint resting.
-const maxDepth = 6;
-const maxEntryXpExclusive = CLASS_FEAT_XP_THRESHOLDS[7];
-const maxAwardXpExclusive = CLASS_FEAT_XP_THRESHOLDS[8];
+const defaultWitness = { depth:6, entryXpExclusive:CLASS_FEAT_XP_THRESHOLDS[7],
+  awardXpExclusive:CLASS_FEAT_XP_THRESHOLDS[8] } as const;
+// A separate test entry can prove actual victories up to an earned L10
+// checkpoint. It deliberately cannot enter after the first L10 award.
+const earnL10Witness = { depth:8, entryXpExclusive:CLASS_FEAT_XP_THRESHOLDS[9],
+  awardXpExclusive:CLASS_FEAT_XP_THRESHOLDS[10] } as const;
+type WitnessBounds = typeof defaultWitness | typeof earnL10Witness;
+
+function withinDepth(world: LocalDungeonFeatSnapshot['world'], bounds: WitnessBounds) {
+  return world.depth >= 1 && world.depth <= bounds.depth && world.depth === world.floors.length;
+}
 
 export function isLocalDungeonFeatTestDepth(world: LocalDungeonFeatSnapshot['world']) {
-  return world.depth >= 1 && world.depth <= maxDepth && world.depth === world.floors.length;
+  return withinDepth(world, defaultWitness);
 }
 
-function isLocalDungeonFeatTestApproach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown): destinations is unknown[] {
-  return snapshot.world.phase === 'ready' && isLocalDungeonFeatTestDepth(snapshot.world) &&
-    !snapshot.party.some(h => h.xp >= maxEntryXpExclusive) && isDenseArray(destinations, maxApproachSteps) && destinations.length > 0;
+function isLocalDungeonFeatTestApproach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown, bounds: WitnessBounds): destinations is unknown[] {
+  return snapshot.world.phase === 'ready' && withinDepth(snapshot.world, bounds) &&
+    !snapshot.party.some(h => h.xp >= bounds.entryXpExclusive) && isDenseArray(destinations, maxApproachSteps) && destinations.length > 0;
 }
 
-function isLocalDungeonFeatTestAward(snapshot: LocalDungeonFeatSnapshot, xp: number) {
-  return !snapshot.party.some(hero => hero.hp > 0 && hero.xp + xp >= maxAwardXpExclusive);
+function isLocalDungeonFeatTestAward(snapshot: LocalDungeonFeatSnapshot, xp: number, bounds: WitnessBounds) {
+  return !snapshot.party.some(hero => hero.hp > 0 && hero.xp + xp >= bounds.awardXpExclusive);
 }
 
 // The checkpoint is already decoded and admitted. Only deterministic query
 // patches enter this preview; it never constructs or saves an active world.
-function approach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown) {
-  if (!isLocalDungeonFeatTestApproach(snapshot, destinations)) return null;
+function approach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown, bounds: WitnessBounds) {
+  if (!isLocalDungeonFeatTestApproach(snapshot, destinations, bounds)) return null;
   let world = snapshot.world;
   for (const [index, destination] of destinations.entries()) {
     if (typeof destination !== 'number' || !Number.isSafeInteger(destination) || world.revision === Number.MAX_SAFE_INTEGER) return null;
@@ -64,7 +71,7 @@ function approach(snapshot: LocalDungeonFeatSnapshot, destinations: unknown) {
     world = { ...world, ...step.patch };
     if (step.kind === 'stairs') {
       // Only a new downward arrival within the dev witness may lead to combat.
-      if (step.direction !== 'descend' || depth >= maxDepth) return null;
+      if (step.direction !== 'descend' || depth >= bounds.depth) return null;
       const arrival = planDungeonStairArrival(world, step.direction, revision);
       if (!arrival.ok) return null;
       const next = arrival.patch.floors[depth];
@@ -105,7 +112,7 @@ function replayVictory(initial: BattleState, catalog: ContentCatalog, commands: 
   return state.outcome === 'playerWin' ? state : null;
 }
 
-function restingVictory(scope: LocalDungeonFeatScope, snapshot: LocalDungeonFeatSnapshot, entry: ContactPreview, battle: BattleState, xp: number) {
+function restingVictory(scope: LocalDungeonFeatScope, snapshot: LocalDungeonFeatSnapshot, entry: ContactPreview, battle: BattleState, xp: number, bounds: WitnessBounds) {
   const { world, contact } = entry;
   if (world.revision === Number.MAX_SAFE_INTEGER) return null;
   const context = localDungeonFeatContext(scope, snapshot);
@@ -117,7 +124,7 @@ function restingVictory(scope: LocalDungeonFeatScope, snapshot: LocalDungeonFeat
     const hp = battle.units.find(unit => unit.side === 'player' && unit.defId === hero.heroId)?.hp ?? 0;
     const before = projectClassFeatHero(hero, hero.heroId, dungeonContent.catalog);
     const award = awardClassFeatXp(prior.ledgers[index], xp, hp > 0);
-    if (!before || !award.ok || award.ledger.xp >= maxAwardXpExclusive) return null;
+    if (!before || !award.ok || award.ledger.xp >= bounds.awardXpExclusive) return null;
     const after = projectClassFeatHero({ heroId: hero.heroId, xp: award.ledger.xp, hp }, hero.heroId, dungeonContent.catalog);
     if (!after) return null;
     const recovered = hp === 0 ? 0 : after.level > before.level ? after.maxHp : hp + Math.ceil((after.maxHp - hp) / 4);
@@ -138,6 +145,19 @@ function restingVictory(scope: LocalDungeonFeatScope, snapshot: LocalDungeonFeat
  */
 export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScope,
   checkpoint: string, destinations: unknown, localTestOnly?: LocalFeatTestGrant) {
+  return openEncounter(storage, expected, checkpoint, destinations, defaultWitness, localTestOnly);
+}
+
+/** Direct test entry only, with the same issued fresh handle, locks and replay as the default witness.
+ * No app calls this method, and regular Party/encounter admission remains on the six-floor policy.
+ */
+export function openLocalDungeonFeatL10EarnTestEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScope,
+  checkpoint: string, destinations: unknown, localTestOnly: LocalFeatTestGrant) {
+  return openEncounter(storage, expected, checkpoint, destinations, earnL10Witness, localTestOnly);
+}
+
+function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScope, checkpoint: string,
+  destinations: unknown, bounds: WitnessBounds, localTestOnly?: LocalFeatTestGrant) {
   if (import.meta.env.DEV !== true || !localTestOnly) return null;
   try {
     const scope = Object.freeze({ ...expected });
@@ -145,13 +165,13 @@ export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, exp
     if (!writer) return null;
     const current = writer.read();
     if (!current || current.checkpoint !== checkpoint || localTestOnly(scope, current.seed) !== true) return null;
-    const entry = approach(current.state, destinations);
+    const entry = approach(current.state, destinations, bounds);
     if (!entry) return null;
     const { world, contact: { slot } } = entry;
     const plan = world.floors[world.depth - 1].descriptor.encounters[slot];
     if (!plan) return null;
     const xp = HERO_PROGRESSION.awards[plan.selection.kind];
-    if (!isLocalDungeonFeatTestAward(current.state, xp)) return null;
+    if (!isLocalDungeonFeatTestAward(current.state, xp, bounds)) return null;
     const party = [];
     for (const row of current.state.party) {
       const hero = projectClassFeatHero(row, row.heroId, dungeonContent.catalog);
@@ -186,7 +206,7 @@ export function openLocalDungeonFeatTestEncounter(storage: LocalFeatStorage, exp
           if (writer.read()?.checkpoint !== checkpoint) return 'stale' as const;
           const victory = replayVictory(initial, catalog, commands);
           const text = victory && victory.seed === initial.seed && victory.mapId === initial.mapId &&
-            restingVictory(scope, current.state, entry, victory, xp);
+            restingVictory(scope, current.state, entry, victory, xp, bounds);
           if (!text) return 'invalidVictory' as const;
           return await writer.commit(checkpoint, () => text, ({ seed }) => localTestOnly(scope, seed) === true);
         } catch { return 'failed' as const; }
