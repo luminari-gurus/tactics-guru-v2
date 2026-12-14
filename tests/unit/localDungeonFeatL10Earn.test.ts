@@ -1,25 +1,31 @@
+import { FAR_SHOT_CANDIDATE } from '../../src/domain/farShot';
+import { CURE_LIGHT_WOUNDS, CURE_LIGHT_WOUNDS_CANDIDATE } from '../../src/domain/cureLightWounds';
+import { BARKSKIN, BARKSKIN_CANDIDATE } from '../../src/domain/barkskin';
+import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
+import { BattleDialogs } from '../../src/ui/dialogs';
 import { FALSE_LIFE } from '../../src/domain/falseLife';
 import { previewAbility } from '../../src/domain/combat';
 import { playerDecision } from '../helpers/playerPolicy';
 import { readFileSync } from 'node:fs';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
-import { admitClassFeatCombatOption } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, inspectEarnedRangerL10TestParty, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
+import { decodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { CLASS_FEAT_PROGRESSION_VERSION } from '../../src/domain/classFeatProgression';
 import { hashCanonical } from '../../src/domain/contentIdentity';
 import type { HeroId } from '../../src/content/types';
 import { createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
-import { localDungeonFeatTestChoiceAuthority, localDungeonFeatTestRevisions, provisionLocalDungeonFeatTestRun }
+import { localDungeonFeatContext, localDungeonFeatTestChoiceAuthority, localDungeonFeatTestRevisions, provisionLocalDungeonFeatTestRun, type LocalFeatStorage }
   from '../../src/persistence/localDungeonFeatAuthority';
 import type { LocalFeatTestGrant } from '../../src/persistence/localDungeonFeatAuthority';
-import { openLocalDungeonFeatL10EarnTestEncounter, openLocalDungeonFeatTestEncounter } from '../../src/persistence/localDungeonFeatEncounter';
+import { createLocalDungeonFeatRangerL10ChoiceWitness, mountLocalDungeonFeatTestParty, openLocalDungeonFeatL10EarnTestEncounter, openLocalDungeonFeatTestEncounter } from '../../src/persistence/localDungeonFeatEncounter';
 import { approachLocalFeatEncounter, descendLocalFeatJourney, playLocalFeatEncounter } from '../helpers/localDungeonFeatJourney';
 
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
 const scope={mode:'local-dungeon',policy:CLASS_FEAT_PROGRESSION_VERSION,runId:'dev-party-test'} as const;
 
-it('replays the real XP-zero receipt to the ordinary cap and continues natural encounters only in the separate DEV witness',async()=>{
+async function earnRangerL10(chooseBarkskin?:(storage:LocalFeatStorage,grant:LocalFeatTestGrant)=>Promise<void>) {
   vi.stubGlobal('navigator',{locks:{request:async(name:string,_:unknown,fn:(lock:object)=>unknown)=>await fn({name})}});
   const receipt=JSON.parse(readFileSync('tests/fixtures/encounters/mage-l8-seed73.json','utf8')) as {
     seed:number;choices:{candidateId:string;revision:number}[];
@@ -33,6 +39,7 @@ it('replays the real XP-zero receipt to the ordinary cap and continues natural e
   });
   assert(writer && authority);
   expect(writer.read()?.state.party.map(hero=>hero.xp)).toEqual([0,0,0]);
+  expect(receipt.battles).toHaveLength(23);
   for (const row of receipt.battles) {
     const prior=writer.read();assert(prior);
     const encounter=openLocalDungeonFeatTestEncounter(storage,scope,prior.checkpoint,row.path,grant);assert(encounter);
@@ -49,17 +56,21 @@ it('replays the real XP-zero receipt to the ordinary cap and continues natural e
   const prior=writer.read();assert(prior);
   expect(prior.state.world.depth).toBe(6);
   expect(prior.state.party.map(hero=>hero.xp)).toEqual([0,1400,1400]);
-  const descending=descendLocalFeatJourney(prior.state);
+  const atL8=prior;
+  if (chooseBarkskin) await chooseBarkskin(storage,grant);
+  const resting=writer.read();assert(resting);
+  expect(resting.revision).toBe(atL8.revision+(chooseBarkskin?1:0));
+  const descending=descendLocalFeatJourney(resting.state);
   const {path,entry}=approachLocalFeatEncounter(descending.snapshot);
   const route=[...descending.path,...path], bytes=[...inspectBytes()];
-  expect(openLocalDungeonFeatTestEncounter(storage,scope,prior.checkpoint,route,grant)).toBeNull();
+  expect(openLocalDungeonFeatTestEncounter(storage,scope,resting.checkpoint,route,grant)).toBeNull();
   expect(openLocalDungeonFeatL10EarnTestEncounter(storage,scope,'stale',route,grant)).toBeNull();
-  expect(openLocalDungeonFeatL10EarnTestEncounter(storage,scope,prior.checkpoint,route,()=>false)).toBeNull();
-  expect(openLocalDungeonFeatL10EarnTestEncounter(createIsolatedDungeonProvisioningStorage().storage,scope,prior.checkpoint,route,grant)).toBeNull();
+  expect(openLocalDungeonFeatL10EarnTestEncounter(storage,scope,resting.checkpoint,route,()=>false)).toBeNull();
+  expect(openLocalDungeonFeatL10EarnTestEncounter(createIsolatedDungeonProvisioningStorage().storage,scope,resting.checkpoint,route,grant)).toBeNull();
   vi.stubEnv('DEV',false);
-  expect(openLocalDungeonFeatL10EarnTestEncounter(storage,scope,prior.checkpoint,route,grant)).toBeNull();
+  expect(openLocalDungeonFeatL10EarnTestEncounter(storage,scope,resting.checkpoint,route,grant)).toBeNull();
   vi.stubEnv('DEV',true);
-  const next=openLocalDungeonFeatL10EarnTestEncounter(storage,scope,prior.checkpoint,route,grant);assert(next);
+  const next=openLocalDungeonFeatL10EarnTestEncounter(storage,scope,resting.checkpoint,route,grant);assert(next);
   expect(entry.depth).toBe(7);
   expect(next.initial.seed).toBe(entry.activeBattle?.seed);
   expect([...inspectBytes()]).toEqual(bytes);
@@ -101,4 +112,104 @@ it('replays the real XP-zero receipt to the ordinary cap and continues natural e
   expect(openLocalDungeonFeatTestEncounter(storage,scope,final.checkpoint,postPickRoute,grant)).toBeNull();
   expect(openLocalDungeonFeatL10EarnTestEncounter(storage,scope,final.checkpoint,postPickRoute,grant)).toBeNull();
   expect([...inspectBytes()]).toEqual(finalBytes);
+  return {storage,inspectBytes,writer,grant,final,atL8,postPickRoute};
+}
+
+it('replays the real XP-zero receipt to the ordinary cap and continues natural encounters only in the separate DEV witness',async()=>{
+  await earnRangerL10();
+},20_000);
+
+it.each([[FAR_SHOT_CANDIDATE,'Far Shot','Cure Light Wounds'],[CURE_LIGHT_WOUNDS_CANDIDATE,'Cure Light Wounds','Far Shot']] as const)(
+  'earns %s on a separate seed73 run and reloads the exact saved choice without admitting combat',async(id,label,otherLabel)=>{
+    const dom=syntheticPartyDom();
+    vi.stubGlobal('document',dom.document);
+    vi.stubGlobal('Element',dom.ElementNode);
+    vi.stubGlobal('CSS',{escape:(id:string)=>id});
+    const make=(tag:string)=>dom.document.createElement(tag) as unknown as HTMLElement;
+    const root=make('main');dom.body.append(root as unknown as ReturnType<typeof dom.document.createElement>);
+    const dialogs=new BattleDialogs(()=>{},()=>{});
+    const dialog=dialogs.element as unknown as InstanceType<typeof dom.ElementNode>;
+    const button=(id:string)=>dom.document.querySelector('#'+id);
+    const view={root,dialogs,tools:make('div'),map:{root:make('section'),controlsRoot:make('div') as HTMLDivElement,
+      render:vi.fn(),fitPendingViewport:vi.fn()}};
+    const select=(candidate:string,cards:readonly string[])=>{
+      button('dungeon-feat-party')!.click();
+      expect(button('feat-entry-fighter')).toBeNull();
+      button('feat-entry-ranger')!.click();
+      const options=dialog.querySelector('.feat-picker')!.querySelectorAll('input');
+      expect(options.map(option=>option.value)).toEqual(cards);
+      const option=options.find(row=>row.value===candidate);assert(option);
+      option.checked=true;option.dispatchEvent(new Event('change'));
+    };
+    const {storage,inspectBytes,writer,grant,final,atL8,postPickRoute}=await earnRangerL10(async(storage,grant)=>{
+      const host=mountLocalDungeonFeatTestParty(view,storage,scope,grant);assert(host);
+      select(BARKSKIN_CANDIDATE,[BARKSKIN_CANDIDATE,'class-feat:ranger:spike-growth','class-feat:ranger:pinning-shot','class-feat:ranger:rapid-shot','class-feat:ranger:entangle']);
+      button('feat-picker-confirm')!.click();
+      await vi.waitFor(()=>expect(dialog.textContent).toContain('Learned Barkskin.'),{interval:10});
+      host.dispose();
+    });
+    const bytes=()=>[...inspectBytes()];
+    const before=bytes();
+    const context=localDungeonFeatContext(scope,final.state);
+    const original=decodeClassFeatSave(final.state.featText,context);assert(original.ok);
+    expect(original.ledgers[1].picks.at(-1)).toEqual({earnedTier:8,candidateId:BARKSKIN_CANDIDATE});
+    let allowed=true;
+    const create=(checkpoint=final.checkpoint,owner:Parameters<typeof createLocalDungeonFeatRangerL10ChoiceWitness>[1]=scope)=>createLocalDungeonFeatRangerL10ChoiceWitness(storage,owner,checkpoint,
+      (expected,seed)=>allowed && grant(expected,seed));
+    expect(create(atL8.checkpoint)).toBeNull();
+    expect(createLocalDungeonFeatRangerL10ChoiceWitness(createIsolatedDungeonProvisioningStorage().storage,scope,final.checkpoint,grant)).toBeNull();
+    const nonLocalScope={...scope,mode:'ranked'} as unknown as typeof scope;
+    expect(create(final.checkpoint,nonLocalScope)).toBeNull();
+    expect(create(final.checkpoint,{...scope,runId:'wrong-run'})).toBeNull();
+    vi.stubEnv('DEV',false);expect(create()).toBeNull();vi.stubEnv('DEV',true);
+    expect(mountLocalDungeonFeatTestParty(view,storage,scope,grant)).toBeNull();
+    const witness=create(), competing=create();assert(witness&&competing);
+    allowed=false;expect(witness(view)).toBeNull();allowed=true;
+    expect(bytes()).toEqual(before);
+
+    let host=witness(view);assert(host);
+    expect(host).not.toHaveProperty('beginEncounter');
+    expect(competing(view)).toBeNull();
+    select(id,[FAR_SHOT_CANDIDATE,CURE_LIGHT_WOUNDS_CANDIDATE]);
+    expect(button('feat-entry-mage')).toBeNull();
+    allowed=false;
+    button('feat-picker-confirm')!.click();
+    await vi.waitFor(()=>expect(dialog.textContent).toContain('No feat pick is currently available.'),{interval:10});
+    expect(bytes()).toEqual(before);
+    host.dispose();allowed=true;
+    host=witness(view);assert(host);
+    select(id,[FAR_SHOT_CANDIDATE,CURE_LIGHT_WOUNDS_CANDIDATE]);
+    button('feat-picker-confirm')!.click();
+    await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+    const chosen=writer.read();assert(chosen);
+    expect(chosen.revision).toBe(final.revision+1);
+    expect(chosen.state.party).toEqual(final.state.party);
+    const decoded=decodeClassFeatSave(chosen.state.featText,localDungeonFeatContext(scope,chosen.state));assert(decoded.ok);
+    expect(decoded.ledgers.map((ledger,index)=>index===1?{...ledger,picks:ledger.picks.slice(0,-1)}:ledger)).toEqual(original.ledgers);
+    expect(decoded.ledgers[1].picks.at(-1)).toEqual({earnedTier:10,candidateId:id});
+    const after=bytes();
+    host.dispose();
+    expect(create(chosen.checkpoint)).toBeNull();
+    expect(competing(view)).toBeNull();
+    host=witness(view);assert(host);
+    button('dungeon-hero-ranger')!.click();
+    const sheet=dialog.querySelector('.dungeon-sheet')?.textContent;
+    expect(sheet).toContain(`Level 10 feat: ${label}`);
+    expect(sheet).not.toContain(otherLabel);
+    expect(button('dungeon-feat-party')).toBeNull();
+    const reloaded=writer.read();assert(reloaded);
+    expect(reloaded.checkpoint).toBe(chosen.checkpoint);
+    const admission={...scope,revision:reloaded.revision,checkpoint:reloaded.checkpoint};
+    const source={context:localDungeonFeatContext(scope,reloaded.state),phase:reloaded.state.world.phase,
+      checkpoint:reloaded.checkpoint,hasActiveBattle:false,party:reloaded.state.party,featText:reloaded.state.featText};
+    expect(projectClassFeatBattle(admission,source,dungeonContent.catalog)).toBeNull();
+    expect(inspectEarnedRangerL10TestParty({...admission,mode:'short-run'},{...source,context:{...source.context,mode:'short-run'}},dungeonContent.catalog)).toBeNull();
+    const projected=inspectEarnedRangerL10TestParty(admission,source,dungeonContent.catalog);assert(projected);
+    expect(projected.rangerL10Pick).toBe(id);
+    expect(projected.party[1].learned).toContain(BARKSKIN.id);
+    expect(projected.party[1].learned.includes(CURE_LIGHT_WOUNDS.id)).toBe(id===CURE_LIGHT_WOUNDS_CANDIDATE);
+    expect(openLocalDungeonFeatTestEncounter(storage,scope,reloaded.checkpoint,postPickRoute,grant)).toBeNull();
+    expect(openLocalDungeonFeatL10EarnTestEncounter(storage,scope,reloaded.checkpoint,postPickRoute,grant)).toBeNull();
+    host.dispose();
+    expect(bytes()).toEqual(after);
 },20_000);
