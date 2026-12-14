@@ -1195,3 +1195,25 @@ for those actions. Shields, bash, trip, ranged attacks and spells don't
 benefit. The first synthetic learned-checkpoint witness checks attack and
 replay; the ordinary Fighter L10 pair, feedback review and natural L10
 continuation remain gated. Spring Attack is not changed.
+
+#### Fighter L10: Spring Attack plan only (#740)
+
+[Spring Attack](https://www.d20srd.org/srd/feats.htm#springAttack) splits
+movement around a melee attack within one speed budget. In Tactics Guru,
+once per encounter, the Fighter must move at least one cardinal step,
+make one legal cardinal Basic Attack with the sword, and retreat at least
+one cardinal step. Both legs share the movement budget after current speed
+effects, including terrain and ascent costs. The move and standard action
+are spent even on a miss. No extra Cleave or Haste strike, damage bonus,
+attacks of opportunity, or new armor rules. The ordinary Basic Attack is
+still available when no valid retreat exists.
+
+This first increment checks pure previews only. Both route legs use the
+ordinary deterministic move validator. A retreat may return to the initial
+tile but cannot depend on killing the target to free a tile. A leg that
+would enter damaging Spike Growth is unavailable until ordered hazard
+resolution is reviewed; the user can select another approach or retreat.
+No accepted command, turn/use marker, picker, or player rollout is added.
+Next: an atomic learned, scoped action and deterministic replay, then
+accessible board review of both routes. Keep the tier closed until the
+whole pair and natural L10 journey qualify.
