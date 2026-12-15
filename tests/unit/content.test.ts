@@ -68,6 +68,7 @@ describe('runtime content validation', () => {
       elevation: (c,n) => { c.maps['map:contract_fixture'].cells[0].elevation=n; },
       spawnId: (c,n) => { c.maps['map:contract_fixture'].spawns[0].id=n; },
       moveCost: (c,n) => { c.terrains.grass.moveCost=n; },
+      hazardDamage: (c,n) => { c.terrains.grass.hazard={triggers:['crossing'],damage:n}; },
       imageDimension: (c,n) => { c.assets['asset:fixture_portrait'].sourceWidth=n; },
     };
     const set = setters[name] ?? ((c: any,n: unknown) => { c.heroes.fighter.stats[name]=n; });

@@ -7,6 +7,7 @@ export const CONTENT_BOUNDS = {
   accuracy: { min: -10, max: 20 }, armorClass: { min: 1, max: 30 },
   power: { min: 0, max: 20 }, dexterity: { min: -10, max: 20 },
   will: { min: -10, max: 20 }, moveCost: { min: 1, max: 8 },
+  hazardDamage: { min: 1, max: 10 },
   imageDimension: { min: 1, max: 4096 },
 } as const;
 
@@ -116,7 +117,9 @@ export const TERRAIN_TEXTURE_SPEC = {
 } as const;
 
 export const ORIGINAL_TERRAIN_TEXTURE_SPEC = { ...TERRAIN_TEXTURE_SPEC, sourceWidth: 1254, sourceHeight: 1254 } as const;
-export const OPTIONAL_TERRAIN_IDS = ['sand', 'rock', 'void', 'mud', 'ash', 'lava', 'snow', 'ice', 'crystal', 'rubble'] as const;
+export const OPTIONAL_TERRAIN_IDS = ['sand', 'rock', 'void', 'mud', 'ash', 'lava', 'snow', 'ice', 'crystal', 'rubble', 'spikes'] as const;
+/** Canonical hazard trigger order; validation requires distinct triggers in this order. */
+export const TERRAIN_HAZARD_TRIGGERS = ['crossing', 'entry', 'endOfTurn'] as const;
 
 /** 3.5E damage/count; slice targeting uses a five-tile maximum and three-tile target spread. */
 export const MAGIC_MISSILE = { damageDie: 4, damageBonus: 1, maxMissiles: 5, targetSpread: 3 } as const;
