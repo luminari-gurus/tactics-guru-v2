@@ -3,13 +3,14 @@ import { absorbDamage, appendDamage, releaseTerminalScopedEffects } from './batt
 import { battleEntryCost } from './battleTerrain';
 import { activeSpikeGrowthCells, SPIKE_GROWTH } from './spikeGrowth';
 import { advanceBattleTurn } from './turnTransition';
-import { rollDie } from './rng';
+import { rollDie, type RngState } from './rng';
 import type { CellPosition, ContentCatalog } from '../content/types';
 import { previewCommand, readBattleState } from './battle';
 import { movementEdgeCost } from './movementEdge';
+import { pathHazardHits, type TerrainHazardHit } from './terrainHazards';
 import { D20_SIDES, MIN_HIT_DAMAGE, MOVEMENT_DIRECTIONS } from './constants';
 import { clearDefeatedControlEffects, clearDefeatedDefenses, clearDefeatedTaunts, movementBlockSource } from './effects';
-import type { BattleEvent, BattleState, Command, CommandResult, PhysicalDamage, Rejection } from './types';
+import type { BattleEvent, BattleState, Command, CommandResult, PhysicalDamage, Rejection, UnitState } from './types';
 
 type ReachableCell = { readonly cell: CellPosition; readonly cost: number };
 type Route = ReachableCell & { readonly path: readonly CellPosition[] };
@@ -110,13 +111,15 @@ export function previewMovePosition(state: unknown, input: unknown, catalog: Con
 export function moveUnit(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
   const moved = previewMovePosition(state, input, catalog); if (!moved.ok) return moved;
   const { projectedState, preview } = moved;
+  const hazards = pathHazardHits(preview.path, catalog.maps[projectedState.mapId], catalog);
+  if (hazards.length) return resolveTerrainHazardMovement(projectedState,preview,hazards,catalog);
   if (preview.spikeCells) return resolveSpikeMovement(projectedState,preview,preview.spikeCells,catalog);
   return { ok: true, state: projectedState,
     events: [{ type: 'moved', unitId: preview.command.unitId, path: preview.path }] };
 }
 
 
-function resolveSpikeMovement(state:BattleState,preview:MovePreview,cells:readonly CellPosition[],catalog:ContentCatalog):CommandResult {
+function resolveSpikeMovement(state:BattleState,preview:MovePreview,cells:readonly CellPosition[],catalog:ContentCatalog,preceding:readonly BattleEvent[]=[]):CommandResult {
   const id=preview.command.unitId;
   let actor=state.units.find(unit=>unit.id===id)!;
   const definition=actor.side==='player'?catalog.heroes[actor.defId]:catalog.enemies[actor.defId];
@@ -149,14 +152,49 @@ function resolveSpikeMovement(state:BattleState,preview:MovePreview,cells:readon
       }
     }
   } catch {return {ok:false,reason:'invalidState'};}
+  const events:BattleEvent[]=[{type:'moved',unitId:id,path},...preceding,...affected];
+  const units=state.units.map(unit=>unit.id===id?clearDefeatedDefenses(actor):unit);
+  return settleMovement(state,actor,units,events,catalog,rng);
+}
+
+/** Terrain hazard hooks resolve before any Spike Growth cells on the same path:
+ * fixed damage in path order, defeat stops resolution, and one shared moved
+ * event carries the final (possibly truncated) path. */
+function resolveTerrainHazardMovement(state:BattleState,preview:MovePreview,hits:readonly TerrainHazardHit[],catalog:ContentCatalog):CommandResult {
+  const id=preview.command.unitId;
+  let actor=state.units.find(unit=>unit.id===id)!;
+  const affected:BattleEvent[]=[];
+  let path=preview.path;
+  for (const hit of hits) {
+    const packet=absorbDamage(actor,hit.damage);
+    actor={...actor,...packet.health};
+    affected.push({type:'terrainHazardTriggered',unitId:id,cell:hit.cell,trigger:hit.trigger,damage:hit.damage});
+    appendDamage(affected,{targetId:id},packet);
+    if (actor.hp===0) {
+      actor={...actor,cell:hit.cell};
+      path=path.slice(0,path.findIndex(step=>key(step)===key(hit.cell))+1);
+      affected.push({type:'defeated',unitId:id});
+      break;
+    }
+  }
+  const units=state.units.map(unit=>unit.id===id?clearDefeatedDefenses(actor):unit);
   const events:BattleEvent[]=[{type:'moved',unitId:id,path},...affected];
-  let units=state.units.map(unit=>unit.id===id?clearDefeatedDefenses(actor):unit);
+  if (actor.hp===0) return settleMovement(state,actor,units,events,catalog,state.rng);
+  // A survivor continues into the existing Spike Growth resolution on the
+  // updated board; the shared moved event is prepended there.
+  if (preview.spikeCells) return resolveSpikeMovement({...state,units},preview,preview.spikeCells,catalog,affected);
+  return settleMovement(state,actor,units,events,catalog,state.rng);
+}
+
+/** Adopt the resolved actor, clear defeat references, and settle the outcome.
+ * Shared by terrain-hazard and Spike Growth movement resolution. */
+function settleMovement(state:BattleState,actor:UnitState,units:readonly UnitState[],events:BattleEvent[],catalog:ContentCatalog,rng:RngState):CommandResult {
   if (actor.hp>0) return {ok:true,state:{...state,units,rng},events};
-  units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
-  const outcome=!units.some(unit=>unit.side==='player' && unit.hp>0)?'playerLoss':
-    !units.some(unit=>unit.side==='enemy' && unit.hp>0)?'playerWin':'ongoing';
-  const settled={...state,units:releaseTerminalScopedEffects(units,outcome),rng,outcome} as const;
+  const cleared=clearDefeatedControlEffects(clearDefeatedTaunts([...units],events),events);
+  const outcome:BattleState['outcome']=!cleared.some(unit=>unit.side==='player' && unit.hp>0)?'playerLoss':
+    !cleared.some(unit=>unit.side==='enemy' && unit.hp>0)?'playerWin':'ongoing';
+  const settled={...state,units:releaseTerminalScopedEffects(cleared,outcome),rng,outcome} as const;
   if (outcome!=='ongoing') return {ok:true,state:settled,events:[...events,{type:'battleEnded',outcome}]};
-  const next=advanceBattleTurn(settled,id,state.commandCount,catalog);
+  const next=advanceBattleTurn(settled,actor.id,state.commandCount,catalog);
   return next.ok ? {ok:true,state:next.state,events:[...events,...next.events]} : next;
 }

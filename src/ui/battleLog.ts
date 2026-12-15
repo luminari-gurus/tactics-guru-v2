@@ -239,6 +239,7 @@ const categoryByEvent = {
   spikeGrowthTriggered: 'damageHealing',
   spikeGrowthSlowed: 'statusSaves',
   spikeGrowthSlowExpired: 'statusSaves',
+  terrainHazardTriggered: 'damageHealing',
 } satisfies Record<BattleEvent['type'], Exclude<LogFilter, 'all'>>;
 
 export function filterBattleLog(entries: readonly BattleLogEntry[], filter: LogFilter): readonly BattleLogEntry[] {
