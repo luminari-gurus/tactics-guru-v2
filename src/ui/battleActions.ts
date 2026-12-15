@@ -1,10 +1,11 @@
+import { CONE_OF_COLD, scopedConeOfColdProfile } from '../domain/coneOfCold';
 import { scopedFarShotHighShot } from '../domain/farShot';
 import { CURE_LIGHT_WOUNDS, scopedCureLightWoundsProfile } from '../domain/cureLightWounds';
 import { HASTE, scopedHasteProfile } from '../domain/haste';
 import { BARKSKIN, scopedBarkskinProfile } from '../domain/barkskin';
 import type { Ability, AbilityId, CellPosition, ContentCatalog } from '../content/types';
 import type { BattleSession } from '../app/BattleSession';
-import { previewEntangle, previewFireball, previewIceStorm, previewSolidFog, previewSpikeGrowth } from '../domain/combat';
+import { previewConeOfCold, previewEntangle, previewFireball, previewIceStorm, previewSolidFog, previewSpikeGrowth } from '../domain/combat';
 import { ENTANGLE, isEntangleVegetation, scopedEntangleProfile } from '../domain/entangle';
 import { SOLID_FOG, scopedSolidFogProfile } from '../domain/solidFog';
 import { ICE_STORM, scopedIceStormProfile } from '../domain/iceStorm';
@@ -24,7 +25,9 @@ export function farShotNote(catalog:ContentCatalog,ability:Ability) {
 }
 // The synthetic spell never leaks into board controls copied from a raw catalog.
 const hasBoardControls=(catalog:ContentCatalog,ability:Ability)=>
-  ability.kind!=='coneOfCold' && (ability.kind!=='cureLightWounds' || ability===scopedCureLightWoundsProfile(catalog));
+  ability.kind!=='dimensionDoor' &&
+  (ability.kind!=='coneOfCold' || ability===scopedConeOfColdProfile(catalog)) &&
+  (ability.kind!=='cureLightWounds' || ability===scopedCureLightWoundsProfile(catalog));
 
 export function ownedAbilities(session: BattleSession, owner = session.active.defId) {
   return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && hasBoardControls(session.catalog,a) && a.owners.includes(owner) &&
@@ -79,7 +82,7 @@ export function actionCommand(session: BattleSession, action: Action, cell: Cell
   if(ability.kind==='fireball' && ability!==scopedFireballProfile(session.catalog))return null;
   if(ability.kind==='iceStorm' && ability!==scopedIceStormProfile(session.catalog))return null;
   if(ability.kind==='solidFog' && ability!==scopedSolidFogProfile(session.catalog))return null;
-  if(ability.kind==='entangle' || ability.kind==='spikeGrowth' || ability.kind==='fireball' || ability.kind==='iceStorm' || ability.kind==='solidFog')return {type:'useAbility',unitId:actor.id,abilityId,target:{cell}};
+  if(ability.kind==='entangle' || ability.kind==='spikeGrowth' || ability.kind==='fireball' || ability.kind==='coneOfCold' || ability.kind==='iceStorm' || ability.kind==='solidFog')return {type:'useAbility',unitId:actor.id,abilityId,target:{cell}};
   const target=session.state.units.find(u=>{
     const position=alliedTargetCell(session,action,u,move);
     return u.hp>0 && position.x===cell.x && position.y===cell.y;
@@ -125,7 +128,7 @@ export function actionTargets(session: BattleSession, action: Action, move: Plan
       return preview.ok ? [cell===unit.cell ? unit : {...unit,cell}] : [];
     });
   }
-  if (ability.kind==='spikeGrowth' || ability.kind==='fireball' || ability.kind==='iceStorm' || ability.kind==='solidFog') return [];
+  if (ability.kind==='spikeGrowth' || ability.kind==='fireball' || ability.kind==='coneOfCold' || ability.kind==='iceStorm' || ability.kind==='solidFog') return [];
   if (ability?.kind==='barkskin' || ability?.kind==='haste') return (
     ability===scopedBarkskinProfile(session.catalog) || ability===scopedHasteProfile(session.catalog)) &&
     ability.owners.includes(session.active.defId) ? session.state.units.filter(unit=>unit.hp>0 && unit.side===session.active.side).map(unit=>{
@@ -155,6 +158,7 @@ export function previewEntangleArea(session:BattleSession,command:Extract<Comman
 
 export function groundSpellCenters(session:BattleSession,action:Action,origin=session.active.cell):CellPosition[]|null {
   const area=action===FIREBALL.id ? scopedFireballProfile(session.catalog) :
+    action===CONE_OF_COLD.id ? scopedConeOfColdProfile(session.catalog) :
     action===ICE_STORM.id ? scopedIceStormProfile(session.catalog) :
     action===SOLID_FOG.id ? scopedSolidFogProfile(session.catalog) : null;
   if(area){
@@ -178,14 +182,14 @@ export function groundSpellCenters(session:BattleSession,action:Action,origin=se
 }
 
 export function previewGroundArea(session:BattleSession,command:Extract<Command,{type:'useAbility'}>,move:PlannedMove=null) {
-  const kind=command.abilityId===FIREBALL.id?'fireball':command.abilityId===ICE_STORM.id?'iceStorm':
+  const kind=command.abilityId===CONE_OF_COLD.id?'coneOfCold':command.abilityId===FIREBALL.id?'fireball':command.abilityId===ICE_STORM.id?'iceStorm':
     command.abilityId===SOLID_FOG.id?'solidFog':command.abilityId===SPIKE_GROWTH.id?'spikeGrowth':null;
   if(!kind)return previewEntangleArea(session,command,move);
   if(move){
     const planned=previewTacticalPlan(session.state,move,command,session.catalog);
     return planned.ok && 'kind' in planned.preview && planned.preview.kind===kind ? planned.preview : null;
   }
-  const preview=(kind==='fireball'?previewFireball:kind==='iceStorm'?previewIceStorm:kind==='solidFog'?previewSolidFog:previewSpikeGrowth)(session.state,command,session.catalog);
+  const preview=(kind==='coneOfCold'?previewConeOfCold:kind==='fireball'?previewFireball:kind==='iceStorm'?previewIceStorm:kind==='solidFog'?previewSolidFog:previewSpikeGrowth)(session.state,command,session.catalog);
   return preview.ok ? preview : null;
 }
 
@@ -199,6 +203,8 @@ export function spikeCrossingWarning(session:BattleSession,command:Command) {
 
 export const FIREBALL_WARNING='Friendly fire: the blast hits allies or the caster. ';
 
+export const CONE_OF_COLD_WARNING='Friendly fire: Cone of Cold hits allies in its path. ';
+
 export const ICE_STORM_WARNING='Friendly fire: Ice Storm hits allies or the caster. ';
 
 export function friendlyFire(session: BattleSession, command: Command,
@@ -209,10 +215,10 @@ export function friendlyFire(session: BattleSession, command: Command,
       command.abilityId===CURE_LIGHT_WOUNDS.id && scopedCureLightWoundsProfile(session.catalog) ||
       command.abilityId===BARKSKIN.id && scopedBarkskinProfile(session.catalog) ||
       command.abilityId===HASTE.id && scopedHasteProfile(session.catalog))return '';
-  if(kind==='fireball' || kind==='iceStorm'){
+  if(kind==='fireball' || kind==='iceStorm' || kind==='coneOfCold'){
     const area=previewGroundArea(session,command,move);
     return area?.kind===kind && area.targets.some(target=>target.side===session.active.side)
-      ? kind==='fireball'?FIREBALL_WARNING:ICE_STORM_WARNING : '';
+      ? kind==='coneOfCold'?CONE_OF_COLD_WARNING:kind==='fireball'?FIREBALL_WARNING:ICE_STORM_WARNING : '';
   }
   if(kind==='solidFog')return ''; // The area hinders both sides but never deals damage.
   if(kind==='spikeGrowth')return previewGroundArea(session,command,move)
