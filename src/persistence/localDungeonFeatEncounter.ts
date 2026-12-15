@@ -9,7 +9,7 @@ import { dungeonContent } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
 import type { ContentCatalog } from '../content/types';
 import { runEnemyTurn } from '../domain/ai';
-import { inspectEarnedFighterL10TestParty, projectClassFeatBattle, projectEarnedFighterL10TestBattle } from '../domain/classFeatBattle';
+import { inspectEarnedFighterL10TestParty, inspectEarnedRangerL10TestParty, projectClassFeatBattle, projectEarnedFighterL10TestBattle } from '../domain/classFeatBattle';
 import { projectClassFeatHero } from '../domain/classFeatHeroProjection';
 import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
@@ -218,6 +218,41 @@ export function createLocalDungeonFeatFighterL10ChoiceWitness(storage:LocalFeatS
       (request,seed)=>!active && disposedReload && granted(request,seed));
   };
   return Object.assign(mount,{openNextEncounter});
+}
+
+/** The Ranger witness owns real Party mounting, not encounter admission. */
+export function createLocalDungeonFeatRangerL10ChoiceWitness(storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
+  checkpoint:string,granted:LocalFeatTestGrant) {
+  if (import.meta.env.DEV!==true || !checkpoint) return null;
+  const scope=Object.freeze({...expected});
+  const writer=localDungeonFeatTestRevisions(storage,scope);
+  const origin=writer?.read();
+  if (!writer || origin?.checkpoint!==checkpoint || origin.state.world.depth!==8) return null;
+  const context=localDungeonFeatContext(scope,origin.state);
+  const projected=inspectEarnedRangerL10TestParty({...scope,revision:origin.revision,checkpoint},{
+    context,checkpoint,phase:origin.state.world.phase,hasActiveBattle:false,
+    featText:origin.state.featText,party:origin.state.party,
+  },dungeonContent.catalog);
+  if (!projected || projected.rangerL10Pick) return null;
+
+  let current=checkpoint, active=false;
+  return (view:LocalDungeonFeatPartyView)=>{
+    if (active || writer.read()?.checkpoint!==current) return null;
+    const host=mountTestPartyView(view,storage,scope,granted,undefined,undefined,current);
+    if (!host) return null;
+    active=true;
+    let disposed=false;
+    return {refresh:host.refresh, dispose() {
+      if (disposed) return;
+      const selected=host.rangerSelection();
+      disposed=true;
+      try { host.dispose(); }
+      finally {
+        active=false;
+        if (selected && writer.read()?.checkpoint===selected) current=selected;
+      }
+    }};
+  };
 }
 
 function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScope, checkpoint: string,
