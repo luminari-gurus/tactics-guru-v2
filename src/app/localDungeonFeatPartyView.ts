@@ -215,7 +215,7 @@ type TestEncounterPreview={
 /** Actual test Party view; the isolated encounter owner controls the host lifecycle. */
 export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
   granted?:LocalFeatTestGrant,fighterL10?:FighterL10ChoiceWitness,
-  openPreview?:(checkpoint:string,destinations:unknown,grant:LocalFeatTestGrant)=>TestEncounterPreview|null, rangerL10Checkpoint?:string) {
+  openPreview?:(checkpoint:string,destinations:unknown,grant:LocalFeatTestGrant)=>TestEncounterPreview|null, rangerL10Checkpoint?:string, mageL8Carry=false) {
   if (import.meta.env.DEV !== true || !granted || mountedStores.has(storage)) return null;
   const scope = Object.freeze({ ...expected });
   const revisions = localDungeonFeatTestRevisions(storage, scope);
@@ -227,6 +227,7 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
   let rendered: DungeonState;
   let learnedCleave = false, learnedPointBlank = false, learnedWeaponSpecialization = false;
   let learnedFighterL10:string|undefined, learnedRangerL10:string|undefined, selectedRangerCheckpoint:string|undefined;
+  let selectedMageL8:{before:string;after:string;candidateId:string}|undefined;
   const hasGrant = () => {
     try { return import.meta.env.DEV === true && granted(scope, seed) === true; }
     catch { return false; }
@@ -348,6 +349,12 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
             if (saved?.revision===result.revision && projected?.rangerL10Pick===choice.candidateId)
               selectedRangerCheckpoint=saved.checkpoint;
           }
+          if (mageL8Carry && result.ok && activity!=='closed' && choice.heroId==='mage' && choice.earnedTier===8 &&
+              (choice.candidateId===ICE_STORM_CANDIDATE || choice.candidateId===SOLID_FOG_CANDIDATE)) {
+            const saved=writer.read();
+            if (saved?.revision===result.revision)
+              selectedMageL8={before:checkpoint,after:saved.checkpoint,candidateId:choice.candidateId};
+          }
           setActivity(!result.ok && result.reason==='writeUncertain' ? 'uncertain' : 'resting');
           render();
           return result.ok ? 'saved' : result.reason==='writeUncertain' ? 'uncertain'
@@ -417,6 +424,7 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
       if (activity==='uncertain' && !dialogs.open && current()) setActivity('resting');
       return render();
     },
+    mageL8Selection:()=>selectedMageL8,
     rangerSelection:()=>selectedRangerCheckpoint,
     beginEncounter(destinations: unknown) {
       if (!openPreview || fighterL10 || rangerL10Checkpoint || activity!=='resting' || dialogs.open) return null;
