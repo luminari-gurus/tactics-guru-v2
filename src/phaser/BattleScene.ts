@@ -1,3 +1,4 @@
+import { DIMENSION_DOOR, scopedDimensionDoorProfile } from '../domain/dimensionDoor';
 import { CONE_OF_COLD, scopedConeOfColdProfile } from '../domain/coneOfCold';
 import { playSpringAttack, springAttackFrames } from './springAttackPlayback';
 import { showSpringAttackReview } from '../ui/springAttackReview';
@@ -299,7 +300,7 @@ export class BattleScene extends Phaser.Scene {
     {reducedMotion:()=>matchMedia('(prefers-reduced-motion: reduce)').matches});
     const present=async(step:Presentation|null,followPlan=false,springAttack=false)=>{
       if(!step){refresh();return;}
-      presentationStart=step.before;
+      presentationStart=step.events.some(event=>event.type==='dimensionDoorLanded') ? step.after : step.before;
       if(followPlan){planInFlight=true;planInterrupted=false;}
       clear(followPlan);selection.selectedCell=null;removeInput.reset();hud.append(step.before, step.events);audio.present(step.token,step.events);
       const frames=springAttack && !matchMedia('(prefers-reduced-motion: reduce)').matches ? springAttackFrames(step) : [];
@@ -364,9 +365,11 @@ ${selection.message}`,[
         return;
       }
       const crossing=command?spikeCrossingWarning(session,command):'';
-      // Radial gestures otherwise commit immediately. Area effects must
-      // expose their footprint and allow Cancel, even on empty ground.
+      // Radial gestures otherwise commit immediately. Ground actions with a footprint
+      // or turn-ending effect require review even on empty ground.
+      const door=command?.type==='useAbility' && command.abilityId===DIMENSION_DOOR.id && scopedDimensionDoorProfile(catalog);
       const area=command?.type==='useAbility' && (
+        door ? 'Dimension Door' :
         command.abilityId===CONE_OF_COLD.id && scopedConeOfColdProfile(catalog) ? 'Cone of Cold' :
         command.abilityId===FIREBALL.id && scopedFireballProfile(catalog) ? 'Fireball' :
         command.abilityId===ICE_STORM.id && scopedIceStormProfile(catalog) ? 'Ice Storm' :
@@ -382,7 +385,7 @@ ${selection.message}`,[
         dialogs.showChoices(crossing?'Cross Spike Growth?':friendly?'Friendly fire?':`Cast ${area}?`,crossing || selection.message,[
           {id:'battle-friendly-cancel',label:'Cancel',run:cancelFriendlyAction},
           {id:'battle-friendly-confirm',label:crossing?'Confirm hazardous move':area?`Cast ${area}`:'Confirm friendly action',run:accept},
-        ],cancelFriendlyAction,railTarget?{returnFocus:()=>railTarget}:{});
+        ],cancelFriendlyAction,railTarget?{returnFocus:()=>railTarget}:door?{returnFocus:()=>canvas}:{});
       }else accept();
     };
     const cancel=()=>{if(dialogs.open || session.phase!=='player')return;clear();refresh();hud.focusAction();};

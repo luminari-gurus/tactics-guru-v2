@@ -1,3 +1,4 @@
+import { dimensionDoorMarks, drawDimensionDoorMark } from './dimensionDoorImpact';
 import { activeSolidFogCells } from '../domain/solidFog';
 import { drawSolidFogMarker } from './solidFogMarker';
 import { activeIceStormCells } from '../domain/iceStorm';
@@ -92,6 +93,7 @@ export class BoardRenderer {
   private effect: { kind: SignatureKind; actorId: number; targetId: number; progress: number;
     from: Point; to: Point; feedback: {unitId: number; text: string; x: number; y: number; visible: boolean}[] } | null = null;
   private effectLabels: FeedbackLabel[] = [];
+  private doorMarks: ReturnType<typeof dimensionDoorMarks> = [];
   private iceStormCells: readonly CellPosition[] = [];
   private coneOfColdCells: readonly CellPosition[] = [];
   private fireballCells: readonly CellPosition[] = [];
@@ -454,16 +456,18 @@ export class BoardRenderer {
     const criticals = criticalImpacts(events);
     const fireball = fireballImpactCells(events), iceStorm = iceStormImpactCells(events);
     const coneOfCold=coneOfColdImpactCells(events), cold=iceStorm.length?iceStorm:coneOfCold;
-    const blast = cold.length ? cold : fireball;
+    const blast = cold.length ? cold : fireball, door=dimensionDoorMarks(events);
+    const tileFeedback=blast.length>0 || door.length>0;
     const criticalTargets = new Set(criticals.map(impact => impact.targetId));
     // Preferences take effect on the next action, never midway through this tween.
     const timing = combatPresentationTiming(move
       ? { kind: 'move', steps: move.path.length - 1, hasFeedback: feedback.length > 0 }
-      : { kind: signature || blast.length ? 'signature' : feedback.length ? 'feedback' : 'turn', hasFeedback: feedback.length > 0 || blast.length > 0 },
+      : { kind: signature || tileFeedback ? 'signature' : feedback.length ? 'feedback' : 'turn', hasFeedback: feedback.length > 0 || tileFeedback },
     readCombatPacePreference(), this.reducedMotion.matches);
     this.presentation = timing;
-    this.animatedSnapshot = before;
-    this.present(before, [], null);
+    // Teleport snaps to the accepted location; only the two stationary marks fade.
+    this.animatedSnapshot = door.length ? after : before;
+    this.present(this.animatedSnapshot, [], null);
     const marker={progress:0};
     const labels:Phaser.GameObjects.Text[]=[];
     const anchor=(id:number)=>projectTile(this.byCell.get(cellKey(before.units.find(u=>u.id===id)!.cell))!);
@@ -491,15 +495,18 @@ export class BoardRenderer {
     }
     // The accepted cast owns these tile-local overlays. Use the overlay layer
     // below occupants and leave all save, damage and defeat labels untouched.
+    this.doorMarks=door;
     this.fireballCells=fireball;
     this.iceStormCells=iceStorm;
     this.coneOfColdCells=coneOfCold;
-    const blastGraphics=blast.flatMap(cell=>{
+    const tileMarks=[...blast.map(cell=>({cell,role:null})),...door];
+    const tileGraphics=tileMarks.flatMap(({cell,role})=>{
       const tile=this.byCell.get(cellKey(cell));
       if(!tile || tile.terrain==='void')return [];
       const point=projectTile(tile);
       const flare=this.scene.add.graphics().setPosition(point.x,point.y).setDepth(tile.depth+2.1);
-      if(cold.length)drawIceStormImpact(flare);else drawFireballImpact(flare);
+      if(role)drawDimensionDoorMark(flare,role);
+      else if(cold.length)drawIceStormImpact(flare);else drawFireballImpact(flare);
       this.root.add(flare);
       return [flare];
     });
@@ -528,7 +535,8 @@ export class BoardRenderer {
       labels.forEach(l=>{if(l.scene)l.destroy();});if(graphics?.scene)graphics.destroy();
       if(this.criticalGraphics?.scene)this.criticalGraphics.destroy();
       this.criticalGraphics=null;this.criticalEffects=[];
-      for(const flare of blastGraphics)if(flare.scene)flare.destroy();
+      for(const flare of tileGraphics)if(flare.scene)flare.destroy();
+      this.doorMarks=[];
       this.fireballCells=[];
       this.iceStormCells=[];
       this.coneOfColdCells=[];
@@ -543,9 +551,9 @@ export class BoardRenderer {
       if(!this.root.scene){finish();return;}
       // Reduced motion holds stationary feedback, then snaps to the accepted state.
       if(timing.reducedMotion)return;
-      if(blastGraphics.length){
+      if(tileGraphics.length){
         const alpha=fireballImpactAlpha(marker.progress,timing.reducedMotion);
-        for(const flare of blastGraphics)flare.setAlpha(alpha);
+        for(const flare of tileGraphics)flare.setAlpha(alpha);
       }
       if(this.criticalEffects.length){
         const start=signature?0.45:0;
@@ -960,6 +968,7 @@ export class BoardRenderer {
       }),
       effect: this.effect,
       criticalImpacts: this.criticalImpactReport(),
+      ...(this.doorMarks.length ? { dimensionDoorImpact: this.doorMarks } : {}),
       ...(this.coneOfColdCells.length ? { coneOfColdImpact: this.coneOfColdCells } : {}),
       ...(this.iceStormCells.length ? { iceStormImpact: this.iceStormCells } : {}),
       ...(this.fireballCells.length ? { fireballImpact: this.fireballCells } : {}),
