@@ -20,7 +20,7 @@ export function hoverPreview(session: BattleSession, origin: CellPosition | null
   const map=catalog.maps[state.mapId],tile=map.cells.find(c=>c.x===origin.x && c.y===origin.y);
   if(!tile || !catalog.terrains[tile.terrainId].walkable
     || state.units.some(u=>u.hp>0 && u.id!==active.id && u.cell.x===origin.x && u.cell.y===origin.y))return null;
-  const abilities=Object.values(catalog.abilities).filter(a=>a.kind!=='cureLightWounds' && a.owners.includes(active.defId) && a.kind!=='secondWind' && a.kind!=='entangle' && a.kind!=='spikeGrowth' && a.kind!=='fireball' && a.kind!=='iceStorm' && a.kind!=='solidFog');
+  const abilities=Object.values(catalog.abilities).filter(a=>a.kind!=='coneOfCold' && a.kind!=='cureLightWounds' && a.owners.includes(active.defId) && a.kind!=='secondWind' && a.kind!=='entangle' && a.kind!=='spikeGrowth' && a.kind!=='fireball' && a.kind!=='iceStorm' && a.kind!=='solidFog');
   const fog=activeSolidFogCells(state,catalog);
   const cells=map.cells.filter(cell=>{
     const distance=manhattanDistance(origin,cell);
