@@ -1,9 +1,38 @@
-import type { CellPosition, ContentCatalog } from '../content/types';
+import type { CellPosition, ContentCatalog, DimensionDoorAbility } from '../content/types';
 import { battleLineOfSightBlocked } from './battleTerrain';
 import { manhattanDistance } from './targeting';
-import type { BattleState } from './types';
+import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
+import { hasShape } from './validation';
+import type { BattleState, UnitState } from './types';
 
 export const DIMENSION_DOOR_RULES=Object.freeze({rangeMin:1,rangeMax:4,usesPerBattle:1} as const);
+
+export const DIMENSION_DOOR_CANDIDATE='class-feat:mage:dimension-door';
+export const DIMENSION_DOOR=Object.freeze({
+  id:'ability:dimension_door',kind:'dimensionDoor',owners:Object.freeze(['mage'] as const),requiredLevel:10,
+  ...DIMENSION_DOOR_RULES,
+} as const satisfies DimensionDoorAbility);
+
+const issued=new WeakSet<ContentCatalog>();
+export function bindSyntheticDimensionDoorCatalog(catalog:ContentCatalog & {readonly classFeatBattle?:unknown;readonly classFeatDimensionDoor?:unknown}) {
+  const {classFeatBattle:scope,classFeatDimensionDoor:grant}=catalog;
+  if (Object.isFrozen(catalog) && Object.isFrozen(catalog.abilities) &&
+      Object.hasOwn(catalog.abilities,DIMENSION_DOOR.id) && catalog.abilities[DIMENSION_DOOR.id]===DIMENSION_DOOR &&
+      Object.isFrozen(scope) && hasShape(scope,['version','mode','runId','revision']) &&
+      scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW && scope.mode==='local-dungeon' &&
+      Object.hasOwn(catalog,'classFeatDimensionDoor') && Object.isFrozen(grant) &&
+      hasShape(grant,['checkpointDigest']) && typeof grant.checkpointDigest==='string' &&
+      /^sha256:[a-f0-9]{64}$/.test(grant.checkpointDigest)) issued.add(catalog);
+}
+export function scopedDimensionDoorProfile(catalog:ContentCatalog) {
+  return issued.has(catalog)?DIMENSION_DOOR:null;
+}
+
+export function clearDimensionDoor(unit:UnitState):UnitState {
+  if (unit.dimensionDoorCastRound===undefined) return unit;
+  const {dimensionDoorCastRound,...rest}=unit;
+  return rest;
+}
 
 /** Pure self-only landing plan. The future issued runtime will commit one
  * standard action and immediately use normal initiative advancement. */

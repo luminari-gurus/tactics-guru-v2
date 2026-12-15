@@ -1,3 +1,4 @@
+import { planDimensionDoor, scopedDimensionDoorProfile } from './dimensionDoor';
 import { CONE_OF_COLD_RULES, coneFacing, planConeOfCold, rollConeOfCold, scopedConeOfColdProfile } from './coneOfCold';
 import { scopedCureLightWoundsProfile } from './cureLightWounds';
 import { recklessCharge } from '../content/abilities';
@@ -243,6 +244,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveHaste(state,input,catalog);
   if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='fireball')
     return resolveFireball(state,input,catalog);
+  if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='dimensionDoor')
+    return resolveDimensionDoor(state,input,catalog);
   if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='coneOfCold')
     return resolveConeOfCold(state,input,catalog);
   if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='iceStorm')
@@ -917,6 +920,36 @@ function resolveFireball(state:unknown,input:unknown,catalog:ContentCatalog):Com
   return next.ok?{ok:true,state:next.state,events:[...events,...next.events]}:next;
 }
 
+function checkedDimensionDoor(state:unknown,input:unknown,catalog:ContentCatalog) {
+  const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
+  const {command}=intent, profile=scopedDimensionDoorProfile(catalog);
+  if (command.type!=='useAbility' || !('cell' in command.target)) return {ok:false,reason:'malformedCommand'} as const;
+  if (!profile || command.abilityId!==profile.id) return {ok:false,reason:'unknownAbility'} as const;
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, caster=snapshot.units.find(unit=>unit.id===command.unitId)!;
+  const plan=planDimensionDoor(snapshot,catalog,caster.id,command.target.cell,caster.dimensionDoorCastRound!==undefined);
+  return plan.ok ? {ok:true,snapshot,command,plan} as const : plan;
+}
+
+export function previewDimensionDoor(state:unknown,input:unknown,catalog:ContentCatalog) {
+  const checked=checkedDimensionDoor(state,input,catalog); if (!checked.ok) return checked;
+  const {command,plan}=checked;
+  return {...plan,kind:'dimensionDoor',command} as const;
+}
+
+function resolveDimensionDoor(state:unknown,input:unknown,catalog:ContentCatalog):CommandResult {
+  const checked=checkedDimensionDoor(state,input,catalog); if (!checked.ok) return checked;
+  const {snapshot,command,plan}=checked, {casterId,from,to}=plan;
+  const units=snapshot.units.map(unit=>unit.id===casterId
+    ? {...unit,...plan.action,cell:to,dimensionDoorCastRound:snapshot.round}:unit);
+  const next=advanceBattleTurn({...snapshot,units},casterId,snapshot.commandCount+1,catalog);
+  if (!next.ok) return next;
+  return {...next,events:[
+    {type:'abilityUsed',unitId:casterId,abilityId:command.abilityId,target:command.target},
+    {type:'dimensionDoorLanded',unitId:casterId,from,to},...next.events,
+  ]};
+}
+
 function checkedConeOfCold(state:unknown,input:unknown,catalog:ContentCatalog) {
   const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
   const {command}=intent, profile=scopedConeOfColdProfile(catalog);
@@ -1164,6 +1197,7 @@ export function previewAbility(state: unknown, input: Command, catalog: ContentC
     kind==='entangle'?previewEntangle(state,input,catalog):
     kind==='haste'?previewHaste(state,input,catalog):
     kind==='fireball'?previewFireball(state,input,catalog):
+    kind==='dimensionDoor'?previewDimensionDoor(state,input,catalog):
     kind==='coneOfCold'?previewConeOfCold(state,input,catalog):
     kind==='iceStorm'?previewIceStorm(state,input,catalog):
     kind==='solidFog'?previewSolidFog(state,input,catalog):
