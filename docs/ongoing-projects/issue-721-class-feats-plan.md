@@ -83,7 +83,7 @@ These are **candidates, not an approved spell implementation or a promise of tab
 | 4 | Power Attack / Total Defense | Point Blank Shot / Rapid Shot | Scorching Ray / False Life |
 | 6 | Cleave / Driving Bash (bull rush) | Manyshot / Entangle | Fireball / Haste |
 | 8 | Weapon Specialization / Tripping Strike | Barkskin / Spike Growth | Ice Storm / Solid Fog |
-| 10 | Improved Critical / Spring Attack | Far Shot / Cure Light Wounds | Cone of Cold / Wall of Force |
+| 10 | Improved Critical / Spring Attack | Far Shot / Cure Light Wounds | Cone of Cold / Dimension Door |
 | 12 | Greater Weapon Specialization / Disarming Strike | Improved Precise Shot / Cure Moderate Wounds | Chain Lightning / Greater Heroism |
 | 14 | Great Cleave / Combat Reflexes | Camouflage / Wind Wall | Delayed Blast Fireball / Spell Turning |
 | 16 | Whirlwind Attack / Overrunning Assault | Freedom of Movement / Cure Serious Wounds | Polar Ray / Greater Shout |
@@ -97,6 +97,25 @@ These are **candidates, not an approved spell implementation or a promise of tab
 - [Wizard class](https://www.d20srd.org/srd/classes/sorcererWizard.htm) and [spell levels and schools](https://www.d20srd.org/srd/spellLists/sorcererWizardSpells.htm). L2–18 progress from 1st- to 9th-level spell concepts; L20 offers additional 9th-level options, not epic spells. For example, [Shield](https://www.d20srd.org/srd/spells/shield.htm) is not just extra HP; [Time Stop](https://www.d20srd.org/srd/spells/timeStop.htm) is not free direct damage to frozen enemies. Fireball can contribute to [#406](https://github.com/luminari-gurus/tactics-guru-v2/issues/406), but only verified area targeting, preview, cancellation and damage satisfy that independent issue.
 - The two-level pick cadence is a game rule for all three classes. Second Wind, Taunt, Mark Target, Pinning Shot, Frost Snare and existing signatures retain their documented game identities; do not relabel them as exact SRD feats. Default to class + minimum tier eligibility, not an invented Strength score or mandatory prior pick. Where a higher technique draws on a feat chain, implement its bounded effect without silently granting predecessor feats, stacking the same bonus twice or offering a permanently disabled option.
 - Before coding each pair, record source, prerequisites and spell rank vs. class level, in-game effect and action cost, target/LOS/range, dice/saves/friendly fire, resource and duration caps, timing/stacking and cancellation. Explicitly distinguish tabletop spell slots, rests, armor restrictions, round lengths and grid scale from encounter-based adaptations. Quantify a representative benefit and counterexample against earlier picks; late area, summon and reaction abilities need explicit target/actor/event bounds. Do not copy SRD prose into the player UI. Preserve existing RNG/action behavior outside accepted new actions.
+
+### Mage L10 Dimension Door: rules prototype
+
+[Dimension Door](https://www.d20srd.org/srd/spells/dimensionDoor.htm) is a
+4th-level Wizard spell in 3.5e and prevents further actions before the next
+turn. The approved L10 game adaptation trades the tabletop range and
+passengers for precise self-only repositioning. Use one standard action,
+once per encounter, to land on an empty walkable tile 1–4 Manhattan tiles
+away in battle line of sight. Crossing a visible gap or passing over an
+enemy is allowed; solid terrain and fog still block sight, and the landing
+tile cannot be the present square or contain a living unit. A prior normal
+move is permitted, but casting ends the Mage's turn, so there is no
+follow-up move or spell. This rules-only planner does not advance initiative
+or issue any ability, replay command, earned choice, or release flag.
+
+Follow with isolated cast and turn/replay verification, then a separate
+destination preview and feedback pass, and finally independent earned
+selection/reload and combat evidence for both Mage L10 choices. The approved
+pair here is a plan, not a candidate-ledger or player-access change.
 
 ## Isolated progression ledger
 
