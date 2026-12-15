@@ -1264,3 +1264,28 @@ Rapid Shot, marking, or control. Point Blank Shot is not a prerequisite; its
 usual close bonus still works if already learned. Only the exact selected
 synthetic catalog can use the wider profile. Earned Party selection and
 post-pick combat, presentation, and player rollout are separate increments.
+
+#### Mage L10: Cone of Cold rules prototype
+
+A standard action once per encounter, preserving any unused movement. Aim in
+one cardinal direction from the Mage: one, three, then five tiles in the next
+three rows. A blocked first tile stops the cone; the second-row center gates
+the far center and each open shoulder gates the matching two far side tiles.
+Walls, void and map edges clip the footprint; height and occupants do not
+block it. It can hit living allies and enemies, not the casting Mage.
+
+Roll one shared 6d6 cold pool, then one d20 + Dexterity Reflex save per living
+target in unit-ID order. The proposed DC is 13 (Fireball uses 12); meeting DC
+halves damage, rounded down, before normal temporary HP absorption. No slow,
+persistent area, or repeat damage. The pure rules slice does not issue a
+battle command, catalog, UI entry, or earned choice.
+
+Next: issue this spell in an isolated dev battle, with separate direction and
+ally-warning previews plus truthful damage/motion feedback. Keep Dimension Door
+as a separate increment: self only, once per encounter, standard action to a
+visible empty walkable tile within four tiles; crossing gaps and enemies is
+allowed, but line of sight and landing restrictions still apply. It ends the
+Mage's turn, with no follow-up cast and no allied transport. Only qualify the
+Mage pair once each is separately earned, selected, reloaded, and exercised in
+a lawful subsequent dev encounter. No ordinary/ranked/short or player rollout
+in the rules slice.
