@@ -11,8 +11,8 @@ import { BattleSession } from '../../src/app/BattleSession';
 import { BattleSelection } from '../../src/ui/battleSelection';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
-import { mountLocalDungeonFeatTestParty } from '../../src/persistence/localDungeonFeatEncounter';
-import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS } from '../../src/domain/classFeatProgression';
+import { createMageL8CarryTestWitness, mountLocalDungeonFeatTestParty, openLocalDungeonFeatL10EarnTestEncounter } from '../../src/persistence/localDungeonFeatEncounter';
+import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
 import { admitClassFeatCombatOption, projectClassFeatBattle, projectDetachedMageL8Witness } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { FALSE_LIFE, FALSE_LIFE_CANDIDATE, scopedFalseLifeBonus } from '../../src/domain/falseLife';
@@ -1519,7 +1519,7 @@ it.each([[FIREBALL_CANDIDATE,'Fireball',FIREBALL.id],[HASTE_CANDIDATE,'Haste',HA
 });
 
 it.each([[ICE_STORM_CANDIDATE,'Ice Storm'],[SOLID_FOG_CANDIDATE,'Solid Fog']] as const)(
-  'earns Mage L8 from XP zero, confirms %s in Party and casts it only in detached combat from the reloaded checkpoint', async (candidateId,label)=>{
+  'earns Mage L8 from XP zero, confirms %s in Party and carries that reloaded choice through natural battle rewards to L10 pending', async (candidateId,label)=>{
   const receipt=JSON.parse(readFileSync('tests/fixtures/encounters/mage-l8-seed73.json','utf8')) as {
     seed:number; choices:{candidateId:string;revision:number}[];
     battles:{path:number[];commands:unknown;seed:number;kind:string;revision:number;digest:string}[];
@@ -1561,8 +1561,27 @@ it.each([[ICE_STORM_CANDIDATE,'Ice Storm'],[SOLID_FOG_CANDIDATE,'Solid Fog']] as
   // The prior natural transcript intentionally saved the Mage's L6 slot for
   // later. At the same earned checkpoint, spend L6 first using the real UI.
   await choose('mage',HASTE_CANDIDATE,'Haste');
-  const earned=read(), options=open('mage');
-  const earnedCheckpoint=localDungeonFeatTestRevisions(target.storage,scope)?.read()?.checkpoint;assert(earnedCheckpoint);
+  const earned=read(), writer=localDungeonFeatTestRevisions(target.storage,scope);assert(writer);
+  const earnedCheckpoint=writer.read()?.checkpoint;assert(earnedCheckpoint);
+  host.dispose();
+  let allowed=true;
+  const authorized:LocalFeatTestGrant=(request,seed)=>allowed && grant(request,seed);
+  const witness=createMageL8CarryTestWitness(target.storage,scope,earnedCheckpoint,authorized);
+  const otherOwner=createMageL8CarryTestWitness(target.storage,scope,earnedCheckpoint,authorized);
+  assert(witness&&otherOwner);
+  const unchanged=target.inspectBytes();
+  expect(createMageL8CarryTestWitness(target.storage,{...scope,runId:'wrong'},earnedCheckpoint,authorized)).toBeNull();
+  for (const mode of ['short-run','ranked'])
+    expect(createMageL8CarryTestWitness(target.storage,{...scope,mode} as unknown as typeof scope,earnedCheckpoint,authorized)).toBeNull();
+  expect(createMageL8CarryTestWitness(createIsolatedDungeonProvisioningStorage().storage,scope,earnedCheckpoint,authorized)).toBeNull();
+  vi.stubEnv('DEV',false);
+  expect(createMageL8CarryTestWitness(target.storage,scope,earnedCheckpoint,authorized)).toBeNull();
+  vi.stubEnv('DEV',true);
+  expect(witness.openNext(earnedCheckpoint,receipt.battles.at(-1)!.path)).toBeNull();
+  expect(target.inspectBytes()).toEqual(unchanged);
+  let mageHost=witness.mount(ui.view);assert(mageHost);
+  expect(otherOwner.mount(ui.view)).toBeNull();
+  const options=open('mage');
   expect(options.map(option=>option.value)).toEqual([
     ICE_STORM_CANDIDATE,SOLID_FOG_CANDIDATE,'class-feat:mage:frost-snare',SCORCHING_RAY_CANDIDATE,FIREBALL_CANDIDATE,
   ]);
@@ -1579,7 +1598,12 @@ it.each([[ICE_STORM_CANDIDATE,'Ice Storm'],[SOLID_FOG_CANDIDATE,'Solid Fog']] as
     {earnedTier:6,candidateId:HASTE_CANDIDATE},{earnedTier:8,candidateId},
   ]);
   expect(picked.snapshot.world.revision).toBe(earned.snapshot.world.revision+1);
-  host.dispose();host=mount();assert(host);
+  mageHost.dispose();
+  const selectedKey=writer.read()?.checkpoint;assert(selectedKey);
+  expect(createMageL8CarryTestWitness(target.storage,scope,selectedKey,authorized)).toBeNull();
+  expect(otherOwner.mount(ui.view)).toBeNull();
+  expect(witness.openNext(selectedKey,receipt.battles.at(-1)!.path)).toBeNull();
+  mageHost=witness.mount(ui.view);assert(mageHost);
   expect(read().text).toBe(picked.text);
   button('dungeon-hero-mage')!.click();
   const sheet=dialog.querySelector('.dungeon-sheet')?.textContent;assert(sheet);
@@ -1593,7 +1617,7 @@ it.each([[ICE_STORM_CANDIDATE,'Ice Storm'],[SOLID_FOG_CANDIDATE,'Solid Fog']] as
   const admission={...scope,revision:context.revision,checkpoint};
   expect(resting.party.find(hero=>hero.heroId==='mage')?.xp).toBeGreaterThanOrEqual(CLASS_FEAT_XP_THRESHOLDS[7]);
   expect(openLocalDungeonFeatTestEncounter(target.storage,scope,checkpoint,receipt.battles.at(-1)!.path,grant)).toBeNull();
-  host.dispose();
+  mageHost.dispose();
 
   const authored=dungeonContent.catalog, mapId='map:forest_ruins';
   const base={...authored,maps:{...authored.maps,[mapId]:{...authored.maps[mapId],cells:authored.maps[mapId].cells.map(cell=>
@@ -1677,4 +1701,61 @@ it.each([[ICE_STORM_CANDIDATE,'Ice Storm'],[SOLID_FOG_CANDIDATE,'Solid Fog']] as
   expect(replayCommandSequence(initial,commands,catalog)).toMatchObject({ok:true,state:battle,events});
   expect(target.inspectBytes()).toEqual(unopened);
   expect(read().text).toBe(picked.text);
+
+  const natural=[
+    ['elite',654802355,7], ['normal',804506558,7], ['boss',1767829335,7],
+    ['normal',3725186671,8], ['vault',2542770248,8], ['elite',3517218053,8], ['boss',2140101868,8],
+  ] as const;
+  let priorKey=checkpoint;
+  for (const [index,[kind,seed,depth]] of natural.entries()) {
+    const prior=writer.read();assert(prior);
+    const floor=prior.state.world.floors.at(-1)!;
+    const descend=index===0 || floor.completed===3 && prior.state.world.depth===7
+      ? descendLocalFeatJourney(prior.state):{path:[],snapshot:prior.state};
+    const {path,entry}=approachLocalFeatEncounter(descend.snapshot);
+    const route=[...descend.path,...path], before=target.inspectBytes();
+    expect(openLocalDungeonFeatTestEncounter(target.storage,scope,prior.checkpoint,route,authorized)).toBeNull();
+    expect(openLocalDungeonFeatL10EarnTestEncounter(target.storage,scope,prior.checkpoint,route,authorized)).toBeNull();
+    expect(otherOwner.openNext(prior.checkpoint,route)).toBeNull();
+    expect(witness.openNext(index===0?'wrong':priorKey,route)).toBeNull();
+    allowed=false;expect(witness.openNext(prior.checkpoint,route)).toBeNull();allowed=true;
+    expect(target.inspectBytes()).toEqual(before);
+    const encounter=witness.openNext(prior.checkpoint,route);assert(encounter);
+    expect(descend.snapshot.world.depth).toBe(depth);
+    expect(encounter.initial.seed).toBe(entry.activeBattle?.seed);
+    expect([encounter.kind,encounter.initial.seed]).toEqual([kind,seed]);
+    expect(scopedIceStormProfile(encounter.catalog)).toBe(ice?ICE_STORM:null);
+    expect(scopedSolidFogProfile(encounter.catalog)).toBe(ice?null:SOLID_FOG);
+    expect(encounter.catalog.abilities[other.id]).toBeUndefined();
+    expect(scopedHasteProfile(encounter.catalog)).toBe(HASTE);
+    expect(await encounter.finish([])).toBe('invalidVictory');
+    expect(target.inspectBytes()).toEqual(before);
+    let usedBuffer=false;
+    const played=playLocalFeatEncounter(encounter,(state,catalog,finish)=>{
+      const unit=state.units.find(unit=>unit.id===state.initiative[state.activeIndex])!;
+      if(index>0 && !usedBuffer && unit.defId==='mage' && unit.hp<25) {
+        const command={type:'useAbility',abilityId:FALSE_LIFE.id,unitId:unit.id,target:{unitId:unit.id}} as const;
+        if(previewAbility(state,command,catalog).ok){usedBuffer=true;return command;}
+      }
+      return playerDecision(state,catalog,finish);
+    });
+    expect(played.state.outcome).toBe('playerWin');
+    allowed=false;expect(await encounter.finish(played.commands)).toBe('notAdmitted');allowed=true;
+    expect(await encounter.finish(played.commands)).toBe('committed');
+    expect(await encounter.finish(played.commands)).not.toBe('committed');
+    priorKey=prior.checkpoint;
+    expect(read().ledgers[2].picks).toEqual(mage.picks);
+  }
+  const final=writer.read();assert(final);
+  expect(final.state.world.depth).toBe(8);
+  expect(final.state.party[2]).toMatchObject({heroId:'mage',xp:1820,hp:47});
+  expect(nextClassFeatOffer(read().ledgers[2])?.earnedTier).toBe(10);
+  expect(read().ledgers[2].picks).toHaveLength(4);
+  const floorNine=descendLocalFeatJourney(final.state), after=target.inspectBytes();
+  expect(witness.openNext(final.checkpoint,[...floorNine.path,...approachLocalFeatEncounter(floorNine.snapshot).path])).toBeNull();
+  expect(mount()).toBeNull();
+  expect(target.inspectBytes()).toEqual(after);
+  expect(final.checkpoint).toBe(ice
+    ?'sha256:05f779632db2f847f912594f7ce8235adebe9cc89eaf7497c6889707bc590ca7'
+    :'sha256:50c46c468aabdb46321d1caaa623f361c446f25c337d374e00949ba12c3d7f5f');
 },30_000);

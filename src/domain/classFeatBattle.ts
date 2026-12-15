@@ -355,8 +355,8 @@ export function projectClassFeatBattle(admission: BattleAdmission | null, source
 
 /**
  * Unit-test witness only. Reuse the ordinary decoded-checkpoint projection on
- * detached fixture terrain without widening the encounter provider. This has
- * no storage, route, rollout or settlement hook; the app never calls it.
+ * detached fixture terrain, or on natural terrain in the isolated Mage L8
+ * carry witness. It does not itself admit any route, storage, or ordinary play.
  */
 export function projectDetachedMageL8Witness(admission:BattleAdmission|null,source:BattleSource,base:ContentCatalog,loadout:BattleLoadout) {
   return source.context.mode==='local-dungeon' && source.phase==='ready'
