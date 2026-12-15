@@ -444,6 +444,14 @@ export function projectEarnedRangerL10TestBattle(admission:BattleAdmission,sourc
   return selected ? projectBattle(admission,source,base,selected,loadout) : null;
 }
 
+/** Natural post-pick witness reuses the earned roster on the real loadout.
+ * This projector grants no encounter entry or persistence authority. */
+export function projectEarnedMageL10TestBattle(admission:BattleAdmission,source:BattleSource,base:ContentCatalog,loadout:BattleLoadout) {
+  const pick=inspectEarnedMageL10TestParty(admission,source,base)?.mageL10Pick;
+  const selected=pick===CONE_OF_COLD_CANDIDATE?'cone-of-cold':pick===DIMENSION_DOOR_CANDIDATE?'dimension-door':null;
+  return selected ? projectBattle(admission,source,base,selected,loadout,true) : null;
+}
+
 /** Explicit synthetic mechanics witness only; never use this for normal battle admission. */
 export function projectSyntheticFrostSnareBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
   return isEntryPhase(source) ? projectBattle(admission, source, base, 'frost-snare') : null;

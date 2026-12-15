@@ -1,6 +1,8 @@
+import { runEnemyTurn } from '../../src/domain/ai';
+import { manhattanDistance } from '../../src/domain/targeting';
 import { mountTestPartyView } from '../../src/app/localDungeonFeatPartyView';
-import { CONE_OF_COLD, CONE_OF_COLD_CANDIDATE } from '../../src/domain/coneOfCold';
-import { DIMENSION_DOOR, DIMENSION_DOOR_CANDIDATE } from '../../src/domain/dimensionDoor';
+import { CONE_OF_COLD, CONE_OF_COLD_CANDIDATE, scopedConeOfColdProfile } from '../../src/domain/coneOfCold';
+import { DIMENSION_DOOR, DIMENSION_DOOR_CANDIDATE, scopedDimensionDoorProfile } from '../../src/domain/dimensionDoor';
 import { readFileSync } from 'node:fs';
 import { ICE_STORM, ICE_STORM_CANDIDATE, activeIceStormCells, scopedIceStormProfile } from '../../src/domain/iceStorm';
 import { SOLID_FOG, SOLID_FOG_CANDIDATE, activeSolidFogCells, scopedSolidFogProfile, solidFogSlotsRemaining } from '../../src/domain/solidFog';
@@ -1799,7 +1801,9 @@ it.each([
   expect(openLocalDungeonFeatTestEncounter(target.storage,scope,chosen.checkpoint,routes,authorized)).toBeNull();
   expect(openLocalDungeonFeatL10EarnTestEncounter(target.storage,scope,chosen.checkpoint,routes,authorized)).toBeNull();
   expect(witness.openNext(chosen.checkpoint,routes)).toBeNull();
+  expect(witness.openAfterLevel10(chosen.checkpoint,routes)).toBeNull();
   level10=witness.mountLevel10(ui.view,chosen.checkpoint);assert(level10);
+  expect(witness.openAfterLevel10(chosen.checkpoint,routes)).toBeNull();
   const chosenContext=localDungeonFeatContext(scope,chosen.state);
   const chosenSource={checkpoint:chosen.checkpoint,context:chosenContext,phase:chosen.state.world.phase,hasActiveBattle:false,
     featText:chosen.state.featText,party:chosen.state.party};
@@ -1819,4 +1823,102 @@ it.each([
   expect(button('dungeon-feat-party')).toBeNull();
   level10.dispose();
   expect(target.inspectBytes()).toEqual(selectedBytes);
+
+  expect(otherOwner.openAfterLevel10(chosen.checkpoint,routes)).toBeNull();
+  expect(witness.openAfterLevel10(finalKey,routes)).toBeNull();
+  expect(witness.openAfterLevel10(chosen.checkpoint,routes.slice(0,-1))).toBeNull();
+  allowed=false;expect(witness.openAfterLevel10(chosen.checkpoint,routes)).toBeNull();allowed=true;
+  vi.stubEnv('DEV',false);expect(witness.openAfterLevel10(chosen.checkpoint,routes)).toBeNull();vi.stubEnv('DEV',true);
+  expect(target.inspectBytes()).toEqual(selectedBytes);
+  const laterBattle=witness.openAfterLevel10(chosen.checkpoint,routes);assert(laterBattle);
+  expect([laterBattle.initial.seed,laterBattle.kind]).toEqual([2945804414,'elite']);
+  const probe=witness.openAfterLevel10(chosen.checkpoint,routes);assert(probe);
+  const cone=l10Ability===CONE_OF_COLD.id;
+  expect(Boolean(scopedConeOfColdProfile(laterBattle.catalog))).toBe(cone);
+  expect(Boolean(scopedDimensionDoorProfile(laterBattle.catalog))).toBe(!cone);
+  expect(laterBattle.catalog.abilities[siblingAbility]).toBeUndefined();
+  expect(laterBattle.catalog.abilities[spell.id]).toBe(spell);
+
+  const transcript=JSON.parse(readFileSync('tests/fixtures/encounters/mage-l10-seed73-floor9.json','utf8')) as
+    Record<'coneOfCold'|'dimensionDoor',{commands:Command[];checkpoint:string}>;
+  const receipt9=cone?transcript.coneOfCold:transcript.dimensionDoor;
+  let currentBattle=laterBattle.initial, casts=0, exhausted=false;
+  const full:Command[]=[], battleEvents:BattleEvent[]=[];
+  const active=()=>currentBattle.units.find(unit=>unit.id===currentBattle.initiative[currentBattle.activeIndex])!;
+  const settleAI=()=>{
+    while(currentBattle.outcome==='ongoing' && active().side==='enemy') {
+      const next=runEnemyTurn(currentBattle,active().id,laterBattle.catalog);assert(next.ok);
+      full.push(...next.commands);battleEvents.push(...next.events);currentBattle=next.state;
+    }
+  };
+  settleAI();
+  expect(active()).toMatchObject({id:3,cell:{x:5,y:10}});
+  if (cone) {
+    // This is the untouched southern map edge, not an injected blocker.
+    const edge={type:'useAbility',unitId:3,abilityId:CONE_OF_COLD.id,target:{cell:{x:5,y:11}}} as const;
+    expect(previewAbility(currentBattle,edge,laterBattle.catalog)).toMatchObject({ok:true,direction:'south',cells:[{x:5,y:11}]});
+  }
+  for(const command of receipt9.commands) {
+    const before=currentBattle;
+    const result=dispatch(before,command,laterBattle.catalog);assert(result.ok);
+    if (command.type==='useAbility' && command.abilityId===l10Ability) {
+      casts++;
+      const wrong={...command,abilityId:siblingAbility};
+      expect(previewAbility(before,wrong,laterBattle.catalog).ok).toBe(false);
+      const preview=previewAbility(before,command,laterBattle.catalog);
+      if (cone) {
+        expect(preview).toMatchObject({ok:true,kind:'coneOfCold',direction:'north',dc:13,
+          targets:[{unitId:4,side:'enemy'},{unitId:5,side:'enemy'}]});
+        assert(preview.ok && 'kind' in preview && preview.kind==='coneOfCold');
+        expect(preview.cells).toHaveLength(9);
+        const burst=result.events.find(event=>event.type==='coneOfColdBurst');assert(burst);
+        expect(burst.cells).toEqual(preview.cells);
+        expect(burst.dice).toHaveLength(6);
+        expect(burst.damage).toBe(burst.dice.reduce((sum,die)=>sum+die,0));
+        expect(result.events.filter(event=>event.type==='saveRolled').map(event=>event.unitId)).toEqual([4,5]);
+        expect(result.state.units.find(unit=>unit.id===3)).toMatchObject({hp:47,hasActed:true,hasMoved:true});
+      } else {
+        const from={x:5,y:8},to={x:5,y:5};
+        const intermediate=laterBattle.catalog.maps[before.mapId].cells.find(tile=>tile.x===5 && tile.y===6);assert(intermediate);
+        expect(intermediate.terrainId).toBe('lava');
+        expect(laterBattle.catalog.terrains.lava).toMatchObject({walkable:false,blocksLineOfSight:false});
+        expect(manhattanDistance(from,to)).toBe(3);
+        expect(preview).toMatchObject({ok:true,kind:'dimensionDoor',from,to,endTurn:true});
+        expect(result.events.map(event=>event.type)).toEqual(['abilityUsed','dimensionDoorLanded','turnEnded','turnStarted']);
+        expect(result.events).toContainEqual({type:'dimensionDoorLanded',unitId:3,from,to});
+        expect(result.state.units.find(unit=>unit.id===3)).toMatchObject({cell:to,hasActed:true,hasMoved:true});
+        expect(result.state.units.map(unit=>unit.hp)).toEqual(before.units.map(unit=>unit.hp));
+        expect(result.state.rng).toEqual(before.rng);
+        expect(result.state.initiative[result.state.activeIndex]).not.toBe(3);
+        expect(dispatch(result.state,{type:'move',unitId:3,to:{x:6,y:5}},laterBattle.catalog)).toEqual({ok:false,reason:'notActiveUnit'});
+        expect(dispatch(result.state,{type:'useAbility',unitId:3,abilityId:'ability:basic_attack',target:{unitId:4}},
+          laterBattle.catalog)).toEqual({ok:false,reason:'notActiveUnit'});
+      }
+    } else if (!cone && casts===1 && !exhausted && active().id===3 && !active().hasActed) {
+      const again={type:'useAbility',unitId:3,abilityId:DIMENSION_DOOR.id,target:{cell:{x:5,y:4}}} as const;
+      expect(previewAbility(before,again,laterBattle.catalog)).toEqual({ok:false,reason:'useExhausted'});
+      exhausted=true;
+    }
+    full.push(command);battleEvents.push(...result.events);currentBattle=result.state;
+    settleAI();
+  }
+  expect(casts).toBe(1);
+  expect(exhausted).toBe(!cone);
+  expect(currentBattle.outcome).toBe('playerWin');
+  expect(replayCommandSequence(laterBattle.initial,full,laterBattle.catalog)).toEqual({ok:true,state:currentBattle,events:battleEvents});
+  expect(await laterBattle.finish([])).toBe('invalidVictory');
+  allowed=false;expect(await laterBattle.finish(receipt9.commands)).toBe('notAdmitted');allowed=true;
+  expect(target.inspectBytes()).toEqual(selectedBytes);
+  expect(await laterBattle.finish(receipt9.commands)).toBe('committed');
+  const settled=writer.read();assert(settled);
+  expect(settled.state.world.depth).toBe(9);
+  expect(clearedDungeonSlots(settled.state.world.floors[8])).toEqual([1]);
+  expect(settled.state.party[2]).toMatchObject({heroId:'mage',xp:1875,hp:cone?47:40});
+  expect(read().ledgers[2].picks).toEqual([...finalMage.picks,{earnedTier:10,candidateId:l10Candidate}]);
+  const settledBytes=target.inspectBytes();
+  expect(await laterBattle.finish(receipt9.commands)).toBe('stale');
+  expect(await probe.finish(receipt9.commands)).toBe('stale');
+  expect(witness.openAfterLevel10(chosen.checkpoint,routes)).toBeNull();
+  expect(target.inspectBytes()).toEqual(settledBytes);
+  expect(settled.checkpoint).toBe(receipt9.checkpoint);
 },30_000);
