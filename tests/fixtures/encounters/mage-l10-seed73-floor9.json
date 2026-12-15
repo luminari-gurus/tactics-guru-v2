@@ -1,0 +1,34 @@
+{
+  "coneOfCold": {
+    "checkpoint": "sha256:ef4b529bca751f89d898b6f8b8852bdfa852b8cf9311cb88c5f06b634258d132",
+    "commands": [
+      {"type":"move","unitId":3,"to":{"x":5,"y":8}},
+      {"type":"useAbility","unitId":3,"abilityId":"ability:cone_of_cold","target":{"cell":{"x":5,"y":7}}}
+    ]
+  },
+  "dimensionDoor": {
+    "checkpoint": "sha256:4dbd86f9f3708138f09fe5f79cd73e21dbd5d024324ee977e8158243027699a5",
+    "commands": [
+      {"type":"move","unitId":3,"to":{"x":5,"y":8}},
+      {"type":"useAbility","unitId":3,"abilityId":"ability:dimension_door","target":{"cell":{"x":5,"y":5}}},
+      {"type":"move","unitId":2,"to":{"x":6,"y":7}},
+      {"type":"useAbility","unitId":2,"abilityId":"ability:high_shot","target":{"unitId":5}},
+      {"type":"endTurn","unitId":2},
+      {"type":"move","unitId":3,"to":{"x":6,"y":5}},
+      {"type":"useAbility","unitId":3,"abilityId":"ability:basic_attack","target":{"unitId":5}},
+      {"type":"endTurn","unitId":3},
+      {"type":"useAbility","unitId":2,"abilityId":"ability:high_shot","target":{"unitId":5}},
+      {"type":"endTurn","unitId":2},
+      {"type":"move","unitId":3,"to":{"x":6,"y":1}},
+      {"type":"useAbility","unitId":3,"abilityId":"ability:magic_missile","target":{"missileTargets":[5,5,5,5,5]}},
+      {"type":"endTurn","unitId":3},
+      {"type":"move","unitId":2,"to":{"x":7,"y":4}},
+      {"type":"useAbility","unitId":2,"abilityId":"ability:high_shot","target":{"unitId":4}},
+      {"type":"endTurn","unitId":2},
+      {"type":"useAbility","unitId":3,"abilityId":"ability:basic_attack","target":{"unitId":4}},
+      {"type":"endTurn","unitId":3},
+      {"type":"move","unitId":2,"to":{"x":7,"y":2}},
+      {"type":"useAbility","unitId":2,"abilityId":"ability:high_shot","target":{"unitId":4}}
+    ]
+  }
+}

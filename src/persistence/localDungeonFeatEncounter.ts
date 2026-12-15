@@ -12,7 +12,7 @@ import { dungeonContent } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
 import type { ContentCatalog } from '../content/types';
 import { runEnemyTurn } from '../domain/ai';
-import { inspectEarnedFighterL10TestParty, MAGE_L10_TEST_OPTIONS, inspectEarnedRangerL10TestParty, projectClassFeatBattle, projectDetachedMageL8Witness, projectEarnedFighterL10TestBattle, projectEarnedRangerL10TestBattle } from '../domain/classFeatBattle';
+import { inspectEarnedFighterL10TestParty, MAGE_L10_TEST_OPTIONS, inspectEarnedRangerL10TestParty, projectClassFeatBattle, projectDetachedMageL8Witness, projectEarnedFighterL10TestBattle, projectEarnedMageL10TestBattle, projectEarnedRangerL10TestBattle } from '../domain/classFeatBattle';
 import { projectClassFeatHero } from '../domain/classFeatHeroProjection';
 import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS, nextClassFeatOffer } from '../domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
@@ -45,8 +45,9 @@ const earnL10Witness = { depth:8, entryXpExclusive:CLASS_FEAT_XP_THRESHOLDS[9],
 const afterFighterL10Witness = { depth:9, entryXpExclusive:CLASS_FEAT_XP_THRESHOLDS[10],
   awardXpExclusive:CLASS_FEAT_XP_THRESHOLDS[10] } as const;
 const afterRangerL10Witness = Object.freeze({...afterFighterL10Witness});
+const afterMageL10Witness = Object.freeze({...afterFighterL10Witness});
 const mageL8CarryWitness=Object.freeze({...earnL10Witness});
-type WitnessBounds = typeof defaultWitness | typeof earnL10Witness | typeof afterFighterL10Witness | typeof afterRangerL10Witness | typeof mageL8CarryWitness;
+type WitnessBounds = typeof defaultWitness | typeof earnL10Witness | typeof afterFighterL10Witness | typeof afterRangerL10Witness | typeof afterMageL10Witness | typeof mageL8CarryWitness;
 
 function withinDepth(world: LocalDungeonFeatSnapshot['world'], bounds: WitnessBounds) {
   return world.depth >= 1 && world.depth <= bounds.depth && world.depth === world.floors.length;
@@ -281,7 +282,7 @@ export function consumeMageL10PartyMount(permit:object,storage:LocalFeatStorage,
 }
 
 /** DEV-only owner of the real L8 save/reload, natural L10 rewards and subsequent
- * L10 Party selection/reload. It cannot enter combat after the first L10 award. */
+ * L10 Party selection/reload. Only that same owner can open the first floor-nine contact. */
 export function createMageL8CarryTestWitness(storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
   pendingCheckpoint:string,granted:LocalFeatTestGrant) {
   if (import.meta.env.DEV!==true || !pendingCheckpoint) return null;
@@ -296,6 +297,7 @@ export function createMageL8CarryTestWitness(storage:LocalFeatStorage,expected:L
   const original=ledger(origin);
   if (!original || nextClassFeatOffer(original)?.earnedTier!==8) return null;
   let current=pendingCheckpoint, picked:string|undefined, mounting=false, reloaded=false;
+  let selectedL10:string|undefined, reloadedL10:string|undefined;
   return {
     mount(view:LocalDungeonFeatPartyView) {
       const before=writer.read();
@@ -332,6 +334,7 @@ export function createMageL8CarryTestWitness(storage:LocalFeatStorage,expected:L
       const before=writer.read(), original=before && ledger(before);
       if (before?.checkpoint!==current || before.state.world.depth!==8 ||
           !original?.picks.some(pick=>pick.earnedTier===8 && pick.candidateId===picked)) return null;
+      const selectedRemount=selectedL10===current;
       const permit=Object.freeze({});
       mageL10PartyMounts.set(permit,{storage,scope,checkpoint:current});
       let host:ReturnType<typeof mountTestPartyView>;
@@ -345,17 +348,25 @@ export function createMageL8CarryTestWitness(storage:LocalFeatStorage,expected:L
         disposed=true;
         const selectedCheckpoint=host.mageL10Selection();
         try {host.dispose();}
-        finally {
-          mounting=false;
-          if (selectedCheckpoint) {
-            const saved=writer.read(), mage=saved && ledger(saved), selected=mage?.picks.at(-1);
-            if (saved?.checkpoint===selectedCheckpoint && saved.revision===before.revision+1 &&
-                mage?.xp===original.xp && selected?.earnedTier===10 &&
-                MAGE_L10_TEST_OPTIONS.some(id=>id===selected.candidateId) &&
-                hashJson(mage.picks.slice(0,-1))===hashJson(original.picks)) current=selectedCheckpoint;
+        finally {mounting=false;}
+        if (selectedRemount && writer.read()?.checkpoint===current) reloadedL10=current;
+        if (selectedCheckpoint) {
+          const saved=writer.read(), mage=saved && ledger(saved), selected=mage?.picks.at(-1);
+          if (saved?.checkpoint===selectedCheckpoint && saved.revision===before.revision+1 &&
+              mage?.xp===original.xp && selected?.earnedTier===10 &&
+              MAGE_L10_TEST_OPTIONS.some(id=>id===selected.candidateId) &&
+              hashJson(mage.picks.slice(0,-1))===hashJson(original.picks)) {
+            current=selectedCheckpoint;
+            selectedL10=selectedCheckpoint;
           }
         }
       }};
+    },
+    openAfterLevel10(checkpoint:string,destinations:unknown) {
+      const ownsReload=()=>!mounting && checkpoint===current && checkpoint===selectedL10 && checkpoint===reloadedL10;
+      if (!ownsReload()) return null;
+      return openEncounter(storage,scope,checkpoint,destinations,afterMageL10Witness,
+        (request,seed)=>ownsReload() && granted(request,seed));
     },
     openNext(checkpoint:string,destinations:unknown) {
       if (!picked || !reloaded || mounting || checkpoint!==current) return null;
@@ -381,9 +392,10 @@ function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScop
     if (!current || current.checkpoint !== checkpoint || localTestOnly(scope, current.seed) !== true) return null;
     const mageCarry=bounds===mageL8CarryWitness;
     const rangerWitness=bounds===afterRangerL10Witness;
-    const postPick=rangerWitness || bounds===afterFighterL10Witness;
-    const hero=current.state.party[rangerWitness?1:0];
-    if (postPick && (current.state.world.depth!==8 || hero?.heroId!==(rangerWitness?'ranger':'fighter') ||
+    const mageWitness=bounds===afterMageL10Witness;
+    const postPick=mageWitness || rangerWitness || bounds===afterFighterL10Witness;
+    const heroIndex=mageWitness?2:rangerWitness?1:0, hero=current.state.party[heroIndex];
+    if (postPick && (current.state.world.depth!==8 || hero?.heroId!==(mageWitness?'mage':rangerWitness?'ranger':'fighter') ||
       hero.hp<=0 || hero.xp<CLASS_FEAT_XP_THRESHOLDS[9])) return null;
     const entry = approach(current.state, destinations, bounds);
     if (!entry || (postPick && entry.world.depth!==9) || (mageCarry && entry.world.depth<7)) return null;
@@ -404,7 +416,7 @@ function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScop
     const context = localDungeonFeatContext(scope, current.state);
     const source = { checkpoint, context, phase: current.state.world.phase, hasActiveBattle: false, featText: current.state.featText, party: current.state.party };
     const base = { ...encounterBattleCatalog(selection), maps:{ ...baseline.maps, [map.id]:map }, enemies:baseline.enemies };
-    const project = mageCarry?projectDetachedMageL8Witness:rangerWitness?projectEarnedRangerL10TestBattle:postPick?projectEarnedFighterL10TestBattle:projectClassFeatBattle;
+    const project = mageCarry?projectDetachedMageL8Witness:mageWitness?projectEarnedMageL10TestBattle:rangerWitness?projectEarnedRangerL10TestBattle:postPick?projectEarnedFighterL10TestBattle:projectClassFeatBattle;
     const projected = project({ ...scope, revision: current.revision, checkpoint }, source, base,
       { ownership:world.ownership, items:dungeonContent.items });
     if (!projected) return null;
