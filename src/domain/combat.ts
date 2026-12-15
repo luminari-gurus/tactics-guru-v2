@@ -962,13 +962,13 @@ function checkedConeOfCold(state:unknown,input:unknown,catalog:ContentCatalog) {
   const fog=activeSolidFogCells(snapshot,catalog);
   const plan=planConeOfCold(snapshot,catalog,caster,direction,caster.coneOfColdCastRound!==undefined,
     cell=>solidFogBlocksSight(caster.cell,cell,fog));
-  return plan.ok ? {ok:true,snapshot,command,plan} as const : plan;
+  return plan.ok ? {ok:true,snapshot,command,plan,direction} as const : plan;
 }
 
 export function previewConeOfCold(state:unknown,input:unknown,catalog:ContentCatalog) {
   const checked=checkedConeOfCold(state,input,catalog); if (!checked.ok) return checked;
-  const {command,plan}=checked, {dc,damageDice,damageDie,damageType}=CONE_OF_COLD_RULES;
-  return {ok:true,kind:'coneOfCold',command,cells:plan.cells,dc,damageDice,damageDie,damageType,
+  const {command,plan,direction}=checked, {dc,damageDice,damageDie,damageType}=CONE_OF_COLD_RULES;
+  return {ok:true,kind:'coneOfCold',command,direction,cells:plan.cells,dc,damageDice,damageDie,damageType,
     targets:plan.targets.map(({target,modifier})=>({unitId:target.id,side:target.side,defId:target.defId,
       modifier,...saveFaceCounts(modifier,dc)}))} as const;
 }
