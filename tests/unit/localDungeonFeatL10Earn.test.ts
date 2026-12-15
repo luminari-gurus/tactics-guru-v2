@@ -1,5 +1,10 @@
-import { FAR_SHOT_CANDIDATE } from '../../src/domain/farShot';
-import { CURE_LIGHT_WOUNDS, CURE_LIGHT_WOUNDS_CANDIDATE } from '../../src/domain/cureLightWounds';
+import { runEnemyTurn } from '../../src/domain/ai';
+import { dispatch, replayCommandSequence } from '../../src/domain/turns';
+import { manhattanDistance } from '../../src/domain/targeting';
+import { previewAttack } from '../../src/domain/combat';
+import type { BattleEvent, Command } from '../../src/domain/types';
+import { FAR_SHOT_CANDIDATE, scopedFarShotHighShot } from '../../src/domain/farShot';
+import { CURE_LIGHT_WOUNDS, CURE_LIGHT_WOUNDS_CANDIDATE, scopedCureLightWoundsProfile } from '../../src/domain/cureLightWounds';
 import { BARKSKIN, BARKSKIN_CANDIDATE } from '../../src/domain/barkskin';
 import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
 import { BattleDialogs } from '../../src/ui/dialogs';
@@ -120,7 +125,7 @@ it('replays the real XP-zero receipt to the ordinary cap and continues natural e
 },20_000);
 
 it.each([[FAR_SHOT_CANDIDATE,'Far Shot','Cure Light Wounds'],[CURE_LIGHT_WOUNDS_CANDIDATE,'Cure Light Wounds','Far Shot']] as const)(
-  'earns %s on a separate seed73 run and reloads the exact saved choice without admitting combat',async(id,label,otherLabel)=>{
+  'earns %s on a separate seed73 run then reloads and settles its first scoped floor-nine encounter',async(id,label,otherLabel)=>{
     const dom=syntheticPartyDom();
     vi.stubGlobal('document',dom.document);
     vi.stubGlobal('Element',dom.ElementNode);
@@ -164,6 +169,7 @@ it.each([[FAR_SHOT_CANDIDATE,'Far Shot','Cure Light Wounds'],[CURE_LIGHT_WOUNDS_
     vi.stubEnv('DEV',false);expect(create()).toBeNull();vi.stubEnv('DEV',true);
     expect(mountLocalDungeonFeatTestParty(view,storage,scope,grant)).toBeNull();
     const witness=create(), competing=create();assert(witness&&competing);
+    expect(witness.openNextEncounter(postPickRoute)).toBeNull();
     allowed=false;expect(witness(view)).toBeNull();allowed=true;
     expect(bytes()).toEqual(before);
 
@@ -189,6 +195,7 @@ it.each([[FAR_SHOT_CANDIDATE,'Far Shot','Cure Light Wounds'],[CURE_LIGHT_WOUNDS_
     expect(decoded.ledgers[1].picks.at(-1)).toEqual({earnedTier:10,candidateId:id});
     const after=bytes();
     host.dispose();
+    expect(witness.openNextEncounter(postPickRoute)).toBeNull();
     expect(create(chosen.checkpoint)).toBeNull();
     expect(competing(view)).toBeNull();
     host=witness(view);assert(host);
@@ -210,6 +217,80 @@ it.each([[FAR_SHOT_CANDIDATE,'Far Shot','Cure Light Wounds'],[CURE_LIGHT_WOUNDS_
     expect(projected.party[1].learned.includes(CURE_LIGHT_WOUNDS.id)).toBe(id===CURE_LIGHT_WOUNDS_CANDIDATE);
     expect(openLocalDungeonFeatTestEncounter(storage,scope,reloaded.checkpoint,postPickRoute,grant)).toBeNull();
     expect(openLocalDungeonFeatL10EarnTestEncounter(storage,scope,reloaded.checkpoint,postPickRoute,grant)).toBeNull();
+    expect(witness.openNextEncounter(postPickRoute)).toBeNull();
     host.dispose();
+    expect(competing.openNextEncounter(postPickRoute)).toBeNull();
+    allowed=false;expect(witness.openNextEncounter(postPickRoute)).toBeNull();allowed=true;
+    expect(witness.openNextEncounter(postPickRoute.slice(0,-1))).toBeNull();
     expect(bytes()).toEqual(after);
+    const battle=witness.openNextEncounter(postPickRoute);assert(battle);
+    expect([battle.initial.seed,battle.kind]).toEqual([2945804414,'elite']);
+    const far=id===FAR_SHOT_CANDIDATE;
+    expect(Boolean(scopedFarShotHighShot(battle.catalog))).toBe(far);
+    expect(Boolean(scopedCureLightWoundsProfile(battle.catalog))).toBe(!far);
+    const {catalog}=battle;
+    const receipt=JSON.parse(readFileSync('tests/fixtures/encounters/ranger-l10-seed73-floor9.json','utf8')) as
+      Record<'farShot'|'cureLightWounds',{checkpoint:string;commands:Command[]}>;
+    const {commands:player,checkpoint:expectedCheckpoint}=far?receipt.farShot:receipt.cureLightWounds;
+    let state=battle.initial;
+    const full:Command[]=[], events:BattleEvent[]=[];
+    const settleEnemyTurns=()=>{
+      while(state.outcome==='ongoing'){
+        const actor=state.units.find(unit=>unit.id===state.initiative[state.activeIndex])!;
+        if(actor.side==='player')return;
+        const turn=runEnemyTurn(state,actor.id,catalog);assert(turn.ok);
+        full.push(...turn.commands);events.push(...turn.events);state=turn.state;
+      }
+    };
+    const accepted=(command:Command)=>{
+      const result=dispatch(state,command,catalog);assert(result.ok);
+      full.push(command);events.push(...result.events);state=result.state;
+      settleEnemyTurns();
+      return result.events;
+    };
+    settleEnemyTurns();
+    const sixTileShot=receipt.farShot.commands[4];
+    const assertSixTileGeometry=()=>{
+      expect(manhattanDistance(state.units.find(unit=>unit.id===2)!.cell,state.units.find(unit=>unit.id===5)!.cell)).toBe(6);
+    };
+    if(!far){
+      // Repeat exactly the Far Shot lead-in on the separately earned Cure
+      // roster. High Shot is ordinary on this branch, on the same geometry.
+      for(const command of receipt.farShot.commands.slice(0,4))accepted(command);
+      assertSixTileGeometry();
+      expect(previewAttack(state,sixTileShot,catalog)).toEqual({ok:false,reason:'outOfRange'});
+      expect(dispatch(state,sixTileShot,catalog)).toEqual({ok:false,reason:'outOfRange'});
+      state=battle.initial;full.length=0;events.length=0;settleEnemyTurns();
+    }
+    let observed=0;
+    for(const [index,command] of player.entries()){
+      if(far && index===4){
+        assertSixTileGeometry();
+        expect(previewAttack(state,command,catalog).ok).toBe(true);
+        expect(accepted(command)).toContainEqual(expect.objectContaining({type:'attackRolled',unitId:2,targetId:5,natural:14,result:'hit'}));
+        observed++;
+      }else if(command.type==='useAbility' && command.abilityId===CURE_LIGHT_WOUNDS.id){
+        const target=state.units.find(unit=>unit.id===3)!;
+        expect([target.hp,catalog.heroes.mage.stats.maxHp]).toEqual([42,47]);
+        expect(accepted(command)).toContainEqual({type:'healed',unitId:3,healing:5,hp:47});
+        observed++;
+      }else accepted(command);
+    }
+    expect(observed).toBe(1);
+    expect(state.outcome).toBe('playerWin');
+    expect(replayCommandSequence(battle.initial,full,catalog)).toEqual({ok:true,state,events});
+    expect(await battle.finish([])).toBe('invalidVictory');
+    expect(bytes()).toEqual(after);
+    allowed=false;expect(await battle.finish(player)).toBe('notAdmitted');allowed=true;
+    expect(bytes()).toEqual(after);
+    expect(await battle.finish(player)).toBe('committed');
+    const settled=writer.read();assert(settled);
+    expect(settled.state.world.depth).toBe(9);
+    expect(settled.state.party[1].xp).toBe(1875);
+    expect(settled.checkpoint).toBe(expectedCheckpoint);
+    expect(settled.state.featText).not.toBe(chosen.state.featText); // XP and outer revision advanced.
+    const retained=decodeClassFeatSave(settled.state.featText,localDungeonFeatContext(scope,settled.state));assert(retained.ok);
+    expect(retained.ledgers[1].picks.at(-1)).toEqual({earnedTier:10,candidateId:id});
+    expect(await battle.finish(player)).toBe('stale');
+    expect(witness.openNextEncounter(postPickRoute)).toBeNull();
 },20_000);

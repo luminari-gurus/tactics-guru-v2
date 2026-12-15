@@ -1,0 +1,32 @@
+{
+  "farShot": {
+    "checkpoint": "sha256:70769d4704fe3d3bde9db994d424ce59ebb006ca6e71907d845a3e8194d21677",
+    "commands": [
+      {"type":"move","unitId":3,"to":{"x":5,"y":9}},
+      {"type":"useAbility","unitId":3,"abilityId":"ability:magic_missile","target":{"missileTargets":[4,4,4,4,4]}},
+      {"type":"endTurn","unitId":3},
+      {"type":"move","unitId":2,"to":{"x":6,"y":10}},
+      {"type":"useAbility","unitId":2,"abilityId":"ability:high_shot","target":{"unitId":5}},
+      {"type":"endTurn","unitId":2},
+      {"type":"move","unitId":3,"to":{"x":4,"y":9}},
+      {"type":"useAbility","unitId":3,"abilityId":"ability:magic_missile","target":{"missileTargets":[5,5,5,5,5]}}
+    ]
+  },
+  "cureLightWounds": {
+    "checkpoint": "sha256:5897c320e27e4c83689d5a7c1210814f08610235ee55f1a051268fc66a403456",
+    "commands": [
+      {"type":"move","unitId":3,"to":{"x":5,"y":9}},
+      {"type":"useAbility","unitId":3,"abilityId":"ability:magic_missile","target":{"missileTargets":[4,4,4,4,4]}},
+      {"type":"endTurn","unitId":3},
+      {"type":"move","unitId":2,"to":{"x":6,"y":7}},
+      {"type":"useAbility","unitId":2,"abilityId":"ability:high_shot","target":{"unitId":5}},
+      {"type":"endTurn","unitId":2},
+      {"type":"endTurn","unitId":3},
+      {"type":"move","unitId":2,"to":{"x":5,"y":8}},
+      {"type":"useAbility","unitId":2,"abilityId":"ability:cure_light_wounds","target":{"unitId":3}},
+      {"type":"endTurn","unitId":2},
+      {"type":"move","unitId":3,"to":{"x":4,"y":9}},
+      {"type":"useAbility","unitId":3,"abilityId":"ability:magic_missile","target":{"missileTargets":[5,5,5,5,5]}}
+    ]
+  }
+}
