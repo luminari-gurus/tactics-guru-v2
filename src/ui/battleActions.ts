@@ -1,3 +1,4 @@
+import { DIMENSION_DOOR, scopedDimensionDoorProfile } from '../domain/dimensionDoor';
 import { CONE_OF_COLD, scopedConeOfColdProfile } from '../domain/coneOfCold';
 import { scopedFarShotHighShot } from '../domain/farShot';
 import { CURE_LIGHT_WOUNDS, scopedCureLightWoundsProfile } from '../domain/cureLightWounds';
@@ -25,7 +26,7 @@ export function farShotNote(catalog:ContentCatalog,ability:Ability) {
 }
 // The synthetic spell never leaks into board controls copied from a raw catalog.
 const hasBoardControls=(catalog:ContentCatalog,ability:Ability)=>
-  ability.kind!=='dimensionDoor' &&
+  (ability.kind!=='dimensionDoor' || ability===scopedDimensionDoorProfile(catalog)) &&
   (ability.kind!=='coneOfCold' || ability===scopedConeOfColdProfile(catalog)) &&
   (ability.kind!=='cureLightWounds' || ability===scopedCureLightWoundsProfile(catalog));
 
@@ -82,7 +83,7 @@ export function actionCommand(session: BattleSession, action: Action, cell: Cell
   if(ability.kind==='fireball' && ability!==scopedFireballProfile(session.catalog))return null;
   if(ability.kind==='iceStorm' && ability!==scopedIceStormProfile(session.catalog))return null;
   if(ability.kind==='solidFog' && ability!==scopedSolidFogProfile(session.catalog))return null;
-  if(ability.kind==='entangle' || ability.kind==='spikeGrowth' || ability.kind==='fireball' || ability.kind==='coneOfCold' || ability.kind==='iceStorm' || ability.kind==='solidFog')return {type:'useAbility',unitId:actor.id,abilityId,target:{cell}};
+  if(ability.kind==='dimensionDoor' || ability.kind==='entangle' || ability.kind==='spikeGrowth' || ability.kind==='fireball' || ability.kind==='coneOfCold' || ability.kind==='iceStorm' || ability.kind==='solidFog')return {type:'useAbility',unitId:actor.id,abilityId,target:{cell}};
   const target=session.state.units.find(u=>{
     const position=alliedTargetCell(session,action,u,move);
     return u.hp>0 && position.x===cell.x && position.y===cell.y;
@@ -128,7 +129,7 @@ export function actionTargets(session: BattleSession, action: Action, move: Plan
       return preview.ok ? [cell===unit.cell ? unit : {...unit,cell}] : [];
     });
   }
-  if (ability.kind==='spikeGrowth' || ability.kind==='fireball' || ability.kind==='coneOfCold' || ability.kind==='iceStorm' || ability.kind==='solidFog') return [];
+  if (ability.kind==='dimensionDoor' || ability.kind==='spikeGrowth' || ability.kind==='fireball' || ability.kind==='coneOfCold' || ability.kind==='iceStorm' || ability.kind==='solidFog') return [];
   if (ability?.kind==='barkskin' || ability?.kind==='haste') return (
     ability===scopedBarkskinProfile(session.catalog) || ability===scopedHasteProfile(session.catalog)) &&
     ability.owners.includes(session.active.defId) ? session.state.units.filter(unit=>unit.hp>0 && unit.side===session.active.side).map(unit=>{
@@ -157,6 +158,14 @@ export function previewEntangleArea(session:BattleSession,command:Extract<Comman
 }
 
 export function groundSpellCenters(session:BattleSession,action:Action,origin=session.active.cell):CellPosition[]|null {
+  if (action===DIMENSION_DOOR.id) {
+    const profile=scopedDimensionDoorProfile(session.catalog), {active,catalog,state}=session;
+    if (!profile || active.defId!=='mage' || active.side!=='player') return null;
+    return catalog.maps[state.mapId].cells.filter(tile=>{
+      const distance=manhattanDistance(origin,tile);
+      return distance>=profile.rangeMin && distance<=profile.rangeMax && tile.terrainId!=='void' && catalog.terrains[tile.terrainId].walkable;
+    }).map(({x,y})=>({x,y}));
+  }
   const area=action===FIREBALL.id ? scopedFireballProfile(session.catalog) :
     action===CONE_OF_COLD.id ? scopedConeOfColdProfile(session.catalog) :
     action===ICE_STORM.id ? scopedIceStormProfile(session.catalog) :

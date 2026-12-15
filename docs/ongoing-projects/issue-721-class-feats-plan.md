@@ -117,6 +117,14 @@ destination preview and feedback pass, and finally independent earned
 selection/reload and combat evidence for both Mage L10 choices. The approved
 pair here is a plan, not a candidate-ledger or player-access change.
 
+The synthetic board pass uses the same landing preview for board marks,
+keyboard choices, and planned moves. Review names the landing tile and
+warns that the Mage's turn ends; cancelling does not execute either leg.
+On acceptance, the caster snaps to the landing tile and short, distinct
+departure and arrival rings mark only the recorded endpoints. Reduced motion
+holds the rings still until they clear. This does not make the spell
+selectable in an ordinary run.
+
 ## Isolated progression ledger
 
 The [pure ledger](../../src/domain/classFeatProgression.ts) under
