@@ -9,7 +9,7 @@ import { dungeonContent } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
 import type { ContentCatalog } from '../content/types';
 import { runEnemyTurn } from '../domain/ai';
-import { inspectEarnedFighterL10TestParty, inspectEarnedRangerL10TestParty, projectClassFeatBattle, projectEarnedFighterL10TestBattle } from '../domain/classFeatBattle';
+import { inspectEarnedFighterL10TestParty, inspectEarnedRangerL10TestParty, projectClassFeatBattle, projectEarnedFighterL10TestBattle, projectEarnedRangerL10TestBattle } from '../domain/classFeatBattle';
 import { projectClassFeatHero } from '../domain/classFeatHeroProjection';
 import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
@@ -41,7 +41,8 @@ const earnL10Witness = { depth:8, entryXpExclusive:CLASS_FEAT_XP_THRESHOLDS[9],
   awardXpExclusive:CLASS_FEAT_XP_THRESHOLDS[10] } as const;
 const afterFighterL10Witness = { depth:9, entryXpExclusive:CLASS_FEAT_XP_THRESHOLDS[10],
   awardXpExclusive:CLASS_FEAT_XP_THRESHOLDS[10] } as const;
-type WitnessBounds = typeof defaultWitness | typeof earnL10Witness | typeof afterFighterL10Witness;
+const afterRangerL10Witness = Object.freeze({...afterFighterL10Witness});
+type WitnessBounds = typeof defaultWitness | typeof earnL10Witness | typeof afterFighterL10Witness | typeof afterRangerL10Witness;
 
 function withinDepth(world: LocalDungeonFeatSnapshot['world'], bounds: WitnessBounds) {
   return world.depth >= 1 && world.depth <= bounds.depth && world.depth === world.floors.length;
@@ -220,7 +221,7 @@ export function createLocalDungeonFeatFighterL10ChoiceWitness(storage:LocalFeatS
   return Object.assign(mount,{openNextEncounter});
 }
 
-/** The Ranger witness owns real Party mounting, not encounter admission. */
+/** The Ranger witness owns the real Party lifecycle and a single post-reload encounter. */
 export function createLocalDungeonFeatRangerL10ChoiceWitness(storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
   checkpoint:string,granted:LocalFeatTestGrant) {
   if (import.meta.env.DEV!==true || !checkpoint) return null;
@@ -235,11 +236,12 @@ export function createLocalDungeonFeatRangerL10ChoiceWitness(storage:LocalFeatSt
   },dungeonContent.catalog);
   if (!projected || projected.rangerL10Pick) return null;
 
-  let current=checkpoint, active=false;
-  return (view:LocalDungeonFeatPartyView)=>{
+  let current=checkpoint, active=false, disposedReload=false;
+  const mount=(view:LocalDungeonFeatPartyView)=>{
     if (active || writer.read()?.checkpoint!==current) return null;
     const host=mountTestPartyView(view,storage,scope,granted,undefined,undefined,current);
     if (!host) return null;
+    const isReload=current!==checkpoint;
     active=true;
     let disposed=false;
     return {refresh:host.refresh, dispose() {
@@ -250,9 +252,15 @@ export function createLocalDungeonFeatRangerL10ChoiceWitness(storage:LocalFeatSt
       finally {
         active=false;
         if (selected && writer.read()?.checkpoint===selected) current=selected;
+        if (isReload) disposedReload=true;
       }
     }};
   };
+  return Object.assign(mount,{openNextEncounter(destinations:unknown) {
+    if (active || !disposedReload || current===checkpoint) return null;
+    return openEncounter(storage,scope,current,destinations,afterRangerL10Witness,
+      (request,seed)=>!active && disposedReload && granted(request,seed));
+  }});
 }
 
 function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScope, checkpoint: string,
@@ -264,10 +272,11 @@ function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScop
     if (!writer) return null;
     const current = writer.read();
     if (!current || current.checkpoint !== checkpoint || localTestOnly(scope, current.seed) !== true) return null;
-    const postPick=bounds===afterFighterL10Witness;
-    const fighter=current.state.party[0];
-    if (postPick && (current.state.world.depth!==8 || fighter?.heroId!=='fighter' ||
-      fighter.hp<=0 || fighter.xp<CLASS_FEAT_XP_THRESHOLDS[9])) return null;
+    const rangerWitness=bounds===afterRangerL10Witness;
+    const postPick=rangerWitness || bounds===afterFighterL10Witness;
+    const hero=current.state.party[rangerWitness?1:0];
+    if (postPick && (current.state.world.depth!==8 || hero?.heroId!==(rangerWitness?'ranger':'fighter') ||
+      hero.hp<=0 || hero.xp<CLASS_FEAT_XP_THRESHOLDS[9])) return null;
     const entry = approach(current.state, destinations, bounds);
     if (!entry || (postPick && entry.world.depth!==9)) return null;
     const { world, contact: { slot } } = entry;
@@ -287,7 +296,7 @@ function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScop
     const context = localDungeonFeatContext(scope, current.state);
     const source = { checkpoint, context, phase: current.state.world.phase, hasActiveBattle: false, featText: current.state.featText, party: current.state.party };
     const base = { ...encounterBattleCatalog(selection), maps:{ ...baseline.maps, [map.id]:map }, enemies:baseline.enemies };
-    const project = postPick?projectEarnedFighterL10TestBattle:projectClassFeatBattle;
+    const project = rangerWitness?projectEarnedRangerL10TestBattle:postPick?projectEarnedFighterL10TestBattle:projectClassFeatBattle;
     const projected = project({ ...scope, revision: current.revision, checkpoint }, source, base,
       { ownership:world.ownership, items:dungeonContent.items });
     if (!projected) return null;
