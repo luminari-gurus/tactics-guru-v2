@@ -34,6 +34,9 @@ const terrains = {
   ice: { id: 'ice', surfaceAssetId: 'asset:terrain_water', moveCost: 1, walkable: true, blocksLineOfSight: false },
   crystal: { id: 'crystal', surfaceAssetId: 'asset:terrain_rock', moveCost: 1, walkable: false, blocksLineOfSight: true },
   rubble: { id: 'rubble', surfaceAssetId: 'asset:terrain_rock', moveCost: 1, walkable: false, blocksLineOfSight: true },
+  // Legacy Quarry Shaft spike_trap parity: 2 damage on crossing/entry. Not projected into any
+  // profile yet; hazard-bearing layouts arrive with the versioned opt-in (issue #171 PR 4).
+  spikes: { id: 'spikes', surfaceAssetId: 'asset:terrain_rock', moveCost: 1, walkable: true, blocksLineOfSight: false, hazard: { triggers: ['crossing', 'entry'], damage: 2 } },
 } as const satisfies Record<string, TerrainRecord>;
 type RegionalTerrain = keyof typeof terrains;
 

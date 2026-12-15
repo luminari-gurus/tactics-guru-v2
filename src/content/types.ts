@@ -1,4 +1,4 @@
-import type { ENEMY_IDS, FIRST_MAP_TERRAIN_IDS, HERO_IDS, OPTIONAL_ENEMY_IDS, OPTIONAL_TERRAIN_IDS, ORIGINAL_TERRAIN_TEXTURE_SPEC, TERRAIN_TEXTURE_SPEC } from './constants.ts';
+import type { ENEMY_IDS, FIRST_MAP_TERRAIN_IDS, HERO_IDS, OPTIONAL_ENEMY_IDS, OPTIONAL_TERRAIN_IDS, ORIGINAL_TERRAIN_TEXTURE_SPEC, TERRAIN_HAZARD_TRIGGERS, TERRAIN_TEXTURE_SPEC } from './constants.ts';
 
 // Template prefixes prevent mixing map/unit/asset references without runtime wrappers.
 export type MapId = `map:${string}`;
@@ -194,12 +194,19 @@ export interface MapRecord {
   readonly cells: readonly MapCell[];
   readonly spawns: readonly SpawnRecord[];
 }
+export type TerrainHazardTrigger = typeof TERRAIN_HAZARD_TRIGGERS[number];
+/** Damage-bearing tile hazard; damage obeys CONTENT_BOUNDS.hazardDamage and triggers stay in canonical order. */
+export interface TerrainHazard {
+  readonly triggers: readonly TerrainHazardTrigger[];
+  readonly damage: number;
+}
 export interface TerrainRecord {
   readonly id: TerrainId;
   readonly surfaceAssetId: AssetId;
   readonly moveCost: number;
   readonly walkable: boolean;
   readonly blocksLineOfSight: boolean;
+  readonly hazard?: TerrainHazard;
 }
 export interface AssetMetadata {
   readonly id: AssetId;

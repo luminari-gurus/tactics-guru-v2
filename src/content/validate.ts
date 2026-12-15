@@ -1,4 +1,4 @@
-import { ATTACK_BOUNDS, BASIC_ATTACK_OPTIONAL_ENEMY_IDS, CONTENT_BOUNDS, CORE_ENEMY_IDS, ENEMY_IDS, GUARDED_STRIKE_TRADEOFF, FIRST_MAP_TERRAIN_IDS, HERO_IDS, OPTIONAL_ENEMY_IDS, OPTIONAL_TERRAIN_IDS, ORIGINAL_TERRAIN_TEXTURE_SPEC, SHORTBOW_OPTIONAL_ENEMY_IDS, TERRAIN_TEXTURE_SPEC } from './constants';
+import { ATTACK_BOUNDS, BASIC_ATTACK_OPTIONAL_ENEMY_IDS, CONTENT_BOUNDS, CORE_ENEMY_IDS, ENEMY_IDS, GUARDED_STRIKE_TRADEOFF, FIRST_MAP_TERRAIN_IDS, HERO_IDS, OPTIONAL_ENEMY_IDS, OPTIONAL_TERRAIN_IDS, ORIGINAL_TERRAIN_TEXTURE_SPEC, SHORTBOW_OPTIONAL_ENEMY_IDS, TERRAIN_HAZARD_TRIGGERS, TERRAIN_TEXTURE_SPEC } from './constants';
 import type { ContentCatalog } from './types';
 import { attackAbilities, boneArrow, recklessCharge, shieldBash } from './abilities';
 import { hasShape, isDenseArray, isPlainRecord, type JsonRecord } from '../domain/validation';
@@ -177,10 +177,31 @@ export function validateContent(input: unknown): ContentValidation {
   }
   for (const [id, terrain] of entries('terrains')) {
     const path = `terrains.${id}`;
-    if (!shape(terrain, ['id','surfaceAssetId','moveCost','walkable','blocksLineOfSight'], path)) continue;
+    const keys = ['id','surfaceAssetId','moveCost','walkable','blocksLineOfSight'];
+    if (Object.hasOwn(terrain, 'hazard')) keys.push('hazard');
+    if (!shape(terrain, keys, path)) continue;
     number(terrain.moveCost, 'moveCost', `${path}.moveCost`);
     for (const key of ['walkable','blocksLineOfSight']) if (typeof terrain[key] !== 'boolean') fail('shape', `${path}.${key}`, 'Expected boolean.');
     ref(terrain.surfaceAssetId, 'assets', `${path}.surfaceAssetId`, 'terrain-surface');
+    if (Object.hasOwn(terrain, 'hazard')) {
+      const hazard = terrain.hazard;
+      const hazardPath = `${path}.hazard`;
+      if (!shape(hazard, ['triggers','damage'], hazardPath)) continue;
+      number(hazard.damage, 'hazardDamage', `${hazardPath}.damage`);
+      if (array(hazard.triggers, `${hazardPath}.triggers`)) {
+        const triggers = hazard.triggers;
+        const order = new Map<string, number>(TERRAIN_HAZARD_TRIGGERS.map((trigger, index) => [trigger, index]));
+        let previous = -1;
+        if (!triggers.length) fail('shape', `${hazardPath}.triggers`, 'Expected at least one hazard trigger.');
+        for (const trigger of triggers) {
+          const index = typeof trigger === 'string' ? order.get(trigger) : undefined;
+          if (index === undefined) fail('shape', `${hazardPath}.triggers`, 'Expected approved hazard triggers.');
+          else if (index <= previous) fail('shape', `${hazardPath}.triggers`, 'Expected distinct hazard triggers in canonical order.');
+          else previous = index;
+        }
+      }
+      if (terrain.walkable !== true) fail('walkability', path, 'Hazard terrain must be walkable.');
+    }
   }
   for (const [id, asset] of entries('assets')) {
     const path = `assets.${id}`;
