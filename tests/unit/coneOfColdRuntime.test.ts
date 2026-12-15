@@ -16,6 +16,8 @@ import { ICE_STORM_CANDIDATE } from '../../src/domain/iceStorm';
 import { MAGE_SHIELD_CANDIDATE } from '../../src/domain/mageShield';
 import { createBattle, dispatch, replayBattle } from '../../src/domain/turns';
 import type { BattleEvent, BattleState, Command } from '../../src/domain/types';
+import { BattleLog, serializeBattleLog } from '../../src/ui/battleLog';
+import { displayName, eventText } from '../../src/ui/hud';
 import { actionCommand, ownedAbilities } from '../../src/ui/battleActions';
 import { runContext } from '../helpers/runItemFixtures';
 
@@ -136,4 +138,19 @@ it('clears encounter-scoped use on a terminal burst and does not leave a lingeri
   expect(ended.units.find(unit=>unit.id===3)).not.toHaveProperty('coneOfColdCastRound');
   expect(events.at(-1)).toEqual({type:'battleEnded',outcome:'playerWin'});
   expect(events.filter(event=>event.type==='coneOfColdBurst')).toHaveLength(1);
+});
+
+it('exports the actual shared cold roll once, before the individual saves and damage',()=>{
+  const {ready,step,events}=fixture(), start=events.length;
+  step(ready,cast);
+  const trace=events.slice(start), shared=trace.find(event=>event.type==='coneOfColdBurst');assert(shared);
+  const log=new BattleLog(ready,false,displayName,eventText);
+  log.append(ready,trace);
+  const {groups}=JSON.parse(serializeBattleLog(log.snapshot(),{commit:'test',dirty:false},ready.versions));
+  const {entries}=groups.at(-1);
+  expect(entries.map((entry:{type:string})=>entry.type)).toEqual(trace.map(event=>event.type));
+  expect(entries.filter((entry:{type:string})=>entry.type==='coneOfColdBurst')).toEqual([{
+    type:'coneOfColdBurst',text:`Mage #3 rolls ${shared.damage} cold before saves`,
+    unit:{id:3,name:'Mage #3'},result:{cells:shared.cells,dice:shared.dice,damage:shared.damage},
+  }]);
 });

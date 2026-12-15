@@ -209,6 +209,7 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'solidFogCast': return 'Solid Fog appears';
     case 'solidFogExpired': return 'Solid Fog expires';
     case 'iceStormExpired': return 'Ice Storm expires';
+    case 'coneOfColdBurst': return `${name(event.unitId)} rolls ${event.damage} cold before saves`;
     case 'fireballBurst': return `${name(event.unitId)} rolls ${event.dice.join(' + ')} = ${event.damage} fire before saves`;
     case 'spikeGrowthCast': return `${name(event.unitId)} grows spikes on ${event.cells.length} tiles`;
     case 'spikeGrowthExpired': return 'Spike Growth expires';
