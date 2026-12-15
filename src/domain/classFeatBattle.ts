@@ -416,6 +416,13 @@ export function projectEarnedFighterL10TestBattle(admission:BattleAdmission,sour
   return selected ? projectBattle(admission,source,base,selected,loadout) : null;
 }
 
+/** Test encounter only; never issue the sibling or a catalog for a pending choice. */
+export function projectEarnedRangerL10TestBattle(admission:BattleAdmission,source:BattleSource,base:ContentCatalog,loadout:BattleLoadout) {
+  const pick=inspectEarnedRangerL10TestParty(admission,source,base)?.rangerL10Pick;
+  const selected=pick===FAR_SHOT_CANDIDATE?'far-shot':pick===CURE_LIGHT_WOUNDS_CANDIDATE?'cure-light-wounds':null;
+  return selected ? projectBattle(admission,source,base,selected,loadout) : null;
+}
+
 /** Explicit synthetic mechanics witness only; never use this for normal battle admission. */
 export function projectSyntheticFrostSnareBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog) {
   return isEntryPhase(source) ? projectBattle(admission, source, base, 'frost-snare') : null;
