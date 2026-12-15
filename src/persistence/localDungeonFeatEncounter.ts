@@ -12,7 +12,7 @@ import { dungeonContent } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
 import type { ContentCatalog } from '../content/types';
 import { runEnemyTurn } from '../domain/ai';
-import { inspectEarnedFighterL10TestParty, inspectEarnedRangerL10TestParty, projectClassFeatBattle, projectDetachedMageL8Witness, projectEarnedFighterL10TestBattle, projectEarnedRangerL10TestBattle } from '../domain/classFeatBattle';
+import { inspectEarnedFighterL10TestParty, MAGE_L10_TEST_OPTIONS, inspectEarnedRangerL10TestParty, projectClassFeatBattle, projectDetachedMageL8Witness, projectEarnedFighterL10TestBattle, projectEarnedRangerL10TestBattle } from '../domain/classFeatBattle';
 import { projectClassFeatHero } from '../domain/classFeatHeroProjection';
 import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS, nextClassFeatOffer } from '../domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
@@ -267,8 +267,21 @@ export function createLocalDungeonFeatRangerL10ChoiceWitness(storage:LocalFeatSt
   }});
 }
 
-/** DEV-only receipt for carrying one real, reloaded Mage L8 Party choice.
- * The owner never opens after the first L10 award and never offers L10 picks. */
+// The generic test Party host can only consume a short-lived mount permit
+// from the owner below. Neither a copied checkpoint nor an issued store alone
+// can create it; the map and issuance are private to this composition module.
+const mageL10PartyMounts=new WeakMap<object,{storage:LocalFeatStorage;scope:LocalDungeonFeatScope;checkpoint:string}>();
+
+export function consumeMageL10PartyMount(permit:object,storage:LocalFeatStorage,scope:LocalDungeonFeatScope) {
+  const mounted=mageL10PartyMounts.get(permit);
+  if (import.meta.env.DEV!==true || !mounted || mounted.storage!==storage ||
+      mounted.scope.runId!==scope.runId || mounted.scope.policy!==scope.policy || mounted.scope.mode!==scope.mode) return null;
+  mageL10PartyMounts.delete(permit);
+  return mounted.checkpoint;
+}
+
+/** DEV-only owner of the real L8 save/reload, natural L10 rewards and subsequent
+ * L10 Party selection/reload. It cannot enter combat after the first L10 award. */
 export function createMageL8CarryTestWitness(storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
   pendingCheckpoint:string,granted:LocalFeatTestGrant) {
   if (import.meta.env.DEV!==true || !pendingCheckpoint) return null;
@@ -310,6 +323,36 @@ export function createMageL8CarryTestWitness(storage:LocalFeatStorage,expected:L
               current=saved.checkpoint;
               picked=selected.candidateId;
             }
+          }
+        }
+      }};
+    },
+    mountLevel10(view:LocalDungeonFeatPartyView,checkpoint:string) {
+      if (import.meta.env.DEV!==true || !picked || !reloaded || mounting || checkpoint!==current) return null;
+      const before=writer.read(), original=before && ledger(before);
+      if (before?.checkpoint!==current || before.state.world.depth!==8 ||
+          !original?.picks.some(pick=>pick.earnedTier===8 && pick.candidateId===picked)) return null;
+      const permit=Object.freeze({});
+      mageL10PartyMounts.set(permit,{storage,scope,checkpoint:current});
+      let host:ReturnType<typeof mountTestPartyView>;
+      try {host=mountTestPartyView(view,storage,scope,granted,undefined,undefined,undefined,false,permit);}
+      finally {mageL10PartyMounts.delete(permit);}
+      if (!host) return null;
+      mounting=true;
+      let disposed=false;
+      return {refresh:host.refresh,dispose() {
+        if (disposed) return;
+        disposed=true;
+        const selectedCheckpoint=host.mageL10Selection();
+        try {host.dispose();}
+        finally {
+          mounting=false;
+          if (selectedCheckpoint) {
+            const saved=writer.read(), mage=saved && ledger(saved), selected=mage?.picks.at(-1);
+            if (saved?.checkpoint===selectedCheckpoint && saved.revision===before.revision+1 &&
+                mage?.xp===original.xp && selected?.earnedTier===10 &&
+                MAGE_L10_TEST_OPTIONS.some(id=>id===selected.candidateId) &&
+                hashJson(mage.picks.slice(0,-1))===hashJson(original.picks)) current=selectedCheckpoint;
           }
         }
       }};
