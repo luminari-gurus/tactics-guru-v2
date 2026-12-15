@@ -1,3 +1,6 @@
+import { hashJson } from '../domain/contentIdentity';
+import { ICE_STORM_CANDIDATE } from '../domain/iceStorm';
+import { SOLID_FOG_CANDIDATE } from '../domain/solidFog';
 import { mountTestPartyView, type LocalDungeonFeatPartyView } from '../app/localDungeonFeatPartyView';
 import { LOCAL_DUNGEON_FEAT_TEST_MAX_DEPTH } from './localDungeonFeatTestBounds';
 export { isLocalDungeonFeatTestDepth } from './localDungeonFeatTestBounds';
@@ -9,9 +12,9 @@ import { dungeonContent } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
 import type { ContentCatalog } from '../content/types';
 import { runEnemyTurn } from '../domain/ai';
-import { inspectEarnedFighterL10TestParty, inspectEarnedRangerL10TestParty, projectClassFeatBattle, projectEarnedFighterL10TestBattle, projectEarnedRangerL10TestBattle } from '../domain/classFeatBattle';
+import { inspectEarnedFighterL10TestParty, inspectEarnedRangerL10TestParty, projectClassFeatBattle, projectDetachedMageL8Witness, projectEarnedFighterL10TestBattle, projectEarnedRangerL10TestBattle } from '../domain/classFeatBattle';
 import { projectClassFeatHero } from '../domain/classFeatHeroProjection';
-import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
+import { awardClassFeatXp, CLASS_FEAT_XP_THRESHOLDS, nextClassFeatOffer } from '../domain/classFeatProgression';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
 import { initializeDungeonBattle, planDungeonContactVictory, planDungeonReadyStep, planDungeonStairArrival,
   resolveDungeonEncounterGeometry } from '../domain/dungeon';
@@ -42,7 +45,8 @@ const earnL10Witness = { depth:8, entryXpExclusive:CLASS_FEAT_XP_THRESHOLDS[9],
 const afterFighterL10Witness = { depth:9, entryXpExclusive:CLASS_FEAT_XP_THRESHOLDS[10],
   awardXpExclusive:CLASS_FEAT_XP_THRESHOLDS[10] } as const;
 const afterRangerL10Witness = Object.freeze({...afterFighterL10Witness});
-type WitnessBounds = typeof defaultWitness | typeof earnL10Witness | typeof afterFighterL10Witness | typeof afterRangerL10Witness;
+const mageL8CarryWitness=Object.freeze({...earnL10Witness});
+type WitnessBounds = typeof defaultWitness | typeof earnL10Witness | typeof afterFighterL10Witness | typeof afterRangerL10Witness | typeof mageL8CarryWitness;
 
 function withinDepth(world: LocalDungeonFeatSnapshot['world'], bounds: WitnessBounds) {
   return world.depth >= 1 && world.depth <= bounds.depth && world.depth === world.floors.length;
@@ -263,8 +267,68 @@ export function createLocalDungeonFeatRangerL10ChoiceWitness(storage:LocalFeatSt
   }});
 }
 
+/** DEV-only receipt for carrying one real, reloaded Mage L8 Party choice.
+ * The owner never opens after the first L10 award and never offers L10 picks. */
+export function createMageL8CarryTestWitness(storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
+  pendingCheckpoint:string,granted:LocalFeatTestGrant) {
+  if (import.meta.env.DEV!==true || !pendingCheckpoint) return null;
+  const scope=Object.freeze({...expected});
+  const writer=localDungeonFeatTestRevisions(storage,scope), origin=writer?.read();
+  if (!writer || origin?.checkpoint!==pendingCheckpoint || origin.state.world.depth!==6 || origin.state.world.phase!=='ready' ||
+      origin.state.party[2].hp<=0 || origin.state.party[2].xp>=CLASS_FEAT_XP_THRESHOLDS[9]) return null;
+  const ledger=(read:NonNullable<typeof origin>)=>{
+    const save=decodeClassFeatSave(read.state.featText,localDungeonFeatContext(scope,read.state));
+    return save.ok ? save.ledgers[2] : null;
+  };
+  const original=ledger(origin);
+  if (!original || nextClassFeatOffer(original)?.earnedTier!==8) return null;
+  let current=pendingCheckpoint, picked:string|undefined, mounting=false, reloaded=false;
+  return {
+    mount(view:LocalDungeonFeatPartyView) {
+      const before=writer.read();
+      if (mounting || reloaded || before?.checkpoint!==current || before.state.world.depth!==6) return null;
+      const host=mountTestPartyView(view,storage,scope,granted,undefined,undefined,undefined,true);
+      if (!host) return null;
+      const isReload=!!picked;
+      mounting=true;
+      let disposed=false;
+      return {refresh:host.refresh,dispose() {
+        if (disposed) return;
+        disposed=true;
+        const confirmed=host.mageL8Selection();
+        try {host.dispose();}
+        finally {
+          mounting=false;
+          if (isReload && writer.read()?.checkpoint===current) reloaded=true;
+          else if (!picked && confirmed?.before===pendingCheckpoint) {
+            const saved=writer.read();
+            const mage=saved && ledger(saved);
+            const selected=mage?.picks.at(-1);
+            if (saved?.checkpoint===confirmed.after && saved.revision===origin.revision+1 &&
+                mage?.xp===original.xp && selected?.earnedTier===8 && selected.candidateId===confirmed.candidateId &&
+                hashJson(mage.picks.slice(0,-1))===hashJson(original.picks)) {
+              current=saved.checkpoint;
+              picked=selected.candidateId;
+            }
+          }
+        }
+      }};
+    },
+    openNext(checkpoint:string,destinations:unknown) {
+      if (!picked || !reloaded || mounting || checkpoint!==current) return null;
+      const read=writer.read();
+      const selected=read && ledger(read)?.picks.at(-1);
+      if (read?.checkpoint!==current || read.state.party[2].hp<=0 || selected?.earnedTier!==8 ||
+          selected.candidateId!==picked || picked!==ICE_STORM_CANDIDATE && picked!==SOLID_FOG_CANDIDATE) return null;
+      return openEncounter(storage,scope,checkpoint,destinations,mageL8CarryWitness,
+        (request,seed)=>current===checkpoint && granted(request,seed),
+        next=>{if (current===checkpoint) current=next;});
+    },
+  };
+}
+
 function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScope, checkpoint: string,
-  destinations: unknown, bounds: WitnessBounds, localTestOnly?: LocalFeatTestGrant) {
+  destinations: unknown, bounds: WitnessBounds, localTestOnly?: LocalFeatTestGrant, onCommitted?:(checkpoint:string)=>void) {
   if (import.meta.env.DEV !== true || !localTestOnly) return null;
   try {
     const scope = Object.freeze({ ...expected });
@@ -272,13 +336,14 @@ function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScop
     if (!writer) return null;
     const current = writer.read();
     if (!current || current.checkpoint !== checkpoint || localTestOnly(scope, current.seed) !== true) return null;
+    const mageCarry=bounds===mageL8CarryWitness;
     const rangerWitness=bounds===afterRangerL10Witness;
     const postPick=rangerWitness || bounds===afterFighterL10Witness;
     const hero=current.state.party[rangerWitness?1:0];
     if (postPick && (current.state.world.depth!==8 || hero?.heroId!==(rangerWitness?'ranger':'fighter') ||
       hero.hp<=0 || hero.xp<CLASS_FEAT_XP_THRESHOLDS[9])) return null;
     const entry = approach(current.state, destinations, bounds);
-    if (!entry || (postPick && entry.world.depth!==9)) return null;
+    if (!entry || (postPick && entry.world.depth!==9) || (mageCarry && entry.world.depth<7)) return null;
     const { world, contact: { slot } } = entry;
     const plan = world.floors[world.depth - 1].descriptor.encounters[slot];
     if (!plan) return null;
@@ -296,7 +361,7 @@ function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScop
     const context = localDungeonFeatContext(scope, current.state);
     const source = { checkpoint, context, phase: current.state.world.phase, hasActiveBattle: false, featText: current.state.featText, party: current.state.party };
     const base = { ...encounterBattleCatalog(selection), maps:{ ...baseline.maps, [map.id]:map }, enemies:baseline.enemies };
-    const project = rangerWitness?projectEarnedRangerL10TestBattle:postPick?projectEarnedFighterL10TestBattle:projectClassFeatBattle;
+    const project = mageCarry?projectDetachedMageL8Witness:rangerWitness?projectEarnedRangerL10TestBattle:postPick?projectEarnedFighterL10TestBattle:projectClassFeatBattle;
     const projected = project({ ...scope, revision: current.revision, checkpoint }, source, base,
       { ownership:world.ownership, items:dungeonContent.items });
     if (!projected) return null;
@@ -307,7 +372,7 @@ function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScop
       initial: structuredClone(initial),
       // This scope's detached catalog is recursively frozen before issuance;
       // cloning it would lose the capability needed for legal preview casts.
-      catalog: postPick || scopedMageShieldProfile(catalog) || scopedScorchingRayProfile(catalog) || scopedFalseLifeBonus(catalog)!==undefined ||
+      catalog: mageCarry || postPick || scopedMageShieldProfile(catalog) || scopedScorchingRayProfile(catalog) || scopedFalseLifeBonus(catalog)!==undefined ||
         ownsFighterL4Catalog(catalog) || ownsRangerL4Catalog(catalog) || ownsCleaveCatalog(catalog) ||
         scopedDrivingBashProfile(catalog) || scopedManyshotProfile(catalog) || scopedEntangleProfile(catalog) ||
         scopedBarkskinProfile(catalog) || scopedSpikeGrowthProfile(catalog) || scopedFireballProfile(catalog) || scopedHasteProfile(catalog)
@@ -321,7 +386,13 @@ function openEncounter(storage: LocalFeatStorage, expected: LocalDungeonFeatScop
           const text = victory && victory.seed === initial.seed && victory.mapId === initial.mapId &&
             restingVictory(scope, current.state, entry, victory, xp, bounds);
           if (!text) return 'invalidVictory' as const;
-          return await writer.commit(checkpoint, () => text, ({ seed }) => localTestOnly(scope, seed) === true);
+          // The CAS rotates this canonical source into backup. Bind the next
+          // owner token to those exact two bytes, not whatever a later read sees.
+          const primary=onCommitted && encodeLocalDungeonFeatSnapshot(current.state,scope);
+          if (onCommitted && !primary) return 'failed' as const;
+          const result=await writer.commit(checkpoint, () => text, ({ seed }) => localTestOnly(scope, seed) === true);
+          if (result==='committed' && primary) onCommitted?.(hashJson([text,primary]));
+          return result;
         } catch { return 'failed' as const; }
       },
     };
