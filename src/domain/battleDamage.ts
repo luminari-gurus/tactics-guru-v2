@@ -1,3 +1,4 @@
+import { clearConeOfCold } from './coneOfCold';
 import { clearCureLightWounds } from './cureLightWounds';
 import { expireBerserkerEffects } from './effects';
 import { clearHaste } from './haste';
@@ -14,7 +15,7 @@ import { removeTrippingStrikeUse } from './trippingStrike';
 import type { BattleEvent, BattleState, PhysicalDamage, UnitState } from './types';
 
 type DamageTarget={readonly targetId:number} & (
-  {readonly physical?:PhysicalDamage; readonly damageType?:never} | {readonly damageType:'fire'; readonly physical?:never});
+  {readonly physical?:PhysicalDamage; readonly damageType?:never} | {readonly damageType:'fire'|'cold'; readonly physical?:never});
 
 function damageEvent(preview: DamageTarget, damage: number, hp: number): BattleEvent {
   return { type:'damaged', unitId:preview.targetId, damage, hp, ...(preview.physical ? { physical:preview.physical } : {}),
@@ -36,6 +37,6 @@ export function appendDamage(events: BattleEvent[], preview: DamageTarget, packe
 
 export function releaseTerminalScopedEffects(units:UnitState[],outcome:BattleState['outcome']) {
   return outcome!=='ongoing' && units.some(unit=>unit.frenzyStacks || unit.recklessExposure || unit.mageShield || unit.falseLifeHp!==undefined || unit.trippingStrikeUsed || unit.springAttackUsed ||
-    unit.cureLightWoundsCastRound!==undefined || unit.hasteCast || unit.barkskinCastRound!==undefined || unit.fireballCastRound!==undefined || unit.iceStorm || unit.solidFog || unit.spikeGrowth || unit.spikeSlowRound!==undefined)
-    ? units.map(unit=>clearCureLightWounds(clearSpringAttackUse(clearSolidFog(clearIceStorm(clearHaste(clearFireball(clearSpikeGrowth(clearBarkskin(removeTrippingStrikeUse(removeFalseLife(removeMageShield(expireBerserkerEffects(unit))))))))))))) : units;
+    unit.cureLightWoundsCastRound!==undefined || unit.hasteCast || unit.barkskinCastRound!==undefined || unit.fireballCastRound!==undefined || unit.coneOfColdCastRound!==undefined || unit.iceStorm || unit.solidFog || unit.spikeGrowth || unit.spikeSlowRound!==undefined)
+    ? units.map(unit=>clearConeOfCold(clearCureLightWounds(clearSpringAttackUse(clearSolidFog(clearIceStorm(clearHaste(clearFireball(clearSpikeGrowth(clearBarkskin(removeTrippingStrikeUse(removeFalseLife(removeMageShield(expireBerserkerEffects(unit)))))))))))))) : units;
 }

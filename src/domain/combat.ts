@@ -1,10 +1,11 @@
+import { CONE_OF_COLD_RULES, coneFacing, planConeOfCold, rollConeOfCold, scopedConeOfColdProfile } from './coneOfCold';
 import { scopedCureLightWoundsProfile } from './cureLightWounds';
 import { recklessCharge } from '../content/abilities';
 import { moveUnit, previewMove, previewMovement, type MovePreview } from './grid';
 import { activeHaste, scopedHasteProfile } from './haste';
 import { planSpringAttack } from './springAttack';
 import { improvedCriticalThreatMin } from './improvedCritical';
-import { planSolidFog, scopedSolidFogProfile } from './solidFog';
+import { activeSolidFogCells, planSolidFog, scopedSolidFogProfile, solidFogBlocksSight } from './solidFog';
 import { planIceStorm, rollIceStorm, scopedIceStormProfile } from './iceStorm';
 import { fireballCells, scopedFireballProfile } from './fireball';
 import { advanceBattleTurn } from './turnTransition';
@@ -242,6 +243,8 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
     return resolveHaste(state,input,catalog);
   if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='fireball')
     return resolveFireball(state,input,catalog);
+  if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='coneOfCold')
+    return resolveConeOfCold(state,input,catalog);
   if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='iceStorm')
     return resolveIceStorm(state,input,catalog);
   if (intent.command.type==='useAbility' && catalog.abilities[intent.command.abilityId]?.kind==='solidFog')
@@ -914,6 +917,58 @@ function resolveFireball(state:unknown,input:unknown,catalog:ContentCatalog):Com
   return next.ok?{ok:true,state:next.state,events:[...events,...next.events]}:next;
 }
 
+function checkedConeOfCold(state:unknown,input:unknown,catalog:ContentCatalog) {
+  const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
+  const {command}=intent, profile=scopedConeOfColdProfile(catalog);
+  if (command.type!=='useAbility' || !('cell' in command.target)) return {ok:false,reason:'malformedCommand'} as const;
+  if (!profile || command.abilityId!==profile.id) return {ok:false,reason:'unknownAbility'} as const;
+  const checked=readBattleState(state,catalog); if (!checked.ok) return checked;
+  const snapshot=checked.state, caster=snapshot.units.find(unit=>unit.id===command.unitId)!;
+  const direction=coneFacing(caster.cell,command.target.cell);
+  if (!direction) return {ok:false,reason:'outOfRange'} as const;
+  const fog=activeSolidFogCells(snapshot,catalog);
+  const plan=planConeOfCold(snapshot,catalog,caster,direction,caster.coneOfColdCastRound!==undefined,
+    cell=>solidFogBlocksSight(caster.cell,cell,fog));
+  return plan.ok ? {ok:true,snapshot,command,plan} as const : plan;
+}
+
+export function previewConeOfCold(state:unknown,input:unknown,catalog:ContentCatalog) {
+  const checked=checkedConeOfCold(state,input,catalog); if (!checked.ok) return checked;
+  const {command,plan}=checked, {dc,damageDice,damageDie,damageType}=CONE_OF_COLD_RULES;
+  return {ok:true,kind:'coneOfCold',command,cells:plan.cells,dc,damageDice,damageDie,damageType,
+    targets:plan.targets.map(({target,modifier})=>({unitId:target.id,side:target.side,defId:target.defId,
+      modifier,...saveFaceCounts(modifier,dc)}))} as const;
+}
+
+function resolveConeOfCold(state:unknown,input:unknown,catalog:ContentCatalog):CommandResult {
+  const checked=checkedConeOfCold(state,input,catalog); if (!checked.ok) return checked;
+  const {snapshot,command,plan}=checked, casterId=command.unitId;
+  let burst:ReturnType<typeof rollConeOfCold>;
+  try { burst=rollConeOfCold(plan,snapshot.rng); }
+  catch { return {ok:false,reason:'invalidState'}; }
+  const {dice,damage,damageType,hits,rng}=burst;
+  const events:BattleEvent[]=[
+    {type:'abilityUsed',unitId:casterId,abilityId:command.abilityId,target:command.target},
+    {type:'coneOfColdBurst',unitId:casterId,cells:plan.cells,dice,damage},
+  ];
+  for (const {unitId,save,packet} of hits) {
+    const {kind:saveKind,...result}=save;
+    events.push({type:'saveRolled',saveKind,unitId,...result});
+    appendDamage(events,{targetId:unitId,damageType},packet);
+    if (packet.health.hp===0) events.push({type:'defeated',unitId});
+  }
+  const packets=new Map(hits.map(hit=>[hit.unitId,hit.packet]));
+  let units=snapshot.units.map(unit=>{
+    const actor=unit.id===casterId ? {...unit,...plan.action,coneOfColdCastRound:snapshot.round} : unit;
+    const packet=packets.get(unit.id);
+    return packet ? clearDefeatedDefenses({...actor,...packet.health}) : actor;
+  });
+  units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
+  const outcome=units.some(unit=>unit.hp>0 && unit.side==='enemy') ? 'ongoing' : 'playerWin';
+  const settled={...snapshot,units:releaseTerminalScopedEffects(units,outcome),rng,outcome,commandCount:snapshot.commandCount+1} as const;
+  return {ok:true,state:settled,events:outcome==='ongoing'?events:[...events,{type:'battleEnded',outcome}]};
+}
+
 function checkedIceStorm(state:unknown,input:unknown,catalog:ContentCatalog) {
   const intent=previewCommand(state,input,catalog); if (!intent.ok) return intent;
   const {command}=intent;
@@ -1109,6 +1164,7 @@ export function previewAbility(state: unknown, input: Command, catalog: ContentC
     kind==='entangle'?previewEntangle(state,input,catalog):
     kind==='haste'?previewHaste(state,input,catalog):
     kind==='fireball'?previewFireball(state,input,catalog):
+    kind==='coneOfCold'?previewConeOfCold(state,input,catalog):
     kind==='iceStorm'?previewIceStorm(state,input,catalog):
     kind==='solidFog'?previewSolidFog(state,input,catalog):
     kind==='spikeGrowth'?previewSpikeGrowth(state,input,catalog):

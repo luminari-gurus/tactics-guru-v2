@@ -44,6 +44,7 @@ export type UnitState = {
   readonly fireballCastRound?: number;
   readonly cureLightWoundsCastRound?: number;
   /** Spent even after expiry or caster defeat. Synthetic Ice Storm witness only. */
+  readonly coneOfColdCastRound?: number;
   readonly iceStorm?: IceStormCast;
   /** Spent even after expiry or caster defeat. Synthetic Solid Fog witness only. */
   readonly solidFog?: SolidFogCast;
@@ -133,7 +134,7 @@ export type BattleEvent =
   | { readonly type: 'missileBlocked'; readonly unitId: number; readonly targetId: number; readonly missile: number }
   | { readonly type: 'temporaryHpGained'; readonly unitId: number; readonly amount: number; readonly natural: number; readonly levelBonus: number }
   | { readonly type: 'temporaryHpAbsorbed'; readonly unitId: number; readonly amount: number; readonly remaining: number }
-  | { readonly type: 'damaged'; readonly unitId: number; readonly damage: number; readonly hp: number; readonly physical?: PhysicalDamage; readonly damageType?: 'fire' }
+  | { readonly type: 'damaged'; readonly unitId: number; readonly damage: number; readonly hp: number; readonly physical?: PhysicalDamage; readonly damageType?: 'fire' | 'cold' }
   | { readonly type: 'defeated'; readonly unitId: number }
   | { readonly type: 'bloodFrenzy'; readonly unitId: number; readonly stacks: 1 | 2 | 3 }
   | { readonly type: 'recklessExposure' | 'exposureExpired' | 'frenzyExpired'; readonly unitId: number }
@@ -145,6 +146,7 @@ export type BattleEvent =
   | { readonly type: 'movementBlocked' | 'movementBlockExpired'; readonly unitId: number; readonly sourceId: number; readonly abilityId: MovementBlock['abilityId'] }
   | ({ readonly type: 'entangled' | 'entangleExpired'; readonly unitId: number } & Entangled)
   | { readonly type: 'solidFogCast' | 'solidFogExpired'; readonly unitId:number; readonly cells:readonly CellPosition[] }
+  | { readonly type: 'coneOfColdBurst'; readonly unitId:number; readonly cells:readonly CellPosition[]; readonly dice:readonly number[]; readonly damage:number }
   | { readonly type: 'iceStormBurst'; readonly unitId:number; readonly cells:readonly CellPosition[]; readonly dice:readonly number[]; readonly bludgeoning:number; readonly cold:number }
   | { readonly type: 'iceStormExpired'; readonly unitId:number; readonly cells:readonly CellPosition[] }
   | { readonly type: 'fireballBurst'; readonly unitId:number; readonly cells:readonly CellPosition[]; readonly dice:readonly number[]; readonly damage:number }

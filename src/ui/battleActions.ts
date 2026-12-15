@@ -24,7 +24,7 @@ export function farShotNote(catalog:ContentCatalog,ability:Ability) {
 }
 // The synthetic spell never leaks into board controls copied from a raw catalog.
 const hasBoardControls=(catalog:ContentCatalog,ability:Ability)=>
-  ability.kind!=='cureLightWounds' || ability===scopedCureLightWoundsProfile(catalog);
+  ability.kind!=='coneOfCold' && (ability.kind!=='cureLightWounds' || ability===scopedCureLightWoundsProfile(catalog));
 
 export function ownedAbilities(session: BattleSession, owner = session.active.defId) {
   return Object.values(session.catalog.abilities).filter(a=>a.id!=='ability:basic_attack' && hasBoardControls(session.catalog,a) && a.owners.includes(owner) &&

@@ -50,6 +50,7 @@ function resultFor(event: BattleEvent) {
     case 'barkskinApplied': return { naturalArmorBonus:event.naturalArmorBonus };
     case 'spikeGrowthTriggered': return { natural:event.natural,cell:event.cell };
     case 'iceStormBurst': return { dice:event.dice,bludgeoning:event.bludgeoning,cold:event.cold,cells:event.cells };
+    case 'coneOfColdBurst':
     case 'fireballBurst': return { dice:event.dice,damage:event.damage,cells:event.cells };
     case 'healed': return { healing: event.healing, hp: event.hp };
     case 'battleEnded': return { outcome: event.outcome };
@@ -230,6 +231,7 @@ const categoryByEvent = {
   solidFogExpired: 'statusSaves',
   iceStormExpired: 'statusSaves',
   fireballBurst: 'damageHealing',
+  coneOfColdBurst: 'damageHealing',
   spikeGrowthCast: 'actions',
   spikeGrowthExpired: 'statusSaves',
   spikeGrowthTriggered: 'damageHealing',
