@@ -330,6 +330,11 @@ export function battleUnitTargetOptions(s:BattleSession, action:Action, planMove
   });
 }
 
+export function battlePreviewWarningParts(text:string,warning:string) {
+  const inlineWarning=text.startsWith(warning)?warning:'';
+  return {inlineWarning,body:text.slice(inlineWarning.length),railWarning:warning.trimEnd()};
+}
+
 export function battleGroundTargetOptions(s:BattleSession,action:Action,planMove:Extract<Command,{type:'move'}>|null,
   centers:readonly CellPosition[]) {
   return centers.flatMap(cell=>{
@@ -750,10 +755,10 @@ export class BattleHud {
     const previewTextContent = s.error ? `${s.phase==='error'?'Battle stopped':'Unavailable'}: ${s.error}` : terrainNote;
     const prepared = s.pendingPlan?.ability ?? s.pending;
     const warning = enabled && prepared ? friendlyFire(s, prepared) : '';
-    const inlineWarning = previewTextContent.startsWith(warning) ? warning : '';
-    this.root.querySelector('#battle-preview-warning')!.textContent = inlineWarning;
-    this.root.querySelector('#battle-preview-text')!.textContent = previewTextContent.slice(inlineWarning.length);
-    this.root.querySelector('#battle-friendly-warning')!.textContent = warning.trimEnd();
+    const previewParts=battlePreviewWarningParts(previewTextContent,warning);
+    this.root.querySelector('#battle-preview-warning')!.textContent = previewParts.inlineWarning;
+    this.root.querySelector('#battle-preview-text')!.textContent = previewParts.body;
+    this.root.querySelector('#battle-friendly-warning')!.textContent = previewParts.railWarning;
     const targetOptions: HTMLOptionElement[]=[];
     const ground=enabled&&action?groundSpellCenters(s,action,planMove?.to):null;
     if(enabled && action==='move') {if(movement?.ok) for(const c of movement.cells.filter(c=>c.cost>0)) targetOptions.push(new Option(`(${c.cell.x}, ${c.cell.y}) · cost ${c.cost}`,`${c.cell.x},${c.cell.y}`));}

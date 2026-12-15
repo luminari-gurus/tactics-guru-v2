@@ -17,7 +17,7 @@ import { MAGE_SHIELD_CANDIDATE } from '../../src/domain/mageShield';
 import { createBattle, dispatch, replayBattle } from '../../src/domain/turns';
 import type { BattleEvent, BattleState, Command } from '../../src/domain/types';
 import { BattleLog, serializeBattleLog } from '../../src/ui/battleLog';
-import { battleGroundTargetOptions, displayName, eventText } from '../../src/ui/hud';
+import { battleGroundTargetOptions, battlePreviewWarningParts, displayName, eventText } from '../../src/ui/hud';
 import { actionCommand, friendlyFire, groundSpellCenters, ownedAbilities } from '../../src/ui/battleActions';
 import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
 import { coneOfColdImpactCells, drawIceStormImpact, iceStormImpactCells } from '../../src/phaser/iceStormImpact';
@@ -199,7 +199,14 @@ it('uses the moved origin for the cone footprint, warning and no-command cancell
   expect(selection.commitSpecial(destination,CONE_OF_COLD.id)).toMatchObject({ok:true,commit:false});
   selection.selectCell(aim);
   expect(session.pendingPlan).toMatchObject({move:{to:destination},ability:{target:{cell:aim}}});
-  expect(friendlyFire(session,session.pendingPlan!.ability)).toMatch(/hits allies/);
+  const warning=friendlyFire(session,session.pendingPlan!.ability);
+  expect(warning).toMatch(/hits allies/);
+  const rail=battlePreviewWarningParts(selection.message,warning);
+  // Narrow rail displays the body and sticky warning; confirmation gets the full text.
+  expect(`${rail.body} ${rail.railWarning}`.match(/Friendly fire/g)).toHaveLength(1);
+  expect(rail.railWarning).toBe(warning.trim());
+  expect(rail.body).toMatch(/Move to \(1, 3\) \+ ability · Cone of Cold · east.*Fighter #1 \(ally\).*never hits the caster/);
+  expect(selection.message.match(/Friendly fire/g)).toHaveLength(1);
   expect(selection.overlays().map(mark=>mark.cell)).toContainEqual(aim);
   expect(selection.message).toContain('Move to (1, 3) + ability');
   selection.clear();

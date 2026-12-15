@@ -3,7 +3,7 @@ import type { BattleSession } from '../app/BattleSession';
 import type { Command } from '../domain/types';
 import { previewMovement } from '../domain/grid';
 import { previewTacticalPlan } from '../domain/tacticalPlan';
-import { actionCommand, actionTargets, groundSpellCenters, farShotNote, friendlyFire, hasteStrikeWindow, isIssuedPersonalTarget, isUiSelfTarget, ownedAbilities, plannedPersonalCell, type Action } from './battleActions';
+import { CONE_OF_COLD_WARNING, actionCommand, actionTargets, groundSpellCenters, farShotNote, friendlyFire, hasteStrikeWindow, isIssuedPersonalTarget, isUiSelfTarget, ownedAbilities, plannedPersonalCell, type Action } from './battleActions';
 import { previewText, displayName } from './hud';
 import { targetOverlays } from './targetPreview';
 import type { RadialSliceId } from './radialGesture';
@@ -151,10 +151,15 @@ export class BattleSelection {
       return result.ok ? 'Move planned. Choose an ability and target.' : previewText(result);
     }
     const plan = this.planning && this.planMove && command.type === 'useAbility' ? this.session.preparePlan(this.planMove, command) : null;
-    const text = plan
-      ? (plan.ok ? `Move to (${this.planMove!.to.x}, ${this.planMove!.to.y}) + ability · ${previewText(plan.preview)}` : previewText(plan))
-      : previewText(this.session.prepare(command));
-    return this.reviewText(command, text);
+    if (plan?.ok) {
+      const body=previewText(plan.preview);
+      // Keep the Cone warning first so the HUD can place it in the visible rail slot.
+      const warning='kind' in plan.preview && plan.preview.kind==='coneOfCold' && body.startsWith(CONE_OF_COLD_WARNING)
+        ? CONE_OF_COLD_WARNING : '';
+      const text=`${warning}Move to (${this.planMove!.to.x}, ${this.planMove!.to.y}) + ability · ${body.slice(warning.length)}`;
+      return this.reviewText(command,text);
+    }
+    return this.reviewText(command,previewText(plan??this.session.prepare(command)));
   }
 
   /** Add the shared command warnings/effects without preparing an intent. */
