@@ -390,6 +390,25 @@ export function inspectEarnedFighterL10TestParty(admission:BattleAdmission,sourc
     weaponSpecialization:roster.weaponSpecialization,fighterL10Pick:kind ? picked : undefined};
 }
 
+export const RANGER_L10_TEST_OPTIONS=Object.freeze([FAR_SHOT_CANDIDATE,CURE_LIGHT_WOUNDS_CANDIDATE] as const);
+
+/** Test Party inspection only; does not issue combat authority. */
+export function inspectEarnedRangerL10TestParty(admission:BattleAdmission,source:BattleSource,base:ContentCatalog) {
+  if (source.context.mode!=='local-dungeon' || source.phase!=='ready' || !rangerL8Available(source.context.mode,base)) return null;
+  const saved=decodeClassFeatSave(source.featText,source.context);
+  if (!saved.ok) return null;
+  const ranger=saved.ledgers[1], picked=ranger.picks.find(p=>p.earnedTier===10)?.candidateId;
+  const kind=picked===FAR_SHOT_CANDIDATE?'far-shot':picked===CURE_LIGHT_WOUNDS_CANDIDATE?'cure-light-wounds':undefined;
+  if (picked && !kind) return null;
+  if (!picked) {
+    const offer=nextClassFeatOffer(ranger);
+    if (offer?.earnedTier!==10 || !RANGER_L10_TEST_OPTIONS.every(id=>offer.options.some(option=>option.id===id && option.tier===10))) return null;
+  }
+  const roster=projectRoster(admission,source,base,kind,true);
+  return roster && {party:roster.party,cleave:roster.cleave,pointBlank:roster.pointBlank,
+    weaponSpecialization:roster.weaponSpecialization,rangerL10Pick:kind ? picked : undefined};
+}
+
 /** Scoped test encounter only: reuse the exact earned selection and owned loadout. */
 export function projectEarnedFighterL10TestBattle(admission:BattleAdmission,source:BattleSource,base:ContentCatalog,loadout:BattleLoadout) {
   const pick=inspectEarnedFighterL10TestParty(admission,source,base)?.fighterL10Pick;
