@@ -89,7 +89,7 @@ const pairs = {
     ranger: [rule('far-shot', 'Far Shot', 'feat', 'Increase High Shot’s maximum range from five to six tiles; no prerequisite or wider control shots.'),
       spell('cure-light-wounds', 'Cure Light Wounds', 'cureLightWounds', 2, 'Bound healing of a living target; not revival or free healing outside battle.')],
     mage: [spell('cone-of-cold', 'Cone of Cold', 'coneOfCold', 5, 'Preview an oriented cold cone with reduced damage on a save.'),
-      spell('wall-of-force', 'Wall of Force', 'wallOfForce', 5, 'Create a bounded temporary barrier without invalidating the board.')],
+      spell('dimension-door', 'Dimension Door', 'dimensionDoor', 4, 'Teleport yourself to a visible empty tile and end your turn.')],
   },
   12: {
     fighter: [rule('greater-weapon-specialization', 'Greater Weapon Specialization', 'feat', 'Provide a greater qualified weapon bonus without requiring or double-counting an earlier pick.'),

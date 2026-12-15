@@ -44,6 +44,7 @@ export type UnitState = {
   readonly fireballCastRound?: number;
   readonly cureLightWoundsCastRound?: number;
   /** Spent even after expiry or caster defeat. Synthetic Ice Storm witness only. */
+  readonly dimensionDoorCastRound?: number;
   readonly coneOfColdCastRound?: number;
   readonly iceStorm?: IceStormCast;
   /** Spent even after expiry or caster defeat. Synthetic Solid Fog witness only. */
@@ -146,6 +147,7 @@ export type BattleEvent =
   | { readonly type: 'movementBlocked' | 'movementBlockExpired'; readonly unitId: number; readonly sourceId: number; readonly abilityId: MovementBlock['abilityId'] }
   | ({ readonly type: 'entangled' | 'entangleExpired'; readonly unitId: number } & Entangled)
   | { readonly type: 'solidFogCast' | 'solidFogExpired'; readonly unitId:number; readonly cells:readonly CellPosition[] }
+  | { readonly type: 'dimensionDoorLanded'; readonly unitId:number; readonly from:CellPosition; readonly to:CellPosition }
   | { readonly type: 'coneOfColdBurst'; readonly unitId:number; readonly cells:readonly CellPosition[]; readonly dice:readonly number[]; readonly damage:number }
   | { readonly type: 'iceStormBurst'; readonly unitId:number; readonly cells:readonly CellPosition[]; readonly dice:readonly number[]; readonly bludgeoning:number; readonly cold:number }
   | { readonly type: 'iceStormExpired'; readonly unitId:number; readonly cells:readonly CellPosition[] }

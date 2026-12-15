@@ -25,6 +25,7 @@ export function farShotNote(catalog:ContentCatalog,ability:Ability) {
 }
 // The synthetic spell never leaks into board controls copied from a raw catalog.
 const hasBoardControls=(catalog:ContentCatalog,ability:Ability)=>
+  ability.kind!=='dimensionDoor' &&
   (ability.kind!=='coneOfCold' || ability===scopedConeOfColdProfile(catalog)) &&
   (ability.kind!=='cureLightWounds' || ability===scopedCureLightWoundsProfile(catalog));
 
