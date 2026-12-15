@@ -907,6 +907,16 @@ or visual sign-off. Mage L8 and all three L10 pairs bring the first set to
    This plan authorizes no flag change or deployment; new ranked admission
    remains a separate decision.
 
+### L2–10 offer policy
+
+The isolated offer policy pins only the 30 qualified candidate IDs to
+`class-feat-local-dungeon-l10-playtest-v1`. It gates the pending count,
+oldest offer and pure choice together, so XP above level 10 cannot surface
+a new offer or block a deferred L10 selection. It does not change XP,
+the L20 cap, the general ledger, or any existing mode. No production
+caller issues this policy yet. Composite selected combat catalogs,
+tagged save/resume, app admission and rollback are separate increments.
+
 ## Compatibility and rollout boundary
 
 1. Create an explicit new progression policy and separate legacy admission/projection **before** enabling the catalog. Existing active local/short-run games must continue with their old saves, learned actions, XP cap and legal commands. Preserve primary/backup bytes and recovery/export on read/validation failure; never "repair" by removing earned actions or auto-choosing replacements. New standing records, direct standalone starts and old ranked replays do not share a mutable global policy.
