@@ -18,8 +18,11 @@ import { SOLID_FOG_CANDIDATE } from '../../src/domain/solidFog';
 import { createBattle, dispatch, replayBattle } from '../../src/domain/turns';
 import type { BattleEvent, BattleState, Command } from '../../src/domain/types';
 import { BattleLog, serializeBattleLog } from '../../src/ui/battleLog';
-import { displayName, eventText } from '../../src/ui/hud';
-import { actionCommand, ownedAbilities } from '../../src/ui/battleActions';
+import { battleGroundTargetOptions, displayName, eventText } from '../../src/ui/hud';
+import { actionCommand, groundSpellCenters, ownedAbilities } from '../../src/ui/battleActions';
+import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
+import { targetOverlays } from '../../src/ui/targetPreview';
+import { dimensionDoorMarks } from '../../src/phaser/dimensionDoorImpact';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope={mode:'local-dungeon',policy:CLASS_FEAT_PROGRESSION_VERSION,runId:'door-dev',revision:10} as const;
@@ -64,7 +67,7 @@ function fixture(wall=false) {
   return {catalog,initial,ready,commands,events,step,wait};
 }
 
-it('admits only the issued selected dev Mage and supplies no targeting controls',()=>{
+it('admits only the issued selected dev Mage and gives ordinary or copied profiles no targeting controls',()=>{
   const {admission,source}=checkpoint(), pending=checkpoint(false), authored=base();
   expect(projectClassFeatBattle(admission,source,authored)).toBeNull();
   expect(admitClassFeatCombatOption(pending.admission,pending.source.context,authored,'mage',DIMENSION_DOOR_CANDIDATE,pending.source.featText)).not.toBe('admitted');
@@ -82,9 +85,15 @@ it('admits only the issued selected dev Mage and supplies no targeting controls'
   expect(createBattle(mapId,19,unissued)).toEqual({ok:false,reason:'invalidState'});
   const ordinary=createBattle(mapId,19,authored);assert(ordinary.ok);
   expect(dispatch(ordinary.state,cast,authored)).toEqual({ok:false,reason:'malformedCommand'});
-  const session=new BattleSession(catalog,ready,ready.seed,undefined,true);
-  expect(ownedAbilities(session)).not.toContain(DIMENSION_DOOR);
+  const session=new BattleSession(authored,ordinary.state,19,undefined,true);
+  expect(ownedAbilities(session,'mage')).not.toContain(DIMENSION_DOOR);
   expect(actionCommand(session,DIMENSION_DOOR.id,destination)).toBeNull();
+  expect(groundSpellCenters(session,DIMENSION_DOOR.id)).toBeNull();
+  const issuedSession=new BattleSession(catalog,ready,19,undefined,true);
+  const copied={catalog:{...catalog},state:ready,active:issuedSession.active,phase:issuedSession.phase} as unknown as BattleSession;
+  expect(ownedAbilities(copied,'mage')).not.toContain(DIMENSION_DOOR);
+  expect(actionCommand(copied,DIMENSION_DOOR.id,destination)).toBeNull();
+  expect(targetOverlays(copied,DIMENSION_DOOR.id,destination)).toEqual([]);
 });
 
 it('lands across a visible gap and enemy, then ends the turn as one deterministic command without RNG or damage',()=>{
@@ -144,4 +153,62 @@ it('allows a prior normal move, logs one distinct landing, and never exposes a w
     type:'dimensionDoorLanded',text:'Mage #3 teleports to (4, 3)',
     unit:{id:3,name:'Mage #3'},result:{from:{x:1,y:3},to:finalAim},
   }]);
+});
+
+it('offers only legal landing targets and previews turn end without committing on cancel',()=>{
+  const {ready,catalog}=fixture(), session=new BattleSession(catalog,ready,19,undefined,true);
+  const selection=new BattleSelection(session);
+  const occupied={x:3,y:2}, gap={x:2,y:2};
+  const centers=groundSpellCenters(session,DIMENSION_DOOR.id);assert(centers);
+  vi.stubGlobal('Option',class {constructor(readonly label:string,readonly value:string){}});
+  try {
+    const options=battleGroundTargetOptions(session,DIMENSION_DOOR.id,null,centers).map(option=>option.value);
+    expect(options).toContain('5,2');
+    expect(options).not.toContain('2,2');
+    expect(options).not.toContain('3,2');
+    const wall=fixture(true), blocked=new BattleSession(wall.catalog,wall.ready,19,undefined,true);
+    const hidden=groundSpellCenters(blocked,DIMENSION_DOOR.id);assert(hidden);
+    expect(battleGroundTargetOptions(blocked,DIMENSION_DOOR.id,null,hidden).map(option=>option.value)).not.toContain('5,2');
+  } finally {vi.unstubAllGlobals();}
+  expect(ownedAbilities(session)).toContain(DIMENSION_DOOR);
+  expect(selectableSpecials(session,destination)).toContain(DIMENSION_DOOR);
+  const overlays=targetOverlays(session,DIMENSION_DOOR.id,null);
+  expect(overlays.every(tile=>tile.valid)).toBe(true);
+  expect(overlays.map(tile=>tile.cell)).toContainEqual(destination);
+  expect(overlays.map(tile=>tile.cell)).not.toContainEqual(gap);
+  expect(overlays.map(tile=>tile.cell)).not.toContainEqual(occupied);
+  selection.setAction(DIMENSION_DOOR.id);
+  selection.selectCell(occupied);
+  expect(selection.message).toContain('Occupied');
+  expect(session.pending).toBeNull();
+  selection.selectCell(destination);
+  expect(selection.message).toMatch(/land at \(5, 2\).*Ends the Mage’s turn/);
+  expect(session.pending).toEqual(cast);
+  selection.selectCell(null); // Keyboard/dialog cancellation only clears preparation.
+  expect(session.confirm()).toBeNull();
+  expect(session.state).toEqual(ready);
+});
+
+it('uses the planned origin, then displays only the accepted departure and arrival',()=>{
+  const {ready,catalog}=fixture(), session=new BattleSession(catalog,ready,19,undefined,true);
+  const selection=new BattleSelection(session), approach={x:1,y:3}, aim={x:5,y:3};
+  expect(targetOverlays(session,DIMENSION_DOOR.id,null).map(tile=>tile.cell)).not.toContainEqual(aim);
+  selection.startPlan();
+  expect(selection.choosePlanDestination(approach)).toBe(true);
+  expect(selection.commitSpecial(approach,DIMENSION_DOOR.id)).toMatchObject({ok:true,commit:false});
+  selection.selectCell(aim);
+  expect(selection.message).toMatch(/Move to \(1, 3\).*land at \(5, 3\).*Ends the Mage’s turn/);
+  expect(session.pendingPlan).not.toBeNull();
+  selection.selectCell(null);
+  expect(session.confirmPlan()).toBeNull();
+  expect(session.state).toEqual(ready);
+  selection.selectCell(aim);
+  const first=session.confirmPlan();assert(first);
+  expect(dimensionDoorMarks(first.events)).toEqual([]);
+  session.finishPresentation(first.token);
+  const second=session.confirmPlannedAbility();assert(second);
+  expect(dimensionDoorMarks(second.events)).toEqual([{cell:approach,role:'departure'},{cell:aim,role:'arrival'}]);
+  expect(second.events.some(event=>event.type==='moved')).toBe(false);
+  expect(active(second.after)).not.toBe(mage);
+  expect(second.after.rng).toEqual(first.after.rng);
 });

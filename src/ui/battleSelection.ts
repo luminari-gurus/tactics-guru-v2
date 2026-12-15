@@ -1,3 +1,4 @@
+import { DIMENSION_DOOR } from '../domain/dimensionDoor';
 import type { AbilityId, CellPosition } from '../content/types';
 import type { BattleSession } from '../app/BattleSession';
 import type { Command } from '../domain/types';
@@ -120,7 +121,7 @@ export class BattleSelection {
       this.selectedCell = plannedPersonalCell(this.session, action, this.planMove);
     }
     this.selectedAction = action;
-    this.message = this.session.catalog.abilities[action as AbilityId]?.kind==='coneOfCold' ? 'Choose a direction' : 'Select a target';
+    this.message = this.session.catalog.abilities[action as AbilityId]?.kind==='coneOfCold' ? 'Choose a direction' : action===DIMENSION_DOOR.id ? 'Choose a landing tile' : 'Select a target';
     if (this.selectedCell) this.applyCell(this.selectedCell);
   }
 
@@ -131,7 +132,7 @@ export class BattleSelection {
     if (cell && this.selectedAction) this.applyCell(cell);
     else if (!cell) {
       this.message = this.selectedAction === 'move' ? 'Select a destination'
-        : this.selectedAction ? 'Select a target' : 'Choose an action and target';
+        : this.selectedAction===DIMENSION_DOOR.id ? 'Choose a landing tile' : this.selectedAction ? 'Select a target' : 'Choose an action and target';
     }
   }
 
@@ -168,7 +169,7 @@ export class BattleSelection {
     const ability = this.session.catalog.abilities[command.abilityId];
     const effect = ability.kind === 'guardedAttack' ? ` · −${ability.attackPenalty} attack / +${ability.armorClassBonus} AC until your next turn` : '';
     // A blast's full preview already names the affected allies, including after a planned move.
-    if (ability.kind==='coneOfCold') return text; // The directional preview describes its own footprint and warning.
+    if (ability.kind==='coneOfCold' || ability.kind==='dimensionDoor') return text; // These previews carry their own targeting details.
     const warning=ability.kind==='fireball' || ability.kind==='iceStorm' ? '' : friendlyFire(this.session,command,this.planning?this.planMove:null);
     return `${warning}${text} · range ${ability.rangeMin}–${ability.rangeMax}${farShotNote(this.session.catalog,ability)}${effect}`;
   }

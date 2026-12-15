@@ -1,3 +1,4 @@
+import { DIMENSION_DOOR, scopedDimensionDoorProfile } from '../domain/dimensionDoor';
 import type { CellPosition } from '../content/types';
 import type { BattleSession } from '../app/BattleSession';
 import { actionCommand, actionTargets, groundSpellCenters, previewGroundArea, type Action } from './battleActions';
@@ -46,6 +47,7 @@ export interface TargetOverlay {
 /** Presentation only: use the same preview as confirmation, without preparing a command or drawing RNG. */
 export function targetOverlays(session: BattleSession, action: Action | null, selected: CellPosition | null, move: Extract<Command,{type:'move'}> | null = null): TargetOverlay[] {
   if (session.phase !== 'player' || !action || action === 'move' || (session.active.hasActed && action!=='haste-strike')) return [];
+  if (action===DIMENSION_DOOR.id && !scopedDimensionDoorProfile(session.catalog)) return [];
   const ground = groundSpellCenters(session,action,move?.to);
   if (ground && selected) {
     const command=actionCommand(session,action,selected);
@@ -57,11 +59,12 @@ export function targetOverlays(session: BattleSession, action: Action | null, se
   }
   const cells = ground ?? actionTargets(session, action, move).map(unit => unit.cell);
   if (selected && !cells.some(cell => cell.x === selected.x && cell.y === selected.y)) cells.push(selected);
-  return cells.map(cell => {
+  const overlays=cells.map(cell => {
     const command = actionCommand(session, action, cell, move);
     const preview = command ? move && command.type==='useAbility' ? previewTacticalPlan(session.state,move,command,session.catalog) : session.preview(command) : null;
     return { cell, valid: preview?.ok === true,
       selected: cell.x === selected?.x && cell.y === selected.y,
       reason: preview?.ok ? null : preview?.reason ?? 'missingTarget' };
   });
+  return action===DIMENSION_DOOR.id ? overlays.filter(entry=>entry.valid || entry.selected) : overlays;
 }
