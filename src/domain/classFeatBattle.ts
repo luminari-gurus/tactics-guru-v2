@@ -411,6 +411,25 @@ export function inspectEarnedRangerL10TestParty(admission:BattleAdmission,source
     weaponSpecialization:roster.weaponSpecialization,rangerL10Pick:kind ? picked : undefined};
 }
 
+export const MAGE_L10_TEST_OPTIONS=Object.freeze([CONE_OF_COLD_CANDIDATE,DIMENSION_DOOR_CANDIDATE] as const);
+
+/** Inspection only: no catalog or combat authority is issued. */
+export function inspectEarnedMageL10TestParty(admission:BattleAdmission,source:BattleSource,base:ContentCatalog) {
+  if (source.context.mode!=='local-dungeon' || source.phase!=='ready' || !mageL8PartyAvailable(source.context.mode,base,true)) return null;
+  const saved=decodeClassFeatSave(source.featText,source.context);
+  if (!saved.ok) return null;
+  const mage=saved.ledgers[2], picked=mage.picks.find(pick=>pick.earnedTier===10)?.candidateId;
+  if (!mage.picks.some(pick=>pick.earnedTier===8 && isMageL8(pick.candidateId))) return null;
+  const kind=picked===CONE_OF_COLD_CANDIDATE?'cone-of-cold':picked===DIMENSION_DOOR_CANDIDATE?'dimension-door':undefined;
+  if (picked && !kind) return null;
+  if (!picked) {
+    const offer=nextClassFeatOffer(mage);
+    if (offer?.earnedTier!==10 || !MAGE_L10_TEST_OPTIONS.every(id=>offer.options.some(option=>option.id===id && option.tier===10))) return null;
+  }
+  const roster=projectRoster(admission,source,base,kind,true);
+  return roster && {...roster,mageL10Pick:kind ? picked : undefined};
+}
+
 /** Scoped test encounter only: reuse the exact earned selection and owned loadout. */
 export function projectEarnedFighterL10TestBattle(admission:BattleAdmission,source:BattleSource,base:ContentCatalog,loadout:BattleLoadout) {
   const pick=inspectEarnedFighterL10TestParty(admission,source,base)?.fighterL10Pick;

@@ -1,3 +1,6 @@
+import { consumeMageL10PartyMount } from '../persistence/localDungeonFeatEncounter';
+import { CONE_OF_COLD_RULES, CONE_OF_COLD_CANDIDATE } from '../domain/coneOfCold';
+import { DIMENSION_DOOR, DIMENSION_DOOR_CANDIDATE } from '../domain/dimensionDoor';
 import { FAR_SHOT_CANDIDATE } from '../domain/farShot';
 import { CURE_LIGHT_WOUNDS_CANDIDATE } from '../domain/cureLightWounds';
 import { ICE_STORM_CANDIDATE } from '../domain/iceStorm';
@@ -7,7 +10,7 @@ import { HASTE, HASTE_CANDIDATE } from '../domain/haste';
 import { BARKSKIN_CANDIDATE } from '../domain/barkskin';
 import { SPIKE_GROWTH_CANDIDATE } from '../domain/spikeGrowth';
 import { dungeonContent } from '../content/dungeon';
-import { admitClassFeatCombatOption, inspectEarnedFighterL10TestParty, inspectEarnedRangerL10TestParty, projectLocalDungeonFeatParty } from '../domain/classFeatBattle';
+import { admitClassFeatCombatOption, inspectEarnedFighterL10TestParty, inspectEarnedMageL10TestParty, inspectEarnedRangerL10TestParty, projectLocalDungeonFeatParty } from '../domain/classFeatBattle';
 import { commitClassFeatChoice } from '../domain/classFeatChoice';
 import { classFeatLevel, CLASS_FEAT_XP_THRESHOLDS, nextClassFeatOffer } from '../domain/classFeatProgression';
 import { IMPROVED_CRITICAL } from '../domain/improvedCritical';
@@ -73,6 +76,20 @@ const rangerL10Cards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label
   },
 });
 const rangerL10Name=(id:string)=>id===FAR_SHOT_CANDIDATE?'Far Shot':'Cure Light Wounds';
+const mageL10Cards: Readonly<Record<string,Omit<FeatPickerCard,'id'|'label'|'tier'>>>=Object.freeze({
+  [CONE_OF_COLD_CANDIDATE]: {
+    kind:'Active', effect:'One shared 6d6 cold roll. Each target gets a Reflex save for half.',
+    targeting:`Terrain-clipped cone in a cardinal direction; hits allies and enemies, not the caster. Reflex DC ${CONE_OF_COLD_RULES.dc}.`,
+    timing:'One action; keeps unused movement.', limits:'Once per encounter. Does not leave ice behind.',
+  },
+  [DIMENSION_DOOR_CANDIDATE]: {
+    kind:'Active', effect:'Teleport only the Mage; casting ends the turn.',
+    targeting:`An empty walkable tile up to ${DIMENSION_DOOR.rangeMax} tiles away in line of sight.`,
+    timing:'One action. A prior move is allowed, but no move or cast follows the teleport.', limits:'Once per encounter.',
+  },
+});
+const mageL10Name=(id:string)=>id===CONE_OF_COLD_CANDIDATE?'Cone of Cold':'Dimension Door';
+
 
 const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' | 'tier'>>> = Object.freeze({
   'class-feat:fighter:second-wind': {
@@ -215,9 +232,11 @@ type TestEncounterPreview={
 /** Actual test Party view; the isolated encounter owner controls the host lifecycle. */
 export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
   granted?:LocalFeatTestGrant,fighterL10?:FighterL10ChoiceWitness,
-  openPreview?:(checkpoint:string,destinations:unknown,grant:LocalFeatTestGrant)=>TestEncounterPreview|null, rangerL10Checkpoint?:string, mageL8Carry=false) {
+  openPreview?:(checkpoint:string,destinations:unknown,grant:LocalFeatTestGrant)=>TestEncounterPreview|null, rangerL10Checkpoint?:string, mageL8Carry=false, mageL10Permit?:object) {
   if (import.meta.env.DEV !== true || !granted || mountedStores.has(storage)) return null;
   const scope = Object.freeze({ ...expected });
+  const mageL10Checkpoint=mageL10Permit && consumeMageL10PartyMount(mageL10Permit,storage,scope);
+  if (mageL10Permit && !mageL10Checkpoint) return null;
   const revisions = localDungeonFeatTestRevisions(storage, scope);
   const origin = revisions?.read();
   if (!revisions || !origin) return null;
@@ -227,6 +246,7 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
   let rendered: DungeonState;
   let learnedCleave = false, learnedPointBlank = false, learnedWeaponSpecialization = false;
   let learnedFighterL10:string|undefined, learnedRangerL10:string|undefined, selectedRangerCheckpoint:string|undefined;
+  let learnedMageL10:string|undefined, selectedMageL10Checkpoint:string|undefined;
   let selectedMageL8:{before:string;after:string;candidateId:string}|undefined;
   const hasGrant = () => {
     try { return import.meta.env.DEV === true && granted(scope, seed) === true; }
@@ -235,6 +255,13 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
   const current = () => {
     if (activity === 'closed' || !hasGrant()) return null;
     const read = writer.read();
+    if (mageL10Checkpoint) {
+      const mage=read?.state.party[2];
+      return read && read.checkpoint===(selectedMageL10Checkpoint??mageL10Checkpoint) &&
+        read.state.world.depth===8 && read.state.world.phase==='ready' &&
+        mage?.heroId==='mage' && mage.hp>0 && mage.xp>=CLASS_FEAT_XP_THRESHOLDS[9] &&
+        read.state.party.every(hero=>hero.xp<CLASS_FEAT_XP_THRESHOLDS[10]) ? read : null;
+    }
     if (rangerL10Checkpoint) {
       const ranger=read?.state.party[1];
       return read && read.checkpoint===(selectedRangerCheckpoint??rangerL10Checkpoint) &&
@@ -258,9 +285,16 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
     checkpoint:read.checkpoint, context:localDungeonFeatContext(scope, read.state), phase:read.state.world.phase,
     hasActiveBattle:false, featText:read.state.featText, party:read.state.party,
   });
-  const cards=fighterL10?fighterL10Cards:rangerL10Checkpoint?rangerL10Cards:previewCards;
+  const cards=mageL10Checkpoint?mageL10Cards:fighterL10?fighterL10Cards:rangerL10Checkpoint?rangerL10Cards:previewCards;
   const option: NonNullable<ReturnType<typeof localDungeonFeatTestChoiceAuthority>>['admitOption'] = (context,hero,id,text) => {
     if (!Object.hasOwn(cards,id) || (activity!=='resting' && activity!=='confirming') || !hasGrant()) return 'inactive';
+    if (mageL10Checkpoint) {
+      const read=current();
+      if (hero!=='mage' || !read || context.revision!==read.revision || context.runId!==scope.runId ||
+          context.mode!==scope.mode || context.policy!==scope.policy || text!==read.state.featText) return 'inactive';
+      const projected=inspectEarnedMageL10TestParty({...scope,revision:read.revision,checkpoint:read.checkpoint},source(read),catalog);
+      return projected && !projected.mageL10Pick ? 'admitted' : 'inactive';
+    }
     if (rangerL10Checkpoint) {
       const read=current();
       if (hero!=='ranger' || !read || context.revision!==read.revision || context.runId!==scope.runId ||
@@ -294,7 +328,7 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
     const { mode, runId, revision } = context;
     const available: FeatPickerOffer[] = [];
     for (const ledger of ledgers.ledgers) {
-      if ((fighterL10 && ledger.heroId!=='fighter') || (rangerL10Checkpoint && ledger.heroId!=='ranger')) continue;
+      if ((fighterL10 && ledger.heroId!=='fighter') || (rangerL10Checkpoint && ledger.heroId!=='ranger') || (mageL10Checkpoint && ledger.heroId!=='mage')) continue;
       const pick = nextClassFeatOffer(ledger);
       if (!pick) continue;
       const heroId = ledger.heroId;
@@ -349,6 +383,12 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
             if (saved?.revision===result.revision && projected?.rangerL10Pick===choice.candidateId)
               selectedRangerCheckpoint=saved.checkpoint;
           }
+          if (mageL10Checkpoint && result.ok && activity!=='closed') {
+            const saved=writer.read();
+            const projected=saved && inspectEarnedMageL10TestParty({...scope,revision:saved.revision,checkpoint:saved.checkpoint},source(saved),catalog);
+            if (saved?.revision===result.revision && projected?.mageL10Pick===choice.candidateId)
+              selectedMageL10Checkpoint=saved.checkpoint;
+          }
           if (mageL8Carry && result.ok && activity!=='closed' && choice.heroId==='mage' && choice.earnedTier===8 &&
               (choice.candidateId===ICE_STORM_CANDIDATE || choice.candidateId===SOLID_FOG_CANDIDATE)) {
             const saved=writer.read();
@@ -383,7 +423,8 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
     lootStatus:'',
     describeProgression:hero=>progressionLabel(hero,CLASS_FEAT_XP_THRESHOLDS)+
       (hero.heroId==='fighter' && learnedFighterL10 ? ' · Level 10 feat: '+fighterL10Name(learnedFighterL10) : '')+
-      (hero.heroId==='ranger' && learnedRangerL10 ? ' · Level 10 feat: '+rangerL10Name(learnedRangerL10) : ''),
+      (hero.heroId==='ranger' && learnedRangerL10 ? ' · Level 10 feat: '+rangerL10Name(learnedRangerL10) : '')+
+      (hero.heroId==='mage' && learnedMageL10 ? ' · Level 10 feat: '+mageL10Name(learnedMageL10) : ''),
     passiveFeats:heroId=>heroId==='fighter'
       ? [...(learnedCleave?['Cleave']:[]),...(learnedWeaponSpecialization?[
         `Weapon Specialization: ${weaponSpecializationDetails.effect} ${weaponSpecializationDetails.targeting} ${weaponSpecializationDetails.limits}`,
@@ -400,13 +441,15 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
     const admission=input && {...scope,revision:input.context.revision,checkpoint:input.checkpoint};
     const l10Projection=fighterL10 && input && admission && inspectEarnedFighterL10TestParty(admission,input,catalog);
     const rangerProjection=rangerL10Checkpoint && input && admission ? inspectEarnedRangerL10TestParty(admission,input,catalog) : null;
-    const projection=fighterL10 ? l10Projection : rangerL10Checkpoint ? rangerProjection : input && admission && projectLocalDungeonFeatParty(admission,input,catalog,'dev-party-inspection');
+    const mageProjection=mageL10Checkpoint && input && admission ? inspectEarnedMageL10TestParty(admission,input,catalog) : null;
+    const projection=mageL10Checkpoint ? mageProjection : fighterL10 ? l10Projection : rangerL10Checkpoint ? rangerProjection : input && admission && projectLocalDungeonFeatParty(admission,input,catalog,'dev-party-inspection');
     if (!read || !projection) {
       root.replaceChildren();
       return false;
     }
     learnedFighterL10=l10Projection?.fighterL10Pick;
     learnedRangerL10=rangerProjection?.rangerL10Pick;
+    learnedMageL10=mageProjection?.mageL10Pick;
     learnedCleave = projection.cleave;
     learnedWeaponSpecialization = projection.weaponSpecialization;
     learnedPointBlank = projection.pointBlank;
@@ -425,9 +468,10 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
       return render();
     },
     mageL8Selection:()=>selectedMageL8,
+    mageL10Selection:()=>selectedMageL10Checkpoint,
     rangerSelection:()=>selectedRangerCheckpoint,
     beginEncounter(destinations: unknown) {
-      if (!openPreview || fighterL10 || rangerL10Checkpoint || activity!=='resting' || dialogs.open) return null;
+      if (!openPreview || fighterL10 || rangerL10Checkpoint || mageL10Checkpoint || activity!=='resting' || dialogs.open) return null;
       const read = current();
       const encounter = read && openPreview(read.checkpoint,destinations,
         (requested, requestedSeed) => activity !== 'closed' && granted(requested, requestedSeed));

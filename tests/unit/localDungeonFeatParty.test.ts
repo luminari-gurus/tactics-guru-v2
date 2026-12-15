@@ -1,3 +1,6 @@
+import { mountTestPartyView } from '../../src/app/localDungeonFeatPartyView';
+import { CONE_OF_COLD, CONE_OF_COLD_CANDIDATE } from '../../src/domain/coneOfCold';
+import { DIMENSION_DOOR, DIMENSION_DOOR_CANDIDATE } from '../../src/domain/dimensionDoor';
 import { readFileSync } from 'node:fs';
 import { ICE_STORM, ICE_STORM_CANDIDATE, activeIceStormCells, scopedIceStormProfile } from '../../src/domain/iceStorm';
 import { SOLID_FOG, SOLID_FOG_CANDIDATE, activeSolidFogCells, scopedSolidFogProfile, solidFogSlotsRemaining } from '../../src/domain/solidFog';
@@ -13,7 +16,7 @@ import { afterEach, assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
 import { createMageL8CarryTestWitness, mountLocalDungeonFeatTestParty, openLocalDungeonFeatL10EarnTestEncounter } from '../../src/persistence/localDungeonFeatEncounter';
 import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
-import { admitClassFeatCombatOption, projectClassFeatBattle, projectDetachedMageL8Witness } from '../../src/domain/classFeatBattle';
+import { admitClassFeatCombatOption, inspectEarnedMageL10TestParty, projectClassFeatBattle, projectDetachedMageL8Witness } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
 import { FALSE_LIFE, FALSE_LIFE_CANDIDATE, scopedFalseLifeBonus } from '../../src/domain/falseLife';
 import { battleLineOfSightBlocked } from '../../src/domain/battleTerrain';
@@ -1518,8 +1521,12 @@ it.each([[FIREBALL_CANDIDATE,'Fireball',FIREBALL.id],[HASTE_CANDIDATE,'Haste',HA
   remount.dispose();
 });
 
-it.each([[ICE_STORM_CANDIDATE,'Ice Storm'],[SOLID_FOG_CANDIDATE,'Solid Fog']] as const)(
-  'earns Mage L8 from XP zero, confirms %s in Party and carries that reloaded choice through natural battle rewards to L10 pending', async (candidateId,label)=>{
+it.each([
+  [ICE_STORM_CANDIDATE,'Ice Storm',CONE_OF_COLD_CANDIDATE,'Cone of Cold',CONE_OF_COLD.id,DIMENSION_DOOR.id,'Dimension Door'],
+  [SOLID_FOG_CANDIDATE,'Solid Fog',DIMENSION_DOOR_CANDIDATE,'Dimension Door',DIMENSION_DOOR.id,CONE_OF_COLD.id,'Cone of Cold'],
+] as const)(
+  'earns Mage L8 from XP zero, carries %s through natural battle rewards then confirms/reloads an L10 pick', async (
+  candidateId,label,l10Candidate,l10Label,l10Ability,siblingAbility,siblingLabel)=>{
   const receipt=JSON.parse(readFileSync('tests/fixtures/encounters/mage-l8-seed73.json','utf8')) as {
     seed:number; choices:{candidateId:string;revision:number}[];
     battles:{path:number[];commands:unknown;seed:number;kind:string;revision:number;digest:string}[];
@@ -1578,6 +1585,7 @@ it.each([[ICE_STORM_CANDIDATE,'Ice Storm'],[SOLID_FOG_CANDIDATE,'Solid Fog']] as
   expect(createMageL8CarryTestWitness(target.storage,scope,earnedCheckpoint,authorized)).toBeNull();
   vi.stubEnv('DEV',true);
   expect(witness.openNext(earnedCheckpoint,receipt.battles.at(-1)!.path)).toBeNull();
+  expect(witness.mountLevel10(ui.view,earnedCheckpoint)).toBeNull();
   expect(target.inspectBytes()).toEqual(unchanged);
   let mageHost=witness.mount(ui.view);assert(mageHost);
   expect(otherOwner.mount(ui.view)).toBeNull();
@@ -1758,4 +1766,57 @@ it.each([[ICE_STORM_CANDIDATE,'Ice Storm'],[SOLID_FOG_CANDIDATE,'Solid Fog']] as
   expect(final.checkpoint).toBe(ice
     ?'sha256:05f779632db2f847f912594f7ce8235adebe9cc89eaf7497c6889707bc590ca7'
     :'sha256:50c46c468aabdb46321d1caaa623f361c446f25c337d374e00949ba12c3d7f5f');
+
+  const finalKey=final.checkpoint, finalMage=read().ledgers[2];
+  const mountLevel10=()=>witness.mountLevel10(ui.view,finalKey);
+  expect(otherOwner.mountLevel10(ui.view,finalKey)).toBeNull();
+  expect(mountTestPartyView(ui.view,target.storage,scope,authorized,undefined,undefined,undefined,false,{checkpoint:finalKey})).toBeNull();
+  expect(witness.mountLevel10(ui.view,priorKey)).toBeNull();
+  expect(createMageL8CarryTestWitness({...target.storage},scope,finalKey,authorized)).toBeNull();
+  allowed=false;expect(mountLevel10()).toBeNull();allowed=true;
+  vi.stubEnv('DEV',false);expect(mountLevel10()).toBeNull();vi.stubEnv('DEV',true);
+  expect(target.inspectBytes()).toEqual(after);
+  let level10=mountLevel10();assert(level10);
+  allowed=false;
+  expect(level10.refresh()).toBe(false);
+  expect(target.inspectBytes()).toEqual(after);
+  allowed=true;expect(level10.refresh()).toBe(true);
+  expect(mountLevel10()).toBeNull();
+  expect(open('mage').map(option=>option.value)).toEqual([CONE_OF_COLD_CANDIDATE,DIMENSION_DOOR_CANDIDATE]);
+  button('feat-picker-defer')!.click();
+  expect(target.inspectBytes()).toEqual(after);
+  await choose('mage',l10Candidate,l10Label);
+  const chosen=writer.read();assert(chosen);
+  expect(chosen.revision).toBe(final.revision+1);
+  expect(chosen.state.party).toEqual(final.state.party);
+  expect(read().ledgers[2].picks).toEqual([...finalMage.picks,{earnedTier:10,candidateId:l10Candidate}]);
+  expect(nextClassFeatOffer(read().ledgers[2])).toBeNull();
+  level10.dispose();
+  const selectedBytes=target.inspectBytes();
+  expect(mountLevel10()).toBeNull();
+  expect(mount()).toBeNull();
+  const routes=[...floorNine.path,...approachLocalFeatEncounter(floorNine.snapshot).path];
+  expect(openLocalDungeonFeatTestEncounter(target.storage,scope,chosen.checkpoint,routes,authorized)).toBeNull();
+  expect(openLocalDungeonFeatL10EarnTestEncounter(target.storage,scope,chosen.checkpoint,routes,authorized)).toBeNull();
+  expect(witness.openNext(chosen.checkpoint,routes)).toBeNull();
+  level10=witness.mountLevel10(ui.view,chosen.checkpoint);assert(level10);
+  const chosenContext=localDungeonFeatContext(scope,chosen.state);
+  const chosenSource={checkpoint:chosen.checkpoint,context:chosenContext,phase:chosen.state.world.phase,hasActiveBattle:false,
+    featText:chosen.state.featText,party:chosen.state.party};
+  const chosenAdmission={...scope,checkpoint:chosen.checkpoint,revision:chosen.revision};
+  const projected=inspectEarnedMageL10TestParty(chosenAdmission,chosenSource,base);assert(projected);
+  expect(projected.mageL10Pick).toBe(l10Candidate);
+  expect(projected.party[2].learned).toContain(l10Ability);
+  expect(projected.party[2].learned).not.toContain(siblingAbility);
+  expect(projected.party[2].learned).toContain(spell.id);
+  expect(projectClassFeatBattle(chosenAdmission,chosenSource,base)).toBeNull();
+  expect(inspectEarnedMageL10TestParty({...chosenAdmission,checkpoint:finalKey},chosenSource,base)).toBeNull();
+  expect(inspectEarnedMageL10TestParty(chosenAdmission,chosenSource,{...catalog})).toBeNull();
+  button('dungeon-hero-mage')!.click();
+  const l10Sheet=dialog.querySelector('.dungeon-sheet')?.textContent;
+  expect(l10Sheet).toContain('Level 10 feat: '+l10Label);
+  expect(l10Sheet).not.toContain(siblingLabel);
+  expect(button('dungeon-feat-party')).toBeNull();
+  level10.dispose();
+  expect(target.inspectBytes()).toEqual(selectedBytes);
 },30_000);
