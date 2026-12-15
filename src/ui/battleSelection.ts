@@ -120,7 +120,7 @@ export class BattleSelection {
       this.selectedCell = plannedPersonalCell(this.session, action, this.planMove);
     }
     this.selectedAction = action;
-    this.message = 'Select a target';
+    this.message = this.session.catalog.abilities[action as AbilityId]?.kind==='coneOfCold' ? 'Choose a direction' : 'Select a target';
     if (this.selectedCell) this.applyCell(this.selectedCell);
   }
 
@@ -163,6 +163,7 @@ export class BattleSelection {
     const ability = this.session.catalog.abilities[command.abilityId];
     const effect = ability.kind === 'guardedAttack' ? ` · −${ability.attackPenalty} attack / +${ability.armorClassBonus} AC until your next turn` : '';
     // A blast's full preview already names the affected allies, including after a planned move.
+    if (ability.kind==='coneOfCold') return text; // The directional preview describes its own footprint and warning.
     const warning=ability.kind==='fireball' || ability.kind==='iceStorm' ? '' : friendlyFire(this.session,command,this.planning?this.planMove:null);
     return `${warning}${text} · range ${ability.rangeMin}–${ability.rangeMax}${farShotNote(this.session.catalog,ability)}${effect}`;
   }

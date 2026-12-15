@@ -1,7 +1,7 @@
 import { activeSolidFogCells } from '../domain/solidFog';
 import { drawSolidFogMarker } from './solidFogMarker';
 import { activeIceStormCells } from '../domain/iceStorm';
-import { drawIceStormImpact, drawIceStormMark, iceStormImpactCells } from './iceStormImpact';
+import { coneOfColdImpactCells, drawIceStormImpact, drawIceStormMark, iceStormImpactCells } from './iceStormImpact';
 import { activeSpikeGrowthCells } from '../domain/spikeGrowth';
 import { regionalTerrainTints } from '../terrain/materials';
 import Phaser from 'phaser';
@@ -93,6 +93,7 @@ export class BoardRenderer {
     from: Point; to: Point; feedback: {unitId: number; text: string; x: number; y: number; visible: boolean}[] } | null = null;
   private effectLabels: FeedbackLabel[] = [];
   private iceStormCells: readonly CellPosition[] = [];
+  private coneOfColdCells: readonly CellPosition[] = [];
   private fireballCells: readonly CellPosition[] = [];
   private criticalGraphics: Phaser.GameObjects.Graphics | null = null;
   private criticalEffects: (CriticalImpact & {center: Point; progress: number; visible: boolean; reducedMotion: boolean})[] = [];
@@ -452,7 +453,8 @@ export class BoardRenderer {
     const feedback = groupCombatFeedback(outcomes);
     const criticals = criticalImpacts(events);
     const fireball = fireballImpactCells(events), iceStorm = iceStormImpactCells(events);
-    const blast = iceStorm.length ? iceStorm : fireball;
+    const coneOfCold=coneOfColdImpactCells(events), cold=iceStorm.length?iceStorm:coneOfCold;
+    const blast = cold.length ? cold : fireball;
     const criticalTargets = new Set(criticals.map(impact => impact.targetId));
     // Preferences take effect on the next action, never midway through this tween.
     const timing = combatPresentationTiming(move
@@ -491,12 +493,13 @@ export class BoardRenderer {
     // below occupants and leave all save, damage and defeat labels untouched.
     this.fireballCells=fireball;
     this.iceStormCells=iceStorm;
+    this.coneOfColdCells=coneOfCold;
     const blastGraphics=blast.flatMap(cell=>{
       const tile=this.byCell.get(cellKey(cell));
       if(!tile || tile.terrain==='void')return [];
       const point=projectTile(tile);
       const flare=this.scene.add.graphics().setPosition(point.x,point.y).setDepth(tile.depth+2.1);
-      if(iceStorm.length)drawIceStormImpact(flare);else drawFireballImpact(flare);
+      if(cold.length)drawIceStormImpact(flare);else drawFireballImpact(flare);
       this.root.add(flare);
       return [flare];
     });
@@ -528,6 +531,7 @@ export class BoardRenderer {
       for(const flare of blastGraphics)if(flare.scene)flare.destroy();
       this.fireballCells=[];
       this.iceStormCells=[];
+      this.coneOfColdCells=[];
       this.effectLabels=[];this.animatedSnapshot=undefined;this.presentation=null;this.effect=null;this.moving=null;
       // Scene shutdown destroys the display list before canceling this presentation.
       // Resolve cancellation without touching images whose scene/texture binding is gone.
@@ -956,6 +960,7 @@ export class BoardRenderer {
       }),
       effect: this.effect,
       criticalImpacts: this.criticalImpactReport(),
+      ...(this.coneOfColdCells.length ? { coneOfColdImpact: this.coneOfColdCells } : {}),
       ...(this.iceStormCells.length ? { iceStormImpact: this.iceStormCells } : {}),
       ...(this.fireballCells.length ? { fireballImpact: this.fireballCells } : {}),
       presentation: this.presentation,
