@@ -1,3 +1,4 @@
+import { CONE_OF_COLD, scopedConeOfColdProfile } from '../domain/coneOfCold';
 import { playSpringAttack, springAttackFrames } from './springAttackPlayback';
 import { showSpringAttackReview } from '../ui/springAttackReview';
 import { routeHref } from '../app/routes';
@@ -366,6 +367,7 @@ ${selection.message}`,[
       // Radial gestures otherwise commit immediately. Area effects must
       // expose their footprint and allow Cancel, even on empty ground.
       const area=command?.type==='useAbility' && (
+        command.abilityId===CONE_OF_COLD.id && scopedConeOfColdProfile(catalog) ? 'Cone of Cold' :
         command.abilityId===FIREBALL.id && scopedFireballProfile(catalog) ? 'Fireball' :
         command.abilityId===ICE_STORM.id && scopedIceStormProfile(catalog) ? 'Ice Storm' :
         command.abilityId===SOLID_FOG.id && scopedSolidFogProfile(catalog) ? 'Solid Fog' : null);

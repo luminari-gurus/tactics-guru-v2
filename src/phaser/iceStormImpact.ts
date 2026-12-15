@@ -6,6 +6,10 @@ export function iceStormImpactCells(events:readonly BattleEvent[]) {
   return events.find(event=>event.type==='iceStormBurst')?.cells ?? [];
 }
 
+export function coneOfColdImpactCells(events:readonly BattleEvent[]) {
+  return events.find(event=>event.type==='coneOfColdBurst')?.cells ?? [];
+}
+
 // Double-stroked crystal cross, distinct in shape from Spike Growth's thorns.
 // Keeps a pale core legible on both snowy and dark ground.
 export function drawIceStormMark(graphics:Phaser.GameObjects.Graphics, y=0):void {

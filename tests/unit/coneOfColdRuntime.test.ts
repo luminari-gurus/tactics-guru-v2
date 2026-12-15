@@ -17,8 +17,11 @@ import { MAGE_SHIELD_CANDIDATE } from '../../src/domain/mageShield';
 import { createBattle, dispatch, replayBattle } from '../../src/domain/turns';
 import type { BattleEvent, BattleState, Command } from '../../src/domain/types';
 import { BattleLog, serializeBattleLog } from '../../src/ui/battleLog';
-import { displayName, eventText } from '../../src/ui/hud';
-import { actionCommand, ownedAbilities } from '../../src/ui/battleActions';
+import { battleGroundTargetOptions, battlePreviewWarningParts, displayName, eventText } from '../../src/ui/hud';
+import { actionCommand, friendlyFire, groundSpellCenters, ownedAbilities } from '../../src/ui/battleActions';
+import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
+import { coneOfColdImpactCells, drawIceStormImpact, iceStormImpactCells } from '../../src/phaser/iceStormImpact';
+import { fireballImpactAlpha } from '../../src/phaser/fireballImpact';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope={policy:CLASS_FEAT_PROGRESSION_VERSION,mode:'local-dungeon',runId:'cone-witness',revision:10} as const;
@@ -69,7 +72,7 @@ function fixture(blocked=false, terminal=false) {
   return {catalog,initial,ready,history,events,step};
 }
 
-it('admits only an exactly issued selected fixture and never supplies board controls',()=>{
+it('admits only an exactly issued selected fixture, including its board controls',()=>{
   const {admission,source}=checkpoint(), pending=checkpoint(false), authored=base();
   expect(projectClassFeatBattle(admission,source,authored)).toBeNull();
   expect(issueConeOfColdDevWitness(pending.admission,pending.source,authored)).toBeNull();
@@ -86,8 +89,12 @@ it('admits only an exactly issued selected fixture and never supplies board cont
   const ordinary=createBattle(mapId,19,authored);assert(ordinary.ok);
   expect(dispatch(ordinary.state,cast,authored)).toEqual({ok:false,reason:'malformedCommand'});
   const s=new BattleSession(catalog,ready,ready.seed,undefined,true);
-  expect(ownedAbilities(s).map(a=>a.id)).not.toContain(CONE_OF_COLD.id);
-  expect(actionCommand(s,CONE_OF_COLD.id,cast.target.cell)).toBeNull();
+  expect(ownedAbilities(s)).toContain(CONE_OF_COLD);
+  expect(actionCommand(s,CONE_OF_COLD.id,cast.target.cell)).toEqual(cast);
+  const unissuedSession:BattleSession=Object.create(s,{catalog:{value:{...catalog}}});
+  expect(ownedAbilities(unissuedSession)).not.toContain(CONE_OF_COLD);
+  expect(actionCommand(unissuedSession,CONE_OF_COLD.id,cast.target.cell)).toBeNull();
+  expect(groundSpellCenters(unissuedSession,CONE_OF_COLD.id)).toBeNull();
 });
 
 it('uses one action and shared cold pool, emits ordered Reflex saves, and replays the exact accepted trace',()=>{
@@ -153,4 +160,72 @@ it('exports the actual shared cold roll once, before the individual saves and da
     type:'coneOfColdBurst',text:`Mage #3 rolls ${shared.damage} cold before saves`,
     unit:{id:3,name:'Mage #3'},result:{cells:shared.cells,dice:shared.dice,damage:shared.damage},
   }]);
+});
+
+it('offers named keyboard directions, marks real affected allies, and cancels direct or radial preparation without a command',()=>{
+  const {ready,catalog}=fixture();
+  const session=new BattleSession(catalog,ready,ready.seed,undefined,true), selection=new BattleSelection(session);
+  const choices=groundSpellCenters(session,CONE_OF_COLD.id);assert(choices);
+  vi.stubGlobal('Option',class {constructor(readonly label:string,readonly value:string){}});
+  try {
+    const labels=battleGroundTargetOptions(session,CONE_OF_COLD.id,null,choices).map(option=>option.label);
+    expect(labels).toEqual(['North · Cone of Cold','West · Cone of Cold','East · Cone of Cold','South · Cone of Cold']);
+    const blocked=fixture(true), other=new BattleSession(blocked.catalog,blocked.ready,blocked.ready.seed,undefined,true);
+    const legal=groundSpellCenters(other,CONE_OF_COLD.id);assert(legal);
+    expect(battleGroundTargetOptions(other,CONE_OF_COLD.id,null,legal).map(option=>option.label)).not.toContain('East · Cone of Cold');
+  } finally {vi.unstubAllGlobals();}
+  selection.setAction(CONE_OF_COLD.id);
+  selection.selectCell(cast.target.cell);
+  expect(session.pending).toEqual(cast);
+  const preview=previewAbility(ready,cast,catalog);
+  assert(preview.ok && 'kind' in preview && preview.kind==='coneOfCold');
+  expect(selection.overlays().map(mark=>mark.cell)).toEqual(preview.cells);
+  expect(selection.message.match(/Friendly fire/g)).toHaveLength(1);
+  expect(selection.message).toMatch(/east.*Fighter #1 \(ally\).*Goblin Grunt #4 \(enemy\).*6d6 cold.*never hits the caster/);
+  expect(selection.message).not.toContain('Mage #3');
+  selection.clear();
+  expect(selectableSpecials(session,cast.target.cell)).toContain(CONE_OF_COLD);
+  expect(selection.commitSpecial(cast.target.cell,CONE_OF_COLD.id)).toMatchObject({ok:true,commit:true});
+  selection.clear();
+  expect(session.confirm()).toBeNull();
+  expect(session.state).toEqual(ready);
+});
+
+it('uses the moved origin for the cone footprint, warning and no-command cancellation',()=>{
+  const {ready,catalog}=fixture(), session=new BattleSession(catalog,ready,ready.seed,undefined,true);
+  const selection=new BattleSelection(session), destination={x:1,y:3}, aim={x:2,y:3};
+  selection.startPlan();
+  expect(selection.choosePlanDestination(destination)).toBe(true);
+  expect(selection.commitSpecial(destination,CONE_OF_COLD.id)).toMatchObject({ok:true,commit:false});
+  selection.selectCell(aim);
+  expect(session.pendingPlan).toMatchObject({move:{to:destination},ability:{target:{cell:aim}}});
+  const warning=friendlyFire(session,session.pendingPlan!.ability);
+  expect(warning).toMatch(/hits allies/);
+  const rail=battlePreviewWarningParts(selection.message,warning);
+  // Narrow rail displays the body and sticky warning; confirmation gets the full text.
+  expect(`${rail.body} ${rail.railWarning}`.match(/Friendly fire/g)).toHaveLength(1);
+  expect(rail.railWarning).toBe(warning.trim());
+  expect(rail.body).toMatch(/Move to \(1, 3\) \+ ability · Cone of Cold · east.*Fighter #1 \(ally\).*never hits the caster/);
+  expect(selection.message.match(/Friendly fire/g)).toHaveLength(1);
+  expect(selection.overlays().map(mark=>mark.cell)).toContainEqual(aim);
+  expect(selection.message).toContain('Move to (1, 3) + ability');
+  selection.clear();
+  expect(session.confirmPlan()).toBeNull();
+  expect(session.state).toEqual(ready);
+});
+
+it('highlights exactly the accepted cold burst tiles and uses stationary reduced-motion opacity',()=>{
+  const {ready,step,events}=fixture(), start=events.length;
+  const state=step(ready,cast);
+  const trace=events.slice(start), burst=trace.find(event=>event.type==='coneOfColdBurst');assert(burst);
+  expect(coneOfColdImpactCells(trace)).toEqual(burst.cells);
+  expect(iceStormImpactCells(trace)).toEqual([]);
+  expect(coneOfColdImpactCells([])).toEqual([]);
+  expect(state.units.every(unit=>!unit.iceStorm)).toBe(true);
+  const chain={beginPath:vi.fn(),moveTo:vi.fn(),lineTo:vi.fn(),closePath:vi.fn(),fillStyle:vi.fn(),
+    fillPath:vi.fn(),lineStyle:vi.fn(),strokePath:vi.fn(),lineBetween:vi.fn()};
+  for(const method of Object.values(chain))method.mockReturnValue(chain);
+  drawIceStormImpact(chain as unknown as Parameters<typeof drawIceStormImpact>[0]);
+  expect(chain.strokePath).toHaveBeenCalledTimes(2);
+  expect(fireballImpactAlpha(0,true)).toBe(fireballImpactAlpha(1,true));
 });
