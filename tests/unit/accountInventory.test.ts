@@ -1,8 +1,8 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { BIOMES } from '../../src/map/biomes';
-import { MATERIAL_CATALOG, MATERIAL_DEFINITIONS, materialsForBiome, validateMaterialCatalog, type MaterialDef, type MaterialId } from '../../src/content/craftingMaterials';
-import { ACCOUNT_INVENTORY_FORMAT, ACCOUNT_INVENTORY_SAVE_KIND, decodeAccountInventory, emptyAccountInventory, encodeAccountInventory,
+import { MATERIAL_BOUNDS, MATERIAL_CATALOG, MATERIAL_DEFINITIONS, isMaterialId, materialsForBiome, validateMaterialCatalog, type MaterialDef, type MaterialId } from '../../src/content/craftingMaterials';
+import { ACCOUNT_INVENTORY_FORMAT, ACCOUNT_INVENTORY_MAX_CODE_UNITS, ACCOUNT_INVENTORY_SAVE_KIND, decodeAccountInventory, emptyAccountInventory, encodeAccountInventory,
   grantMaterials, materialQuantity, readAccountInventory, spendMaterials, type AccountInventory } from '../../src/domain/accountInventory';
 import { hashJson } from '../../src/domain/contentIdentity';
 import { freshDungeon, freshLocalDungeon } from '../../src/domain/dungeon';
@@ -37,6 +37,17 @@ describe('material catalog', () => {
     expect(errorsFor(base.filter(d => d.origin !== 'universal'))).toContain('no universal material');
     expect(errorsFor(base.map(d => d.origin === 'forest' ? { ...d, rarityWeight: 40 } : d))).toContain('forest: needs more than one rarity weight');
   });
+
+  it('bounds material id length including its prefix', () => {
+    const maxId: MaterialId = `material:${'a'.repeat(MATERIAL_BOUNDS.idLength.max - 'material:'.length)}`;
+    const tooLong: MaterialId = `${maxId}a`;
+    expect(isMaterialId(maxId)).toBe(true);
+    expect(isMaterialId(tooLong)).toBe(false);
+    expect(validateMaterialCatalog([...MATERIAL_DEFINITIONS, { ...MATERIAL_DEFINITIONS[0], id: maxId }]).ok).toBe(true);
+    expect(validateMaterialCatalog([...MATERIAL_DEFINITIONS, { ...MATERIAL_DEFINITIONS[0], id: tooLong }])).toEqual({
+      ok: false, errors: [`${tooLong}: invalid id`],
+    });
+  });
 });
 
 describe('account inventory', () => {
@@ -54,6 +65,35 @@ describe('account inventory', () => {
       [{ materialId: dust, quantity: 1 }, { materialId: ore, quantity: -1 }], [{ materialId: ore, quantity: 2.5 }]])
       expect(grantMaterials(start.inventory, bad)).toEqual({ ok: false, reason: 'invalidGrant' });
     expect(materialQuantity(start.inventory, ore)).toBe(95);
+  });
+
+  it('accepts large safe-integer grants and reports every overflowing unit', () => {
+    for (const quantity of [397, Number.MAX_SAFE_INTEGER]) {
+      expect(grantMaterials(emptyAccountInventory(), [{ materialId: ore, quantity }])).toEqual({
+        ok: true, inventory: { materials: [{ materialId: ore, quantity: 99 }] },
+        accepted: [{ materialId: ore, quantity: 99 }], refused: [{ materialId: ore, quantity: quantity - 99 }],
+      });
+    }
+    const inventory = deepFreeze({ materials: [{ materialId: ore, quantity: 95 }] });
+    const granted = grantMaterials(inventory, [{ materialId: ore, quantity: Number.MAX_SAFE_INTEGER - 1 }, { materialId: ore, quantity: 1 }]);
+    expect(granted).toEqual({
+      ok: true, inventory: { materials: [{ materialId: ore, quantity: 99 }] },
+      accepted: [{ materialId: ore, quantity: 4 }], refused: [{ materialId: ore, quantity: Number.MAX_SAFE_INTEGER - 4 }],
+    });
+    expect(owned(inventory)).toEqual({ [ore]: 95 });
+  });
+
+  it('rejects unsafe quantities and duplicate totals atomically, but treats large safe costs as insufficient', () => {
+    const inventory = deepFreeze({ materials: [{ materialId: dust, quantity: 1 }, { materialId: ore, quantity: 4 }] });
+    for (const bad of [
+      [{ materialId: dust, quantity: 1 }, { materialId: ore, quantity: Number.MAX_SAFE_INTEGER + 1 }],
+      [{ materialId: dust, quantity: 1 }, { materialId: ore, quantity: Number.MAX_SAFE_INTEGER }, { materialId: ore, quantity: 1 }],
+    ]) {
+      expect(grantMaterials(inventory, bad)).toEqual({ ok: false, reason: 'invalidGrant' });
+      expect(spendMaterials(inventory, bad)).toEqual({ ok: false, reason: 'invalidSpend' });
+    }
+    expect(spendMaterials(inventory, [{ materialId: ore, quantity: 397 }])).toEqual({ ok: false, reason: 'insufficient' });
+    expect(owned(inventory)).toEqual({ [ore]: 4, [dust]: 1 });
   });
 
   it('spends all-or-nothing and drops emptied stacks', () => {
@@ -107,6 +147,25 @@ describe('account inventory envelope', () => {
     expect(decodeAccountInventory(text)).toEqual({ ok: true, inventory: sample });
     expect(decodeAccountInventory(encodeAccountInventory(emptyAccountInventory())!)).toEqual({ ok: true, inventory: emptyAccountInventory() });
     expect(encodeAccountInventory({ materials: [{ materialId: ore, quantity: 100 }] })).toBeNull();
+  });
+
+  it('round-trips a full inventory of the maximum-sized catalog with maximum-length ids', () => {
+    const definitions: MaterialDef[] = Array.from({ length: MATERIAL_BOUNDS.definitions.max }, (_, index) => ({
+      ...MATERIAL_DEFINITIONS[index % MATERIAL_DEFINITIONS.length],
+      id: `material:${String(index).padStart(MATERIAL_BOUNDS.idLength.max - 'material:'.length, '0')}`,
+    }));
+    const validated = validateMaterialCatalog(definitions);
+    if (!validated.ok) throw new Error(validated.errors.join('; '));
+    const { catalog } = validated;
+    const grants = definitions.map(({ id: materialId }) => ({ materialId, quantity: MATERIAL_BOUNDS.stack.max }));
+    const granted = grantMaterials(emptyAccountInventory(), grants, catalog);
+    if (!granted.ok) throw new Error('grant failed');
+    expect(granted.accepted).toEqual(grants);
+    expect(granted.refused).toEqual([]);
+    const text = encodeAccountInventory(granted.inventory, catalog);
+    if (text === null) throw new Error('full inventory did not fit the envelope');
+    expect(text.length).toBeLessThanOrEqual(ACCOUNT_INVENTORY_MAX_CODE_UNITS);
+    expect(decodeAccountInventory(text, catalog)).toEqual({ ok: true, inventory: granted.inventory });
   });
 
   it('fails closed on corrupt, foreign, unknown-format and invalid payloads', () => {

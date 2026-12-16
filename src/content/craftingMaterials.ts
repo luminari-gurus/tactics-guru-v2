@@ -16,6 +16,8 @@ export type MaterialCatalog = Readonly<Record<MaterialId, MaterialDef>>;
 export const MATERIAL_CATALOG_VERSION = 'materials-v1';
 export const MATERIAL_BOUNDS = {
   definitions: { min: 1, max: 256 },
+  // Includes the material: prefix. Even 256 full stacks with maximum-length ids fit the save envelope.
+  idLength: { min: 10, max: 64 },
   labelLength: { min: 1, max: 48 },
   rarityWeight: { min: 1, max: 100 },
   stack: { min: 1, max: 99 },
@@ -68,7 +70,8 @@ export const MATERIAL_DEFINITIONS: readonly MaterialDef[] = [
 const intIn = (value: unknown, range: { readonly min: number; readonly max: number }): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= range.min && value <= range.max;
 const biomeIds: ReadonlySet<string> = new Set(BIOMES.map(biome => biome.id));
-export const isMaterialId = (value: unknown): value is MaterialId => typeof value === 'string' && MATERIAL_ID.test(value);
+export const isMaterialId = (value: unknown): value is MaterialId =>
+  typeof value === 'string' && intIn(value.length, MATERIAL_BOUNDS.idLength) && MATERIAL_ID.test(value);
 
 export type MaterialCatalogResult = { readonly ok: true; readonly catalog: MaterialCatalog } | { readonly ok: false; readonly errors: readonly string[] };
 

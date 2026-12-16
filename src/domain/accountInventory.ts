@@ -13,8 +13,6 @@ const byId = (a: { readonly materialId: string }, b: { readonly materialId: stri
 const positive = (value: unknown, max: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= max;
 const stackMax = (catalog: MaterialCatalog, id: MaterialId) => catalog[id].stackMax;
-/** Per-request ceiling: nothing legitimate asks for more than a full stack per material id. */
-const REQUEST_MAX = MATERIAL_BOUNDS.stack.max * 4;
 
 export function materialQuantity(inventory: AccountInventory, materialId: MaterialId): number {
   return inventory.materials.find(stack => stack.materialId === materialId)?.quantity ?? 0;
@@ -34,15 +32,15 @@ export function readAccountInventory(input: unknown, catalog: MaterialCatalog = 
   return { materials };
 }
 
-/** Sum a request by id. Null if any id is unknown or any quantity is not a positive integer. */
+/** Sum a request by id, rejecting unknown ids, non-positive/unsafe quantities and unsafe per-id totals. */
 function combine(amounts: readonly MaterialAmount[], catalog: MaterialCatalog): Map<MaterialId, number> | null {
-  if (!isDenseArray(amounts as unknown, 256)) return null;
+  if (!isDenseArray(amounts as unknown, MATERIAL_BOUNDS.definitions.max)) return null;
   const totals = new Map<MaterialId, number>();
   for (const amount of amounts) {
     if (!hasShape(amount, ['materialId', 'quantity']) || !isMaterialId(amount.materialId) || !Object.hasOwn(catalog, amount.materialId) ||
-      !positive(amount.quantity, REQUEST_MAX)) return null;
+      !positive(amount.quantity, Number.MAX_SAFE_INTEGER)) return null;
     const total = (totals.get(amount.materialId) ?? 0) + amount.quantity;
-    if (total > REQUEST_MAX) return null;
+    if (!Number.isSafeInteger(total)) return null;
     totals.set(amount.materialId, total);
   }
   return totals;
