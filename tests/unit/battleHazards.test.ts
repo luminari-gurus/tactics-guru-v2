@@ -11,6 +11,7 @@ import { FALSE_LIFE_CANDIDATE } from '../../src/domain/falseLife';
 import { initializeDungeonBattle } from '../../src/domain/dungeon';
 import { moveUnit, previewMovement } from '../../src/domain/grid';
 import { MAGE_SHIELD_CANDIDATE } from '../../src/domain/mageShield';
+import { rollDie } from '../../src/domain/rng';
 import { undoRecordedMove } from '../../src/domain/movementUndo';
 import { encodeBattleSave, decodeBattleSave } from '../../src/domain/saveEnvelope';
 import { SPIKE_GROWTH, SPIKE_GROWTH_CANDIDATE } from '../../src/domain/spikeGrowth';
@@ -207,6 +208,24 @@ describe('terrain hazard movement hooks', () => {
       { type: 'battleEnded', outcome: 'playerLoss' },
     ]);
     expect(ended.state.outcome).toBe('playerLoss');
+    expect(ended.state.commandCount).toBe(weak.commandCount+1);
+    expect(replayCommandSequence(weak,[wait(1)],catalog)).toEqual(ended);
+    const save=encodeBattleSave(ended.state,catalog);
+    assert(save.ok);
+    const decoded=decodeBattleSave(save.text,catalog);
+    assert(decoded.ok);
+    expect(decoded.state).toEqual(ended.state);
+  });
+
+  it('counts a lethal enemy end turn exactly once and settles victory', () => {
+    const { catalog, state } = start({ 7: 'lava' }, { lava: lavaTerrain() });
+    const weak = { ...active(state, 2), units: state.units.map(u => u.id === 2 ? { ...u, hp: 3 } : u) };
+    const ended = dispatch(weak, wait(2), catalog);
+    assert(ended.ok);
+    expect(ended.state.outcome).toBe('playerWin');
+    expect(ended.state.commandCount).toBe(weak.commandCount+1);
+    expect(ended.state.rng).toEqual(weak.rng);
+    expect(replayCommandSequence(weak,[wait(2)],catalog)).toEqual(ended);
   });
 
   it('applies no hazard damage or events to rejected commands', () => {
@@ -270,10 +289,10 @@ describe('terrain hazards alongside Spike Growth', () => {
   const scope = { policy: CLASS_FEAT_PROGRESSION_VERSION, mode: 'local-dungeon', runId: 'spike-witness', revision: 8 } as const;
   const MIX_MAP = 'map:hazard_mix';
   /** One row: spikes at x2, the Spike Growth center at x4, the fighter route crossing both. */
-  function mixBase(): ContentCatalog {
+  function mixBase(terrainX: number, terrain: TerrainRecord): ContentCatalog {
     const map: MapRecord = {
       id: MIX_MAP, width: 10, height: 1,
-      cells: Array.from({ length: 10 }, (_, x) => ({ x, y: 0, elevation: 0, terrainId: x === 2 ? 'spikes' : 'grass' })),
+      cells: Array.from({ length: 10 }, (_, x) => ({ x, y: 0, elevation: 0, terrainId: x === terrainX ? terrain.id : 'grass' })),
       spawns: [
         { id: 1, side: 'heroes', unitId: 'fighter', x: 0, y: 0 },
         { id: 2, side: 'heroes', unitId: 'ranger', x: 5, y: 0 },
@@ -281,9 +300,9 @@ describe('terrain hazards alongside Spike Growth', () => {
         { id: 4, side: 'enemies', unitId: 'goblin_grunt', x: 7, y: 0 },
       ],
     };
-    return { ...battleCatalog, maps: { [MIX_MAP]: map }, terrains: { ...battleCatalog.terrains, spikes: spikeTerrain() } };
+    return { ...battleCatalog, maps: { [MIX_MAP]: map }, terrains: { ...battleCatalog.terrains, [terrain.id]: terrain } };
   }
-  function mixFixture(seed = 19) {
+  function mixFixture(seed = 19, terrainX = 2, terrain = spikeTerrain()) {
     const xp = { fighter: 840, ranger: 1320, mage: 360 };
     const party = HERO_IDS.map(heroId => ({ heroId, xp: xp[heroId], hp: 12 }));
     const context = { ...scope, party: party.map(({ heroId, xp: heroXp }) => ({ heroId, xp: heroXp })) };
@@ -306,7 +325,7 @@ describe('terrain hazards alongside Spike Growth', () => {
     assert(save.ok);
     const admission = { ...scope, checkpoint: 'isolated-spike-growth-selected-checkpoint' };
     const source = { context, party, phase: 'ready', hasActiveBattle: false, featText: save.text, checkpoint: admission.checkpoint } as const;
-    const projected = projectClassFeatBattle(admission, source, mixBase());
+    const projected = projectClassFeatBattle(admission, source, mixBase(terrainX,terrain));
     assert(projected);
     const initial = initializeDungeonBattle(MIX_MAP, seed, projected.catalog, projected.party,
       { consumables: [], equipment: [], assignments: [] }, false);
@@ -314,7 +333,7 @@ describe('terrain hazards alongside Spike Growth', () => {
     return { catalog: projected.catalog, initial };
   }
 
-  it('resolves terrain crossings before Spike Growth cells on the same path', () => {
+  it('resolves an earlier terrain crossing before later Spike Growth cells', () => {
     const { catalog, initial } = mixFixture();
     // Ranger seeds Spike Growth at the grass center (4,0); the fighter route
     // crosses the spikes tile at (2,0) on the way to the (4,0) center cell.
@@ -338,5 +357,62 @@ describe('terrain hazards alongside Spike Growth', () => {
       .toEqual([2, ...spikeDamage]);
     expect(unit(moved.state, 1).hp).toBe(12 - 2 - spikeDamage.reduce((sum, value) => sum + value, 0));
     expect(events.some(e => e.type === 'saveRolled' && e.unitId === 1)).toBe(true);
+  });
+
+  function afterCast(fixture: ReturnType<typeof mixFixture>, center: number): BattleState {
+    const { catalog, initial }=fixture;
+    const cast=dispatch(freshTurn(initial,catalog,2),{type:'useAbility',unitId:2,abilityId:SPIKE_GROWTH.id,target:{cell:{x:center,y:0}}},catalog);
+    assert(cast.ok);
+    return freshTurn(cast.state,catalog,1);
+  }
+  const triggers=(events:readonly BattleEvent[])=>events.filter(event=>event.type==='terrainHazardTriggered'||event.type==='spikeGrowthTriggered');
+
+  it('does not trigger a later terrain hazard when Spike Growth defeats the mover first',()=>{
+    const fixture=mixFixture(19,4), {catalog}=fixture;
+    const ready=afterCast(fixture,2);
+    const weak={...ready,units:ready.units.map(u=>u.id===1?{...u,hp:1}:u)};
+    const moved=dispatch(weak,moveTo(1,4),catalog);assert(moved.ok);
+    const draw=rollDie(weak.rng,SPIKE_GROWTH.die);
+    expect(triggers(moved.events)).toEqual([{type:'spikeGrowthTriggered',unitId:1,cell:{x:1,y:0},natural:draw.value}]);
+    expect(moved.events[0]).toEqual({type:'moved',unitId:1,path:[{x:0,y:0},{x:1,y:0}]});
+    expect(unit(moved.state,1)).toMatchObject({hp:0,cell:{x:1,y:0}});
+    expect(moved.state.rng).toEqual(draw.rng);
+    expect(moved.state.commandCount).toBe(weak.commandCount+1);
+    expect(moved.events.some(event=>event.type==='saveRolled')).toBe(false);
+    expect(replayCommandSequence(weak,[moveTo(1,4)],catalog)).toEqual(moved);
+  });
+
+  it('resolves earlier Spike Growth cells before lethal terrain entry',()=>{
+    const fixture=mixFixture(19,4,spikeTerrain(['crossing','entry'],10)), {catalog}=fixture;
+    const ready=afterCast(fixture,3);
+    const first=rollDie(ready.rng,SPIKE_GROWTH.die), second=rollDie(first.rng,SPIKE_GROWTH.die);
+    const moved=dispatch(ready,moveTo(1,4),catalog);assert(moved.ok);
+    expect(triggers(moved.events)).toEqual([
+      {type:'spikeGrowthTriggered',unitId:1,cell:{x:2,y:0},natural:first.value},
+      {type:'spikeGrowthTriggered',unitId:1,cell:{x:3,y:0},natural:second.value},
+      {type:'terrainHazardTriggered',unitId:1,cell:{x:4,y:0},trigger:'entry',damage:10},
+    ]);
+    expect(unit(moved.state,1)).toMatchObject({hp:0,cell:{x:4,y:0}});
+    expect(moved.state.rng).toEqual(second.rng);
+    expect(moved.events.some(event=>event.type==='saveRolled')).toBe(false);
+  });
+
+  it('resolves terrain before Spike Growth on the same cell and skips the roll on lethal terrain',()=>{
+    // Hazard metadata can also appear on vegetation, so both effects can hit
+    // the very same cell. Terrain damage wins the per-cell tie.
+    const fixture=mixFixture(19,2,{...spikeTerrain(),id:'grass_path'}), {catalog}=fixture;
+    const ready=afterCast(fixture,3);
+    const moved=dispatch(ready,moveTo(1,2),catalog);assert(moved.ok);
+    const draw=rollDie(ready.rng,SPIKE_GROWTH.die);
+    expect(triggers(moved.events)).toEqual([
+      {type:'terrainHazardTriggered',unitId:1,cell:{x:2,y:0},trigger:'entry',damage:2},
+      {type:'spikeGrowthTriggered',unitId:1,cell:{x:2,y:0},natural:draw.value},
+    ]);
+    expect(moved.state.rng).toEqual(rollDie(draw.rng,20).rng);
+    const weak={...ready,units:ready.units.map(u=>u.id===1?{...u,hp:2}:u)};
+    const lethal=dispatch(weak,moveTo(1,2),catalog);assert(lethal.ok);
+    expect(triggers(lethal.events)).toEqual([{type:'terrainHazardTriggered',unitId:1,cell:{x:2,y:0},trigger:'entry',damage:2}]);
+    expect(lethal.state.rng).toEqual(weak.rng);
+    expect(unit(lethal.state,1)).toMatchObject({hp:0,cell:{x:2,y:0}});
   });
 });

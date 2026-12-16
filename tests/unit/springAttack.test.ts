@@ -5,7 +5,7 @@ import { showSpringAttackReview, springAttackAvailability, springAttackReviewOpt
 import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
 import { assert, expect, it, vi } from 'vitest';
 import { HERO_IDS } from '../../src/content/constants';
-import type { ContentCatalog, MapRecord } from '../../src/content/types';
+import type { ContentCatalog, MapRecord, TerrainHazardTrigger } from '../../src/content/types';
 import { admitClassFeatCombatOption, projectClassFeatBattle, projectSyntheticSpringAttackBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
@@ -138,9 +138,9 @@ function witness({choice=SPRING_ATTACK_CANDIDATE,haste=false,spikes=false}:
   const checkpoint='exact-spring-attack-choice';
   return {admission:{...context,checkpoint},source:{context,checkpoint,phase:'ready',hasActiveBattle:false,party,featText:feats.text} as const};
 }
-function issued(opts:Parameters<typeof witness>[0]={}) {
+function issued(opts:Parameters<typeof witness>[0]={}, content=base()) {
   const {admission,source}=witness(opts);
-  const view=projectSyntheticSpringAttackBattle(admission,source,base());
+  const view=projectSyntheticSpringAttackBattle(admission,source,content);
   assert(view);
   return view.catalog;
 }
@@ -201,6 +201,47 @@ it('invalid or hazardous retreat accepts no prefix, damage, debit or roll',()=>{
   const fighter=until(cast.state,1,thorny), saved=structuredClone(fighter);
   expect(dispatch(fighter,execute,thorny)).toMatchObject({ok:false,reason:'springAttackHazard',leg:'retreat'});
   expect(fighter).toEqual(saved);
+});
+
+function hazardBase(at:ReturnType<typeof cell>,triggers:readonly TerrainHazardTrigger[]):ContentCatalog {
+  const content=base(), map=content.maps[mapId];
+  return {...content,terrains:{...content.terrains,spikes:{...content.terrains.grass,id:'spikes',hazard:{triggers,damage:2}}},
+    maps:{...content.maps,[mapId]:{...map,cells:map.cells.map(tile=>tile.x===at.x && tile.y===at.y?{...tile,terrainId:'spikes'}:tile)}}};
+}
+
+it('rejects terrain hazards on either Spring Attack leg, including crossings, without accepting a prefix',()=>{
+  for (const [at,triggers,leg] of [
+    [intent.approach,['entry'],'approach'],
+    [intent.retreat,['entry'],'retreat'],
+    [cell(1,1),['crossing'],'retreat'],
+  ] as const) {
+    const catalog=issued({},hazardBase(at,triggers)), ready=withFace(catalog,1), before=structuredClone(ready);
+    const rejection={ok:false,reason:'springAttackHazard',leg};
+    expect(planSpringAttack(ready,intent,catalog,false)).toEqual(rejection);
+    expect(dispatch(ready,execute,catalog)).toEqual(rejection);
+    expect(ready).toEqual(before);
+    const session=new BattleSession(catalog,ready,ready.seed,undefined,true);
+    const options=springAttackReviewOptions(session,intent.approach,intent.targetId);assert(options);
+    if(leg==='approach') {
+      expect(options.approaches.some(option=>option.cell.x===intent.approach.x && option.cell.y===intent.approach.y)).toBe(false);
+      expect(options.targets).toEqual([]);
+    } else {
+      expect(options.retreats.some(option=>option.cell.x===intent.retreat.x && option.cell.y===intent.retreat.y)).toBe(false);
+    }
+  }
+});
+
+it('allows Spring Attack when the terrain hazard has no applicable movement trigger',()=>{
+  // Crossing-only on the approach destination never fires and the retreat
+  // starts on that cell (origin does not trigger). End-turn-only terrain is
+  // also safe for a compound move which does not end the unit's turn.
+  for (const [at,triggers] of [[intent.approach,['crossing']],[intent.retreat,['endOfTurn']]] as const) {
+    const catalog=issued({},hazardBase(at,triggers)), ready=withFace(catalog,1);
+    expect(planSpringAttack(ready,intent,catalog,false).ok).toBe(true);
+    const accepted=dispatch(ready,execute,catalog);assert(accepted.ok);
+    expect(accepted.events.some(event=>event.type==='terrainHazardTriggered')).toBe(false);
+    expect(accepted.state.commandCount).toBe(ready.commandCount+1);
+  }
 });
 
 it('a lethal sword roll retires safely without creating a Cleave or Haste strike',()=>{

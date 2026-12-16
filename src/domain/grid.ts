@@ -112,37 +112,52 @@ export function moveUnit(state: unknown, input: unknown, catalog: ContentCatalog
   const moved = previewMovePosition(state, input, catalog); if (!moved.ok) return moved;
   const { projectedState, preview } = moved;
   const hazards = pathHazardHits(preview.path, catalog.maps[projectedState.mapId], catalog);
-  if (hazards.length) return resolveTerrainHazardMovement(projectedState,preview,hazards,catalog);
-  if (preview.spikeCells) return resolveSpikeMovement(projectedState,preview,preview.spikeCells,catalog);
+  if (hazards.length || preview.spikeCells) return resolveHazardMovement(projectedState,preview,hazards,catalog);
   return { ok: true, state: projectedState,
     events: [{ type: 'moved', unitId: preview.command.unitId, path: preview.path }] };
 }
 
 
-function resolveSpikeMovement(state:BattleState,preview:MovePreview,cells:readonly CellPosition[],catalog:ContentCatalog,preceding:readonly BattleEvent[]=[]):CommandResult {
+/** Resolve each entered cell before moving to the next. Terrain damage takes
+ * precedence over Spike Growth on the same cell; defeat prevents every later
+ * trigger and truncates the one moved event to the actual path. */
+function resolveHazardMovement(state:BattleState,preview:MovePreview,hits:readonly TerrainHazardHit[],catalog:ContentCatalog):CommandResult {
   const id=preview.command.unitId;
   let actor=state.units.find(unit=>unit.id===id)!;
   const definition=actor.side==='player'?catalog.heroes[actor.defId]:catalog.enemies[actor.defId];
   const response=definition.damageTraits?.piercing;
   const physical:PhysicalDamage={type:'piercing',...(response?{response}:{})};
+  const terrainByCell=new Map(hits.map(hit=>[key(hit.cell),hit] as const));
+  const spikeCells=new Set(preview.spikeCells?.map(key));
   const affected:BattleEvent[]=[];
   let rng=state.rng, path=preview.path;
+  let spikeTriggered=false;
   try {
-    for (const cell of cells) {
-      const draw=rollDie(rng,SPIKE_GROWTH.die); rng=draw.rng;
-      const multiplier=response==='resistant'?0.5:response==='vulnerable'?2:1;
-      const packet=absorbDamage(actor,Math.max(MIN_HIT_DAMAGE,Math.floor(draw.value*multiplier)));
-      actor={...actor,...packet.health};
-      affected.push({type:'spikeGrowthTriggered',unitId:id,cell,natural:draw.value});
-      appendDamage(affected,{targetId:id,physical},packet);
+    for (let index=1;index<path.length;index++) {
+      const cell=path[index], cellKey=key(cell), hit=terrainByCell.get(cellKey);
+      if (hit) {
+        const packet=absorbDamage(actor,hit.damage);
+        actor={...actor,...packet.health};
+        affected.push({type:'terrainHazardTriggered',unitId:id,cell:hit.cell,trigger:hit.trigger,damage:hit.damage});
+        appendDamage(affected,{targetId:id},packet);
+      }
+      if (actor.hp>0 && spikeCells.has(cellKey)) {
+        spikeTriggered=true;
+        const draw=rollDie(rng,SPIKE_GROWTH.die); rng=draw.rng;
+        const multiplier=response==='resistant'?0.5:response==='vulnerable'?2:1;
+        const packet=absorbDamage(actor,Math.max(MIN_HIT_DAMAGE,Math.floor(draw.value*multiplier)));
+        actor={...actor,...packet.health};
+        affected.push({type:'spikeGrowthTriggered',unitId:id,cell,natural:draw.value});
+        appendDamage(affected,{targetId:id,physical},packet);
+      }
       if (actor.hp===0) {
         actor={...actor,cell};
-        path=path.slice(0,path.findIndex(step=>key(step)===key(cell))+1);
+        path=path.slice(0,index+1);
         affected.push({type:'defeated',unitId:id});
         break;
       }
     }
-    if (actor.hp>0) {
+    if (actor.hp>0 && spikeTriggered) {
       const draw=rollDie(rng,D20_SIDES); rng=draw.rng;
       const modifier=definition.stats.dexterity,total=draw.value+modifier,dc=SPIKE_GROWTH.dc,saved=total>=dc;
       affected.push({type:'saveRolled',unitId:id,natural:draw.value,modifier,total,dc,saved,saveKind:'reflex'});
@@ -152,42 +167,12 @@ function resolveSpikeMovement(state:BattleState,preview:MovePreview,cells:readon
       }
     }
   } catch {return {ok:false,reason:'invalidState'};}
-  const events:BattleEvent[]=[{type:'moved',unitId:id,path},...preceding,...affected];
+  const events:BattleEvent[]=[{type:'moved',unitId:id,path},...affected];
   const units=state.units.map(unit=>unit.id===id?clearDefeatedDefenses(actor):unit);
   return settleMovement(state,actor,units,events,catalog,rng);
 }
 
-/** Terrain hazard hooks resolve before any Spike Growth cells on the same path:
- * fixed damage in path order, defeat stops resolution, and one shared moved
- * event carries the final (possibly truncated) path. */
-function resolveTerrainHazardMovement(state:BattleState,preview:MovePreview,hits:readonly TerrainHazardHit[],catalog:ContentCatalog):CommandResult {
-  const id=preview.command.unitId;
-  let actor=state.units.find(unit=>unit.id===id)!;
-  const affected:BattleEvent[]=[];
-  let path=preview.path;
-  for (const hit of hits) {
-    const packet=absorbDamage(actor,hit.damage);
-    actor={...actor,...packet.health};
-    affected.push({type:'terrainHazardTriggered',unitId:id,cell:hit.cell,trigger:hit.trigger,damage:hit.damage});
-    appendDamage(affected,{targetId:id},packet);
-    if (actor.hp===0) {
-      actor={...actor,cell:hit.cell};
-      path=path.slice(0,path.findIndex(step=>key(step)===key(hit.cell))+1);
-      affected.push({type:'defeated',unitId:id});
-      break;
-    }
-  }
-  const units=state.units.map(unit=>unit.id===id?clearDefeatedDefenses(actor):unit);
-  const events:BattleEvent[]=[{type:'moved',unitId:id,path},...affected];
-  if (actor.hp===0) return settleMovement(state,actor,units,events,catalog,state.rng);
-  // A survivor continues into the existing Spike Growth resolution on the
-  // updated board; the shared moved event is prepended there.
-  if (preview.spikeCells) return resolveSpikeMovement({...state,units},preview,preview.spikeCells,catalog,affected);
-  return settleMovement(state,actor,units,events,catalog,state.rng);
-}
-
-/** Adopt the resolved actor, clear defeat references, and settle the outcome.
- * Shared by terrain-hazard and Spike Growth movement resolution. */
+/** Adopt the resolved actor, clear defeat references, and settle the outcome. */
 function settleMovement(state:BattleState,actor:UnitState,units:readonly UnitState[],events:BattleEvent[],catalog:ContentCatalog,rng:RngState):CommandResult {
   if (actor.hp>0) return {ok:true,state:{...state,units,rng},events};
   const cleared=clearDefeatedControlEffects(clearDefeatedTaunts([...units],events),events);

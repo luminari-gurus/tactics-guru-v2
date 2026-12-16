@@ -31,7 +31,7 @@ export function advanceBattleTurn(snapshot:BattleState,outgoingUnitId:number,com
   units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
   const outcome:BattleState['outcome']=!units.some(unit=>unit.side==='player' && unit.hp>0)?'playerLoss':
     !units.some(unit=>unit.side==='enemy' && unit.hp>0)?'playerWin':'ongoing';
-  const settled={...burnedState,units:releaseTerminalScopedEffects(units,outcome),outcome};
+  const settled={...burnedState,units:releaseTerminalScopedEffects(units,outcome),outcome,commandCount};
   const defeatEvents:BattleEvent[]=[...events,{type:'defeated',unitId:burned.id}];
   if (outcome!=='ongoing') return {ok:true,state:settled,events:[...defeatEvents,{type:'battleEnded',outcome}]};
   return transition(settled,outgoingUnitId,commandCount,catalog,defeatEvents);

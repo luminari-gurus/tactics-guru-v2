@@ -1,7 +1,8 @@
-import type { CellPosition, ContentCatalog } from '../content/types';
+import type { CellPosition, ContentCatalog, MapRecord } from '../content/types';
 import { readBattleState } from './battle';
 import { previewAttack } from './combat';
-import { movementAllowance, previewMovePosition } from './grid';
+import { movementAllowance, previewMovePosition, type MovePreview } from './grid';
+import { pathHazardHits } from './terrainHazards';
 
 export type SpringAttackIntent={
   readonly unitId:number;
@@ -9,6 +10,12 @@ export type SpringAttackIntent={
   readonly targetId:number;
   readonly retreat:CellPosition;
 };
+
+/** Compound movement cannot resolve damaging path effects; use the same
+ * trigger rules as ordinary movement, not merely the terrain's hazard flag. */
+export function springAttackLegHazard(preview:MovePreview,map:MapRecord,catalog:ContentCatalog):boolean {
+  return !!preview.spikeCells || pathHazardHits(preview.path,map,catalog).length>0;
+}
 
 /**
  * Pure plan only: the eventual scoped caller must check the chosen feat and
@@ -18,7 +25,7 @@ export type SpringAttackIntent={
 export function planSpringAttack(state:unknown,intent:SpringAttackIntent,catalog:ContentCatalog,used:boolean) {
   const checked=readBattleState(state,catalog);
   if (!checked.ok) return checked;
-  const snapshot=checked.state;
+  const snapshot=checked.state, map=catalog.maps[snapshot.mapId];
   const {unitId,approach,targetId,retreat}=intent;
   const actor=snapshot.units.find(unit=>unit.id===unitId);
   if (!actor || actor.side!=='player' || actor.defId!=='fighter') return {ok:false,reason:'abilityNotOwned'} as const;
@@ -30,7 +37,7 @@ export function planSpringAttack(state:unknown,intent:SpringAttackIntent,catalog
 
   const inbound=previewMovePosition(snapshot,{type:'move',unitId,to:approach},catalog);
   if (!inbound.ok) return inbound;
-  if (inbound.preview.spikeCells) return {ok:false,reason:'springAttackHazard',leg:'approach'} as const;
+  if (springAttackLegHazard(inbound.preview,map,catalog)) return {ok:false,reason:'springAttackHazard',leg:'approach'} as const;
 
   // Planning one compound action must not consume a command slot for each
   // projected leg. The strike still sees movement as already committed.
@@ -43,7 +50,7 @@ export function planSpringAttack(state:unknown,intent:SpringAttackIntent,catalog
   const retreatOrigin={...approached,units:approached.units.map(unit=>unit.id===unitId?{...unit,hasMoved:false}:unit)};
   const outbound=previewMovePosition(retreatOrigin,{type:'move',unitId,to:retreat},catalog);
   if (!outbound.ok) return outbound;
-  if (outbound.preview.spikeCells) return {ok:false,reason:'springAttackHazard',leg:'retreat'} as const;
+  if (springAttackLegHazard(outbound.preview,map,catalog)) return {ok:false,reason:'springAttackHazard',leg:'retreat'} as const;
 
   const {moveBudget}=movementAllowance(actor,catalog);
   const cost=inbound.preview.cost+outbound.preview.cost;
