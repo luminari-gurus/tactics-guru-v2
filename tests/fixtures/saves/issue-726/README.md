@@ -69,3 +69,11 @@ existing tagged defeat envelope with unchanged XP, uncleared contact,
 no loot and no active battle. The same locks and exact ownership apply;
 a repeat or stale tab cannot write again. Backup, recovery and live
 adoption remain out of scope.
+
+The backup branch is deliberately deny-only. It can review exact tagged
+ready backup evidence under both locks, but the tagged contract has no
+backup promotion authority. A newer primary stays intact; stale bytes, an
+end receipt, legacy/DEV envelopes, rollback or pending-playtime sidecars,
+and a missing lock cannot promote a backup. Even an exact, sole tagged
+backup remains unpromoted. This is not the later rollout reversal test
+(blocking new playtest starts while already opted-in saves can finish).

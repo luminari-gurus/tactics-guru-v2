@@ -263,6 +263,83 @@ try {
       terminalProof.before.revision+'→'+terminalProof.after.revision+', '+rewards+' after reload.\n');
   }
 
+  // Neither the tagged contract nor the disposable owner authorizes a
+  // backup promotion. Use the existing keys and locks to prove the fence.
+  const backup='tactics-guru:phaser:dungeon:backup:v1';
+  const receipt='tactics-guru:dungeon:ended:v1:'+id;
+  const candidates=await first.evaluate(async ({id,seed,steps})=>{
+    const {planFreshReady}=await import('/tests/helpers/issue726DurableReady.ts');
+    const {planFixtureReadyApproach}=await import('/tests/helpers/issue726DurableContact.ts');
+    const {text,...expected}=planFreshReady(id,seed);
+    const newer=planFixtureReadyApproach(id,seed,steps);
+    if(newer.revision<=expected.revision) throw Error('Need a newer canonical primary');
+    return {older:text,newer:newer.text,expected};
+  },entry);
+  const stage=async records=>first.evaluate(records=>{
+    localStorage.clear();
+    for(const [key,text] of Object.entries(records)) localStorage.setItem(key,text);
+  },records);
+  const reviewBackup=(page,expected=candidates.expected)=>page.evaluate(async expected=>{
+    const module=await import('/tests/helpers/issue726DurableBackup.ts');
+    globalThis.fixtureBackupOwner=await module.reviewDisposableBackup(expected);
+    return globalThis.fixtureBackupOwner!==null;
+  },expected);
+  const tryBackup=(page,enabled=true,copy=false)=>page.evaluate(async ({enabled,copy})=>{
+    const module=await import('/tests/helpers/issue726DurableBackup.ts');
+    const owner=globalThis.fixtureBackupOwner;
+    return module.attemptDisposableBackupRecovery(enabled,copy?{...owner}:owner);
+  },{enabled,copy});
+  const protectedPair={[primary]:candidates.newer,[backup]:candidates.older};
+  await stage(protectedPair);
+  assert.equal(await reviewBackup(first),true);
+  assert.equal(await tryBackup(first),'primary-protected');
+  assert.deepEqual(await keys(first),protectedPair);
+
+  const ownedBackup={[backup]:candidates.older};
+  await stage(ownedBackup);
+  assert.equal(await reviewBackup(first),true);
+  assert.equal(await tryBackup(first,false),'closed');
+  assert.equal(await tryBackup(first,true,true),'closed');
+  for(const name of [primary+':writer',primary]){
+    await second.evaluate(name=>new Promise(resolve=>{
+      navigator.locks.request(name,()=>new Promise(release=>{
+        globalThis.releaseFixtureLock=release;resolve();
+      }));
+    }),name);
+    assert.equal(await tryBackup(first),'unavailable');
+    assert.deepEqual(await keys(first),ownedBackup);
+    await second.evaluate(()=>globalThis.releaseFixtureLock());
+    await second.evaluate(name=>navigator.locks.request(name,()=>{}),name);
+  }
+  assert.equal(await tryBackup(first),'unsupported');
+  assert.deepEqual(await keys(first),ownedBackup);
+  for(const changed of [protectedPair,{[backup]:candidates.older+' '}]){
+    await stage(changed);
+    assert.equal(await tryBackup(first),'stale');
+    assert.deepEqual(await keys(first),changed);
+  }
+  for(const sidecar of ['tactics-guru:phaser:dungeon:backup-sight:v1',
+    'tactics-guru:phaser:dungeon:backup-recent:v1',backup+':pending-playtime']){
+    const withSidecar={...ownedBackup,[sidecar]:'pending'};
+    await stage(withSidecar);
+    assert.equal(await tryBackup(first),'stale');
+    assert.equal(await reviewBackup(second),false);
+    assert.deepEqual(await keys(first),withSidecar);
+  }
+  const ended={...ownedBackup,[receipt]:'1'};
+  await stage(ended);
+  assert.equal(await tryBackup(first),'ended'); // Receipt appeared after review.
+  assert.equal(await reviewBackup(second),false);
+  assert.deepEqual(await keys(first),ended);
+  for(const old of [fixtureBytes('legacy-capped-active-dungeon.json'),fixtureBytes('class-feats-local-dungeon-v1.json')]){
+    await stage({[backup]:old});
+    const digest=await first.evaluate(async old=>(await import('/src/domain/contentIdentity.ts')).hashCanonical(old),old);
+    assert.equal(await reviewBackup(second,{...candidates.expected,digest}),false);
+    assert.equal(await tryBackup(second),'closed');
+    assert.deepEqual(await keys(first),{[backup]:old});
+  }
+  process.stdout.write('Disposable Chromium backup witness passed: newer primary protected, stale/ended/lock/legacy denied, exact tagged backup-only remains unpromoted.\n');
+
 } finally {
   await browser?.close();
   await server.close();

@@ -137,3 +137,19 @@ it('encodes one legal defeat with no XP, loot or encounter completion',async()=>
   expect(await planFixtureDefeat(frame,defeated.text,recorded.command)).toBeNull();
   expect(await planFixtureVictory(frame,active.text,recorded.command)).toBeNull();
 });
+
+it('validates only exact tagged ready evidence for the deny-only backup witness',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {hashCanonical}=await import('../../src/domain/contentIdentity');
+  const {validateFixtureBackup,attemptDisposableBackupRecovery}=await import('../helpers/issue726DurableBackup');
+  const ready=planFreshReady('durable-ready-fixture',73);assert(ready);
+  const {runId,seed,revision,digest}=ready, expected={runId,seed,revision,digest};
+  expect(validateFixtureBackup(ready.text,expected)).toBe(true);
+  for(const mismatch of [{...expected,runId:'foreign'},{...expected,seed:74},{...expected,revision:1},{...expected,digest:'wrong'}])
+    expect(validateFixtureBackup(ready.text,mismatch)).toBe(false);
+  for(const name of ['legacy-capped-active-dungeon.json','class-feats-local-dungeon-v1.json']){
+    const old=readFileSync('tests/fixtures/saves/issue-726/'+name,'utf8');
+    expect(validateFixtureBackup(old,{...expected,digest:hashCanonical(old)})).toBe(false);
+  }
+  expect(await attemptDisposableBackupRecovery(true,expected)).toBe('closed');
+});
