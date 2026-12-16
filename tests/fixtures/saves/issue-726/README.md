@@ -39,8 +39,8 @@ record: origin revision 3 remains inside the staged active envelope and
 current revision becomes 4. Exact reconstruction after reload checks the
 actual encounter, sealed initial state and empty command history. Neither
 the fixture outer record nor its document-local owner is a live codec or
-resume authority. Live application command writes, victory settlement and
-rollback remain out of scope.
+resume authority. Live application writes, settlement and rollback
+remain out of scope.
 
 The same disposable test also writes one nonterminal battle command into
 that fixture-only primary. The current revision advances from 4 to 5
@@ -48,5 +48,16 @@ while origin revision remains 3; reload reconstructs the accepted command
 and exact state/RNG from format 3. The host supplies the expected current
 revision and byte digest independently, and the document-local owner can
 write only if its reviewed primary bytes still match under both locks.
-Terminal commands are refused here; victory/defeat settlement and live
-playtest storage remain separate.
+The ordinary fixture command path refuses terminal commands. The separate
+victory witness below covers only the final winning command and its rewards.
+
+The victory witness stages a legal pre-terminal active prefix from the same
+contact: player decisions are recorded and every enemy turn uses the actual
+AI. The last command and its effects are the only durable write in this
+part. A held lock, stale or copied owner, or retry cannot publish twice.
+The canonical tagged ready save carries revision 58 (from 57), exactly
+one eligible survivor's XP award, and one pending ground-loot record at the
+cleared contact. A normal contact returns to the ready world rather than
+opening the legacy reward menu. Reload matches the independently expected
+revision and bytes. This does not add live settlement, defeat, backup,
+rollback or app adoption.

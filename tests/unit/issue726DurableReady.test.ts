@@ -33,7 +33,7 @@ it('derives canonical slot-three contact after three genuine legal steps',async(
 });
 
 it('persists exactly one legal nonterminal command and excludes a legal terminal command',async()=>{
-  const {planFixtureReadyApproach,planFixtureContact,planFixtureActiveCommand}=await import('../helpers/issue726DurableContact');
+  const {planFixtureReadyApproach,planFixtureContact,planFixtureActiveCommand,planFixtureVictory}=await import('../helpers/issue726DurableContact');
   const {decodeClassFeatL10PlaytestActive,encodeClassFeatL10PlaytestActive}=await import('../../src/domain/classFeatL10PlaytestActive');
   const {canonical}=await import('../../src/domain/contentIdentity');
   const {dispatch}=await import('../../src/domain/turns');
@@ -75,6 +75,7 @@ it('persists exactly one legal nonterminal command and excludes a legal terminal
         const active=await encodeClassFeatL10PlaytestActive({origin,encounter:{slot,mapId,seed},commands,active:state},descriptor);assert(active);
         const terminalSource=canonical({...value,revision:value.revision+commands.length,active});
         expect(await planFixtureActiveCommand(frame,terminalSource,next)).toBeNull();
+        expect(await planFixtureVictory(frame,terminalSource,next)).toBeNull();
         return;
       }
       if(!rolled && result.state.rng.cursor>state.rng.cursor) {
@@ -90,4 +91,28 @@ it('persists exactly one legal nonterminal command and excludes a legal terminal
     }
   }
   throw Error('Fixture no longer reaches a legal terminal command');
+});
+
+it('projects one real contact victory as tagged XP, one ground loot record and one new revision',async()=>{
+  const {planFixtureReadyApproach,planFixtureContact,planFixtureVictorySource,planFixtureVictory}=await import('../helpers/issue726DurableContact');
+  const {recordFixtureVictory}=await import('../helpers/issue726VictoryRoute');
+  const {HERO_PROGRESSION}=await import('../../src/content/progression');
+  const id='durable-ready-fixture';
+  const ready=planFixtureReadyApproach(id,73,[25,26,46]);assert(ready);
+  const frame=await planFixtureContact(ready,{id,depth:1,revision:3,destination:66});assert(frame);
+  const recorded=await recordFixtureVictory(frame);assert(recorded);
+  const active=await planFixtureVictorySource(frame,recorded.commands);assert(active);
+  expect(active.revision).toBe(4+recorded.commands.length);
+  const victory=await planFixtureVictory(frame,active.text,recorded.command);assert(victory);
+  expect(victory.revision).toBe(active.revision+1);
+  const settled=decodeClassFeatL10PlaytestSave(victory.text);assert(settled);
+  expect(settled.party.map(hero=>hero.xp)).toEqual([HERO_PROGRESSION.awards.vault,0,0]);
+  expect(settled.party.map(hero=>hero.hp)).toEqual([24,0,0]);
+  expect(settled.world).toMatchObject({id,phase:'ready',revision:victory.revision,activeBattle:null});
+  const floor=settled.world.floors[0];
+  expect(floor.exploration.cleared).toEqual([3]);
+  expect(floor.loot).toEqual([expect.objectContaining({slot:3,cell:66,quantity:1,remaining:1})]);
+  expect(await planFixtureVictory(frame,active.text,recorded.command)).toEqual(victory);
+  expect(await planFixtureVictory(frame,victory.text,recorded.command)).toBeNull();
+  expect(await planFixtureVictory(frame,frame.text,recorded.commands[0])).toBeNull();
 });

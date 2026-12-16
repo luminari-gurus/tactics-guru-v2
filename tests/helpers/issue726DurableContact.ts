@@ -1,11 +1,16 @@
+import { dungeonContent } from '../../src/content/dungeon';
+import { HERO_PROGRESSION } from '../../src/content/progression';
+import { awardClassFeatXp } from '../../src/domain/classFeatProgression';
+import { projectClassFeatHero } from '../../src/domain/classFeatHeroProjection';
+import { settleDraughts } from '../../src/domain/items';
 import { decodeClassFeatL10PlaytestSave, encodeClassFeatL10PlaytestSave } from '../../src/domain/classFeatL10PlaytestSave';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { decodeClassFeatL10PlaytestActive, encodeClassFeatL10PlaytestActive } from '../../src/domain/classFeatL10PlaytestActive';
 import { issueL10PlaytestCatalogProof } from '../../src/domain/classFeatL10PlaytestScope';
 import { canonical, hashCanonical } from '../../src/domain/contentIdentity';
-import { planDungeonReadyStep, type ExplorationCommand } from '../../src/domain/dungeon';
+import { planDungeonContactVictory, planDungeonReadyStep, type ExplorationCommand } from '../../src/domain/dungeon';
 import { DUNGEON_SAVE_MAX_BYTES, utf8Bytes } from '../../src/domain/dungeonSaveEnvelope';
-import { dispatch } from '../../src/domain/turns';
+import { dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { Command } from '../../src/domain/types';
 import { hasShape } from '../../src/domain/validation';
 import { DUNGEON_KEYS, serializeBrowserDungeonWrite } from '../../src/persistence/dungeonStorage';
@@ -112,7 +117,7 @@ export async function inspectDisposableContact(runId:string,seed:number,steps:re
   });
 }
 
-type ContactFrame=NonNullable<Awaited<ReturnType<typeof planFixtureContact>>>;
+export type ContactFrame=NonNullable<Awaited<ReturnType<typeof planFixtureContact>>>;
 type ActiveBoundary=Readonly<{revision:number;digest:string}>;
 type ActiveOwner=Readonly<ActiveBoundary>;
 const activeOwners=new WeakMap<ActiveOwner,{frame:ContactFrame;text:string}>();
@@ -198,7 +203,10 @@ export async function commitDisposableActiveCommand(enabled:boolean,owner:Active
   const issued=activeOwners.get(owner);
   if (!issued) return 'closed';
   const planned=await planFixtureActiveCommand(issued.frame,issued.text,intent);
-  if (!planned) return 'invalid';
+  return planned ? publishDisposableActive(owner,issued,planned.text):'invalid';
+}
+
+function publishDisposableActive(owner:ActiveOwner,issued:{frame:ContactFrame;text:string},next:string) {
   return new Promise<'committed'|'stale'|'unavailable'|'uncertain'>(resolve=>{
     serializeBrowserDungeonWrite(()=>{
       let attempted=false;
@@ -206,13 +214,91 @@ export async function commitDisposableActiveCommand(enabled:boolean,owner:Active
         const storage=window.localStorage;
         if (activeOwners.get(owner)!==issued || !onlyPrimary(storage,issued.text)) return resolve('stale');
         attempted=true;
-        storage.setItem(DUNGEON_KEYS.primary,planned.text);
+        storage.setItem(DUNGEON_KEYS.primary,next);
         activeOwners.delete(owner);
-        resolve(onlyPrimary(storage,planned.text)?'committed':'uncertain');
+        resolve(onlyPrimary(storage,next)?'committed':'uncertain');
       } catch {
         if (attempted) activeOwners.delete(owner);
         resolve(attempted?'uncertain':'unavailable');
       }
     },()=>resolve('unavailable'),{waitForPrimary:false});
+  });
+}
+
+/** Test setup: an independently recorded legal prefix, never an edited battle. */
+export async function planFixtureVictorySource(frame:ContactFrame,commands:readonly Command[]) {
+  const initial=await readFixtureActive(frame,frame.text);
+  if (!initial) return null;
+  const {catalog,state}=initial.replay;
+  const replay=replayCommandSequence(state,commands,catalog);
+  if (!replay.ok || replay.state.outcome!=='ongoing') return null;
+  const {slot,mapId,seed}=frame.descriptor;
+  const active=await encodeClassFeatL10PlaytestActive({origin:frame.origin,encounter:{slot,mapId,seed},
+    commands,active:replay.state},frame.descriptor);
+  if (!active) return null;
+  const revision=frame.value.revision+commands.length;
+  const text=canonical({...frame.value,revision,active});
+  return {text,revision,digest:hashCanonical(text)};
+}
+
+/** Dispatch the final command against an exact restored active record.
+ * The contact loot, inventory settlement and eligible XP use existing rules. */
+export async function planFixtureVictory(frame:ContactFrame,text:string,intent:unknown) {
+  try {
+    const command:unknown=structuredClone(intent);
+    const source=await readFixtureActive(frame,text);
+    const prior=decodeClassFeatL10PlaytestSave(frame.origin);
+    if (!source || !prior || !Number.isSafeInteger(source.value.revision+1)) return null;
+    const {state,catalog}=source.replay, applied=dispatch(state,command,catalog);
+    if (!applied.ok || applied.state.outcome!=='playerWin' || applied.state.commandCount!==state.commandCount+1) return null;
+    const {world,party,pins}=prior, {entry}=source.value;
+    const encounter=world.floors[world.depth-1].descriptor.encounters[entry.slot];
+    const ownership=settleDraughts(world.ownership,applied.state.draughts);
+    if (!encounter || !ownership) return null;
+    const context={runId:world.id,revision:world.revision,mode:pins.policy.mode,policy:pins.policy.progression,
+      party:party.map(({heroId,xp})=>({heroId,xp}))};
+    const saved=decodeClassFeatSave(prior.featText,context);
+    if (!saved.ok) return null;
+    const ledgers=[], recovered=[];
+    for(const [index,hero] of party.entries()){
+      const hp=applied.state.units.find(u=>u.side==='player' && u.defId===hero.heroId)?.hp??0;
+      const before=projectClassFeatHero(hero,hero.heroId,dungeonContent.catalog);
+      const award=awardClassFeatXp(saved.ledgers[index],HERO_PROGRESSION.awards[encounter.selection.kind],hp>0);
+      if (!before || !award.ok) return null;
+      const after=projectClassFeatHero({heroId:hero.heroId,xp:award.ledger.xp,hp},hero.heroId,dungeonContent.catalog);
+      if (!after) return null;
+      ledgers.push(award.ledger);
+      recovered.push({heroId:hero.heroId,xp:after.xp,hp:hp===0?0:after.level>before.level?after.maxHp:hp+Math.ceil((after.maxHp-hp)/4)});
+    }
+    const revision=source.value.revision+1;
+    const feats=encodeClassFeatSave(ledgers,{...context,revision,party:recovered.map(({heroId,xp})=>({heroId,xp}))});
+    // Real contact victory returns to the overworld with one ground-loot record.
+    const next=feats.ok && encodeClassFeatL10PlaytestSave({pins,party:recovered,featText:feats.text,
+      world:{...world,...planDungeonContactVictory(world,entry),ownership,revision}});
+    return next ? {text:next,revision,digest:hashCanonical(next)}:null;
+  } catch {return null;}
+}
+
+export async function commitDisposableVictory(enabled:boolean,owner:ActiveOwner,intent:unknown) {
+  if (enabled!==true || !onDisposablePage()) return 'closed';
+  const issued=activeOwners.get(owner);
+  if (!issued) return 'closed';
+  const planned=await planFixtureVictory(issued.frame,issued.text,intent);
+  return planned ? publishDisposableActive(owner,issued,planned.text):'invalid';
+}
+
+export async function inspectDisposableVictory(runId:string,expected:ActiveBoundary) {
+  if (!onDisposablePage()) return null;
+  const {revision,digest}=expected;
+  return new Promise<ReturnType<typeof decodeClassFeatL10PlaytestSave>>(resolve=>{
+    serializeBrowserDungeonWrite(()=>{
+      try {
+        const storage=window.localStorage,text=storage.getItem(DUNGEON_KEYS.primary);
+        if (!text || !onlyPrimary(storage,text) || text.length>DUNGEON_SAVE_MAX_BYTES ||
+            utf8Bytes(text)>DUNGEON_SAVE_MAX_BYTES || hashCanonical(text)!==digest) return resolve(null);
+        const save=decodeClassFeatL10PlaytestSave(text);
+        resolve(save?.world.phase==='ready' && save.world.id===runId && save.world.revision===revision ? save:null);
+      } catch {resolve(null);}
+    },()=>resolve(null),{waitForPrimary:false});
   });
 }
