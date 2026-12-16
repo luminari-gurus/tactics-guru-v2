@@ -113,9 +113,11 @@ export function previewText(preview: ActionPreview): string {
     if (preview.manyshot) return `Both arrows hit ${chance}% · one roll at ${accuracy} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} each (${preview.criticalDamage} on first arrow only on a critical) · uses action${breakdown}`;
     const push = preview.push?.ok ? ` · pushes surviving target to (${preview.push.to.x}, ${preview.push.to.y}) on hit` :
       preview.push ? ` · push blocked (${preview.push.reason})` : '';
+    const threat = preview.criticalThreatMin
+      ? ` · Improved Critical: ${preview.criticalThreatMin}–${NATURAL_CRITICAL} (${preview.criticalThreatMin} must hit)` : '';
     const specialization = preview.weaponSpecializationBonus
       ? ` · Includes Weapon Specialization: +${preview.weaponSpecializationBonus} damage on hit before critical and physical modifiers` : '';
-    return `Hit ${chance}% · attack ${accuracy}${preview.proneArmorPenalty?' (Prone −4 melee AC)':''} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${push} · ${preview.command.hasteStrike?'Haste strike gives up movement':'uses action'}${breakdown}${specialization}`;
+    return `Hit ${chance}% · attack ${accuracy}${preview.proneArmorPenalty?' (Prone −4 melee AC)':''} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${push} · ${preview.command.hasteStrike?'Haste strike gives up movement':'uses action'}${breakdown}${threat}${specialization}`;
   }
   if ('kind' in preview && preview.kind==='scorchingRay') {
     const {dice,sides,damageType}=preview.scorchingRay, {bonus,armorClass,bonusBreakdown}=preview.roll;
