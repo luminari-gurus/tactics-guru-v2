@@ -187,6 +187,66 @@ try {
     assert.deepEqual(await keys(loser),{[primary]:legacy});
   }
   process.stdout.write('Disposable Chromium contact witness passed: legal slot-three contact, two tabs one transition, revision 3→4 and exact active reload.\n');
+  // Stage the current active source by replaying an independently recorded,
+  // legal prefix from the exact contact above. Only the last command and its
+  // reward stage are a durable write in this part of the witness.
+  const victoryProof=await first.evaluate(async ({request,primary,contactText})=>{
+    const module=await import('/tests/helpers/issue726DurableContact.ts');
+    const {recordFixtureVictory}=await import('/tests/helpers/issue726VictoryRoute.ts');
+    const {id,seed,steps,command}=request;
+    const frame=await module.planFixtureContact(module.planFixtureReadyApproach(id,seed,steps),command);
+    if(frame.text!==contactText) throw Error('Victory fixture must use the exact earlier contact');
+    const tape=await recordFixtureVictory(frame);
+    const before=await module.planFixtureVictorySource(frame,tape.commands);
+    const after=await module.planFixtureVictory(frame,before.text,tape.command);
+    localStorage.setItem(primary,before.text);
+    return {before:{revision:before.revision,digest:before.digest},after:{revision:after.revision,digest:after.digest},
+      command:tape.command};
+  },{request:entry,primary,contactText:afterContact[primary]});
+  assert.equal(victoryProof.after.revision,victoryProof.before.revision+1);
+  for(const page of [first,second]) assert.equal((await activeReview(page,victoryProof.before))?.state.outcome,'ongoing');
+  const commitVictory=(page,enabled=true,copy=false)=>page.evaluate(async ({command,enabled,copy})=>{
+    const module=await import('/tests/helpers/issue726DurableContact.ts');
+    const owner=globalThis.fixtureActiveOwner;
+    return module.commitDisposableVictory(enabled,copy?{...owner}:owner,command);
+  },{command:victoryProof.command,enabled,copy});
+  const preVictory=await keys(first);
+  assert.equal(await commitVictory(first,false),'closed');
+  assert.equal(await commitVictory(first,true,true),'closed');
+  await second.evaluate(name=>new Promise(resolve=>{
+    navigator.locks.request(name,()=>new Promise(release=>{
+      globalThis.releaseFixtureLock=release;resolve();
+    }));
+  }),primary);
+  assert.equal(await commitVictory(first),'unavailable');
+  await second.evaluate(()=>globalThis.releaseFixtureLock());
+  await second.evaluate(name=>navigator.locks.request(name,()=>{}),primary);
+  assert.deepEqual(await keys(first),preVictory);
+  const wins=await Promise.all([commitVictory(first),commitVictory(second)]);
+  assert.equal(wins.filter(status=>status==='committed').length,1);
+  const victoryLoser=wins[0]==='committed'?second:first, victoryDisplay=victoryLoser===first?second:first;
+  assert.equal(await commitVictory(victoryLoser),'stale');
+  assert.equal(await commitVictory(victoryDisplay),'closed');
+  const afterWin=await keys(victoryDisplay);
+  assert.deepEqual(Object.keys(afterWin),[primary]);
+  await victoryDisplay.reload();
+  const viewVictory=page=>page.evaluate(async ({id,expected})=>
+    (await import('/tests/helpers/issue726DurableContact.ts')).inspectDisposableVictory(id,expected),{id,expected:victoryProof.after});
+  const won=await viewVictory(victoryDisplay);
+  assert.equal(won?.world.revision,victoryProof.after.revision);
+  assert.deepEqual(won?.party.map(hero=>hero.xp),[70,0,0]);
+  const [loot]=won.world.floors[0].loot;
+  assert.deepEqual([won.world.floors[0].loot.length,loot.cell,loot.slot,loot.quantity,loot.remaining],[1,66,3,1,1]);
+  assert.equal(await activeReview(victoryDisplay,victoryProof.before),null);
+  assert.deepEqual(await keys(victoryDisplay),afterWin);
+  for(const old of [fixtureBytes('legacy-capped-active-dungeon.json'),fixtureBytes('class-feats-local-dungeon-v1.json')]) {
+    await victoryLoser.evaluate(({primary,old})=>localStorage.setItem(primary,old),{primary,old});
+    assert.equal(await commitVictory(victoryLoser),'stale');
+    assert.equal(await viewVictory(victoryLoser),null);
+    assert.deepEqual(await keys(victoryLoser),{[primary]:old});
+  }
+  process.stdout.write('Disposable Chromium victory witness passed: one terminal publication, revision '+victoryProof.before.revision+'→'+victoryProof.after.revision+', exact one survivor XP grant and one loot record after reload.\n');
+
 
 } finally {
   await browser?.close();
