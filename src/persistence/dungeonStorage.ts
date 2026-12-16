@@ -10,6 +10,7 @@ export const DUNGEON_KEYS = { primary: 'tactics-guru:phaser:dungeon:primary:v1',
 export const DUNGEON_BACKUP_CHECKPOINT_KEY = 'tactics-guru:phaser:dungeon:backup-sight:v1';
 export const DUNGEON_RECENT_BACKUP_KEY = 'tactics-guru:phaser:dungeon:backup-recent:v1';
 export type DungeonSlot = keyof typeof DUNGEON_KEYS;
+const pendingPlaytimeKey=(slot:DungeonSlot)=>DUNGEON_KEYS[slot]+':pending-playtime';
 type Slot = { status: 'missing'; text: null } | { status: 'valid'; text: string; state: DungeonState; checkpoint?: string }
   | { status: 'invalid'; text: string; reason: string } | { status: 'unavailable'; text: null };
 export interface DungeonInspection { readonly primary: Slot; readonly backup: Slot }
@@ -77,7 +78,9 @@ export function observeIsolatedDungeonPrimary(owner:object,runId:string):Promise
         const primary=access.getItem(DUNGEON_KEYS.primary);
         resolve(primary!==null && access.getItem(DUNGEON_KEYS.backup)===null &&
           access.getItem(DUNGEON_BACKUP_CHECKPOINT_KEY)===null &&
-          access.getItem(DUNGEON_RECENT_BACKUP_KEY)===null && !isDungeonEnded(access,runId) ? primary:null);
+          access.getItem(DUNGEON_RECENT_BACKUP_KEY)===null &&
+          access.getItem(pendingPlaytimeKey('primary'))===null &&
+          access.getItem(pendingPlaytimeKey('backup'))===null && !isDungeonEnded(access,runId) ? primary:null);
       } catch {resolve(null);}
     },()=>resolve(null),{waitForPrimary:false});
   });
@@ -401,7 +404,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     try {
       const storage = provider();
       if (!storage) return 0;
-      const key = DUNGEON_KEYS[backup ? 'backup' : 'primary'] + ':pending-playtime';
+      const key = pendingPlaytimeKey(backup ? 'backup' : 'primary');
       const text = storage.getItem(key);
       if (text === null && activeMs === undefined) return 0;
       if (storage.getItem(DUNGEON_KEYS.primary) !== primary || backup && !sameDungeonSlot(inspect().backup, backup)) return 0;

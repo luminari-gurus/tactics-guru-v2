@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { classFeatCandidates } from '../../src/content/classFeatCandidates';
 import { dungeonContent } from '../../src/content/dungeon';
 import { createBattle, dispatch } from '../../src/domain/turns';
-import { canonical, hashCanonical } from '../../src/domain/contentIdentity';
+import { canonical, hashCanonical, hashJson } from '../../src/domain/contentIdentity';
 import { readBattleState } from '../../src/domain/battle';
 import { decodeClassFeatL10PlaytestSave, encodeClassFeatL10PlaytestSave, CLASS_FEAT_L10_PLAYTEST_SAVE_PINS as pins } from '../../src/domain/classFeatL10PlaytestSave';
 import { prepareL10PlaytestCatalogProof } from '../../src/domain/classFeatL10PlaytestExecutable';
@@ -257,8 +257,9 @@ it('observes only the exact independently pinned owned primary, not backups, sid
   const expected={phase:'noncombat',primaryDigest:hashCanonical(text),boundary:{runId,revision,cohort,rules,catalog}};
   const held:string[]=[];
   let unavailableAt=0;
+  let beforeObservation:(()=>void)|undefined;
   vi.stubGlobal('navigator',{locks:{request:async(name:string,_options:unknown,run:(lock:object|null)=>unknown)=>{
-    held.push(name); return run(held.length===unavailableAt?null:{});
+    held.push(name); beforeObservation?.(); return run(held.length===unavailableAt?null:{});
   }}});
   try {
     const owned=createIsolatedDungeonProvisioningStorage(new Map([[DUNGEON_KEYS.primary,text]]));
@@ -268,9 +269,12 @@ it('observes only the exact independently pinned owned primary, not backups, sid
     expect(loaded.save.world.id).toBe(runId);
     expect(owned.inspectBytes()).toEqual(before);
     expect(await readIsolatedClassFeatL10Primary({...owned.storage},expected)).toBeNull();
-    const getItem=vi.fn(()=>text);
-    const live=createDungeonStorage(()=>({getItem,setItem:vi.fn(),removeItem:vi.fn()}));
+    const getItem=vi.fn((_key:string)=>text);
+    const access={getItem,setItem:vi.fn(),removeItem:vi.fn()};
+    const provider=vi.fn(()=>access);
+    const live=createDungeonStorage(provider);
     expect(await readIsolatedClassFeatL10Primary(live,expected)).toBeNull();
+    expect(provider).not.toHaveBeenCalled();
     expect(getItem).not.toHaveBeenCalled();
     expect(await readIsolatedClassFeatL10Primary(owned.storage,{...expected,primaryDigest:hashCanonical(text+' ')})).toBeNull();
     expect(await readIsolatedClassFeatL10Primary(owned.storage,{...expected,boundary:{...expected.boundary,revision:revision+1}})).toBeNull();
@@ -283,6 +287,22 @@ it('observes only the exact independently pinned owned primary, not backups, sid
       const sidecar=createIsolatedDungeonProvisioningStorage(new Map([[key,text]]));
       expect(await readIsolatedClassFeatL10Primary(sidecar.storage,expected)).toBeNull();
     }
+    const pendingPrimary=DUNGEON_KEYS.primary+':pending-playtime', pendingBackup=DUNGEON_KEYS.backup+':pending-playtime';
+    const receipt=hashJson([runId,text,null,null])+'\n42';
+    for(const key of [pendingPrimary,pendingBackup]) {
+      const bytes=new Map([[DUNGEON_KEYS.primary,text],[key,receipt]]);
+      const pending=createIsolatedDungeonProvisioningStorage(bytes);
+      expect(await readIsolatedClassFeatL10Primary(pending.storage,expected)).toBeNull();
+      expect(pending.inspectBytes()).toEqual(bytes);
+    }
+    const late=createIsolatedDungeonProvisioningStorage(before);
+    const finalPrimaryObservation=held.length+4;
+    beforeObservation=()=>{
+      if (held.length===finalPrimaryObservation) expect(late.storage.clockCheckpoint(runId,text,undefined,42)).toBe(42);
+    };
+    expect(await readIsolatedClassFeatL10Primary(late.storage,expected)).toBeNull();
+    expect(late.inspectBytes()).toEqual(new Map([...before,[pendingPrimary,receipt]]));
+    beforeObservation=undefined;
     const dev=encodeLocalDungeonFeatSnapshot(freshLocalDungeonFeatSnapshot(runId,73),
       {runId,mode:pins.policy.mode,policy:pins.policy.progression});assert(dev);
     const legacy=readFileSync('tests/fixtures/saves/issue-726/legacy-capped-active-dungeon.json','utf8');
