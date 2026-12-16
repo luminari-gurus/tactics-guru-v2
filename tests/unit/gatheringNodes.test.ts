@@ -12,9 +12,13 @@ import { poiCell } from '../../src/domain/exploration';
 import { atCell } from '../helpers/dungeonFixtures';
 
 const good = (result: DungeonResult) => { assert(result.ok, result.ok ? '' : result.reason); return result.state; };
-const gathered = (seed = 13, id = `gather-${seed}`) => freshLocalDungeon(id, seed);
+// Format 22 fixtures: gathering without the later gear rarity flag (#892, format 23).
+const gathered = (seed = 13, id = `gather-${seed}`): DungeonState => {
+  const { gearRarity: _, ...state } = freshLocalDungeon(id, seed);
+  return state;
+};
 const ungathered = (id: string, seed: number): DungeonState => {
-  const { gathering: _, ...state } = freshLocalDungeon(id, seed);
+  const { gathering: _, ...state } = gathered(seed, id);
   return { ...state, floors: state.floors.map(({ nodes: _n, ...floor }) => floor) };
 };
 const floorWith = (state: DungeonState, patch: object) => ({ ...state, floors: state.floors.map((f, i) => i === state.depth - 1 ? { ...f, ...patch } : f) });

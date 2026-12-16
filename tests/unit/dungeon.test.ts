@@ -163,8 +163,8 @@ it('roundtrips versioned stats and rejects malformed, downgraded and future dung
 });
 
 it('binds the local recovery rule to its save format in both directions', () => {
-  // Format 20 binding; material (21) and gathering (22) formats are covered in their own suites.
-  const { materialLoot: _materials, gathering: _gathering, ...gathered } = freshLocalDungeon('new-local-envelope', 13);
+  // Format 20 binding; material (21), gathering (22) and gear rarity (23) formats are covered in their own suites.
+  const { materialLoot: _materials, gathering: _gathering, gearRarity: _rarity, ...gathered } = freshLocalDungeon('new-local-envelope', 13);
   const local = { ...gathered, floors: gathered.floors.map(({ nodes: _nodes, ...floor }) => floor) };
   const { victoryRecovery: _, ...prior } = local;
   const survivorOnly = { ...prior, victoryRecovery: 'quarter-missing-hp-v1' } as const;
@@ -689,8 +689,9 @@ describe('dungeon run history boundaries', () => {
     expect(history.bests.dungeon.movesTaken?.id).toBe(old.id);
     expect(history.bests.dungeon.activeMs).toBeUndefined();
     const next = JSON.parse(f.m.getItem(DUNGEON_KEYS.primary)!);
-    expect(next).toMatchObject({ format: 22, payload: {
+    expect(next).toMatchObject({ format: 23, payload: {
       id: 'timed-new-dungeon', victoryRecovery: DUNGEON_VICTORY_RECOVERY, materialLoot: 'material-loot-v1', gathering: 'gathering-v1',
+      gearRarity: 'gear-rarity-v1',
       stats: { version: 2, coverage: 'whole-run', timeCoverage: 'whole-run' },
     } });
     session.dispose();
