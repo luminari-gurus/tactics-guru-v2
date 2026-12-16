@@ -1,4 +1,4 @@
-import type { AbilityId, CellPosition, DamageResponse, EnemyId, HeroId, MapId, PhysicalDamageType } from '../content/types.ts';
+import type { AbilityId, CellPosition, DamageResponse, EnemyId, HeroId, MapId, PhysicalDamageType, TerrainHazardTrigger } from '../content/types.ts';
 import type { RngState } from './rng.ts';
 import type { RNG_VERSION, RULES_VERSION, STATE_FORMAT_VERSION, BASE_REPLAY_FORMAT_VERSION, REPLAY_FORMAT_VERSION, DRAUGHT_REPLAY_FORMAT_VERSION } from './constants.ts';
 import type { DraughtLedger } from './draughts.ts';
@@ -155,6 +155,7 @@ export type BattleEvent =
   | { readonly type: 'spikeGrowthCast' | 'spikeGrowthExpired'; readonly unitId: number; readonly cells: readonly CellPosition[] }
   | { readonly type: 'spikeGrowthTriggered'; readonly unitId: number; readonly cell: CellPosition; readonly natural: number }
   | { readonly type: 'spikeGrowthSlowed' | 'spikeGrowthSlowExpired'; readonly unitId: number }
+  | { readonly type: 'terrainHazardTriggered'; readonly unitId: number; readonly cell: CellPosition; readonly trigger: TerrainHazardTrigger; readonly damage: number }
   | { readonly type: 'battleEnded'; readonly outcome: Exclude<BattleState['outcome'], 'ongoing'> };
 export type CommandResult = { readonly ok: true; readonly state: BattleState; readonly events: readonly BattleEvent[] } | Rejection;
 export type ReplayCommand = Command | {readonly type:'undoMove';readonly unitId:number};
