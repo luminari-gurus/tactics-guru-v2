@@ -924,6 +924,16 @@ The recipe can retain lower-tier selections alongside all three classes'
 L10 choices. It is not an executable battle catalog, does not bind any
 DEV witness scope, and has no app or save caller.
 
+The separate playtest save codec describes the bytes for the existing Dungeon
+slot; it creates no storage location and has no caller. It pins the first
+cohort, policy, rules, authored catalog and selected-mechanic recipes, and
+validates the current ordered ledger against the exact run and party. Ready,
+reward and defeat round-trip; malformed and unsupported tagged bytes are
+rejected without invoking the legacy reader. Active battles are deliberately
+not accepted until a versioned executable catalog and exact replay/resume
+proof are available. The later same-slot router must preserve rejected bytes
+and must never treat a rejected tagged save as legacy or a fresh start.
+
 ## Compatibility and rollout boundary
 
 1. Create an explicit new progression policy and separate legacy admission/projection **before** enabling the catalog. Existing active local/short-run games must continue with their old saves, learned actions, XP cap and legal commands. Preserve primary/backup bytes and recovery/export on read/validation failure; never "repair" by removing earned actions or auto-choosing replacements. New standing records, direct standalone starts and old ranked replays do not share a mutable global policy.

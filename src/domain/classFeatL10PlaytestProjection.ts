@@ -8,6 +8,7 @@ import { projectClassFeatHero } from './classFeatHeroProjection';
 import { readClassFeatL10PlaytestLedger, readClassFeatL10PlaytestPolicy } from './classFeatL10PlaytestPolicy';
 import type { ClassFeatPick } from './classFeatProgression';
 import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
+import { hashJson } from './contentIdentity';
 import { CONE_OF_COLD, CONE_OF_COLD_CANDIDATE } from './coneOfCold';
 import { CURE_LIGHT_WOUNDS, CURE_LIGHT_WOUNDS_CANDIDATE } from './cureLightWounds';
 import { DIMENSION_DOOR, DIMENSION_DOOR_CANDIDATE } from './dimensionDoor';
@@ -76,6 +77,9 @@ const mechanics: Readonly<Partial<Record<ClassFeatCandidate['id'],Mechanic>>> = 
   [CONE_OF_COLD_CANDIDATE]:action(CONE_OF_COLD),
   [DIMENSION_DOOR_CANDIDATE]:action(DIMENSION_DOOR),
 });
+
+/** Pin the selected-mechanic recipes independently of the authored encounter catalog. */
+export const CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID=hashJson(mechanics);
 
 const starters = {
   fighter:['ability:basic_attack','ability:guarded_strike'],
