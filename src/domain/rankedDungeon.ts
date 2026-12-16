@@ -19,6 +19,16 @@ export function canAdmitRankedDungeon(start: RankedDungeonStart): boolean {
 export interface RankedDungeonRuleset {
   readonly id: string;
   readonly encounterPolicy: DungeonEncounterPolicy;
+  /** Crafting pins (ranked v3+). Absent pins mean the run has no material drops or gathering nodes. */
+  readonly materialLoot?: string | null;
+  readonly gathering?: string | null;
+}
+
+/** The dungeon's rule flags are exactly those its ranked ruleset pins. */
+export function matchesRankedRuleset(state: Pick<DungeonState, 'encounterPolicy' | 'materialLoot' | 'gathering'>,
+  ruleset: Omit<RankedDungeonRuleset, 'id'>): boolean {
+  return state.encounterPolicy === ruleset.encounterPolicy && state.materialLoot === (ruleset.materialLoot ?? undefined) &&
+    state.gathering === (ruleset.gathering ?? undefined);
 }
 
 /** An issued attempt binds a fresh dungeon identity for its whole lifetime. */
@@ -36,7 +46,7 @@ export function scoreRankedDungeon(
 ): RankedDungeonScore | null {
   if (state.phase !== 'defeat' || !attempt || attempt.status !== 'open' || !playerId ||
     attempt.playerId !== playerId || attempt.rulesetId !== ruleset.id || attempt.runId !== state.id ||
-    attempt.seed !== state.seed || state.encounterPolicy !== ruleset.encounterPolicy) return null;
+    attempt.seed !== state.seed || !matchesRankedRuleset(state, ruleset)) return null;
   return dungeonProgressStats(state);
 }
 

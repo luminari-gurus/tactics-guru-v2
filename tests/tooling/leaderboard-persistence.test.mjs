@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { rankDungeonResults } from '../../src/domain/rankedDungeon.ts';
 import { dungeonStandingsLimit, recentRankedFinishesLimit } from '../../src/domain/rankedDungeonStandings.ts';
-import { rankedDungeonV1, rankedDungeonV2 } from '../../src/domain/rankedDungeonVersions.ts';
+import { rankedDungeonV1, rankedDungeonV2, rankedDungeonV3 } from '../../src/domain/rankedDungeonVersions.ts';
 import { leaderboardMigrations } from '../../src/server/leaderboard/migrations.ts';
 import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
 
@@ -159,6 +159,49 @@ test('migration CLI publishes a successor from environment without changing issu
   assert.equal(saved.ruleset.closesAt, 4000);
   assert.equal(saved.ruleset.finishBy, 6000);
   assert.equal(store.startAttempt('player', 'new-key', () => 3000).ruleset.id, rankedDungeonV2.id);
+});
+
+test('ranked-dungeon-v3 pins crafting in the ruleset row and keeps v2 rows crafting-free', async t => {
+  const database = join(await temporary(t), 'crafting.sqlite');
+  const previous = new DatabaseSync(database);
+  const craftingMigration = leaderboardMigrations.length - 1;
+  for (const migration of leaderboardMigrations.slice(0, craftingMigration)) previous.exec(migration);
+  previous.exec(`PRAGMA user_version = ${craftingMigration}`);
+  previous.prepare('INSERT INTO rulesets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    rankedDungeonV2.id, rankedDungeonV2.encounterPolicy, rankedDungeonV2.replayVersion,
+    rankedDungeonV2.rulesVersion, rankedDungeonV2.rngVersion, rankedDungeonV2.contentVersion,
+    rankedDungeonV2.scoringVersion, 1000, 4000, 6000,
+  );
+  previous.close();
+  const env = {
+    ...process.env, LEADERBOARD_DB_PATH: database, LEADERBOARD_BOARD_RULESET: rankedDungeonV3.id,
+    LEADERBOARD_BOARD_SUCCESSOR_OF: rankedDungeonV2.id,
+    LEADERBOARD_BOARD_OPENS_AT: '1970-01-01T00:00:03Z',
+    LEADERBOARD_BOARD_CLOSES_AT: '1970-01-01T00:00:08Z',
+    LEADERBOARD_BOARD_FINISH_BY: '1970-01-01T00:00:09Z',
+  };
+  await command(process.execPath, [entry, 'migrate'], { env });
+  const store = new LeaderboardStore(database);
+  t.after(() => store.close());
+  const player = store.ensurePlayer('issuer', 'subject');
+  const before = store.startAttempt(player, 'before', () => 2000);
+  assert.deepEqual(before.ruleset, { ...rankedDungeonV2, opensAt: 1000, closesAt: 4000, finishBy: 6000 });
+  const after = store.startAttempt(player, 'after', () => 3000);
+  assert.deepEqual(after.ruleset, { ...rankedDungeonV3, opensAt: 3000, closesAt: 8000, finishBy: 9000 });
+  store.publishRuleset(after.ruleset, rankedDungeonV2.id);
+  const { materialLoot: _, ...unpinned } = after.ruleset;
+  assert.throws(() => store.publishRuleset(unpinned), /immutable/);
+  assert.throws(() => store.publishRuleset({ ...before.ruleset, gathering: rankedDungeonV3.gathering }), /immutable/);
+  const sql = new DatabaseSync(database);
+  try {
+    assert.deepEqual({ ...sql.prepare('SELECT material_loot, gathering FROM rulesets WHERE id = ?').get(rankedDungeonV2.id) },
+      { material_loot: null, gathering: null });
+    assert.throws(() => sql.prepare(`INSERT INTO rulesets (id, encounter_policy, replay_version, rules_version, rng_version,
+      content_version, scoring_version, material_loot, gathering, opens_at, closes_at, finish_by)
+      VALUES ('broken', 'p', 1, 1, 1, 'c', 's', NULL, 'gathering-v1', 9000, 9001, 9002)`).run(), /CHECK/);
+  } finally {
+    sql.close();
+  }
 });
 
 test('upgrades schema 5 with verified results and rejects opening a future schema', async t => {
