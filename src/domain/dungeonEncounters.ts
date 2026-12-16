@@ -7,7 +7,7 @@ import { regionalTerrainContent } from '../content/regionalTerrain';
 import { HERO_PROGRESSION } from '../content/progression';
 import { CONTENT_BOUNDS } from '../content/constants';
 import type { ContentCatalog, EnemyId } from '../content/types';
-import { canonical, hashJson } from './contentIdentity';
+import { canonical, hashJson, rulesContent } from './contentIdentity';
 import { rollDie, seedRng } from './rng';
 import { battlefieldEncounters } from '../content/encounters';
 import { hasShape } from './validation';
@@ -89,15 +89,40 @@ export interface LegacyEncounterSelection {
   readonly encounter: BattlefieldEncounter;
 }
 export type EncounterSelection = DungeonEncounterSelection | LegacyEncounterSelection;
+function expandedBattleCatalog({source,roster}:BattlefieldEncounter,baseline:ContentCatalog):ContentCatalog {
+  const catalog=expandedEncounterBattleCatalog(roster,source.kind==='authored'?source.mapId:undefined,baseline);
+  return source.kind==='generated'?regionalTerrainContent(catalog,source):catalog;
+}
+
 export function encounterBattleCatalog(selection: EncounterSelection): ContentCatalog {
   if (selection.policy !== LEGACY_ENCOUNTER_POLICY && selection.policy !== DUNGEON_ENCOUNTER_POLICY) {
-    const { source, roster } = selection.encounter;
-    const catalog = expandedEncounterBattleCatalog(roster, source.kind === 'authored' ? source.mapId : undefined, expandedPolicies[selection.policy].content);
-    return source.kind === 'generated' ? regionalTerrainContent(catalog, source) : catalog;
+    return expandedBattleCatalog(selection.encounter,expandedPolicies[selection.policy].content);
   }
   return selection.policy === DUNGEON_ENCOUNTER_POLICY && selection.mapId === 'hobgoblin_formation'
     ? hobgoblinDungeonBattleCatalog : dungeonBattleCatalog;
 }
+/**
+ * Additional pin for the L10 playtest only, not a replacement for existing
+ * encounter identities. Enumerate legal registry pairings, not sampled seeds.
+ * The optional projection is for pure drift comparisons; no reader supplies it.
+ */
+export function optionalVaultDungeonRulesIdentity(project:(catalog:ContentCatalog)=>ContentCatalog=catalog=>catalog):string {
+  const policy=OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY;
+  const active=expandedPolicies[policy];
+  const compositions=new Map(active.catalog.compositions.map(c=>[c.id,c.roster]));
+  const variants=active.catalog.pools.flatMap(pool=>pool.maps.flatMap(map=>map.compositionIds.map(compositionId=>{
+    const roster=compositions.get(compositionId);
+    if (!roster) throw new Error('Missing Optional Vault encounter composition');
+    const catalog=expandedBattleCatalog({id:`encounter:${map.id}`,source:map.source,roster},active.content);
+    return [pool.id,map.id,compositionId,hashJson(rulesContent(project(catalog)))];
+  })));
+  return hashJson({policy,registry:active.identity,selectionStream:active.selectionStream,biomes:active.biomes.map(b=>b.id),
+    optionalVaultSlot:VAULT_DUNGEON_SLOT,scaling:ENDLESS_SCALING_POLICY,requiresEndlessScaling:active.requiresEndlessScaling,
+    scalingInputs:{awards:HERO_PROGRESSION.awards,thresholds:HERO_PROGRESSION.thresholds,
+      maxHp:CONTENT_BOUNDS.maxHp,power:CONTENT_BOUNDS.power,accuracy:CONTENT_BOUNDS.accuracy,armorClass:CONTENT_BOUNDS.armorClass},
+    variants:variants.sort()});
+}
+
 export function legacyDungeonEncounter(depth: number, slot: number): LegacyEncounterSelection {
   if (!depthOk(depth) || !Number.isInteger(slot) || slot < 0 || slot > 2) throw new RangeError('Invalid legacy encounter');
   const e = battlefieldEncounters[slot];

@@ -1,13 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { assert, expect, it } from 'vitest';
 import { HERO_IDS } from '../../src/content/constants';
+import { dungeonContent,dungeonIdentity } from '../../src/content/dungeon';
+import type { ContentCatalog } from '../../src/content/types';
+import { CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID } from '../../src/domain/classFeatL10PlaytestProjection';
+import { itemCatalogIdentity } from '../../src/domain/rewards';
+import { OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, encounterBattleCatalog, optionalVaultDungeonRulesIdentity, selectDungeonEncounter } from '../../src/domain/dungeonEncounters';
 import { classFeatCandidates } from '../../src/content/classFeatCandidates';
 import { CLASS_FEAT_L10_PLAYTEST_SAVE_PINS as pins, decodeClassFeatL10PlaytestSave as read,
   encodeClassFeatL10PlaytestSave as write } from '../../src/domain/classFeatL10PlaytestSave';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger, type ClassFeatPick } from '../../src/domain/classFeatProgression';
 import { classFeatL10PlaytestOffers } from '../../src/domain/classFeatL10PlaytestPolicy';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
-import { canonical,hashCanonical } from '../../src/domain/contentIdentity';
+import { canonical,hashCanonical,hashJson } from '../../src/domain/contentIdentity';
 import { acceptDungeonBattle,freshLocalDungeon,startDungeonBattle } from '../../src/domain/dungeon';
 import { decodeDungeon,DUNGEON_SAVE_MAX_BYTES } from '../../src/domain/dungeonSaveEnvelope';
 import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot, freshLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
@@ -113,4 +118,57 @@ it('never upgrades legacy or isolated witness saves or routes tagged bytes throu
   expect(decodeLocalDungeonFeatSnapshot(old,scope)).not.toBeNull();
   expect(read(old)).toBeNull();
   expect(decodeDungeon(encode(fresh())).ok).toBe(false);
+});
+
+
+it('pins the exact Optional Vault variant catalog, including real regional and authored selections',()=>{
+  const policy=OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY;
+  const ember=selectDungeonEncounter(73,9,1,policy);
+  const regional=encounterBattleCatalog(ember);
+  expect(ember).toMatchObject({biome:'ember-wastes',kind:'elite',scalingPolicy:'enemy-party-v2',
+    encounter:{source:{kind:'generated',profileVersion:'ember-wastes-v1'}}});
+  expect(regional.enemies.scoria_hound.id).toBe('scoria_hound');
+  expect(regional.terrains.lava).toMatchObject({walkable:false,blocksLineOfSight:false});
+  let emberVariant=false, hobgoblinAuthored=false, winterVariant=false;
+  const fingerprint=optionalVaultDungeonRulesIdentity(catalog=>{
+    if (catalog.enemies.scoria_hound && catalog.terrains.lava) emberVariant=true;
+    if (catalog.abilities['ability:shield_bash'] && catalog.maps['map:hobgoblin_formation']) hobgoblinAuthored=true;
+    if (catalog.terrains.snow && catalog.terrains.ice) winterVariant=true;
+    return catalog;
+  });
+  expect([emberVariant,hobgoblinAuthored,winterVariant]).toEqual([true,true,true]);
+  expect(fingerprint).toBe(optionalVaultDungeonRulesIdentity());
+  expect(pins.catalog).toBe(hashJson({encounters:fingerprint,items:itemCatalogIdentity(dungeonContent.items),
+    selectedMechanics:CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID}));
+});
+
+it('refuses regional-only stat, ability or terrain-rule drift with unchanged maps and legacy identity',()=>{
+  const sample=fresh(), text=encode(sample), legacy=dungeonIdentity;
+  const baseline=optionalVaultDungeonRulesIdentity();
+  const regionalOnly=(edit:(c:ContentCatalog)=>ContentCatalog)=>(catalog:ContentCatalog)=>{
+    if (!catalog.enemies.scoria_hound || !catalog.terrains.lava) return catalog;
+    const updated=edit(catalog);
+    expect(updated.maps).toBe(catalog.maps);
+    return updated;
+  };
+  const edits:((catalog:ContentCatalog)=>ContentCatalog)[]=[
+    c=>({...c,enemies:{...c.enemies,scoria_hound:{...c.enemies.scoria_hound,
+      stats:{...c.enemies.scoria_hound.stats,power:c.enemies.scoria_hound.stats.power+1}}}}),
+    c=>{
+      const basic=c.abilities['ability:basic_attack'];assert(basic.kind==='attack');
+      expect(basic.owners).toContain('scoria_hound');
+      return {...c,abilities:{...c.abilities,[basic.id]:{...basic,baseDamage:basic.baseDamage+1}}};
+    },
+    c=>({...c,terrains:{...c.terrains,lava:{...c.terrains.lava,blocksLineOfSight:true}}}),
+  ];
+  for (const edit of edits) {
+    const drift=optionalVaultDungeonRulesIdentity(regionalOnly(edit));
+    expect(drift).not.toBe(baseline);
+    expect(dungeonIdentity).toBe(legacy);
+    const catalog=hashJson({encounters:drift,items:itemCatalogIdentity(dungeonContent.items),
+      selectedMechanics:CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID});
+    expect(read(replace(text,{payload:{...sample,pins:{...pins,catalog}}}))).toBeNull();
+  }
+  expect(optionalVaultDungeonRulesIdentity(regionalOnly(c=>({...c,assets:{}})))).toBe(baseline);
+  expect(read(text)).toEqual(sample);
 });

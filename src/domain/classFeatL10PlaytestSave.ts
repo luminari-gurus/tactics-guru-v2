@@ -1,5 +1,5 @@
 import { HERO_IDS } from '../content/constants';
-import { dungeonContent, dungeonIdentity } from '../content/dungeon';
+import { dungeonContent } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
 import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS } from './classFeatProgression';
 import { projectClassFeatHero, type ClassFeatHeroRow } from './classFeatHeroProjection';
@@ -9,8 +9,9 @@ import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveE
 import { canonical, hashCanonical, hashJson } from './contentIdentity';
 import { RNG_VERSION, RULES_VERSION } from './constants';
 import { readDungeon, SURVIVOR_VICTORY_RECOVERY, type DungeonState } from './dungeon';
-import { OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY } from './dungeonEncounters';
+import { OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, optionalVaultDungeonRulesIdentity } from './dungeonEncounters';
 import { DUNGEON_SAVE_MAX_BYTES, utf8Bytes } from './dungeonSaveEnvelope';
+import { itemCatalogIdentity } from './rewards';
 import { progressHero } from './progression';
 import { hasShape, isDenseArray, isPlainRecord } from './validation';
 
@@ -25,7 +26,8 @@ export const CLASS_FEAT_L10_PLAYTEST_SAVE_PINS=Object.freeze({
   rules:hashJson({combat:RULES_VERSION,rng:RNG_VERSION, progression:CLASS_FEAT_PROGRESSION_VERSION,
     levels:CLASS_FEAT_XP_THRESHOLDS,hpPerLevel:HERO_PROGRESSION.hpPerLevel, recovery:SURVIVOR_VICTORY_RECOVERY,
     encounterPolicy:OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY}),
-  catalog:hashJson({dungeon:dungeonIdentity,selectedMechanics:CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID}),
+  catalog:hashJson({encounters:optionalVaultDungeonRulesIdentity(), items:itemCatalogIdentity(dungeonContent.items),
+    selectedMechanics:CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID}),
 } as const);
 
 type NoncombatWorld=Omit<DungeonState,'party'|'phase'|'activeBattle'|'battlefield'> & {

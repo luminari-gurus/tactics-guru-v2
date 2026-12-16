@@ -926,7 +926,8 @@ DEV witness scope, and has no app or save caller.
 
 The separate playtest save codec describes the bytes for the existing Dungeon
 slot; it creates no storage location and has no caller. It pins the first
-cohort, policy, rules, authored catalog and selected-mechanic recipes, and
+cohort, policy, rules, each Optional Vault v7 encounter variant (including
+regional terrain), items and selected-mechanic recipes, and
 validates the current ordered ledger against the exact run and party. Ready,
 reward and defeat round-trip; malformed and unsupported tagged bytes are
 rejected without invoking the legacy reader. Active battles are deliberately
