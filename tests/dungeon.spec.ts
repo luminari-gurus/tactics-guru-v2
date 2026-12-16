@@ -145,6 +145,16 @@ test('desktop Rail keeps Frost Snare controls visible and its target picker clic
   expect(previewBounds.y + previewBounds.height).toBeLessThanOrEqual(confirmBounds.y);
   expect(await page.locator('#battle-scroll').evaluate(rail=>rail.scrollTop)).toBe(0);
 
+  const inspect = page.getByRole('button',{name:'Inspect target',exact:true});
+  await expect(inspect).toBeInViewport({ratio:1});
+  await expect(page.getByRole('button',{name:'Magic Missile',exact:true})).toBeInViewport({ratio:1});
+  await expect(page.getByRole('combobox',{name:'Ability',exact:true})).toBeHidden();
+  await inspect.press('Enter');
+  await expect(page.locator('#battle-dialog-title')).toContainText('Inspection only');
+  await page.keyboard.press('Escape');
+  await expect(inspect).toBeFocused();
+  expect((await readSession(page)).pending).toEqual(fixture.command);
+
   // The confirmation row stays reachable when this same content exceeds the rail.
   await page.setViewportSize({width:1280,height:660});
   await expect(confirm).toBeInViewport({ratio:1});
@@ -173,6 +183,51 @@ test('desktop Rail keeps Frost Snare controls visible and its target picker clic
   await page.mouse.click(point.x,point.y);
   await expect(picker).toBeFocused();
   expect((await readSession(page)).state).toEqual(fixture.state.activeBattle);
+});
+
+dungeonTest('desktop Radial keeps budgets visible and preserves aim through Battle tools', async ({page,isMobile}) => {
+  test.skip(isMobile, 'Desktop fine-pointer Radial dock');
+  await page.addInitScript(key => localStorage.setItem(key,'radial'), COMBAT_CONTROLS_KEY);
+  const fixture = stagedMageAbility('ability:frost_snare');
+  await openSavedDungeon(page,fixture.state);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  await expect(page.locator('body')).toHaveAttribute('data-combat-skin','radial');
+  const budgets = page.locator('#battle-budgets');
+  await expect(budgets).toHaveText('Move ready / Action ready');
+  for (const height of [580,720]) {
+    await page.setViewportSize({width:1280,height});
+    for (const id of ['battle-active','battle-actor-name','battle-hp','battle-budgets','battle-next']) {
+      await expect(page.locator('#'+id)).toBeInViewport({ratio:1});
+    }
+    expect(await page.locator('#battle-actor').evaluate(el => el.scrollTop)).toBe(0);
+  }
+
+  const {units} = fixture.state.activeBattle!;
+  const mage = units.find(u => u.id===fixture.command.unitId)!;
+  const target = units.find(u => u.id===fixture.command.target.unitId)!;
+  await page.locator('canvas').focus();
+  for (const axis of ['x','y'] as const) {
+    const delta = target.cell[axis] - mage.cell[axis];
+    const key = axis==='x' ? (delta>0?'ArrowRight':'ArrowLeft') : (delta>0?'ArrowDown':'ArrowUp');
+    for (let i=0;i<Math.abs(delta);i++) await page.keyboard.press(key);
+  }
+  await page.keyboard.press('1');
+  const spell = page.locator('[data-radial-ability="ability:frost_snare"]');
+  await expect(spell).toBeFocused();
+  const tools = page.locator('#battle-overflow > summary');
+  await tools.press('Enter');
+  const log = page.locator('#battle-log-open');
+  await log.press('Enter');
+  await expect(page.locator('#battle-log')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(log).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(tools).toBeFocused();
+  await expect(spell).toHaveAttribute('aria-pressed','true');
+  expect((await readSession(page)).state).toEqual(fixture.state.activeBattle);
+  await spell.press('c');
+  await expect(budgets).toHaveText('Move ready / Action spent');
+  await expect(budgets).toBeInViewport({ratio:1});
 });
 
 test('desktop Rail keeps #battle-scroll anchored when confirming a legal move or attack', async ({page,isMobile,browserName}) => {
