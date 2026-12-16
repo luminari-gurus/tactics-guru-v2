@@ -30,3 +30,14 @@ for current bytes, backup/end receipts and atomic victory XP/loot. The
 empty-origin condition here is deliberately stronger than a future
 existing-user empty-slot policy; this witness does not define that policy or
 a rollback path.
+
+The same witness now stages a pre-contact checkpoint by replaying three
+legal overworld walk plans from seed 73. Staging the ready checkpoint is
+fixture setup, not a durable movement writer. The contact is a separate
+locked compare-and-replace of the exact ready bytes by a test-only primary
+record: origin revision 3 remains inside the staged active envelope and
+current revision becomes 4. Exact reconstruction after reload checks the
+actual encounter, sealed initial state and empty command history. Neither
+the fixture outer record nor its document-local owner is a live codec or
+resume authority. Active command writes, victory and rollback are not
+implemented here.

@@ -72,6 +72,67 @@ try {
     assert.deepEqual(await keys(first),{[key]:value});
   }
   process.stdout.write('Disposable Chromium ready-slot witness passed: default off, both lock denials, two-tab claim, strict reload revision and byte preservation.\n');
+  // Stage a reachable ready checkpoint after three real legal walk plans.
+  // Only contact below is a durable runtime transition in this witness.
+  await first.evaluate(()=>localStorage.clear());
+  assert.equal(await start(first),'committed');
+  const steps=[25,26,46], command={id,depth:1,revision:3,destination:66};
+  const entry={id,seed,steps,command};
+  await first.evaluate(async ({id,seed,steps,primary})=>{
+    const module=await import('/tests/helpers/issue726DurableContact.ts');
+    const ready=module.planFixtureReadyApproach(id,seed,steps);
+    localStorage.setItem(primary,ready.text);
+  },{...entry,primary});
+  const beforeContact=await keys(first);
+  const review=page=>page.evaluate(async ({id,seed,steps})=>{
+    const module=await import('/tests/helpers/issue726DurableContact.ts');
+    globalThis.fixtureContactOwner=await module.reviewDisposableContactOwner(id,seed,steps);
+    return globalThis.fixtureContactOwner?.revision;
+  },entry);
+  for(const page of [first,second]) assert.equal(await review(page),3);
+  const enter=(page,enabled=true,copy=false,command=entry.command)=>page.evaluate(async ({enabled,copy,command})=>{
+    const module=await import('/tests/helpers/issue726DurableContact.ts');
+    const owner=globalThis.fixtureContactOwner;
+    return module.enterDisposableContact(enabled,copy?{...owner}:owner,command);
+  },{enabled,copy,command});
+  const reloadContact=(page,request=entry)=>page.evaluate(async ({id,seed,steps,command})=>
+    (await import('/tests/helpers/issue726DurableContact.ts')).inspectDisposableContact(id,seed,steps,command),request);
+  assert.equal(await enter(first,false),'closed');
+  assert.equal(await enter(first,true,true),'closed');
+  assert.equal(await enter(first,true,false,{...command,destination:86}),'invalid');
+  await second.evaluate(name=>new Promise(resolve=>{
+    navigator.locks.request(name,()=>new Promise(release=>{
+      globalThis.releaseFixtureLock=release;resolve();
+    }));
+  }),primary);
+  assert.equal(await enter(first),'unavailable');
+  assert.deepEqual(await keys(first),beforeContact);
+  await second.evaluate(()=>globalThis.releaseFixtureLock());
+  await second.evaluate(name=>navigator.locks.request(name,()=>{}),primary);
+  const contacts=await Promise.all([enter(first),enter(second)]);
+  assert.equal(contacts.filter(status=>status==='committed').length,1);
+  const loser=contacts[0]==='committed'?second:first;
+  assert.equal(await enter(loser),'stale');
+  const afterContact=await keys(first);
+  assert.deepEqual(Object.keys(afterContact),[primary]);
+  await first.reload();
+  const reloaded=await reloadContact(first);
+  assert.equal(reloaded?.value.originRevision,3);
+  assert.equal(reloaded?.value.revision,4);
+  assert.deepEqual(reloaded?.value.entry,{origin:46,contact:66,slot:3});
+  assert.equal(reloaded?.initial.commandCount,0);
+  assert.equal(reloaded?.text,afterContact[primary]);
+  assert.equal(await reloadContact(first,{...entry,command:{...command,id:'foreign'}}),null);
+  assert.equal(await reloadContact(first,{...entry,command:{...command,revision:2}}),null);
+  assert.deepEqual(await keys(first),afterContact);
+  for(const legacy of [fixtureBytes('legacy-capped-active-dungeon.json'),fixtureBytes('class-feats-local-dungeon-v1.json')]) {
+    await loser.evaluate(({primary,legacy})=>localStorage.setItem(primary,legacy),{primary,legacy});
+    assert.equal(await enter(loser),'stale');
+    assert.equal(await reloadContact(loser),null);
+    assert.deepEqual(await keys(loser),{[primary]:legacy});
+  }
+  process.stdout.write('Disposable Chromium contact witness passed: legal slot-three contact, two tabs one transition, revision 3→4 and exact active reload.\n');
+
 } finally {
   await browser?.close();
   await server.close();
