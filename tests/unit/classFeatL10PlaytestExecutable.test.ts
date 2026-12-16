@@ -1,8 +1,9 @@
 import { assert, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { HERO_PROGRESSION } from '../../src/content/progression';
 import { classFeatCandidates } from '../../src/content/classFeatCandidates';
 import { dungeonContent } from '../../src/content/dungeon';
-import { createBattle, dispatch } from '../../src/domain/turns';
+import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import { canonical, hashCanonical, hashJson } from '../../src/domain/contentIdentity';
 import { readBattleState } from '../../src/domain/battle';
 import { decodeClassFeatL10PlaytestSave, encodeClassFeatL10PlaytestSave, CLASS_FEAT_L10_PLAYTEST_SAVE_PINS as pins } from '../../src/domain/classFeatL10PlaytestSave';
@@ -23,17 +24,18 @@ import { runEnemyTurn } from '../../src/domain/ai';
 import { previewMovement } from '../../src/domain/grid';
 import { manhattanDistance } from '../../src/domain/targeting';
 import { pointBlankShotBonus } from '../../src/domain/pointBlankShot';
-import type { BattleEvent, BattleState, ReplayCommand } from '../../src/domain/types';
+import type { BattleEvent, BattleState, Command, ReplayCommand } from '../../src/domain/types';
 import { decodeClassFeatL10PlaytestActive, encodeClassFeatL10PlaytestActive } from '../../src/domain/classFeatL10PlaytestActive';
 import { createDungeonStorage, createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS, DUNGEON_BACKUP_CHECKPOINT_KEY,
   DUNGEON_RECENT_BACKUP_KEY } from '../../src/persistence/dungeonStorage';
 import { dungeonEndKey } from '../../src/persistence/dungeonEndReceipt';
 import { readIsolatedClassFeatL10Primary } from '../../src/persistence/classFeatL10PlaytestReadProof';
+import { createIsolatedClassFeatL10CasProof } from '../../src/persistence/classFeatL10PlaytestCasProof';
 import { previewAbility } from '../../src/domain/combat';
 
-function fixture(side:0|1,empty=false) {
+function fixture(side:0|1,empty=false,fullHp=false) {
   const fresh=freshLocalDungeonFeatSnapshot('l10-composite-proof',73);
-  const {world}=fresh, party=fresh.party.map(hero=>({...hero,xp:1820,hp:19}));
+  const {world}=fresh, party=fresh.party.map((hero,index)=>({...hero,xp:1820,hp:fullHp?[72,57,47][index]:19}));
   const context={mode:pins.policy.mode,policy:pins.policy.progression,runId:world.id,revision:world.revision,
     party:party.map(({heroId,xp})=>({heroId,xp}))};
   const ledgers=party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,
@@ -315,5 +317,90 @@ it('observes only the exact independently pinned owned primary, not backups, sid
     unavailableAt=held.length+4; // Final read cannot reacquire the primary lock.
     expect(await readIsolatedClassFeatL10Primary(owned.storage,expected)).toBeNull();
     expect(owned.inspectBytes()).toEqual(before);
+  } finally {vi.unstubAllGlobals();}
+});
+
+
+it('models one locked revision per legal command and one modeled victory grant',async()=>{
+  const request=fixture(0,false,true), owner=await createIsolatedClassFeatL10CasProof(request.text,request.descriptor);assert(owner);
+  const other=await createIsolatedClassFeatL10CasProof(request.text,request.descriptor);assert(other);
+  const proof=await issueL10PlaytestCatalogProof(request);assert(proof);
+  const {catalog,initial}=proof;
+  const names:string[]=[];
+  let deny:string|undefined;
+  vi.stubGlobal('navigator',{locks:{request:async(name:string,_options:unknown,run:(lock:object|null)=>unknown)=>{
+    names.push(name);return run(name===deny?null:{});
+  }}});
+  const read=()=>JSON.parse(owner.read().bytes) as {revision:number;originRevision:number;state:BattleState;commands:Command[];
+    reward:null|{xp:number[];loot:{id:string;quantity:number}}};
+  const wait=(state:BattleState)=>({kind:'command',command:{type:'endTurn',unitId:state.initiative[state.activeIndex]}});
+  try {
+    const first=owner.read();
+    expect(read().originRevision).toBe(request.descriptor.revision);
+    expect(first.revision).toBe(request.descriptor.revision+1);
+    expect(await owner.commit(other.read(),wait(initial))).toBe('stale');
+    expect(await owner.commit({...first},wait(initial))).toBe('stale');
+    expect(await owner.commit(first,{kind:'settle-victory'})).toBe('invalid');
+    expect(await owner.commit(first,{kind:'command',command:{type:'endTurn',unitId:999}})).toBe('invalid');
+    for(const key of [DUNGEON_KEYS.primary+':writer',DUNGEON_KEYS.primary]) {
+      deny=key;
+      expect(await owner.commit(first,wait(initial))).toBe('unavailable');
+      expect(owner.read()).toBe(first);
+    }
+    deny=undefined;
+    expect(await Promise.all([owner.commit(first,wait(initial)),owner.commit(first,wait(initial))])).toEqual(['committed','stale']);
+    expect(owner.read().revision).toBe(first.revision+1);
+    expect(await owner.commit(first,wait(initial))).toBe('stale'); // An old checkpoint cannot roll back the slot.
+    expect(names).toContain(DUNGEON_KEYS.primary+':writer');
+    expect(names).toContain(DUNGEON_KEYS.primary);
+
+    for(let i=0;i<180;i++){
+      const {state}=read();
+      if(state.outcome!=='ongoing') break;
+      const actor=state.units.find(u=>u.id===state.initiative[state.activeIndex])!;
+      let action:Command|undefined;
+      if(actor.side==='enemy'){
+        const turn=runEnemyTurn(state,actor.id,catalog);assert(turn.ok);
+        for(const command of turn.commands)
+          expect(await owner.commit(owner.read(),{kind:'command',command})).toBe('committed');
+        continue;
+      }
+      const enemies=state.units.filter(u=>u.side==='enemy' && u.hp>0).sort((a,b)=>a.hp-b.hp);
+      const abilityId=actor.defId==='fighter'?'ability:basic_attack':actor.defId==='ranger'?'ability:high_shot':'ability:magic_missile';
+      for(const target of enemies){
+        const attack={type:'useAbility',unitId:actor.id,abilityId,target:{unitId:target.id}} as const;
+        if(previewAbility(state,attack,catalog).ok){action=attack;break;}
+      }
+      if(!action){
+        const reach=previewMovement(state,actor.id,catalog);
+        if(reach.ok){
+          const near=(p:{x:number;y:number})=>Math.min(...enemies.map(e=>manhattanDistance(p,e.cell)));
+          const step=[...reach.cells].filter(c=>c.cost>0 && near(c.cell)<near(actor.cell)).sort((a,b)=>near(a.cell)-near(b.cell))[0];
+          if(step) action={type:'move',unitId:actor.id,to:step.cell};
+        }
+      }
+      expect(await owner.commit(owner.read(),action?{kind:'command',command:action}:wait(state))).toBe('committed');
+    }
+    const victory=owner.read(), terminal=read();
+    expect(terminal.state.outcome).toBe('playerWin');
+    expect(victory.revision).toBe(first.revision+terminal.commands.length);
+    expect(replayCommandSequence(initial,terminal.commands,catalog)).toMatchObject({ok:true,state:terminal.state});
+    deny=DUNGEON_KEYS.primary;
+    expect(await owner.commit(victory,{kind:'settle-victory'})).toBe('unavailable');
+    expect(owner.read()).toBe(victory);
+    expect(read().reward).toBeNull();
+    deny=undefined;
+    expect(await Promise.all([owner.commit(victory,{kind:'settle-victory'}),owner.commit(victory,{kind:'settle-victory'})]))
+      .toEqual(['committed','stale']);
+    const settled=owner.read(), reward=read().reward;assert(reward);
+    expect(reward.loot).toMatchObject({id:request.descriptor.runId+':floor:1:reward:0:loot',quantity:1});
+    const origin=decodeClassFeatL10PlaytestSave(request.text);assert(origin);
+    const xp=HERO_PROGRESSION.awards[origin.world.floors[0].descriptor.encounters[request.slot].selection.kind];
+    expect(reward.xp).toEqual(origin.party.map(hero=>terminal.state.units.some(unit=>
+      unit.side==='player' && unit.defId===hero.heroId && unit.hp>0)?1820+xp:1820));
+    expect(reward.xp.some(total=>total>1820)).toBe(true);
+    expect(settled.revision).toBe(victory.revision+1);
+    expect(await owner.commit(settled,{kind:'settle-victory'})).toBe('invalid');
+    expect(owner.read()).toBe(settled);
   } finally {vi.unstubAllGlobals();}
 });
