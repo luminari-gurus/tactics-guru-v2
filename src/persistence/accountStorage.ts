@@ -115,7 +115,7 @@ export function createIsolatedAccountStorage(seed: AccountInventory = emptyAccou
   });
   const text = encodeAccountInventory(seed);
   if (text === null) throw new RangeError('Invalid account inventory seed');
-  if (seed.materials.length) bytes.set(ACCOUNT_INVENTORY_KEYS.primary, text);
+  if (seed.materials.length || seed.pickups.length) bytes.set(ACCOUNT_INVENTORY_KEYS.primary, text);
   return { storage: createAccountStorage('isolated', () => access, queueLock()), inspectBytes: () => new Map(bytes) };
 }
 
