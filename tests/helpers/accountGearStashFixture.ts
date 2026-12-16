@@ -95,9 +95,9 @@ export function createAccountGearStashFixture(initial: AccountInventory = emptyA
     if (!state) throw Error('Invalid fixture publication');
     return state;
   };
-  const publish = (state: StashFixtureState) => {
+  const publish = (state: StashFixtureState, expected: string) => {
     const text = encodeAccountGearStashTestOnly(state);
-    if (text === null || text.length > codeUnitBudget) return false;
+    if (text === null || text.length > codeUnitBudget || committed !== expected) return false;
     committed = text;
     return true;
   };
@@ -116,7 +116,7 @@ export function createAccountGearStashFixture(initial: AccountInventory = emptyA
         if (!checked) return invalid;
         offered.push(checked);
       }
-      const current = read(), recorded = current.deposits.find(entry => entry.runId === runId);
+      const expected = committed, current = read(), recorded = current.deposits.find(entry => entry.runId === runId);
       if (recorded) {
         const original = recorded.gear.map(({ itemId, rarity }) => ({ itemId, rarity }));
         return canonical(original) === canonical(offered)
@@ -126,17 +126,17 @@ export function createAccountGearStashFixture(initial: AccountInventory = emptyA
       const gear = offered.map((entry, index) => ({ ...entry, id: `g${current.nextStashId + index}` }));
       const state = { ...current, stash: [...current.stash, ...gear],
         nextStashId: current.nextStashId + gear.length, deposits: [...current.deposits, { runId, gear }] };
-      return publish(state)
+      return publish(state, expected)
         ? { ok: true, stashIds: gear.map(entry => entry.id), replayed: false }
         : { ok: false, reason: 'serialization' };
     },
     /** Ordinary account updates are scoped to F1/F2 fields, never stash or its proof. */
     mutateAccount(update: (account: AccountInventory) => AccountInventory): boolean {
-      const current = read(), pickups = current.account.pickups;
+      const expected = committed, current = read(), pickups = current.account.pickups;
       try {
         const account = readAccountInventory(update(structuredClone(current.account)));
         return account !== null && canonical(account.pickups.slice(0, pickups.length)) === canonical(pickups) &&
-          publish({ ...current, account });
+          publish({ ...current, account }, expected);
       } catch { return false; }
     },
   };

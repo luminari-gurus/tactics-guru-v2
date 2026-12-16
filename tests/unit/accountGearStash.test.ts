@@ -105,6 +105,22 @@ describe('disposable kept gear stash', () => {
     })).toBe(true);
     expect(fixture.load()).toEqual({ ...before, account: { ...before.account, materials: [{ materialId: ore, quantity: 2 }] } });
   });
+
+  it('refuses a stale generic publication after a nested deposit commits', () => {
+    const fixture = createAccountGearStashFixture();
+    deposit(fixture, 'run-a', [gear('rare')]);
+    let nestedBytes: string | undefined;
+    expect(fixture.mutateAccount(account => {
+      expect(deposit(fixture, 'run-b', [gear('epic')]).stashIds).toEqual(['g2']);
+      nestedBytes = fixture.inspectBytes();
+      const grant = grantMaterials(account, [{ materialId: ore, quantity: 1 }]); assert(grant.ok);
+      return grant.inventory;
+    })).toBe(false);
+    expect(fixture.inspectBytes()).toBe(nestedBytes);
+    expect(fixture.load()).toMatchObject({ account: { materials: [] }, nextStashId: 3,
+      deposits: [{ runId: 'run-a' }, { runId: 'run-b' }] });
+    expect(deposit(fixture, 'run-b', [gear('epic')])).toEqual({ ok: true, stashIds: ['g2'], replayed: true });
+  });
 });
 
 describe('disposable account inventory format 3', () => {
