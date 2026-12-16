@@ -4,7 +4,7 @@ import { BattleSession } from './BattleSession';
 import { stepDungeon, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../domain/dungeonSaveEnvelope';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
-import { createDungeonStorage, hasSavedDungeonDefeat, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
+import { createDungeonStorage, hasSavedDungeonDefeat, sameDungeonSlot, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
 import { dungeonRunRecord, type RunRecord } from '../domain/runRecords';
 import type { RunHistory } from './RunHistory';
 import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, type AcceptedBattle } from '../domain/runStats';
@@ -107,8 +107,11 @@ export class DungeonSession {
     return [this.boundaryError, message, this.ranked?.status, this.history?.status].filter(Boolean).join('. ');
   }
   onChange: (() => void) | null = null;
-  /** Account storage for crafting materials, resolved per claim so sign-in changes apply; null leaves materials on the ground. */
-  materialAccount: (() => AccountStorage | null) | null = null;
+  private materialAccount: (() => AccountStorage | null) | null = null;
+  /** Nonshipping fixture admission. No app route configures this provider. */
+  admitMaterialPickupTestOnly(resolve: (() => AccountStorage | null) | null) {
+    if (import.meta.env.DEV === true) this.materialAccount = resolve;
+  }
   private materialClaim: Promise<boolean> | null = null;
   onVictory: ((intent: DungeonAutoCollectIntent) => void) | null = null;
   completedBattle: unknown = null;
@@ -132,12 +135,12 @@ export class DungeonSession {
   get hasUnsavedProgress() { return !this.ended && this.storage !== null && (this.unsaved || !this.progressSaved); }
   /** Saving mode stays enabled while ordinary writes are pending or need recovery. */
   get savesProgress() { return !this.ended && this.storage !== null && !this.unsaved; }
-  private write(state: DungeonState) {
+  private write(state: DungeonState, expectedBackup = this.expectedBackup) {
     if (!this.storage) throw Error('Testing dungeons have no save storage');
     const storage = this.storage;
     if (storage.ended(state.id)) return { ok: false as const, reason: 'this dungeon has ended' };
     let result: ReturnType<typeof storage.save> = { ok: false, reason: 'ranked replay could not be saved' };
-    const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup)).ok;
+    const write = () => (result = storage.save(state, this.expectedPrimary, expectedBackup)).ok;
     if (this.ranked) this.ranked.save(state, write, () => storage.matchesRankedPrimary(this.expectedPrimary));
     else write();
     if (result.ok) {
@@ -379,44 +382,83 @@ export class DungeonSession {
     return this.materialClaim;
   }
   private async collectMaterialsNow(): Promise<boolean> {
-    const piles = dungeonMaterialPilesHere(this.current);
+    if (import.meta.env.DEV !== true) return false;
+    const source = this.current, primary = this.expectedPrimary, storage = this.storage;
+    const provider = this.materialAccount, piles = dungeonMaterialPilesHere(source);
     if (!piles.length || this.disposed || this.ended) return false;
-    const account = this.savesProgress ? this.materialAccount?.() ?? null : null;
-    if (!account) {
-      this.report(this.message, 'Crafting materials stay on the ground: they are kept only in saved, signed-out dungeons for now.');
+    const account = this.savesProgress && !this.ranked?.isActive ? provider?.() ?? null : null;
+    if (!account || account.source === 'profile') {
+      this.report(this.message, 'Crafting materials stay on the ground: pickup is not available for this dungeon.');
       return false;
     }
-    const claims: DungeonMaterialClaim[] = [], accepted: MaterialAmount[] = [], refused: MaterialAmount[] = [];
-    for (const loot of piles) {
-      let outcome: MaterialPickupResult | null = null;
-      const written = await account.mutate(inventory => {
-        const result = claimMaterialPickup(inventory, materialClaimKey(loot), remainingMaterials(loot));
-        if (!result.ok) throw Error(result.reason);
-        outcome = result;
-        return result.inventory;
-      });
-      const claimed = outcome as MaterialPickupResult | null;
-      if (!written.ok || !claimed?.ok) {
-        this.report(this.message, 'Crafting materials remain on the ground: account storage is unavailable. Step onto the pile again to retry.');
-        break;
-      }
-      claims.push({ lootId: loot.id, before: loot.materials!, refused: claimed.refused });
-      accepted.push(...claimed.accepted); refused.push(...claimed.refused);
-    }
-    if (!claims.length) return false;
-    return this.mutate(() => {
-      if (this.disposed || this.ended) return false;
-      const settled = settleDungeonMaterialPickup(this.current, claims);
-      if (!settled.ok) return false; // The pile changed meanwhile; its receipt replays on the next claim.
-      const saved = this.write(settled.state);
-      if (!saved.ok) {
-        this.report(this.message, 'Materials reached your account; the pile will update after Save recovery.');
-        return false;
-      }
-      this.current = settled.state;
-      this.report(this.message, materialPickupFeedback(accepted, refused));
-      return true;
-    }, false);
+    if (!storage || !this.serializeWrite || typeof primary !== 'string' || this.savedRevision !== source.revision) return false;
+    const held = new Promise<boolean>(resolve => {
+      // Never acquire a Dungeon lock from an account updater. Both Dungeon
+      // locks are held before queuing AccountStorage and through final CAS.
+      this.serializeWrite!(async () => {
+        try {
+          const sameOwner = () => !this.disposed && !this.ended && this.savesProgress && !this.ranked?.isActive &&
+            this.current === source && this.savedRevision === source.revision && this.expectedPrimary === primary &&
+            this.materialAccount === provider && provider?.() === account;
+          if (!sameOwner() || storage.endReceiptStatus(source.id) !== 'missing') return resolve(false);
+          const reviewed = storage.inspect();
+          if (inspectionIssue(reviewed) || reviewed.primary.status !== 'valid' || reviewed.primary.text !== primary ||
+              hashJson(reviewed.primary.state) !== hashJson(source) ||
+              this.expectedBackup && !sameDungeonSlot(reviewed.backup, this.expectedBackup)) return resolve(false);
+          const stillOwned = () => {
+            if (!sameOwner() || storage.endReceiptStatus(source.id) !== 'missing') return false;
+            const current = storage.inspect();
+            return sameDungeonSlot(current.primary,reviewed.primary) && sameDungeonSlot(current.backup,reviewed.backup);
+          };
+          const claims: DungeonMaterialClaim[] = [], accepted: MaterialAmount[] = [], refused: MaterialAmount[] = [];
+          let note = '';
+          for (const loot of piles) {
+            if (!stillOwned()) break;
+            let outcome: MaterialPickupResult | null = null;
+            const written = await account.mutate(inventory => {
+              // The account lock can be queued while auth, the tab or the
+              // retained primary changes. A denied callback must not write.
+              if (!stillOwned()) throw Error('Material pickup no longer owns this save');
+              const result = claimMaterialPickup(inventory, materialClaimKey(loot), remainingMaterials(loot));
+              outcome = result;
+              return result.ok ? result.inventory : inventory;
+            });
+            const claimed = outcome as MaterialPickupResult | null;
+            if (!written.ok || !claimed?.ok) {
+              note = claimed && !claimed.ok && claimed.reason === 'receiptCapacity'
+                ? 'Pickup receipt limit reached. Materials remain on the ground.'
+                : 'Crafting materials remain on the ground. Review saved progress before retrying.';
+              break;
+            }
+            refused.push(...claimed.refused);
+            if (!claimed.accepted.length) continue; // No account write or Dungeon backup rotation for no-fit.
+            claims.push({ lootId: loot.id, before: loot.materials!, refused: claimed.refused });
+            accepted.push(...claimed.accepted);
+          }
+          const feedback = [materialPickupFeedback(accepted, refused),note].filter(Boolean).join(' ');
+          if (!claims.length) {
+            if (feedback && !this.disposed) this.report(this.message,feedback);
+            return resolve(false);
+          }
+          if (!stillOwned()) return resolve(false); // Preserve the committed receipt for its exact retry.
+          const settled = settleDungeonMaterialPickup(source,claims);
+          if (!settled.ok) return resolve(false);
+          const saved = this.write(settled.state,reviewed.backup);
+          if (!saved.ok) {
+            this.report(this.message,'Materials reached your account; the pile will update after Save recovery.');
+            return resolve(false);
+          }
+          this.current = settled.state;
+          this.report(this.message,feedback);
+          resolve(true);
+        } catch {
+          if (!this.disposed) this.report(this.message,'Crafting materials remain on the ground. Review saved progress before retrying.');
+          resolve(false);
+        }
+      }, () => resolve(false), { waitForPrimary: false });
+    });
+    this.pendingWrite = held;
+    return held;
   }
   step(command: ExplorationCommand) { return this.mutate(() => this.stepNow(command), false, !this.unsaved); }
   private stepNow(command: ExplorationCommand) {

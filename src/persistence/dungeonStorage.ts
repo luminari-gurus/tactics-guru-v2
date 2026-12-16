@@ -604,13 +604,13 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
 // primary immediately after the first document releases the Web Lock.
 let localWrites = Promise.resolve();
 export function serializeBrowserDungeonWrite(
-  task: () => void,
+  task: () => void | Promise<void>,
   unavailable: (contended?: boolean) => void,
   options?: { waitForPrimary?: boolean },
 ) {
   // Only lock acquisition failures mean unavailable; a task that started owns its own errors.
   let started = false;
-  const run = () => { started = true; task(); };
+  const run = () => { started = true; return task(); };
   localWrites = localWrites.then(async () => {
     const locks = navigator.locks;
     if (!locks) { unavailable(); return; }
@@ -618,7 +618,7 @@ export function serializeBrowserDungeonWrite(
       if (!admission) { unavailable(true); return; }
       if (options?.waitForPrimary === false) {
         await locks.request(DUNGEON_KEYS.primary, { ifAvailable: true }, lock => {
-          if (!lock) unavailable(true); else run();
+          if (!lock) unavailable(true); else return run();
         });
         return;
       }
