@@ -41,7 +41,7 @@ describe('local account storage', () => {
     const m = memory(), store = createLocalAccountStorage(() => m, direct);
     await store.mutate(grant(2));
     const before = new Map(m.data);
-    expect(await store.mutate(inventory => ({ pickups: [], materials: [{ materialId: ore, quantity: materialQuantity(inventory, ore) + 98 }] })))
+    expect(await store.mutate(inventory => ({ pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: materialQuantity(inventory, ore) + 98 }] })))
       .toEqual({ ok: false, reason: 'invalid' });
     expect(await store.mutate(inventory => { const r = spendMaterials(inventory, [{ materialId: ore, quantity: 3 }]); if (!r.ok) throw Error(r.reason); return r.inventory; }))
       .toEqual({ ok: false, reason: 'invalid' });
@@ -49,7 +49,7 @@ describe('local account storage', () => {
   });
 
   it('fails closed on corrupt, foreign or future-format bytes and never rewrites them or other saves', async () => {
-    const body = { kind: 'tactics-guru/account-inventory', format: 3, inventory: emptyAccountInventory() };
+    const body = { kind: 'tactics-guru/account-inventory', format: 4, inventory: emptyAccountInventory() };
     for (const bad of ['broken', JSON.stringify({ ...body, digest: hashJson(body) }), 'x'.repeat(40_000)]) {
       const m = memory();
       m.data.set(ACCOUNT_INVENTORY_KEYS.primary, bad); m.data.set('tactics-guru:phaser:dungeon:primary:v1', 'keep');
@@ -175,7 +175,7 @@ describe('isolated account storage', () => {
   });
 
   it('rejects an invalid seed', () => {
-    expect(() => createIsolatedAccountStorage({ pickups: [], materials: [{ materialId: ore, quantity: 100 }] })).toThrow(RangeError);
+    expect(() => createIsolatedAccountStorage({ pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: 100 }] })).toThrow(RangeError);
   });
 });
 

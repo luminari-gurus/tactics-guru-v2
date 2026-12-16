@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from 'vitest';
 import type { MaterialId } from '../../src/content/craftingMaterials';
-import { ACCOUNT_INVENTORY_SAVE_KIND, claimMaterialPickup, decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, grantMaterials,
+import { ACCOUNT_INVENTORY_FORMAT, ACCOUNT_INVENTORY_SAVE_KIND, claimMaterialPickup, decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, grantMaterials,
   materialQuantity, PICKUP_RECEIPT_LIMIT, readAccountInventory, type AccountInventory } from '../../src/domain/accountInventory';
 import { hashJson } from '../../src/domain/contentIdentity';
 import { createLocalAccountStorage, type AccountLock } from '../../src/persistence/accountStorage';
@@ -63,7 +63,7 @@ describe('account inventory format 2', () => {
     expect(decodeAccountInventory(encodeAccountInventory(withReceipt)!)).toEqual({ ok: true, inventory: withReceipt });
     const v1Body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: 1, inventory: { materials: [{ materialId: ore, quantity: 4 }] } };
     expect(decodeAccountInventory(JSON.stringify({ ...v1Body, digest: hashJson(v1Body) })))
-      .toEqual({ ok: true, inventory: { materials: [{ materialId: ore, quantity: 4 }], pickups: [] } });
+      .toEqual({ ok: true, inventory: { ...emptyAccountInventory(), materials: [{ materialId: ore, quantity: 4 }] } });
     const v1WithReceipts = { ...v1Body, inventory: { ...v1Body.inventory, pickups: [] } };
     expect(decodeAccountInventory(JSON.stringify({ ...v1WithReceipts, digest: hashJson(v1WithReceipts) }))).toEqual({ ok: false, reason: 'invalid' });
   });
@@ -73,17 +73,17 @@ describe('account inventory format 2', () => {
     for (const pickups of [[r, r], [{ key: key(), accepted: [] }], [{ key: 'bad key', accepted: pile }],
       Array.from({ length: PICKUP_RECEIPT_LIMIT + 1 }, (_, i) => ({ key: `k${i}`, accepted: pile })),
       [{ key: key(), accepted: [{ materialId: ore, quantity: 100 }] }], [{ key: key(), accepted: [...pile].reverse() }]])
-      expect(readAccountInventory({ materials: [], pickups }), JSON.stringify(pickups).slice(0, 80)).toBeNull();
+      expect(readAccountInventory({ ...emptyAccountInventory(), pickups }), JSON.stringify(pickups).slice(0, 80)).toBeNull();
   });
 
-  it('upgrades a stored format 1 save to format 2 on the first write', async () => {
+  it('upgrades a stored format 1 save to the current format on the first write', async () => {
     const data = new Map<string, string>(), direct: AccountLock = async action => action();
     const v1Body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: 1, inventory: { materials: [{ materialId: ore, quantity: 4 }] } };
     data.set('tactics-guru:account:inventory:primary:v1', JSON.stringify({ ...v1Body, digest: hashJson(v1Body) }));
     const store = createLocalAccountStorage(() => ({ getItem: k => data.get(k) ?? null, setItem: (k, v) => { data.set(k, v); }, removeItem: k => { data.delete(k); } }), direct);
     expect(await store.mutate(inventory => claim(inventory).inventory)).toEqual({ ok: true });
     const primary = JSON.parse(data.get('tactics-guru:account:inventory:primary:v1')!);
-    expect(primary.format).toBe(2);
+    expect(primary.format).toBe(ACCOUNT_INVENTORY_FORMAT);
     expect(primary.inventory.pickups).toHaveLength(1);
     expect(JSON.parse(data.get('tactics-guru:account:inventory:backup:v1')!).format).toBe(1);
   });
