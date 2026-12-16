@@ -130,10 +130,11 @@ describe('run isolation', () => {
     expect(encodeAccountInventory(inventory)).toBe(before);
   });
 
+  // Loot tables and catalog ids may appear on dungeon piles (#890); the account aggregate itself may not.
   it('keeps dungeon/run domain and save code free of account inventory imports', () => {
     const files = readdirSync('src/domain').filter(f => /^(dungeon|run)\w*\.ts$/.test(f)).map(f => `src/domain/${f}`);
     expect(files.length).toBeGreaterThan(4);
-    for (const file of files) expect(readFileSync(file, 'utf8'), file).not.toMatch(/accountInventory|craftingMaterials/);
+    for (const file of files) expect(readFileSync(file, 'utf8'), file).not.toMatch(/accountInventory/);
   });
 });
 

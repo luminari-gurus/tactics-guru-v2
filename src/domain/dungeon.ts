@@ -26,6 +26,8 @@ import { encounterHpLimit } from './effects';
 import { draughtHealing, enterWithDraughts, matchesDraughtStock } from './draughts';
 import { boundedStat, dungeonEncountersRemaining, freshRunStats, readRunStats, type RunStats } from './runStats';
 import { nextUint32, seedRng } from './rng';
+import { MATERIAL_LOOT_TABLE_VERSION, rollMaterialLoot } from './materialLoot';
+import type { MaterialId } from '../content/craftingMaterials';
 import { HEAL_GOBLIN_CAST_LIMIT, UINT32_RANGE } from './constants';
 
 export interface FloorDescriptor {
@@ -37,7 +39,12 @@ export interface FloorDescriptor {
 export interface DungeonLoot {
   readonly id: string; readonly slot: number; readonly rewardIndex: number; readonly cell: number;
   readonly itemId: ItemId; readonly quantity: 1; readonly remaining: 0 | 1;
+  /** Crafting materials on the same pile (#890). Present exactly when the dungeon has `materialLoot`. */
+  readonly materials?: readonly DungeonMaterialPile[];
 }
+export interface DungeonMaterialPile { readonly materialId: MaterialId; readonly quantity: number; readonly remaining: number }
+/** Victories also drop biome crafting materials from this versioned table. Absent on older dungeons. */
+export const DUNGEON_MATERIAL_LOOT = MATERIAL_LOOT_TABLE_VERSION;
 export interface DungeonFloor {
   readonly descriptor: FloorDescriptor; readonly position: number; readonly completed: number; readonly exploration: Exploration;
   /** Depleted records remain authoritative so a revisit cannot recreate a reward. */
@@ -50,6 +57,7 @@ export const DUNGEON_VICTORY_RECOVERY = 'quarter-missing-hp-revive-at-one-v2';
 export interface DungeonState {
   readonly stats?: RunStats;
   readonly victoryRecovery?: typeof SURVIVOR_VICTORY_RECOVERY | typeof DUNGEON_VICTORY_RECOVERY;
+  readonly materialLoot?: typeof DUNGEON_MATERIAL_LOOT;
   readonly encounterPolicy: DungeonEncounterPolicy;
   readonly id: string; readonly seed: number; readonly revision: number; readonly depth: number;
   readonly floors: readonly DungeonFloor[]; readonly party: readonly RunHero[]; readonly ownership: ItemOwnership;
@@ -105,7 +113,7 @@ function admissionKey(seed: number, selection: EncounterSelection, battlefield: 
 // Only normalized descriptors enter this cache. Historical encounters must still
 // resolve their battlefield geometry the first time their floor becomes current.
 const checkedDescriptors = new WeakMap<FloorDescriptor, { seed: number; policy: DungeonEncounterPolicy; current: boolean }>();
-const checkedFloors = new WeakMap<DungeonFloor, { id: string; seed: number; policy: DungeonEncounterPolicy; current: boolean }>();
+const checkedFloors = new WeakMap<DungeonFloor, { id: string; seed: number; policy: DungeonEncounterPolicy; current: boolean; materials: boolean }>();
 function freezeDungeonParts(value: object): void {
   if (checkedDescriptors.has(value as FloorDescriptor)) return;
   for (const part of Object.values(value)) {
@@ -213,6 +221,12 @@ export function dungeonLootReward(s: Pick<DungeonState, 'id' | 'seed' | 'depth'>
   return { id: `${s.id}:floor:${s.depth}:reward:${rewardIndex}:loot`, slot, rewardIndex, cell,
     itemId: items[Math.floor(draw.value * items.length / UINT32_RANGE)], quantity: 1, remaining: 1 };
 }
+/** The seeded material drops for one victory on a floor, all still on the pile. Never reads battle RNG. */
+export function dungeonMaterialLoot(s: Pick<DungeonState, 'seed'> & { readonly depth: number }, descriptor: Pick<FloorDescriptor, 'biome'>, rewardIndex: number): DungeonMaterialPile[] {
+  const biome = BIOMES.find(entry => entry.version === descriptor.biome);
+  if (!biome) throw new RangeError('Unknown floor biome');
+  return rollMaterialLoot({ seed: s.seed, depth: s.depth, rewardIndex, biome: biome.id }).map(drop => ({ ...drop, remaining: drop.quantity }));
+}
 function projectedLootPickup(s: DungeonGroundView, cell: number) {
   const floor = floorAtDepth(s), cleared = clearedDungeonSlots(floor);
   let ownership = s.ownership;
@@ -297,9 +311,12 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
   const tracked = typeof input === 'object' && input !== null && Object.hasOwn(input, 'stats');
   const entered = typeof input === 'object' && input !== null && Object.hasOwn(input, 'encounterEntry');
   const recovery = typeof input === 'object' && input !== null && Object.hasOwn(input, 'victoryRecovery');
+  const materialLoot = typeof input === 'object' && input !== null && Object.hasOwn(input, 'materialLoot');
   if (!hasShape(input, ['id','seed','revision','depth','floors','party','ownership','phase','offer','activeBattle','battlefield', 'encounterPolicy',
-    ...(tracked ? ['stats'] : []), ...(entered ? ['encounterEntry'] : []), ...(recovery ? ['victoryRecovery'] : [])]) ||
+    ...(tracked ? ['stats'] : []), ...(entered ? ['encounterEntry'] : []), ...(recovery ? ['victoryRecovery'] : []), ...(materialLoot ? ['materialLoot'] : [])]) ||
     recovery && input.victoryRecovery !== SURVIVOR_VICTORY_RECOVERY && input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY ||
+    // Material drops ship only with current victory recovery and ground loot.
+    materialLoot && (input.materialLoot !== DUNGEON_MATERIAL_LOOT || !recovery) ||
     typeof input.id !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(input.id) || !seedOk(input.seed) || !safeCount(input.revision) || !safeCount(input.depth, 1) ||
     !isDenseArray(input.floors, MAX_DUNGEON_FLOORS) || !input.floors.length || input.depth > input.floors.length || !isDenseArray(input.party, 3) || input.party.length !== 3) return fail('invalidState');
   const stats = tracked ? readRunStats(input.stats) : null;
@@ -312,7 +329,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
     const current = i + 1 === input.depth;
     const floorContext = items === dungeonContent.items ? checkedFloors.get(f as DungeonFloor) : undefined;
     if (floorContext?.id === input.id && floorContext.seed === input.seed && floorContext.policy === policy &&
-        floorContext.current === current) {
+        floorContext.current === current && floorContext.materials === materialLoot) {
       const floor = f as DungeonFloor;
       if (floor.descriptor.depth !== i + 1 || i < input.floors.length - 1 && dungeonEncountersRemaining(floor) > 0) return fail('invalidFloor');
       if (policy !== LEGACY_ENCOUNTER_POLICY && i > 0 && floor.descriptor.biome === floors[i - 1].descriptor.biome) return fail('invalidBiomeProgression');
@@ -394,7 +411,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
       if (!isDenseArray(f.loot, count) || exploration.version !== 'exploration-v2') return fail('invalidLoot');
       loot = [];
       for (const record of f.loot) {
-        if (!hasShape(record, ['id','slot','rewardIndex','cell','itemId','quantity','remaining']) ||
+        if (!hasShape(record, ['id','slot','rewardIndex','cell','itemId','quantity','remaining', ...(materialLoot ? ['materials'] : [])]) ||
             !safeCount(record.slot) || !exploration.cleared!.includes(record.slot) ||
             !safeCount(record.rewardIndex) || record.rewardIndex >= f.completed ||
             loot.some(previous => previous.slot === record.slot || previous.rewardIndex >= (record.rewardIndex as number)) ||
@@ -402,15 +419,29 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
             (record.remaining !== 0 && record.remaining !== 1)) return fail('invalidLoot');
         const expected = dungeonLootReward({ id: input.id, seed: input.seed, depth: i + 1 }, record.rewardIndex, record.slot, record.cell);
         if (record.id !== expected.id || record.itemId !== expected.itemId || record.quantity !== 1 || !Object.hasOwn(items, expected.itemId)) return fail('invalidLoot');
-        loot.push({ ...expected, remaining: record.remaining });
+        if (!materialLoot) { loot.push({ ...expected, remaining: record.remaining }); continue; }
+        const rolled = dungeonMaterialLoot({ seed: input.seed, depth: i + 1 }, descriptor, record.rewardIndex);
+        if (!isDenseArray(record.materials, rolled.length) || record.materials.length !== rolled.length) return fail('invalidLoot');
+        const materials: DungeonMaterialPile[] = [];
+        for (let m = 0; m < rolled.length; m++) {
+          const pile = record.materials[m];
+          if (!hasShape(pile, ['materialId','quantity','remaining']) || pile.materialId !== rolled[m].materialId || pile.quantity !== rolled[m].quantity ||
+              !safeCount(pile.remaining) || pile.remaining > rolled[m].quantity) return fail('invalidLoot');
+          materials.push({ ...rolled[m], remaining: pile.remaining });
+        }
+        loot.push({ ...expected, remaining: record.remaining, materials });
       }
     }
+    // Every material-enabled clear is a contact victory. Unique cleared slots
+    // and strictly increasing in-range ordinals require exactly one row per
+    // completion, including fully collected rows.
+    if (materialLoot && (loot?.length ?? 0) !== f.completed) return fail('invalidLoot');
     const floor = { descriptor, position: f.position, completed: f.completed, exploration, ...(loot ? { loot } : {}) } as DungeonFloor;
     if (i < input.floors.length - 1 && dungeonEncountersRemaining(floor) > 0) return fail('invalidFloor');
     if (items === dungeonContent.items) {
       freezeDungeonParts(floor);
       rememberCanonicalEncoding(floor);
-      checkedFloors.set(floor, { id: input.id, seed: input.seed, policy, current });
+      checkedFloors.set(floor, { id: input.id, seed: input.seed, policy, current, materials: materialLoot });
     }
     floors.push(floor);
   }
@@ -443,6 +474,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
   const state = { ...input, ...(stats ? { stats } : {}), encounterPolicy: policy, floors, party, ownership: owned.ownership } as unknown as DungeonState;
   const slot = dungeonSlot(state), alive = party.some(h => h.hp > 0);
   if ((state.phase === 'defeat') === alive || state.phase === 'battle' && slot === currentFloor(state).descriptor.encounters.length ||
+    materialLoot && (state.phase === 'reward' || state.phase === 'battle' && !entered) ||
     state.phase === 'reward' && (slot < 1 || currentFloor(state).loot?.some(loot => loot.rewardIndex === slot - 1)) ||
     state.phase !== 'reward' && state.offer !== null) return fail('invalidPhase');
   const offer = state.phase === 'reward' ? readRewardOffer(state.offer, dungeonRewardBoundary(state), items) : null;
@@ -511,6 +543,7 @@ export function travelDungeon(s: DungeonState, direction: 'ascend' | 'descend', 
 }
 export function startDungeonBattle(s: DungeonState, destination?: number): DungeonResult {
   if (s.phase !== 'ready') return fail('wrongPhase');
+  if (s.materialLoot && destination === undefined) return fail('remoteEncounter');
   const f = currentFloor(s), map = floorMap(f.descriptor);
   // The no-destination path only resumes a legacy occupied-cell boundary. It
   // cannot recover an origin and must not manufacture an interrupted movement.
@@ -566,11 +599,12 @@ function completedDungeonFloor(floor: DungeonFloor, slot: number, mode: 'contact
     exploration: { ...exploration, cleared: [...exploration.cleared!, slot].sort((a, b) => a - b), active: mode === 'reward' ? slot : null } };
 }
 /** Project world effects of an already adjudicated contact victory. The caller verifies the contact and outcome. */
-export function planDungeonContactVictory(s: DungeonFloorView & Pick<DungeonState, 'id' | 'seed'>,
+export function planDungeonContactVictory(s: DungeonFloorView & Pick<DungeonState, 'id' | 'seed' | 'materialLoot'>,
   entry: Pick<DungeonEncounterEntry, 'contact' | 'slot'>): Pick<DungeonFloorView, 'floors'> {
   const floors = [...s.floors], floor = floorAtDepth(s);
   const completed = completedDungeonFloor(floor, entry.slot, 'contact');
-  const loot = dungeonLootReward(s, floor.completed, entry.slot, entry.contact);
+  const item = dungeonLootReward(s, floor.completed, entry.slot, entry.contact);
+  const loot = s.materialLoot ? { ...item, materials: dungeonMaterialLoot(s, floor.descriptor, floor.completed) } : item;
   floors[s.depth - 1] = { ...completed, loot: [...(floor.loot ?? []), loot] };
   return { floors };
 }
