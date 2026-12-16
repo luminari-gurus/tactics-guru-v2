@@ -1,5 +1,5 @@
 import { canonical } from '../domain/contentIdentity';
-import { decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, hasGearState, type AccountInventory } from '../domain/accountInventory';
+import { decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, type AccountInventory } from '../domain/accountInventory';
 import type { AppEntry } from '../app/routes';
 import type { RunStorageAccess, RunStorageProvider } from './runStorage';
 
@@ -27,11 +27,6 @@ export const ACCOUNT_INVENTORY_KEYS = {
   receiptFence: 'tactics-guru:account:inventory:receipt-fence:v1',
 } as const;
 const RECEIPT_FENCE = 'pickup-receipts-required:v1';
-/**
- * Accounts holding pickup receipts or any stash state (#892) need the fence: a missing or older primary must then
- * fail closed instead of silently reviving an earlier inventory without that gear or those receipts.
- */
-const fenced = (inventory: AccountInventory) => inventory.pickups.length > 0 || hasGearState(inventory);
 export type AccountLock = (action: () => AccountWrite | AccountLoad) => Promise<AccountWrite | AccountLoad>;
 
 type Slot = { readonly status: 'missing' | 'unavailable'; readonly text: null }
@@ -72,11 +67,11 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
     if (unavailable(review)) return { ok: false, reason: 'unavailable' };
     if (review.primary.status === 'invalid' || review.backup.status === 'invalid') return { ok: false, reason: 'recoveryRequired' };
     if (review.fence!==null && (review.fence!==RECEIPT_FENCE ||
-        review.primary.status!=='valid' || !fenced(review.primary.inventory)))
+        review.primary.status!=='valid' || !review.primary.inventory.pickups.length))
       return { ok: false, reason: 'recoveryRequired' };
     if (review.primary.status === 'valid') {
       const receipts = review.primary.inventory.pickups;
-      if (fenced(review.primary.inventory) && review.fence !== RECEIPT_FENCE) return { ok: false, reason: 'recoveryRequired' };
+      if (receipts.length && review.fence !== RECEIPT_FENCE) return { ok: false, reason: 'recoveryRequired' };
       if (review.backup.status === 'valid') {
         const previous = review.backup.inventory.pickups;
         // A backup can predate the first grant. Any receipts it does contain
@@ -112,9 +107,7 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
       const text = encodeAccountInventory(after);
       if (text === null) return { ok: false, reason: 'invalid' };
       // Generic account mutations must not erase or rewrite possible retry identities.
-      // Stash ids are never reused, so the next id never goes back.
-      if (after.pickups.length < receiptCount || canonical(after.pickups.slice(0, receiptCount)) !== previousReceipts ||
-          after.nextStashId < loaded.inventory.nextStashId)
+      if (after.pickups.length < receiptCount || canonical(after.pickups.slice(0, receiptCount)) !== previousReceipts)
         return { ok: false, reason: 'invalid' };
       const current = inspect(storage);
       // Missing and unreadable slots both carry null text; only a successful read can confirm absence.
@@ -130,7 +123,7 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
       try {
         // Write and verify the sticky fence before a receipt can commit. The
         // existing backup may be format 1 even after that first grant succeeds.
-        if (fenced(after) && review.fence!==RECEIPT_FENCE) {
+        if (after.pickups.length && review.fence!==RECEIPT_FENCE) {
           storage.setItem(ACCOUNT_INVENTORY_KEYS.receiptFence,RECEIPT_FENCE);
           if (storage.getItem(ACCOUNT_INVENTORY_KEYS.receiptFence)!==RECEIPT_FENCE)
             return { ok: false, reason: 'uncertain' };
@@ -139,7 +132,7 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
         if (storage.getItem(ACCOUNT_INVENTORY_KEYS.backup) !== backup) return { ok: false, reason: 'uncertain' };
         storage.setItem(ACCOUNT_INVENTORY_KEYS.primary, text);
         if (storage.getItem(ACCOUNT_INVENTORY_KEYS.primary) !== text || storage.getItem(ACCOUNT_INVENTORY_KEYS.backup) !== backup ||
-            fenced(after) && storage.getItem(ACCOUNT_INVENTORY_KEYS.receiptFence)!==RECEIPT_FENCE)
+            after.pickups.length && storage.getItem(ACCOUNT_INVENTORY_KEYS.receiptFence)!==RECEIPT_FENCE)
           return { ok: false, reason: 'uncertain' };
         return { ok: true };
       } catch { return { ok: false, reason: 'uncertain' }; }
@@ -162,8 +155,8 @@ export function createIsolatedAccountStorage(seed: AccountInventory = emptyAccou
   });
   const text = encodeAccountInventory(seed);
   if (text === null) throw new RangeError('Invalid account inventory seed');
-  if (canonical(seed) !== canonical(emptyAccountInventory())) bytes.set(ACCOUNT_INVENTORY_KEYS.primary, text);
-  if (fenced(seed)) bytes.set(ACCOUNT_INVENTORY_KEYS.receiptFence, RECEIPT_FENCE);
+  if (seed.materials.length || seed.pickups.length) bytes.set(ACCOUNT_INVENTORY_KEYS.primary, text);
+  if (seed.pickups.length) bytes.set(ACCOUNT_INVENTORY_KEYS.receiptFence, RECEIPT_FENCE);
   return { storage: createAccountStorage('isolated', () => access, queueLock()), inspectBytes: () => new Map(bytes) };
 }
 

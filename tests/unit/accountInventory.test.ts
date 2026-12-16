@@ -55,7 +55,7 @@ describe('account inventory', () => {
     const start = deepFreeze(grantMaterials(emptyAccountInventory(), [{ materialId: ore, quantity: 95 }]));
     expect(start.ok).toBe(true); if (!start.ok) return;
     const granted = grantMaterials(start.inventory, [{ materialId: ore, quantity: 3 }, { materialId: ore, quantity: 4 }, { materialId: dust, quantity: 2 }]);
-    expect(granted).toEqual({ ok: true, inventory: { pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: dust, quantity: 2 }, { materialId: ore, quantity: 99 }] },
+    expect(granted).toEqual({ ok: true, inventory: { pickups: [], materials: [{ materialId: dust, quantity: 2 }, { materialId: ore, quantity: 99 }] },
       accepted: [{ materialId: dust, quantity: 2 }, { materialId: ore, quantity: 4 }], refused: [{ materialId: ore, quantity: 3 }] });
     if (!granted.ok) return;
     const full = grantMaterials(granted.inventory, [{ materialId: ore, quantity: 1 }]);
@@ -70,21 +70,21 @@ describe('account inventory', () => {
   it('accepts large safe-integer grants and reports every overflowing unit', () => {
     for (const quantity of [397, Number.MAX_SAFE_INTEGER]) {
       expect(grantMaterials(emptyAccountInventory(), [{ materialId: ore, quantity }])).toEqual({
-        ok: true, inventory: { pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: 99 }] },
+        ok: true, inventory: { pickups: [], materials: [{ materialId: ore, quantity: 99 }] },
         accepted: [{ materialId: ore, quantity: 99 }], refused: [{ materialId: ore, quantity: quantity - 99 }],
       });
     }
-    const inventory = deepFreeze({ pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: 95 }] });
+    const inventory = deepFreeze({ pickups: [], materials: [{ materialId: ore, quantity: 95 }] });
     const granted = grantMaterials(inventory, [{ materialId: ore, quantity: Number.MAX_SAFE_INTEGER - 1 }, { materialId: ore, quantity: 1 }]);
     expect(granted).toEqual({
-      ok: true, inventory: { pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: 99 }] },
+      ok: true, inventory: { pickups: [], materials: [{ materialId: ore, quantity: 99 }] },
       accepted: [{ materialId: ore, quantity: 4 }], refused: [{ materialId: ore, quantity: Number.MAX_SAFE_INTEGER - 4 }],
     });
     expect(owned(inventory)).toEqual({ [ore]: 95 });
   });
 
   it('rejects unsafe quantities and duplicate totals atomically, but treats large safe costs as insufficient', () => {
-    const inventory = deepFreeze({ pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: dust, quantity: 1 }, { materialId: ore, quantity: 4 }] });
+    const inventory = deepFreeze({ pickups: [], materials: [{ materialId: dust, quantity: 1 }, { materialId: ore, quantity: 4 }] });
     for (const bad of [
       [{ materialId: dust, quantity: 1 }, { materialId: ore, quantity: Number.MAX_SAFE_INTEGER + 1 }],
       [{ materialId: dust, quantity: 1 }, { materialId: ore, quantity: Number.MAX_SAFE_INTEGER }, { materialId: ore, quantity: 1 }],
@@ -104,16 +104,16 @@ describe('account inventory', () => {
     expect(spendMaterials(inventory, [{ materialId: dust, quantity: 1 }])).toEqual({ ok: false, reason: 'insufficient' });
     expect(spendMaterials(inventory, [{ materialId: ore, quantity: 0 }])).toEqual({ ok: false, reason: 'invalidSpend' });
     const spent = spendMaterials(inventory, [{ materialId: ore, quantity: 3 }, { materialId: reed, quantity: 2 }]);
-    expect(spent).toEqual({ ok: true, inventory: { pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: 2 }] } });
+    expect(spent).toEqual({ ok: true, inventory: { pickups: [], materials: [{ materialId: ore, quantity: 2 }] } });
     expect(owned(inventory)).toEqual({ [ore]: 5, [reed]: 2 });
   });
 
   it('reads only canonical, known, in-range stacks', () => {
-    expect(readAccountInventory({ pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: dust, quantity: 1 }, { materialId: ore, quantity: 99 }] })).not.toBeNull();
-    for (const bad of [{ pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: 1 }, { materialId: dust, quantity: 1 }] },
-      { pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: 1 }, { materialId: ore, quantity: 1 }] },
-      { pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: 100 }] }, { pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: 0 }] },
-      { pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: 'material:nope', quantity: 1 }] }, { pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [], runId: 'r' }, null, []])
+    expect(readAccountInventory({ pickups: [], materials: [{ materialId: dust, quantity: 1 }, { materialId: ore, quantity: 99 }] })).not.toBeNull();
+    for (const bad of [{ pickups: [], materials: [{ materialId: ore, quantity: 1 }, { materialId: dust, quantity: 1 }] },
+      { pickups: [], materials: [{ materialId: ore, quantity: 1 }, { materialId: ore, quantity: 1 }] },
+      { pickups: [], materials: [{ materialId: ore, quantity: 100 }] }, { pickups: [], materials: [{ materialId: ore, quantity: 0 }] },
+      { pickups: [], materials: [{ materialId: 'material:nope', quantity: 1 }] }, { pickups: [], materials: [], runId: 'r' }, null, []])
       expect(readAccountInventory(bad), JSON.stringify(bad)).toBeNull();
   });
 });
@@ -147,7 +147,7 @@ describe('account inventory envelope', () => {
     expect(JSON.parse(text)).toMatchObject({ kind: ACCOUNT_INVENTORY_SAVE_KIND, format: 1 });
     expect(decodeAccountInventory(text)).toEqual({ ok: true, inventory: sample });
     expect(decodeAccountInventory(encodeAccountInventory(emptyAccountInventory())!)).toEqual({ ok: true, inventory: emptyAccountInventory() });
-    expect(encodeAccountInventory({ pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: 100 }] })).toBeNull();
+    expect(encodeAccountInventory({ pickups: [], materials: [{ materialId: ore, quantity: 100 }] })).toBeNull();
   });
 
   it('round-trips a full inventory of the maximum-sized catalog with maximum-length ids', () => {
@@ -179,7 +179,7 @@ describe('account inventory envelope', () => {
     expect(decodeAccountInventory('x'.repeat(40_000))).toEqual({ ok: false, reason: 'corrupt' });
     expect(decodeAccountInventory(sign({ ...body, kind: 'tactics-guru/records' }))).toEqual({ ok: false, reason: 'unknownKind' });
     expect(decodeAccountInventory(sign({ ...body, format: ACCOUNT_INVENTORY_FORMAT + 1 }))).toEqual({ ok: false, reason: 'unknownFormat' });
-    expect(decodeAccountInventory(sign({ ...body, inventory: { pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: 100 }] } })))
+    expect(decodeAccountInventory(sign({ ...body, inventory: { pickups: [], materials: [{ materialId: ore, quantity: 100 }] } })))
       .toEqual({ ok: false, reason: 'invalid' });
   });
 });

@@ -1,7 +1,6 @@
 import { assert, describe, expect, it, vi } from 'vitest';
 import type { MaterialId } from '../../src/content/craftingMaterials';
-import type { ItemId } from '../../src/content/itemTypes';
-import { claimMaterialPickup, depositKeptGear, emptyAccountInventory, encodeAccountInventory, grantMaterials, materialQuantity, spendMaterials, type AccountInventory } from '../../src/domain/accountInventory';
+import { claimMaterialPickup, emptyAccountInventory, encodeAccountInventory, grantMaterials, materialQuantity, spendMaterials, type AccountInventory } from '../../src/domain/accountInventory';
 import { hashJson } from '../../src/domain/contentIdentity';
 import { resolveAppEntry } from '../../src/app/routes';
 import { ACCOUNT_INVENTORY_KEYS, accountStorageForEntry, createIsolatedAccountStorage, createLocalAccountStorage,
@@ -42,7 +41,7 @@ describe('local account storage', () => {
     const m = memory(), store = createLocalAccountStorage(() => m, direct);
     await store.mutate(grant(2));
     const before = new Map(m.data);
-    expect(await store.mutate(inventory => ({ pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: materialQuantity(inventory, ore) + 98 }] })))
+    expect(await store.mutate(inventory => ({ pickups: [], materials: [{ materialId: ore, quantity: materialQuantity(inventory, ore) + 98 }] })))
       .toEqual({ ok: false, reason: 'invalid' });
     expect(await store.mutate(inventory => { const r = spendMaterials(inventory, [{ materialId: ore, quantity: 3 }]); if (!r.ok) throw Error(r.reason); return r.inventory; }))
       .toEqual({ ok: false, reason: 'invalid' });
@@ -50,7 +49,7 @@ describe('local account storage', () => {
   });
 
   it('fails closed on corrupt, foreign or future-format bytes and never rewrites them or other saves', async () => {
-    const body = { kind: 'tactics-guru/account-inventory', format: 4, inventory: emptyAccountInventory() };
+    const body = { kind: 'tactics-guru/account-inventory', format: 3, inventory: emptyAccountInventory() };
     for (const bad of ['broken', JSON.stringify({ ...body, digest: hashJson(body) }), 'x'.repeat(40_000)]) {
       const m = memory();
       m.data.set(ACCOUNT_INVENTORY_KEYS.primary, bad); m.data.set('tactics-guru:phaser:dungeon:primary:v1', 'keep');
@@ -299,7 +298,7 @@ describe('isolated account storage', () => {
   });
 
   it('rejects an invalid seed', () => {
-    expect(() => createIsolatedAccountStorage({ pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: 100 }] })).toThrow(RangeError);
+    expect(() => createIsolatedAccountStorage({ pickups: [], materials: [{ materialId: ore, quantity: 100 }] })).toThrow(RangeError);
   });
 });
 
@@ -343,38 +342,5 @@ describe('provider selection', () => {
     f = spies();
     expect(accountStorageForEntry(entry, { signedIn: true }, { local: f.local })).toBeNull();
     expect(f.local).not.toHaveBeenCalled();
-  });
-});
-
-describe('kept gear stash storage (#892)', () => {
-  const stash = (inventory: AccountInventory) => {
-    const r = depositKeptGear(inventory, 'run-a', [{ itemId: 'item:warding_charm' as ItemId, rarity: 'rare' }]);
-    if (!r.ok) throw new Error(r.reason); return r.inventory;
-  };
-  it('fences the first stash write, so a lost primary fails closed instead of reviving the older backup', async () => {
-    const m = memory(), store = createLocalAccountStorage(() => m, direct);
-    expect(await store.mutate(grant(2))).toEqual({ ok: true });
-    m.writes.length = 0;
-    expect(await store.mutate(stash)).toEqual({ ok: true });
-    const { primary, backup, receiptFence } = ACCOUNT_INVENTORY_KEYS;
-    expect(m.writes).toEqual([receiptFence, backup, primary]);
-    expect(JSON.parse(m.data.get(primary)!).format).toBe(3);
-    expect(JSON.parse(m.data.get(backup)!).format).toBe(1);
-    m.data.delete(primary);
-    expect(await store.load()).toEqual({ ok: false, reason: 'recoveryRequired' });
-    expect(await store.mutate(grant(1))).toEqual({ ok: false, reason: 'recoveryRequired' });
-  });
-
-  it('never lets a mutation reissue stash ids', async () => {
-    const m = memory(), store = createLocalAccountStorage(() => m, direct);
-    expect(await store.mutate(stash)).toEqual({ ok: true });
-    expect(await store.mutate(inventory => ({ ...inventory, stash: [], deposits: [], nextStashId: 1 }))).toEqual({ ok: false, reason: 'invalid' });
-    expect(await store.mutate(inventory => ({ ...inventory, stash: [] }))).toEqual({ ok: true });
-  });
-
-  it('seeds isolated storage with stash state and its fence', async () => {
-    const { storage, inspectBytes } = createIsolatedAccountStorage(stash(emptyAccountInventory()));
-    expect(inspectBytes().get(ACCOUNT_INVENTORY_KEYS.receiptFence)).toBeDefined();
-    expect(await storage.load()).toMatchObject({ ok: true, inventory: { nextStashId: 2 } });
   });
 });

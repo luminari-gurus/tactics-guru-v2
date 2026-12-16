@@ -1,119 +1,193 @@
-import { assert, describe, expect, it } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import type { GearRarity } from '../../src/content/gearRarity';
 import { HEALING_DRAUGHT_ID } from '../../src/content/items';
 import type { ItemId } from '../../src/content/itemTypes';
-import { ACCOUNT_INVENTORY_FORMAT, ACCOUNT_INVENTORY_MAX_CODE_UNITS, ACCOUNT_INVENTORY_SAVE_KIND, decodeAccountInventory, DEPOSIT_RECEIPT_LIMIT,
-  depositKeptGear, emptyAccountInventory, encodeAccountInventory, readAccountInventory, type AccountInventory, type KeptGearIn } from '../../src/domain/accountInventory';
-import { hashJson } from '../../src/domain/contentIdentity';
+import { ACCOUNT_INVENTORY_FORMAT, ACCOUNT_INVENTORY_MAX_CODE_UNITS, ACCOUNT_INVENTORY_SAVE_KIND, claimMaterialPickup,
+  decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, grantMaterials } from '../../src/domain/accountInventory';
+import { canonical, hashJson } from '../../src/domain/contentIdentity';
+import { ACCOUNT_INVENTORY_KEYS, createLocalAccountStorage } from '../../src/persistence/accountStorage';
+import { createAccountGearStashFixture, decodeAccountGearStashTestOnly, encodeAccountGearStashTestOnly,
+  STASH_FIXTURE_CODE_UNITS, STASH_FIXTURE_FORMAT, type KeptGearIn, type StashFixtureState } from '../helpers/accountGearStashFixture';
 
-const ward = 'item:warding_charm' as ItemId, aim = 'item:aiming_charm' as ItemId;
+const ward = 'item:warding_charm' as ItemId, aim = 'item:aiming_charm' as ItemId, ore = 'material:quarry-iron-ore' as const;
 const gear = (rarity: GearRarity, itemId: ItemId = ward, stashId?: string): KeptGearIn => ({ itemId, rarity, ...(stashId ? { stashId } : {}) });
-function deposit(inventory: AccountInventory, runId: string, kept: readonly KeptGearIn[]) {
-  const result = depositKeptGear(inventory, runId, kept);
+const invalid = { ok: false, reason: 'invalidDeposit' };
+function deposit(store: ReturnType<typeof createAccountGearStashFixture>, runId: string, kept: readonly KeptGearIn[]) {
+  const result = store.deposit(runId, kept);
   assert(result.ok, JSON.stringify(result));
   return result;
 }
-const signed = (format: number, inventory: unknown) => {
-  const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format, inventory };
-  return JSON.stringify({ ...body, digest: hashJson(body) });
+const signed = (inventory: unknown) => {
+  const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: STASH_FIXTURE_FORMAT, inventory };
+  return canonical({ ...body, digest: hashJson(body) });
 };
 
-describe('kept gear stash', () => {
-  it('starts empty and gives deposited gear the next ids, in order', () => {
-    expect(emptyAccountInventory()).toMatchObject({ stash: [], nextStashId: 1, deposits: [] });
-    const first = deposit(emptyAccountInventory(), 'run-a', [gear('rare'), gear('legendary', aim)]);
-    expect(first).toMatchObject({ stashIds: ['g1', 'g2'], replayed: false });
-    expect(first.inventory).toMatchObject({ nextStashId: 3, deposits: [{ runId: 'run-a', stashIds: ['g1', 'g2'] }],
-      stash: [{ id: 'g1', itemId: ward, rarity: 'rare' }, { id: 'g2', itemId: aim, rarity: 'legendary' }] });
+describe('disposable kept gear stash', () => {
+  it('starts empty and gives deposited gear never-reused IDs in exact offer order', () => {
+    const fixture = createAccountGearStashFixture();
+    expect(fixture.load()).toMatchObject({ stash: [], nextStashId: 1, deposits: [] });
+    expect(deposit(fixture, 'run-a', [gear('rare'), gear('legendary', aim)])).toEqual({ ok: true, stashIds: ['g1', 'g2'], replayed: false });
+    const kept = [{ id: 'g1', itemId: ward, rarity: 'rare' }, { id: 'g2', itemId: aim, rarity: 'legendary' }];
+    expect(fixture.load()).toMatchObject({ nextStashId: 3, deposits: [{ runId: 'run-a', gear: kept }], stash: kept });
   });
 
-  it('replays a repeated run-end copy without adding gear twice', () => {
-    const first = deposit(emptyAccountInventory(), 'run-a', [gear('epic'), gear('rare')]);
-    const again = deposit(first.inventory, 'run-a', [gear('epic'), gear('rare')]);
-    expect(again).toEqual({ ok: true, inventory: first.inventory, stashIds: ['g1', 'g2'], replayed: true });
-    expect(depositKeptGear(first.inventory, 'run-a', [gear('epic')])).toEqual({ ok: false, reason: 'invalidDeposit' });
+  it('replays only the full original ordered content of a run deposit, without changing bytes', () => {
+    const fixture = createAccountGearStashFixture(), original = [gear('epic'), gear('rare', aim)];
+    deposit(fixture, 'run-a', original);
+    deposit(fixture, 'run-b', original);
+    const before = fixture.inspectBytes();
+    expect(fixture.deposit('run-a', original)).toEqual({ ok: true, stashIds: ['g1', 'g2'], replayed: true });
+    for (const changed of [[...original].reverse(), [gear('epic', aim), original[1]], [gear('legendary'), original[1]],
+      [gear('epic', ward, 'g1'), original[1]], [original[0]], []]) {
+      expect(fixture.deposit('run-a', changed)).toEqual(invalid);
+      expect(fixture.inspectBytes()).toBe(before);
+    }
   });
 
-  it('records nothing for a run with no kept gear', () => {
-    expect(depositKeptGear(emptyAccountInventory(), 'run-a', [])).toEqual({ ok: true, inventory: emptyAccountInventory(), stashIds: [], replayed: false });
-  });
-
-  it('only accepts Rare+ equipment, at most a full run inventory, from a valid run id', () => {
+  it('records nothing for empty runs or invalid/non-kept gear, leaving input and save bytes untouched', () => {
+    const fixture = createAccountGearStashFixture(), before = fixture.inspectBytes();
+    expect(fixture.deposit('empty', [])).toEqual({ ok: true, stashIds: [], replayed: false });
     for (const [runId, kept] of [
       ['run-a', [gear('common')]], ['run-a', [gear('uncommon')]], ['run-a', [gear('rare', HEALING_DRAUGHT_ID)]],
       ['run-a', [gear('rare', 'item:nope' as ItemId)]], ['run-a', [gear('mythic' as GearRarity)]],
       ['run-a', Array.from({ length: 7 }, () => gear('rare'))], ['bad id!', [gear('rare')]], ['', [gear('rare')]],
-    ] as const) expect(depositKeptGear(emptyAccountInventory(), runId, kept), `${runId} ${JSON.stringify(kept)}`).toEqual({ ok: false, reason: 'invalidDeposit' });
+      ['run-a', [null]],
+    ] as const) expect(fixture.deposit(runId, kept as readonly KeptGearIn[])).toEqual(invalid);
+    expect(fixture.inspectBytes()).toBe(before);
   });
 
-  it('returning gear keeps its stash id and is never in the stash twice', () => {
-    const start = deposit(emptyAccountInventory(), 'run-a', Array.from({ length: 6 }, () => gear('rare'))).inventory;
-    const more = deposit(start, 'run-b', Array.from({ length: 6 }, () => gear('epic'))).inventory; // g1..g12
-    // g10 left the stash for a run (withdrawal lands in a later increment), then comes back with that run's new gear.
-    const withdrawn = { ...more, stash: more.stash.filter(entry => entry.id !== 'g10') };
-    const back = deposit(withdrawn, 'run-c', [gear('epic', ward, 'g10'), gear('legendary')]);
-    expect(back.stashIds).toEqual(['g10', 'g13']);
-    expect(back.inventory.stash.map(entry => entry.id)).toEqual(Array.from({ length: 13 }, (_, i) => `g${i + 1}`));
-    for (const kept of [[gear('rare', ward, 'g3')], [gear('rare', ward, 'g99')], [gear('rare', ward, 'g10'), gear('rare', ward, 'g10')],
-      [gear('rare', ward, 'x1')]]) expect(depositKeptGear(withdrawn, 'run-d', kept), JSON.stringify(kept)).toEqual({ ok: false, reason: 'invalidDeposit' });
+  it('denies returning IDs until exact checkout provenance exists, and cannot load a fabricated retired hole', () => {
+    const fixture = createAccountGearStashFixture(), offer = Object.freeze([Object.freeze(gear('epic', ward, 'g1'))]);
+    deposit(fixture, 'run-a', [gear('epic')]);
+    const before = fixture.inspectBytes(), base = fixture.load();
+    for (const kept of [offer, [gear('epic', ward, 'g99')], [gear('rare', ward, 'g1'), gear('rare', ward, 'g1')],
+      [gear('rare', ward, 'x1')], [gear('rare', ward, 'g01')]]) expect(fixture.deposit('run-b', kept)).toEqual(invalid);
+    const retired = { ...base, stash: [], deposits: [] };
+    expect(decodeAccountGearStashTestOnly(signed(retired))).toBeNull();
+    expect(fixture.inspectBytes()).toBe(before);
+    expect(offer).toEqual([gear('epic', ward, 'g1')]);
   });
 
-  it('keeps only the newest deposit receipts', () => {
-    let inventory = emptyAccountInventory();
-    for (let run = 0; run <= DEPOSIT_RECEIPT_LIMIT; run++) inventory = deposit(inventory, `run-${run}`, [gear('rare')]).inventory;
-    expect(inventory.deposits).toHaveLength(DEPOSIT_RECEIPT_LIMIT);
-    expect(inventory.deposits[0].runId).toBe('run-1');
-    expect(inventory.stash).toHaveLength(DEPOSIT_RECEIPT_LIMIT + 1);
+  it('does not evict original receipts after more than 32 deposits, even for an old run retry', () => {
+    const fixture = createAccountGearStashFixture();
+    for (let run = 0; run < 40; run++) deposit(fixture, `run-${run}`, [gear('rare')]);
+    expect(fixture.load().deposits).toHaveLength(40);
+    const before = fixture.inspectBytes();
+    expect(deposit(fixture, 'run-0', [gear('rare')])).toEqual({ ok: true, stashIds: ['g1'], replayed: true });
+    expect(fixture.deposit('run-0', [gear('epic')])).toEqual(invalid);
+    expect(fixture.inspectBytes()).toBe(before);
+  });
+
+  it('refuses serialization atomically without consuming a new ID or losing old gear/receipts', () => {
+    const measure = createAccountGearStashFixture();
+    deposit(measure, 'run-a', [gear('rare')]);
+    const fixture = createAccountGearStashFixture(emptyAccountInventory(), measure.inspectBytes().length);
+    deposit(fixture, 'run-a', [gear('rare')]);
+    const before = fixture.inspectBytes(), offered = Object.freeze([Object.freeze(gear('epic'))]);
+    expect(fixture.deposit('run-b', offered)).toEqual({ ok: false, reason: 'serialization' });
+    expect(fixture.inspectBytes()).toBe(before);
+    expect(fixture.load()).toMatchObject({ nextStashId: 2, deposits: [{ runId: 'run-a' }] });
+    expect(deposit(fixture, 'run-a', [gear('rare')])).toEqual({ ok: true, stashIds: ['g1'], replayed: true });
+    expect(offered).toEqual([gear('epic')]);
+  });
+
+  it('generic material mutation cannot delete, rewrite or append deposit evidence', () => {
+    const fixture = createAccountGearStashFixture();
+    deposit(fixture, 'run-a', [gear('rare')]);
+    const initial = fixture.inspectBytes(), before = fixture.load();
+    expect(fixture.mutateAccount(account => ({ ...account, stash: [], nextStashId: 1, deposits: [] }))).toBe(false);
+    expect(fixture.mutateAccount(account => ({ ...account, deposits: [{ runId: 'run-a', gear: [{ id: 'g1', ...gear('epic') }] }] }))).toBe(false);
+    expect(fixture.mutateAccount(account => ({ ...account, deposits: [...before.deposits, { runId: 'other', gear: [] }] }))).toBe(false);
+    expect(fixture.inspectBytes()).toBe(initial);
+    expect(fixture.mutateAccount(account => {
+      const result = grantMaterials(account, [{ materialId: ore, quantity: 2 }]); assert(result.ok);
+      return result.inventory;
+    })).toBe(true);
+    expect(fixture.load()).toEqual({ ...before, account: { ...before.account, materials: [{ materialId: ore, quantity: 2 }] } });
   });
 });
 
-describe('account inventory format 3', () => {
-  it('round-trips the stash and reads format 1 and 2 saves with an empty stash', () => {
-    const stocked = deposit(emptyAccountInventory(), 'run-a', [gear('rare'), gear('epic', aim)]).inventory;
-    const text = encodeAccountInventory(stocked); assert(text);
-    expect(JSON.parse(text).format).toBe(ACCOUNT_INVENTORY_FORMAT);
-    expect(ACCOUNT_INVENTORY_FORMAT).toBe(3);
-    expect(decodeAccountInventory(text)).toEqual({ ok: true, inventory: stocked });
-    expect(decodeAccountInventory(signed(2, { materials: [], pickups: [] }))).toEqual({ ok: true, inventory: emptyAccountInventory() });
-    expect(decodeAccountInventory(signed(2, emptyAccountInventory()))).toEqual({ ok: false, reason: 'invalid' });
-    expect(decodeAccountInventory(signed(3, { materials: [], pickups: [] }))).toEqual({ ok: false, reason: 'invalid' });
+describe('disposable account inventory format 3', () => {
+  it('only accepts an exact F3 round trip, not resigned wrong, duplicated, or edited bytes', () => {
+    const fixture = createAccountGearStashFixture();
+    for (const item of [gear('rare'), gear('epic', aim)]) deposit(fixture, item.rarity, [item]);
+    const saved = fixture.inspectBytes(), read = decodeAccountGearStashTestOnly(saved);
+    expect(JSON.parse(saved).format).toBe(STASH_FIXTURE_FORMAT);
+    expect(read).toEqual(fixture.load());
+    expect(encodeAccountGearStashTestOnly(read)).toBe(saved);
+    expect(decodeAccountGearStashTestOnly(saved + '\n')).toBeNull();
+    expect(decodeAccountGearStashTestOnly(saved.replace('"format":3', '"format":3,"format":3'))).toBeNull();
+    const { digest: _, ...body } = JSON.parse(saved);
+    expect(decodeAccountGearStashTestOnly(JSON.stringify({ ...body, digest: 'bad' }))).toBeNull();
+    expect(decodeAccountGearStashTestOnly(signed({ materials: [], pickups: [] }))).toBeNull();
+    expect(decodeAccountGearStashTestOnly(encodeAccountInventory(emptyAccountInventory())!)).toBeNull();
   });
 
-  it('writes the oldest format that holds the account, so accounts without stash state stay readable by older builds', () => {
-    const format = (inventory: AccountInventory) => JSON.parse(encodeAccountInventory(inventory)!).format;
-    const pickup = { key: 'k1', accepted: [{ materialId: 'material:quarry-iron-ore', quantity: 1 }] };
-    const withPickup = { ...emptyAccountInventory(), pickups: [pickup] } as AccountInventory;
-    expect(format(emptyAccountInventory())).toBe(1);
-    expect(format(withPickup)).toBe(2);
-    expect(decodeAccountInventory(encodeAccountInventory(withPickup)!)).toEqual({ ok: true, inventory: withPickup });
-    // Once an id was issued the account stays format 3, even with an empty stash and no receipts.
-    const emptied = { ...emptyAccountInventory(), nextStashId: 4 };
-    expect(format(emptied)).toBe(3);
-    expect(decodeAccountInventory(encodeAccountInventory(emptied)!)).toEqual({ ok: true, inventory: emptied });
-  });
-
-  it('rejects non-canonical, out-of-range or non-kept stash entries and bad deposit receipts', () => {
-    const base = deposit(emptyAccountInventory(), 'run-a', [gear('rare'), gear('epic')]).inventory;
-    const [g1, g2] = base.stash;
+  it('rejects malformed stash/receipt lineage and noncanonical input, not just individual fields', () => {
+    const fixture = createAccountGearStashFixture();
+    deposit(fixture, 'run-a', [gear('rare'), gear('epic')]);
+    const base = fixture.load(), [g1, g2] = base.stash;
     for (const bad of [
       { ...base, stash: [g2, g1] }, { ...base, stash: [g1, g1] }, { ...base, nextStashId: 2 }, { ...base, nextStashId: 0 },
-      { ...base, stash: [{ ...g1, rarity: 'common' }] }, { ...base, stash: [{ ...g1, rarity: 'uncommon' }] },
-      { ...base, stash: [{ ...g1, itemId: HEALING_DRAUGHT_ID }] }, { ...base, stash: [{ ...g1, id: 'g01' }] }, { ...base, stash: [{ ...g1, id: 'g0' }] },
-      { ...base, stash: [{ ...g1, extra: true }] },
-      { ...base, deposits: [{ runId: 'run-a', stashIds: ['g9'] }] }, { ...base, deposits: [{ runId: 'run-a', stashIds: [] }] },
-      { ...base, deposits: [{ runId: 'run-a', stashIds: ['g1', 'g1'] }] },
-      { ...base, deposits: [...base.deposits, ...base.deposits] },
-      { ...base, deposits: Array.from({ length: DEPOSIT_RECEIPT_LIMIT + 1 }, (_, i) => ({ runId: `r${i}`, stashIds: ['g1'] })) },
-    ]) expect(readAccountInventory(bad), JSON.stringify(bad).slice(0, 120)).toBeNull();
-    expect(readAccountInventory(base)).toEqual(base);
+      { ...base, stash: [{ ...g1, rarity: 'common' }, g2] }, { ...base, stash: [{ ...g1, rarity: 'uncommon' }, g2] },
+      { ...base, stash: [{ ...g1, itemId: HEALING_DRAUGHT_ID }, g2] }, { ...base, stash: [{ ...g1, id: 'g01' }, g2] },
+      { ...base, stash: [{ ...g1, extra: true }, g2] }, { ...base, deposits: [{ runId: 'run-a', gear: [{ ...g1, id: 'g9' }] }] },
+      { ...base, deposits: [{ runId: 'run-a', gear: [] }] }, { ...base, deposits: [{ runId: 'run-a', gear: [g1, g1] }] },
+      { ...base, deposits: [...base.deposits, ...base.deposits] }, { ...base, deposits: [] },
+      { ...base, deposits: [{ runId: 'run-a', gear: [{ ...g1, rarity: 'epic' }, g2] }] },
+    ]) {
+      expect(encodeAccountGearStashTestOnly(bad)).toBeNull();
+      expect(decodeAccountGearStashTestOnly(signed(bad))).toBeNull();
+    }
   });
 
-  it('has no game-rule stash limit; thousands of kept items fit the storage ceiling', () => {
-    let inventory = emptyAccountInventory();
-    for (let run = 0; run < 500; run++) inventory = deposit(inventory, `run-${run}`, Array.from({ length: 6 }, () => gear('legendary'))).inventory;
-    const text = encodeAccountInventory(inventory); assert(text);
-    expect(inventory.stash).toHaveLength(3_000);
-    expect(text.length).toBeLessThan(ACCOUNT_INVENTORY_MAX_CODE_UNITS);
-    expect(decodeAccountInventory(text)).toEqual({ ok: true, inventory });
+  it('does not impose a game-rule stash size; serializes thousands of retained items and receipts', () => {
+    // Construct a large, internally consistent fixture without repeatedly
+    // serializing every intermediate state. Deposit and old retries are tested above.
+    const stash = Array.from({ length: 2_400 }, (_, index) => ({ id: `g${index + 1}`, itemId: ward, rarity: 'legendary' as const }));
+    const large: StashFixtureState = {
+      account: emptyAccountInventory(), stash, nextStashId: stash.length + 1,
+      deposits: Array.from({ length: 400 }, (_, index) => ({ runId: `run-${index}`, gear: stash.slice(index * 6, (index + 1) * 6) })),
+    };
+    const text = encodeAccountGearStashTestOnly(large); assert(text);
+    expect(text.length).toBeGreaterThan(ACCOUNT_INVENTORY_MAX_CODE_UNITS);
+    expect(text.length).toBeLessThan(STASH_FIXTURE_CODE_UNITS);
+    expect(decodeAccountGearStashTestOnly(text)).toEqual(large);
+    expect(encodeAccountGearStashTestOnly({ ...large, stash: [...stash, ...stash] })).toBeNull();
+  });
+
+  it('leaves the actual F1/F2 codec and fence untouched when either or both slots contain F3', async () => {
+    const ordinary = emptyAccountInventory(), f1 = encodeAccountInventory(ordinary); assert(f1);
+    const granted = claimMaterialPickup(ordinary, 'fixture-pickup', [{ materialId: ore, quantity: 1 }]); assert(granted.ok);
+    const f2 = encodeAccountInventory(granted.inventory); assert(f2);
+    expect(ACCOUNT_INVENTORY_FORMAT).toBe(2);
+    expect(ACCOUNT_INVENTORY_MAX_CODE_UNITS).toBe(32_000);
+    for (const [format, text] of [[1, f1], [2, f2]] as const) {
+      const restored = decodeAccountInventory(text); assert(restored.ok);
+      expect(JSON.parse(text).format).toBe(format);
+      expect(encodeAccountInventory(restored.inventory)).toBe(text);
+    }
+    const fixture = createAccountGearStashFixture();
+    deposit(fixture, 'run-old', [gear('rare')]);
+    const olderF3 = fixture.inspectBytes();
+    deposit(fixture, 'run-new', [gear('epic')]);
+    const newerF3 = fixture.inspectBytes();
+    expect(decodeAccountInventory(olderF3)).toEqual({ ok: false, reason: 'unknownFormat' });
+    const { primary, backup, receiptFence } = ACCOUNT_INVENTORY_KEYS;
+    for (const [p, b, fenced] of [[olderF3, f1, false], [olderF3, f1, true], [f2, newerF3, true],
+      [olderF3, newerF3, true]] as const) {
+      const slots = new Map<string, string>([[primary, p], [backup, b],
+        ['tactics-guru:phaser:dungeon:primary:v1', 'untouched']]);
+      if (fenced) slots.set(receiptFence, 'pickup-receipts-required:v1');
+      const before = new Map(slots);
+      const store = createLocalAccountStorage(() => ({
+        getItem: key => slots.get(key) ?? null, setItem: (key, value) => { slots.set(key, value); }, removeItem: key => { slots.delete(key); },
+      }), async work => work());
+      const update = vi.fn((account: typeof ordinary) => account);
+      expect(await store.load()).toEqual({ ok: false, reason: 'recoveryRequired' });
+      expect(await store.mutate(update)).toEqual({ ok: false, reason: 'recoveryRequired' });
+      expect(update).not.toHaveBeenCalled();
+      expect(slots).toEqual(before);
+    }
   });
 });

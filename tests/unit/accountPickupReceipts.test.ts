@@ -68,7 +68,7 @@ describe('account inventory format 2', () => {
     expect(decodeAccountInventory(encodeAccountInventory(withReceipt)!)).toEqual({ ok: true, inventory: withReceipt });
     const v1Body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: 1, inventory: { materials: [{ materialId: ore, quantity: 4 }] } };
     expect(decodeAccountInventory(JSON.stringify({ ...v1Body, digest: hashJson(v1Body) })))
-      .toEqual({ ok: true, inventory: { ...emptyAccountInventory(), materials: [{ materialId: ore, quantity: 4 }] } });
+      .toEqual({ ok: true, inventory: { materials: [{ materialId: ore, quantity: 4 }], pickups: [] } });
     const v1WithReceipts = { ...v1Body, inventory: { ...v1Body.inventory, pickups: [] } };
     expect(decodeAccountInventory(JSON.stringify({ ...v1WithReceipts, digest: hashJson(v1WithReceipts) }))).toEqual({ ok: false, reason: 'invalid' });
   });
@@ -78,7 +78,7 @@ describe('account inventory format 2', () => {
     for (const pickups of [[r, r], [{ key: key(), accepted: [] }], [{ key: 'bad key', accepted: pile }],
       Array.from({ length: PICKUP_RECEIPT_LIMIT + 1 }, (_, i) => ({ key: `k${i}`, accepted: pile })),
       [{ key: key(), accepted: [{ materialId: ore, quantity: 100 }] }], [{ key: key(), accepted: [...pile].reverse() }]])
-      expect(readAccountInventory({ ...emptyAccountInventory(), pickups }), JSON.stringify(pickups).slice(0, 80)).toBeNull();
+      expect(readAccountInventory({ materials: [], pickups }), JSON.stringify(pickups).slice(0, 80)).toBeNull();
   });
 
   it('upgrades a stored format 1 save on the first receipt write', async () => {
