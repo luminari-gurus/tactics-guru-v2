@@ -3,12 +3,12 @@ import type { Ability, CellPosition, ContentCatalog, MapRecord } from '../conten
 import { previewCommand, readBattleState } from './battle';
 import { previewAttack, previewSupportAbility, type AttackPreview } from './combat';
 import { D20_SIDES, NATURAL_AUTO_MISS, NATURAL_CRITICAL } from './constants';
-import { previewMovePosition, previewMovement } from './grid';
+import { movementRoutes, previewMovePosition, previewMovement } from './grid';
 import { battleEntryCost, battleLineOfSightBlocked } from './battleTerrain';
 import { activeSolidFogCells } from './solidFog';
 import { manhattanDistance } from './targeting';
 import { cellKey, routeDistances } from './routes';
-import { endOfTurnHazard, summarizeTerrainHazardHits, type TerrainHazardHit } from './terrainHazards';
+import { endOfTurnHazard, pathHazardHits, summarizeTerrainHazardHits, type TerrainHazardHit } from './terrainHazards';
 import { dispatch } from './turns';
 import type { BattleEvent, BattleState, Command, Rejection, UnitState } from './types';
 import { isDenseArray, isPlainRecord } from './validation';
@@ -79,7 +79,7 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
   // defeat, so those positions are never candidates; the origin stays available.
   const survivable = (risk: number) => risk < actor.hp + (actor.falseLifeHp ?? 0);
   const positions: Position[] = [{ cell: actor.cell, cost: 0, state,
-    hazardRisk: hazardExposure(undefined, actor.cell, actor.hp, map, catalog) }];
+    hazardRisk: hazardExposure(undefined, actor.cell, actor.hp + (actor.falseLifeHp ?? 0), map, catalog) }];
   if (!actor.hasMoved) {
     const reachable = previewMovement(state, unitId, catalog); if (!reachable.ok) return reachable;
     for (const { cell, cost } of reachable.cells) {
@@ -87,7 +87,7 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
       const move = { type: 'move', unitId, to: cell } as const;
       const moved = previewMovePosition(state, move, catalog);
       if (!moved.ok) continue;
-      const hazardRisk = hazardExposure(moved.preview.hazardHits, cell, actor.hp, map, catalog);
+      const hazardRisk = hazardExposure(moved.preview.hazardHits, cell, actor.hp + (actor.falseLifeHp ?? 0), map, catalog);
       if (!survivable(hazardRisk)) continue;
       positions.push({ cell, cost, state: moved.projectedState, spikeRisk:moved.preview.spikeCells?.length, hazardRisk, move });
     }
@@ -116,7 +116,7 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
     const preview = previewAttack(state,command,catalog);
     if (!preview.ok || !preview.charge || target.side !== 'player') continue;
     const {cost,command:{to:cell},spikeCells} = preview.charge;
-    const hazardRisk = hazardExposure(preview.charge.hazardHits, cell, actor.hp, map, catalog);
+    const hazardRisk = hazardExposure(preview.charge.hazardHits, cell, actor.hp + (actor.falseLifeHp ?? 0), map, catalog);
     if (!survivable(hazardRisk)) continue;
     const counter = catalog.abilities['ability:basic_attack'];
     const exposure = counter?.kind === 'attack' ? 2 * (counter.baseDamage + catalog.heroes[target.defId].stats.power) : 0;
@@ -170,12 +170,45 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
   // modifying movement rules. A waypoint is still selected only from the real
   // move previews above: the canonical path may differ from the safe distance
   // path, so an apparently safe destination is not enough.
-  // If no safe route makes progress, allow the ordinary pursuit of a reachable
-  // goal using only the already-screened survivable movement candidates.
+  // If no hazard-free route makes progress, search *turn endpoints* rather
+  // than walking-distance edges. A tile can be survivable to cross but lethal
+  // to stop on. Future edges use the same canonical paths as real movement,
+  // charging both path hits and end-of-turn damage against one HP budget.
+  // This is spatial lookahead on the current board, not a prediction of
+  // intervening player actions or random damage.
+  const pursueSurvivable = () => {
+    type Step = { cell: CellPosition; risk: number; turns: number; cost: number; first: Position };
+    const hp = actor.hp + (actor.falseLifeHp ?? 0);
+    const goalCells = new Set(goals.map(g => cellKey(g.cell)));
+    const order = (a: Step, b: Step) => a.risk-b.risk || a.turns-b.turns || a.cost-b.cost ||
+      (a.first.spikeRisk??0)-(b.first.spikeRisk??0) || formationAt(b.first)-formationAt(a.first) ||
+      a.first.cost-b.first.cost || cellOrder(a.first,b.first) || a.cell.y-b.cell.y || a.cell.x-b.cell.x;
+    const queue: Step[] = [], best = new Map<string, Step>();
+    const offer = (step: Step) => {
+      const key = cellKey(step.cell), previous = best.get(key);
+      if (step.risk >= hp || (previous && order(previous, step) <= 0)) return;
+      best.set(key,step); queue.push(step);
+    };
+    for (const position of positions) if (position.move)
+      offer({cell:position.cell,risk:position.hazardRisk??0,turns:1,cost:position.cost,first:position});
+    while (queue.length) {
+      queue.sort(order);
+      const current = queue.shift()!;
+      if (best.get(cellKey(current.cell)) !== current) continue;
+      if (goalCells.has(cellKey(current.cell))) return current.first;
+      const projected = {...state,units:state.units.map(u => u.id===unitId ? {...u,cell:current.cell} : u)};
+      for (const route of movementRoutes(projected,unitId,catalog).values()) {
+        if (!route.cost || cellKey(route.cell)===cellKey(actor.cell)) continue;
+        const risk = hazardExposure(pathHazardHits(route.path,map,catalog),route.cell,hp-current.risk,map,catalog);
+        offer({cell:route.cell,risk:current.risk+risk,turns:current.turns+1,cost:current.cost+route.cost,first:current.first});
+      }
+    }
+    return undefined;
+  };
   const hazardCells = new Set(map.cells.filter(cell => catalog.terrains[cell.terrainId].hazard).map(cellKey));
   const safeEntryCost = (base: number, destination: CellPosition) =>
     hazardCells.has(cellKey(destination)) ? Infinity : entryCost?.(base,destination) ?? base;
-  const closer = (hazardCells.size ? pursue(safeEntryCost, true) : undefined) ?? pursue(entryCost);
+  const closer = hazardCells.size ? pursue(safeEntryCost, true) ?? pursueSurvivable() : pursue(entryCost);
   if (closer) return { ok: true, commands: [closer.move!, wait] };
   return { ok: true, commands: [wait] };
 }

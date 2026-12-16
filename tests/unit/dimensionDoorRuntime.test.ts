@@ -34,10 +34,10 @@ const roster:MapRecord['spawns']=[
   {id:3,side:'heroes',unitId:'mage',...origin},{id:4,side:'enemies',unitId:'goblin_grunt',x:3,y:2},
   {id:5,side:'enemies',unitId:'goblin_grunt',x:4,y:4},
 ];
-function base(wall=false):ContentCatalog {
-  return {...sourceCatalog,terrains:{...sourceCatalog.terrains,void:qbertCatalog.terrains.void},
+function base(wall=false,lava=false):ContentCatalog {
+  return {...sourceCatalog,terrains:{...sourceCatalog.terrains,void:qbertCatalog.terrains.void,...(lava?{lava_flow:{id:'lava_flow',surfaceAssetId:'asset:terrain_grass',moveCost:2,walkable:true,blocksLineOfSight:false,hazard:{triggers:['crossing','entry','endOfTurn'],damage:3}} as const}:{})},
     maps:{...sourceCatalog.maps,[mapId]:{...map,spawns:roster,cells:map.cells.map(tile=>({...tile,elevation:0,
-      terrainId:tile.x===2&&tile.y===2?(wall?'forest':'void'):'grass'}))}}};
+      terrainId:lava&&tile.x===destination.x&&tile.y===destination.y?'lava_flow':tile.x===2&&tile.y===2?(wall?'forest':'void'):'grass'}))}}};
 }
 function checkpoint(selected=true) {
   const party=HERO_IDS.map(heroId=>({heroId,xp:heroId==='mage'?1800:0,hp:12}));
@@ -51,8 +51,8 @@ function checkpoint(selected=true) {
   return {admission,source:{context,checkpoint:admission.checkpoint,phase:'ready',hasActiveBattle:false,featText:saved.text,party} as const};
 }
 const active=(state:BattleState)=>state.initiative[state.activeIndex];
-function fixture(wall=false) {
-  const {admission,source}=checkpoint(), projected=issueDimensionDoorDevWitness(admission,source,base(wall));assert(projected);
+function fixture(wall=false,lava=false) {
+  const {admission,source}=checkpoint(), projected=issueDimensionDoorDevWitness(admission,source,base(wall,lava));assert(projected);
   const {catalog}=projected, created=createBattle(mapId,19,catalog);assert(created.ok);
   const initial=created.state, commands:Command[]=[], events:BattleEvent[]=[];
   const step=(state:BattleState,command:Command)=>{
@@ -135,6 +135,26 @@ it('leaves the snapshot unchanged on a stale landing, blocked sight or a failed 
   const finalRound=structuredClone(wrap);
   expect(dispatch(wrap,cast,catalog)).toEqual({ok:false,reason:'invalidState'});
   expect(wrap).toEqual(finalRound);
+});
+
+it('warns of immediate lava burn on Dimension Door landing, with temporary HP accounted for',()=>{
+  const {ready,catalog,wait}=fixture(false,true);
+  let next=wait(ready); while(active(next)!==mage)next=wait(next);
+  for (const [hp,temp,lethal] of [[3,0,true],[1,3,false],[1,2,true]] as const) {
+    const state={...next,units:next.units.map(u=>u.id===mage?{...u,hp,...(temp?{falseLifeHp:temp}:{})}:u)};
+    assert(readBattleState(state,catalog).ok);
+    const session=new BattleSession(catalog,state,19,undefined,true);
+    const selection=new BattleSelection(session);
+    selection.setAction(DIMENSION_DOOR.id); selection.selectCell(destination);
+    expect(selection.message).toContain('Landing ends the turn and will trigger 3 terrain hazard damage');
+    expect(selection.message.includes('would defeat the unit')).toBe(lethal);
+    expect(session.preview(cast)).toMatchObject({ok:true,turnEndHazard:{damage:3,lethal}});
+    const step=session.confirm();assert(step);
+    expect(step.events.filter(e=>e.type==='terrainHazardTriggered')).toEqual([
+      {type:'terrainHazardTriggered',unitId:mage,cell:destination,trigger:'endOfTurn',damage:3},
+    ]);
+    expect(step.after.units.find(u=>u.id===mage)?.hp===0).toBe(lethal);
+  }
 });
 
 it('allows a prior normal move, logs one distinct landing, and never exposes a walk to undo',()=>{

@@ -16,7 +16,7 @@ import { createBattle, dispatch, replayBattle } from '../../src/domain/turns';
 import type { BattleEvent, BattleState } from '../../src/domain/types';
 import { previewText } from '../../src/ui/hud';
 import { BattleSelection } from '../../src/ui/battleSelection';
-import { terrainHazardWarning } from '../../src/ui/battleActions';
+import { terrainEndTurnWarning, terrainHazardWarning } from '../../src/ui/battleActions';
 
 /** Legacy Quarry Shaft spike_trap parity: 2 damage on crossing/entry at move cost 1. */
 const spikeTerrain = (triggers: readonly TerrainHazardTrigger[] = ['crossing', 'entry'], damage = 2): TerrainRecord =>
@@ -303,6 +303,40 @@ describe('hazardous move-and-ability plans', () => {
     expect(step.events.some(event => event.type === 'abilityUsed')).toBe(false);
     expect(step.after.outcome).toBe('playerLoss');
     expect(unit(step.after, 1)).toMatchObject({ hp: 0, cell: { x: 2, y: 0 } });
+  });
+
+  it('warns separately about lethal lava landing and turn-end burn even with movement and action spent', () => {
+    const { state, catalog } = startMoveFixture({ 2: 'lava' }, spawns);
+    const wounded = {...state,units:state.units.map(u=>u.id===1?{...u,hp:4,hasActed:true}:u)};
+    const session = new BattleSession(catalog,wounded,0,undefined,true);
+    const landing = {...move,to:{x:2,y:0}};
+    const selection = new BattleSelection(session);
+    selection.setAction('move'); selection.selectCell(landing.to);
+    expect(selection.message).toContain('up to 3 damage (1 entry)');
+    expect(selection.message).toContain('3 additional terrain hazard damage');
+    expect(selection.message).toContain('would defeat the unit');
+    expect(terrainHazardWarning(session,landing)).toContain('3 additional terrain hazard damage');
+    expect(terrainHazardWarning(session,landing)).toContain('would defeat the unit');
+    expect(terrainEndTurnWarning(session)).toBe('');
+    const step=session.confirm(); assert(step);
+    expect(unit(step.after,1)).toMatchObject({hp:1,hasMoved:true,hasActed:true});
+    session.finishPresentation(step.token);
+    expect(terrainEndTurnWarning(session)).toMatch(/3 terrain hazard damage.*would defeat the unit/);
+    assert(session.prepare({type:'endTurn',unitId:1}).ok);
+    const ended=session.confirm(); assert(ended);
+    expect(ended.events).toContainEqual({type:'terrainHazardTriggered',unitId:1,cell:landing.to,trigger:'endOfTurn',damage:3});
+    expect(ended.after.outcome).toBe('playerLoss');
+  });
+
+  it('does not warn about a turn-end burn when safely crossing lava to another tile', () => {
+    const { state, catalog } = startMoveFixture({ 2: 'lava' }, spawns);
+    const session = new BattleSession(catalog,state,0,undefined,true);
+    expect(terrainHazardWarning(session,move)).toContain('3 damage (1 crossing)');
+    expect(terrainHazardWarning(session,move)).not.toContain('Ending the turn');
+    assert(session.prepare(move).ok);
+    const step=session.confirm(); assert(step);
+    session.finishPresentation(step.token);
+    expect(terrainEndTurnWarning(session)).toBe('');
   });
 
   it('allows a safe move-and-ability plan on a map containing hazards elsewhere', () => {

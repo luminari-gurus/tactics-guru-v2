@@ -525,6 +525,46 @@ describe('terrain hazard awareness', () => {
     expect(second.state.units.find(u => u.id === 3)).toMatchObject({ hp: 2, cell: { x: 4, y: 2 } });
   });
 
+  it('crosses a survivable lava ford via a safe waypoint when stopping on lava would be lethal', () => {
+    const base = hazardSetup('lava_flow', ['4,0'], { ...catalogFixture.terrains, lava_flow: lavaFord() });
+    const original = base.catalog.maps[base.state.mapId];
+    const map: MapRecord = { ...original, cells: original.cells.map(cell => cell.x === 3 ? {...cell, terrainId:'lava_flow'} : cell) };
+    const grunt = base.catalog.enemies.goblin_grunt;
+    const catalog: ContentCatalog = { ...base.catalog, maps: {[map.id]:map},
+      enemies:{...base.catalog.enemies,goblin_grunt:{...grunt,stats:{...grunt.stats,move:3}}} };
+    const state = changeUnit({...base.state, versions:{...base.state.versions,content:contentVersion(catalog)}},3,{hp:4});
+    assert(readBattleState(state,catalog).ok);
+    const before = copy(state);
+    const plan = [{type:'move',unitId:3,to:{x:2,y:2}},wait];
+    expect(commands(state,catalog)).toEqual(plan);
+    expect(commands(state,catalog)).toEqual(plan);
+    expect(state).toEqual(before);
+    const first=runEnemyTurn(state,3,catalog); assert(first.ok);
+    expect(first.state.units.find(u=>u.id===3)).toMatchObject({hp:4,cell:{x:2,y:2}});
+    const next=dispatch(first.state,{type:'endTurn',unitId:1},catalog); assert(next.ok);
+    expect(commands(next.state,catalog)).toEqual([{type:'move',unitId:3,to:{x:4,y:2}},attack(1),wait]);
+    const run=runEnemyTurn(next.state,3,catalog); assert(run.ok);
+    expect(run.state.units.find(u=>u.id===3)).toMatchObject({hp:1,cell:{x:4,y:2}});
+    expect(run.events.filter(e=>e.type==='terrainHazardTriggered')).toEqual([
+      {type:'terrainHazardTriggered',unitId:3,cell:{x:3,y:2},trigger:'crossing',damage:3},
+    ]);
+    expect(commands(changeUnit(state,3,{hp:3}),catalog)).toEqual([wait]);
+  });
+
+  it('does not spend HP on the first of two crossings when the full pursuit is lethal', () => {
+    const base=hazardSetup('lava_flow',[],{...catalogFixture.terrains,lava_flow:lavaFord()});
+    const original=base.catalog.maps[base.state.mapId];
+    const map:MapRecord={...original,cells:original.cells.map(cell=>cell.x===3||cell.x===5?{...cell,terrainId:'lava_flow'}:cell),
+      spawns:original.spawns.map(spawn=>spawn.id===1?{...spawn,x:6}:spawn)};
+    const grunt=base.catalog.enemies.goblin_grunt;
+    const catalog:ContentCatalog={...base.catalog,maps:{[map.id]:map},
+      enemies:{...base.catalog.enemies,goblin_grunt:{...grunt,stats:{...grunt.stats,move:3}}}};
+    const moved=changeUnit({...base.state,versions:{...base.state.versions,content:contentVersion(catalog)}},1,{cell:{x:6,y:1}});
+    const state=changeUnit(moved,3,{hp:6});
+    assert(readBattleState(state,catalog).ok);
+    expect(commands(state,catalog)).toEqual([wait]);
+  });
+
   it('prices the guaranteed end-of-turn burn when comparing equal attacks', () => {
     const { catalog, state } = hazardSetup('lava_flow', chokepoint, { ...catalogFixture.terrains, lava_flow: lavaFord() });
     // Ending on the ford costs 3 entry plus the certain 3 end-of-turn burn, so
