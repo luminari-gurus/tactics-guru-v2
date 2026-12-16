@@ -432,6 +432,10 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
         loot.push({ ...expected, remaining: record.remaining, materials });
       }
     }
+    // Every material-enabled clear is a contact victory. Unique cleared slots
+    // and strictly increasing in-range ordinals require exactly one row per
+    // completion, including fully collected rows.
+    if (materialLoot && (loot?.length ?? 0) !== f.completed) return fail('invalidLoot');
     const floor = { descriptor, position: f.position, completed: f.completed, exploration, ...(loot ? { loot } : {}) } as DungeonFloor;
     if (i < input.floors.length - 1 && dungeonEncountersRemaining(floor) > 0) return fail('invalidFloor');
     if (items === dungeonContent.items) {
@@ -470,6 +474,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
   const state = { ...input, ...(stats ? { stats } : {}), encounterPolicy: policy, floors, party, ownership: owned.ownership } as unknown as DungeonState;
   const slot = dungeonSlot(state), alive = party.some(h => h.hp > 0);
   if ((state.phase === 'defeat') === alive || state.phase === 'battle' && slot === currentFloor(state).descriptor.encounters.length ||
+    materialLoot && (state.phase === 'reward' || state.phase === 'battle' && !entered) ||
     state.phase === 'reward' && (slot < 1 || currentFloor(state).loot?.some(loot => loot.rewardIndex === slot - 1)) ||
     state.phase !== 'reward' && state.offer !== null) return fail('invalidPhase');
   const offer = state.phase === 'reward' ? readRewardOffer(state.offer, dungeonRewardBoundary(state), items) : null;
@@ -538,6 +543,7 @@ export function travelDungeon(s: DungeonState, direction: 'ascend' | 'descend', 
 }
 export function startDungeonBattle(s: DungeonState, destination?: number): DungeonResult {
   if (s.phase !== 'ready') return fail('wrongPhase');
+  if (s.materialLoot && destination === undefined) return fail('remoteEncounter');
   const f = currentFloor(s), map = floorMap(f.descriptor);
   // The no-destination path only resumes a legacy occupied-cell boundary. It
   // cannot recover an origin and must not manufacture an interrupted movement.
