@@ -76,10 +76,11 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
   if (actor.hasActed) return { ok: true, commands: [wait] };
   const map = catalog.maps[state.mapId];
   // Fixed hazard damage at or above the actor's effective HP is a guaranteed
-  // defeat, so those positions are never candidates; the origin stays available.
+  // defeat, so those movement positions are never candidates. The origin is
+  // retained for a last attack if there is no survivable escape.
   const survivable = (risk: number) => risk < actor.hp + (actor.falseLifeHp ?? 0);
-  const positions: Position[] = [{ cell: actor.cell, cost: 0, state,
-    hazardRisk: hazardExposure(undefined, actor.cell, actor.hp + (actor.falseLifeHp ?? 0), map, catalog) }];
+  const originRisk = hazardExposure(undefined, actor.cell, actor.hp + (actor.falseLifeHp ?? 0), map, catalog);
+  const positions: Position[] = [{ cell: actor.cell, cost: 0, state, hazardRisk: originRisk }];
   if (!actor.hasMoved) {
     const reachable = previewMovement(state, unitId, catalog); if (!reachable.ok) return reachable;
     for (const { cell, cost } of reachable.cells) {
@@ -92,6 +93,12 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
       positions.push({ cell, cost, state: moved.projectedState, spikeRisk:moved.preview.spikeCells?.length, hazardRisk, move });
     }
   }
+  // Even when all attack goals are blocked, a lethal current tile makes
+  // staying put worse than a survivable evacuation. Reuse the screened legal
+  // move candidates, without drawing RNG or granting an extra move.
+  const evacuation = !survivable(originRisk) ? positions.filter(p => p.move)
+    .sort((a,b) => (a.hazardRisk??0)-(b.hazardRisk??0) || (a.spikeRisk??0)-(b.spikeRisk??0) ||
+      a.cost-b.cost || cellOrder(a,b))[0] : undefined;
   const source=tauntSource(actor,state.units);
   const targets = state.units.filter(u => u.side === 'player' && u.hp > 0 && (!source || u.id===source.id)).sort((a, b) => a.id - b.id);
   const abilities = Object.values(catalog.abilities).filter(a => ['attack','shieldBash','weakeningHex','healGoblin'].includes(a.kind) && a.owners.includes(actor.defId))
@@ -135,7 +142,7 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
       if (score > 0) attacks.push({ ...position, command, score, targetId: target.id });
     }
   }
-  const best = attacks.sort(attackOrder)[0];
+  const best = attacks.sort(attackOrder).find(candidate => !evacuation || survivable(candidate.hazardRisk??0));
   if (best) return { ok: true, commands: [...(best.move ? [best.move] : []), best.command, wait] };
   const occupied = new Set(state.units.filter(u => u.hp > 0 && u.id !== actor.id).map(u => cellKey(u.cell)));
   const stats = catalog.enemies[actor.defId].stats;
@@ -209,7 +216,8 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
   const safeEntryCost = (base: number, destination: CellPosition) =>
     hazardCells.has(cellKey(destination)) ? Infinity : entryCost?.(base,destination) ?? base;
   const closer = hazardCells.size ? pursue(safeEntryCost, true) ?? pursueSurvivable() : pursue(entryCost);
-  if (closer) return { ok: true, commands: [closer.move!, wait] };
+  const destination = closer ?? evacuation;
+  if (destination) return { ok: true, commands: [destination.move!, wait] };
   return { ok: true, commands: [wait] };
 }
 

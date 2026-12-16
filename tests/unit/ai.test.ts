@@ -565,6 +565,37 @@ describe('terrain hazard awareness', () => {
     expect(commands(state,catalog)).toEqual([wait]);
   });
 
+  it('evacuates a lethal origin even without pursuit, but waits when the burn is survivable or movement is spent', () => {
+    const { catalog, state } = hazardSetup('lava_flow', ['3,0','3,2','4,0','4,2','5,1'], { ...catalogFixture.terrains, lava_flow: lavaFord() });
+    const wounded = changeUnit(changeUnit(state, 1, { cell: { x: 6, y: 1 } }), 3, { cell: { x: 3, y: 1 }, hp: 3 });
+    const retreat = [{ type: 'move', unitId: 3, to: { x: 2, y: 1 } }, wait];
+    expect(commands(wounded, catalog)).toEqual(retreat);
+    const run = runEnemyTurn(wounded, 3, catalog); assert(run.ok);
+    expect(run.state.units.find(u => u.id === 3)).toMatchObject({ hp: 3, cell: { x: 2, y: 1 } });
+    expect(commands(changeUnit(wounded, 3, { hp: 4 }), catalog)).toEqual([wait]);
+    for (const spent of [{hasMoved:true}, {hasActed:true}]) {
+      const doomed = changeUnit(wounded, 3, spent);
+      expect(commands(doomed, catalog)).toEqual([wait]);
+      const ended = runEnemyTurn(doomed, 3, catalog); assert(ended.ok);
+      expect(ended.state.units.find(u => u.id === 3)?.hp).toBe(0);
+    }
+  });
+
+  it('takes a safe retreat over a fatal in-place attack, retaining a last attack when escape is impossible', () => {
+    const walls = ['3,0','3,2','4,0','4,2'];
+    const terrains = { ...catalogFixture.terrains, lava_flow: lavaFord() };
+    const flank = hazardSetup('lava_flow', [], terrains);
+    const flanking = changeUnit(flank.state, 3, { cell: { x: 3, y: 1 }, hp: 3 });
+    const safeAttack: Command[] = [{ type: 'move', unitId: 3, to: { x: 4, y: 0 } }, attack(1), wait];
+    expect(commands(flanking, flank.catalog)).toEqual(safeAttack);
+    checkLegal(flanking, flank.catalog, safeAttack);
+    const open = hazardSetup('lava_flow', walls, terrains);
+    const wounded = changeUnit(open.state, 3, { cell: { x: 3, y: 1 }, hp: 3 });
+    expect(commands(wounded, open.catalog)).toEqual([{ type: 'move', unitId: 3, to: { x: 2, y: 1 } }, wait]);
+    const trapped = changeUnit(wounded, 3, { hasMoved: true });
+    expect(commands(trapped, open.catalog)).toEqual([attack(1), wait]);
+  });
+
   it('prices the guaranteed end-of-turn burn when comparing equal attacks', () => {
     const { catalog, state } = hazardSetup('lava_flow', chokepoint, { ...catalogFixture.terrains, lava_flow: lavaFord() });
     // Ending on the ford costs 3 entry plus the certain 3 end-of-turn burn, so

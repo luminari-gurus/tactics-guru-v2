@@ -10,7 +10,7 @@ import { resolveBattlefield } from '../../src/domain/battlefield';
 import { dungeonBiome, HAZARD_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { acceptDungeonBattle, dungeonBattle, freshLocalDungeon } from '../../src/domain/dungeon';
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
-import { runEnemyTurn } from '../../src/domain/ai';
+import { planEnemyTurn, runEnemyTurn } from '../../src/domain/ai';
 import { previewMove, previewMovement } from '../../src/domain/grid';
 import { summarizeTerrainHazardHits } from '../../src/domain/terrainHazards';
 import type { BattleEvent, Command } from '../../src/domain/types';
@@ -76,6 +76,52 @@ it.each(hazardProfiles)('generates deterministic %s hazard layouts with protecte
     }
   }
 }, 30_000);
+
+it('evacuates an otherwise trapped enemy from lethal lava on a generated Ember Wastes battlefield', () => {
+  const source = generatedBattlefieldSources['ember-wastes-v2'];
+  const choice = hazardEncounterCatalog.pools.filter(pool => pool.biome === 'ember-wastes')
+    .flatMap(pool => pool.maps).find(map => map.id === 'ember_wastes_patrol_1');
+  assert(choice);
+  const composition = hazardEncounterCatalog.compositions.find(c => choice.compositionIds.includes(c.id) &&
+    c.roster.some(spawn => spawn.unitId === 'ash_crawler'));
+  assert(composition);
+  const base = regionalTerrainContent(content(), source);
+  const selected = resolveBattlefield({ id: `encounter:${choice.id}`, source, roster: composition.roster }, 0, base);
+  assert(selected.ok);
+  const map = selected.map;
+  const catalog = { ...base, maps: { [map.id]: map } };
+  const created = createBattle(map.id, 0, catalog);
+  assert(created.ok);
+  const actor = created.state.units.find(unit => unit.defId === 'ash_crawler')!;
+  const origin = { x: 0, y: 6 }, safe = { x: 0, y: 7 };
+  expect(map.cells.find(cell => cell.x === origin.x && cell.y === origin.y)?.terrainId).toBe('lava_flow');
+  expect(map.cells.find(cell => cell.x === safe.x && cell.y === safe.y)?.terrainId).toBe('ash');
+  // The west edge has rubble north and lava east. Two allied enemies block
+  // further progress from the one safe exit; all heroes are out of range.
+  const state = { ...created.state, activeIndex: created.state.initiative.indexOf(actor.id),
+    units: created.state.units.map((unit, i) => unit.id === actor.id ? { ...unit, cell: origin, hp: 3 } :
+      unit.defId === 'ashen_duelist' ? { ...unit, cell: { x: 1, y: 7 } } :
+      unit.defId === 'ash_hound' ? { ...unit, cell: { x: 0, y: 8 } } :
+      unit.side === 'player' ? { ...unit, cell: { x: 10, y: i } } : unit) };
+  const before = structuredClone(state);
+  const commands = [{ type: 'move', unitId: actor.id, to: safe }, { type: 'endTurn', unitId: actor.id }] as const;
+  expect(planEnemyTurn(state, actor.id, catalog)).toEqual({ ok: true, commands });
+  expect(planEnemyTurn(state, actor.id, catalog)).toEqual({ ok: true, commands });
+  expect(state).toEqual(before);
+  const run = runEnemyTurn(state, actor.id, catalog);
+  assert(run.ok);
+  expect(run.commands).toEqual(commands);
+  expect(run.state.units.find(unit => unit.id === actor.id)).toMatchObject({ hp: 3, cell: safe });
+  expect(run.events.some(event => event.type === 'terrainHazardTriggered')).toBe(false);
+  expect(replayCommandSequence(state, commands, catalog)).toEqual({ ok: true, state: run.state, events: run.events });
+  // Closing the last exit must not invent a legal move or prevent real burn.
+  const blocked = { ...state, units: state.units.map(unit => unit.defId === 'ash_hound' ? { ...unit, cell: safe } : unit) };
+  const trapped = runEnemyTurn(blocked, actor.id, catalog);
+  assert(trapped.ok);
+  expect(trapped.commands).toEqual([{ type: 'endTurn', unitId: actor.id }]);
+  expect(trapped.state.units.find(unit => unit.id === actor.id)?.hp).toBe(0);
+  expect(trapped.events).toContainEqual({ type: 'terrainHazardTriggered', unitId: actor.id, cell: origin, trigger: 'endOfTurn', damage: 3 });
+});
 
 function hazardReplayWitness(biome: 'quarry' | 'ember-wastes', seed: number) {
   const entered = walkWitness(freshLocalDungeon(`hazard-${biome}`, seed));
