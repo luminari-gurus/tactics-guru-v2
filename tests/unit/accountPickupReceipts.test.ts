@@ -43,11 +43,16 @@ describe('claimMaterialPickup', () => {
     expect(result.inventory).toBe(full);
   });
 
-  it('keeps only the newest receipts and rejects malformed claims', () => {
+  it('retains all retry identities, refuses new grants at capacity and rejects malformed claims', () => {
     let inventory = emptyAccountInventory();
-    for (let i = 0; i < PICKUP_RECEIPT_LIMIT + 3; i++) inventory = claim({ ...inventory, materials: [] }, `k${i}`, [{ materialId: ore, quantity: 1 }]).inventory;
+    for (let i = 0; i < PICKUP_RECEIPT_LIMIT; i++) inventory = claim({ ...inventory, materials: [] }, `k${i}`, [{ materialId: ore, quantity: 1 }]).inventory;
     expect(inventory.pickups).toHaveLength(PICKUP_RECEIPT_LIMIT);
-    expect(inventory.pickups[0].key).toBe('k3');
+    expect(inventory.pickups[0].key).toBe('k0');
+    const one=[{materialId:ore,quantity:1}];
+    expect(claimMaterialPickup(inventory,'new',one)).toEqual({ok:false,reason:'receiptCapacity'});
+    expect(claim(inventory,'k0',one)).toMatchObject({inventory,accepted:one,replayed:true});
+    const full={...inventory,materials:[{materialId:ore,quantity:99}]};
+    expect(claim(full,'new',one)).toEqual({ok:true,inventory:full,accepted:[],refused:one,replayed:false});
     for (const [k, offered] of [['', pile], ['bad key', pile], ['x'.repeat(161), pile], [key(), [{ materialId: ore, quantity: 0 }]],
       [key(), [{ materialId: 'material:nope', quantity: 1 }]]] as const)
       expect(claimMaterialPickup(emptyAccountInventory(), k, offered as never)).toEqual({ ok: false, reason: 'invalidPickup' });
@@ -76,7 +81,7 @@ describe('account inventory format 2', () => {
       expect(readAccountInventory({ materials: [], pickups }), JSON.stringify(pickups).slice(0, 80)).toBeNull();
   });
 
-  it('upgrades a stored format 1 save to format 2 on the first write', async () => {
+  it('upgrades a stored format 1 save on the first receipt write', async () => {
     const data = new Map<string, string>(), direct: AccountLock = async action => action();
     const v1Body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: 1, inventory: { materials: [{ materialId: ore, quantity: 4 }] } };
     data.set('tactics-guru:account:inventory:primary:v1', JSON.stringify({ ...v1Body, digest: hashJson(v1Body) }));
