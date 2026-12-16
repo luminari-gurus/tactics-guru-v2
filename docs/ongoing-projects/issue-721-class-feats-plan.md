@@ -917,6 +917,13 @@ the L20 cap, the general ledger, or any existing mode. No production
 caller issues this policy yet. Composite selected combat catalogs,
 tagged save/resume, app admission and rollback are separate increments.
 
+The pure mixed-party projection turns each validated ledger into a recipe of
+its selected action profiles, passives, starter replacements and compound
+intents. Far Shot replaces High Shot rather than adding a second action.
+The recipe can retain lower-tier selections alongside all three classes'
+L10 choices. It is not an executable battle catalog, does not bind any
+DEV witness scope, and has no app or save caller.
+
 ## Compatibility and rollout boundary
 
 1. Create an explicit new progression policy and separate legacy admission/projection **before** enabling the catalog. Existing active local/short-run games must continue with their old saves, learned actions, XP cap and legal commands. Preserve primary/backup bytes and recovery/export on read/validation failure; never "repair" by removing earned actions or auto-choosing replacements. New standing records, direct standalone starts and old ranked replays do not share a mutable global policy.
