@@ -1,4 +1,5 @@
-import { assert, expect, it } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { classFeatCandidates } from '../../src/content/classFeatCandidates';
 import { dungeonContent } from '../../src/content/dungeon';
 import { createBattle, dispatch } from '../../src/domain/turns';
@@ -7,7 +8,7 @@ import { readBattleState } from '../../src/domain/battle';
 import { decodeClassFeatL10PlaytestSave, encodeClassFeatL10PlaytestSave, CLASS_FEAT_L10_PLAYTEST_SAVE_PINS as pins } from '../../src/domain/classFeatL10PlaytestSave';
 import { prepareL10PlaytestCatalogProof } from '../../src/domain/classFeatL10PlaytestExecutable';
 import { issueL10PlaytestCatalogProof, ownsL10PlaytestCatalog, L10_PLAYTEST_BATTLE_SCOPE } from '../../src/domain/classFeatL10PlaytestScope';
-import { freshLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
+import { encodeLocalDungeonFeatSnapshot, freshLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { scopedFarShotHighShot } from '../../src/domain/farShot';
@@ -24,6 +25,10 @@ import { manhattanDistance } from '../../src/domain/targeting';
 import { pointBlankShotBonus } from '../../src/domain/pointBlankShot';
 import type { BattleEvent, BattleState, ReplayCommand } from '../../src/domain/types';
 import { decodeClassFeatL10PlaytestActive, encodeClassFeatL10PlaytestActive } from '../../src/domain/classFeatL10PlaytestActive';
+import { createDungeonStorage, createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS, DUNGEON_BACKUP_CHECKPOINT_KEY,
+  DUNGEON_RECENT_BACKUP_KEY } from '../../src/persistence/dungeonStorage';
+import { dungeonEndKey } from '../../src/persistence/dungeonEndReceipt';
+import { readIsolatedClassFeatL10Primary } from '../../src/persistence/classFeatL10PlaytestReadProof';
 import { previewAbility } from '../../src/domain/combat';
 
 function fixture(side:0|1,empty=false) {
@@ -188,6 +193,23 @@ it.each([0,1] as const)('reconstructs exact active snapshots and events after an
   expect(loaded.state).toEqual(state);
   expect(loaded.events).toEqual(events);
   expect(loaded.commands).toEqual(commands);
+  if(side===0) {
+    const locks:string[]=[];
+    vi.stubGlobal('navigator',{locks:{request:async(name:string,_options:unknown,run:(lock:object)=>unknown)=>{
+      locks.push(name);
+      return run({});
+    }}});
+    try {
+      const owner=createIsolatedDungeonProvisioningStorage(new Map([[DUNGEON_KEYS.primary,encoded]]));
+      const before=owner.inspectBytes();
+      const restored=await readIsolatedClassFeatL10Primary(owner.storage,{phase:'active',primaryDigest:hashCanonical(encoded),boundary:expected});
+      assert(restored?.phase==='active');
+      expect(restored.battle.state).toEqual(state);
+      expect(restored.battle.events).toEqual(events);
+      expect(locks).toEqual([DUNGEON_KEYS.primary+':writer',DUNGEON_KEYS.primary,DUNGEON_KEYS.primary+':writer',DUNGEON_KEYS.primary]);
+      expect(owner.inspectBytes()).toEqual(before);
+    } finally {vi.unstubAllGlobals();}
+  }
   expect(await encodeClassFeatL10PlaytestActive({...payload,active:loaded.state},expected)).toBe(encoded);
   expect(await decodeClassFeatL10PlaytestActive(encoded,undefined)).toBeNull();
   expect(decodeClassFeatL10PlaytestSave(encoded)).toBeNull();
@@ -226,4 +248,52 @@ it.each([0,1] as const)('reconstructs exact active snapshots and events after an
     expect(state.outcome).toBe('playerLoss');
     expect(await encodeClassFeatL10PlaytestActive({...payload,active:state},expected)).toBeNull();
   }
+});
+
+
+it('observes only the exact independently pinned owned primary, not backups, sidecars or legacy fallback',async()=>{
+  const {text,descriptor}=fixture(0,true);
+  const {runId,revision,cohort,rules,catalog}=descriptor;
+  const expected={phase:'noncombat',primaryDigest:hashCanonical(text),boundary:{runId,revision,cohort,rules,catalog}};
+  const held:string[]=[];
+  let unavailableAt=0;
+  vi.stubGlobal('navigator',{locks:{request:async(name:string,_options:unknown,run:(lock:object|null)=>unknown)=>{
+    held.push(name); return run(held.length===unavailableAt?null:{});
+  }}});
+  try {
+    const owned=createIsolatedDungeonProvisioningStorage(new Map([[DUNGEON_KEYS.primary,text]]));
+    const before=owned.inspectBytes();
+    const loaded=await readIsolatedClassFeatL10Primary(owned.storage,expected);
+    assert(loaded?.phase==='noncombat');
+    expect(loaded.save.world.id).toBe(runId);
+    expect(owned.inspectBytes()).toEqual(before);
+    expect(await readIsolatedClassFeatL10Primary({...owned.storage},expected)).toBeNull();
+    const getItem=vi.fn(()=>text);
+    const live=createDungeonStorage(()=>({getItem,setItem:vi.fn(),removeItem:vi.fn()}));
+    expect(await readIsolatedClassFeatL10Primary(live,expected)).toBeNull();
+    expect(getItem).not.toHaveBeenCalled();
+    expect(await readIsolatedClassFeatL10Primary(owned.storage,{...expected,primaryDigest:hashCanonical(text+' ')})).toBeNull();
+    expect(await readIsolatedClassFeatL10Primary(owned.storage,{...expected,boundary:{...expected.boundary,revision:revision+1}})).toBeNull();
+    for (const key of [DUNGEON_KEYS.backup,DUNGEON_BACKUP_CHECKPOINT_KEY,DUNGEON_RECENT_BACKUP_KEY,dungeonEndKey(runId)]) {
+      const denied=createIsolatedDungeonProvisioningStorage(new Map([[DUNGEON_KEYS.primary,text],[key,text]]));
+      expect(await readIsolatedClassFeatL10Primary(denied.storage,expected)).toBeNull();
+      expect(denied.inspectBytes()).toEqual(new Map([[DUNGEON_KEYS.primary,text],[key,text]]));
+    }
+    for (const key of [DUNGEON_KEYS.backup,DUNGEON_BACKUP_CHECKPOINT_KEY,DUNGEON_RECENT_BACKUP_KEY]) {
+      const sidecar=createIsolatedDungeonProvisioningStorage(new Map([[key,text]]));
+      expect(await readIsolatedClassFeatL10Primary(sidecar.storage,expected)).toBeNull();
+    }
+    const dev=encodeLocalDungeonFeatSnapshot(freshLocalDungeonFeatSnapshot(runId,73),
+      {runId,mode:pins.policy.mode,policy:pins.policy.progression});assert(dev);
+    const legacy=readFileSync('tests/fixtures/saves/issue-726/legacy-capped-active-dungeon.json','utf8');
+    for (const rejected of [text+' ',dev,legacy]) {
+      const bytes=new Map([[DUNGEON_KEYS.primary,rejected]]);
+      const other=createIsolatedDungeonProvisioningStorage(bytes);
+      expect(await readIsolatedClassFeatL10Primary(other.storage,{...expected,primaryDigest:hashCanonical(rejected)})).toBeNull();
+      expect(other.inspectBytes()).toEqual(bytes);
+    }
+    unavailableAt=held.length+4; // Final read cannot reacquire the primary lock.
+    expect(await readIsolatedClassFeatL10Primary(owned.storage,expected)).toBeNull();
+    expect(owned.inspectBytes()).toEqual(before);
+  } finally {vi.unstubAllGlobals();}
 });

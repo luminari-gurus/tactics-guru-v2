@@ -47,6 +47,7 @@ type EncodedWrite = 'committed' | 'stale' | 'failed' | 'uncertain';
 type EncodedStart = Exclude<EncodedWrite, 'stale'> | 'occupied' | 'notAdmitted';
 
 const isolatedProvisioning = new WeakMap<RunStorageAccess, () => number>();
+const isolatedDungeonOwners = new WeakMap<object, RunStorageAccess>();
 
 /**
  * A disposable store for controlled dev/test provision. Seed bytes are copied,
@@ -60,7 +61,26 @@ export function createIsolatedDungeonProvisioningStorage(initial: ReadonlyMap<st
     removeItem: (key:string) => { bytes.delete(key); },
   });
   isolatedProvisioning.set(access, () => bytes.size);
-  return { storage:createDungeonStorage(() => access), inspectBytes:() => new Map(bytes) };
+  const storage=createDungeonStorage(() => access);
+  isolatedDungeonOwners.set(storage,access);
+  return { storage, inspectBytes:() => new Map(bytes) };
+}
+
+/** One read-only fixture observation under the same two locks as a writer.
+ * No backup recovery or browser storage capability is granted here. */
+export function observeIsolatedDungeonPrimary(owner:object,runId:string):Promise<string|null> {
+  const access=import.meta.env.DEV===true ? isolatedDungeonOwners.get(owner):undefined;
+  if (!access) return Promise.resolve(null);
+  return new Promise(resolve => {
+    serializeBrowserDungeonWrite(() => {
+      try {
+        const primary=access.getItem(DUNGEON_KEYS.primary);
+        resolve(primary!==null && access.getItem(DUNGEON_KEYS.backup)===null &&
+          access.getItem(DUNGEON_BACKUP_CHECKPOINT_KEY)===null &&
+          access.getItem(DUNGEON_RECENT_BACKUP_KEY)===null && !isDungeonEnded(access,runId) ? primary:null);
+      } catch {resolve(null);}
+    },()=>resolve(null),{waitForPrimary:false});
+  });
 }
 
 function writeAndVerify(storage: RunStorageAccess, key: string, text: string) {
