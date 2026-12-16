@@ -10,3 +10,23 @@
   Fighter spends tier 2 on Second Wind and Mage spends tier 2 on Shield; Ranger
   has not earned tier 2. Pending or spent picks grant no runtime abilities here.
   The unit fixture supplies expected outer mode, ID, revision and XP independently.
+
+### Disposable ready-slot witness
+
+Run `node tests/tooling/issue-726-durable-ready-witness.mjs` with the existing
+Chromium test browser installed. This creates an ephemeral loopback server
+and a fresh, disposable browser context. The fixture build flag, exact
+fixture document and explicit admission are all required for enrollment. It
+uses Dungeon's actual primary key, both existing writer locks, and browser
+localStorage. It writes one canonical new ready envelope to a literally
+empty origin and reads it after reload. No app route calls this helper.
+
+The ready envelope's world revision is the current slot revision at this
+boundary (0). Active format 3 still pins the ready origin and does not
+encode a trusted current slot revision. Before a live adapter can own that
+lifecycle, it must explicitly distinguish those two revisions, validate
+relationship and contact on ready-to-active transition, and use one writer
+for current bytes, backup/end receipts and atomic victory XP/loot. The
+empty-origin condition here is deliberately stronger than a future
+existing-user empty-slot policy; this witness does not define that policy or
+a rollback path.
