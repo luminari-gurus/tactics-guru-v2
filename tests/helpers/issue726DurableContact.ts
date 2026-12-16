@@ -226,7 +226,7 @@ function publishDisposableActive(owner:ActiveOwner,issued:{frame:ContactFrame;te
 }
 
 /** Test setup: an independently recorded legal prefix, never an edited battle. */
-export async function planFixtureVictorySource(frame:ContactFrame,commands:readonly Command[]) {
+export async function planFixtureTerminalSource(frame:ContactFrame,commands:readonly Command[]) {
   const initial=await readFixtureActive(frame,frame.text);
   if (!initial) return null;
   const {catalog,state}=initial.replay;
@@ -243,14 +243,14 @@ export async function planFixtureVictorySource(frame:ContactFrame,commands:reado
 
 /** Dispatch the final command against an exact restored active record.
  * The contact loot, inventory settlement and eligible XP use existing rules. */
-export async function planFixtureVictory(frame:ContactFrame,text:string,intent:unknown) {
+async function planFixtureTerminal(frame:ContactFrame,text:string,intent:unknown,outcome:'playerWin'|'playerLoss') {
   try {
     const command:unknown=structuredClone(intent);
     const source=await readFixtureActive(frame,text);
     const prior=decodeClassFeatL10PlaytestSave(frame.origin);
     if (!source || !prior || !Number.isSafeInteger(source.value.revision+1)) return null;
     const {state,catalog}=source.replay, applied=dispatch(state,command,catalog);
-    if (!applied.ok || applied.state.outcome!=='playerWin' || applied.state.commandCount!==state.commandCount+1) return null;
+    if (!applied.ok || applied.state.outcome!==outcome || applied.state.commandCount!==state.commandCount+1) return null;
     const {world,party,pins}=prior, {entry}=source.value;
     const encounter=world.floors[world.depth-1].descriptor.encounters[entry.slot];
     const ownership=settleDraughts(world.ownership,applied.state.draughts);
@@ -259,6 +259,16 @@ export async function planFixtureVictory(frame:ContactFrame,text:string,intent:u
       party:party.map(({heroId,xp})=>({heroId,xp}))};
     const saved=decodeClassFeatSave(prior.featText,context);
     if (!saved.ok) return null;
+    if (outcome==='playerLoss') {
+      const revision=source.value.revision+1;
+      // A defeat never marks contact as cleared or creates an award/loot.
+      // Preserve the ready origin's floors; no active contact remains there.
+      const fallen=party.map(hero=>({...hero,hp:0}));
+      const feats=encodeClassFeatSave(saved.ledgers,{...context,revision});
+      const next=feats.ok && encodeClassFeatL10PlaytestSave({pins,party:fallen,featText:feats.text,
+        world:{...world,ownership,revision,phase:'defeat'}});
+      return next ? {text:next,revision,digest:hashCanonical(next)}:null;
+    }
     const ledgers=[], recovered=[];
     for(const [index,hero] of party.entries()){
       const hp=applied.state.units.find(u=>u.side==='player' && u.defId===hero.heroId)?.hp??0;
@@ -279,15 +289,23 @@ export async function planFixtureVictory(frame:ContactFrame,text:string,intent:u
   } catch {return null;}
 }
 
-export async function commitDisposableVictory(enabled:boolean,owner:ActiveOwner,intent:unknown) {
+export const planFixtureVictory=(frame:ContactFrame,text:string,intent:unknown)=>planFixtureTerminal(frame,text,intent,'playerWin');
+export const planFixtureDefeat=(frame:ContactFrame,text:string,intent:unknown)=>planFixtureTerminal(frame,text,intent,'playerLoss');
+
+async function commitDisposableTerminal(enabled:boolean,owner:ActiveOwner,intent:unknown,outcome:'playerWin'|'playerLoss') {
   if (enabled!==true || !onDisposablePage()) return 'closed';
   const issued=activeOwners.get(owner);
   if (!issued) return 'closed';
-  const planned=await planFixtureVictory(issued.frame,issued.text,intent);
+  const planned=await planFixtureTerminal(issued.frame,issued.text,intent,outcome);
   return planned ? publishDisposableActive(owner,issued,planned.text):'invalid';
 }
 
-export async function inspectDisposableVictory(runId:string,expected:ActiveBoundary) {
+export const commitDisposableVictory=(enabled:boolean,owner:ActiveOwner,intent:unknown)=>
+  commitDisposableTerminal(enabled,owner,intent,'playerWin');
+export const commitDisposableDefeat=(enabled:boolean,owner:ActiveOwner,intent:unknown)=>
+  commitDisposableTerminal(enabled,owner,intent,'playerLoss');
+
+async function inspectDisposableTerminal(runId:string,expected:ActiveBoundary,phase:'ready'|'defeat') {
   if (!onDisposablePage()) return null;
   const {revision,digest}=expected;
   return new Promise<ReturnType<typeof decodeClassFeatL10PlaytestSave>>(resolve=>{
@@ -297,8 +315,11 @@ export async function inspectDisposableVictory(runId:string,expected:ActiveBound
         if (!text || !onlyPrimary(storage,text) || text.length>DUNGEON_SAVE_MAX_BYTES ||
             utf8Bytes(text)>DUNGEON_SAVE_MAX_BYTES || hashCanonical(text)!==digest) return resolve(null);
         const save=decodeClassFeatL10PlaytestSave(text);
-        resolve(save?.world.phase==='ready' && save.world.id===runId && save.world.revision===revision ? save:null);
+        resolve(save?.world.phase===phase && save.world.id===runId && save.world.revision===revision ? save:null);
       } catch {resolve(null);}
     },()=>resolve(null),{waitForPrimary:false});
   });
 }
+
+export const inspectDisposableVictory=(runId:string,expected:ActiveBoundary)=>inspectDisposableTerminal(runId,expected,'ready');
+export const inspectDisposableDefeat=(runId:string,expected:ActiveBoundary)=>inspectDisposableTerminal(runId,expected,'defeat');

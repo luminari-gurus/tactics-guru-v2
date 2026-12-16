@@ -41,3 +41,26 @@ export async function recordFixtureVictory(frame:ContactFrame) {
   }
   return null;
 }
+
+/** Wait through legal player turns; opponents always use the real AI. */
+export async function recordFixtureDefeat(frame:ContactFrame) {
+  const start=await decodeClassFeatL10PlaytestActive(frame.value.active,frame.descriptor);
+  if (!start) return null;
+  const {catalog}=start, commands:Command[]=[];
+  let state=start.state;
+  for(let i=0;i<200;i++) {
+    const actor=state.units.find(u=>u.id===state.initiative[state.activeIndex]);
+    if (!actor || state.outcome!=='ongoing') return null;
+    const turn=actor.side==='enemy'?runEnemyTurn(state,actor.id,catalog):{ok:true,commands:[wait(actor.id)]};
+    if (!turn.ok || !turn.commands.length) return null;
+    for(const command of turn.commands) {
+      const applied=dispatch(state,command,catalog);
+      if (!applied.ok) return null;
+      if (applied.state.outcome!=='ongoing') return applied.state.outcome==='playerLoss'
+        ? {commands,command,state:applied.state}:null;
+      commands.push(command);
+      state=applied.state;
+    }
+  }
+  return null;
+}

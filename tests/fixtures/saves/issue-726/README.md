@@ -59,5 +59,13 @@ The canonical tagged ready save carries revision 58 (from 57), exactly
 one eligible survivor's XP award, and one pending ground-loot record at the
 cleared contact. A normal contact returns to the ready world rather than
 opening the legacy reward menu. Reload matches the independently expected
-revision and bytes. This does not add live settlement, defeat, backup,
-rollback or app adoption.
+revision and bytes. This does not add live settlement, backup, rollback or app adoption.
+
+
+The defeat branch of the same witness starts from the identical sealed
+contact and waits while the real enemy AI takes its turns. Only the legal
+final attack is written, from revision 38 to 39. Reload finds the
+existing tagged defeat envelope with unchanged XP, uncleared contact,
+no loot and no active battle. The same locks and exact ownership apply;
+a repeat or stale tab cannot write again. Backup, recovery and live
+adoption remain out of scope.
