@@ -27,6 +27,7 @@ import { draughtHealing, enterWithDraughts, matchesDraughtStock } from './draugh
 import { boundedStat, dungeonEncountersRemaining, freshRunStats, readRunStats, type RunStats } from './runStats';
 import { nextUint32, seedRng } from './rng';
 import { MATERIAL_LOOT_TABLE_VERSION, rollMaterialLoot } from './materialLoot';
+import { GATHERING_VERSION, planGatheringNodes } from './gatheringNodes';
 import type { MaterialId } from '../content/craftingMaterials';
 import { HEAL_GOBLIN_CAST_LIMIT, UINT32_RANGE } from './constants';
 
@@ -43,12 +44,17 @@ export interface DungeonLoot {
   readonly materials?: readonly DungeonMaterialPile[];
 }
 export interface DungeonMaterialPile { readonly materialId: MaterialId; readonly quantity: number; readonly remaining: number }
+export interface DungeonGatherNode { readonly id: string; readonly cell: number; readonly materials: readonly DungeonMaterialPile[] }
+/** Floors also carry deterministic gathering nodes. Requires `materialLoot` and a vault-capable encounter policy. */
+export const DUNGEON_GATHERING = GATHERING_VERSION;
 /** Victories also drop biome crafting materials from this versioned table. Absent on older dungeons. */
 export const DUNGEON_MATERIAL_LOOT = MATERIAL_LOOT_TABLE_VERSION;
 export interface DungeonFloor {
   readonly descriptor: FloorDescriptor; readonly position: number; readonly completed: number; readonly exploration: Exploration;
   /** Depleted records remain authoritative so a revisit cannot recreate a reward. */
   readonly loot?: readonly DungeonLoot[];
+  /** Gathering nodes (#890), present exactly when the dungeon has `gathering`. Harvested nodes stay with zero remaining. */
+  readonly nodes?: readonly DungeonGatherNode[];
 }
 /** The interrupted cardinal step, captured before an encounter moves the party. */
 export interface DungeonEncounterEntry { readonly origin: number; readonly contact: number; readonly slot: number }
@@ -58,6 +64,7 @@ export interface DungeonState {
   readonly stats?: RunStats;
   readonly victoryRecovery?: typeof SURVIVOR_VICTORY_RECOVERY | typeof DUNGEON_VICTORY_RECOVERY;
   readonly materialLoot?: typeof DUNGEON_MATERIAL_LOOT;
+  readonly gathering?: typeof DUNGEON_GATHERING;
   readonly encounterPolicy: DungeonEncounterPolicy;
   readonly id: string; readonly seed: number; readonly revision: number; readonly depth: number;
   readonly floors: readonly DungeonFloor[]; readonly party: readonly RunHero[]; readonly ownership: ItemOwnership;
@@ -113,7 +120,7 @@ function admissionKey(seed: number, selection: EncounterSelection, battlefield: 
 // Only normalized descriptors enter this cache. Historical encounters must still
 // resolve their battlefield geometry the first time their floor becomes current.
 const checkedDescriptors = new WeakMap<FloorDescriptor, { seed: number; policy: DungeonEncounterPolicy; current: boolean }>();
-const checkedFloors = new WeakMap<DungeonFloor, { id: string; seed: number; policy: DungeonEncounterPolicy; current: boolean; materials: boolean }>();
+const checkedFloors = new WeakMap<DungeonFloor, { id: string; seed: number; policy: DungeonEncounterPolicy; current: boolean; materials: boolean; gathering: boolean }>();
 function freezeDungeonParts(value: object): void {
   if (checkedDescriptors.has(value as FloorDescriptor)) return;
   for (const part of Object.values(value)) {
@@ -220,6 +227,20 @@ export function dungeonLootReward(s: Pick<DungeonState, 'id' | 'seed' | 'depth'>
   const draw = nextUint32(seedRng(dungeonSeed(s.seed, s.depth, 'reward', rewardIndex)));
   return { id: `${s.id}:floor:${s.depth}:reward:${rewardIndex}:loot`, slot, rewardIndex, cell,
     itemId: items[Math.floor(draw.value * items.length / UINT32_RANGE)], quantity: 1, remaining: 1 };
+}
+/**
+ * Deterministic gathering nodes for a floor, all unharvested. Never on either stair or an initial encounter cell.
+ * Only vault-capable policies (whose encounters come from `safeEncounterPois`) support gathering.
+ */
+export function dungeonGatherNodes(id: string, seed: number, descriptor: FloorDescriptor): DungeonGatherNode[] {
+  const biome = BIOMES.find(entry => entry.version === descriptor.biome);
+  if (!biome) throw new RangeError('Unknown floor biome');
+  const map = floorMap(descriptor);
+  const encounters = safeEncounterPois(descriptor.seed, descriptor.upstairs, map, descriptor.encounters.length);
+  const reserved = new Set([descriptor.upstairs, descriptor.downstairs, ...encounters.map(poi => poiCell(poi, map.width))]);
+  return planGatheringNodes({ seed, depth: descriptor.depth, biome: biome.id, cells: map.cells, reserved }).map(node => ({
+    id: `${id}:floor:${descriptor.depth}:node:${node.index}`, cell: node.cell,
+    materials: node.materials.map(drop => ({ ...drop, remaining: drop.quantity })) }));
 }
 /** The seeded material drops for one victory on a floor, all still on the pile. Never reads battle RNG. */
 export function dungeonMaterialLoot(s: Pick<DungeonState, 'seed'> & { readonly depth: number }, descriptor: Pick<FloorDescriptor, 'biome'>, rewardIndex: number): DungeonMaterialPile[] {
@@ -351,8 +372,12 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
   const entered = typeof input === 'object' && input !== null && Object.hasOwn(input, 'encounterEntry');
   const recovery = typeof input === 'object' && input !== null && Object.hasOwn(input, 'victoryRecovery');
   const materialLoot = typeof input === 'object' && input !== null && Object.hasOwn(input, 'materialLoot');
+  const gathering = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gathering');
   if (!hasShape(input, ['id','seed','revision','depth','floors','party','ownership','phase','offer','activeBattle','battlefield', 'encounterPolicy',
-    ...(tracked ? ['stats'] : []), ...(entered ? ['encounterEntry'] : []), ...(recovery ? ['victoryRecovery'] : []), ...(materialLoot ? ['materialLoot'] : [])]) ||
+    ...(tracked ? ['stats'] : []), ...(entered ? ['encounterEntry'] : []), ...(recovery ? ['victoryRecovery'] : []), ...(materialLoot ? ['materialLoot'] : []),
+    ...(gathering ? ['gathering'] : [])]) ||
+    gathering && (input.gathering !== DUNGEON_GATHERING || !materialLoot || !isSeededEncounterPolicy(input.encounterPolicy) ||
+      !supportsOptionalVault(input.encounterPolicy)) ||
     recovery && input.victoryRecovery !== SURVIVOR_VICTORY_RECOVERY && input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY ||
     // Material drops ship only with current victory recovery and ground loot.
     materialLoot && (input.materialLoot !== DUNGEON_MATERIAL_LOOT || !recovery) ||
@@ -368,7 +393,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
     const current = i + 1 === input.depth;
     const floorContext = items === dungeonContent.items ? checkedFloors.get(f as DungeonFloor) : undefined;
     if (floorContext?.id === input.id && floorContext.seed === input.seed && floorContext.policy === policy &&
-        floorContext.current === current && floorContext.materials === materialLoot) {
+        floorContext.current === current && floorContext.materials === materialLoot && floorContext.gathering === gathering) {
       const floor = f as DungeonFloor;
       if (floor.descriptor.depth !== i + 1 || i < input.floors.length - 1 && dungeonEncountersRemaining(floor) > 0) return fail('invalidFloor');
       if (policy !== LEGACY_ENCOUNTER_POLICY && i > 0 && floor.descriptor.biome === floors[i - 1].descriptor.biome) return fail('invalidBiomeProgression');
@@ -378,7 +403,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
     const hasVault = hasOptionalVault(input.seed, i + 1, policy);
     const count = hasVault ? 4 : 3;
     const looted = f !== null && typeof f === 'object' && Object.hasOwn(f, 'loot');
-    if (!hasShape(f, ['descriptor','position','completed','exploration', ...(looted ? ['loot'] : [])]) || !hasShape(f.descriptor, f.descriptor && typeof f.descriptor === 'object' && 'size' in f.descriptor ? ['depth','seed','template','generator','size', ...('height' in f.descriptor ? ['height'] : []),'biome','mapHash','upstairs','downstairs','encounters'] : ['depth','seed','template','generator','biome','mapHash','upstairs','downstairs','encounters']) ||
+    if (!hasShape(f, ['descriptor','position','completed','exploration', ...(looted ? ['loot'] : []), ...(gathering ? ['nodes'] : [])]) || !hasShape(f.descriptor, f.descriptor && typeof f.descriptor === 'object' && 'size' in f.descriptor ? ['depth','seed','template','generator','size', ...('height' in f.descriptor ? ['height'] : []),'biome','mapHash','upstairs','downstairs','encounters'] : ['depth','seed','template','generator','biome','mapHash','upstairs','downstairs','encounters']) ||
       !safeCount(f.completed) || f.completed > count || !safeCount(f.position) ||
       f.descriptor.depth !== i + 1 || f.descriptor.template !== DUNGEON_TEMPLATE ||
       !(f.descriptor.generator === 'rooms-v1' && f.descriptor.size === undefined || (f.descriptor.generator === 'sector-graph-v1' || f.descriptor.generator === 'arena-v1') && f.descriptor.size === floorSize(i + 1) && (f.descriptor.height === undefined || f.descriptor.height === extraFloorHeight(i + 1))) || typeof f.descriptor.mapHash !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(f.descriptor.mapHash) ||
@@ -475,12 +500,31 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
     // and strictly increasing in-range ordinals require exactly one row per
     // completion, including fully collected rows.
     if (materialLoot && (loot?.length ?? 0) !== f.completed) return fail('invalidLoot');
-    const floor = { descriptor, position: f.position, completed: f.completed, exploration, ...(loot ? { loot } : {}) } as DungeonFloor;
+    let nodes: DungeonGatherNode[] | undefined;
+    if (gathering) {
+      const planned = dungeonGatherNodes(input.id, input.seed, descriptor);
+      if (!isDenseArray(f.nodes, planned.length) || f.nodes.length !== planned.length) return fail('invalidNodes');
+      nodes = [];
+      for (let n = 0; n < planned.length; n++) {
+        const node = f.nodes[n], expected = planned[n];
+        if (!hasShape(node, ['id','cell','materials']) || node.id !== expected.id || node.cell !== expected.cell ||
+            !isDenseArray(node.materials, expected.materials.length) || node.materials.length !== expected.materials.length) return fail('invalidNodes');
+        const materials: DungeonMaterialPile[] = [];
+        for (let m = 0; m < expected.materials.length; m++) {
+          const pile = node.materials[m], want = expected.materials[m];
+          if (!hasShape(pile, ['materialId','quantity','remaining']) || pile.materialId !== want.materialId || pile.quantity !== want.quantity ||
+              !safeCount(pile.remaining) || pile.remaining > want.quantity) return fail('invalidNodes');
+          materials.push({ ...want, remaining: pile.remaining });
+        }
+        nodes.push({ ...expected, materials });
+      }
+    }
+    const floor = { descriptor, position: f.position, completed: f.completed, exploration, ...(loot ? { loot } : {}), ...(nodes ? { nodes } : {}) } as DungeonFloor;
     if (i < input.floors.length - 1 && dungeonEncountersRemaining(floor) > 0) return fail('invalidFloor');
     if (items === dungeonContent.items) {
       freezeDungeonParts(floor);
       rememberCanonicalEncoding(floor);
-      checkedFloors.set(floor, { id: input.id, seed: input.seed, policy, current, materials: materialLoot });
+      checkedFloors.set(floor, { id: input.id, seed: input.seed, policy, current, materials: materialLoot, gathering });
     }
     floors.push(floor);
   }
@@ -551,7 +595,7 @@ function advance(s: DungeonState, patch: Partial<DungeonState>): DungeonResult {
   if (s.revision === Number.MAX_SAFE_INTEGER) return fail('resourceLimit');
   return readDungeon({ ...s, ...patch, revision: s.revision + 1 });
 }
-type DungeonStairWorld = DungeonFloorView & Pick<DungeonState, 'seed' | 'encounterPolicy' | 'phase' | 'revision'>;
+type DungeonStairWorld = DungeonFloorView & Pick<DungeonState, 'seed' | 'encounterPolicy' | 'phase' | 'revision'> & Partial<Pick<DungeonState, 'id' | 'gathering'>>;
 type DungeonStairArrival =
   | { readonly ok: true; readonly patch: DungeonFloorView }
   | { readonly ok: false; readonly reason: 'invalidCommand' | 'staleBoundary' | 'lockedStairs' | 'remoteStairs' | 'resourceLimit' };
@@ -571,7 +615,9 @@ export function planDungeonStairArrival(s: DungeonStairWorld, direction: 'ascend
   if (depth > floors.length) {
     const descriptor = floorDescriptor(s.seed, depth, undefined, s.encounterPolicy);
     const explore = supportsOptionalVault(s.encounterPolicy) ? freshSafeExploration : freshArrivalExploration;
-    floors = [...floors, { descriptor, position: descriptor.upstairs, completed: 0, exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor), descriptor.encounters.length) }];
+    if (s.gathering && s.id === undefined) return { ok: false, reason: 'invalidCommand' };
+    const nodes = s.gathering ? { nodes: dungeonGatherNodes(s.id!, s.seed, descriptor) } : {};
+    floors = [...floors, { descriptor, position: descriptor.upstairs, completed: 0, exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor), descriptor.encounters.length), ...nodes }];
   }
   return { ok: true, patch: { depth, floors } };
 }
