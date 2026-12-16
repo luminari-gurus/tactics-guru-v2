@@ -115,8 +115,9 @@ try {
   assert.equal(await enter(loser),'stale');
   const afterContact=await keys(first);
   assert.deepEqual(Object.keys(afterContact),[primary]);
-  await first.reload();
-  const reloaded=await reloadContact(first);
+  const contactDisplay=loser===first?second:first;
+  await contactDisplay.reload();
+  const reloaded=await reloadContact(contactDisplay);
   assert.equal(reloaded?.value.originRevision,3);
   assert.equal(reloaded?.value.revision,4);
   assert.deepEqual(reloaded?.value.entry,{origin:46,contact:66,slot:3});
@@ -125,9 +126,63 @@ try {
   assert.equal(await reloadContact(first,{...entry,command:{...command,id:'foreign'}}),null);
   assert.equal(await reloadContact(first,{...entry,command:{...command,revision:2}}),null);
   assert.deepEqual(await keys(first),afterContact);
+  const moveProof=await contactDisplay.evaluate(async ({id,seed,steps,command})=>{
+    const module=await import('/tests/helpers/issue726DurableContact.ts');
+    const {hashCanonical}=await import('/src/domain/contentIdentity.ts');
+    const {previewMovement}=await import('/src/domain/grid.ts');
+    const {decodeClassFeatL10PlaytestActive}=await import('/src/domain/classFeatL10PlaytestActive.ts');
+    const frame=await module.planFixtureContact(module.planFixtureReadyApproach(id,seed,steps),command);
+    const restored=await decodeClassFeatL10PlaytestActive(frame.value.active,frame.descriptor);
+    const unitId=restored.state.initiative[restored.state.activeIndex];
+    const target=previewMovement(restored.state,unitId,restored.catalog).cells.find(cell=>cell.cost>0);
+    const intent={type:'move',unitId,to:target.cell};
+    const planned=await module.planFixtureActiveCommand(frame,frame.text,intent);
+    return {before:{digest:hashCanonical(frame.text),revision:frame.value.revision},
+      after:{digest:planned.digest,revision:planned.revision},intent};
+  },entry);
+  const activeReview=(page,expected)=>page.evaluate(async ({request,expected})=>{
+    const module=await import('/tests/helpers/issue726DurableContact.ts');
+    const loaded=await module.inspectDisposableActive({runId:request.id,seed:request.seed,steps:request.steps,contact:request.command,expected});
+    globalThis.fixtureActiveOwner=loaded?.owner;
+    return loaded && {state:loaded.state,commands:loaded.commands};
+  },{request:entry,expected});
+  for(const page of [first,second]) assert.equal((await activeReview(page,moveProof.before))?.state.commandCount,0);
+  const commitMove=(page,enabled=true,copy=false)=>page.evaluate(async ({intent,enabled,copy})=>{
+    const module=await import('/tests/helpers/issue726DurableContact.ts');
+    const owner=globalThis.fixtureActiveOwner;
+    return module.commitDisposableActiveCommand(enabled,copy?{...owner}:owner,intent);
+  },{intent:moveProof.intent,enabled,copy});
+  assert.equal(await commitMove(first,false),'closed');
+  assert.equal(await commitMove(first,true,true),'closed');
+  await second.evaluate(name=>new Promise(resolve=>{
+    navigator.locks.request(name,()=>new Promise(release=>{
+      globalThis.releaseFixtureLock=release;resolve();
+    }));
+  }),primary+':writer');
+  assert.equal(await commitMove(first),'unavailable');
+  await second.evaluate(()=>globalThis.releaseFixtureLock());
+  await second.evaluate(name=>navigator.locks.request(name,()=>{}),primary+':writer');
+  assert.deepEqual(await keys(first),afterContact);
+  const moves=await Promise.all([commitMove(first),commitMove(second)]);
+  assert.equal(moves.filter(status=>status==='committed').length,1);
+  const moveLoser=moves[0]==='committed'?second:first, moveDisplay=moveLoser===first?second:first;
+  assert.equal(await commitMove(moveLoser),'stale');
+  const postMove=await keys(moveDisplay);
+  assert.deepEqual(Object.keys(postMove),[primary]);
+  assert.equal(JSON.parse(postMove[primary]).originRevision,3);
+  assert.equal(JSON.parse(postMove[primary]).revision,5);
+  await moveDisplay.reload();
+  assert.equal(await activeReview(moveDisplay,moveProof.before),null);
+  const resumed=await activeReview(moveDisplay,moveProof.after);
+  assert.equal(resumed?.state.commandCount,1);
+  assert.deepEqual(resumed?.commands,[moveProof.intent]);
+  assert.deepEqual(resumed?.state.rng,reloaded.initial.rng);
+  assert.deepEqual(resumed?.state.units.find(unit=>unit.id===moveProof.intent.unitId).cell,moveProof.intent.to);
+  assert.deepEqual(await keys(moveDisplay),postMove);
+  process.stdout.write('Disposable Chromium command witness passed: one legal move, two tabs one revision, exact reload history/RNG.\n');
   for(const legacy of [fixtureBytes('legacy-capped-active-dungeon.json'),fixtureBytes('class-feats-local-dungeon-v1.json')]) {
     await loser.evaluate(({primary,legacy})=>localStorage.setItem(primary,legacy),{primary,legacy});
-    assert.equal(await enter(loser),'stale');
+    assert.equal(await commitMove(moveLoser),'stale');
     assert.equal(await reloadContact(loser),null);
     assert.deepEqual(await keys(loser),{[primary]:legacy});
   }
