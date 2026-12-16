@@ -4,4 +4,4 @@
 ## 2. Implement and verify
 - [x] 2.1 Share the v10 Mage defense between battles and the Party sheet; document the change and rollback.
 - [x] 2.2 Exercise saved battles, ranked and feat isolation, equipment and a deterministic survival example.
-- [ ] 2.3 Validate the spec, build, run unit and targeted browser journeys, and repeat the two-floor sample with the shipping policy.
+- [x] 2.3 Validate the spec, build, run unit and targeted browser journeys, and repeat the two-floor sample with the shipping policy.
