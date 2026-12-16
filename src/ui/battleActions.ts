@@ -6,6 +6,7 @@ import { HASTE, scopedHasteProfile } from '../domain/haste';
 import { BARKSKIN, scopedBarkskinProfile } from '../domain/barkskin';
 import type { Ability, AbilityId, CellPosition, ContentCatalog } from '../content/types';
 import type { BattleSession } from '../app/BattleSession';
+import { summarizeTerrainHazardHits, type TerrainHazardHit } from '../domain/terrainHazards';
 import { previewConeOfCold, previewEntangle, previewFireball, previewIceStorm, previewSolidFog, previewSpikeGrowth } from '../domain/combat';
 import { ENTANGLE, isEntangleVegetation, scopedEntangleProfile } from '../domain/entangle';
 import { SOLID_FOG, scopedSolidFogProfile } from '../domain/solidFog';
@@ -208,6 +209,22 @@ export function spikeCrossingWarning(session:BattleSession,command:Command) {
   const preview=previewMove(session.state,command,session.catalog);
   return preview.ok && preview.spikeCells?.length
     ? `This path crosses ${preview.spikeCells.length} Spike Growth ${preview.spikeCells.length===1?'tile':'tiles'}. Each tile deals 1d${SPIKE_GROWTH.die} piercing damage. A failed Dexterity save (DC ${SPIKE_GROWTH.dc}) halves your next move. This move cannot be undone.` : '';
+}
+
+/** Expected terrain hazard damage phrasing shared by the preview panel and warnings. */
+export function terrainHazardDamageText(hits:readonly TerrainHazardHit[]) {
+  const {total,crossing,entry}=summarizeTerrainHazardHits(hits);
+  const parts=[...(crossing?[`${crossing} crossing`]:[]),...(entry?[`${entry} entry`]:[])];
+  return `up to ${total} damage (${parts.join(' and ')}) before temporary HP absorption`;
+}
+
+/** Warn before committing a move across terrain hazard cells (issue #171).
+ * Catalogs without hazard terrain never build a preview, like the Spike Growth gate. */
+export function terrainHazardWarning(session:BattleSession,command:Command) {
+  if(command.type!=='move' || !Object.values(session.catalog.terrains).some(terrain=>terrain.hazard!==undefined))return '';
+  const preview=previewMove(session.state,command,session.catalog);
+  if(!preview.ok || !preview.hazardHits?.length)return '';
+  return `This path has ${preview.hazardHits.length} terrain hazard ${preview.hazardHits.length===1?'cell':'cells'} that can deal ${terrainHazardDamageText(preview.hazardHits)}. This move cannot be undone.`;
 }
 
 export const FIREBALL_WARNING='Friendly fire: the blast hits allies or the caster. ';
