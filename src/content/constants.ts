@@ -117,7 +117,7 @@ export const TERRAIN_TEXTURE_SPEC = {
 } as const;
 
 export const ORIGINAL_TERRAIN_TEXTURE_SPEC = { ...TERRAIN_TEXTURE_SPEC, sourceWidth: 1254, sourceHeight: 1254 } as const;
-export const OPTIONAL_TERRAIN_IDS = ['sand', 'rock', 'void', 'mud', 'ash', 'lava', 'snow', 'ice', 'crystal', 'rubble', 'spikes'] as const;
+export const OPTIONAL_TERRAIN_IDS = ['sand', 'rock', 'void', 'mud', 'ash', 'lava', 'snow', 'ice', 'crystal', 'rubble', 'spikes', 'lava_flow'] as const;
 /** Canonical hazard trigger order; validation requires distinct triggers in this order. */
 export const TERRAIN_HAZARD_TRIGGERS = ['crossing', 'entry', 'endOfTurn'] as const;
 

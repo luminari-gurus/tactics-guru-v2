@@ -1,5 +1,5 @@
 import { recklessCharge } from '../content/abilities';
-import type { Ability, CellPosition, ContentCatalog } from '../content/types';
+import type { Ability, CellPosition, ContentCatalog, MapRecord } from '../content/types';
 import { previewCommand, readBattleState } from './battle';
 import { previewAttack, previewSupportAbility, type AttackPreview } from './combat';
 import { D20_SIDES, NATURAL_AUTO_MISS, NATURAL_CRITICAL } from './constants';
@@ -8,6 +8,7 @@ import { battleEntryCost, battleLineOfSightBlocked } from './battleTerrain';
 import { activeSolidFogCells } from './solidFog';
 import { manhattanDistance } from './targeting';
 import { cellKey, routeDistances } from './routes';
+import { endOfTurnHazard, summarizeTerrainHazardHits, type TerrainHazardHit } from './terrainHazards';
 import { dispatch } from './turns';
 import type { BattleEvent, BattleState, Command, Rejection, UnitState } from './types';
 import { isDenseArray, isPlainRecord } from './validation';
@@ -35,10 +36,20 @@ function readEnemyState(input: unknown, catalog: ContentCatalog) {
   const units = [...input.units] as { id: number }[];
   return readBattleState({ ...input, units: units.sort((a, b) => a.id - b.id) }, catalog);
 }
-type Position = { readonly cell: CellPosition; readonly cost: number; readonly state: BattleState; readonly spikeRisk?:number; readonly move?: Command };
+type Position = { readonly cell: CellPosition; readonly cost: number; readonly state: BattleState; readonly spikeRisk?:number; readonly hazardRisk?:number; readonly move?: Command };
 type AttackCandidate = Position & { readonly command: Extract<Command, { type: 'useAbility' }>; readonly score: number; readonly targetId: number };
 const lexical = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const cellOrder = (a: Position, b: Position) => a.cell.y - b.cell.y || a.cell.x - b.cell.x;
+/** Deterministic terrain-hazard exposure for a candidate position: the fixed
+ * path damage plus the guaranteed end-of-turn burn when the actor would still
+ * be alive at its own turn end on a hazard cell. Hazard damage is content, not
+ * chance — no RNG is drawn and no future roll is inspected. */
+function hazardExposure(hits: readonly TerrainHazardHit[] | undefined, destination: CellPosition, hp: number,
+  map: MapRecord, catalog: ContentCatalog): number {
+  const pathDamage = hits ? summarizeTerrainHazardHits(hits).total : 0;
+  const burn = endOfTurnHazard({ cell: destination, hp: hp - pathDamage }, map, catalog);
+  return pathDamage + (burn?.damage ?? 0);
+}
 /** Sum damage across all equally likely d20 faces. Previews supply every combat modifier; no RNG is drawn. */
 function damageScore(preview: AttackPreview, targetHp: number, capOverkill = false): number {
   let score = 0;
@@ -50,7 +61,7 @@ function damageScore(preview: AttackPreview, targetHp: number, capOverkill = fal
   }
   return score;
 }
-const attackOrder = (a: AttackCandidate, b: AttackCandidate) => b.score - a.score || (a.spikeRisk??0)-(b.spikeRisk??0) || a.cost - b.cost ||
+const attackOrder = (a: AttackCandidate, b: AttackCandidate) => b.score - a.score || (a.hazardRisk??0)-(b.hazardRisk??0) || (a.spikeRisk??0)-(b.spikeRisk??0) || a.cost - b.cost ||
   a.targetId - b.targetId || lexical(a.command.abilityId, b.command.abilityId) || cellOrder(a, b);
 
 /** Ordered optional move, optional useful ability, then Wait; reconstructs an accepted plan's remainder. */
@@ -63,14 +74,22 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
   if (actor.side !== 'enemy') return { ok: false, reason: 'notEnemyUnit' };
   // An attack commits the last decision before Wait, even when movement was unused.
   if (actor.hasActed) return { ok: true, commands: [wait] };
-  const positions: Position[] = [{ cell: actor.cell, cost: 0, state }];
+  const map = catalog.maps[state.mapId];
+  // Fixed hazard damage at or above the actor's effective HP is a guaranteed
+  // defeat, so those positions are never candidates; the origin stays available.
+  const survivable = (risk: number) => risk < actor.hp + (actor.falseLifeHp ?? 0);
+  const positions: Position[] = [{ cell: actor.cell, cost: 0, state,
+    hazardRisk: hazardExposure(undefined, actor.cell, actor.hp, map, catalog) }];
   if (!actor.hasMoved) {
     const reachable = previewMovement(state, unitId, catalog); if (!reachable.ok) return reachable;
     for (const { cell, cost } of reachable.cells) {
       if (cost === 0) continue;
       const move = { type: 'move', unitId, to: cell } as const;
       const moved = previewMovePosition(state, move, catalog);
-      if (moved.ok) positions.push({ cell, cost, state: moved.projectedState, spikeRisk:moved.preview.spikeCells?.length, move });
+      if (!moved.ok) continue;
+      const hazardRisk = hazardExposure(moved.preview.hazardHits, cell, actor.hp, map, catalog);
+      if (!survivable(hazardRisk)) continue;
+      positions.push({ cell, cost, state: moved.projectedState, spikeRisk:moved.preview.spikeCells?.length, hazardRisk, move });
     }
   }
   const source=tauntSource(actor,state.units);
@@ -97,10 +116,12 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
     const preview = previewAttack(state,command,catalog);
     if (!preview.ok || !preview.charge || target.side !== 'player') continue;
     const {cost,command:{to:cell},spikeCells} = preview.charge;
+    const hazardRisk = hazardExposure(preview.charge.hazardHits, cell, actor.hp, map, catalog);
+    if (!survivable(hazardRisk)) continue;
     const counter = catalog.abilities['ability:basic_attack'];
     const exposure = counter?.kind === 'attack' ? 2 * (counter.baseDamage + catalog.heroes[target.defId].stats.power) : 0;
     const score = damageScore(preview,target.hp+(target.falseLifeHp??0),true)-exposure;
-    if (score>0) attacks.push({state,cell,cost,spikeRisk:spikeCells?.length,command,score,targetId:target.id});
+    if (score>0) attacks.push({state,cell,cost,spikeRisk:spikeCells?.length,hazardRisk,command,score,targetId:target.id});
   }
   for (const position of positions) for (const ability of abilities) for (const target of abilityTargets(ability)) {
     const command = { type: 'useAbility', unitId, abilityId: ability.id, target: { unitId: target.id } } as const;
@@ -116,7 +137,6 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
   }
   const best = attacks.sort(attackOrder)[0];
   if (best) return { ok: true, commands: [...(best.move ? [best.move] : []), best.command, wait] };
-  const map = catalog.maps[state.mapId];
   const occupied = new Set(state.units.filter(u => u.hp > 0 && u.id !== actor.id).map(u => cellKey(u.cell)));
   const stats = catalog.enemies[actor.defId].stats;
   const fog = activeSolidFogCells(state,catalog);
@@ -140,7 +160,7 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
     const formationAt = (p: Position) => formationAccuracy(p.state.units.find(u => u.id === unitId)!, p.state.units);
     const closer = positions.filter(p => p.move && (remaining.get(cellKey(p.cell)) ?? Infinity) < goal.cost)
       .sort((a,b) => remaining.get(cellKey(a.cell))! - remaining.get(cellKey(b.cell))! ||
-        (a.spikeRisk??0)-(b.spikeRisk??0) || formationAt(b) - formationAt(a) || a.cost-b.cost || cellOrder(a,b))[0];
+        (a.hazardRisk??0)-(b.hazardRisk??0) || (a.spikeRisk??0)-(b.spikeRisk??0) || formationAt(b) - formationAt(a) || a.cost-b.cost || cellOrder(a,b))[0];
     if (closer) return { ok: true, commands: [closer.move!, wait] };
   }
   return { ok: true, commands: [wait] };

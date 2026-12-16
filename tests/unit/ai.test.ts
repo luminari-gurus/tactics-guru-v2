@@ -1,7 +1,7 @@
 import { STATE_FORMAT_VERSION, RULES_VERSION } from '../../src/domain/constants';
 import { assert, describe, expect, it, vi } from 'vitest';
 import { catalogFixture } from './fixtures/contentContract';
-import type { ContentCatalog, MapRecord } from '../../src/content/types';
+import type { ContentCatalog, MapRecord, TerrainHazard, TerrainId, TerrainRecord } from '../../src/content/types';
 import type { BattleState, Command, UnitState } from '../../src/domain/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
 import { rollDie, seedRng } from '../../src/domain/rng';
@@ -452,4 +452,76 @@ it('includes a pinned Shaman’s legal Hex from its origin even after its budget
   const blocked={...pinned,units:pinned.units.map(u=>u.id===1?{...u,cell:{x:11,y:0}}:u)};
   const far=enemyThreats(blocked,catalog);
   expect(far.ok && far.targets.includes(1)).toBe(false);
+});
+
+describe('terrain hazard awareness', () => {
+  const hazardRecord = (id: TerrainId, hazard: TerrainHazard, moveCost = 1): TerrainRecord =>
+    ({ id, surfaceAssetId: catalogFixture.terrains.grass.surfaceAssetId, moveCost, walkable: true, blocksLineOfSight: false, hazard });
+  const spikeBed = () => hazardRecord('spikes', { triggers: ['crossing', 'entry'], damage: 2 });
+  const lavaFord = () => hazardRecord('lava_flow', { triggers: ['crossing', 'entry', 'endOfTurn'], damage: 3 }, 2);
+  /** Goblin (2,1) versus the Fighter at (4,1); the hazard cell is always (3,1). */
+  function hazardSetup(hazardCell: TerrainId, walls: readonly string[] = [], terrains: ContentCatalog['terrains']) {
+    const blocked = new Set(walls);
+    const map: MapRecord = { id: 'map:ai_hazards', width: 7, height: 3,
+      cells: Array.from({ length: 21 }, (_, i) => { const x = i % 7, y = Math.floor(i / 7);
+        return { x, y, elevation: 0, terrainId: x === 3 && y === 1 ? hazardCell : blocked.has(`${x},${y}`) ? 'water' : 'grass' }; }),
+      spawns: [{ id: 1, side: 'heroes', unitId: 'fighter', x: 4, y: 1 },
+        { id: 2, side: 'heroes', unitId: 'ranger', x: 0, y: 0 },
+        { id: 3, side: 'enemies', unitId: 'goblin_grunt', x: 2, y: 1 }] };
+    const catalog: ContentCatalog = { ...copy(catalogFixture), maps: { [map.id]: map }, terrains };
+    // Only the Fighter is a living target; the Ranger is already defeated so
+    // every candidate comparison is against the same hero.
+    const units: UnitState[] = map.spawns.map(s => ({ id: s.id, side: s.side === 'heroes' ? 'player' : 'enemy', defId: s.unitId,
+      cell: { x: s.x, y: s.y }, hp: s.side === 'heroes' && s.unitId === 'ranger' ? 0 : 18, hasMoved: false, hasActed: false }) as UnitState);
+    const state: BattleState = { format: STATE_FORMAT_VERSION, versions: { rules: RULES_VERSION, rng: 1, content: contentVersion(catalog) }, seed: 0, rng: seedRng(0),
+      mapId: map.id, units, initiative: [3, 1, 2], activeIndex: 0, round: 1, outcome: 'ongoing', commandCount: 0 };
+    assert(readBattleState(state, catalog).ok);
+    return { catalog, state };
+  }
+  // The chokepoint walls (2,2) and (4,0), so the only route right crosses (3,1);
+  // the open map keeps the clean (4,0) flank available.
+  const chokepoint = ['2,2', '4,0'];
+
+  it('prefers the hazard-free approach when attack scores tie', () => {
+    const { catalog, state } = hazardSetup('spikes', [], { ...catalogFixture.terrains, spikes: spikeBed() });
+    const before = copy(state), rng = copy(state.rng);
+    // The cheap (3,1) step would eat 2 entry damage; the equal-score (4,0)
+    // flank reaches the same strike cell range with zero exposure.
+    const plan = commands(state, catalog);
+    expect(plan).toEqual([{ type: 'move', unitId: 3, to: { x: 4, y: 0 } }, attack(1), wait]);
+    expect(commands(state, catalog)).toEqual(plan);
+    expect(state).toEqual(before); expect(state.rng).toEqual(rng);
+    checkLegal(state, catalog, plan);
+  });
+
+  it('never commits a move whose fixed hazard damage is already lethal', () => {
+    const { catalog, state } = hazardSetup('spikes', chokepoint, { ...catalogFixture.terrains, spikes: spikeBed() });
+    const wounded = changeUnit(state, 3, { hp: 2 });
+    // Every route to the Fighter crosses 2 damage of spikes: standing still
+    // beats a guaranteed terrain defeat, and no hazard event may fire.
+    expect(commands(wounded, catalog)).toEqual([wait]);
+    const run = runEnemyTurn(wounded, 3, catalog); assert(run.ok);
+    expect(run.events.some(event => event.type === 'terrainHazardTriggered')).toBe(false);
+    expect(run.state.units.find(u => u.id === 3)?.hp).toBe(2);
+  });
+
+  it('prices the guaranteed end-of-turn burn when comparing equal attacks', () => {
+    const { catalog, state } = hazardSetup('lava_flow', chokepoint, { ...catalogFixture.terrains, lava_flow: lavaFord() });
+    // Ending on the ford costs 3 entry plus the certain 3 end-of-turn burn, so
+    // the equal-score (4,2) strike — one crossing on the way — wins on exposure.
+    const plan = commands(state, catalog);
+    expect(plan).toEqual([{ type: 'move', unitId: 3, to: { x: 4, y: 2 } }, attack(1), wait]);
+    checkLegal(state, catalog, plan);
+  });
+
+  it('still attacks across a survivable hazard instead of standing still', () => {
+    const { catalog, state } = hazardSetup('spikes', chokepoint, { ...catalogFixture.terrains, spikes: spikeBed() });
+    // (3,1) and (4,2) tie on exposure at 2 damage; the cheaper (3,1) strike is
+    // the rational pick — hazards price the choice, they never paralyze it.
+    const plan = commands(state, catalog);
+    expect(plan).toEqual([{ type: 'move', unitId: 3, to: { x: 3, y: 1 } }, attack(1), wait]);
+    const run = runEnemyTurn(state, 3, catalog); assert(run.ok);
+    expect(run.state.units.find(u => u.id === 3)?.hp).toBe(16);
+    expect(run.events).toContainEqual(expect.objectContaining({ type: 'terrainHazardTriggered', unitId: 3, trigger: 'entry', damage: 2 }));
+  });
 });

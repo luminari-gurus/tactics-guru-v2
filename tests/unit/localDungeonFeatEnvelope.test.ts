@@ -5,7 +5,7 @@ import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/
 import { encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
 import { canonical, hashJson } from '../../src/domain/contentIdentity';
 import { acceptDungeonBattle, DUNGEON_VICTORY_RECOVERY, freshLocalDungeon, startDungeonBattle, SURVIVOR_VICTORY_RECOVERY } from '../../src/domain/dungeon';
-import { OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, BERSERKER_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
+import { OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, HAZARD_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { decodeDungeon, DUNGEON_SAVE_MAX_BYTES } from '../../src/domain/dungeonSaveEnvelope';
 import { decodeLocalDungeonFeatSnapshot as read, encodeLocalDungeonFeatSnapshot as write,
   freshLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
@@ -40,7 +40,9 @@ describe('opt-in local Dungeon resting snapshot', () => {
     expect(decoded.snapshot.world).toMatchObject({ encounterPolicy: OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY,
       victoryRecovery: SURVIVOR_VICTORY_RECOVERY });
     const ordinary = freshLocalDungeon(scope.runId, 17);
-    expect(ordinary).toMatchObject({ encounterPolicy: BERSERKER_ENCOUNTER_POLICY, victoryRecovery: DUNGEON_VICTORY_RECOVERY });
+    // The class-feat snapshot world stays pinned to its optional-vault policy;
+    // only the ordinary fresh local world follows the current hazard opt-in.
+    expect(ordinary).toMatchObject({ encounterPolicy: HAZARD_ENCOUNTER_POLICY, victoryRecovery: DUNGEON_VICTORY_RECOVERY });
     expect(write(decoded.snapshot, scope)).toBe(text);
     expect(JSON.parse(text).digest).toMatchInlineSnapshot(`"sha256:e689c74bf76aa35141bff352809ec3b1811555591d10cf91474c3e57aad2bc79"`);
     expect(decoded.heroes.map(h => [h.level,h.maxHp,h.hp])).toEqual([[1,18,18],[1,12,12],[1,11,11]]);

@@ -52,6 +52,24 @@ const regions = {
       };
     },
   },
+  // Legacy Quarry Shaft spike beds (issue #171 PR 4): a sunken spike row and a
+  // spiked shelf flank the haul road. Spikes are walkable at sand cost, so the
+  // board stays fully connected; the hazard is the damage, not the geometry.
+  'quarry-v2': {
+    deployment: 'sand',
+    layout: draw => {
+      const road = 4 + draw(3), face = 3 + draw(3), opposite = 6 + draw(3);
+      const pit = 2 + draw(4), shelf = 7 + draw(3);
+      return (x, y) => {
+        if (inside(x, road, 2)) return 'stone';
+        if ((inside(x, 1, 3) && y === face) || (inside(x, 8, 3) && y === opposite)) return 'rubble';
+        if ((x === 2 && y === face + 1) || (x === 9 && y === opposite - 1)) return 'stone';
+        if (y === pit && (x <= 3 || x >= 8)) return 'spikes';
+        if (x === shelf && inside(y, 3, 4)) return 'spikes';
+        return 'sand';
+      };
+    },
+  },
   // Graves break ranged sight down two sides of a paved aisle.
   'graveyard-v1': {
     deployment: 'grass_path',
@@ -72,6 +90,21 @@ const regions = {
       return (x, y) => {
         const bank = fissure + Number(x >= turn);
         if (inside(y, bank, 2)) return inside(x, west, 2) || inside(x, east, 2) ? 'stone' : 'lava';
+        if ((x === 0 && y === bank - 1) || (x === SIZE - 1 && y === bank + 2)) return 'rubble';
+        return 'ash';
+      };
+    },
+  },
+  // Legacy Ember lava fords (issue #171 PR 4): one fissure row cools into a
+  // walkable lava flow charging 3 damage and 2 movement per crossed cell. The
+  // stone banks remain safe crossings, so the flow is a risky central shortcut.
+  'ember-wastes-v2': {
+    deployment: 'ash',
+    layout: draw => {
+      const fissure = 4 + draw(3), turn = 4 + draw(4), west = 1 + draw(2), east = 8 + draw(2);
+      return (x, y) => {
+        const bank = fissure + Number(x >= turn);
+        if (y === bank) return inside(x, west, 2) || inside(x, east, 2) ? 'stone' : 'lava_flow';
         if ((x === 0 && y === bank - 1) || (x === SIZE - 1 && y === bank + 2)) return 'rubble';
         return 'ash';
       };
