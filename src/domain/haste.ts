@@ -1,3 +1,4 @@
+import { ownsL10PlaytestCatalog } from './classFeatL10PlaytestScope.ts';
 import type { HasteAbility, ContentCatalog } from '../content/types.ts';
 import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope.ts';
 import type { UnitState } from './types.ts';
@@ -16,7 +17,7 @@ export function bindHasteCatalog(catalog: ContentCatalog & { readonly classFeatB
   const {classFeatBattle:scope,classFeatHaste:grant}=catalog;
   if (Object.isFrozen(catalog) && Object.isFrozen(catalog.abilities) && Object.hasOwn(catalog.abilities,HASTE.id) &&
       catalog.abilities[HASTE.id]===HASTE && Object.isFrozen(scope) &&
-      hasShape(scope,['version','mode','runId','revision']) && scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW && scope.mode==='local-dungeon' &&
+      hasShape(scope,['version','mode','runId','revision']) && (scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW || ownsL10PlaytestCatalog(catalog)) && scope.mode==='local-dungeon' &&
       Object.hasOwn(catalog,'classFeatHaste') && Object.isFrozen(grant) && hasShape(grant,['checkpointDigest']) &&
       typeof grant.checkpointDigest==='string' && /^sha256:[a-f0-9]{64}$/.test(grant.checkpointDigest)) issued.add(catalog);
 }

@@ -935,6 +935,12 @@ not accepted until a versioned executable catalog and exact replay/resume
 proof are available. The later same-slot router must preserve rejected bytes
 and must never treat a rejected tagged save as legacy or a fresh start.
 
+The isolated executable proof derives a mixed catalog from one exact ready
+checkpoint and its pinned authored encounter descriptor. The existing
+mechanics accept a separate, exact-object scope for this proof, not a cloned
+catalog and not a DEV Party grant. No app calls it; actual encounter entry,
+persistence and active replay/resume still require independent proof.
+
 ## Compatibility and rollout boundary
 
 1. Create an explicit new progression policy and separate legacy admission/projection **before** enabling the catalog. Existing active local/short-run games must continue with their old saves, learned actions, XP cap and legal commands. Preserve primary/backup bytes and recovery/export on read/validation failure; never "repair" by removing earned actions or auto-choosing replacements. New standing records, direct standalone starts and old ranked replays do not share a mutable global policy.

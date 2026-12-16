@@ -1,3 +1,4 @@
+import { ownsL10PlaytestCatalog } from './classFeatL10PlaytestScope.ts';
 import type { ContentCatalog } from '../content/types.ts';
 import { contentVersion } from './battle.ts';
 import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope.ts';
@@ -14,6 +15,6 @@ export function ownsRangerL4Catalog(catalog: ContentCatalog): boolean {
   if (!Object.hasOwn(catalog,'classFeatBattle')) return false;
   const {classFeatBattle} = catalog as ContentCatalog & {readonly classFeatBattle:unknown};
   return hasShape(classFeatBattle,['version','mode','runId','revision']) &&
-    classFeatBattle.version === LOCAL_CLASS_FEAT_BATTLE_PREVIEW && classFeatBattle.mode === 'local-dungeon' &&
+    (classFeatBattle.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW || ownsL10PlaytestCatalog(catalog)) && classFeatBattle.mode === 'local-dungeon' &&
     issued.get(classFeatBattle) === contentVersion(catalog);
 }

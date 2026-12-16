@@ -1,3 +1,4 @@
+import { ownsL10PlaytestCatalog } from './classFeatL10PlaytestScope.ts';
 import type { ContentCatalog } from '../content/types';
 import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
 import type { UnitState } from './types';
@@ -12,7 +13,7 @@ export function bindSpringAttackCatalog(catalog:ScopedCatalog) {
   if (Object.isFrozen(catalog) && Object.hasOwn(catalog,'classFeatSpringAttack') && Object.isFrozen(grant) &&
       hasShape(grant,['checkpointDigest']) && typeof grant.checkpointDigest==='string' && /^sha256:[a-f0-9]{64}$/.test(grant.checkpointDigest) &&
       Object.isFrozen(scope) && hasShape(scope,['version','mode','runId','revision']) &&
-      scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW && scope.mode==='local-dungeon') issued.add(catalog);
+      (scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW || ownsL10PlaytestCatalog(catalog)) && scope.mode==='local-dungeon') issued.add(catalog);
 }
 
 export function ownsSpringAttackCatalog(catalog:ContentCatalog) {

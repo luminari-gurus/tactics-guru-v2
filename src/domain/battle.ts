@@ -1,3 +1,4 @@
+import { permitsL10PlaytestBattle } from './classFeatL10PlaytestScope.ts';
 import { DIMENSION_DOOR, scopedDimensionDoorProfile } from './dimensionDoor.ts';
 import { CONE_OF_COLD, scopedConeOfColdProfile } from './coneOfCold.ts';
 import { hasUnissuedFarShot, scopedFarShotHighShot } from './farShot.ts';
@@ -106,6 +107,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (!shape(input, keys) ||
     input.format !== STATE_FORMAT_VERSION || !versions(input.versions, contentVersion(catalog)) ||
     !isIntegerIn(input.seed, RULE_BOUNDS.uint32) || !isRngState(input.rng) ||
+    !permitsL10PlaytestBattle(catalog,input.mapId,input.seed) ||
     input.rng.words[3] !== (input.rng.cursor % UINT32_RANGE + RNG_WARMUP_DRAWS + 1) % UINT32_RANGE ||
     !prefixedId(input.mapId, 'map') || !Object.hasOwn(catalog.maps, input.mapId) ||
     !isDenseArray(input.units, CONTENT_BOUNDS.spawnId.max) || input.units.length < 1 ||

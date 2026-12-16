@@ -1,3 +1,4 @@
+import { ownsL10PlaytestCatalog } from './classFeatL10PlaytestScope.ts';
 import type { Ability, AbilityId, ContentCatalog } from '../content/types.ts';
 import { isFighterSwordStrike } from './fighterSwordStrike.ts';
 import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope.ts';
@@ -20,7 +21,7 @@ export function bindWeaponSpecializationCatalog(catalog: SpecializationCatalog) 
       Object.isFrozen(passive) && hasShape(passive,['profile','checkpointDigest']) && passive.profile===WEAPON_SPECIALIZATION &&
       typeof passive.checkpointDigest==='string' && /^sha256:[a-f0-9]{64}$/.test(passive.checkpointDigest) &&
       Object.isFrozen(scope) && hasShape(scope,['version','mode','runId','revision']) &&
-      scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW && scope.mode==='local-dungeon') issued.add(catalog);
+      (scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW || ownsL10PlaytestCatalog(catalog)) && scope.mode==='local-dungeon') issued.add(catalog);
 }
 
 export function ownsWeaponSpecializationCatalog(catalog: ContentCatalog): boolean {

@@ -1,3 +1,4 @@
+import { ownsL10PlaytestCatalog } from './classFeatL10PlaytestScope.ts';
 import type { CellPosition, ContentCatalog, IceStormAbility } from '../content/types';
 import { clippedCardinalCross } from './groundFootprint';
 import { absorbDamage } from './battleDamage';
@@ -20,7 +21,7 @@ export function bindSyntheticIceStormCatalog(catalog:ContentCatalog & {readonly 
   if (Object.isFrozen(catalog) && Object.isFrozen(catalog.abilities) && Object.hasOwn(catalog.abilities,ICE_STORM.id) &&
       catalog.abilities[ICE_STORM.id]===ICE_STORM &&
       Object.isFrozen(scope) && hasShape(scope,['version','mode','runId','revision']) &&
-      scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW && scope.mode==='local-dungeon' &&
+      (scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW || ownsL10PlaytestCatalog(catalog)) && scope.mode==='local-dungeon' &&
       Object.hasOwn(catalog,'classFeatIceStormWitness') && Object.isFrozen(grant) &&
       hasShape(grant,['checkpointDigest']) && typeof grant.checkpointDigest==='string' &&
       /^sha256:[a-f0-9]{64}$/.test(grant.checkpointDigest)) issued.add(catalog);
