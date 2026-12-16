@@ -27,7 +27,7 @@ import { activeSolidFogCast, SOLID_FOG, solidFogSlotsRemaining, scopedSolidFogPr
 import { activeIceStormCells, ICE_STORM, scopedIceStormProfile } from '../domain/iceStorm';
 import { FIREBALL, scopedFireballProfile } from '../domain/fireball';
 import { activeSpikeGrowthCells } from '../domain/spikeGrowth';
-import { BATTLE_KEYS, friendlyFire, spikeCrossingWarning } from '../ui/battleActions';
+import { BATTLE_KEYS, friendlyFire, spikeCrossingWarning, terrainHazardWarning } from '../ui/battleActions';
 import { BattleRadial, clientPointFromCanvas } from '../ui/battleRadial';
 import { resolveCombatControlsSkin, watchCombatControls, type CombatSkin } from '../ui/combatControls';
 import { lightHaptic, type RadialSliceId } from '../ui/radialGesture';
@@ -365,6 +365,8 @@ ${selection.message}`,[
         return;
       }
       const crossing=command?spikeCrossingWarning(session,command):'';
+      const hazard=command?terrainHazardWarning(session,command):'';
+      const warning=[crossing,hazard].filter(Boolean).join(' ');
       // Radial gestures otherwise commit immediately. Ground actions with a footprint
       // or turn-ending effect require review even on empty ground.
       const door=command?.type==='useAbility' && command.abilityId===DIMENSION_DOOR.id && scopedDimensionDoorProfile(catalog);
@@ -375,16 +377,16 @@ ${selection.message}`,[
         command.abilityId===ICE_STORM.id && scopedIceStormProfile(catalog) ? 'Ice Storm' :
         command.abilityId===SOLID_FOG.id && scopedSolidFogProfile(catalog) ? 'Solid Fog' : null);
       const friendly=command && friendlyFire(session,command);
-      if(crossing || friendly || area){
+      if(warning || friendly || area){
         const railTarget=skin==='rail'?hud.target:null;
         const cancelFriendlyAction=()=>{
           if(!railTarget){cancel();return;}
           selection.selectCell(null);
           refresh();
         };
-        dialogs.showChoices(crossing?'Cross Spike Growth?':friendly?'Friendly fire?':`Cast ${area}?`,crossing || selection.message,[
+        dialogs.showChoices(crossing && !hazard ? 'Cross Spike Growth?' : warning ? 'Cross hazardous terrain?' : friendly ? 'Friendly fire?' : `Cast ${area}?`,warning || selection.message,[
           {id:'battle-friendly-cancel',label:'Cancel',run:cancelFriendlyAction},
-          {id:'battle-friendly-confirm',label:crossing?'Confirm hazardous move':area?`Cast ${area}`:'Confirm friendly action',run:accept},
+          {id:'battle-friendly-confirm',label:warning?'Confirm hazardous move':area?`Cast ${area}`:'Confirm friendly action',run:accept},
         ],cancelFriendlyAction,railTarget?{returnFocus:()=>railTarget}:door?{returnFocus:()=>canvas}:{});
       }else accept();
     };

@@ -211,8 +211,7 @@ PR readiness selects the applicable rows under the change matrix.
 | Performance capture | `npm run measure:fit` | Isolated production proof-scene collector; this is not a substitute for runtime budget assertions in browser tests. Required for affected performance work and release qualification, not every docs/UI-copy edit. |
 
 The broad Chromium matrix covers `dungeon.spec.ts`, `dungeon-exploration.spec.ts`,
-`dungeon-lifecycle.spec.ts`, `dungeon-loot.spec.ts`, `dungeon-materials.spec.ts` (desktop; WebKit portrait via the
-exploration config), the Dungeon Guarded and
+`dungeon-lifecycle.spec.ts`, `dungeon-loot.spec.ts`, the Dungeon Guarded and
 Chromium BFCache history cases, main menu, and public asset paths. Run the separate
 extended configs for the full character progression journeys. Record meaningful
 engine and input skips so each assertion can be verified on its owning profile.
