@@ -163,11 +163,10 @@ export class BattleScene extends Phaser.Scene {
       const spikes=spikeGrowthNotice(shownState,catalog);
       const fog=activeSolidFogCast(shownState,catalog);
       const fogSlots=fog ? solidFogSlotsRemaining(shownState,fog) : 0;
-      const captionText=board.pickingHint+(session.phase==='player' && action && action!=='move' && (!session.active.hasActed || action==='haste-strike')
+      const captionText=board.pickingHint+(spikes?`${spikes} · `:'')+(session.phase==='player' && action && action!=='move' && (!session.active.hasActed || action==='haste-strike')
         ? 'Gold: active · ✓ valid target · × unavailable · Double outline: selected'
         : 'Gold: active · White: selected · Teal: reachable')+' · Purple dots: ability reach · Pink +: target in reach · Ring: preview origin'
         +(selection.showDanger && session.phase==='player'?' · Orange triangle: hero potentially threatened':'')
-        +(spikes?` · ${spikes}`:'')
         +(activeIceStormCells(presentationStart??session.state,catalog).length?' · Ice crosses: entering costs double movement':'')
         +(fogSlots?` · Fog bands: double entry cost and sight blocked beyond adjacent tiles. Expires in ${fogSlots} caster initiative ${fogSlots===1?'slot':'slots'}`:'');
       if(caption.textContent!==captionText)caption.textContent=captionText;
