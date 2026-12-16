@@ -1,6 +1,6 @@
 import { attackAbilities } from '../content/abilities';
 import type { ClassFeatCandidate } from '../content/classFeatCandidates';
-import { HERO_IDS } from '../content/constants';
+import { BASIC_ATTACK_OPTIONAL_ENEMY_IDS, HERO_IDS } from '../content/constants';
 import type { Ability, AbilityId, ContentCatalog, HeroId } from '../content/types';
 import { BARKSKIN, BARKSKIN_CANDIDATE } from './barkskin';
 import { CLEAVE, CLEAVE_CANDIDATE } from './cleave';
@@ -31,7 +31,7 @@ import { SPIKE_GROWTH, SPIKE_GROWTH_CANDIDATE } from './spikeGrowth';
 import { SPRING_ATTACK_CANDIDATE } from './springAttackScope';
 import { TOTAL_DEFENSE } from './totalDefense';
 import { TRIPPING_STRIKE, TRIPPING_STRIKE_CANDIDATE } from './trippingStrike';
-import { isDenseArray } from './validation';
+import { hasShape, isDenseArray } from './validation';
 import { WEAPON_SPECIALIZATION } from './weaponSpecialization';
 
 type PassiveProfile = typeof CLEAVE | typeof WEAPON_SPECIALIZATION | typeof IMPROVED_CRITICAL | typeof POINT_BLANK_SHOT;
@@ -83,6 +83,27 @@ const starters = {
   mage:['ability:basic_attack','ability:magic_missile'],
 } as const satisfies Record<HeroId,readonly AbilityId[]>;
 
+const starterProfiles = [
+  attackAbilities['ability:basic_attack'], attackAbilities['ability:guarded_strike'],
+  attackAbilities['ability:high_shot'], attackAbilities['ability:magic_missile'],
+] as const;
+
+function hasPinnedStarterProfiles(base:ContentCatalog):boolean {
+  return starterProfiles.every(expected=>{
+    const actual:unknown=Object.hasOwn(base.abilities,expected.id) && base.abilities[expected.id];
+    if (!hasShape(actual,Object.keys(expected)) ||
+        Object.entries(expected).some(([key,value])=>key!=='owners' && actual[key]!==value)) return false;
+    // Mirror authored catalog ownership: families may add approved NPCs to
+    // Basic Attack, but cannot change its mechanics or grant another hero.
+    const optionalOwners=expected.id==='ability:basic_attack'
+      ? BASIC_ATTACK_OPTIONAL_ENEMY_IDS.filter(id=>Object.hasOwn(base.enemies,id))
+      : [];
+    const owners=[...expected.owners,...optionalOwners];
+    return isDenseArray(actual.owners,owners.length) &&
+      actual.owners.length===owners.length && actual.owners.every((owner,index)=>owner===owners[index]);
+  });
+}
+
 function copyAbility(profile:Ability):Ability {
   const owners=Object.freeze([...profile.owners]);
   if (profile.kind==='entangle') return Object.freeze({...profile,owners,terrain:Object.freeze([...profile.terrain] as const)});
@@ -95,16 +116,14 @@ export function projectClassFeatL10PlaytestRoster(policy:unknown,context:ClassFe
   featText:unknown,rows:unknown,base:ContentCatalog):readonly ProjectedHero[]|null {
   const pin=readClassFeatL10PlaytestPolicy(policy);
   if (!pin || context?.mode!==pin.mode || Object.hasOwn(base,'classFeatBattle') ||
-      !isDenseArray(rows,HERO_IDS.length) || rows.length!==HERO_IDS.length) return null;
+      !isDenseArray(rows,HERO_IDS.length) || rows.length!==HERO_IDS.length || !hasPinnedStarterProfiles(base)) return null;
   const decoded=decodeClassFeatSave(featText,context);
   if (!decoded.ok) return null;
   const party:ProjectedHero[]=[];
   for (const [index,heroId] of HERO_IDS.entries()) {
     const ledger=readClassFeatL10PlaytestLedger(pin,decoded.ledgers[index]);
     const starterIds=starters[heroId];
-    if (!ledger || !Object.hasOwn(base.heroes,heroId) ||
-        !starterIds.every(id=>base.abilities[id]?.id===id && base.abilities[id].owners.includes(heroId) &&
-          (base.abilities[id].requiredLevel??1)===1)) return null;
+    if (!ledger || !Object.hasOwn(base.heroes,heroId)) return null;
     const hero=projectClassFeatHero(rows[index],heroId,base);
     if (!hero || hero.xp!==ledger.xp || hero.initialAbilities.length!==starterIds.length ||
         hero.initialAbilities.some((id,i)=>id!==starterIds[i])) return null;

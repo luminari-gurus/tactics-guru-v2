@@ -1,6 +1,8 @@
 import { assert, expect, it } from 'vitest';
 import { classFeatCandidates } from '../../src/content/classFeatCandidates';
 import { HERO_IDS } from '../../src/content/constants';
+import type { ContentCatalog } from '../../src/content/types';
+import { emberWastesFamilyDungeonBattleCatalog, graveyardFamilyDungeonBattleCatalog, hobgoblinDungeonBattleCatalog } from '../../src/content/dungeonEncounters';
 import { dungeonContent } from '../../src/content/dungeon';
 import { projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_L10_PLAYTEST_POLICY as pin } from '../../src/domain/classFeatL10PlaytestPolicy';
@@ -107,4 +109,35 @@ it('rejects stale/malformed ledgers, missing starters, unpinned or mismatched co
   const higher=fixture(hero=>[...picks(0)(hero),{earnedTier:12,candidateId:classFeatCandidates.find(candidate=>
     candidate.heroId===hero && candidate.tier===12)!.id}],2_280);
   expect(project(pin,higher.context,higher.text,higher.rows,base)).toBeNull();
+});
+
+
+it('rejects off-spec mechanics and unauthorized owners for the canonical starters',()=>{
+  const {context,text,rows}=fixture(()=>[]);
+  const changed=(id:keyof ContentCatalog['abilities'],changes:object):ContentCatalog=>({
+    ...base,abilities:{...base.abilities,[id]:{...base.abilities[id],...changes}},
+  });
+  for (const catalog of [
+    changed('ability:magic_missile',{rangeMax:2}),
+    changed('ability:magic_missile',{casterLevel:3}),
+    changed('ability:magic_missile',{owners:['mage','goblin_shaman']}),
+    changed('ability:basic_attack',{rangeMax:2}),
+    changed('ability:basic_attack',{baseDamage:9}),
+    changed('ability:basic_attack',{owners:[...base.abilities['ability:basic_attack'].owners,'goblin_archer']}),
+    changed('ability:guarded_strike',{attackPenalty:1}),
+    changed('ability:guarded_strike',{armorClassBonus:1}),
+    changed('ability:high_shot',{rangeMin:1}),
+    changed('ability:high_shot',{uphillDamage:1}),
+  ]) expect(project(pin,context,text,rows,catalog)).toBeNull();
+});
+
+it.each([
+  ['Hobgoblin',hobgoblinDungeonBattleCatalog,'hobgoblin_warrior'],
+  ['Ember Wastes',emberWastesFamilyDungeonBattleCatalog,'scoria_hound'],
+  ['Graveyard',graveyardFamilyDungeonBattleCatalog,'bone_pickman'],
+] as const)('accepts approved additional Basic Attack NPC owners in %s',(_name,catalog,npc)=>{
+  const {context,text,rows}=fixture(picks(0));
+  expect(catalog.abilities['ability:basic_attack'].owners).toContain(npc);
+  const result=project(pin,context,text,rows,catalog);assert(result);
+  expect(result.map(hero=>hero.learned.includes('ability:basic_attack'))).toEqual([true,true,true]);
 });
