@@ -1,0 +1,135 @@
+import { canonical } from '../domain/contentIdentity';
+import { decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, type AccountInventory } from '../domain/accountInventory';
+import type { AppEntry } from '../app/routes';
+import type { RunStorageAccess, RunStorageProvider } from './runStorage';
+
+/**
+ * Account-level crafting storage (#889). Callers only see this interface, so the signed-in
+ * leaderboard-profile provider (#899) can be added without changing them. Async because that
+ * provider is network-backed.
+ */
+export type AccountStorageSource = 'local' | 'isolated' | 'profile';
+export type AccountLoad = { readonly ok: true; readonly inventory: AccountInventory; readonly from: 'primary' | 'backup' | 'empty' | 'profile' }
+  | { readonly ok: false; readonly reason: 'unavailable' | 'recoveryRequired' };
+export type AccountWrite = { readonly ok: true }
+  | { readonly ok: false; readonly reason: 'unavailable' | 'recoveryRequired' | 'invalid' | 'changed' | 'uncertain' };
+export interface AccountStorage {
+  readonly source: AccountStorageSource;
+  load(): Promise<AccountLoad>;
+  /** Read-modify-write under the provider's lock. `update` must be pure; returning the same value writes nothing.
+   * An uncertain result may have committed: reload and reconcile before retrying a non-idempotent update. */
+  mutate(update: (inventory: AccountInventory) => AccountInventory): Promise<AccountWrite>;
+}
+
+export const ACCOUNT_INVENTORY_KEYS = {
+  primary: 'tactics-guru:account:inventory:primary:v1',
+  backup: 'tactics-guru:account:inventory:backup:v1',
+} as const;
+export type AccountLock = (action: () => AccountWrite | AccountLoad) => Promise<AccountWrite | AccountLoad>;
+
+type Slot = { readonly status: 'missing' | 'unavailable'; readonly text: null }
+  | { readonly status: 'invalid'; readonly text: string }
+  | { readonly status: 'valid'; readonly text: string; readonly inventory: AccountInventory };
+
+async function browserLock(action: () => AccountWrite | AccountLoad): Promise<AccountWrite | AccountLoad> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.locks) return { ok: false, reason: 'unavailable' };
+    return await navigator.locks.request(ACCOUNT_INVENTORY_KEYS.primary, action);
+  } catch { return { ok: false, reason: 'unavailable' }; }
+}
+/** In-process serialization for storage that only this module instance can reach. */
+function queueLock(): AccountLock {
+  let tail: Promise<unknown> = Promise.resolve();
+  return action => { const run = tail.then(action, action); tail = run.catch(() => undefined); return run; };
+}
+
+function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, provider: RunStorageProvider, lock: AccountLock): AccountStorage {
+  const read = (key: string): Slot => {
+    try {
+      const storage = provider(); if (!storage) return { status: 'unavailable', text: null };
+      const text = storage.getItem(key); if (text === null) return { status: 'missing', text };
+      const decoded = decodeAccountInventory(text);
+      return decoded.ok ? { status: 'valid', text, inventory: decoded.inventory } : { status: 'invalid', text };
+    } catch { return { status: 'unavailable', text: null }; }
+  };
+  const inspect = () => ({ primary: read(ACCOUNT_INVENTORY_KEYS.primary), backup: read(ACCOUNT_INVENTORY_KEYS.backup) });
+  type Review = ReturnType<typeof inspect>;
+  const unavailable = (review: Review) => review.primary.status === 'unavailable' || review.backup.status === 'unavailable';
+  /** Missing everywhere is an empty account; any unreadable or unknown bytes fail closed and are left in place. */
+  function select(review: Review): AccountLoad {
+    if (unavailable(review)) return { ok: false, reason: 'unavailable' };
+    if (review.primary.status === 'invalid' || review.backup.status === 'invalid') return { ok: false, reason: 'recoveryRequired' };
+    if (review.primary.status === 'valid') return { ok: true, inventory: review.primary.inventory, from: 'primary' };
+    if (review.backup.status === 'valid') return { ok: true, inventory: review.backup.inventory, from: 'backup' };
+    return { ok: true, inventory: emptyAccountInventory(), from: 'empty' };
+  }
+  const exclusive = async <T extends AccountWrite | AccountLoad>(action: () => T): Promise<T> => {
+    try { return await lock(action) as T; } catch { return { ok: false, reason: 'unavailable' } as T; }
+  };
+  return {
+    source,
+    load: () => exclusive(() => select(inspect())),
+    mutate: update => exclusive((): AccountWrite => {
+      const review = inspect(), loaded = select(review);
+      if (!loaded.ok) return loaded;
+      let after: AccountInventory;
+      try { after = update(loaded.inventory); } catch { return { ok: false, reason: 'invalid' }; }
+      const text = encodeAccountInventory(after);
+      if (text === null) return { ok: false, reason: 'invalid' };
+      // A no-op never creates, repairs or rotates anything.
+      if (canonical(after) === canonical(loaded.inventory)) return { ok: true };
+      const current = inspect();
+      // Missing and unreadable slots both carry null text; only a successful read can confirm absence.
+      if (unavailable(current)) return { ok: false, reason: 'unavailable' };
+      if (current.primary.text !== review.primary.text || current.backup.text !== review.backup.text) return { ok: false, reason: 'changed' };
+      // Preserve the previous inventory, including a missing save's logical empty inventory.
+      // A failed first primary write must not make the new grant visible through the backup.
+      const backup = review.primary.status === 'valid' ? review.primary.text : review.backup.status === 'valid' ? review.backup.text : encodeAccountInventory(emptyAccountInventory());
+      if (backup === null) return { ok: false, reason: 'invalid' };
+      let attempted = false;
+      try {
+        const storage = provider(); if (!storage) return { ok: false, reason: 'unavailable' };
+        attempted = true;
+        storage.setItem(ACCOUNT_INVENTORY_KEYS.backup, backup);
+        if (storage.getItem(ACCOUNT_INVENTORY_KEYS.backup) !== backup) return { ok: false, reason: 'uncertain' };
+        storage.setItem(ACCOUNT_INVENTORY_KEYS.primary, text);
+        if (storage.getItem(ACCOUNT_INVENTORY_KEYS.primary) !== text) return { ok: false, reason: 'uncertain' };
+        return { ok: true };
+      } catch { return { ok: false, reason: attempted ? 'uncertain' : 'unavailable' }; }
+    }),
+  };
+}
+
+/** Signed-out players: this browser's `localStorage`. */
+export function createLocalAccountStorage(provider: RunStorageProvider = () => window.localStorage, lock: AccountLock = browserLock): AccountStorage {
+  return createAccountStorage('local', provider, lock);
+}
+
+/** Debug/test seeding: an in-memory map only. Never reaches browser storage or the leaderboard profile. */
+export function createIsolatedAccountStorage(seed: AccountInventory = emptyAccountInventory()) {
+  const bytes = new Map<string, string>();
+  const access: RunStorageAccess = Object.freeze({
+    getItem: (key: string) => bytes.get(key) ?? null,
+    setItem: (key: string, text: string) => { bytes.set(key, text); },
+    removeItem: (key: string) => { bytes.delete(key); },
+  });
+  const text = encodeAccountInventory(seed);
+  if (text === null) throw new RangeError('Invalid account inventory seed');
+  if (seed.materials.length) bytes.set(ACCOUNT_INVENTORY_KEYS.primary, text);
+  return { storage: createAccountStorage('isolated', () => access, queueLock()), inspectBytes: () => new Map(bytes) };
+}
+
+export interface AccountStorageFactories {
+  readonly local: () => AccountStorage;
+  /** Leaderboard-profile provider (#899). Until it exists, signed-in sessions get no account storage. */
+  readonly profile?: () => AccountStorage;
+}
+/**
+ * Non-persistent entries (`/map`, `/battle`, `/run`, `/dungeon`, the menu) never construct either provider.
+ * Signed-in sessions never fall back to `localStorage`.
+ */
+export function accountStorageForEntry(entry: AppEntry, session: { readonly signedIn: boolean }, factories: AccountStorageFactories): AccountStorage | null {
+  if (!entry.persistent) return null;
+  if (session.signedIn) return factories.profile?.() ?? null;
+  return factories.local();
+}
