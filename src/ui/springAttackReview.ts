@@ -2,7 +2,7 @@ import type { BattleSession } from '../app/BattleSession';
 import type { CellPosition } from '../content/types';
 import { previewAttack } from '../domain/combat';
 import { previewMovement, previewMovePosition } from '../domain/grid';
-import { planSpringAttack } from '../domain/springAttack';
+import { planSpringAttack, springAttackLegHazard } from '../domain/springAttack';
 import { ownsSpringAttackCatalog } from '../domain/springAttackScope';
 import type { Command } from '../domain/types';
 import type { BattleDialogs } from './dialogs';
@@ -24,16 +24,16 @@ export function springAttackAvailability(session:BattleSession) {
 /** Only previews the exact current snapshot; option generation never prepares a command. */
 export function springAttackReviewOptions(session:BattleSession,approach?:CellPosition,targetId?:number) {
   if (springAttackAvailability(session)!=='') return null;
-  const {catalog,state,active}=session, unitId=active.id;
+  const {catalog,state,active}=session, unitId=active.id, map=catalog.maps[state.mapId];
   const reach=previewMovement(state,unitId,catalog);
   if (!reach.ok) return null;
   const approaches=reach.cells.flatMap(({cell,cost})=>{
     if (!cost) return [];
     const inbound=previewMovePosition(state,{type:'move',unitId,to:cell},catalog);
-    return inbound.ok && !inbound.preview.spikeCells ? [{cell,cost}] : [];
+    return inbound.ok && !springAttackLegHazard(inbound.preview,map,catalog) ? [{cell,cost}] : [];
   });
   const inbound=approach && previewMovePosition(state,{type:'move',unitId,to:approach},catalog);
-  if (!approach || !inbound?.ok || inbound.preview.spikeCells) return {approaches,targets:[],retreats:[]};
+  if (!approach || !inbound?.ok || springAttackLegHazard(inbound.preview,map,catalog)) return {approaches,targets:[],retreats:[]};
   const approached={...inbound.projectedState,commandCount:state.commandCount};
   const targets=state.units.filter(unit=>unit.side==='enemy' && unit.hp>0 &&
     previewAttack(approached,{type:'useAbility',abilityId:'ability:basic_attack',unitId,target:{unitId:unit.id}},catalog).ok);

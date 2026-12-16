@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { CONTENT_BOUNDS, OPTIONAL_TERRAIN_IDS, TERRAIN_HAZARD_TRIGGERS } from '../../src/content/constants';
 import { generatedBattlefieldSources } from '../../src/content/battlefieldTypes';
 import { regionalTerrainContent } from '../../src/content/regionalTerrain';
-import type { ContentCatalog, TerrainRecord } from '../../src/content/types';
+import type { ContentCatalog, MapRecord, TerrainHazardTrigger, TerrainRecord } from '../../src/content/types';
 import { validateContent } from '../../src/content/validate';
-import { catalogFixture } from './fixtures/contentContract';
+import { endOfTurnHazard, pathHazardHits } from '../../src/domain/terrainHazards';
+import { catalogFixture, mapFixture } from './fixtures/contentContract';
 
 const fixture = (): any => structuredClone(catalogFixture);
 /** Legacy Quarry Shaft spike_trap parity: 2 damage on crossing/entry at move cost 1. */
@@ -101,5 +102,68 @@ describe('no live hazard rules ship with the schema', () => {
     const lava = projected.terrains.lava as TerrainRecord;
     expect(lava.walkable).toBe(false);
     expect(Object.hasOwn(lava, 'hazard')).toBe(false);
+  });
+});
+
+describe('terrain hazard lookup indexes', () => {
+  const path = [{ x:0, y:0 }, { x:1, y:0 }, { x:2, y:0 }];
+  const cells: MapRecord['cells'] = path.map((cell, i) => ({
+    ...cell, elevation:0, terrainId:i === 1 ? 'grass_path' : 'grass',
+  }));
+  const unit = { cell:path[1], hp:10 };
+  function withHazard(id: 'grass_path' | 'stone', damage: number,
+    triggers: readonly TerrainHazardTrigger[] = ['crossing','entry','endOfTurn']): ContentCatalog {
+    return { ...catalogFixture, terrains: { ...catalogFixture.terrains,
+      [id]: { ...catalogFixture.terrains[id], hazard: { damage, triggers } },
+    } };
+  }
+
+  it('never scans map cells when the terrain dictionary is hazard-free', () => {
+    let reads = 0;
+    const map:MapRecord = { ...mapFixture, width:3, get cells() { reads++; return cells; } };
+    for (let i=0;i<10;i++) {
+      expect(endOfTurnHazard(unit,map,catalogFixture)).toBeNull();
+      expect(pathHazardHits(path,map,catalogFixture)).toEqual([]);
+    }
+    expect(reads).toBe(0);
+  });
+
+  it('scans once and remembers that optional hazard terrain is absent from the map', () => {
+    let reads = 0;
+    const map:MapRecord = { ...mapFixture, width:3, get cells() { reads++; return cells; } };
+    const catalog=withHazard('stone',3), projection={...catalog};
+    for (let i=0;i<10;i++) {
+      expect(endOfTurnHazard(unit,map,catalog)).toBeNull();
+      expect(pathHazardHits(path,map,projection)).toEqual([]);
+    }
+    expect(reads).toBe(1);
+  });
+
+  it('shares a populated index across path and turn-end hooks without rescanning', () => {
+    let reads = 0;
+    const map:MapRecord = { ...mapFixture, width:3, get cells() { reads++; return cells; } };
+    const catalog=withHazard('grass_path',3);
+    // Empty moves and defeated units do not build an index.
+    expect(pathHazardHits([path[0]],map,catalog)).toEqual([]);
+    expect(endOfTurnHazard({ ...unit, hp:0 },map,catalog)).toBeNull();
+    expect(reads).toBe(0);
+    for (let i=0;i<10;i++) {
+      expect(pathHazardHits(path,map,catalog)).toEqual([{cell:path[1],trigger:'crossing',damage:3}]);
+      expect(pathHazardHits(path.slice(0,2),map,catalog)).toEqual([{cell:path[1],trigger:'entry',damage:3}]);
+      expect(endOfTurnHazard(unit,map,catalog)).toEqual({cell:path[1],trigger:'endOfTurn',damage:3});
+    }
+    expect(reads).toBe(1);
+  });
+
+  it('does not reuse indexes for a different layout with the same map ID or changed terrain rules', () => {
+    const map:MapRecord = { ...mapFixture, width:3, cells };
+    const other:MapRecord = { ...map, cells:cells.map(cell=>({ ...cell, terrainId:'grass' })) };
+    const catalog=withHazard('grass_path',3), changed=withHazard('grass_path',5,['entry']);
+    expect(pathHazardHits(path,other,catalog)).toEqual([]);
+    expect(pathHazardHits(path,map,catalog)).toEqual([{cell:path[1],trigger:'crossing',damage:3}]);
+    expect(endOfTurnHazard(unit,map,changed)).toBeNull();
+    expect(pathHazardHits(path.slice(0,2),map,changed)).toEqual([{cell:path[1],trigger:'entry',damage:5}]);
+    expect(endOfTurnHazard(unit,map,catalog)).toEqual({cell:path[1],trigger:'endOfTurn',damage:3});
+    expect(endOfTurnHazard(unit,other,catalog)).toBeNull();
   });
 });

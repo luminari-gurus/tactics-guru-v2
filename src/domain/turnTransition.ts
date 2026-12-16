@@ -1,18 +1,43 @@
 import { closeStrikeWindow, hasteInEffect, removeHasteBonus } from './haste';
 import type { ContentCatalog } from '../content/types';
+import { absorbDamage, appendDamage, releaseTerminalScopedEffects } from './battleDamage';
 import { RULE_BOUNDS } from './constants';
-import { expireBerserkerEffects, clearDefeatedDefenses, guardedEffect, removeDefenses, removeMovementBlock, removeTaunt, removeWeakened } from './effects';
+import { clearDefeatedControlEffects, clearDefeatedDefenses, clearDefeatedTaunts, expireBerserkerEffects, guardedEffect, removeDefenses, removeMovementBlock, removeTaunt, removeWeakened } from './effects';
 import { removeEntangled } from './entangle';
+import { removeProne } from './trippingStrike';
+import { endOfTurnHazard } from './terrainHazards';
+import type { BattleEvent, BattleState, CommandResult } from './types';
 import { activeSolidFogCast, solidFogActive, solidFogCells } from './solidFog';
 import { activeIceStormCast, iceStormActive, iceStormCells } from './iceStorm';
 import { onMageShieldTurn } from './mageShield';
 import { clearSpikeSlow, spikeGrowthActive, spikeGrowthCells } from './spikeGrowth';
-import { removeProne } from './trippingStrike';
-import type { BattleState, CommandResult } from './types';
 
 /** Internal transition from a checked ongoing board or an atomic lethal move.
- * The caller supplies the accepted command's count; defeat is not another command. */
+ * The caller supplies the accepted command's count; defeat is not another command.
+ * End-of-turn terrain hazards burn the outgoing unit before the handoff. */
 export function advanceBattleTurn(snapshot:BattleState,outgoingUnitId:number,commandCount:number,catalog:ContentCatalog):CommandResult {
+  const outgoing=snapshot.units.find(u=>u.id===outgoingUnitId)!;
+  const hazard=endOfTurnHazard(outgoing,catalog.maps[snapshot.mapId],catalog);
+  if (!hazard) return transition(snapshot,outgoingUnitId,commandCount,catalog,[]);
+  const packet=absorbDamage(outgoing,hazard.damage);
+  const burned={...outgoing,...packet.health};
+  const events:BattleEvent[]=[{type:'terrainHazardTriggered',unitId:burned.id,cell:hazard.cell,trigger:hazard.trigger,damage:hazard.damage}];
+  appendDamage(events,{targetId:burned.id},packet);
+  const burnedState={...snapshot,units:snapshot.units.map(u=>u.id===burned.id?burned:u)};
+  if (burned.hp>0) return transition(burnedState,outgoingUnitId,commandCount,catalog,events);
+  // End-of-turn defeat settles like any other defeat: clear references, decide
+  // the outcome, and end the battle or hand off with the burned unit dead.
+  let units=burnedState.units.map(u=>u.id===burned.id?clearDefeatedDefenses(burned):u);
+  units=clearDefeatedControlEffects(clearDefeatedTaunts(units,events),events);
+  const outcome:BattleState['outcome']=!units.some(unit=>unit.side==='player' && unit.hp>0)?'playerLoss':
+    !units.some(unit=>unit.side==='enemy' && unit.hp>0)?'playerWin':'ongoing';
+  const settled={...burnedState,units:releaseTerminalScopedEffects(units,outcome),outcome,commandCount};
+  const defeatEvents:BattleEvent[]=[...events,{type:'defeated',unitId:burned.id}];
+  if (outcome!=='ongoing') return {ok:true,state:settled,events:[...defeatEvents,{type:'battleEnded',outcome}]};
+  return transition(settled,outgoingUnitId,commandCount,catalog,defeatEvents);
+}
+
+function transition(snapshot:BattleState,outgoingUnitId:number,commandCount:number,catalog:ContentCatalog,hazardEvents:readonly BattleEvent[]):CommandResult {
   let index = snapshot.activeIndex, round = snapshot.round;
   do {
     index = (index + 1) % snapshot.initiative.length;
@@ -48,7 +73,7 @@ export function advanceBattleTurn(snapshot:BattleState,outgoingUnitId:number,com
         ? {...u,haste:'active'} : removeHasteBonus(u);
       return { ...onMageShieldTurn(removeDefenses(removeProne(u))), hasMoved: stands, hasActed: false };
     }) },
-    events: [{ type: 'turnEnded', unitId: outgoingUnitId,...(outgoing.hp===0?{defeated:true as const}:{}) },
+    events: [...hazardEvents, { type: 'turnEnded', unitId: outgoingUnitId,...(outgoing.hp===0?{defeated:true as const}:{}) },
       ...(tauntedBy!==undefined?[{type:'tauntExpired' as const,unitId:outgoingUnitId,sourceId:tauntedBy}]:[]),
       ...(movementBlock!==undefined?[{type:'movementBlockExpired' as const,unitId:outgoingUnitId,...movementBlock}]:[]),
       ...(entangled ? [{type:'entangleExpired' as const,unitId:outgoingUnitId,...entangled}]:[]),
