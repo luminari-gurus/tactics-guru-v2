@@ -2,9 +2,9 @@ import { assert, expect, it } from 'vitest';
 import { classFeatCandidates } from '../../src/content/classFeatCandidates';
 import { dungeonContent } from '../../src/content/dungeon';
 import { createBattle, dispatch } from '../../src/domain/turns';
-import { hashCanonical } from '../../src/domain/contentIdentity';
+import { canonical, hashCanonical } from '../../src/domain/contentIdentity';
 import { readBattleState } from '../../src/domain/battle';
-import { encodeClassFeatL10PlaytestSave, CLASS_FEAT_L10_PLAYTEST_SAVE_PINS as pins } from '../../src/domain/classFeatL10PlaytestSave';
+import { decodeClassFeatL10PlaytestSave, encodeClassFeatL10PlaytestSave, CLASS_FEAT_L10_PLAYTEST_SAVE_PINS as pins } from '../../src/domain/classFeatL10PlaytestSave';
 import { prepareL10PlaytestCatalogProof } from '../../src/domain/classFeatL10PlaytestExecutable';
 import { issueL10PlaytestCatalogProof, ownsL10PlaytestCatalog, L10_PLAYTEST_BATTLE_SCOPE } from '../../src/domain/classFeatL10PlaytestScope';
 import { freshLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
@@ -22,7 +22,8 @@ import { runEnemyTurn } from '../../src/domain/ai';
 import { previewMovement } from '../../src/domain/grid';
 import { manhattanDistance } from '../../src/domain/targeting';
 import { pointBlankShotBonus } from '../../src/domain/pointBlankShot';
-import type { BattleState } from '../../src/domain/types';
+import type { BattleEvent, BattleState, ReplayCommand } from '../../src/domain/types';
+import { decodeClassFeatL10PlaytestActive, encodeClassFeatL10PlaytestActive } from '../../src/domain/classFeatL10PlaytestActive';
 import { previewAbility } from '../../src/domain/combat';
 
 function fixture(side:0|1,empty=false) {
@@ -149,4 +150,80 @@ it('executes the compound Fighter choice through the same distinct catalog',asyn
     }
   }
   expect(landed).toBeDefined();
+});
+
+
+it.each([0,1] as const)('reconstructs exact active snapshots and events after an issued spell, side %s',async side=>{
+  const request=fixture(side);
+  const proof=await issueL10PlaytestCatalogProof(request);assert(proof);
+  const {catalog,initial}=proof;
+  const encounter={slot:request.slot,mapId:initial.mapId,seed:initial.seed};
+  const expected={...request.descriptor,...encounter};
+  let state=initial;
+  const commands:ReplayCommand[]=[], events:BattleEvent[]=[];
+  const accept=(command:ReplayCommand)=>{
+    const next=dispatch(state,command,catalog);assert(next.ok);
+    state=next.state;commands.push(command);events.push(...next.events);
+  };
+  for(let i=0;i<initial.units.length;i++) {
+    const actor=state.units.find(unit=>unit.id===state.initiative[state.activeIndex])!;
+    if(actor.defId==='mage') break;
+    if(actor.side==='player') accept({type:'endTurn',unitId:actor.id});
+    else {
+      const turn=runEnemyTurn(state,actor.id,catalog);assert(turn.ok);
+      state=turn.state;commands.push(...turn.commands);events.push(...turn.events);
+    }
+  }
+  const mage=state.units.find(unit=>unit.defId==='mage')!;
+  const abilityId=side===0?'ability:cone_of_cold':'ability:dimension_door';
+  const command=catalog.maps[state.mapId].cells.map(({x,y})=>({type:'useAbility',unitId:mage.id,abilityId,target:{cell:{x,y}}} as const))
+    .find(command=>previewAbility(state,command,catalog).ok);assert(command);
+  const beforeSpell=state.rng.cursor;
+  accept(command);
+  expect(events.some(event=>event.type===(side===0?'coneOfColdBurst':'dimensionDoorLanded'))).toBe(true);
+  expect(side===0?state.rng.cursor>beforeSpell:state.rng.cursor===beforeSpell).toBe(true);
+  const payload={origin:request.text,encounter,commands,active:state};
+  const encoded=await encodeClassFeatL10PlaytestActive(payload,expected);assert(encoded);
+  const loaded=await decodeClassFeatL10PlaytestActive(encoded,expected);assert(loaded);
+  expect(loaded.state).toEqual(state);
+  expect(loaded.events).toEqual(events);
+  expect(loaded.commands).toEqual(commands);
+  expect(await encodeClassFeatL10PlaytestActive({...payload,active:loaded.state},expected)).toBe(encoded);
+  expect(await decodeClassFeatL10PlaytestActive(encoded,undefined)).toBeNull();
+  expect(decodeClassFeatL10PlaytestSave(encoded)).toBeNull();
+  expect(await decodeClassFeatL10PlaytestActive(request.text,expected)).toBeNull();
+
+  if(side===0){
+    const resign=(payload:unknown,format=3)=>{
+      const body=canonical({kind:'tactics-guru:local-dungeon-class-feats',format,payload});
+      return '{"digest":'+JSON.stringify(hashCanonical(body))+','+body.slice(1);
+    };
+    for(const denied of [{...expected,runId:'different'},{...expected,revision:expected.revision+1},
+      {...expected,rules:'different'},{...expected,catalog:'different'},{...expected,cohort:'different'},
+      {...expected,checkpoint:'different'},{...expected,slot:1},{...expected,mapId:'map:different'},{...expected,seed:expected.seed+1}])
+      expect(await decodeClassFeatL10PlaytestActive(encoded,denied)).toBeNull();
+    for (const wrong of [{...encounter,seed:encounter.seed+1},{...encounter,mapId:'map:different'}])
+      expect(await decodeClassFeatL10PlaytestActive(resign({...payload,encounter:wrong}),{...expected,...wrong})).toBeNull();
+    expect(await decodeClassFeatL10PlaytestActive(encoded+' ',expected)).toBeNull();
+    expect(await decodeClassFeatL10PlaytestActive(resign(payload,4),expected)).toBeNull();
+    expect(await decodeClassFeatL10PlaytestActive(resign({...payload,commands:commands.slice(0,-1)}),expected)).toBeNull();
+    expect(await decodeClassFeatL10PlaytestActive(resign({...payload,active:{...state,rng:initial.rng}}),expected)).toBeNull();
+    expect(await decodeClassFeatL10PlaytestActive(resign({...payload,active:{...state,outcome:'playerWin'}}),expected)).toBeNull();
+    const other=fixture(1);
+    expect(await decodeClassFeatL10PlaytestActive(resign({...payload,origin:other.text}),expected)).toBeNull();
+    expect(await decodeClassFeatL10PlaytestActive(resign({...payload,origin:other.text}),
+      {...expected,checkpoint:other.descriptor.checkpoint})).toBeNull();
+
+    // A valid terminal history is still not an active save and must not dispatch settlement.
+    for(let i=0;i<200 && state.outcome==='ongoing';i++) {
+      const actor=state.units.find(unit=>unit.id===state.initiative[state.activeIndex])!;
+      if(actor.side==='player') accept({type:'endTurn',unitId:actor.id});
+      else {
+        const turn=runEnemyTurn(state,actor.id,catalog);assert(turn.ok);
+        state=turn.state;commands.push(...turn.commands);
+      }
+    }
+    expect(state.outcome).toBe('playerLoss');
+    expect(await encodeClassFeatL10PlaytestActive({...payload,active:state},expected)).toBeNull();
+  }
 });
