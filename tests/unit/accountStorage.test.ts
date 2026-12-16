@@ -1,0 +1,145 @@
+import { assert, describe, expect, it, vi } from 'vitest';
+import type { MaterialId } from '../../src/content/craftingMaterials';
+import { emptyAccountInventory, encodeAccountInventory, grantMaterials, materialQuantity, spendMaterials, type AccountInventory } from '../../src/domain/accountInventory';
+import { hashJson } from '../../src/domain/contentIdentity';
+import { resolveAppEntry } from '../../src/app/routes';
+import { ACCOUNT_INVENTORY_KEYS, accountStorageForEntry, createIsolatedAccountStorage, createLocalAccountStorage,
+  type AccountLock, type AccountStorage } from '../../src/persistence/accountStorage';
+
+const ore = 'material:quarry-iron-ore' as MaterialId, dust = 'material:arcane-dust' as MaterialId;
+const direct: AccountLock = async action => action();
+function memory() {
+  const data = new Map<string, string>(), writes: string[] = [], reads: string[] = [];
+  return { data, writes, reads, getItem: (key: string) => { reads.push(key); return data.get(key) ?? null; },
+    setItem(key: string, text: string) { writes.push(key); data.set(key, text); }, removeItem(key: string) { data.delete(key); } };
+}
+const grant = (quantity: number, id = ore) => (inventory: AccountInventory) => {
+  const r = grantMaterials(inventory, [{ materialId: id, quantity }]); if (!r.ok) throw new Error(r.reason); return r.inventory;
+};
+
+describe('local account storage', () => {
+  it('loads a missing save as empty without writing, then persists grants with a last-known-good backup', async () => {
+    const m = memory(), store = createLocalAccountStorage(() => m, direct);
+    expect(store.source).toBe('local');
+    expect(await store.load()).toEqual({ ok: true, inventory: emptyAccountInventory(), from: 'empty' });
+    expect(await store.mutate(inventory => inventory)).toEqual({ ok: true });
+    expect(m.writes).toEqual([]);
+    expect(await store.mutate(grant(5))).toEqual({ ok: true });
+    const first = m.data.get(ACCOUNT_INVENTORY_KEYS.primary);
+    expect(await store.mutate(grant(3, dust))).toEqual({ ok: true });
+    expect(m.data.get(ACCOUNT_INVENTORY_KEYS.backup)).toBe(first);
+    const loaded = await store.load(); assert(loaded.ok);
+    expect(loaded.from).toBe('primary');
+    expect([materialQuantity(loaded.inventory, ore), materialQuantity(loaded.inventory, dust)]).toEqual([5, 3]);
+    // A fresh instance (new page load) sees the same account.
+    const again = await createLocalAccountStorage(() => m, direct).load(); assert(again.ok);
+    expect(again.inventory).toEqual(loaded.inventory);
+  });
+
+  it('rejects updates that would overflow or overspend, leaving bytes unchanged', async () => {
+    const m = memory(), store = createLocalAccountStorage(() => m, direct);
+    await store.mutate(grant(2));
+    const before = new Map(m.data);
+    expect(await store.mutate(inventory => ({ materials: [{ materialId: ore, quantity: materialQuantity(inventory, ore) + 98 }] })))
+      .toEqual({ ok: false, reason: 'invalid' });
+    expect(await store.mutate(inventory => { const r = spendMaterials(inventory, [{ materialId: ore, quantity: 3 }]); if (!r.ok) throw Error(r.reason); return r.inventory; }))
+      .toEqual({ ok: false, reason: 'invalid' });
+    expect(m.data).toEqual(before);
+  });
+
+  it('fails closed on corrupt, foreign or future-format bytes and never rewrites them or other saves', async () => {
+    const body = { kind: 'tactics-guru/account-inventory', format: 2, inventory: emptyAccountInventory() };
+    for (const bad of ['broken', JSON.stringify({ ...body, digest: hashJson(body) }), 'x'.repeat(40_000)]) {
+      const m = memory();
+      m.data.set(ACCOUNT_INVENTORY_KEYS.primary, bad); m.data.set('tactics-guru:phaser:dungeon:primary:v1', 'keep');
+      const store = createLocalAccountStorage(() => m, direct);
+      expect(await store.load()).toEqual({ ok: false, reason: 'recoveryRequired' });
+      expect(await store.mutate(grant(1))).toEqual({ ok: false, reason: 'recoveryRequired' });
+      expect(m.writes).toEqual([]);
+      expect(m.data.get(ACCOUNT_INVENTORY_KEYS.primary)).toBe(bad);
+      expect(m.data.get('tactics-guru:phaser:dungeon:primary:v1')).toBe('keep');
+    }
+  });
+
+  it('reads a valid backup without repairing primary, and only ever writes its own two keys', async () => {
+    const m = memory(), good = encodeAccountInventory(grant(4)(emptyAccountInventory()))!;
+    m.data.set(ACCOUNT_INVENTORY_KEYS.backup, good); m.data.set('tactics-guru:records:primary:v1', 'records');
+    const store = createLocalAccountStorage(() => m, direct);
+    expect(await store.load()).toMatchObject({ ok: true, from: 'backup' });
+    expect(m.writes).toEqual([]);
+    await store.mutate(grant(1));
+    expect(new Set(m.writes)).toEqual(new Set(Object.values(ACCOUNT_INVENTORY_KEYS)));
+    expect(m.data.get('tactics-guru:records:primary:v1')).toBe('records');
+  });
+
+  it('reports unavailable storage and locks without throwing or writing', async () => {
+    for (const provider of [() => null, () => { throw Error('SecurityError'); }]) {
+      const store = createLocalAccountStorage(provider, direct);
+      expect(await store.load()).toEqual({ ok: false, reason: 'unavailable' });
+      expect(await store.mutate(grant(1))).toEqual({ ok: false, reason: 'unavailable' });
+    }
+    const m = memory();
+    vi.stubGlobal('navigator', {});
+    try { expect(await createLocalAccountStorage(() => m).mutate(grant(1))).toEqual({ ok: false, reason: 'unavailable' }); }
+    finally { vi.unstubAllGlobals(); }
+    expect(await createLocalAccountStorage(() => m, () => Promise.reject(Error('lock'))).load()).toEqual({ ok: false, reason: 'unavailable' });
+    expect(m.writes).toEqual([]);
+  });
+});
+
+describe('isolated account storage', () => {
+  it('seeds and mutates an in-memory map only, never browser localStorage', async () => {
+    const browser = memory();
+    vi.stubGlobal('localStorage', browser); vi.stubGlobal('window', { localStorage: browser });
+    try {
+      const { storage, inspectBytes } = createIsolatedAccountStorage(grant(9)(emptyAccountInventory()));
+      expect(storage.source).toBe('isolated');
+      const seeded = await storage.load(); assert(seeded.ok);
+      expect(materialQuantity(seeded.inventory, ore)).toBe(9);
+      await Promise.all([storage.mutate(grant(1)), storage.mutate(grant(1))]);
+      const after = await storage.load(); assert(after.ok);
+      expect(materialQuantity(after.inventory, ore)).toBe(11);
+      expect([...inspectBytes().keys()].sort()).toEqual(Object.values(ACCOUNT_INVENTORY_KEYS).sort());
+      expect(createIsolatedAccountStorage().inspectBytes().size).toBe(0);
+    } finally { vi.unstubAllGlobals(); }
+    expect(browser.reads).toEqual([]); expect(browser.writes).toEqual([]);
+  });
+
+  it('rejects an invalid seed', () => {
+    expect(() => createIsolatedAccountStorage({ materials: [{ materialId: ore, quantity: 100 }] })).toThrow(RangeError);
+  });
+});
+
+describe('provider selection', () => {
+  const spies = () => {
+    const local = vi.fn((): AccountStorage => createIsolatedAccountStorage().storage);
+    const profile = vi.fn((): AccountStorage => createIsolatedAccountStorage().storage);
+    return { local, profile };
+  };
+
+  it('testing routes and other non-persistent entries never construct either provider', () => {
+    const entries = [resolveAppEntry('/map'), resolveAppEntry('/battle'), resolveAppEntry('/run'), resolveAppEntry('/dungeon'),
+      resolveAppEntry('/', '?scene=battle'), resolveAppEntry('/', '?game=run&entry=new'), resolveAppEntry('/')];
+    for (const entry of entries) {
+      expect(entry.persistent).toBe(false);
+      for (const signedIn of [false, true]) {
+        const f = spies();
+        expect(accountStorageForEntry(entry, { signedIn }, f)).toBeNull();
+        expect(f.local).not.toHaveBeenCalled(); expect(f.profile).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it('signed-out persistent sessions use local storage; signed-in never fall back to it', () => {
+    const entry = resolveAppEntry('/', '?game=dungeon'); expect(entry.persistent).toBe(true);
+    let f = spies();
+    expect(accountStorageForEntry(entry, { signedIn: false }, f)?.source).toBe('isolated');
+    expect(f.local).toHaveBeenCalledOnce(); expect(f.profile).not.toHaveBeenCalled();
+    f = spies();
+    accountStorageForEntry(entry, { signedIn: true }, f);
+    expect(f.profile).toHaveBeenCalledOnce(); expect(f.local).not.toHaveBeenCalled();
+    f = spies();
+    expect(accountStorageForEntry(entry, { signedIn: true }, { local: f.local })).toBeNull();
+    expect(f.local).not.toHaveBeenCalled();
+  });
+});
