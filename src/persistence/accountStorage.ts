@@ -46,19 +46,18 @@ function queueLock(): AccountLock {
 }
 
 function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, provider: RunStorageProvider, lock: AccountLock): AccountStorage {
-  const read = (key: string): Slot => {
+  const read = (storage: RunStorageAccess, key: string): Slot => {
     try {
-      const storage = provider(); if (!storage) return { status: 'unavailable', text: null };
       const text = storage.getItem(key); if (text === null) return { status: 'missing', text };
       const decoded = decodeAccountInventory(text);
       return decoded.ok ? { status: 'valid', text, inventory: decoded.inventory, format: JSON.parse(text).format }
         : { status: 'invalid', text };
     } catch { return { status: 'unavailable', text: null }; }
   };
-  const inspect = () => {
+  const inspect = (storage: RunStorageAccess) => {
     let fence: string | null | undefined;
-    try { fence = provider()?.getItem(ACCOUNT_INVENTORY_KEYS.receiptFence); } catch { /* Unavailable. */ }
-    return { primary: read(ACCOUNT_INVENTORY_KEYS.primary), backup: read(ACCOUNT_INVENTORY_KEYS.backup), fence };
+    try { fence = storage.getItem(ACCOUNT_INVENTORY_KEYS.receiptFence); } catch { /* Unavailable. */ }
+    return { primary: read(storage,ACCOUNT_INVENTORY_KEYS.primary), backup: read(storage,ACCOUNT_INVENTORY_KEYS.backup), fence };
   };
   type Review = ReturnType<typeof inspect>;
   const unavailable = (review: Review) => review.fence===undefined ||
@@ -71,10 +70,15 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
         review.primary.status!=='valid' || !review.primary.inventory.pickups.length))
       return { ok: false, reason: 'recoveryRequired' };
     if (review.primary.status === 'valid') {
-      const hasReceipts = review.primary.inventory.pickups.length > 0;
-      if (hasReceipts && review.fence !== RECEIPT_FENCE ||
-          !hasReceipts && review.backup.status === 'valid' && review.backup.inventory.pickups.length)
-        return { ok: false, reason: 'recoveryRequired' };
+      const receipts = review.primary.inventory.pickups;
+      if (receipts.length && review.fence !== RECEIPT_FENCE) return { ok: false, reason: 'recoveryRequired' };
+      if (review.backup.status === 'valid') {
+        const previous = review.backup.inventory.pickups;
+        // A backup can predate the first grant. Any receipts it does contain
+        // must be an exact ordered prefix of the current primary.
+        if (previous.length > receipts.length || canonical(previous) !== canonical(receipts.slice(0, previous.length)))
+          return { ok:false, reason:'recoveryRequired' };
+      }
       return { ok: true, inventory: review.primary.inventory, from: 'primary' };
     }
     if (review.backup.status === 'valid') return review.backup.format===1
@@ -82,14 +86,19 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
       : { ok: false, reason: 'recoveryRequired' };
     return { ok: true, inventory: emptyAccountInventory(), from: 'empty' };
   }
-  const exclusive = async <T extends AccountWrite | AccountLoad>(action: () => T): Promise<T> => {
-    try { return await lock(action) as T; } catch { return { ok: false, reason: 'unavailable' } as T; }
+  const exclusive = async <T extends AccountWrite | AccountLoad>(action: (storage: RunStorageAccess) => T): Promise<T> => {
+    try {
+      return await lock(() => {
+        const storage = provider();
+        return storage ? action(storage) : { ok:false, reason:'unavailable' };
+      }) as T;
+    } catch { return { ok: false, reason: 'unavailable' } as T; }
   };
   return {
     source,
-    load: () => exclusive(() => select(inspect())),
-    mutate: update => exclusive((): AccountWrite => {
-      const review = inspect(), loaded = select(review);
+    load: () => exclusive(storage => select(inspect(storage))),
+    mutate: update => exclusive((storage): AccountWrite => {
+      const review = inspect(storage), loaded = select(review);
       if (!loaded.ok) return loaded;
       const previous = canonical(loaded.inventory), receiptCount = loaded.inventory.pickups.length;
       const previousReceipts = canonical(loaded.inventory.pickups);
@@ -100,21 +109,18 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
       // Generic account mutations must not erase or rewrite possible retry identities.
       if (after.pickups.length < receiptCount || canonical(after.pickups.slice(0, receiptCount)) !== previousReceipts)
         return { ok: false, reason: 'invalid' };
-      // A no-op never creates, repairs or rotates anything.
-      if (canonical(after) === previous) return { ok: true };
-      const current = inspect();
+      const current = inspect(storage);
       // Missing and unreadable slots both carry null text; only a successful read can confirm absence.
       if (unavailable(current)) return { ok: false, reason: 'unavailable' };
       if (current.primary.text !== review.primary.text || current.backup.text !== review.backup.text ||
           current.fence!==review.fence) return { ok: false, reason: 'changed' };
+      // A validated no-op never creates, repairs or rotates anything.
+      if (canonical(after) === previous) return { ok: true };
       // Preserve the previous inventory, including a missing save's logical empty inventory.
       // A failed first primary write must not make the new grant visible through the backup.
       const backup = review.primary.status === 'valid' ? review.primary.text : review.backup.status === 'valid' ? review.backup.text : encodeAccountInventory(emptyAccountInventory());
       if (backup === null) return { ok: false, reason: 'invalid' };
-      let attempted = false;
       try {
-        const storage = provider(); if (!storage) return { ok: false, reason: 'unavailable' };
-        attempted = true;
         // Write and verify the sticky fence before a receipt can commit. The
         // existing backup may be format 1 even after that first grant succeeds.
         if (after.pickups.length && review.fence!==RECEIPT_FENCE) {
@@ -125,11 +131,11 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
         storage.setItem(ACCOUNT_INVENTORY_KEYS.backup, backup);
         if (storage.getItem(ACCOUNT_INVENTORY_KEYS.backup) !== backup) return { ok: false, reason: 'uncertain' };
         storage.setItem(ACCOUNT_INVENTORY_KEYS.primary, text);
-        if (storage.getItem(ACCOUNT_INVENTORY_KEYS.primary) !== text ||
+        if (storage.getItem(ACCOUNT_INVENTORY_KEYS.primary) !== text || storage.getItem(ACCOUNT_INVENTORY_KEYS.backup) !== backup ||
             after.pickups.length && storage.getItem(ACCOUNT_INVENTORY_KEYS.receiptFence)!==RECEIPT_FENCE)
           return { ok: false, reason: 'uncertain' };
         return { ok: true };
-      } catch { return { ok: false, reason: attempted ? 'uncertain' : 'unavailable' }; }
+      } catch { return { ok: false, reason: 'uncertain' }; }
     }),
   };
 }

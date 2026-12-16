@@ -17,9 +17,12 @@ verifies a sticky account-slot recovery fence before changing either save
 slot, then writes format 2. The prior backup might still be format 1.
 With the fence, missing, damaged or receipt-free primary bytes require
 recovery; the provider does not silently recover older inventory or start
-an empty account. An interrupted first upgrade can leave that safety fence
+an empty account. If a backup contains receipts, the primary must contain
+an identical ordered prefix; extra or conflicting backup entries block
+both reads and writes. An interrupted first upgrade can leave the fence
 in place without a usable new primary. Keep the fence and exact save bytes
-together; this increment does not define manual recovery or handle
-independent deletion of the fence and all receipt-bearing evidence.
+together. This increment does not define manual recovery. It cannot detect
+a replay of older matching bytes if all evidence of later receipts is lost,
+or independent deletion of the fence and all receipt-bearing evidence.
 Do not downgrade to a build that lacks format-2 and fence-aware recovery
 after the first receipt. Recovery and rollback need a compatible reader.

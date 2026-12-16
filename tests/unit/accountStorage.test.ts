@@ -207,6 +207,58 @@ describe('local account storage', () => {
     expect(m.writes).toEqual([]);
   });
 
+  it('admits an exact receipt prefix but never rotates newer or conflicting backup evidence away',async()=>{
+    const {primary,backup}=ACCOUNT_INVENTORY_KEYS;
+    const m=memory(), store=createLocalAccountStorage(()=>m,direct);
+    expect(await store.mutate(pickup)).toEqual({ok:true});
+    const first=m.data.get(primary)!;
+    expect(await store.mutate(inventory=>{
+      const next=claimMaterialPickup(inventory,'contact:2',[{materialId:ore,quantity:3}]);assert(next.ok);
+      return next.inventory;
+    })).toEqual({ok:true});
+    const second=m.data.get(primary)!;
+    expect(m.data.get(backup)).toBe(first);
+    expect(await store.load()).toMatchObject({ok:true,from:'primary'});
+    const writes=m.writes.length;
+    expect(await store.mutate(inventory=>inventory)).toEqual({ok:true});
+    expect(m.writes).toHaveLength(writes);
+
+    const one=pickup(emptyAccountInventory());
+    for(const [current,previous] of [[first,second],
+      [second,encodeAccountInventory({...one,pickups:[{key:'foreign:1',accepted:one.pickups[0].accepted}]})!],
+      [second,encodeAccountInventory({...one,pickups:[{...one.pickups[0],accepted:[{materialId:ore,quantity:1}]}]})!]]){
+      m.data.set(primary,current);m.data.set(backup,previous);
+      const before=new Map(m.data);
+      expect(await store.load()).toEqual({ok:false,reason:'recoveryRequired'});
+      expect(await store.mutate(grant(1))).toEqual({ok:false,reason:'recoveryRequired'});
+      expect(m.data).toEqual(before);
+      expect(m.writes).toHaveLength(writes);
+    }
+  });
+
+  it('resolves one provider handle inside each lock and never mixes slot reads or writes',async()=>{
+    const {primary,receiptFence}=ACCOUNT_INVENTORY_KEYS;
+    const first=memory(), second=memory();
+    second.data.set(primary,encodeAccountInventory(grant(13)(emptyAccountInventory()))!);
+    const untouched=new Map(second.data);
+    let calls=0, held=false;
+    const lock:AccountLock=async action=>{held=true;try{return action();}finally{held=false;}};
+    const store=createLocalAccountStorage(()=>{
+      expect(held).toBe(true);
+      return calls++%2===0?first:second;
+    },lock);
+    expect(await store.mutate(pickup)).toEqual({ok:true});
+    expect(calls).toBe(1);
+    expect(first.data.has(receiptFence)).toBe(true);
+    expect(second.reads).toEqual([]);
+    expect(second.data).toEqual(untouched);
+    const loaded=await store.load();assert(loaded.ok);
+    expect(calls).toBe(2);
+    expect(materialQuantity(loaded.inventory,ore)).toBe(13);
+    expect(loaded.inventory.pickups).toEqual([]);
+    expect(second.writes).toEqual([]);
+  });
+
   it('remains uncertain if a successful primary write cannot be confirmed; reload reveals the committed inventory', async () => {
     const m = memory();
     let failConfirmation = false;
