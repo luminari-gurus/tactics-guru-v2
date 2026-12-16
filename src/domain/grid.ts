@@ -15,7 +15,8 @@ import type { BattleEvent, BattleState, Command, CommandResult, PhysicalDamage, 
 type ReachableCell = { readonly cell: CellPosition; readonly cost: number };
 type Route = ReachableCell & { readonly path: readonly CellPosition[] };
 export type MovePreview = { readonly ok: true; readonly command: Extract<Command, {type:'move'}>;
-  readonly path: readonly CellPosition[]; readonly cost: number; readonly spikeCells?:readonly CellPosition[] };
+  readonly path: readonly CellPosition[]; readonly cost: number; readonly spikeCells?:readonly CellPosition[];
+  readonly hazardHits?:readonly TerrainHazardHit[] };
 const key = (cell: CellPosition): string => `${cell.x},${cell.y}`;
 const compare = (a: ReachableCell, b: ReachableCell): number => a.cost - b.cost || a.cell.y - b.cell.y || a.cell.x - b.cell.x;
 /** Shared terrain-independent allowance, including existing speed modifiers. */
@@ -88,8 +89,11 @@ function checkedMove(state: unknown, input: unknown, catalog: ContentCatalog):
   if (!route) return { ok: false, reason: 'unreachable' };
   const hazard=activeSpikeGrowthCells(snapshot,catalog);
   const spikeCells=hazard.length ? route.path.slice(1).filter(step=>hazard.some(patch=>key(step)===key(patch))) : [];
+  // Expected terrain hazard hits ride along with the preview so resolution and
+  // previews cannot drift apart. Hazard-free catalogs short-circuit to no work.
+  const hazardHits=pathHazardHits(route.path,catalog.maps[snapshot.mapId],catalog);
   return { ok: true, snapshot, preview: { ok: true, command, path: route.path, cost: route.cost,
-    ...(spikeCells.length?{spikeCells}:{}) } };
+    ...(spikeCells.length?{spikeCells}:{}), ...(hazardHits.length?{hazardHits}:{}) } };
 }
 export function previewMove(state: unknown, input: unknown, catalog: ContentCatalog): MovePreview | Rejection {
   const checked = checkedMove(state, input, catalog);
@@ -111,7 +115,7 @@ export function previewMovePosition(state: unknown, input: unknown, catalog: Con
 export function moveUnit(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
   const moved = previewMovePosition(state, input, catalog); if (!moved.ok) return moved;
   const { projectedState, preview } = moved;
-  const hazards = pathHazardHits(preview.path, catalog.maps[projectedState.mapId], catalog);
+  const hazards = preview.hazardHits ?? [];
   if (hazards.length || preview.spikeCells) return resolveHazardMovement(projectedState,preview,hazards,catalog);
   return { ok: true, state: projectedState,
     events: [{ type: 'moved', unitId: preview.command.unitId, path: preview.path }] };
