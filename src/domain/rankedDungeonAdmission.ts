@@ -1,5 +1,5 @@
 import type { RankedDungeonAttempt } from './rankedDungeon';
-import { rankedDungeonRuleset } from './rankedDungeonVersions.ts';
+import { rankedDungeonRuleset, type rankedDungeonV3 } from './rankedDungeonVersions.ts';
 import type { RankedDungeonReplayInput } from './rankedDungeonReplay';
 import { isPlainRecord } from './validation.ts';
 
@@ -13,6 +13,9 @@ export interface RankedDungeonAdmission extends RankedDungeonAttempt {
     rngVersion: number;
     contentVersion: string;
     scoringVersion: string;
+    /** Present exactly for rulesets that pin crafting (ranked v3+). */
+    materialLoot?: typeof rankedDungeonV3.materialLoot;
+    gathering?: typeof rankedDungeonV3.gathering;
     opensAt: number;
     closesAt: number;
     finishBy: number;
@@ -39,5 +42,6 @@ export function isRankedDungeonAdmission(data: unknown, owner: string): data is 
     && Number.isInteger(data.seed) && data.seed >= 0 && data.seed < 2 ** 32
     && data.status === 'open' && Number.isSafeInteger(data.createdAt)
     && Object.entries(ruleset).every(([key, value]) => pins[key] === value)
+    && ['materialLoot', 'gathering'].every(key => Object.hasOwn(ruleset, key) || pins[key] === undefined || pins[key] === null)
     && ['opensAt', 'closesAt', 'finishBy'].every(key => Number.isSafeInteger(pins[key]));
 }

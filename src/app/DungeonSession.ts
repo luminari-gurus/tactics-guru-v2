@@ -1,7 +1,7 @@
 import { freshDungeonTutorial, tutorialStorage } from './dungeonTutorial';
 import { levelUpFeedback } from '../domain/progression';
 import { BattleSession } from './BattleSession';
-import { stepDungeon, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
+import { stepDungeon, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../domain/dungeonSaveEnvelope';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
 import { createDungeonStorage, hasSavedDungeonDefeat, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
@@ -12,6 +12,7 @@ import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
 import { dungeonContent } from '../content/dungeon';
 import { isRankedDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
+import { rankedDungeonRuleset } from '../domain/rankedDungeonVersions';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
@@ -381,6 +382,11 @@ export class DungeonSession {
   private async collectMaterialsNow(): Promise<boolean> {
     const piles = dungeonMaterialSourcesHere(this.current);
     if (!piles.length || this.disposed || this.ended) return false;
+    // A captured ranked attempt must stay identical to its replay, which never touches the account (#893/#899).
+    if (this.ownsRanked(this.current)) {
+      this.report(this.message, 'Crafting materials stay on the ground during ranked runs for now.');
+      return false;
+    }
     const account = this.savesProgress ? this.materialAccount?.() ?? null : null;
     if (!account) {
       this.report(this.message, 'Crafting materials stay on the ground: they are kept only in saved, signed-out dungeons for now.');
@@ -738,7 +744,7 @@ export class DungeonSession {
       return false;
     }
     const next = this.mode === 'tutorial' ? freshDungeonTutorial(id)
-      : admission ? freshDungeon(id, seed, admission.ruleset.encounterPolicy, true) : freshLocalDungeon(id, seed, startingLayout);
+      : admission ? freshRankedDungeon(id, seed, rankedDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
     if (admission && !this.ranked?.begin(admission, next)) {
       reportDungeonFailure('save_reset', this.current.phase, 'unavailable');
       this.report('Ranked replay storage is unavailable.');

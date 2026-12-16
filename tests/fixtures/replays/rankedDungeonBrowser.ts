@@ -1,7 +1,8 @@
 import type { Presentation } from '../../../src/app/BattleSession';
 import { DungeonSession } from '../../../src/app/DungeonSession';
 import { hashJson } from '../../../src/domain/contentIdentity';
-import { dungeonBoundary, freshDungeon } from '../../../src/domain/dungeon';
+import { dungeonBoundary, freshRankedDungeon } from '../../../src/domain/dungeon';
+import { rankedDungeonRuleset } from '../../../src/domain/rankedDungeonVersions';
 import type { DungeonEncounterPolicy } from '../../../src/domain/dungeonEncounters';
 import { utf8Bytes } from '../../../src/domain/dungeonSaveEnvelope';
 import { verifyRankedDungeonReplay, type RankedDungeonReplay } from '../../../src/domain/rankedDungeonReplay';
@@ -21,7 +22,9 @@ function requireAccepted<T>(value: T, message: string): asserts value is NonNull
 export async function playInBrowser(fixture: RankedDungeonReplay & { encounterPolicy: DungeonEncounterPolicy },
   stage: 'beforeReload' | 'afterReload' | 'uninterrupted') {
   const storage = createDungeonStorage();
-  const start = freshDungeon(fixture.runId, fixture.seed, fixture.encounterPolicy, true);
+  const ruleset = rankedDungeonRuleset(fixture.rulesetId);
+  if (!ruleset || ruleset.encounterPolicy !== fixture.encounterPolicy) throw Error(`Unknown fixture ruleset ${fixture.rulesetId}`);
+  const start = freshRankedDungeon(fixture.runId, fixture.seed, ruleset);
   const session = new DungeonSession(start, storage, null, () => 0, serializeBrowserDungeonWrite);
   const battles = [];
   let firstGroup = 0, firstDecision = 0;

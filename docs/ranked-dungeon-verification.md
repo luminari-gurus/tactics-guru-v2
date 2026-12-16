@@ -2,6 +2,8 @@
 
 [The headless verifier](../src/domain/rankedDungeonReplay.ts) takes replay JSON, an issued attempt and the authenticated player ID. Format 1 carries the ruleset, rules version, RNG version, content fingerprint, encounter policy, run ID and seed. The verifier checks this identity against the supported build and the issued attempt before generating the initial dungeon.
 
+The initial dungeon comes from the ruleset (`freshRankedDungeon`): `ranked-dungeon-v3` adds seeded crafting material drops and gathering nodes, which never change legal inputs or the score. The ruleset's crafting pins must match the dungeon's flags for scoring and capture.
+
 Each accepted spatial step, item choice and player battle command is replayed through the dungeon and battle domain. Enemy commands come from the shared planner. This includes the actual step for automatic or manual ground-loot collection. Combat reload markers encode and decode the verifier's own state at a player decision boundary and reset transient undo history. Defeat must be the last boundary. The verifier derives the score from completed encounter slots and cleared floors and rejects envelopes containing supplied totals or snapshots.
 
 A missing input fails when it leaves an encounter or run unfinished or makes a later action illegal. If a shortened transcript is itself a complete legal run, its independently derived outcome is valid for that transcript. Proving fidelity to the original capture over an otherwise legal alternative requires a server-acknowledged input history. Attempt issuance and capture bind a browser journal to the save boundary. The API queues a frozen terminal transcript for bounded verification.

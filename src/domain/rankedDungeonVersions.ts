@@ -14,7 +14,18 @@ export const rankedDungeonV2 = {
   encounterPolicy: 'dungeon-encounters-v7',
 } as const;
 
-export function rankedDungeonRuleset(id: unknown) {
+/** v2 plus crafting (#890): seeded material drops on victory piles and gathering nodes on every floor. */
+export const rankedDungeonV3 = {
+  ...rankedDungeonV2,
+  id: 'ranked-dungeon-v3',
+  materialLoot: 'material-loot-v1',
+  gathering: 'gathering-v1',
+} as const;
+
+export type RankedDungeonRulesetPins = typeof rankedDungeonV1 | typeof rankedDungeonV2 | typeof rankedDungeonV3;
+
+export function rankedDungeonRuleset(id: unknown): RankedDungeonRulesetPins | undefined {
   if (id === rankedDungeonV1.id) return rankedDungeonV1;
   if (id === rankedDungeonV2.id) return rankedDungeonV2;
+  if (id === rankedDungeonV3.id) return rankedDungeonV3;
 }

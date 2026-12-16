@@ -1,7 +1,8 @@
 import { assert, expect, it } from 'vitest';
 import type { BattleSession } from '../../src/app/BattleSession';
 import { DungeonSession } from '../../src/app/DungeonSession';
-import { dungeonBoundary, freshDungeon, type DungeonItemCommand, type DungeonState } from '../../src/domain/dungeon';
+import { dungeonBoundary, freshDungeon, freshRankedDungeon, type DungeonItemCommand, type DungeonState } from '../../src/domain/dungeon';
+import { hashJson } from '../../src/domain/contentIdentity';
 import { ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY, type DungeonEncounterPolicy } from '../../src/domain/dungeonEncounters';
 import { scoreRankedDungeon, type RankedDungeonAttempt, type RankedDungeonRuleset, type RankedDungeonScore } from '../../src/domain/rankedDungeon';
 import { dungeonRunRecord } from '../../src/domain/runRecords';
@@ -12,9 +13,11 @@ import { verifyRankedDungeonReplay, type RankedDungeonReplayInput } from '../../
 import { rankedDungeonRuleset, rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions';
 import { RankedDungeonCapture } from '../../src/persistence/rankedDungeonCapture';
 import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
+import { createIsolatedAccountStorage } from '../../src/persistence/accountStorage';
 import fixtureJson from '../fixtures/replays/ranked-dungeon-v1.json';
 import skipVaultFixture from '../fixtures/replays/ranked-dungeon-v2-skip.json';
 import clearVaultFixture from '../fixtures/replays/ranked-dungeon-v2-vault.json';
+import craftingFixture from '../fixtures/replays/ranked-dungeon-v3-crafting.json';
 
 type WithoutBoundary<T> = T extends unknown ? Omit<T, keyof ReturnType<typeof dungeonBoundary>> : never;
 type FixtureInput =
@@ -50,6 +53,7 @@ it.each([
   ['legacy reload marker', fixtureJson],
   ['v2 vault skipped', skipVaultFixture],
   ['v2 vault completed', clearVaultFixture],
+  ['v3 crafting', craftingFixture],
 ] as const)('replays the pinned two-floor dungeon with %s', async (mode, source) => {
   const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const fixture = JSON.parse(JSON.stringify(source).replaceAll(source.runId, runId)) as Fixture;
@@ -58,13 +62,15 @@ it.each([
   assert(pin);
   const original = pin.id === rankedDungeonV1.id;
   if (original) expect(fixture.encounterPolicy).toBe(ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY);
-  const ruleset: RankedDungeonRuleset = { id: fixture.rulesetId, encounterPolicy: fixture.encounterPolicy };
+  const ruleset: RankedDungeonRuleset = pin;
   const playerId = 'aaabaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const attempt: RankedDungeonAdmission = {
     createdAt: 1, ruleset: { ...pin, opensAt: 0, closesAt: 2, finishBy: 3 },
     playerId, runId: fixture.runId, rulesetId: fixture.rulesetId, seed: fixture.seed, status: 'open',
   };
-  const start = freshDungeon(fixture.runId, fixture.seed, fixture.encounterPolicy, true);
+  const start = freshRankedDungeon(fixture.runId, fixture.seed, pin);
+  const crafting = 'materialLoot' in pin;
+  expect(start.materialLoot !== undefined && start.gathering !== undefined).toBe(crafting);
   const bytes = new Map<string, string>();
   const storage = {
     getItem: (key: string) => bytes.get(key) ?? null,
@@ -75,11 +81,17 @@ it.each([
     async rankedDungeonFinish() { throw Error('offline'); } };
   const recoverDefeat = mode === 'blocked defeat then reload' || mode === 'legacy reload marker';
   let blockWrites = false;
-  const owner = () => new DungeonSession(freshDungeon('local', 0), createDungeonStorage(() => storage), null,
-    () => 0, (write, unavailable) => {
-      if (blockWrites) unavailable(true);
-      else write();
-    }, new RankedDungeonCapture(account, () => storage as Storage));
+  const materials = createIsolatedAccountStorage();
+  const owner = () => {
+    const created = new DungeonSession(freshDungeon('local', 0), createDungeonStorage(() => storage), null,
+      () => 0, (write, unavailable) => {
+        if (blockWrites) unavailable(true);
+        else write();
+      }, new RankedDungeonCapture(account, () => storage as Storage));
+    // Even with account storage available, a captured ranked run never claims materials.
+    created.materialAccount = () => materials.storage;
+    return created;
+  };
   let session = owner();
   assert(await session.replace(session.inspect(), start.id, start.seed, attempt));
   expect(session.snapshot).toEqual(start);
@@ -165,6 +177,17 @@ it.each([
   }
   expect(scoreRankedDungeon(terminal, attempt, null, ruleset)).toBeNull();
   expect(scoreRankedDungeon(terminal, attempt, playerId, { ...ruleset, encounterPolicy: 'legacy-fixed-v1' })).toBeNull();
+  // Crafting flags are part of the ruleset: a v3 run never scores as v2, nor a v2 run as v3.
+  const { materialLoot: _m, gathering: _g, ...withoutCrafting } = ruleset;
+  expect(scoreRankedDungeon(terminal, attempt, playerId, crafting ? withoutCrafting
+    : { ...ruleset, materialLoot: 'material-loot-v1', gathering: 'gathering-v1' })).toBeNull();
+  expect(materials.inspectBytes().size).toBe(0);
+  if (crafting) {
+    // Materials stay on the ground during ranked runs, so the client state matches the replay.
+    const piles = terminal.floors.flatMap(floor => [...floor.loot ?? [], ...floor.nodes ?? []]);
+    expect(piles.some(pile => pile.materials?.length)).toBe(true);
+    expect(piles.every(pile => pile.materials!.every(m => m.remaining === m.quantity))).toBe(true);
+  }
   await session.flushPlaytime();
   const journalKey = `fixture:ranked:v1:${playerId}:${runId}`;
   if (recoverDefeat) {
@@ -200,7 +223,7 @@ it.each([
     return [input];
   })).toEqual(expectedInputs);
   const result = verifyRankedDungeonReplay(journal.finish.replay, attempt, playerId);
-  expect(result).toMatchObject({ ok: true, score: fixture.expected.score });
+  expect(result).toMatchObject({ ok: true, score: fixture.expected.score, stateHash: hashJson(terminal) });
   const differentRuleset = original ? 'ranked-dungeon-v2' : rankedDungeonV1.id;
   expect(verifyRankedDungeonReplay(journal.finish.replay, { ...attempt, rulesetId: differentRuleset }, playerId))
     .toMatchObject({ ok: false, reason: 'attemptMismatch' });

@@ -206,6 +206,21 @@ export function freshDungeon(id: string, seed: number, encounterPolicy: DungeonE
   return createDungeon(id, seed, encounterPolicy, tracking);
 }
 
+/** The initial state of a ranked attempt under its pinned ruleset; replay and the client share it. */
+export function freshRankedDungeon(id: string, seed: number, ruleset: { readonly encounterPolicy: DungeonEncounterPolicy;
+  readonly materialLoot?: typeof DUNGEON_MATERIAL_LOOT; readonly gathering?: typeof DUNGEON_GATHERING }): DungeonState {
+  const ranked = createDungeon(id, seed, ruleset.encounterPolicy, true);
+  if (!ruleset.materialLoot) {
+    if (ruleset.gathering) throw new RangeError('Gathering requires material loot');
+    return ranked;
+  }
+  const crafting = { ...ranked, materialLoot: ruleset.materialLoot };
+  if (!ruleset.gathering) return crafting;
+  const gathered = withDungeonGathering(crafting);
+  if (!gathered.ok) throw new RangeError(`Gathering unavailable: ${gathered.reason}`);
+  return gathered.state;
+}
+
 export function freshLocalDungeon(id: string, seed: number, startingLayout?: FloorDescriptor['generator'],
   policy: typeof CURRENT_DUNGEON_ENCOUNTER_POLICY | typeof OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY = CURRENT_DUNGEON_ENCOUNTER_POLICY): DungeonState {
   const local: DungeonState = { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY, materialLoot: DUNGEON_MATERIAL_LOOT };
@@ -393,8 +408,8 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
     gathering && (input.gathering !== DUNGEON_GATHERING || !materialLoot || !isSeededEncounterPolicy(input.encounterPolicy) ||
       !supportsOptionalVault(input.encounterPolicy)) ||
     recovery && input.victoryRecovery !== SURVIVOR_VICTORY_RECOVERY && input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY ||
-    // Material drops ship only with current victory recovery and ground loot.
-    materialLoot && (input.materialLoot !== DUNGEON_MATERIAL_LOOT || !recovery) ||
+    // Material drops need contact entry and ground loot: seeded policies only. Ranked v3 has no victory recovery.
+    materialLoot && (input.materialLoot !== DUNGEON_MATERIAL_LOOT || !isSeededEncounterPolicy(input.encounterPolicy)) ||
     typeof input.id !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(input.id) || !seedOk(input.seed) || !safeCount(input.revision) || !safeCount(input.depth, 1) ||
     !isDenseArray(input.floors, MAX_DUNGEON_FLOORS) || !input.floors.length || input.depth > input.floors.length || !isDenseArray(input.party, 3) || input.party.length !== 3) return fail('invalidState');
   const stats = tracked ? readRunStats(input.stats) : null;

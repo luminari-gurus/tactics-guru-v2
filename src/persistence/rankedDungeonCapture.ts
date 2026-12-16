@@ -3,6 +3,7 @@ import { hashCanonical, hashJson } from '../domain/contentIdentity';
 import { rankedFinishRejections } from '../domain/rankedDungeonFinish';
 import { freezeRankedFinish, rankedFinishEvidenceAge, rankedFinishMessage, type LocalRankedFinish } from './rankedFinishOutbox';
 import type { DungeonState } from '../domain/dungeon';
+import { matchesRankedRuleset } from '../domain/rankedDungeon';
 import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import { createDungeonStorage, serializeBrowserDungeonWrite } from './dungeonStorage';
 import { isDungeonEnded } from './dungeonEndReceipt';
@@ -100,7 +101,7 @@ export class RankedDungeonCapture {
   /** Initialise the capture before publishing the admitted dungeon to the ordinary save slot. */
   begin(admission: RankedDungeonAdmission, initial: DungeonState) {
     if (admission.playerId !== this.account.rankedOwner || admission.runId !== initial.id
-      || admission.seed !== initial.seed || admission.ruleset.encounterPolicy !== initial.encounterPolicy) return false;
+      || admission.seed !== initial.seed || !matchesRankedRuleset(initial, admission.ruleset)) return false;
     try {
       const storage = this.storage();
       if (isDungeonEnded(storage, initial.id)) return false;
@@ -124,7 +125,7 @@ export class RankedDungeonCapture {
       if (isDungeonEnded(this.storage(), state.id)) return;
       const saved = this.read(owner, state.id);
       if (!saved || saved.journal.retired || saved.journal.admission.seed !== state.seed
-        || saved.journal.admission.ruleset.encounterPolicy !== state.encounterPolicy) return;
+        || !matchesRankedRuleset(state, saved.journal.admission.ruleset)) return;
       const current = digest(state);
       if (saved.journal.finish) {
         if (owner !== this.account.rankedOwner) return;
