@@ -41,3 +41,26 @@ Only accepted or replayed grants can write a reduced pile, and the final
 Dungeon write compares the reviewed bytes. No-fit and capacity refusal
 never rotate either backup. If the account grant commits but the Dungeon
 write fails, the original receipt settles the same pile on retry.
+
+## Disposable kept-gear stash proof (#892)
+
+Account format 3 is a test fixture, not a format the app writes or resumes.
+The live account codec, F1/F2 byte budget, pickup fence, and rollback are
+unchanged. In disposable storage, the older F1/F2 reader refuses unknown
+F3 bytes in either slot and does not overwrite them; it cannot resume that
+stash. This is not a live F3 backup, recovery, or downgrade protocol.
+
+The fixture copies new Rare+ equipment into an append-only stash and saves
+the full ordered run deposit and assigned IDs with it. Replaying exactly
+the same run and gear gives the original IDs; changed content is refused.
+All receipts are retained. An older world or interrupted write may still
+replay, so a count, age, or newer run is not evidence that a receipt is
+safe to retire. There is no game-rule stash-full limit. The fixture has a
+serialization safety budget; a failed serialization publishes nothing
+and is not permission for a run to remove gear.
+
+Checkout, a returning item's exact run/item provenance, account ownership,
+and the durable run-end acknowledgement needed for safe retirement or
+recovery are not implemented. A returning stash ID and a generic attempt
+to rewrite deposit evidence are refused. The fixture never touches a
+real account or a Dungeon save.
