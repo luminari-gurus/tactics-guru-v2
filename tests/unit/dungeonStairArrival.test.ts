@@ -1,13 +1,13 @@
 import { assert, expect, it } from 'vitest';
-import { currentFloor, dungeonSeed, floorDescriptor, floorMap, freshDungeon, freshLocalDungeon,
+import { currentFloor, dungeonGatherNodes, dungeonSeed, floorDescriptor, floorMap, freshDungeon, freshLocalDungeon,
   planDungeonStairArrival, readDungeon, travelDungeon, type DungeonState } from '../../src/domain/dungeon';
 import { LEGACY_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { freshSafeExploration } from '../../src/domain/dungeonSpawn';
 import { freshArrivalExploration, movableExploration } from '../../src/domain/exploration';
 import { atDownstairs, checkedDungeon, dungeonGroundPileFixture } from '../helpers/dungeonFixtures';
 
-const worldOnly = ({ seed, depth, encounterPolicy, phase, revision, floors }: DungeonState): Parameters<typeof planDungeonStairArrival>[0] =>
-  ({ seed, depth, encounterPolicy, phase, revision, floors });
+const worldOnly = ({ id, gathering, seed, depth, encounterPolicy, phase, revision, floors }: DungeonState): Parameters<typeof planDungeonStairArrival>[0] =>
+  ({ ...(gathering ? { id, gathering } : {}), seed, depth, encounterPolicy, phase, revision, floors });
 
 function stairReady(base: DungeonState) {
   const floor = currentFloor(base), completed = floor.descriptor.encounters.length;
@@ -29,6 +29,7 @@ it.each(['legacy', 'current'] as const)('plans first %s descent with the existin
   expect(arrival.patch).toEqual({ depth: 2, floors: [currentFloor(state), {
     descriptor, position: descriptor.upstairs, completed: 0,
     exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor), descriptor.encounters.length),
+    ...(legacy ? {} : { nodes: dungeonGatherNodes(state.id!, state.seed, descriptor) }),
   }] });
   expect(world).toEqual(before);
   expect(planDungeonStairArrival(world, 'descend', state.revision)).toEqual(arrival);

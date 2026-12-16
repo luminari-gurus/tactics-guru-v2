@@ -15,7 +15,7 @@ import { isRankedDungeonAdmission, type RankedDungeonAdmission, type RankedDunge
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
-import { dungeonMaterialPilesHere, materialClaimKey, remainingMaterials, settleDungeonMaterialPickup, type DungeonMaterialClaim } from '../domain/dungeon';
+import { dungeonMaterialSourcesHere, materialClaimKey, remainingMaterials, settleDungeonMaterialPickup, type DungeonMaterialClaim } from '../domain/dungeon';
 import { claimMaterialPickup, type MaterialAmount, type MaterialPickupResult } from '../domain/accountInventory';
 import { MATERIAL_CATALOG } from '../content/craftingMaterials';
 import type { AccountStorage } from '../persistence/accountStorage';
@@ -366,7 +366,7 @@ export class DungeonSession {
     const status = !this.storage ? 'Testing dungeon. Progress resets on reload.' : this.unsaved ? 'Playing unsaved. Floor travel requires saving; open Save recovery.' :
       preparation ? 'Dungeon saved on this device' : traveling ? 'Travel saved on this device' : 'Exploration saved on this device';
     this.report(status, feedback);
-    if (dungeonMaterialPilesHere(this.current).length) void this.collectMaterials();
+    if (dungeonMaterialSourcesHere(this.current).length) void this.collectMaterials();
     return true;
   }
   /**
@@ -379,7 +379,7 @@ export class DungeonSession {
     return this.materialClaim;
   }
   private async collectMaterialsNow(): Promise<boolean> {
-    const piles = dungeonMaterialPilesHere(this.current);
+    const piles = dungeonMaterialSourcesHere(this.current);
     if (!piles.length || this.disposed || this.ended) return false;
     const account = this.savesProgress ? this.materialAccount?.() ?? null : null;
     if (!account) {
@@ -555,7 +555,7 @@ export class DungeonSession {
     if (this.ranked?.isActive && this.current.phase === 'battle') void this.save(true);
     if (this.history) void this.history.resume(this.current.id, dungeonRunRecord(this.current, this.history.now()));
     // Settle a pile whose account claim landed before an interrupted dungeon save.
-    if (dungeonMaterialPilesHere(this.current).length) void this.collectMaterials();
+    if (dungeonMaterialSourcesHere(this.current).length) void this.collectMaterials();
     return true;
   }
   reconcileSavedDefeat() {

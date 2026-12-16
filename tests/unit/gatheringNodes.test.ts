@@ -12,7 +12,11 @@ import { poiCell } from '../../src/domain/exploration';
 import { atCell } from '../helpers/dungeonFixtures';
 
 const good = (result: DungeonResult) => { assert(result.ok, result.ok ? '' : result.reason); return result.state; };
-const gathered = (seed = 13, id = `gather-${seed}`) => good(withDungeonGathering(freshLocalDungeon(id, seed)));
+const gathered = (seed = 13, id = `gather-${seed}`) => freshLocalDungeon(id, seed);
+const ungathered = (id: string, seed: number): DungeonState => {
+  const { gathering: _, ...state } = freshLocalDungeon(id, seed);
+  return { ...state, floors: state.floors.map(({ nodes: _n, ...floor }) => floor) };
+};
 const floorWith = (state: DungeonState, patch: object) => ({ ...state, floors: state.floors.map((f, i) => i === state.depth - 1 ? { ...f, ...patch } : f) });
 
 describe('planGatheringNodes', () => {
@@ -80,8 +84,8 @@ describe('dungeon gathering nodes', () => {
   });
 
   it('only turns on at creation for material dungeons with a vault-capable policy', () => {
-    const local = freshLocalDungeon('gather-on', 3);
-    expect(withDungeonGathering(local).ok).toBe(true);
+    const local = ungathered('gather-on', 3);
+    expect(withDungeonGathering(local)).toEqual({ ok: true, state: gathered(3, 'gather-on') });
     expect(withDungeonGathering(gathered(3)).ok).toBe(false);
     expect(withDungeonGathering({ ...local, revision: 1 }).ok).toBe(false);
     const { materialLoot: _, ...plain } = local;
@@ -130,7 +134,7 @@ describe('dungeon save format 22', () => {
     const state = gathered(5), text = encodeDungeon(state); assert(text.ok);
     expect(JSON.parse(text.text).format).toBe(GATHERING_SAVE_FORMAT);
     expect(decodeDungeon(text.text)).toEqual({ ok: true, state });
-    const plain = encodeDungeon(freshLocalDungeon('no-gather', 5)); assert(plain.ok);
+    const plain = encodeDungeon(ungathered('no-gather', 5)); assert(plain.ok);
     expect(JSON.parse(plain.text).format).toBe(MATERIAL_LOOT_SAVE_FORMAT);
   });
 

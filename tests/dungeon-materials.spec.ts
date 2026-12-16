@@ -1,9 +1,10 @@
 import type { Page } from '@playwright/test';
 import { expect, railTest as test } from './helpers/startupDiagnostics';
 import { playCommand, readSession } from './helpers/battlePolicy';
-import { checkedDungeon, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
-import { DUNGEON_OUTCOME_TIMEOUT_MS, expectDungeonResumed, dungeonSnapshot } from './helpers/dungeonTraversal';
-import { currentFloor, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, readDungeon, type DungeonState } from '../src/domain/dungeon';
+import { atCell, checkedDungeon, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
+import { DUNGEON_OUTCOME_TIMEOUT_MS, expectDungeonResumed, dungeonSnapshot, openSavedDungeon, walkDungeon } from './helpers/dungeonTraversal';
+import { currentFloor, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, floorMap, freshLocalDungeon, readDungeon, type DungeonState } from '../src/domain/dungeon';
+import { poiCell } from '../src/domain/exploration';
 import { encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
 import { freshRunStats } from '../src/domain/runStats';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
@@ -57,4 +58,45 @@ test('a won contact drops biome materials that auto-collect gathers into the acc
   await expect.poll(() => account(page)).toEqual(gathered);
   expect(await savedPile(page)).toEqual(pile.map(drop => ({ ...drop, remaining: 0 })));
   await info.attach('material-pickup', { body: JSON.stringify({ entry, pile, gathered }), contentType: 'application/json' });
+});
+
+/** A fresh local dungeon with the party one open step from a gathering node, far from every encounter. */
+function besideNode() {
+  for (let seed = 0; seed < 200; seed++) {
+    const fresh = freshLocalDungeon(`gather-browser-${seed}`, seed), floor = currentFloor(fresh), map = floorMap(floor.descriptor);
+    const far = (cell: number) => floor.exploration.pois.every(poi => {
+      const at = poiCell(poi, map.width);
+      return Math.abs(at % map.width - cell % map.width) + Math.abs(Math.floor(at / map.width) - Math.floor(cell / map.width)) > 4;
+    });
+    for (const node of floor.nodes ?? []) {
+      const stairs = [floor.descriptor.upstairs, floor.descriptor.downstairs];
+      const beside = [node.cell - map.width, node.cell + map.width, ...(node.cell % map.width ? [node.cell - 1] : []),
+        ...((node.cell + 1) % map.width ? [node.cell + 1] : [])]
+        .find(cell => cell >= 0 && cell < map.cells.length && map.cells[cell] && !stairs.includes(cell) && far(cell) && far(node.cell));
+      if (beside !== undefined) return { state: checkedDungeon(readDungeon(atCell(fresh, beside))), node };
+    }
+  }
+  throw Error('No gathering node fixture');
+}
+const savedNode = (page: Page, id: string) => page.evaluate(({ key, id }) => {
+  const state = JSON.parse(localStorage.getItem(key)!).payload as DungeonState;
+  return state.floors.flatMap(floor => floor.nodes ?? []).find(node => node.id === id)?.materials ?? null;
+}, { key: DUNGEON_KEYS.primary, id });
+
+test('stepping onto a gathering node harvests it into the account once', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page }, info) => {
+  const { state, node } = besideNode();
+  await openSavedDungeon(page, state);
+  await expect(page.locator(`#dungeon-map [data-cell="${node.cell}"][data-node]`)).toHaveText('✿');
+  await walkDungeon(page, node.cell, info.project.name.includes('webkit') ? 'touch' : 'keyboard');
+  const empty = node.materials.map(pile => ({ ...pile, remaining: 0 }));
+  await expect.poll(() => savedNode(page, node.id)).toEqual(empty);
+  const gathered = await account(page);
+  expect(gathered?.materials).toEqual(node.materials.map(({ materialId, quantity }) => ({ materialId, quantity })));
+  expect(gathered?.pickups).toHaveLength(1);
+  await expect(page.locator('.dungeon-loot-status')).toContainText('Gathered');
+  await expect(page.locator(`#dungeon-map [data-cell="${node.cell}"][data-node]`)).toHaveCount(0);
+  await page.reload(); await expectDungeonResumed(page);
+  await expect.poll(() => account(page)).toEqual(gathered);
+  expect(await savedNode(page, node.id)).toEqual(empty);
+  await info.attach('gathering-harvest', { body: JSON.stringify({ node, gathered }), contentType: 'application/json' });
 });

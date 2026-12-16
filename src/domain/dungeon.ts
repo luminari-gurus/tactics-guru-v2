@@ -208,7 +208,10 @@ export function freshDungeon(id: string, seed: number, encounterPolicy: DungeonE
 
 export function freshLocalDungeon(id: string, seed: number, startingLayout?: FloorDescriptor['generator'],
   policy: typeof CURRENT_DUNGEON_ENCOUNTER_POLICY | typeof OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY = CURRENT_DUNGEON_ENCOUNTER_POLICY): DungeonState {
-  return { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY, materialLoot: DUNGEON_MATERIAL_LOOT };
+  const local: DungeonState = { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY, materialLoot: DUNGEON_MATERIAL_LOOT };
+  const gathering = withDungeonGathering(local);
+  if (!gathering.ok) throw new RangeError(`Gathering unavailable: ${gathering.reason}`);
+  return gathering.state;
 }
 export function dungeonBoundary(s: DungeonState) {
   const slot = dungeonSlot(s), encounterId = `${s.id}:floor:${s.depth}:encounter:${slot}`;
@@ -254,18 +257,21 @@ export function dungeonMaterialLoot(s: Pick<DungeonState, 'seed'> & { readonly d
   if (!biome) throw new RangeError('Unknown floor biome');
   return rollMaterialLoot({ seed: s.seed, depth: s.depth, rewardIndex, biome: biome.id }).map(drop => ({ ...drop, remaining: drop.quantity }));
 }
-/** Piles under the party that still hold materials, in completion order. Pure. */
-export function dungeonMaterialPilesHere(s: DungeonState): readonly DungeonLoot[] {
+/** A loot pile or gathering node holding crafting materials. */
+export type DungeonMaterialSource = Pick<DungeonLoot, 'id' | 'cell' | 'materials'>;
+const holdsMaterials = (source: DungeonMaterialSource) => !!source.materials?.some(pile => pile.remaining > 0);
+/** Loot piles (completion order) then gathering nodes under the party that still hold materials. Pure. */
+export function dungeonMaterialSourcesHere(s: DungeonState): readonly DungeonMaterialSource[] {
   const floor = currentFloor(s);
   if (!s.materialLoot || s.phase !== 'ready') return [];
-  return (floor.loot ?? []).filter(loot => loot.cell === floor.position && loot.materials?.some(pile => pile.remaining > 0));
+  return [...floor.loot ?? [], ...floor.nodes ?? []].filter(source => source.cell === floor.position && holdsMaterials(source));
 }
-/** Units still on a pile's materials, as an account pickup offer. */
-export const remainingMaterials = (loot: DungeonLoot) =>
-  (loot.materials ?? []).filter(pile => pile.remaining > 0).map(pile => ({ materialId: pile.materialId, quantity: pile.remaining }));
-/** Unique per accepting claim: every claim that accepts anything lowers the units left on the pile. */
-export const materialClaimKey = (loot: DungeonLoot) =>
-  `${loot.id}:${(loot.materials ?? []).reduce((sum, pile) => sum + pile.remaining, 0)}`;
+/** Units still on a source's materials, as an account pickup offer. */
+export const remainingMaterials = (source: DungeonMaterialSource) =>
+  (source.materials ?? []).filter(pile => pile.remaining > 0).map(pile => ({ materialId: pile.materialId, quantity: pile.remaining }));
+/** Unique per accepting claim: every claim that accepts anything lowers the units left on the source. */
+export const materialClaimKey = (source: DungeonMaterialSource) =>
+  `${source.id}:${(source.materials ?? []).reduce((sum, pile) => sum + pile.remaining, 0)}`;
 export interface DungeonMaterialClaim {
   readonly lootId: string;
   /** The pile's materials the claim was offered from; a changed pile makes the claim stale. */
@@ -281,15 +287,17 @@ export function settleDungeonMaterialPickup(s: DungeonState, claims: readonly Du
   if (!s.materialLoot) return fail('invalidLoot');
   const floors = [...s.floors];
   for (const claim of claims) {
-    const depth = floors.findIndex(floor => floor.loot?.some(loot => loot.id === claim.lootId));
+    const depth = floors.findIndex(floor => [...floor.loot ?? [], ...floor.nodes ?? []].some(source => source.id === claim.lootId));
     if (depth < 0) return fail('staleLoot');
-    const loot = floors[depth].loot!.find(entry => entry.id === claim.lootId)!;
-    if (canonical(loot.materials ?? []) !== canonical(claim.before)) return fail('staleLoot');
+    const field = floors[depth].loot?.some(entry => entry.id === claim.lootId) ? 'loot' : 'nodes';
+    const source: DungeonMaterialSource = floors[depth][field]!.find(entry => entry.id === claim.lootId)!;
+    if (canonical(source.materials ?? []) !== canonical(claim.before)) return fail('staleLoot');
     const refused = new Map(claim.refused.map(amount => [amount.materialId, amount.quantity]));
-    if ([...refused].some(([id, quantity]) => !loot.materials!.some(pile => pile.materialId === id && quantity <= pile.remaining)))
+    if ([...refused].some(([id, quantity]) => !source.materials!.some(pile => pile.materialId === id && quantity <= pile.remaining)))
       return fail('invalidLoot');
-    const materials = loot.materials!.map(pile => ({ ...pile, remaining: refused.get(pile.materialId) ?? 0 }));
-    floors[depth] = { ...floors[depth], loot: floors[depth].loot!.map(entry => entry.id === loot.id ? { ...entry, materials } : entry) };
+    const materials = source.materials!.map(pile => ({ ...pile, remaining: refused.get(pile.materialId) ?? 0 }));
+    const update = <T extends DungeonMaterialSource>(entries: readonly T[]) => entries.map(entry => entry.id === claim.lootId ? { ...entry, materials } : entry);
+    floors[depth] = field === 'loot' ? { ...floors[depth], loot: update(floors[depth].loot!) } : { ...floors[depth], nodes: update(floors[depth].nodes!) };
   }
   return readDungeon({ ...s, floors });
 }
