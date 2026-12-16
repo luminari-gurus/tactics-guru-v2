@@ -31,3 +31,63 @@ it('derives canonical slot-three contact after three genuine legal steps',async(
     expect(await planFixtureContact(ready,wrong)).toBeNull();
   expect(planFixtureReadyApproach(id,seed,[...steps,66])).toBeNull();
 });
+
+it('persists exactly one legal nonterminal command and excludes a legal terminal command',async()=>{
+  const {planFixtureReadyApproach,planFixtureContact,planFixtureActiveCommand}=await import('../helpers/issue726DurableContact');
+  const {decodeClassFeatL10PlaytestActive,encodeClassFeatL10PlaytestActive}=await import('../../src/domain/classFeatL10PlaytestActive');
+  const {canonical}=await import('../../src/domain/contentIdentity');
+  const {dispatch}=await import('../../src/domain/turns');
+  const {runEnemyTurn}=await import('../../src/domain/ai');
+  const {previewMovement}=await import('../../src/domain/grid');
+  const id='durable-ready-fixture';
+  const ready=planFixtureReadyApproach(id,73,[25,26,46]);assert(ready);
+  const frame=await planFixtureContact(ready,{id,depth:1,revision:3,destination:66});assert(frame);
+  const {value,origin,descriptor}=frame;
+  const start=await decodeClassFeatL10PlaytestActive(value.active,descriptor);assert(start);
+  const unitId=start.state.initiative[start.state.activeIndex];
+  const reach=previewMovement(start.state,unitId,start.catalog);assert(reach.ok);
+  const move=reach.cells.find(cell=>cell.cost>0);assert(move);
+  const command={type:'move',unitId,to:move.cell} as const;
+  const planned=await planFixtureActiveCommand(frame,frame.text,command);assert(planned);
+  const stored=JSON.parse(planned.text);
+  expect(stored).toMatchObject({originRevision:3,revision:5});
+  const restored=await decodeClassFeatL10PlaytestActive(stored.active,descriptor);assert(restored);
+  expect(restored.commands).toEqual([command]);
+  expect(restored.state).toMatchObject({rng:start.state.rng,commandCount:1});
+  expect(restored.state.units.find(unit=>unit.id===unitId)?.cell).toEqual(move.cell);
+  expect(await planFixtureActiveCommand(frame,canonical({...stored,revision:6}),command)).toBeNull();
+  expect(await planFixtureActiveCommand(frame,canonical({...stored,originRevision:4}),command)).toBeNull();
+  expect(await planFixtureActiveCommand(frame,planned.text,command)).toBeNull();
+
+  const {slot,mapId,seed}=descriptor;
+  let state=start.state, rolled=false;
+  const commands:import('../../src/domain/types').Command[]=[];
+  for(let i=0;i<200;i++) {
+    const actor=state.units.find(u=>u.id===state.initiative[state.activeIndex])!;
+    const wait={type:'endTurn',unitId:actor.id} as const;
+    const turn=actor.side==='enemy'?runEnemyTurn(state,actor.id,start.catalog):{ok:true,commands:[wait]};
+    assert(turn.ok);
+    for(const next of turn.commands) {
+      const result=dispatch(state,next,start.catalog);assert(result.ok);
+      if(result.state.outcome!=='ongoing') {
+        expect(result.state.outcome).toBe('playerLoss');
+        expect(rolled).toBe(true);
+        const active=await encodeClassFeatL10PlaytestActive({origin,encounter:{slot,mapId,seed},commands,active:state},descriptor);assert(active);
+        const terminalSource=canonical({...value,revision:value.revision+commands.length,active});
+        expect(await planFixtureActiveCommand(frame,terminalSource,next)).toBeNull();
+        return;
+      }
+      if(!rolled && result.state.rng.cursor>state.rng.cursor) {
+        const active=await encodeClassFeatL10PlaytestActive({origin,encounter:{slot,mapId,seed},commands,active:state},descriptor);assert(active);
+        const source=canonical({...value,revision:value.revision+commands.length,active});
+        const advanced=await planFixtureActiveCommand(frame,source,next);assert(advanced);
+        const persisted=await decodeClassFeatL10PlaytestActive(JSON.parse(advanced.text).active,descriptor);assert(persisted);
+        expect(persisted.state.rng).toEqual(result.state.rng);
+        expect(persisted.commands).toEqual([...commands,next]);
+        rolled=true;
+      }
+      state=result.state;commands.push(next);
+    }
+  }
+  throw Error('Fixture no longer reaches a legal terminal command');
+});

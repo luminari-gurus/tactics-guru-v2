@@ -1,9 +1,13 @@
 import { decodeClassFeatL10PlaytestSave, encodeClassFeatL10PlaytestSave } from '../../src/domain/classFeatL10PlaytestSave';
 import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
-import { encodeClassFeatL10PlaytestActive } from '../../src/domain/classFeatL10PlaytestActive';
+import { decodeClassFeatL10PlaytestActive, encodeClassFeatL10PlaytestActive } from '../../src/domain/classFeatL10PlaytestActive';
 import { issueL10PlaytestCatalogProof } from '../../src/domain/classFeatL10PlaytestScope';
 import { canonical, hashCanonical } from '../../src/domain/contentIdentity';
 import { planDungeonReadyStep, type ExplorationCommand } from '../../src/domain/dungeon';
+import { DUNGEON_SAVE_MAX_BYTES, utf8Bytes } from '../../src/domain/dungeonSaveEnvelope';
+import { dispatch } from '../../src/domain/turns';
+import type { Command } from '../../src/domain/types';
+import { hasShape } from '../../src/domain/validation';
 import { DUNGEON_KEYS, serializeBrowserDungeonWrite } from '../../src/persistence/dungeonStorage';
 import { onDisposablePage, planFreshReady } from './issue726DurableReady';
 
@@ -49,7 +53,7 @@ export async function planFixtureContact(ready:Ready,command:ContactCommand) {
   if (!active) return null;
   // This is a single, test-only outer primary record, not a sidecar or a live tagged format.
   const value={kind:'fixture-durable-contact-v1',runId:world.id,revision:world.revision+1,originRevision:world.revision,entry,active};
-  return {text:canonical(value),value,initial} as const;
+  return {text:canonical(value),value,initial,origin:ready.text,descriptor:{...descriptor,...encounter}} as const;
 }
 
 function onlyPrimary(storage:Storage,expected:string) {
@@ -105,5 +109,110 @@ export async function inspectDisposableContact(runId:string,seed:number,steps:re
       try {resolve(onlyPrimary(window.localStorage,planned.text)?planned:null);}
       catch {resolve(null);}
     },()=>resolve(null),{waitForPrimary:false});
+  });
+}
+
+type ContactFrame=NonNullable<Awaited<ReturnType<typeof planFixtureContact>>>;
+type ActiveBoundary=Readonly<{revision:number;digest:string}>;
+type ActiveOwner=Readonly<ActiveBoundary>;
+const activeOwners=new WeakMap<ActiveOwner,{frame:ContactFrame;text:string}>();
+
+async function readFixtureActive(frame:ContactFrame,text:string) {
+  try {
+    if (text.length>DUNGEON_SAVE_MAX_BYTES || utf8Bytes(text)>DUNGEON_SAVE_MAX_BYTES) return null;
+    const value:unknown=JSON.parse(text);
+    if (!hasShape(value,['kind','runId','revision','originRevision','entry','active']) ||
+        value.kind!==frame.value.kind || value.runId!==frame.value.runId ||
+        value.originRevision!==frame.value.originRevision || canonical(value.entry)!==canonical(frame.value.entry) ||
+        typeof value.active!=='string' || canonical(value)!==text) return null;
+    const replay=await decodeClassFeatL10PlaytestActive(value.active,frame.descriptor);
+    if (!replay || typeof value.revision!=='number' || value.revision!==frame.value.revision+replay.commands.length || !Number.isSafeInteger(value.revision)) return null;
+    return {value:{...frame.value,revision:value.revision,active:value.active},replay};
+  } catch {return null;}
+}
+
+/** Accept only an actual next nonterminal command against the restored battle;
+ * the prior origin and accepted log are recovered from the exact primary bytes. */
+export async function planFixtureActiveCommand(frame:ContactFrame,text:string,intent:unknown) {
+  try {
+    const command:unknown=structuredClone(intent);
+    const before=await readFixtureActive(frame,text);
+    if (!before || !Number.isSafeInteger(before.value.revision+1)) return null;
+    const {state,catalog,commands}=before.replay;
+    const added=dispatch(state,command,catalog);
+    if (!added.ok || added.state.outcome!=='ongoing' || added.state.commandCount!==state.commandCount+1) return null;
+    const {slot,mapId,seed}=frame.descriptor;
+    const active=await encodeClassFeatL10PlaytestActive({
+      origin:frame.origin,encounter:{slot,mapId,seed},commands:[...commands,command as Command],active:added.state,
+    },frame.descriptor);
+    if (!active) return null;
+    const value={...before.value,revision:before.value.revision+1,active};
+    const next=canonical(value);
+    if (next.length>DUNGEON_SAVE_MAX_BYTES || utf8Bytes(next)>DUNGEON_SAVE_MAX_BYTES) return null;
+    return {text:next,revision:value.revision,digest:hashCanonical(next)} as const;
+  } catch {return null;}
+}
+
+type ActiveProof=Readonly<{runId:string;seed:number;steps:readonly number[];contact:ContactCommand;expected:ActiveBoundary}>;
+
+/** Only independently pinned current bytes issue a document-local owner. */
+export async function inspectDisposableActive(request:ActiveProof) {
+  if (!onDisposablePage()) return null;
+  let supplied:ActiveProof;
+  try {supplied=structuredClone(request);} catch {return null;}
+  if (!hasShape(supplied,['runId','seed','steps','contact','expected']) ||
+      typeof supplied.runId!=='string' || !Array.isArray(supplied.steps) ||
+      !hasShape(supplied.expected,['revision','digest']) || !Number.isSafeInteger(supplied.expected.revision) ||
+      typeof supplied.expected.digest!=='string') return null;
+  const {runId,seed,steps,contact,expected}=supplied;
+  const ready=planFixtureReadyApproach(runId,seed,steps);
+  const frame=ready && await planFixtureContact(ready,contact);
+  if (!frame) return null;
+  const text=await new Promise<string|null>(resolve=>{
+    serializeBrowserDungeonWrite(()=>{
+      try {
+        const storage=window.localStorage;
+        const primary=storage.getItem(DUNGEON_KEYS.primary);
+        resolve(primary!==null && onlyPrimary(storage,primary) ? primary:null);
+      } catch {resolve(null);}
+    },()=>resolve(null),{waitForPrimary:false});
+  });
+  if (!text || text.length>DUNGEON_SAVE_MAX_BYTES || utf8Bytes(text)>DUNGEON_SAVE_MAX_BYTES ||
+      hashCanonical(text)!==expected.digest) return null;
+  const decoded=await readFixtureActive(frame,text);
+  if (!decoded || decoded.value.revision!==expected.revision) return null;
+  return new Promise<{owner:ActiveOwner;state:typeof decoded.replay.state;commands:typeof decoded.replay.commands}|null>(resolve=>{
+    serializeBrowserDungeonWrite(()=>{
+      try {
+        if (!onlyPrimary(window.localStorage,text)) return resolve(null);
+        const owner=Object.freeze({revision:expected.revision,digest:expected.digest});
+        activeOwners.set(owner,{frame,text});
+        resolve({owner,state:decoded.replay.state,commands:decoded.replay.commands});
+      } catch {resolve(null);}
+    },()=>resolve(null),{waitForPrimary:false});
+  });
+}
+
+export async function commitDisposableActiveCommand(enabled:boolean,owner:ActiveOwner,intent:unknown) {
+  if (enabled!==true || !onDisposablePage()) return 'closed';
+  const issued=activeOwners.get(owner);
+  if (!issued) return 'closed';
+  const planned=await planFixtureActiveCommand(issued.frame,issued.text,intent);
+  if (!planned) return 'invalid';
+  return new Promise<'committed'|'stale'|'unavailable'|'uncertain'>(resolve=>{
+    serializeBrowserDungeonWrite(()=>{
+      let attempted=false;
+      try {
+        const storage=window.localStorage;
+        if (activeOwners.get(owner)!==issued || !onlyPrimary(storage,issued.text)) return resolve('stale');
+        attempted=true;
+        storage.setItem(DUNGEON_KEYS.primary,planned.text);
+        activeOwners.delete(owner);
+        resolve(onlyPrimary(storage,planned.text)?'committed':'uncertain');
+      } catch {
+        if (attempted) activeOwners.delete(owner);
+        resolve(attempted?'uncertain':'unavailable');
+      }
+    },()=>resolve('unavailable'),{waitForPrimary:false});
   });
 }
