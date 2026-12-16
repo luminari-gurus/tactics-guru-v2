@@ -52,7 +52,8 @@ function readSnapshot(value: unknown, scope: LocalDungeonFeatScope) {
       value.party.length !== HERO_IDS.length || typeof value.featText !== 'string') return null;
   const world = value.world;
   // Do not lose hidden keys or invoke getters when spreading an in-memory world into the shared reader.
-  if (!isPlainRecord(world) || !hasShape(world, Object.keys(world)) || Object.hasOwn(world, 'party') || world.id !== scope.runId ||
+  if (!isPlainRecord(world) || !hasShape(world, Object.keys(world)) || Object.hasOwn(world, 'party') ||
+      Object.hasOwn(world, 'gearRarity') || world.id !== scope.runId ||
       world.encounterPolicy !== OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY || world.victoryRecovery !== SURVIVOR_VICTORY_RECOVERY ||
       !Object.hasOwn(world, 'stats') || !(world.phase === 'ready' || world.phase === 'reward') ||
       world.activeBattle !== null || world.battlefield !== null) return null;
