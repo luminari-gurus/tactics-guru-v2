@@ -87,14 +87,16 @@ describe('dungeon material pickup', () => {
     expect(savedPile(data, pile.id).materials!.every(m => m.remaining === 0)).toBe(true);
   });
 
-  it('replays exactly one receipt after real write failure and both providers reload', async () => {
+  it.each(['backup','primary'] as const)('replays one receipt after a failed %s write and both providers reload', async failedSlot => {
     const {won,pile}=victory(), stepped=good(stepDungeon(won,{id:won.id,depth:won.depth,revision:won.revision,destination:pile.cell}));
     const world=memory(), bytes=memory();
     assert(createDungeonStorage(()=>world).save(stepped).ok);
     const priorPrimary=world.getItem(DUNGEON_KEYS.primary);
     let fail=false;
+    const attempts:string[]=[];
     const access={...world,setItem(key:string,text:string){
-      if(fail && key===DUNGEON_KEYS.primary) throw Error('test write failed');
+      attempts.push(key);
+      if(fail && key===DUNGEON_KEYS[failedSlot]) throw Error('test write failed');
       world.setItem(key,text);
     }};
     const firstAccount={storage:createLocalAccountStorage(()=>bytes,async action=>action())};
@@ -104,6 +106,7 @@ describe('dungeon material pickup', () => {
     const committed=await owned(firstAccount);
     expect(committed.pickups).toHaveLength(1);
     expect(world.getItem(DUNGEON_KEYS.primary)).toBe(priorPrimary);
+    expect(attempts).toEqual(failedSlot==='backup'?[DUNGEON_KEYS.backup]:[DUNGEON_KEYS.backup,DUNGEON_KEYS.primary]);
     first.owner.dispose();
     fail=false;
     const reloadedAccount={storage:createLocalAccountStorage(()=>bytes,async action=>action())};

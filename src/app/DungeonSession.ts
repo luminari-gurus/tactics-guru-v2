@@ -135,12 +135,12 @@ export class DungeonSession {
   get hasUnsavedProgress() { return !this.ended && this.storage !== null && (this.unsaved || !this.progressSaved); }
   /** Saving mode stays enabled while ordinary writes are pending or need recovery. */
   get savesProgress() { return !this.ended && this.storage !== null && !this.unsaved; }
-  private write(state: DungeonState, expectedBackup = this.expectedBackup) {
+  private write(state: DungeonState) {
     if (!this.storage) throw Error('Testing dungeons have no save storage');
     const storage = this.storage;
     if (storage.ended(state.id)) return { ok: false as const, reason: 'this dungeon has ended' };
     let result: ReturnType<typeof storage.save> = { ok: false, reason: 'ranked replay could not be saved' };
-    const write = () => (result = storage.save(state, this.expectedPrimary, expectedBackup)).ok;
+    const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup)).ok;
     if (this.ranked) this.ranked.save(state, write, () => storage.matchesRankedPrimary(this.expectedPrimary));
     else write();
     if (result.ok) {
@@ -399,12 +399,11 @@ export class DungeonSession {
         try {
           const sameOwner = () => !this.disposed && !this.ended && this.savesProgress && !this.ranked?.isActive &&
             this.current === source && this.savedRevision === source.revision && this.expectedPrimary === primary &&
-            this.materialAccount === provider && provider?.() === account;
+            this.expectedBackup === undefined && this.materialAccount === provider && provider?.() === account;
           if (!sameOwner() || storage.endReceiptStatus(source.id) !== 'missing') return resolve(false);
           const reviewed = storage.inspect();
           if (inspectionIssue(reviewed) || reviewed.primary.status !== 'valid' || reviewed.primary.text !== primary ||
-              hashJson(reviewed.primary.state) !== hashJson(source) ||
-              this.expectedBackup && !sameDungeonSlot(reviewed.backup, this.expectedBackup)) return resolve(false);
+              hashJson(reviewed.primary.state) !== hashJson(source)) return resolve(false);
           const stillOwned = () => {
             if (!sameOwner() || storage.endReceiptStatus(source.id) !== 'missing') return false;
             const current = storage.inspect();
@@ -443,7 +442,9 @@ export class DungeonSession {
           if (!stillOwned()) return resolve(false); // Preserve the committed receipt for its exact retry.
           const settled = settleDungeonMaterialPickup(source,claims);
           if (!settled.ok) return resolve(false);
-          const saved = this.write(settled.state,reviewed.backup);
+          // stillOwned checked the exact backup under both locks. This is
+          // a primary-owned write, not the primary-first backup-continue path.
+          const saved = this.write(settled.state);
           if (!saved.ok) {
             this.report(this.message,'Materials reached your account; the pile will update after Save recovery.');
             return resolve(false);
