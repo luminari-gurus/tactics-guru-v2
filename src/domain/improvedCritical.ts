@@ -1,3 +1,4 @@
+import { ownsL10PlaytestCatalog } from './classFeatL10PlaytestScope.ts';
 import type { Ability, AbilityId, ContentCatalog } from '../content/types';
 import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
 import { isFighterSwordStrike } from './fighterSwordStrike';
@@ -18,7 +19,7 @@ export function bindImprovedCriticalCatalog(catalog:CriticalCatalog) {
       hasShape(grant,['profile','checkpointDigest']) && grant.profile===IMPROVED_CRITICAL &&
       typeof grant.checkpointDigest==='string' && /^sha256:[a-f0-9]{64}$/.test(grant.checkpointDigest) &&
       Object.isFrozen(scope) && hasShape(scope,['version','mode','runId','revision']) &&
-      scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW && scope.mode==='local-dungeon') issued.add(catalog);
+      (scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW || ownsL10PlaytestCatalog(catalog)) && scope.mode==='local-dungeon') issued.add(catalog);
 }
 
 export function ownsImprovedCriticalCatalog(catalog:ContentCatalog):boolean {

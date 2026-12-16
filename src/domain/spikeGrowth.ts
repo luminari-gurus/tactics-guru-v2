@@ -1,3 +1,4 @@
+import { ownsL10PlaytestCatalog } from './classFeatL10PlaytestScope.ts';
 import type { CellPosition, ContentCatalog, MapRecord, SpikeGrowthAbility } from '../content/types';
 import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
 import { manhattanDistance } from './targeting';
@@ -15,7 +16,7 @@ export function bindSpikeGrowthCatalog(catalog:ContentCatalog & {readonly classF
   const {classFeatBattle:scope,classFeatSpikeGrowth:grant}=catalog;
   if (Object.isFrozen(catalog) && Object.isFrozen(catalog.abilities) && Object.hasOwn(catalog.abilities,SPIKE_GROWTH.id) &&
     catalog.abilities[SPIKE_GROWTH.id]===SPIKE_GROWTH && Object.isFrozen(scope) &&
-    hasShape(scope,['version','mode','runId','revision']) && scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW && scope.mode==='local-dungeon' &&
+    hasShape(scope,['version','mode','runId','revision']) && (scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW || ownsL10PlaytestCatalog(catalog)) && scope.mode==='local-dungeon' &&
     Object.hasOwn(catalog,'classFeatSpikeGrowth') && Object.isFrozen(grant) && hasShape(grant,['checkpointDigest']) &&
     typeof grant.checkpointDigest==='string' && /^sha256:[a-f0-9]{64}$/.test(grant.checkpointDigest)) issued.add(catalog);
 }

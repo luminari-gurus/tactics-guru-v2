@@ -1,3 +1,4 @@
+import { ownsL10PlaytestCatalog } from './classFeatL10PlaytestScope.ts';
 import type { CellPosition, ContentCatalog, DimensionDoorAbility } from '../content/types';
 import { battleLineOfSightBlocked } from './battleTerrain';
 import { manhattanDistance } from './targeting';
@@ -19,7 +20,7 @@ export function bindSyntheticDimensionDoorCatalog(catalog:ContentCatalog & {read
   if (Object.isFrozen(catalog) && Object.isFrozen(catalog.abilities) &&
       Object.hasOwn(catalog.abilities,DIMENSION_DOOR.id) && catalog.abilities[DIMENSION_DOOR.id]===DIMENSION_DOOR &&
       Object.isFrozen(scope) && hasShape(scope,['version','mode','runId','revision']) &&
-      scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW && scope.mode==='local-dungeon' &&
+      (scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW || ownsL10PlaytestCatalog(catalog)) && scope.mode==='local-dungeon' &&
       Object.hasOwn(catalog,'classFeatDimensionDoor') && Object.isFrozen(grant) &&
       hasShape(grant,['checkpointDigest']) && typeof grant.checkpointDigest==='string' &&
       /^sha256:[a-f0-9]{64}$/.test(grant.checkpointDigest)) issued.add(catalog);

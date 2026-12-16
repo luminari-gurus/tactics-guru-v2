@@ -1,3 +1,4 @@
+import { ownsL10PlaytestCatalog } from './classFeatL10PlaytestScope.ts';
 import type { Ability, ContentCatalog, TrippingStrikeAbility } from '../content/types.ts';
 import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope.ts';
 import type { UnitState } from './types.ts';
@@ -21,7 +22,7 @@ export function bindTrippingStrikeCatalog(catalog: TripCatalog) {
       Object.isFrozen(grant) && hasShape(grant,['checkpointDigest']) &&
       typeof grant.checkpointDigest==='string' && /^sha256:[a-f0-9]{64}$/.test(grant.checkpointDigest) &&
       Object.isFrozen(scope) && hasShape(scope,['version','mode','runId','revision']) &&
-      scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW && scope.mode==='local-dungeon') issued.add(catalog);
+      (scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW || ownsL10PlaytestCatalog(catalog)) && scope.mode==='local-dungeon') issued.add(catalog);
 }
 
 export function scopedTrippingStrikeProfile(catalog: ContentCatalog) {

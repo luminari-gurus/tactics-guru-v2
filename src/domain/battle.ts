@@ -1,3 +1,4 @@
+import { L10_PLAYTEST_BATTLE_SCOPE, ownsL10PlaytestCatalog } from './classFeatL10PlaytestScope.ts';
 import { DIMENSION_DOOR, scopedDimensionDoorProfile } from './dimensionDoor.ts';
 import { CONE_OF_COLD, scopedConeOfColdProfile } from './coneOfCold.ts';
 import { hasUnissuedFarShot, scopedFarShotHighShot } from './farShot.ts';
@@ -58,6 +59,9 @@ export function hasHealGoblinCap(units: readonly UnitState[]): boolean {
 /** Untrusted snapshot validation, using only runtime-relevant references in a trusted catalog. */
 export function readBattleState(input: unknown, catalog: ContentCatalog): StateRead {
   const bad = { ok: false, reason: 'invalidState' } as const;
+  const proofScope=(catalog as ContentCatalog & {readonly classFeatBattle?:{readonly version?:unknown}}).classFeatBattle;
+  if ((Object.hasOwn(catalog,'classFeatL10Playtest') || proofScope?.version===L10_PLAYTEST_BATTLE_SCOPE) &&
+      !ownsL10PlaytestCatalog(catalog)) return bad;
   // A passive cannot silently disappear when a copied scope has the same hash.
   if (Object.hasOwn(catalog,'classFeatPassive') && !ownsScopedPointBlankShot(catalog)) return bad;
   if (Object.hasOwn(catalog,'classFeatCleave') && !ownsCleaveCatalog(catalog)) return bad;

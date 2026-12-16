@@ -1,3 +1,4 @@
+import { ownsL10PlaytestCatalog } from './classFeatL10PlaytestScope.ts';
 import type { ContentCatalog, CureLightWoundsAbility } from '../content/types';
 import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
 import type { UnitState } from './types';
@@ -14,7 +15,7 @@ export function bindSyntheticCureLightWoundsCatalog(catalog:ContentCatalog & {re
   const {classFeatBattle:scope,classFeatCureLightWounds:grant}=catalog;
   if (Object.isFrozen(catalog) && Object.isFrozen(catalog.abilities) && Object.hasOwn(catalog.abilities,CURE_LIGHT_WOUNDS.id) &&
       catalog.abilities[CURE_LIGHT_WOUNDS.id]===CURE_LIGHT_WOUNDS && Object.isFrozen(scope) &&
-      hasShape(scope,['version','mode','runId','revision']) && scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW &&
+      hasShape(scope,['version','mode','runId','revision']) && (scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW || ownsL10PlaytestCatalog(catalog)) &&
       scope.mode==='local-dungeon' && Object.hasOwn(catalog,'classFeatCureLightWounds') && Object.isFrozen(grant) &&
       hasShape(grant,['checkpointDigest']) && typeof grant.checkpointDigest==='string' &&
       /^sha256:[a-f0-9]{64}$/.test(grant.checkpointDigest)) issued.add(catalog);

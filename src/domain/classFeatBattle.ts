@@ -1,3 +1,5 @@
+import { L10_PLAYTEST_BATTLE_SCOPE } from './classFeatL10PlaytestScope';
+import type { projectClassFeatL10PlaytestRoster } from './classFeatL10PlaytestProjection';
 import { DIMENSION_DOOR, DIMENSION_DOOR_CANDIDATE, bindSyntheticDimensionDoorCatalog } from './dimensionDoor';
 import { CONE_OF_COLD, CONE_OF_COLD_CANDIDATE, bindSyntheticConeOfColdCatalog } from './coneOfCold';
 import { FAR_SHOT_CANDIDATE, FAR_SHOT_HIGH_SHOT, bindSyntheticFarShotCatalog } from './farShot';
@@ -614,8 +616,26 @@ function projectRoster(admission: BattleAdmission | null, source: BattleSource, 
 function projectBattle(admission: BattleAdmission | null, source: BattleSource, base: ContentCatalog, synthetic?: SyntheticFeat, loadout?: BattleLoadout, detachedMageL8=false) {
   const roster = projectRoster(admission, source, base, synthetic, detachedMageL8);
   if (!roster) return null;
+  if (detachedMageL8 && roster.party[2].learned.includes(ICE_STORM.id)===roster.party[2].learned.includes(SOLID_FOG.id)) return null;
+  const prepared=materializeBattle(roster,source.context,source.checkpoint,base,loadout,synthetic);
+  if (!prepared) return null;
+  prepared.bind();
+  return {catalog:prepared.catalog,party:roster.party};
+}
+
+type CompositeRoster=NonNullable<ReturnType<typeof projectClassFeatL10PlaytestRoster>>;
+type CompositeMetadata={readonly rules:string;readonly catalog:string;readonly cohort:string};
+export function prepareClassFeatL10BattleRecipe(party:CompositeRoster,context:ClassFeatSaveContext,checkpoint:string,
+  base:ContentCatalog,loadout:BattleLoadout,pins:CompositeMetadata) {
+  const selected=new Set(party.flatMap(hero=>hero.selected.map(pick=>pick.candidateId)));
+  return materializeBattle({party,pointBlank:selected.has(POINT_BLANK_SHOT.id),cleave:selected.has(CLEAVE_CANDIDATE),
+    weaponSpecialization:selected.has(WEAPON_SPECIALIZATION.id)},context,checkpoint,base,loadout,undefined,{selected,pins});
+}
+
+function materializeBattle(roster:{party:readonly ProgressHero[];pointBlank:boolean;cleave:boolean;weaponSpecialization:boolean},
+  context:ClassFeatSaveContext,checkpoint:string,base:ContentCatalog,loadout?:BattleLoadout,synthetic?:SyntheticFeat,
+  playtest?:{selected:ReadonlySet<string>;pins:CompositeMetadata}) {
   const { party, pointBlank, cleave, weaponSpecialization } = roster;
-  const { context } = source;
   const mage = party[HERO_IDS.indexOf('mage')];
   const shield = mage.learned.includes(MAGE_SHIELD.id);
   const scorchingRay = mage.learned.includes(SCORCHING_RAY.id);
@@ -635,14 +655,14 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   const spikes = party[HERO_IDS.indexOf('ranger')].learned.includes(SPIKE_GROWTH.id);
   const iceStorm=mage.learned.includes(ICE_STORM.id);
   const solidFog=mage.learned.includes(SOLID_FOG.id);
-  if (detachedMageL8 && iceStorm===solidFog) return null;
-  const improvedCritical=synthetic==='improved-critical';
-  const springAttack=synthetic==='spring-attack';
-  const cure=synthetic==='cure-light-wounds';
-  const farShot=synthetic==='far-shot';
-  const cone=synthetic==='cone-of-cold';
-  const door=synthetic==='dimension-door';
-  const detached = door || cone || farShot || cure || springAttack || improvedCritical || solidFog || iceStorm || haste || fireball || spikes || barkskin || weaponSpecialization || shield || scorchingRay || falseLife || cleave || drivingBash || trippingStrike || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
+
+  const improvedCritical=synthetic==='improved-critical' || playtest?.selected.has(IMPROVED_CRITICAL.id)===true;
+  const springAttack=synthetic==='spring-attack' || playtest?.selected.has(SPRING_ATTACK_CANDIDATE)===true;
+  const cure=synthetic==='cure-light-wounds' || playtest?.selected.has(CURE_LIGHT_WOUNDS_CANDIDATE)===true;
+  const farShot=synthetic==='far-shot' || playtest?.selected.has(FAR_SHOT_CANDIDATE)===true;
+  const cone=synthetic==='cone-of-cold' || playtest?.selected.has(CONE_OF_COLD_CANDIDATE)===true;
+  const door=synthetic==='dimension-door' || playtest?.selected.has(DIMENSION_DOOR_CANDIDATE)===true;
+  const detached = !!playtest || door || cone || farShot || cure || springAttack || improvedCritical || solidFog || iceStorm || haste || fireball || spikes || barkskin || weaponSpecialization || shield || scorchingRay || falseLife || cleave || drivingBash || trippingStrike || manyshot || entangle || (!!loadout && (l4Profiles.length > 0 || rangerL4));
   const authored: ContentCatalog = detached ? JSON.parse(JSON.stringify(base)) : base;
   const projected = loadout ? projectOwnedCatalog(loadout.ownership,party,authored,loadout.items) : projectProgression(party,authored);
   const abilities = { ...projected.abilities };
@@ -683,57 +703,60 @@ function projectBattle(admission: BattleAdmission | null, source: BattleSource, 
   if (frostSnare?.kind === 'frostSnare') abilities[frostSnare.id] = { ...frostSnare, requiredLevel: 2 };
   // Protect the owned grant table after it becomes a cached content identity.
   for (const ability of Object.values(abilities)) { Object.freeze(ability.owners); Object.freeze(ability); }
-  const version = synthetic==='shield' ? SYNTHETIC_MAGE_SHIELD :
+  const version = playtest ? L10_PLAYTEST_BATTLE_SCOPE : synthetic==='shield' ? SYNTHETIC_MAGE_SHIELD :
     synthetic==='frost-snare' ? 'synthetic-frost-snare-combat-preview-v1' : LOCAL_CLASS_FEAT_BATTLE_PREVIEW;
   const catalog = Object.freeze({ ...projected, abilities: Object.freeze(abilities),
     ...(pointBlank ? {classFeatPassive:POINT_BLANK_SHOT} : {}),
     ...(cleave ? {classFeatCleave:CLEAVE} : {}),
-    ...(haste ? {classFeatHaste:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
-    ...(solidFog ? {classFeatSolidFogWitness:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
-    ...(iceStorm ? {classFeatIceStormWitness:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
-    ...(fireball ? {classFeatFireball:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
-    ...(spikes ? {classFeatSpikeGrowth:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
-    ...(barkskin ? {classFeatBarkskin:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
-    ...(door ? {classFeatDimensionDoor:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
-    ...(cone ? {classFeatConeOfCold:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
-    ...(farShot ? {classFeatFarShot:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
-    ...(cure ? {classFeatCureLightWounds:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
-    ...(springAttack ? {classFeatSpringAttack:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
+    ...(haste ? {classFeatHaste:Object.freeze({checkpointDigest:hashJson(checkpoint)})} : {}),
+    ...(solidFog ? {classFeatSolidFogWitness:Object.freeze({checkpointDigest:hashJson(checkpoint)})} : {}),
+    ...(iceStorm ? {classFeatIceStormWitness:Object.freeze({checkpointDigest:hashJson(checkpoint)})} : {}),
+    ...(fireball ? {classFeatFireball:Object.freeze({checkpointDigest:hashJson(checkpoint)})} : {}),
+    ...(spikes ? {classFeatSpikeGrowth:Object.freeze({checkpointDigest:hashJson(checkpoint)})} : {}),
+    ...(barkskin ? {classFeatBarkskin:Object.freeze({checkpointDigest:hashJson(checkpoint)})} : {}),
+    ...(door ? {classFeatDimensionDoor:Object.freeze({checkpointDigest:hashJson(checkpoint)})} : {}),
+    ...(cone ? {classFeatConeOfCold:Object.freeze({checkpointDigest:hashJson(checkpoint)})} : {}),
+    ...(farShot ? {classFeatFarShot:Object.freeze({checkpointDigest:hashJson(checkpoint)})} : {}),
+    ...(cure ? {classFeatCureLightWounds:Object.freeze({checkpointDigest:hashJson(checkpoint)})} : {}),
+    ...(springAttack ? {classFeatSpringAttack:Object.freeze({checkpointDigest:hashJson(checkpoint)})} : {}),
     ...(improvedCritical ? {classFeatImprovedCritical:Object.freeze({profile:IMPROVED_CRITICAL,
-      checkpointDigest:hashJson(source.checkpoint)})} : {}),
+      checkpointDigest:hashJson(checkpoint)})} : {}),
     ...(weaponSpecialization ? {classFeatWeaponSpecialization:Object.freeze({profile:WEAPON_SPECIALIZATION,
-      checkpointDigest:hashJson(source.checkpoint)})} : {}),
-    ...(trippingStrike ? {classFeatTrippingStrike:Object.freeze({checkpointDigest:hashJson(source.checkpoint)})} : {}),
+      checkpointDigest:hashJson(checkpoint)})} : {}),
+    ...(trippingStrike ? {classFeatTrippingStrike:Object.freeze({checkpointDigest:hashJson(checkpoint)})} : {}),
     // rulesContent incorporates this new-only tag. Even identical action sets
     // must not be accepted by legacy or by a different mode/run/revision.
+    ...(playtest ? {classFeatL10Playtest:Object.freeze({...playtest.pins,checkpointDigest:hashJson(checkpoint)})} : {}),
     classFeatBattle: Object.freeze({ version, mode: context.mode, runId: context.runId, revision: context.revision }),
     ...(scorchingRay || falseLife ? {classFeatMageL4:Object.freeze({abilityId:scorchingRay ? SCORCHING_RAY.id : FALSE_LIFE.id,
-      checkpointDigest:hashJson(source.checkpoint)})} : {}) });
+      checkpointDigest:hashJson(checkpoint)})} : {}) });
   if (detached) freezeCatalogGraph(catalog);
-  if (rangerL4) bindRangerL4Catalog(catalog);
-  if (l4Profiles.length > 0) bindFighterL4Catalog(catalog);
-  if (scorchingRay) bindScorchingRayCatalog(catalog);
-  if (falseLife) bindFalseLifeCatalog(catalog);
-  if (haste) bindHasteCatalog(catalog);
-  if (fireball) bindFireballCatalog(catalog);
-  if (iceStorm) bindSyntheticIceStormCatalog(catalog);
-  if (solidFog) bindSyntheticSolidFogCatalog(catalog);
-  if (shield) bindMageShieldCatalog(catalog);
-  if (cleave) bindCleaveCatalog(catalog);
-  if (drivingBash) bindDrivingBashCatalog(catalog);
-  if (trippingStrike) bindTrippingStrikeCatalog(catalog);
-  if (manyshot) bindManyshotCatalog(catalog);
-  if (entangle) bindEntangleCatalog(catalog);
-  if (barkskin) bindBarkskinCatalog(catalog);
-  if (spikes) bindSpikeGrowthCatalog(catalog);
-  if (weaponSpecialization) bindWeaponSpecializationCatalog(catalog);
-  if (improvedCritical) bindImprovedCriticalCatalog(catalog);
-  if (springAttack) bindSpringAttackCatalog(catalog);
-  if (door) bindSyntheticDimensionDoorCatalog(catalog);
-  if (cone) bindSyntheticConeOfColdCatalog(catalog);
-  if (farShot) bindSyntheticFarShotCatalog(catalog);
-  if (cure) bindSyntheticCureLightWoundsCatalog(catalog);
-  return { catalog, party };
+  const bind=()=>{
+    if (rangerL4) bindRangerL4Catalog(catalog);
+    if (l4Profiles.length > 0) bindFighterL4Catalog(catalog);
+    if (scorchingRay) bindScorchingRayCatalog(catalog);
+    if (falseLife) bindFalseLifeCatalog(catalog);
+    if (haste) bindHasteCatalog(catalog);
+    if (fireball) bindFireballCatalog(catalog);
+    if (iceStorm) bindSyntheticIceStormCatalog(catalog);
+    if (solidFog) bindSyntheticSolidFogCatalog(catalog);
+    if (shield) bindMageShieldCatalog(catalog);
+    if (cleave) bindCleaveCatalog(catalog);
+    if (drivingBash) bindDrivingBashCatalog(catalog);
+    if (trippingStrike) bindTrippingStrikeCatalog(catalog);
+    if (manyshot) bindManyshotCatalog(catalog);
+    if (entangle) bindEntangleCatalog(catalog);
+    if (barkskin) bindBarkskinCatalog(catalog);
+    if (spikes) bindSpikeGrowthCatalog(catalog);
+    if (weaponSpecialization) bindWeaponSpecializationCatalog(catalog);
+    if (improvedCritical) bindImprovedCriticalCatalog(catalog);
+    if (springAttack) bindSpringAttackCatalog(catalog);
+    if (door) bindSyntheticDimensionDoorCatalog(catalog);
+    if (cone) bindSyntheticConeOfColdCatalog(catalog);
+    if (farShot) bindSyntheticFarShotCatalog(catalog);
+    if (cure) bindSyntheticCureLightWoundsCatalog(catalog);
+  };
+  return {catalog,bind};
 }
 
 function freezeCatalogGraph(root: object, visited = new WeakSet<object>()): void {
