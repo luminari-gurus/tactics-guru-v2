@@ -6,7 +6,8 @@ import { freshSafeExploration, safeEncounterPois, vaultFloorGeometry } from './d
 import { HERO_IDS } from '../content/constants';
 import { dungeonContent, DUNGEON_TEMPLATE } from '../content/dungeon';
 import type { ContentCatalog, MapId, MapRecord } from '../content/types';
-import type { ItemCatalog, ItemId, ItemOwnership } from '../content/itemTypes';
+import type { ItemCatalog, ItemDef, ItemId, ItemOwnership } from '../content/itemTypes';
+import { GEAR_RARITY_VERSION, type GearRarity } from '../content/gearRarity';
 import { generateFrozenMap, type GeneratedMap } from '../map/generate';
 import { applyBiome, BIOMES } from '../map/biomes';
 import { DEFAULT_BEHAVIORS, stepMovement } from '../map/movement';
@@ -47,6 +48,10 @@ export interface DungeonMaterialPile { readonly materialId: MaterialId; readonly
 export interface DungeonGatherNode { readonly id: string; readonly cell: number; readonly materials: readonly DungeonMaterialPile[] }
 /** Floors also carry deterministic gathering nodes. Requires `materialLoot` and a vault-capable encounter policy. */
 export const DUNGEON_GATHERING = GATHERING_VERSION;
+/** Equipment instances carry a gear rarity (#892). Found loot is always Common. Absent on older dungeons. */
+export const DUNGEON_GEAR_RARITY = GEAR_RARITY_VERSION;
+/** The tier of every item found in a dungeon (Brian, #892): Rare+ comes from crafting, not loot. */
+export const FOUND_GEAR_RARITY: GearRarity = 'common';
 /** Victories also drop biome crafting materials from this versioned table. Absent on older dungeons. */
 export const DUNGEON_MATERIAL_LOOT = MATERIAL_LOOT_TABLE_VERSION;
 export interface DungeonFloor {
@@ -65,6 +70,8 @@ export interface DungeonState {
   readonly victoryRecovery?: typeof SURVIVOR_VICTORY_RECOVERY | typeof DUNGEON_VICTORY_RECOVERY;
   readonly materialLoot?: typeof DUNGEON_MATERIAL_LOOT;
   readonly gathering?: typeof DUNGEON_GATHERING;
+  /** Requires `gathering`. Every owned equipment instance then carries a rarity. */
+  readonly gearRarity?: typeof DUNGEON_GEAR_RARITY;
   readonly encounterPolicy: DungeonEncounterPolicy;
   readonly id: string; readonly seed: number; readonly revision: number; readonly depth: number;
   readonly floors: readonly DungeonFloor[]; readonly party: readonly RunHero[]; readonly ownership: ItemOwnership;
@@ -80,7 +87,8 @@ const fail = (reason: string): DungeonResult => ({ ok: false, reason });
 export const safeCount = (v: unknown, min = 0): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
 const seedOk = (v: unknown): v is number => safeCount(v) && v <= 0xffffffff;
 type DungeonFloorView = Pick<DungeonState, 'depth' | 'floors'>;
-type DungeonGroundView = DungeonFloorView & Pick<DungeonState, 'phase' | 'ownership'>;
+// Partial worlds must forward `gearRarity`; the reader rejects unrated gear in a rarity-tracking dungeon.
+type DungeonGroundView = DungeonFloorView & Pick<DungeonState, 'phase' | 'ownership' | 'gearRarity'>;
 type DungeonRoamingView = DungeonGroundView & Pick<DungeonState, 'encounterPolicy'>;
 type DungeonStepWorld = DungeonRoamingView & Pick<DungeonState, 'id' | 'revision' | 'stats'>;
 const floorAtDepth = (s: DungeonFloorView) => s.floors[s.depth - 1];
@@ -294,6 +302,9 @@ export function settleDungeonMaterialPickup(s: DungeonState, claims: readonly Du
   floors[s.depth - 1] = { ...floor, ...(floor.loot && { loot: floor.loot.map(update) }), ...(floor.nodes && { nodes: floor.nodes.map(update) }) };
   return readDungeon({ ...s, floors });
 }
+/** Found equipment is Common in rarity-tracking dungeons; consumables and older dungeons stay unrated. */
+const foundRarity = (s: Pick<DungeonGroundView, 'gearRarity'>, def: ItemDef) =>
+  s.gearRarity && def.kind === 'equipment' ? FOUND_GEAR_RARITY : undefined;
 function projectedLootPickup(s: DungeonGroundView, cell: number) {
   const floor = floorAtDepth(s), cleared = clearedDungeonSlots(floor);
   let ownership = s.ownership;
@@ -303,7 +314,8 @@ function projectedLootPickup(s: DungeonGroundView, cell: number) {
   // The reader stores records in completion order. Each fitting record is an
   // independent grant, so a full stack cannot prevent a different item fitting.
   for (const loot of floor.loot ?? []) if (loot.cell === cell && loot.remaining) {
-    const granted = grantOwnedItem(ownership, dungeonContent.items[loot.itemId], loot.id);
+    const def = dungeonContent.items[loot.itemId];
+    const granted = grantOwnedItem(ownership, def, loot.id, foundRarity(s, def));
     if (granted) { ownership = granted; collected.add(loot.id); }
   }
   return { ownership, collected };
@@ -380,9 +392,11 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
   const recovery = typeof input === 'object' && input !== null && Object.hasOwn(input, 'victoryRecovery');
   const materialLoot = typeof input === 'object' && input !== null && Object.hasOwn(input, 'materialLoot');
   const gathering = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gathering');
+  const gearRarity = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gearRarity');
   if (!hasShape(input, ['id','seed','revision','depth','floors','party','ownership','phase','offer','activeBattle','battlefield', 'encounterPolicy',
     ...(tracked ? ['stats'] : []), ...(entered ? ['encounterEntry'] : []), ...(recovery ? ['victoryRecovery'] : []), ...(materialLoot ? ['materialLoot'] : []),
-    ...(gathering ? ['gathering'] : [])]) ||
+    ...(gathering ? ['gathering'] : []), ...(gearRarity ? ['gearRarity'] : [])]) ||
+    gearRarity && (input.gearRarity !== DUNGEON_GEAR_RARITY || !gathering) ||
     gathering && (input.gathering !== DUNGEON_GATHERING || !materialLoot || !isSeededEncounterPolicy(input.encounterPolicy) ||
       !supportsOptionalVault(input.encounterPolicy)) ||
     recovery && input.victoryRecovery !== SURVIVOR_VICTORY_RECOVERY && input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY ||
@@ -553,9 +567,11 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
     const floor = floors[Number(m[1]) - 1];
     return floor.completed > Number(m[2]) && !floor.loot?.some(loot => loot.rewardIndex === Number(m[2])) &&
       !(input.depth === Number(m[1]) && input.phase === 'reward' && floor.completed === Number(m[2]) + 1);
-  });
+  }, gearRarity ? 'required' : 'absent');
   if (!owned.ok) return owned;
   for (const equipment of owned.ownership.equipment) {
+    // Every instance accepted above was found in this dungeon, and found gear is Common.
+    if (gearRarity && equipment.rarity !== FOUND_GEAR_RARITY) return fail('invalidOwnership');
     const source = new RegExp(`^${input.id}:floor:([1-9][0-9]*):reward:[0-3]:loot$`).exec(equipment.instanceId);
     const ground = source && floors[Number(source[1]) - 1]?.loot?.find(loot => loot.id === equipment.instanceId);
     if (ground && ground.itemId !== equipment.itemId) return fail('invalidOwnership');
@@ -741,7 +757,8 @@ export function dungeonItem(s: DungeonState, command: DungeonItemCommand): Dunge
     if (command.type === 'claimReward') {
       const ordinal = s.offer.options.findIndex(o => o.itemId === command.itemId);
       if (ordinal < 0) return fail('invalidItem');
-      const granted = grantOwnedItem(ownership, dungeonContent.items[command.itemId], `${s.offer.id}:option:${ordinal}`);
+      const def = dungeonContent.items[command.itemId];
+      const granted = grantOwnedItem(ownership, def, `${s.offer.id}:option:${ordinal}`, foundRarity(s, def));
       if (!granted) return fail('capacity');
       ownership = granted;
     }
@@ -778,6 +795,7 @@ export function planDungeonReadyStep(s: DungeonStepWorld, command: ExplorationCo
   floors[s.depth-1] = { ...f, position: command.destination, exploration: visit(f.exploration, command.destination, map) };
   let candidate: DungeonRoamingView & Pick<DungeonState,'stats'> = {
     floors, depth:s.depth, phase:s.phase, ownership:s.ownership, encounterPolicy:s.encounterPolicy,
+    ...(s.gearRarity ? { gearRarity: s.gearRarity } : {}),
     ...(s.stats ? { stats: { ...s.stats, movesTaken: boundedStat(s.stats.movesTaken + 1) } } : {}) };
   candidate = pickupDungeonLoot(candidate);
   if (mode !== 'tutorial') candidate = moveDungeonEnemies(candidate, f.position);
