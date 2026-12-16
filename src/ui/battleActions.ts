@@ -6,7 +6,7 @@ import { HASTE, scopedHasteProfile } from '../domain/haste';
 import { BARKSKIN, scopedBarkskinProfile } from '../domain/barkskin';
 import type { Ability, AbilityId, CellPosition, ContentCatalog } from '../content/types';
 import type { BattleSession } from '../app/BattleSession';
-import { summarizeTerrainHazardHits, type TerrainHazardHit } from '../domain/terrainHazards';
+import { previewTurnEndHazard, summarizeTerrainHazardHits, type TerrainHazardHit, type TurnEndHazardPreview } from '../domain/terrainHazards';
 import { previewConeOfCold, previewEntangle, previewFireball, previewIceStorm, previewSolidFog, previewSpikeGrowth } from '../domain/combat';
 import { ENTANGLE, isEntangleVegetation, scopedEntangleProfile } from '../domain/entangle';
 import { SOLID_FOG, scopedSolidFogProfile } from '../domain/solidFog';
@@ -223,8 +223,25 @@ export function terrainHazardDamageText(hits:readonly TerrainHazardHit[]) {
 export function terrainHazardWarning(session:BattleSession,command:Command) {
   if(command.type!=='move' || !Object.values(session.catalog.terrains).some(terrain=>terrain.hazard!==undefined))return '';
   const preview=previewMove(session.state,command,session.catalog);
-  if(!preview.ok || !preview.hazardHits?.length)return '';
-  return `This path has ${preview.hazardHits.length} terrain hazard ${preview.hazardHits.length===1?'cell':'cells'} that can deal ${terrainHazardDamageText(preview.hazardHits)}. This move cannot be undone.`;
+  if(!preview.ok)return '';
+  const path=preview.hazardHits?.length
+    ? `This path has ${preview.hazardHits.length} terrain hazard ${preview.hazardHits.length===1?'cell':'cells'} that can deal ${terrainHazardDamageText(preview.hazardHits)}. This move cannot be undone.` : '';
+  const burn=preview.turnEndHazard ? turnEndHazardText(preview.turnEndHazard,'move') : '';
+  return [path,burn].filter(Boolean).join(' ');
+}
+
+/** Consistent wording for rail/radial previews and confirmations. */
+export function turnEndHazardText(burn:TurnEndHazardPreview, action:'move'|'teleport'|'wait') {
+  const timing=action==='move' ? 'Ending the turn on this tile will' :
+    action==='teleport' ? 'Landing ends the turn and will' : 'Ending the turn here will';
+  return `${timing} trigger ${burn.damage}${action==='move'?' additional':''} terrain hazard damage before temporary HP absorption.${
+    burn.lethal?' This would defeat the unit after accounting for temporary HP.':''}`;
+}
+
+export function terrainEndTurnWarning(session:BattleSession) {
+  const {active,catalog,state}=session;
+  const burn=previewTurnEndHazard(active,active.cell,catalog.maps[state.mapId],catalog);
+  return burn ? turnEndHazardText(burn,'wait') : '';
 }
 
 export const FIREBALL_WARNING='Friendly fire: the blast hits allies or the caster. ';

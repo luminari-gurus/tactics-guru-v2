@@ -24,6 +24,7 @@ function actionFor(event: BattleEvent, displayName: (id: string) => string): Log
     case 'abilityUsed': return { type: 'ability', abilityId: event.abilityId, label: displayName(event.abilityId) };
     case 'moved': return { type: 'move', label: 'Move' };
     case 'moveUndone': return { type: 'undoMove', label: 'Undo move' };
+    case 'terrainHazardTriggered': return event.trigger==='endOfTurn' ? { type:'endTurn',label:'End turn' } : { type:'event',label:'Combat event' };
     case 'turnEnded': return { type: 'endTurn', label: 'End turn' };
     case 'healed': return { type: 'drinkDraught', label: 'Drink Healing Draught' };
     default: return { type: 'event', label: 'Combat event' };
@@ -48,6 +49,7 @@ function resultFor(event: BattleEvent) {
     case 'damaged': return { damage: event.damage, hp: event.hp, ...(event.physical ? { physical:event.physical } : {}), ...(event.damageType ? {damageType:event.damageType} : {}) };
     case 'bloodFrenzy': return {stacks:event.stacks};
     case 'barkskinApplied': return { naturalArmorBonus:event.naturalArmorBonus };
+    case 'terrainHazardTriggered': return { cell:event.cell,trigger:event.trigger,damage:event.damage };
     case 'spikeGrowthTriggered': return { natural:event.natural,cell:event.cell };
     case 'iceStormBurst': return { dice:event.dice,bludgeoning:event.bludgeoning,cold:event.cold,cells:event.cells };
     case 'dimensionDoorLanded': return {from:event.from,to:event.to};

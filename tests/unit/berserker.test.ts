@@ -3,7 +3,7 @@ import { readDungeonEncounterCatalog } from '../../src/content/dungeonEncounters
 import { berserkerEncounterCatalog, fullBiomeDungeonBattleCatalog } from '../../src/content/expandedDungeonEncounters';
 import { skeletonArcherBattleContent } from '../../src/content/graveyardFamily';
 import { acceptDungeonBattle, dungeonBattle, freshDungeon, freshLocalDungeon, startDungeonBattle } from '../../src/domain/dungeon';
-import { BERSERKER_ENCOUNTER_POLICY, SKELETON_ARCHER_ENCOUNTER_POLICY, encounterBattleCatalog, readDungeonEncounterSelection } from '../../src/domain/dungeonEncounters';
+import { HAZARD_ENCOUNTER_POLICY, SKELETON_ARCHER_ENCOUNTER_POLICY, encounterBattleCatalog, readDungeonEncounterSelection } from '../../src/domain/dungeonEncounters';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { rankedDungeonV1, rankedDungeonV2 } from '../../src/domain/rankedDungeonVersions';
 import { atEncounter, checkedDungeon } from '../helpers/dungeonFixtures';
@@ -206,7 +206,9 @@ it('enables the variant only in the new local Quarry pack and preserves older ba
   const checked=readDungeonEncounterCatalog(berserkerEncounterCatalog,content);
   assert(checked.ok,JSON.stringify(checked.ok ? [] : checked));
   const local=dungeonBattle(freshLocalDungeon('orc',919))!;
-  expect(local.selection).toMatchObject({policy:BERSERKER_ENCOUNTER_POLICY,biome:'quarry',compositionId:'quarry_berserker'});
+  // The hazard opt-in (v10) is the current local policy and keeps the v9
+  // berserker variant; the selection stream is unchanged from v9.
+  expect(local.selection).toMatchObject({policy:HAZARD_ENCOUNTER_POLICY,biome:'quarry',compositionId:'quarry_berserker'});
   const authored=validateContent(encounterBattleCatalog(local.selection));
   assert(authored.ok,JSON.stringify(authored.ok?[]:authored.errors));
   for(const policy of [rankedDungeonV1.encounterPolicy,rankedDungeonV2.encounterPolicy,SKELETON_ARCHER_ENCOUNTER_POLICY] as const) {
