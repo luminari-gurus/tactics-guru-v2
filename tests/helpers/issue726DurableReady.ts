@@ -7,7 +7,7 @@ import { DUNGEON_KEYS, serializeBrowserDungeonWrite } from '../../src/persistenc
 
 const page='/tests/fixtures/saves/issue-726/durable-ready.html';
 declare const __TG_DURABLE_READY_FIXTURE__: boolean;
-function onDisposablePage() {
+export function onDisposablePage() {
   return import.meta.env.DEV===true && typeof __TG_DURABLE_READY_FIXTURE__!=='undefined' &&
     __TG_DURABLE_READY_FIXTURE__===true && typeof location!=='undefined' && location.hostname==='127.0.0.1' && location.pathname===page;
 }
