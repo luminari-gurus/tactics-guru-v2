@@ -34,11 +34,10 @@ export function dungeonEncounterLabel(s: DungeonState, slot: number): string {
   return `Guardian · ${rosterName(leader.unitId)}`;
 }
 
-export function dungeonCellMarker(stair: '' | '↑' | '↓', encounter: EncounterKind | 'cleared' | undefined, hasLoot: boolean, hasNode = false): string {
+export function dungeonCellMarker(stair: '' | '↑' | '↓', encounter: EncounterKind | 'cleared' | undefined, hasLoot: boolean): string {
   if (encounter && encounter !== 'cleared') return encounterKinds[encounter][0];
   if (stair) return stair;
   if (hasLoot) return '◆';
-  if (hasNode) return '✿';
   return encounter === 'cleared' ? '✓' : '';
 }
 
@@ -69,15 +68,6 @@ export function dungeonLootContents(contents: readonly LootContent[]): string {
   }
   return [...[...quantities].sort(([a], [b]) => a.localeCompare(b)).map(([itemId, quantity]) => `${dungeonContent.items[itemId].label} ×${quantity}`),
     ...[...materials].sort(([a], [b]) => a.localeCompare(b)).map(([id, quantity]) => `${MATERIAL_CATALOG[id].label} ×${quantity}`)].join(', ');
-}
-
-type NodeContent = { readonly cell: number; readonly materials: readonly { readonly materialId: MaterialId; readonly remaining: number }[] };
-/** Unharvested gathering nodes (#890) by cell. */
-export function dungeonGatherNodes(floor: { readonly nodes?: readonly NodeContent[] }): Map<number, NodeContent> {
-  return new Map((floor.nodes ?? []).filter(node => node.materials.some(pile => pile.remaining > 0)).map(node => [node.cell, node]));
-}
-export function dungeonNodeContents(node: NodeContent): string {
-  return node.materials.filter(pile => pile.remaining > 0).map(pile => `${MATERIAL_CATALOG[pile.materialId].label} ×${pile.remaining}`).join(', ');
 }
 
 /** View-local art state and bindings; no simulation timer or authoritative DOM state. */
@@ -370,8 +360,6 @@ export class DungeonMap {
     const sight = new Set(currentSight(f.position, map));
     const piles = dungeonLootPiles(f);
     const shownLoot = new Map([...piles].filter(([cell]) => revealed.has(cell)));
-    const nodes = dungeonGatherNodes(f);
-    const shownNodes = new Map([...nodes].filter(([cell]) => revealed.has(cell)));
     const showUpstairs = s.depth > 1 && revealed.has(f.descriptor.upstairs);
     const showDownstairs = dungeonStairStatus(s, 'descend') === 'available' && revealed.has(f.descriptor.downstairs);
     const cleared=clearedDungeonSlots(f);
@@ -396,18 +384,13 @@ export class DungeonMap {
     for (const [cell, contents] of shownLoot) {
       markerDescriptions.push(`Loot at ${location(cell)}: ${dungeonLootContents(contents)}.${cell === f.position ? ' Beneath the party.' : ''}`);
     }
-    for (const [cell, node] of shownNodes) {
-      markerDescriptions.push(`Gathering node at ${location(cell)}: ${dungeonNodeContents(node)}.${cell === f.position ? ' Beneath the party.' : ''}`);
-    }
     if (showDownstairs) markerDescriptions.push(`Downstairs at ${location(f.descriptor.downstairs)}.`);
     const description = markerDescriptions.join(' ') || 'No visible encounters, loot or discovered stairs.';
     if (this.markerDescription.textContent !== description) this.markerDescription.textContent = description;
     const beneathParty = piles.get(f.position);
     this.lootGuide.toggleAttribute('hidden', shownLoot.size === 0 || !!beneathParty || !!this.lootStatus.textContent);
-    const nodeHere = nodes.get(f.position);
-    this.lootHere.toggleAttribute('hidden', !beneathParty && !nodeHere);
-    const contentsHere = beneathParty ? `Loot here: ${dungeonLootContents(beneathParty)}. Items stay on the ground until they fit in your inventory.`
-      : nodeHere ? `Gathering node here: ${dungeonNodeContents(nodeHere)}.` : '';
+    this.lootHere.toggleAttribute('hidden', !beneathParty);
+    const contentsHere = beneathParty ? `Loot here: ${dungeonLootContents(beneathParty)}. Items stay on the ground until they fit in your inventory.` : '';
     if (this.lootHere.textContent !== contentsHere) this.lootHere.textContent = contentsHere;
     const pois=new Map([...shownPois].sort((a,b)=>Number(cleared.includes(b.encounterSlot))-Number(cleared.includes(a.encounterSlot))).map(p=>[poiCell(p,map.width),p]));
     const total=map.width*map.height;
@@ -431,7 +414,7 @@ export class DungeonMap {
     }
     const rebuild = remount || !prior || prior.map !== map || prior.biome !== biome.id;
     const patchSeed = rebuild ? floorPatchSeed(map.seed, biome.version) : prior.patchSeed;
-    const markers=[f.position,f.descriptor.upstairs,f.descriptor.downstairs,...pois.keys(),...shownLoot.keys(),...shownNodes.keys()];
+    const markers=[f.position,f.descriptor.upstairs,f.descriptor.downstairs,...pois.keys(),...shownLoot.keys()];
     const dirty=new Set<number>(),artDirty=new Set<HTMLElement>();
     if(rebuild) {
       if (sparse) for (const i of revealed) dirty.add(i);
@@ -469,7 +452,7 @@ export class DungeonMap {
       const className = known ? terrainClass + (sight.has(i) ? '' : ' explore-remembered') : 'explore-hidden';
       if(cell.className!==className)cell.className=className;
       let text='', poi: string | undefined;
-      const loot = shownLoot.get(i), node = shownNodes.has(i);
+      const loot = shownLoot.get(i);
       if(known){
         const terrain=`${biome.id}-${open?'open':'blocked'}`;
         if (rebuild || cell.dataset.terrain !== terrain) {
@@ -483,7 +466,7 @@ export class DungeonMap {
         poi = marker?.id;
         const encounter = marker && (cleared.includes(marker.encounterSlot)
           ? 'cleared' : f.descriptor.encounters[marker.encounterSlot].selection.kind);
-        text = dungeonCellMarker(stair, encounter, Boolean(loot), node);
+        text = dungeonCellMarker(stair, encounter, Boolean(loot));
       } else if(cell.dataset.terrain!==undefined) {
         delete cell.dataset.terrain;cell.style.backgroundImage='';this.terrainCells.delete(cell);this.fallbackCells.delete(cell);
         delete cell.dataset.patch;
@@ -506,8 +489,6 @@ export class DungeonMap {
         delete cell.dataset.loot;
         delete cell.dataset.lootOverlay;
       }
-      if (node) { if (cell.dataset.node !== 'true') cell.dataset.node = 'true'; }
-      else if (cell.dataset.node !== undefined) delete cell.dataset.node;
       if(poi===undefined){if(cell.dataset.poi!==undefined)delete cell.dataset.poi;}else if(cell.dataset.poi!==poi)cell.dataset.poi=poi;
       if(i===f.position){if(cell.dataset.player!=='true')cell.dataset.player='true';}else if(cell.dataset.player!==undefined)delete cell.dataset.player;
     }

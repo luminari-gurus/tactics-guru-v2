@@ -11,7 +11,7 @@ test('real discoveries preserve every retained ID with the approved desktop and 
   assert.equal(comparison.beforeCount, comparison.afterCount);
   assert.deepEqual([...new Set(after.selections.chromium.tests.map(row => row.file))].sort(), [
     'battle-persistence.spec.ts', 'dungeon-end-run.spec.ts', 'dungeon-exploration.spec.ts', 'dungeon-lifecycle.spec.ts',
-    'dungeon-loot.spec.ts', 'dungeon-materials.spec.ts', 'dungeon.spec.ts', 'guarded-effects.spec.ts', 'main-menu.spec.ts',
+    'dungeon-loot.spec.ts', 'dungeon.spec.ts', 'guarded-effects.spec.ts', 'main-menu.spec.ts',
     'public-asset-base.spec.ts',
   ]);
   assert.ok(after.selections['webkit-acceptance'].tests.every(row => row.file === 'main-menu.spec.ts'));

@@ -58,6 +58,18 @@ export function pathHazardHits(path: readonly CellPosition[], map: MapRecord, ca
   return hits;
 }
 
+/** Deterministic damage summary for previews and warnings. Pure data; never
+ * resolves triggers, consumes RNG, or mutates state. */
+export function summarizeTerrainHazardHits(hits: readonly TerrainHazardHit[]) {
+  let total = 0, crossing = 0, entry = 0;
+  for (const hit of hits) {
+    total += hit.damage;
+    if (hit.trigger === 'crossing') crossing++;
+    else if (hit.trigger === 'entry') entry++;
+  }
+  return { total, crossing, entry };
+}
+
 /** The end-of-turn hook for a living unit occupying a hazard cell, or null when inert. */
 export function endOfTurnHazard(unit: { readonly cell: CellPosition; readonly hp: number },
   map: MapRecord, catalog: ContentCatalog): TerrainHazardHit | null {

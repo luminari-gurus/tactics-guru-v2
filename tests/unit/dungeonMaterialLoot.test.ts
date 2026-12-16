@@ -87,6 +87,40 @@ describe('dungeon material loot records', () => {
     expect(readDungeon({ ...origin, victoryRecovery: DUNGEON_VICTORY_RECOVERY, materialLoot: 'material-loot-v2' }).ok).toBe(false);
   });
 
+  it('requires every cleared material contact to retain its unique ordered reward row', async () => {
+    const { hashJson } = await import('../../src/domain/contentIdentity');
+    const seed = 4, first = finish(battle(seed).entered, 'playerWin');
+    const second = dungeonContactApproach(1, seed);
+    const entered = checkedDungeon(startDungeonBattle(atCell(first, second.approach), second.target));
+    const won = finish(entered, 'playerWin'), floor = currentFloor(won);
+    const [earlier, later] = floor.loot!;
+    expect(floor.completed).toBe(2);
+    expect(floor.loot!.map(row => [row.slot, row.rewardIndex])).toEqual([[0, 0], [1, 1]]);
+    const { loot: _, ...withoutLoot } = floor;
+    const replace = (next: unknown) => ({ ...won, floors: [next] });
+    const depleted = floor.loot!.map(row => ({ ...row, remaining: 0,
+      materials: row.materials!.map(pile => ({ ...pile, remaining: 0 })) }));
+    const fullyCollected = readDungeon(replace({ ...floor, loot: depleted })); assert(fullyCollected.ok);
+    expect(currentFloor(fullyCollected.state).loot).toEqual(depleted);
+
+    const { digest: __, ...envelope } = JSON.parse(reencode(won));
+    for (const bad of [withoutLoot, ...[[], [earlier], [later], [earlier, earlier], [later, earlier],
+      [earlier, { ...later, rewardIndex: 0 }]].map(loot => ({ ...floor, loot }))]) {
+      const payload = replace(bad);
+      expect(readDungeon(payload)).toEqual({ ok: false, reason: 'invalidLoot' });
+      const body = { ...envelope, payload };
+      expect(decodeDungeon(JSON.stringify({ ...body, digest: hashJson(body) })).ok).toBe(false);
+    }
+  });
+
+  it('reserves material encounter entry for an actual ground-loot contact', () => {
+    const fixture = dungeonContactApproach(0, 4), occupied = atCell(fixture.state, fixture.target);
+    const legacyEntry = checkedDungeon(startDungeonBattle(occupied));
+    expect(startDungeonBattle(withMaterials(occupied))).toEqual({ ok: false, reason: 'remoteEncounter' });
+    expect(readDungeon({ ...legacyEntry, victoryRecovery: DUNGEON_VICTORY_RECOVERY,
+      materialLoot: DUNGEON_MATERIAL_LOOT })).toEqual({ ok: false, reason: 'invalidPhase' });
+  });
+
   it('moving onto the pile still claims only the item, leaving materials for the account pickup increment', () => {
     const { fixture, entered } = battle(2), won = finish(entered, 'playerWin');
     const moved = stepDungeon(won, { id: won.id, depth: won.depth, revision: won.revision, destination: fixture.target });
@@ -105,9 +139,15 @@ describe('dungeon save format 21', () => {
     const decoded = decodeDungeon(text); assert(decoded.ok);
     expect(decoded.state).toEqual(won);
     expect(reencode(decoded.state)).toBe(text);
-    const plain = finish(battle(4, false).entered, 'playerWin');
-    expect(JSON.parse(reencode(plain)).format).toBeLessThan(MATERIAL_LOOT_SAVE_FORMAT);
-    expect(decodeDungeon(reencode(plain)).ok).toBe(true);
+    const plain = finish(checkedDungeon(readDungeon({ ...battle(4, false).entered,
+      victoryRecovery: DUNGEON_VICTORY_RECOVERY })), 'playerWin');
+    expect(JSON.parse(reencode(plain)).format).toBe(20);
+    for (const state of [plain, { ...plain, floors: plain.floors.map(({ loot: _, ...floor }) => floor) }]) {
+      const bytes = reencode(state), read = decodeDungeon(bytes); assert(read.ok);
+      expect(read.state).toEqual(state);
+      expect(read.state).not.toHaveProperty('materialLoot');
+      expect(reencode(read.state)).toBe(bytes);
+    }
   });
 
   it('never passes material state off as format 20 or vice versa', async () => {

@@ -216,10 +216,7 @@ export function freshDungeon(id: string, seed: number, encounterPolicy: DungeonE
 
 export function freshLocalDungeon(id: string, seed: number, startingLayout?: FloorDescriptor['generator'],
   policy: typeof CURRENT_DUNGEON_ENCOUNTER_POLICY | typeof OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY = CURRENT_DUNGEON_ENCOUNTER_POLICY): DungeonState {
-  const local: DungeonState = { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY, materialLoot: DUNGEON_MATERIAL_LOOT };
-  const gathering = withDungeonGathering(local);
-  if (!gathering.ok) throw new RangeError(`Gathering unavailable: ${gathering.reason}`);
-  return { ...gathering.state, gearRarity: DUNGEON_GEAR_RARITY };
+  return { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY };
 }
 export function dungeonBoundary(s: DungeonState) {
   const slot = dungeonSlot(s), encounterId = `${s.id}:floor:${s.depth}:encounter:${slot}`;
@@ -253,31 +250,24 @@ export function dungeonGatherNodes(id: string, seed: number, descriptor: FloorDe
     id: `${id}:floor:${descriptor.depth}:node:${node.index}`, cell: node.cell,
     materials: node.materials.map(drop => ({ ...drop, remaining: drop.quantity })) }));
 }
-/** Turn gathering on for a dungeon that has not left its first floor's starting state. Used at creation only. */
-export function withDungeonGathering(s: DungeonState): DungeonResult {
-  if (s.gathering || !s.materialLoot || s.revision !== 0 || s.floors.length !== 1 || !supportsOptionalVault(s.encounterPolicy)) return fail('invalidState');
-  const [floor] = s.floors;
-  return readDungeon({ ...s, gathering: DUNGEON_GATHERING, floors: [{ ...floor, nodes: dungeonGatherNodes(s.id, s.seed, floor.descriptor) }] });
-}
 /** The seeded material drops for one victory on a floor, all still on the pile. Never reads battle RNG. */
 export function dungeonMaterialLoot(s: Pick<DungeonState, 'seed'> & { readonly depth: number }, descriptor: Pick<FloorDescriptor, 'biome'>, rewardIndex: number): DungeonMaterialPile[] {
   const biome = BIOMES.find(entry => entry.version === descriptor.biome);
   if (!biome) throw new RangeError('Unknown floor biome');
   return rollMaterialLoot({ seed: s.seed, depth: s.depth, rewardIndex, biome: biome.id }).map(drop => ({ ...drop, remaining: drop.quantity }));
 }
-/** A loot pile or gathering node holding crafting materials. */
+/** A ground pile or node offering crafting materials, in canonical receipt order. */
 export type DungeonMaterialSource = Pick<DungeonLoot, 'id' | 'cell' | 'materials'>;
-const holdsMaterials = (source: DungeonMaterialSource) => !!source.materials?.some(pile => pile.remaining > 0);
-/** Loot piles (completion order) then gathering nodes under the party that still hold materials. Pure. */
 export function dungeonMaterialSourcesHere(s: DungeonState): readonly DungeonMaterialSource[] {
-  const floor = currentFloor(s);
   if (!s.materialLoot || s.phase !== 'ready') return [];
-  return [...floor.loot ?? [], ...floor.nodes ?? []].filter(source => source.cell === floor.position && holdsMaterials(source));
+  const floor = currentFloor(s);
+  return [...floor.loot ?? [], ...(s.gathering === DUNGEON_GATHERING ? floor.nodes ?? [] : [])]
+    .filter(source => source.cell === floor.position && source.materials?.some(pile => pile.remaining > 0));
 }
-/** Units still on a source's materials, as an account pickup offer. */
+/** Units still on the source, as an account pickup offer. */
 export const remainingMaterials = (source: DungeonMaterialSource) =>
   (source.materials ?? []).filter(pile => pile.remaining > 0).map(pile => ({ materialId: pile.materialId, quantity: pile.remaining }));
-/** Unique per accepting claim: every claim that accepts anything lowers the units left on the source. */
+/** Keep existing pile keys; seeded node IDs use a separate run/floor/node namespace. */
 export const materialClaimKey = (source: DungeonMaterialSource) =>
   `${source.id}:${(source.materials ?? []).reduce((sum, pile) => sum + pile.remaining, 0)}`;
 export interface DungeonMaterialClaim {
@@ -288,25 +278,28 @@ export interface DungeonMaterialClaim {
   readonly refused: readonly { readonly materialId: MaterialId; readonly quantity: number }[];
 }
 /**
- * Record account-accepted material pickups on their piles. Never moves the party or adds a revision. Any pile that
- * changed since the claim was offered fails the whole settlement as stale; the account receipt replays on retry.
+ * Record the account-accepted portion of offers here, without moving or advancing
+ * revision. A changed, off-cell or duplicate offer refuses the whole settlement.
  */
 export function settleDungeonMaterialPickup(s: DungeonState, claims: readonly DungeonMaterialClaim[]): DungeonResult {
-  if (!s.materialLoot) return fail('invalidLoot');
-  const floors = [...s.floors];
+  if (!s.materialLoot || s.phase !== 'ready') return fail('invalidLoot');
+  const floor = currentFloor(s), offered = new Map(dungeonMaterialSourcesHere(s).map(source => [source.id, source]));
+  const updates = new Map<string, DungeonMaterialPile[]>();
   for (const claim of claims) {
-    const depth = floors.findIndex(floor => [...floor.loot ?? [], ...floor.nodes ?? []].some(source => source.id === claim.lootId));
-    if (depth < 0) return fail('staleLoot');
-    const field = floors[depth].loot?.some(entry => entry.id === claim.lootId) ? 'loot' : 'nodes';
-    const source: DungeonMaterialSource = floors[depth][field]!.find(entry => entry.id === claim.lootId)!;
-    if (canonical(source.materials ?? []) !== canonical(claim.before)) return fail('staleLoot');
-    const refused = new Map(claim.refused.map(amount => [amount.materialId, amount.quantity]));
-    if ([...refused].some(([id, quantity]) => !source.materials!.some(pile => pile.materialId === id && quantity <= pile.remaining)))
+    const source = offered.get(claim.lootId), before = source?.materials;
+    if (!before || updates.has(claim.lootId) || canonical(before) !== canonical(claim.before)) return fail('staleLoot');
+    const refused = new Map(claim.refused.map(({ materialId, quantity }) => [materialId, quantity]));
+    if (refused.size !== claim.refused.length || [...refused].some(([id, quantity]) =>
+      !Number.isSafeInteger(quantity) || quantity < 0 || !before.some(pile => pile.materialId === id && quantity <= pile.remaining)))
       return fail('invalidLoot');
-    const materials = source.materials!.map(pile => ({ ...pile, remaining: refused.get(pile.materialId) ?? 0 }));
-    const update = <T extends DungeonMaterialSource>(entries: readonly T[]) => entries.map(entry => entry.id === claim.lootId ? { ...entry, materials } : entry);
-    floors[depth] = field === 'loot' ? { ...floors[depth], loot: update(floors[depth].loot!) } : { ...floors[depth], nodes: update(floors[depth].nodes!) };
+    updates.set(claim.lootId, before.map(pile => ({ ...pile, remaining: refused.get(pile.materialId) ?? 0 })));
   }
+  const update = <T extends DungeonMaterialSource>(entry: T): T => {
+    const materials = updates.get(entry.id);
+    return materials ? { ...entry, materials } : entry;
+  };
+  const floors = [...s.floors];
+  floors[s.depth - 1] = { ...floor, ...(floor.loot && { loot: floor.loot.map(update) }), ...(floor.nodes && { nodes: floor.nodes.map(update) }) };
   return readDungeon({ ...s, floors });
 }
 /** Found equipment is Common in rarity-tracking dungeons; consumables and older dungeons stay unrated. */
@@ -524,6 +517,10 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
         loot.push({ ...expected, remaining: record.remaining, materials });
       }
     }
+    // Every material-enabled clear is a contact victory. Unique cleared slots
+    // and strictly increasing in-range ordinals require exactly one row per
+    // completion, including fully collected rows.
+    if (materialLoot && (loot?.length ?? 0) !== f.completed) return fail('invalidLoot');
     let nodes: DungeonGatherNode[] | undefined;
     if (gathering) {
       const planned = dungeonGatherNodes(input.id, input.seed, descriptor);
@@ -583,6 +580,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
   const state = { ...input, ...(stats ? { stats } : {}), encounterPolicy: policy, floors, party, ownership: owned.ownership } as unknown as DungeonState;
   const slot = dungeonSlot(state), alive = party.some(h => h.hp > 0);
   if ((state.phase === 'defeat') === alive || state.phase === 'battle' && slot === currentFloor(state).descriptor.encounters.length ||
+    materialLoot && (state.phase === 'reward' || state.phase === 'battle' && !entered) ||
     state.phase === 'reward' && (slot < 1 || currentFloor(state).loot?.some(loot => loot.rewardIndex === slot - 1)) ||
     state.phase !== 'reward' && state.offer !== null) return fail('invalidPhase');
   const offer = state.phase === 'reward' ? readRewardOffer(state.offer, dungeonRewardBoundary(state), items) : null;
@@ -653,6 +651,7 @@ export function travelDungeon(s: DungeonState, direction: 'ascend' | 'descend', 
 }
 export function startDungeonBattle(s: DungeonState, destination?: number): DungeonResult {
   if (s.phase !== 'ready') return fail('wrongPhase');
+  if (s.materialLoot && destination === undefined) return fail('remoteEncounter');
   const f = currentFloor(s), map = floorMap(f.descriptor);
   // The no-destination path only resumes a legacy occupied-cell boundary. It
   // cannot recover an origin and must not manufacture an interrupted movement.

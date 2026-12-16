@@ -13,7 +13,8 @@ export interface MaterialAmount { readonly materialId: MaterialId; readonly quan
 export interface MaterialPickupReceipt { readonly key: string; readonly accepted: readonly MaterialAmount[] }
 export interface AccountInventory { readonly materials: readonly MaterialStack[]; readonly pickups: readonly MaterialPickupReceipt[] }
 
-/** Receipts only need to cover the crash window between two writes, so the oldest are evicted past this bound. */
+/** Without a safe acknowledgement/GC protocol, every retained key can still
+ * be replayed. At capacity callers must leave newly accepted piles untouched. */
 export const PICKUP_RECEIPT_LIMIT = 32;
 const RECEIPT_KEY = /^[A-Za-z0-9:_-]{1,160}$/;
 const RECEIPT_AMOUNTS_MAX = 8;
@@ -109,7 +110,7 @@ export type MaterialPickupResult =
   | { readonly ok: true; readonly inventory: AccountInventory; readonly accepted: readonly MaterialAmount[]; readonly refused: readonly MaterialAmount[];
       /** True when this key was already granted: the inventory is unchanged and `accepted` is the recorded grant. */
       readonly replayed: boolean }
-  | { readonly ok: false; readonly reason: 'invalidPickup' };
+  | { readonly ok: false; readonly reason: 'invalidPickup' | 'receiptCapacity' };
 
 /** What remains of `offered` after `accepted` is taken out. */
 function remainder(offered: ReadonlyMap<MaterialId, number>, accepted: readonly MaterialAmount[]): MaterialAmount[] {
@@ -135,7 +136,8 @@ export function claimMaterialPickup(inventory: AccountInventory, key: string, of
   const granted = grantMaterials(inventory, offered, catalog);
   if (!granted.ok) return { ok: false, reason: 'invalidPickup' };
   if (!granted.accepted.length) return { ok: true, inventory, accepted: [], refused: granted.refused, replayed: false };
-  const pickups = [...inventory.pickups, { key, accepted: granted.accepted }].slice(-PICKUP_RECEIPT_LIMIT);
+  if (inventory.pickups.length >= PICKUP_RECEIPT_LIMIT) return { ok: false, reason: 'receiptCapacity' };
+  const pickups = [...inventory.pickups, { key, accepted: granted.accepted }];
   return { ok: true, inventory: { ...granted.inventory, pickups }, accepted: granted.accepted, refused: granted.refused, replayed: false };
 }
 
@@ -173,7 +175,9 @@ const READERS: Readonly<Record<number, (body: unknown, catalog: MaterialCatalog)
 export function encodeAccountInventory(inventory: AccountInventory, catalog: MaterialCatalog = MATERIAL_CATALOG): string | null {
   const checked = readAccountInventory(inventory, catalog);
   if (!checked) return null;
-  const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: ACCOUNT_INVENTORY_FORMAT, inventory: checked };
+  const body = checked.pickups.length
+    ? { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: ACCOUNT_INVENTORY_FORMAT, inventory: checked }
+    : { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: 1, inventory: { materials: checked.materials } };
   const text = canonical({ ...body, digest: hashJson(body) });
   return text.length <= ACCOUNT_INVENTORY_MAX_CODE_UNITS ? text : null;
 }

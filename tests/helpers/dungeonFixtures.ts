@@ -1,7 +1,7 @@
 import { encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { freshRunStats } from '../../src/domain/runStats';
 import { freshExploration, movableExploration, neighbors, poiCell, reveal, visit } from '../../src/domain/exploration';
-import { freshDungeon, freshLocalDungeon, floorDescriptor, FloorCache, floorMap, dungeonOffer, dungeonLootReward, readDungeon, startDungeonBattle, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, travelDungeon, stepDungeon, clearedDungeonSlots, type DungeonState, type DungeonResult, type DungeonItemCommand } from '../../src/domain/dungeon';
+import { freshDungeon, freshLocalDungeon, floorDescriptor, FloorCache, floorMap, dungeonOffer, dungeonLootReward, readDungeon, startDungeonBattle, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, travelDungeon, stepDungeon, clearedDungeonSlots, dungeonGatherNodes, DUNGEON_GATHERING, DUNGEON_GEAR_RARITY, DUNGEON_MATERIAL_LOOT, type DungeonState, type DungeonResult, type DungeonItemCommand } from '../../src/domain/dungeon';
 import { BattleSession } from '../../src/app/BattleSession';
 import { playerDecision, fighterDecision, rangerDecision, mageDecision } from './playerPolicy';
 import type { Command, ReplayCommand } from '../../src/domain/types';
@@ -624,4 +624,16 @@ export function hobgoblinDungeonBoundary() {
     return { entry: checkedDungeon(readDungeon({ ...entry, activeBattle: initial })), initial };
   }
   throw Error('No deterministic Hobgoblin boundary');
+}
+
+/**
+ * Synthetic rarity-tracking local dungeon (format 23): materials, gathering and gear rarity switched on together.
+ * Ordinary production starts set none of these flags until crafting rolls out (#890, #892).
+ */
+export function ratedLocalDungeon(id: string, seed: number): DungeonState {
+  const local = freshLocalDungeon(id, seed), [floor] = local.floors;
+  const rated = readDungeon({ ...local, materialLoot: DUNGEON_MATERIAL_LOOT, gathering: DUNGEON_GATHERING, gearRarity: DUNGEON_GEAR_RARITY,
+    floors: [{ ...floor, nodes: dungeonGatherNodes(id, seed, floor.descriptor) }] });
+  if (!rated.ok) throw Error(rated.reason);
+  return rated.state;
 }
