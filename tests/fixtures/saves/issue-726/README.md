@@ -39,8 +39,8 @@ record: origin revision 3 remains inside the staged active envelope and
 current revision becomes 4. Exact reconstruction after reload checks the
 actual encounter, sealed initial state and empty command history. Neither
 the fixture outer record nor its document-local owner is a live codec or
-resume authority. Active command writes, victory and rollback are not
-implemented here.
+resume authority. Live application command writes, victory settlement and
+rollback remain out of scope.
 
 The same disposable test also writes one nonterminal battle command into
 that fixture-only primary. The current revision advances from 4 to 5
