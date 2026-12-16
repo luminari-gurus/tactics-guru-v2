@@ -1,12 +1,14 @@
 import { assert, describe, expect, it, vi } from 'vitest';
 import { DungeonSession, materialPickupFeedback } from '../../src/app/DungeonSession';
 import { victoryAutoCollectIntent } from '../../src/domain/dungeonAutoCollect';
-import { acceptDungeonBattle, currentFloor, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, readDungeon, settleDungeonMaterialPickup, stepDungeon, freshLocalDungeon,
+import { acceptDungeonBattle, currentFloor, DUNGEON_GATHERING, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, dungeonGatherNodes,
+  dungeonMaterialSourcesHere, floorMap, materialClaimKey, readDungeon, settleDungeonMaterialPickup, stepDungeon, freshLocalDungeon,
   startDungeonBattle, type DungeonResult, type DungeonState } from '../../src/domain/dungeon';
 import { claimMaterialPickup, emptyAccountInventory, grantMaterials, materialQuantity, PICKUP_RECEIPT_LIMIT } from '../../src/domain/accountInventory';
 import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from '../../src/persistence/dungeonStorage';
 import { ACCOUNT_INVENTORY_KEYS, createIsolatedAccountStorage, createLocalAccountStorage, type AccountStorage } from '../../src/persistence/accountStorage';
-import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
+import { decodeDungeon, encodeDungeon, GATHERING_SAVE_FORMAT } from '../../src/domain/dungeonSaveEnvelope';
+import { neighbors, poiCell } from '../../src/domain/exploration';
 import { atCell, dungeonContactApproach } from '../helpers/dungeonFixtures';
 import type { MaterialId } from '../../src/content/craftingMaterials';
 
@@ -20,6 +22,22 @@ function victory(seed = 13) {
   const intent = victoryAutoCollectIntent(entry, won); assert(intent);
   return { won, intent, pile: currentFloor(won).loot![0] };
 }
+function stagedPile() {
+  const { won, pile } = victory();
+  return { source: pile, state: good(stepDungeon(won, { id: won.id, depth: won.depth,
+    revision: won.revision, destination: pile.cell })) };
+}
+function stagedNode() {
+  for (let seed = 0; seed < 40; seed++) {
+    const local = freshLocalDungeon(`gathering-pickup-${seed}`, seed), floor = currentFloor(local);
+    const nodes = dungeonGatherNodes(local.id, seed, floor.descriptor);
+    const source = nodes.find(node => node.materials[0].quantity >= 2);
+    if (source) return { source, state: good(readDungeon(atCell({ ...local, materialLoot: DUNGEON_MATERIAL_LOOT,
+      gathering: DUNGEON_GATHERING, floors: [{ ...floor, nodes }] }, source.cell))) };
+  }
+  throw new Error('No deterministic partial-harvest fixture');
+}
+const sourceCases = [['pile', stagedPile], ['node', stagedNode]] as const;
 function memory() {
   const values = new Map<string, string>();
   return { values, getItem: (key: string) => values.get(key) ?? null,
@@ -87,38 +105,6 @@ describe('dungeon material pickup', () => {
     expect(savedPile(data, pile.id).materials!.every(m => m.remaining === 0)).toBe(true);
   });
 
-  it.each(['backup','primary'] as const)('replays one receipt after a failed %s write and both providers reload', async failedSlot => {
-    const {won,pile}=victory(), stepped=good(stepDungeon(won,{id:won.id,depth:won.depth,revision:won.revision,destination:pile.cell}));
-    const world=memory(), bytes=memory();
-    assert(createDungeonStorage(()=>world).save(stepped).ok);
-    const priorPrimary=world.getItem(DUNGEON_KEYS.primary);
-    let fail=false;
-    const attempts:string[]=[];
-    const access={...world,setItem(key:string,text:string){
-      attempts.push(key);
-      if(fail && key===DUNGEON_KEYS[failedSlot]) throw Error('test write failed');
-      world.setItem(key,text);
-    }};
-    const firstAccount={storage:createLocalAccountStorage(()=>bytes,async action=>action())};
-    fail=true;
-    const first=session(stepped,access,firstAccount);
-    expect(await first.owner.collectMaterials()).toBe(false);
-    const committed=await owned(firstAccount);
-    expect(committed.pickups).toHaveLength(1);
-    expect(world.getItem(DUNGEON_KEYS.primary)).toBe(priorPrimary);
-    expect(attempts).toEqual(failedSlot==='backup'?[DUNGEON_KEYS.backup]:[DUNGEON_KEYS.backup,DUNGEON_KEYS.primary]);
-    first.owner.dispose();
-    fail=false;
-    const reloadedAccount={storage:createLocalAccountStorage(()=>bytes,async action=>action())};
-    const reloaded=session(stepped,access,reloadedAccount);
-    const beforeAccount=new Map(bytes.values);
-    expect(await reloaded.owner.collectMaterials()).toBe(true);
-    expect(await owned(reloadedAccount)).toEqual(committed);
-    expect(bytes.values).toEqual(beforeAccount);
-    expect(savedPile(world,pile.id).materials!.every(drop=>drop.remaining===0)).toBe(true);
-    expect(await reloaded.owner.collectMaterials()).toBe(false);
-  });
-
   it('leaves materials on the ground when no account storage is available', async () => {
     for (const account of [null, undefined]) {
       const { won, intent, pile } = victory(), { owner, data } = session(won, memory(), account ?? null);
@@ -141,20 +127,49 @@ describe('dungeon material pickup', () => {
   });
 });
 
-describe('durable material admission',()=>{
-  function staged(){
-    const {won,pile}=victory();
-    return {pile,state:good(stepDungeon(won,{id:won.id,depth:won.depth,revision:won.revision,destination:pile.cell}))};
-  }
+it('never defaults a new ordinary run to the material or gathering format', () => {
+  const ordinary = encodeDungeon(freshLocalDungeon('ordinary-no-materials', 73)); assert(ordinary.ok);
+  expect(JSON.parse(ordinary.text).format).toBe(20);
+});
 
-  it('never defaults a new ordinary run to the material format',()=>{
-    const ordinary=encodeDungeon(freshLocalDungeon('ordinary-no-materials',73));assert(ordinary.ok);
-    expect(JSON.parse(ordinary.text).format).toBe(20);
+describe.each(sourceCases)('durable %s pickup', (_label, staged) => {
+  it.each(['backup', 'primary'] as const)('replays one receipt after a failed %s write and both providers reload', async failedSlot => {
+    const { state, source } = staged(), world = memory(), bytes = memory();
+    assert(createDungeonStorage(() => world).save(state).ok);
+    const priorPrimary = world.getItem(DUNGEON_KEYS.primary)!;
+    let fail = true;
+    const attempts: string[] = [];
+    const access = { ...world, setItem(key: string, text: string) {
+      attempts.push(key);
+      if (fail && key === DUNGEON_KEYS[failedSlot]) throw Error('test write failed');
+      world.setItem(key, text);
+    } };
+    const firstAccount = { storage: createLocalAccountStorage(() => bytes, async action => action()) };
+    const first = session(state, access, firstAccount);
+    expect(await first.owner.collectMaterials()).toBe(false);
+    const committed = await owned(firstAccount);
+    expect(committed.pickups.map(receipt => receipt.key)).toEqual([materialClaimKey(source)]);
+    expect(world.getItem(DUNGEON_KEYS.primary)).toBe(priorPrimary);
+    expect(attempts).toEqual(failedSlot === 'backup' ? [DUNGEON_KEYS.backup] : [DUNGEON_KEYS.backup, DUNGEON_KEYS.primary]);
+    first.owner.dispose();
+    fail = false;
+    const reloadedAccount = { storage: createLocalAccountStorage(() => bytes, async action => action()) };
+    const reload = decodeDungeon(priorPrimary); assert(reload.ok);
+    const reloaded = session(reload.state, access, reloadedAccount);
+    const beforeAccount = new Map(bytes.values);
+    expect(await reloaded.owner.collectMaterials()).toBe(true);
+    expect(await owned(reloadedAccount)).toEqual(committed);
+    expect(bytes.values).toEqual(beforeAccount);
+    const written = world.getItem(DUNGEON_KEYS.primary)!, saved = decodeDungeon(written); assert(saved.ok);
+    expect(dungeonMaterialSourcesHere(saved.state)).toEqual([]);
+    expect(saved.state.revision).toBe(state.revision);
+    expect(encodeDungeon(saved.state)).toEqual({ ok: true, text: written });
+    expect(await reloaded.owner.collectMaterials()).toBe(false);
   });
 
   it('keeps exact slot bytes and inventory unchanged for no-fit and receipt capacity',async()=>{
     for (const capacity of [false,true]) {
-      const {state,pile}=staged(), data=memory();
+      const {state,source:pile}=staged(), data=memory();
       assert(createDungeonStorage(()=>data).save(state).ok);
       let inventory=emptyAccountInventory();
       if(capacity) {
@@ -245,9 +260,78 @@ describe('durable material admission',()=>{
   });
 });
 
+describe('gathering source boundaries', () => {
+  it('retains a partial gathering node in exact F22 bytes after reopening both providers', async () => {
+    const { state, source } = stagedNode(), [drop] = source.materials;
+    const accountBytes = memory(), savedWorld = memory(), accountProvider = () =>
+      ({ storage: createLocalAccountStorage(() => accountBytes, async action => action()) });
+    const account = accountProvider(), nearlyFull = grantMaterials(emptyAccountInventory(), [{ materialId: drop.materialId, quantity: 98 }]);
+    assert(nearlyFull.ok); assert((await account.storage.mutate(() => nearlyFull.inventory)).ok);
+    const first = session(state, savedWorld, account);
+    expect(await first.owner.collectMaterials()).toBe(true);
+    first.owner.dispose();
+    const text = savedWorld.getItem(DUNGEON_KEYS.primary)!;
+    expect(JSON.parse(text).format).toBe(GATHERING_SAVE_FORMAT);
+    const reloaded = decodeDungeon(text); assert(reloaded.ok);
+    expect(encodeDungeon(reloaded.state)).toEqual({ ok: true, text });
+    const [partial] = dungeonMaterialSourcesHere(reloaded.state);
+    expect(partial).toMatchObject({ id: source.id, materials: [{ ...drop, remaining: drop.quantity - 1 }] });
+    expect(materialClaimKey(partial)).not.toBe(materialClaimKey(source));
+    const readback = accountProvider(), resumed = session(reloaded.state, savedWorld, readback);
+    expect(await resumed.owner.collectMaterials()).toBe(false);
+    expect(savedWorld.getItem(DUNGEON_KEYS.primary)).toBe(text);
+    expect(materialQuantity(await owned(readback), drop.materialId)).toBe(99);
+    expect((await owned(readback)).pickups.map(receipt => receipt.key)).toEqual([materialClaimKey(source)]);
+  });
+
+  it('isolates a node from a regular pile on the same floor and preserves the pile receipt key', () => {
+    const { state, source: node } = stagedNode(), floor = currentFloor(state), map = floorMap(floor.descriptor);
+    const occupied = new Set(floor.exploration.pois.map(poi => poiCell(poi, map.width)));
+    const target = [...occupied][0], approach = neighbors(target, map.width, map.height)
+      .find(cell => map.cells[cell] && !occupied.has(cell));
+    assert(approach !== undefined);
+    const entry = good(startDungeonBattle(atCell(state, approach), target)), battle = entry.activeBattle!;
+    const withNodes = good(acceptDungeonBattle(entry, { ...battle, outcome: 'playerWin',
+      units: battle.units.map(unit => unit.side === 'enemy' ? { ...unit, hp: 0 } : unit) }));
+    const wonFloor = currentFloor(withNodes), pile = wonFloor.loot![0]; assert(pile.materials?.length);
+    const atNode = good(readDungeon(atCell(withNodes, node.cell)));
+    const claim = { lootId: node.id, before: node.materials, refused: [] };
+    const pileClaim = { lootId: pile.id, before: pile.materials!, refused: [] };
+    expect(node.cell).not.toBe(pile.cell);
+    expect(materialClaimKey(pile)).toBe(`${pile.id}:${pile.materials!.reduce((total, row) => total + row.remaining, 0)}`);
+    expect(materialClaimKey(node)).not.toBe(materialClaimKey(pile));
+    expect(settleDungeonMaterialPickup(atNode, [claim, pileClaim])).toEqual({ ok: false, reason: 'staleLoot' });
+    const depleted = good(settleDungeonMaterialPickup(atNode, [claim]));
+    expect(currentFloor(depleted).loot).toEqual(wonFloor.loot);
+    const atPile = good(readDungeon(atCell(withNodes, pile.cell)));
+    expect(settleDungeonMaterialPickup(atPile, [claim])).toEqual({ ok: false, reason: 'staleLoot' });
+    expect(currentFloor(good(settleDungeonMaterialPickup(atPile, [pileClaim]))).nodes).toEqual(wonFloor.nodes);
+  });
+
+  it('does not admit gathering through the ordinary session or settle a different source, cell or phase', async () => {
+    const { state, source } = stagedNode(), pile = stagedPile().source;
+    const bytes = memory(), storage = createDungeonStorage(() => bytes);
+    assert(storage.save(state).ok);
+    const ordinary = new DungeonSession(state, storage, null, undefined, direct);
+    const exact = new Map(bytes.values);
+    assert(ordinary.continue(ordinary.inspect()));
+    expect(await ordinary.collectMaterials()).toBe(false);
+    expect(bytes.values).toEqual(exact);
+
+    const claim = { lootId: source.id, before: source.materials, refused: [] };
+    expect(materialClaimKey(source)).toBe(`${state.id}:floor:${state.depth}:node:${source.id.split(':').at(-1)}:${source.materials[0].remaining}`);
+    expect(settleDungeonMaterialPickup(state, [{ ...claim, lootId: pile.id }])).toEqual({ ok: false, reason: 'staleLoot' });
+    expect(settleDungeonMaterialPickup(state, [claim, claim])).toEqual({ ok: false, reason: 'staleLoot' });
+    const elsewhere = good(readDungeon(atCell(state, currentFloor(state).descriptor.upstairs)));
+    expect(settleDungeonMaterialPickup(elsewhere, [claim])).toEqual({ ok: false, reason: 'staleLoot' });
+    expect(settleDungeonMaterialPickup({ ...state, phase: 'defeat' }, [claim])).toEqual({ ok: false, reason: 'invalidLoot' });
+    expect(settleDungeonMaterialPickup(state, [claim]).ok).toBe(true);
+  });
+});
+
 describe('settleDungeonMaterialPickup', () => {
   it('rejects stale piles and refusals larger than what is left', () => {
-    const { won, pile } = victory();
+    const { state: won, source: pile } = stagedPile();
     const id = pile.materials![0].materialId as MaterialId;
     expect(settleDungeonMaterialPickup(won, [{ lootId: pile.id, before: pile.materials!, refused: [] }]).ok).toBe(true);
     expect(settleDungeonMaterialPickup(won, [{ lootId: pile.id, before: [], refused: [] }])).toEqual({ ok: false, reason: 'staleLoot' });
