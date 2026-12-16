@@ -323,7 +323,7 @@ export const allProceduralDungeonEncounterCatalog: DungeonEncounterCatalog = {
 };
 export const allProceduralDungeonEncounterIdentity = dungeonEncounterCatalogIdentity(allProceduralDungeonEncounterCatalog);
 
-// Only v9 opts into this alternate patrol. Keep every earlier composition and
+// The v9 and v10 policies use this alternate patrol. Keep every earlier composition and
 // map stable, swapping the Pit Ogre's slot rather than deploying its art twice.
 const quarryPatrol = allProceduralDungeonEncounterCatalog.compositions.find(c=>c.id==='quarry_patrol_3')!;
 const berserkerPatrol: DungeonComposition = {

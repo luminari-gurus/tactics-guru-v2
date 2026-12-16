@@ -2143,7 +2143,7 @@ test('fresh dungeon keeps the map and party in view and opens the selected chara
  expect((await expectDungeonMovementVisible(page)).scrollTop).toBe(initialLayout.scrollTop);
  if (isMobile) await mage.tap(); else await mage.click();
  const mageSheet = page.getByRole('dialog',{name:'Mage character sheet'});
- await expect(mageSheet).toContainText('11/11 HP');
+ await expect(mageSheet.locator('.dungeon-sheet > dl dd')).toHaveText(['11/11 HP', '3', '13']);
  await mageSheet.getByRole('button',{name:'Close',exact:true}).click();
  await expect(mage).toBeFocused();
  expect((await expectDungeonMovementVisible(page)).scrollTop).toBe(initialLayout.scrollTop);
