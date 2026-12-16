@@ -1,5 +1,5 @@
 import { canonical } from '../domain/contentIdentity';
-import { decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, type AccountInventory } from '../domain/accountInventory';
+import { decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, hasGearState, type AccountInventory } from '../domain/accountInventory';
 import type { AppEntry } from '../app/routes';
 import type { RunStorageAccess, RunStorageProvider } from './runStorage';
 
@@ -24,12 +24,19 @@ export interface AccountStorage {
 export const ACCOUNT_INVENTORY_KEYS = {
   primary: 'tactics-guru:account:inventory:primary:v1',
   backup: 'tactics-guru:account:inventory:backup:v1',
+  receiptFence: 'tactics-guru:account:inventory:receipt-fence:v1',
 } as const;
+const RECEIPT_FENCE = 'pickup-receipts-required:v1';
+/**
+ * Accounts holding pickup receipts or any stash state (#892) need the fence: a missing or older primary must then
+ * fail closed instead of silently reviving an earlier inventory without that gear or those receipts.
+ */
+const fenced = (inventory: AccountInventory) => inventory.pickups.length > 0 || hasGearState(inventory);
 export type AccountLock = (action: () => AccountWrite | AccountLoad) => Promise<AccountWrite | AccountLoad>;
 
 type Slot = { readonly status: 'missing' | 'unavailable'; readonly text: null }
   | { readonly status: 'invalid'; readonly text: string }
-  | { readonly status: 'valid'; readonly text: string; readonly inventory: AccountInventory };
+  | { readonly status: 'valid'; readonly text: string; readonly inventory: AccountInventory; readonly format: number };
 
 async function browserLock(action: () => AccountWrite | AccountLoad): Promise<AccountWrite | AccountLoad> {
   try {
@@ -44,58 +51,98 @@ function queueLock(): AccountLock {
 }
 
 function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, provider: RunStorageProvider, lock: AccountLock): AccountStorage {
-  const read = (key: string): Slot => {
+  const read = (storage: RunStorageAccess, key: string): Slot => {
     try {
-      const storage = provider(); if (!storage) return { status: 'unavailable', text: null };
       const text = storage.getItem(key); if (text === null) return { status: 'missing', text };
       const decoded = decodeAccountInventory(text);
-      return decoded.ok ? { status: 'valid', text, inventory: decoded.inventory } : { status: 'invalid', text };
+      return decoded.ok ? { status: 'valid', text, inventory: decoded.inventory, format: JSON.parse(text).format }
+        : { status: 'invalid', text };
     } catch { return { status: 'unavailable', text: null }; }
   };
-  const inspect = () => ({ primary: read(ACCOUNT_INVENTORY_KEYS.primary), backup: read(ACCOUNT_INVENTORY_KEYS.backup) });
+  const inspect = (storage: RunStorageAccess) => {
+    let fence: string | null | undefined;
+    try { fence = storage.getItem(ACCOUNT_INVENTORY_KEYS.receiptFence); } catch { /* Unavailable. */ }
+    return { primary: read(storage,ACCOUNT_INVENTORY_KEYS.primary), backup: read(storage,ACCOUNT_INVENTORY_KEYS.backup), fence };
+  };
   type Review = ReturnType<typeof inspect>;
-  const unavailable = (review: Review) => review.primary.status === 'unavailable' || review.backup.status === 'unavailable';
+  const unavailable = (review: Review) => review.fence===undefined ||
+    review.primary.status === 'unavailable' || review.backup.status === 'unavailable';
   /** Missing everywhere is an empty account; any unreadable or unknown bytes fail closed and are left in place. */
   function select(review: Review): AccountLoad {
     if (unavailable(review)) return { ok: false, reason: 'unavailable' };
     if (review.primary.status === 'invalid' || review.backup.status === 'invalid') return { ok: false, reason: 'recoveryRequired' };
-    if (review.primary.status === 'valid') return { ok: true, inventory: review.primary.inventory, from: 'primary' };
-    if (review.backup.status === 'valid') return { ok: true, inventory: review.backup.inventory, from: 'backup' };
+    if (review.fence!==null && (review.fence!==RECEIPT_FENCE ||
+        review.primary.status!=='valid' || !fenced(review.primary.inventory)))
+      return { ok: false, reason: 'recoveryRequired' };
+    if (review.primary.status === 'valid') {
+      const receipts = review.primary.inventory.pickups;
+      if (fenced(review.primary.inventory) && review.fence !== RECEIPT_FENCE) return { ok: false, reason: 'recoveryRequired' };
+      if (review.backup.status === 'valid') {
+        const previous = review.backup.inventory.pickups;
+        // A backup can predate the first grant. Any receipts it does contain
+        // must be an exact ordered prefix of the current primary.
+        if (previous.length > receipts.length || canonical(previous) !== canonical(receipts.slice(0, previous.length)))
+          return { ok:false, reason:'recoveryRequired' };
+      }
+      return { ok: true, inventory: review.primary.inventory, from: 'primary' };
+    }
+    if (review.backup.status === 'valid') return review.backup.format===1
+      ? { ok: true, inventory: review.backup.inventory, from: 'backup' }
+      : { ok: false, reason: 'recoveryRequired' };
     return { ok: true, inventory: emptyAccountInventory(), from: 'empty' };
   }
-  const exclusive = async <T extends AccountWrite | AccountLoad>(action: () => T): Promise<T> => {
-    try { return await lock(action) as T; } catch { return { ok: false, reason: 'unavailable' } as T; }
+  const exclusive = async <T extends AccountWrite | AccountLoad>(action: (storage: RunStorageAccess) => T): Promise<T> => {
+    try {
+      return await lock(() => {
+        const storage = provider();
+        return storage ? action(storage) : { ok:false, reason:'unavailable' };
+      }) as T;
+    } catch { return { ok: false, reason: 'unavailable' } as T; }
   };
   return {
     source,
-    load: () => exclusive(() => select(inspect())),
-    mutate: update => exclusive((): AccountWrite => {
-      const review = inspect(), loaded = select(review);
+    load: () => exclusive(storage => select(inspect(storage))),
+    mutate: update => exclusive((storage): AccountWrite => {
+      const review = inspect(storage), loaded = select(review);
       if (!loaded.ok) return loaded;
+      const previous = canonical(loaded.inventory), receiptCount = loaded.inventory.pickups.length;
+      const previousReceipts = canonical(loaded.inventory.pickups);
       let after: AccountInventory;
       try { after = update(loaded.inventory); } catch { return { ok: false, reason: 'invalid' }; }
       const text = encodeAccountInventory(after);
       if (text === null) return { ok: false, reason: 'invalid' };
-      // A no-op never creates, repairs or rotates anything.
-      if (canonical(after) === canonical(loaded.inventory)) return { ok: true };
-      const current = inspect();
+      // Generic account mutations must not erase or rewrite possible retry identities.
+      // Stash ids are never reused, so the next id never goes back.
+      if (after.pickups.length < receiptCount || canonical(after.pickups.slice(0, receiptCount)) !== previousReceipts ||
+          after.nextStashId < loaded.inventory.nextStashId)
+        return { ok: false, reason: 'invalid' };
+      const current = inspect(storage);
       // Missing and unreadable slots both carry null text; only a successful read can confirm absence.
       if (unavailable(current)) return { ok: false, reason: 'unavailable' };
-      if (current.primary.text !== review.primary.text || current.backup.text !== review.backup.text) return { ok: false, reason: 'changed' };
+      if (current.primary.text !== review.primary.text || current.backup.text !== review.backup.text ||
+          current.fence!==review.fence) return { ok: false, reason: 'changed' };
+      // A validated no-op never creates, repairs or rotates anything.
+      if (canonical(after) === previous) return { ok: true };
       // Preserve the previous inventory, including a missing save's logical empty inventory.
       // A failed first primary write must not make the new grant visible through the backup.
       const backup = review.primary.status === 'valid' ? review.primary.text : review.backup.status === 'valid' ? review.backup.text : encodeAccountInventory(emptyAccountInventory());
       if (backup === null) return { ok: false, reason: 'invalid' };
-      let attempted = false;
       try {
-        const storage = provider(); if (!storage) return { ok: false, reason: 'unavailable' };
-        attempted = true;
+        // Write and verify the sticky fence before a receipt can commit. The
+        // existing backup may be format 1 even after that first grant succeeds.
+        if (fenced(after) && review.fence!==RECEIPT_FENCE) {
+          storage.setItem(ACCOUNT_INVENTORY_KEYS.receiptFence,RECEIPT_FENCE);
+          if (storage.getItem(ACCOUNT_INVENTORY_KEYS.receiptFence)!==RECEIPT_FENCE)
+            return { ok: false, reason: 'uncertain' };
+        }
         storage.setItem(ACCOUNT_INVENTORY_KEYS.backup, backup);
         if (storage.getItem(ACCOUNT_INVENTORY_KEYS.backup) !== backup) return { ok: false, reason: 'uncertain' };
         storage.setItem(ACCOUNT_INVENTORY_KEYS.primary, text);
-        if (storage.getItem(ACCOUNT_INVENTORY_KEYS.primary) !== text) return { ok: false, reason: 'uncertain' };
+        if (storage.getItem(ACCOUNT_INVENTORY_KEYS.primary) !== text || storage.getItem(ACCOUNT_INVENTORY_KEYS.backup) !== backup ||
+            fenced(after) && storage.getItem(ACCOUNT_INVENTORY_KEYS.receiptFence)!==RECEIPT_FENCE)
+          return { ok: false, reason: 'uncertain' };
         return { ok: true };
-      } catch { return { ok: false, reason: attempted ? 'uncertain' : 'unavailable' }; }
+      } catch { return { ok: false, reason: 'uncertain' }; }
     }),
   };
 }
@@ -116,6 +163,7 @@ export function createIsolatedAccountStorage(seed: AccountInventory = emptyAccou
   const text = encodeAccountInventory(seed);
   if (text === null) throw new RangeError('Invalid account inventory seed');
   if (canonical(seed) !== canonical(emptyAccountInventory())) bytes.set(ACCOUNT_INVENTORY_KEYS.primary, text);
+  if (fenced(seed)) bytes.set(ACCOUNT_INVENTORY_KEYS.receiptFence, RECEIPT_FENCE);
   return { storage: createAccountStorage('isolated', () => access, queueLock()), inspectBytes: () => new Map(bytes) };
 }
 

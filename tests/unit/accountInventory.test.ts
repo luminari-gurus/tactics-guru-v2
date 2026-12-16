@@ -144,7 +144,7 @@ describe('account inventory envelope', () => {
 
   it('round-trips with kind, format and digest', () => {
     const text = encodeAccountInventory(sample)!;
-    expect(JSON.parse(text)).toMatchObject({ kind: ACCOUNT_INVENTORY_SAVE_KIND, format: ACCOUNT_INVENTORY_FORMAT });
+    expect(JSON.parse(text)).toMatchObject({ kind: ACCOUNT_INVENTORY_SAVE_KIND, format: 1 });
     expect(decodeAccountInventory(text)).toEqual({ ok: true, inventory: sample });
     expect(decodeAccountInventory(encodeAccountInventory(emptyAccountInventory())!)).toEqual({ ok: true, inventory: emptyAccountInventory() });
     expect(encodeAccountInventory({ pickups: [], stash: [], nextStashId: 1, deposits: [], materials: [{ materialId: ore, quantity: 100 }] })).toBeNull();

@@ -1,7 +1,7 @@
 import type { Biome } from '../map/biomes.ts';
 import type { MaterialId } from '../content/craftingMaterials.ts';
 import { hashJson } from './contentIdentity.ts';
-import { materialLootTable, type MaterialLootTable } from './materialLoot.ts';
+import { materialLootTableV1, type MaterialLootTable } from './materialLoot.ts';
 import { rollDie, seedRng, type RngState } from './rng.ts';
 
 /**
@@ -51,7 +51,9 @@ function draw(table: MaterialLootTable, rng: RngState) {
 
 /** Deterministic nodes for one floor, in ascending cell order. Each node holds one material bundle. */
 export function planGatheringNodes(floor: GatheringFloor): readonly GatheringNodePlan[] {
-  const table = materialLootTable(floor.biome);
+  // Historical gathering saves always draw from the fixed material-loot-v1
+  // entries, even if battle loot or the catalog gains a newer table.
+  const table = materialLootTableV1(floor.biome);
   let rng = seedRng(gatheringSeed(floor.seed, floor.depth));
   const count = rollDie(rng, GATHERING_MAX_NODES + 1); rng = count.rng;
   const candidates = floor.cells.flatMap((open, cell) => open && !floor.reserved.has(cell) ? [cell] : []);

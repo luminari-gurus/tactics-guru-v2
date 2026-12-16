@@ -79,6 +79,19 @@ describe('account inventory format 3', () => {
     expect(decodeAccountInventory(signed(3, { materials: [], pickups: [] }))).toEqual({ ok: false, reason: 'invalid' });
   });
 
+  it('writes the oldest format that holds the account, so accounts without stash state stay readable by older builds', () => {
+    const format = (inventory: AccountInventory) => JSON.parse(encodeAccountInventory(inventory)!).format;
+    const pickup = { key: 'k1', accepted: [{ materialId: 'material:quarry-iron-ore', quantity: 1 }] };
+    const withPickup = { ...emptyAccountInventory(), pickups: [pickup] } as AccountInventory;
+    expect(format(emptyAccountInventory())).toBe(1);
+    expect(format(withPickup)).toBe(2);
+    expect(decodeAccountInventory(encodeAccountInventory(withPickup)!)).toEqual({ ok: true, inventory: withPickup });
+    // Once an id was issued the account stays format 3, even with an empty stash and no receipts.
+    const emptied = { ...emptyAccountInventory(), nextStashId: 4 };
+    expect(format(emptied)).toBe(3);
+    expect(decodeAccountInventory(encodeAccountInventory(emptied)!)).toEqual({ ok: true, inventory: emptied });
+  });
+
   it('rejects non-canonical, out-of-range or non-kept stash entries and bad deposit receipts', () => {
     const base = deposit(emptyAccountInventory(), 'run-a', [gear('rare'), gear('epic')]).inventory;
     const [g1, g2] = base.stash;

@@ -8,7 +8,8 @@ import type { MaterialAmount } from './accountInventory.ts';
  * Versioned biome battle-loot table for crafting materials (#890). Pure: no state, storage or battle RNG.
  * Changing any rule below changes drops for an identical seed, so it requires a new table version.
  */
-export const MATERIAL_LOOT_TABLE_VERSION = 'material-loot-v1';
+export const MATERIAL_LOOT_TABLE_V1 = 'material-loot-v1';
+export const MATERIAL_LOOT_TABLE_VERSION = MATERIAL_LOOT_TABLE_V1;
 /** Independent weighted draws per local-dungeon victory; duplicates of one material combine. */
 export const MATERIAL_LOOT_DRAWS = 2;
 
@@ -18,7 +19,7 @@ export interface MaterialLootEntry {
   readonly minQuantity: number;
   readonly maxQuantity: number;
 }
-export interface MaterialLootTable { readonly version: typeof MATERIAL_LOOT_TABLE_VERSION; readonly biome: Biome; readonly entries: readonly MaterialLootEntry[] }
+export interface MaterialLootTable { readonly version: typeof MATERIAL_LOOT_TABLE_V1; readonly biome: Biome; readonly entries: readonly MaterialLootEntry[] }
 
 // These are the authored v1 rule inputs, not a view of the current material catalog.
 // Retain them for historical replays; catalog tuning/additions must not change v1.
@@ -44,13 +45,14 @@ function bundle(weight: number): Pick<MaterialLootEntry, 'minQuantity' | 'maxQua
 }
 
 /** The fixed v1 biome and universal entries in canonical id order. Each call owns its result. */
-export function materialLootTable(biome: Biome): MaterialLootTable {
+export function materialLootTableV1(biome: Biome): MaterialLootTable {
   const weights = Object.hasOwn(V1_BIOME_WEIGHTS, biome) ? V1_BIOME_WEIGHTS[biome] : undefined;
   if (!weights) throw new RangeError('Invalid v1 biome');
-  return { version: MATERIAL_LOOT_TABLE_VERSION, biome,
+  return { version: MATERIAL_LOOT_TABLE_V1, biome,
     entries: [...V1_UNIVERSAL_WEIGHTS, ...weights].map(([materialId, weight]) => ({ materialId, weight, ...bundle(weight) }))
       .sort((a, b) => a.materialId < b.materialId ? -1 : a.materialId > b.materialId ? 1 : 0) };
 }
+export const materialLootTable = materialLootTableV1;
 
 export interface MaterialLootRoll {
   readonly seed: number;

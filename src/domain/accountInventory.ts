@@ -28,12 +28,16 @@ export interface AccountInventory {
   readonly deposits: readonly GearDeposit[];
 }
 
-/** Receipts only need to cover the crash window between two writes, so the oldest are evicted past this bound. */
+/** Without a safe acknowledgement/GC protocol, every retained key can still
+ * be replayed. At capacity callers must leave newly accepted piles untouched. */
 export const PICKUP_RECEIPT_LIMIT = 32;
 const RECEIPT_KEY = /^[A-Za-z0-9:_-]{1,160}$/;
 const RECEIPT_AMOUNTS_MAX = 8;
 
-/** Deposit receipts cover the crash window around a run's end, like pickup receipts. */
+/**
+ * Deposit receipts cover the crash window around a run's end. Unlike pickup receipts the oldest are evicted: only the
+ * run being ended can replay, because its save must be settled before another run can start and deposit.
+ */
 export const DEPOSIT_RECEIPT_LIMIT = 32;
 const STASH_ID = /^g([1-9][0-9]{0,8})$/;
 const STASH_ID_MAX = 999_999_999;
@@ -41,6 +45,9 @@ const RUN_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 export const emptyAccountInventory = (): AccountInventory => ({ materials: [], pickups: [], stash: [], nextStashId: 1, deposits: [] });
 const noStash = { stash: [], nextStashId: 1, deposits: [] } as const;
+/** True once the account has ever stashed gear: ids were issued, so only format 3 can hold it. */
+export const hasGearState = (inventory: AccountInventory) =>
+  inventory.nextStashId > 1 || inventory.stash.length > 0 || inventory.deposits.length > 0;
 const stashNumber = (id: unknown): number | null => {
   const m = typeof id === 'string' ? STASH_ID.exec(id) : null;
   return m ? Number(m[1]) : null;
@@ -209,7 +216,7 @@ export type MaterialPickupResult =
   | { readonly ok: true; readonly inventory: AccountInventory; readonly accepted: readonly MaterialAmount[]; readonly refused: readonly MaterialAmount[];
       /** True when this key was already granted: the inventory is unchanged and `accepted` is the recorded grant. */
       readonly replayed: boolean }
-  | { readonly ok: false; readonly reason: 'invalidPickup' };
+  | { readonly ok: false; readonly reason: 'invalidPickup' | 'receiptCapacity' };
 
 /** What remains of `offered` after `accepted` is taken out. */
 function remainder(offered: ReadonlyMap<MaterialId, number>, accepted: readonly MaterialAmount[]): MaterialAmount[] {
@@ -235,7 +242,8 @@ export function claimMaterialPickup(inventory: AccountInventory, key: string, of
   const granted = grantMaterials(inventory, offered, catalog);
   if (!granted.ok) return { ok: false, reason: 'invalidPickup' };
   if (!granted.accepted.length) return { ok: true, inventory, accepted: [], refused: granted.refused, replayed: false };
-  const pickups = [...inventory.pickups, { key, accepted: granted.accepted }].slice(-PICKUP_RECEIPT_LIMIT);
+  if (inventory.pickups.length >= PICKUP_RECEIPT_LIMIT) return { ok: false, reason: 'receiptCapacity' };
+  const pickups = [...inventory.pickups, { key, accepted: granted.accepted }];
   return { ok: true, inventory: { ...granted.inventory, pickups }, accepted: granted.accepted, refused: granted.refused, replayed: false };
 }
 
@@ -278,7 +286,11 @@ const READERS: Readonly<Record<number, (body: unknown, catalog: MaterialCatalog,
 export function encodeAccountInventory(inventory: AccountInventory, catalog: MaterialCatalog = MATERIAL_CATALOG, items: ItemCatalog = itemCatalog): string | null {
   const checked = readAccountInventory(inventory, catalog, items);
   if (!checked) return null;
-  const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: ACCOUNT_INVENTORY_FORMAT, inventory: checked };
+  // Write the oldest format that holds everything, so accounts that never stash gear stay readable by older builds.
+  const { materials, pickups } = checked;
+  const body = hasGearState(checked) ? { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: ACCOUNT_INVENTORY_FORMAT, inventory: checked }
+    : pickups.length ? { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: 2, inventory: { materials, pickups } }
+    : { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: 1, inventory: { materials } };
   const text = canonical({ ...body, digest: hashJson(body) });
   return text.length <= ACCOUNT_INVENTORY_MAX_CODE_UNITS ? text : null;
 }

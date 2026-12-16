@@ -2,24 +2,30 @@ import { assert, describe, expect, it } from 'vitest';
 import { MATERIAL_CATALOG } from '../../src/content/craftingMaterials';
 import { BIOMES } from '../../src/map/biomes';
 import { hashJson } from '../../src/domain/contentIdentity';
-import { currentFloor, dungeonGatherNodes, floorMap, freshDungeon, freshLocalDungeon, readDungeon, travelDungeon,
-  withDungeonGathering, type DungeonResult, type DungeonState } from '../../src/domain/dungeon';
+import { acceptDungeonBattle, currentFloor, DUNGEON_GATHERING, DUNGEON_MATERIAL_LOOT, dungeonGatherNodes, dungeonLootReward,
+  dungeonMaterialLoot, floorMap, freshLocalDungeon, readDungeon, startDungeonBattle, travelDungeon, type DungeonResult, type DungeonState } from '../../src/domain/dungeon';
 import { decodeDungeon, encodeDungeon, GATHERING_SAVE_FORMAT, MATERIAL_LOOT_SAVE_FORMAT } from '../../src/domain/dungeonSaveEnvelope';
 import { dungeonSeed } from '../../src/domain/dungeon';
 import { GATHERING_MAX_NODES, gatheringSeed, planGatheringNodes } from '../../src/domain/gatheringNodes';
 import { materialLootSeed } from '../../src/domain/materialLoot';
-import { poiCell } from '../../src/domain/exploration';
+import { neighbors, poiCell } from '../../src/domain/exploration';
 import { atCell } from '../helpers/dungeonFixtures';
 
 const good = (result: DungeonResult) => { assert(result.ok, result.ok ? '' : result.reason); return result.state; };
-// Format 22 fixtures: gathering without the later gear rarity flag (#892, format 23).
-const gathered = (seed = 13, id = `gather-${seed}`): DungeonState => {
-  const { gearRarity: _, ...state } = freshLocalDungeon(id, seed);
-  return state;
+const materialOnly = (seed:number,id:string) => good(readDungeon({...freshLocalDungeon(id,seed),materialLoot:DUNGEON_MATERIAL_LOOT}));
+const gathered = (seed = 13, id = `gather-${seed}`) => {
+  // Explicit synthetic fixture. Ordinary production starts do not set gathering.
+  const state=materialOnly(seed,id), [floor]=state.floors;
+  return good(readDungeon({...state,gathering:DUNGEON_GATHERING,
+    floors:[{...floor,nodes:dungeonGatherNodes(id,seed,floor.descriptor)}]}));
 };
-const ungathered = (id: string, seed: number): DungeonState => {
-  const { gathering: _, ...state } = gathered(seed, id);
-  return { ...state, floors: state.floors.map(({ nodes: _n, ...floor }) => floor) };
+const exactRoundtrip = (state:DungeonState,format:number) => {
+  const written=encodeDungeon(state);assert(written.ok);
+  expect(JSON.parse(written.text).format).toBe(format);
+  const decoded=decodeDungeon(written.text);assert(decoded.ok);
+  expect(decoded.state).toEqual(state);
+  expect(encodeDungeon(decoded.state)).toEqual(written);
+  return written.text;
 };
 const floorWith = (state: DungeonState, patch: object) => ({ ...state, floors: state.floors.map((f, i) => i === state.depth - 1 ? { ...f, ...patch } : f) });
 
@@ -60,6 +66,16 @@ describe('planGatheringNodes', () => {
         },
       ]
     `);
+    const exact=(biome:'forest'|'quarry',seed=10)=>planGatheringNodes({seed,depth:4,biome,cells:open,reserved:new Set([1,2,3,6])});
+    expect(exact('forest')).toEqual([
+      {index:0,cell:8,materials:[{materialId:'material:forest-pine-resin',quantity:3}]},
+      {index:1,cell:54,materials:[{materialId:'material:forest-pine-resin',quantity:2}]},
+    ]);
+    expect(exact('quarry')).toEqual([
+      {index:0,cell:8,materials:[{materialId:'material:quarry-iron-ore',quantity:1}]},
+      {index:1,cell:54,materials:[{materialId:'material:quarry-rough-stone',quantity:2}]},
+    ]);
+    expect(exact('quarry',12)).toEqual([]);
     for (let seed = 0; seed < 30; seed++) {
       expect(gatheringSeed(seed, 1)).not.toBe(dungeonSeed(seed, 1, 'reward', 0));
       expect(gatheringSeed(seed, 1)).not.toBe(materialLootSeed({ seed, depth: 1, rewardIndex: 0, biome: 'forest' }));
@@ -87,59 +103,82 @@ describe('dungeon gathering nodes', () => {
     expect(empty).toBeGreaterThan(0);
   });
 
-  it('only turns on at creation for material dungeons with a vault-capable policy', () => {
-    const local = ungathered('gather-on', 3);
-    expect(withDungeonGathering(local)).toEqual({ ok: true, state: gathered(3, 'gather-on') });
-    expect(withDungeonGathering(gathered(3)).ok).toBe(false);
-    expect(withDungeonGathering({ ...local, revision: 1 }).ok).toBe(false);
-    const { materialLoot: _, ...plain } = local;
-    expect(withDungeonGathering(plain).ok).toBe(false);
-    expect(withDungeonGathering(freshDungeon('gather-legacy', 3)).ok).toBe(false);
+  it('leaves ordinary fresh starts unflagged and requires the exact supported marker pair', () => {
+    const local = freshLocalDungeon('gather-off', 3);
+    expect(local).not.toHaveProperty('gathering');
+    expect(local).not.toHaveProperty('materialLoot');
     expect(readDungeon({ ...gathered(3), gathering: 'gathering-v2' }).ok).toBe(false);
-    const { materialLoot: _m, ...noMaterials } = gathered(3);
+    const { materialLoot: _, ...noMaterials } = gathered(3);
     expect(readDungeon(noMaterials).ok).toBe(false);
   });
 
   it('a newly reached floor gets its own deterministic nodes', () => {
     for (let seed = 0; seed < 6; seed++) {
       const start = gathered(seed), floor = currentFloor(start), cleared = floor.descriptor.encounters.map((_, slot) => slot);
-      const ready = good(readDungeon(atCell(floorWith(start, { completed: cleared.length,
+      const map=floorMap(floor.descriptor);
+      const loot=cleared.map((slot,rewardIndex)=>({
+        ...dungeonLootReward(start,rewardIndex,slot,poiCell(floor.exploration.pois[slot],map.width)),
+        materials:dungeonMaterialLoot(start,floor.descriptor,rewardIndex),
+      }));
+      const ready = good(readDungeon(atCell(floorWith(start, { completed: cleared.length, loot,
         exploration: { ...floor.exploration, cleared, active: null } }), floor.descriptor.downstairs)));
       const descended = good(travelDungeon(ready, 'descend', ready.revision));
       expect(descended.depth).toBe(2);
       const second = currentFloor(descended);
       expect(second.nodes).toEqual(dungeonGatherNodes(descended.id, descended.seed, second.descriptor));
       expect(second.nodes!.every(n => n.id.startsWith(`${descended.id}:floor:2:node:`))).toBe(true);
+      exactRoundtrip(descended,GATHERING_SAVE_FORMAT);
     }
   });
 
-  it('reload keeps harvested and partial nodes and rejects moved, inflated or missing nodes', () => {
-    let state: DungeonState | undefined;
-    for (let seed = 0; seed < 40 && !state; seed++) if (currentFloor(gathered(seed)).nodes!.length) state = gathered(seed);
+  it('round-trips partial and depleted nodes and denies damaged format-22 bytes', () => {
+    let state:DungeonState|undefined;
+    for(let seed=0; seed<40 && !state; seed++) {
+      const candidate=gathered(seed), nodes=currentFloor(candidate).nodes!;
+      if(nodes.length===2 && nodes[0].materials[0].quantity>1) state=candidate;
+    }
     assert(state);
-    const nodes = currentFloor(state).nodes!, [node] = nodes, pile = node.materials[0];
-    const partial = nodes.map((n, i) => i ? n : { ...n, materials: [{ ...pile, remaining: 0 }] });
-    expect(currentFloor(good(readDungeon(floorWith(state, { nodes: partial })))).nodes).toEqual(partial);
-    const bad = [
-      nodes.map((n, i) => i ? n : { ...n, cell: currentFloor(state!).descriptor.upstairs }),
-      nodes.map((n, i) => i ? n : { ...n, materials: [{ ...pile, quantity: pile.quantity + 1, remaining: pile.quantity + 1 }] }),
-      nodes.map((n, i) => i ? n : { ...n, materials: [{ ...pile, remaining: pile.quantity + 1 }] }),
-      nodes.map((n, i) => i ? n : { ...n, id: 'x' }),
-      nodes.slice(1), [...nodes, node],
+    const nodes=currentFloor(state).nodes!, [node]=nodes, pile=node.materials[0];
+    const partial=nodes.map((entry,i)=>({...entry,materials:[{...entry.materials[0],remaining:i===0?pile.quantity-1:0}]}));
+    const depleted=partial.map(entry=>({...entry,materials:[{...entry.materials[0],remaining:0}]}));
+    for(const update of [partial,depleted])
+      exactRoundtrip(good(readDungeon(floorWith(state,{nodes:update}))),GATHERING_SAVE_FORMAT);
+    const {digest:_,...envelope}=JSON.parse(exactRoundtrip(state,GATHERING_SAVE_FORMAT));
+    const bad=[
+      nodes.map((n,i)=>i?n:{...n,cell:currentFloor(state!).descriptor.upstairs}),
+      nodes.map((n,i)=>i?n:{...n,materials:[{...pile,quantity:pile.quantity+1,remaining:pile.quantity+1}]}),
+      nodes.map((n,i)=>i?n:{...n,materials:[{...pile,remaining:pile.quantity+1}]}),
+      nodes.map((n,i)=>i?n:{...n,id:'x'}),nodes.slice(1),[...nodes,node],
     ];
-    for (const value of bad) expect(readDungeon(floorWith(state, { nodes: value })), JSON.stringify(value).slice(0, 90)).toEqual({ ok: false, reason: 'invalidNodes' });
-    const { nodes: _, ...bare } = currentFloor(state);
-    expect(readDungeon({ ...state, floors: [bare] }).ok).toBe(false);
+    const {nodes:__,...bare}=currentFloor(state);
+    for(const payload of [...bad.map(nodes=>floorWith(state!,{nodes})),{...state,floors:[bare]}]) {
+      expect(readDungeon(payload).ok).toBe(false);
+      const body={...envelope,payload};
+      expect(decodeDungeon(JSON.stringify({...body,digest:hashJson(body)})).ok).toBe(false);
+    }
   });
 });
 
 describe('dungeon save format 22', () => {
-  it('round-trips gathering dungeons and keeps format 21 for material-only dungeons', () => {
-    const state = gathered(5), text = encodeDungeon(state); assert(text.ok);
-    expect(JSON.parse(text.text).format).toBe(GATHERING_SAVE_FORMAT);
-    expect(decodeDungeon(text.text)).toEqual({ ok: true, state });
-    const plain = encodeDungeon(ungathered('no-gather', 5)); assert(plain.ok);
-    expect(JSON.parse(plain.text).format).toBe(MATERIAL_LOOT_SAVE_FORMAT);
+  it('round-trips genuine formats 20, 21 and 22 byte-for-byte, without promotion', () => {
+    exactRoundtrip(freshLocalDungeon('no-materials',5),20);
+    exactRoundtrip(materialOnly(5,'materials-only'),MATERIAL_LOOT_SAVE_FORMAT);
+    exactRoundtrip(gathered(5),GATHERING_SAVE_FORMAT);
+  });
+
+  it('preserves nodes in an active contact and in a defeated format-22 save',()=>{
+    const state=gathered(5), floor=currentFloor(state), map=floorMap(floor.descriptor);
+    const occupied=new Set(floor.exploration.pois.map(poi=>poiCell(poi,map.width)));
+    const contact=[...occupied][0], approach=neighbors(contact,map.width,map.height).find(cell=>map.cells[cell] && !occupied.has(cell));
+    assert(approach!==undefined);
+    const entered=good(startDungeonBattle(atCell(state,approach),contact));
+    exactRoundtrip(entered,GATHERING_SAVE_FORMAT);
+    const battle=entered.activeBattle!;
+    const lost=good(acceptDungeonBattle(entered,{...battle,outcome:'playerLoss',
+      units:battle.units.map(unit=>unit.side==='player'?{...unit,hp:0}:unit)}));
+    expect(lost.phase).toBe('defeat');
+    expect(currentFloor(lost).nodes).toEqual(currentFloor(state).nodes);
+    exactRoundtrip(lost,GATHERING_SAVE_FORMAT);
   });
 
   it('never passes gathering state off as format 21 or vice versa', () => {
@@ -151,4 +190,3 @@ describe('dungeon save format 22', () => {
     expect(decodeDungeon(resign({ payload: { ...rest, floors: rest.floors.map(({ nodes: _n, ...f }) => f) } })).ok).toBe(false);
   });
 });
-

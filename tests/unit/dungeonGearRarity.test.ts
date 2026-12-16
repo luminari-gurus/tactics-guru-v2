@@ -6,14 +6,14 @@ import { decodeDungeon, encodeDungeon, GATHERING_SAVE_FORMAT, GEAR_RARITY_SAVE_F
 import { hashJson } from '../../src/domain/contentIdentity';
 import { neighbors, poiCell } from '../../src/domain/exploration';
 import { freshLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
-import { atCell } from '../helpers/dungeonFixtures';
+import { atCell, ratedLocalDungeon } from '../helpers/dungeonFixtures';
 
 const good = (result: DungeonResult) => { assert(result.ok, result.ok ? '' : result.reason); return result.state; };
 
 /** A real local dungeon after winning slot 0 and stepping onto its pile, for the first seed whose drop matches. */
 function collected(kind: 'equipment' | 'consumable') {
   for (let seed = 0; seed < 80; seed++) {
-    const fresh = freshLocalDungeon(`rarity-${seed}`, seed), floor = currentFloor(fresh), map = floorMap(floor.descriptor);
+    const fresh = ratedLocalDungeon(`rarity-${seed}`, seed), floor = currentFloor(fresh), map = floorMap(floor.descriptor);
     const target = poiCell(floor.exploration.pois[0], map.width);
     const live = new Set(floor.exploration.pois.map(poi => poiCell(poi, map.width)));
     const approach = neighbors(target, map.width, map.height).find(cell => map.cells[cell] && !live.has(cell));
@@ -34,8 +34,9 @@ function collected(kind: 'equipment' | 'consumable') {
 const withEquipment = (state: DungeonState, equipment: object[]) => ({ ...state, ownership: { ...state.ownership, equipment } });
 
 describe('dungeon gear rarity', () => {
-  it('is on for new local dungeons only; ranked, legacy and class-feat dungeons stay unrated', () => {
-    expect(freshLocalDungeon('rated', 3).gearRarity).toBe(DUNGEON_GEAR_RARITY);
+  it('stays off in ordinary local, ranked, legacy and class-feat starts until crafting rolls out', () => {
+    expect(freshLocalDungeon('unrated', 3).gearRarity).toBeUndefined();
+    expect(ratedLocalDungeon('rated', 3).gearRarity).toBe(DUNGEON_GEAR_RARITY);
     expect(DUNGEON_GEAR_RARITY).toBe('gear-rarity-v1');
     expect(freshDungeon('plain', 3).gearRarity).toBeUndefined();
     expect(freshLocalDungeonFeatSnapshot('feat-run', 3).world).not.toHaveProperty('gearRarity');
