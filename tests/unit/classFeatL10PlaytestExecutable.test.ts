@@ -101,6 +101,20 @@ it('fails closed on descriptor or slot mismatch, and copied starter-only catalog
   expect(createBattle(result.initial.mapId,result.initial.seed,{...result.catalog})).toEqual({ok:false,reason:'invalidState'});
 });
 
+it.each([true,false])('binds starter-only=%s catalogs to the selected encounter through construction and reads',async empty=>{
+  const result=await issueL10PlaytestCatalogProof(fixture(0,empty));assert(result);
+  const {catalog,initial}=result;
+  const alternateMap=Object.values(catalog.maps).find(map=>map.id!==initial.mapId);assert(alternateMap);
+  const alternateSeed=(initial.seed+1)>>>0;
+  const bad={ok:false,reason:'invalidState'};
+  expect(createBattle(initial.mapId,initial.seed,catalog).ok).toBe(true);
+  expect(readBattleState(initial,catalog).ok).toBe(true);
+  expect(createBattle(initial.mapId,alternateSeed,catalog)).toEqual(bad);
+  expect(createBattle(alternateMap.id,initial.seed,catalog)).toEqual(bad);
+  expect(readBattleState({...initial,seed:alternateSeed},catalog)).toEqual(bad);
+  expect(readBattleState({...initial,mapId:alternateMap.id},catalog)).toEqual(bad);
+});
+
 
 it('executes the compound Fighter choice through the same distinct catalog',async()=>{
   const proof=await issueL10PlaytestCatalogProof(fixture(1));assert(proof);

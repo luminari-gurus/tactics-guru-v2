@@ -1,4 +1,4 @@
-import { L10_PLAYTEST_BATTLE_SCOPE, ownsL10PlaytestCatalog } from './classFeatL10PlaytestScope.ts';
+import { permitsL10PlaytestBattle } from './classFeatL10PlaytestScope.ts';
 import { DIMENSION_DOOR, scopedDimensionDoorProfile } from './dimensionDoor.ts';
 import { CONE_OF_COLD, scopedConeOfColdProfile } from './coneOfCold.ts';
 import { hasUnissuedFarShot, scopedFarShotHighShot } from './farShot.ts';
@@ -59,9 +59,6 @@ export function hasHealGoblinCap(units: readonly UnitState[]): boolean {
 /** Untrusted snapshot validation, using only runtime-relevant references in a trusted catalog. */
 export function readBattleState(input: unknown, catalog: ContentCatalog): StateRead {
   const bad = { ok: false, reason: 'invalidState' } as const;
-  const proofScope=(catalog as ContentCatalog & {readonly classFeatBattle?:{readonly version?:unknown}}).classFeatBattle;
-  if ((Object.hasOwn(catalog,'classFeatL10Playtest') || proofScope?.version===L10_PLAYTEST_BATTLE_SCOPE) &&
-      !ownsL10PlaytestCatalog(catalog)) return bad;
   // A passive cannot silently disappear when a copied scope has the same hash.
   if (Object.hasOwn(catalog,'classFeatPassive') && !ownsScopedPointBlankShot(catalog)) return bad;
   if (Object.hasOwn(catalog,'classFeatCleave') && !ownsCleaveCatalog(catalog)) return bad;
@@ -110,6 +107,7 @@ export function readBattleState(input: unknown, catalog: ContentCatalog): StateR
   if (!shape(input, keys) ||
     input.format !== STATE_FORMAT_VERSION || !versions(input.versions, contentVersion(catalog)) ||
     !isIntegerIn(input.seed, RULE_BOUNDS.uint32) || !isRngState(input.rng) ||
+    !permitsL10PlaytestBattle(catalog,input.mapId,input.seed) ||
     input.rng.words[3] !== (input.rng.cursor % UINT32_RANGE + RNG_WARMUP_DRAWS + 1) % UINT32_RANGE ||
     !prefixedId(input.mapId, 'map') || !Object.hasOwn(catalog.maps, input.mapId) ||
     !isDenseArray(input.units, CONTENT_BOUNDS.spawnId.max) || input.units.length < 1 ||

@@ -43,6 +43,7 @@ export function prepareL10PlaytestCatalogProof(request:unknown) {
       canonical(prepared.catalog.abilities[choice.profile.id])!==canonical(choice.profile))))) return null;
   return {
     catalog:prepared.catalog,
+    encounter:{slot:request.slot,mapId:map.id,seed} as const,
     finish() {
       prepared.bind();
       const initial=initializeDungeonBattle(map.id,seed,prepared.catalog,roster,world.ownership,true);

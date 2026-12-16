@@ -1,4 +1,5 @@
 import { advanceBattleTurn } from './turnTransition';
+import { permitsL10PlaytestBattle } from './classFeatL10PlaytestScope';
 import type { ContentCatalog, MapId } from '../content/types';
 import { contentVersion, previewCommand, readBattleState, readReplay, type ReplayRead } from './battle';
 import { resolveAttack, resolveSpringAttack } from './combat';
@@ -22,7 +23,8 @@ export function orderInitiative(entries: readonly InitiativeEntry[]): number[] {
  * battle too (D7): the session calls this with a new seed, where legacy reused the seed (BattleController.gd:124,1336-1346).
  */
 export function createBattle(mapId: MapId, seed: number, catalog: ContentCatalog): CommandResult {
-  if (!isIntegerIn(seed, RULE_BOUNDS.uint32) || !Object.hasOwn(catalog.maps, mapId)) return { ok: false, reason: 'invalidState' };
+  if (!isIntegerIn(seed, RULE_BOUNDS.uint32) || !Object.hasOwn(catalog.maps, mapId) ||
+      !permitsL10PlaytestBattle(catalog,mapId,seed)) return { ok: false, reason: 'invalidState' };
   const units: UnitState[] = [...catalog.maps[mapId].spawns].sort((a, b) => a.id - b.id).map(s => {
     const common = { id: s.id, cell: { x: s.x, y: s.y }, hasMoved: false, hasActed: false };
     return s.side === 'heroes' ? { ...common, side: 'player', defId: s.unitId, hp: catalog.heroes[s.unitId].stats.maxHp }
