@@ -39,7 +39,8 @@ function contextFor(scope: LocalDungeonFeatScope, revision: number, heroes: read
 
 /** Construct only from a new local run, never from an existing/legacy save. */
 export function freshLocalDungeonFeatSnapshot(runId: string, seed: number, layout?: FloorDescriptor['generator']): LocalDungeonFeatSnapshot {
-  const { party: initial, ...world } = freshLocalDungeon(runId, seed, layout, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY);
+  // Class-feat dungeons keep their own envelope and do not drop crafting materials yet (#890 scope).
+  const { party: initial, materialLoot: _, ...world } = freshLocalDungeon(runId, seed, layout, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY);
   const party = initial.map(({ heroId, hp }) => ({ heroId, hp, xp: 0 }));
   const scope = { mode: 'local-dungeon', policy: CLASS_FEAT_PROGRESSION_VERSION, runId } as const;
   const encoded = encodeClassFeatSave(HERO_IDS.map(freshClassFeatLedger), contextFor(scope, world.revision, party));

@@ -2,6 +2,7 @@ import { floorMusic, mountDungeonMusic } from '../ui/dungeonMusic';
 import { audioEnabled } from '../ui/audioPreferences';
 import { leaderboardAccess } from '../accounts/leaderboardFlag';
 import { AccountError, createPlayerAccount, type PlayerAccount } from '../accounts/playerAccount';
+import { accountStorageForEntry, createLocalAccountStorage, type AccountStorage } from '../persistence/accountStorage';
 import { rankedFinishMessage } from '../persistence/rankedFinishOutbox';
 import { watchRankedFinishes } from '../ui/rankedFinishes';
 import { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
@@ -51,6 +52,12 @@ const session = tutorial ? DungeonSession.tutorial(crypto.randomUUID(), serializ
  : new DungeonSession((ordinary ? freshLocalDungeon : freshDungeon)(crypto.randomUUID(), newSeed()),
    ordinary ? createDungeonStorage() : null, ordinary ? new RunHistory('dungeon') : null, undefined, serializeBrowserDungeonWrite, ranked);
 const storage = session.storage;
+// Crafting materials: signed-out saved dungeons use this browser's account storage. Signed-in players get none until
+// the leaderboard-profile provider (#899); testing routes and the tutorial never construct a provider.
+let localAccount: AccountStorage | null = null;
+session.materialAccount = () => accountStorageForEntry(tutorial ? { ...appEntry, persistent: false } : appEntry,
+ { signedIn: account?.canConnect === true || account?.sessionUnavailable === true },
+ { local: () => (localAccount ??= createLocalAccountStorage()) });
 const restartLabel = tutorial ? 'Restart tutorial' : 'Start new dungeon';
 const cache = new FloorCache();
 let guidanceScope: { id: string; run: ClassGuidanceRun; persistent: boolean } | null = null;

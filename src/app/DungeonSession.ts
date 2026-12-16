@@ -15,6 +15,10 @@ import { isRankedDungeonAdmission, type RankedDungeonAdmission, type RankedDunge
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
+import { dungeonMaterialPilesHere, materialClaimKey, remainingMaterials, settleDungeonMaterialPickup, type DungeonMaterialClaim } from '../domain/dungeon';
+import { claimMaterialPickup, type MaterialAmount, type MaterialPickupResult } from '../domain/accountInventory';
+import { MATERIAL_CATALOG } from '../content/craftingMaterials';
+import type { AccountStorage } from '../persistence/accountStorage';
 import { autoCollectDungeon, victoryAutoCollectIntent, type DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
 import { dungeonEncounterKey, trackDungeonContinued, trackDungeonEncounterResumed, trackDungeonEnded, trackDungeonProgress, trackDungeonStarted, type PickupMode } from './dungeonProgressTelemetry';
 
@@ -33,6 +37,20 @@ function pickupFeedback(before: DungeonState, after: DungeonState, cell: number)
   const acquired = labels.size ? `Picked up ${[...labels].map(([label, count]) => `${label}${count > 1 ? ` ×${count}` : ''}`).join(', ')}.` : '';
   const capacity = left.length ? `Inventory full: ${left.length} ${left.length === 1 ? 'item remains' : 'items remain'} on the ground.` : '';
   return [acquired, capacity].filter(Boolean).join(' ');
+}
+function materialList(amounts: readonly MaterialAmount[]) {
+  const totals = new Map<string, number>();
+  for (const { materialId, quantity } of amounts) {
+    const label = MATERIAL_CATALOG[materialId]?.label ?? materialId;
+    totals.set(label, (totals.get(label) ?? 0) + quantity);
+  }
+  return [...totals].map(([label, quantity]) => `${label} ×${quantity}`).join(', ');
+}
+/** Crafting materials go to the account; units over a full stack stay on the ground. */
+export function materialPickupFeedback(accepted: readonly MaterialAmount[], refused: readonly MaterialAmount[]) {
+  return [accepted.length ? `Gathered ${materialList(accepted)}.` : '',
+    refused.length ? `Material stack full: ${materialList(refused)} ${refused.length === 1 && refused[0].quantity === 1 ? 'remains' : 'remain'} on the ground.` : '']
+    .filter(Boolean).join(' ');
 }
 /** A battle the dungeon admitted could not be constructed; already reported as `encounter_start`. */
 export class EncounterStartError extends Error {
@@ -89,6 +107,9 @@ export class DungeonSession {
     return [this.boundaryError, message, this.ranked?.status, this.history?.status].filter(Boolean).join('. ');
   }
   onChange: (() => void) | null = null;
+  /** Account storage for crafting materials, resolved per claim so sign-in changes apply; null leaves materials on the ground. */
+  materialAccount: (() => AccountStorage | null) | null = null;
+  private materialClaim: Promise<boolean> | null = null;
   onVictory: ((intent: DungeonAutoCollectIntent) => void) | null = null;
   completedBattle: unknown = null;
   constructor(initial: unknown, readonly storage: ReturnType<typeof createDungeonStorage> | null = createDungeonStorage(), history: RunHistory | null = null,
@@ -345,7 +366,57 @@ export class DungeonSession {
     const status = !this.storage ? 'Testing dungeon. Progress resets on reload.' : this.unsaved ? 'Playing unsaved. Floor travel requires saving; open Save recovery.' :
       preparation ? 'Dungeon saved on this device' : traveling ? 'Travel saved on this device' : 'Exploration saved on this device';
     this.report(status, feedback);
+    if (dungeonMaterialPilesHere(this.current).length) void this.collectMaterials();
     return true;
+  }
+  /**
+   * Claim crafting materials under the party into the account, then record the refused remainder on the pile.
+   * The account write carries an idempotency receipt, so a crash before the dungeon save replays instead of
+   * granting twice; the next load or step settles the pile. Single-flight per session.
+   */
+  collectMaterials(): Promise<boolean> {
+    this.materialClaim ??= this.collectMaterialsNow().finally(() => { this.materialClaim = null; });
+    return this.materialClaim;
+  }
+  private async collectMaterialsNow(): Promise<boolean> {
+    const piles = dungeonMaterialPilesHere(this.current);
+    if (!piles.length || this.disposed || this.ended) return false;
+    const account = this.savesProgress ? this.materialAccount?.() ?? null : null;
+    if (!account) {
+      this.report(this.message, 'Crafting materials stay on the ground: they are kept only in saved, signed-out dungeons for now.');
+      return false;
+    }
+    const claims: DungeonMaterialClaim[] = [], accepted: MaterialAmount[] = [], refused: MaterialAmount[] = [];
+    for (const loot of piles) {
+      let outcome: MaterialPickupResult | null = null;
+      const written = await account.mutate(inventory => {
+        const result = claimMaterialPickup(inventory, materialClaimKey(loot), remainingMaterials(loot));
+        if (!result.ok) throw Error(result.reason);
+        outcome = result;
+        return result.inventory;
+      });
+      const claimed = outcome as MaterialPickupResult | null;
+      if (!written.ok || !claimed?.ok) {
+        this.report(this.message, 'Crafting materials remain on the ground: account storage is unavailable. Step onto the pile again to retry.');
+        break;
+      }
+      claims.push({ lootId: loot.id, before: loot.materials!, refused: claimed.refused });
+      accepted.push(...claimed.accepted); refused.push(...claimed.refused);
+    }
+    if (!claims.length) return false;
+    return this.mutate(() => {
+      if (this.disposed || this.ended) return false;
+      const settled = settleDungeonMaterialPickup(this.current, claims);
+      if (!settled.ok) return false; // The pile changed meanwhile; its receipt replays on the next claim.
+      const saved = this.write(settled.state);
+      if (!saved.ok) {
+        this.report(this.message, 'Materials reached your account; the pile will update after Save recovery.');
+        return false;
+      }
+      this.current = settled.state;
+      this.report(this.message, materialPickupFeedback(accepted, refused));
+      return true;
+    }, false);
   }
   step(command: ExplorationCommand) { return this.mutate(() => this.stepNow(command), false, !this.unsaved); }
   private stepNow(command: ExplorationCommand) {
@@ -483,6 +554,8 @@ export class DungeonSession {
     }
     if (this.ranked?.isActive && this.current.phase === 'battle') void this.save(true);
     if (this.history) void this.history.resume(this.current.id, dungeonRunRecord(this.current, this.history.now()));
+    // Settle a pile whose account claim landed before an interrupted dungeon save.
+    if (dungeonMaterialPilesHere(this.current).length) void this.collectMaterials();
     return true;
   }
   reconcileSavedDefeat() {
