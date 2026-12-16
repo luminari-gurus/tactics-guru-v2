@@ -94,14 +94,14 @@ it('persists exactly one legal nonterminal command and excludes a legal terminal
 });
 
 it('projects one real contact victory as tagged XP, one ground loot record and one new revision',async()=>{
-  const {planFixtureReadyApproach,planFixtureContact,planFixtureVictorySource,planFixtureVictory}=await import('../helpers/issue726DurableContact');
+  const {planFixtureReadyApproach,planFixtureContact,planFixtureTerminalSource,planFixtureVictory}=await import('../helpers/issue726DurableContact');
   const {recordFixtureVictory}=await import('../helpers/issue726VictoryRoute');
   const {HERO_PROGRESSION}=await import('../../src/content/progression');
   const id='durable-ready-fixture';
   const ready=planFixtureReadyApproach(id,73,[25,26,46]);assert(ready);
   const frame=await planFixtureContact(ready,{id,depth:1,revision:3,destination:66});assert(frame);
   const recorded=await recordFixtureVictory(frame);assert(recorded);
-  const active=await planFixtureVictorySource(frame,recorded.commands);assert(active);
+  const active=await planFixtureTerminalSource(frame,recorded.commands);assert(active);
   expect(active.revision).toBe(4+recorded.commands.length);
   const victory=await planFixtureVictory(frame,active.text,recorded.command);assert(victory);
   expect(victory.revision).toBe(active.revision+1);
@@ -115,4 +115,25 @@ it('projects one real contact victory as tagged XP, one ground loot record and o
   expect(await planFixtureVictory(frame,active.text,recorded.command)).toEqual(victory);
   expect(await planFixtureVictory(frame,victory.text,recorded.command)).toBeNull();
   expect(await planFixtureVictory(frame,frame.text,recorded.commands[0])).toBeNull();
+});
+
+it('encodes one legal defeat with no XP, loot or encounter completion',async()=>{
+  const {planFixtureReadyApproach,planFixtureContact,planFixtureTerminalSource,planFixtureDefeat,planFixtureVictory}
+    =await import('../helpers/issue726DurableContact');
+  const {recordFixtureDefeat}=await import('../helpers/issue726VictoryRoute');
+  const id='durable-ready-fixture';
+  const ready=planFixtureReadyApproach(id,73,[25,26,46]);assert(ready);
+  const frame=await planFixtureContact(ready,{id,depth:1,revision:3,destination:66});assert(frame);
+  const recorded=await recordFixtureDefeat(frame);assert(recorded);
+  const active=await planFixtureTerminalSource(frame,recorded.commands);assert(active);
+  const defeated=await planFixtureDefeat(frame,active.text,recorded.command);assert(defeated);
+  expect(defeated.revision).toBe(active.revision+1);
+  const settled=decodeClassFeatL10PlaytestSave(defeated.text);assert(settled);
+  const prior=decodeClassFeatL10PlaytestSave(ready.text);assert(prior);
+  expect(settled.party).toEqual(prior.party.map(hero=>({...hero,hp:0})));
+  expect(settled.world).toMatchObject({id,phase:'defeat',revision:defeated.revision,activeBattle:null,battlefield:null,offer:null});
+  expect(settled.world.floors).toEqual(prior.world.floors);
+  expect(await planFixtureDefeat(frame,active.text,recorded.command)).toEqual(defeated);
+  expect(await planFixtureDefeat(frame,defeated.text,recorded.command)).toBeNull();
+  expect(await planFixtureVictory(frame,active.text,recorded.command)).toBeNull();
 });
