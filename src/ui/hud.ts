@@ -26,7 +26,7 @@ import { mountBattleSoundControls } from './battleSoundControls';
 import { publicAssetUrl } from './publicAssetUrl';
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants';
 
-import { BATTLE_KEYS, CONE_OF_COLD_WARNING, FIREBALL_WARNING, ICE_STORM_WARNING, farShotNote, ownedAbilities, actionCommand, actionTargets, groundSpellCenters, friendlyFire, legalHasteStrike, isUiSelfTarget, type Action } from './battleActions';
+import { BATTLE_KEYS, CONE_OF_COLD_WARNING, FIREBALL_WARNING, ICE_STORM_WARNING, farShotNote, ownedAbilities, actionCommand, actionTargets, groundSpellCenters, friendlyFire, legalHasteStrike, isUiSelfTarget, terrainHazardDamageText, type Action } from './battleActions';
 import { mountCombatControlsPreference, type CombatSkin } from './combatControls';
 import { draughtsSpent } from '../domain/draughts';
 import { BattleTurnQueue } from './battleTurnQueue';
@@ -94,7 +94,8 @@ export function previewText(preview: ActionPreview): string {
   if (!preview.ok && preview.reason==='noEntangleTargets') return 'Unavailable: no living units in the vegetated area';
   if (!preview.ok) return `Unavailable: ${displayName(preview.reason.replace(/([A-Z])/g,' $1'))}`;
   if ('path' in preview) return `Move ${preview.path.length-1} steps · cost ${preview.cost} · uses movement`+
-    (preview.spikeCells ? ` · Warning: ${preview.spikeCells.length} Spike Growth tiles, 1d${SPIKE_GROWTH.die} piercing per tile; a failed Dexterity save (DC ${SPIKE_GROWTH.dc}) halves next move · Cannot undo` : '');
+    (preview.spikeCells ? ` · Warning: ${preview.spikeCells.length} Spike Growth tiles, 1d${SPIKE_GROWTH.die} piercing per tile; a failed Dexterity save (DC ${SPIKE_GROWTH.dc}) halves next move · Cannot undo` : '')+
+    (preview.hazardHits ? ` · Warning: terrain hazards deal ${terrainHazardDamageText(preview.hazardHits)} on this path · Cannot undo` : '');
   if ('kind' in preview && preview.kind==='cureLightWounds') {
     const healing=preview.minimumHealing===preview.maximumHealing ? String(preview.maximumHealing) : `${preview.minimumHealing}–${preview.maximumHealing}`;
     return `Cure Light Wounds · Restore ${healing} HP · Uses action, keeps unused movement · Once per encounter`;
@@ -104,14 +105,16 @@ export function previewText(preview: ActionPreview): string {
     const accuracy = `${signedAccuracy(preview.bonus)} vs AC ${preview.armorClass}`+
       (preview.exposed ? ' (Reckless Exposure −2 AC)' : '');
     const breakdown = attackBonusText(preview.bonusBreakdown, preview.rapidShot ? ' (first roll only)' : ' (consumed on roll)');
-    if (preview.charge) return `Reckless Charge · ${preview.charge.path.length-1} steps · Hit ${chance}% · attack ${accuracy} · damage ${preview.damage} (${preview.criticalDamage} critical) · uses movement and action · Reckless Exposure −2 AC even on a miss · Blood Frenzy +1 accuracy on HP damage (max +3)${breakdown}`;
+    if (preview.charge) return `Reckless Charge · ${preview.charge.path.length-1} steps · Hit ${chance}% · attack ${accuracy} · damage ${preview.damage} (${preview.criticalDamage} critical) · uses movement and action · Reckless Exposure −2 AC even on a miss · Blood Frenzy +1 accuracy on HP damage (max +3)${breakdown}`+
+      (preview.charge.hazardHits ? ` · Warning: terrain hazards deal ${terrainHazardDamageText(preview.charge.hazardHits)} on the charge path` : '');
     if (preview.rapidShot) {
       const second = hitPercent(preview.rapidShot.followUpBonus, preview.armorClass);
       return `Arrow 1: ${chance}% to hit · Arrow 2: ${second}% to hit if the target survives` +
         ` · ${preview.damage}${physicalDamageLabel(preview.physical)} damage per hit (${preview.criticalDamage} on a critical) · uses movement and action${breakdown}`;
     }
     if (preview.manyshot) return `Both arrows hit ${chance}% · one roll at ${accuracy} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} each (${preview.criticalDamage} on first arrow only on a critical) · uses action${breakdown}`;
-    const push = preview.push?.ok ? ` · pushes surviving target to (${preview.push.to.x}, ${preview.push.to.y}) on hit` :
+    const push = preview.push?.ok ? ` · pushes surviving target to (${preview.push.to.x}, ${preview.push.to.y}) on hit`+
+      (preview.push.hazard ? ` · ${preview.push.hazard.damage} terrain hazard damage on entry` : '') :
       preview.push ? ` · push blocked (${preview.push.reason})` : '';
     const specialization = preview.weaponSpecializationBonus
       ? ` · Includes Weapon Specialization: +${preview.weaponSpecializationBonus} damage on hit before critical and physical modifiers` : '';
@@ -166,7 +169,8 @@ export function previewText(preview: ActionPreview): string {
     return `Entangle · tiles ${tiles} · ${units} · Dexterity save DC ${preview.dc}; success halves movement · until each unit ends its turn · uses action and 1 battle use`;
   }
   if ('kind' in preview && preview.kind==='trippingStrike') return `Tripping Strike · d20 + ${preview.attackerPower} vs d20 + ${preview.defenderModifier}; ties resist · Prone: −4 AC vs melee until the target stands using its next move · no damage · uses action and 1 battle use`;
-  if ('kind' in preview && preview.kind==='drivingBash') return `Driving Bash · d20 + ${preview.attackerPower} vs d20 + ${preview.defenderPower} · push to (${preview.push.to.x}, ${preview.push.to.y}) on a win · no damage · uses action`;
+  if ('kind' in preview && preview.kind==='drivingBash') return `Driving Bash · d20 + ${preview.attackerPower} vs d20 + ${preview.defenderPower} · push to (${preview.push.to.x}, ${preview.push.to.y}) on a win`+
+    (preview.push.hazard ? ` · ${preview.push.hazard.damage} terrain hazard damage on entry` : '')+` · no damage · uses action`;
   if ('kind' in preview && preview.kind === 'taunt') return `Taunt · only target Fighter #${preview.sourceId} until target ends its next turn · uses action · no roll`;
   if ('kind' in preview && preview.kind === 'markTarget') return 'Mark Target · next player attack roll gains +2 accuracy and consumes Mark, including a miss · uses action · no damage or roll';
   if ('kind' in preview && (preview.kind === 'pinningShot' || preview.kind === 'frostSnare'))

@@ -1,5 +1,5 @@
 import { assert, expect, it } from 'vitest';
-import type { ContentCatalog, MapRecord } from '../../src/content/types';
+import type { ContentCatalog, MapRecord, TerrainRecord } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
 import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
@@ -23,7 +23,10 @@ const mapId='map:forest_ruins', map=authored.maps[mapId];
 const bash={type:'useAbility',unitId:1,abilityId:DRIVING_BASH.id,target:{unitId:4}} as const;
 const punch={...bash,abilityId:'ability:basic_attack'} as const;
 
-type Geometry='open'|'edge'|'terrain'|'occupied-ally'|'occupied-enemy'|'uphill'|'drop-two'|'drop-one'|'approach';
+type Geometry='open'|'edge'|'terrain'|'hazard'|'occupied-ally'|'occupied-enemy'|'uphill'|'drop-two'|'drop-one'|'approach';
+/** Quarry Shaft spike_trap parity for the hazard push geometry (issue #171). */
+const hazardSpikes={id:'spikes',surfaceAssetId:'asset:terrain_grass',moveCost:1,walkable:true,blocksLineOfSight:false,
+  hazard:{triggers:['crossing','entry'] as const,damage:2}} satisfies TerrainRecord;
 function fixtureCatalog(geometry:Geometry='open', attacker=8, defender=3) {
   const edge=geometry==='edge', fighterX=edge?map.width-2:geometry==='approach'?2:3, targetX=edge?map.width-1:4;
   const enemyBlock=geometry==='occupied-enemy', allyBlock=geometry==='occupied-ally';
@@ -36,9 +39,10 @@ function fixtureCatalog(geometry:Geometry='open', attacker=8, defender=3) {
   ];
   return { ...authored, maps:{...authored.maps,[mapId]:{...map,spawns,cells:map.cells.map(cell=>{
     const target=cell.x===targetX && cell.y===3, destination=cell.x===targetX+1 && cell.y===3;
-    return {...cell,terrainId:destination&&geometry==='terrain'?'forest' as const:'grass' as const,
+    return {...cell,terrainId:destination&&geometry==='terrain'?'forest' as const:destination&&geometry==='hazard'?'spikes' as const:'grass' as const,
       elevation:target&&geometry==='drop-two'?2:(target&&geometry==='drop-one')||(destination&&geometry==='uphill')?1:0};
   })}},
+  ...(geometry==='hazard'?{terrains:{...authored.terrains,[hazardSpikes.id]:hazardSpikes}}:{}),
   heroes:{...authored.heroes,fighter:{...authored.heroes.fighter,stats:{...authored.heroes.fighter.stats,power:attacker}}},
   enemies:{...authored.enemies,goblin_grunt:{...authored.enemies.goblin_grunt,stats:{...authored.enemies.goblin_grunt.stats,power:defender}}}
   } satisfies ContentCatalog;
@@ -211,4 +215,46 @@ it('rejects atomically if the second die cannot be drawn',()=>{
   expect(previewAbility(exhausted,bash,catalog).ok).toBe(true);
   expect(dispatch(exhausted,bash,catalog)).toEqual({ok:false,reason:'invalidState'});
   expect(exhausted).toEqual(original);
+});
+
+it('hazard geometry: a won push fires the destination entry hook and the preview agrees',()=>{
+  const catalog=selected('hazard'), {initial,attack,defense}=seeded(catalog,(a,b)=>a+8>b+3);
+  const log:Command[]=[];
+  const start=until(initial,1,catalog,log);
+  const preview=previewAbility(start,bash,catalog); assert(preview.ok && 'kind' in preview && preview.kind==='drivingBash');
+  expect(preview.push.hazard).toEqual({cell:{x:5,y:3},trigger:'entry',damage:2});
+  expect(previewText(preview)).toContain('2 terrain hazard damage on entry');
+  const result=use(start,bash,catalog,log);
+  const maxHp=catalog.enemies.goblin_grunt.stats.maxHp;
+  expect(result.events).toEqual([
+    {type:'abilityUsed',unitId:1,abilityId:DRIVING_BASH.id,target:{unitId:4}},
+    {type:'pushContested',unitId:1,targetId:4,attack:attack.value,defense:defense.value,attackerPower:8,defenderPower:3,won:true},
+    {type:'pushed',unitId:4,path:[{x:4,y:3},{x:5,y:3}]},
+    {type:'terrainHazardTriggered',unitId:4,cell:{x:5,y:3},trigger:'entry',damage:2},
+    {type:'damaged',unitId:4,damage:2,hp:maxHp-2},
+  ]);
+  expect(unit(result.state,4)).toMatchObject({cell:{x:5,y:3},hp:maxHp-2});
+  expect(result.state.outcome).toBe('ongoing');
+  const repeated=replayCommandSequence(initial,log,catalog);assert(repeated.ok);
+  expect(repeated.state).toEqual(result.state);
+});
+
+it('hazard geometry: a lethal push settles the battle like any other defeat',()=>{
+  const catalog=selected('hazard'), {initial}=seeded(catalog,(a,b)=>a+8>b+3);
+  const start=until(initial,1,catalog);
+  // The archer is already down; the grunt enters the spike tile at 2 HP and dies there.
+  const weakened={...start,units:start.units.map(row=>row.id===5?{...row,hp:0}:row.id===4?{...row,hp:2}:row)};
+  const result=use(weakened,bash,catalog);
+  expect(result.events.map(e=>e.type)).toEqual(['abilityUsed','pushContested','pushed','terrainHazardTriggered','damaged','defeated','battleEnded']);
+  expect(result.events.at(-1)).toMatchObject({type:'battleEnded',outcome:'playerWin'});
+  expect(result.state.outcome).toBe('playerWin');
+  expect(unit(result.state,4)).toMatchObject({hp:0,cell:{x:5,y:3}});
+});
+
+it('hazard geometry: a resisted push never touches the hazard tile',()=>{
+  const catalog=selected('hazard'), {initial}=seeded(catalog,(a,b)=>a+8<=b+3);
+  const start=until(initial,1,catalog);
+  const result=use(start,bash,catalog);
+  expect(result.events.map(e=>e.type)).toEqual(['abilityUsed','pushContested']);
+  expect(unit(result.state,4).cell).toEqual({x:4,y:3});
 });
