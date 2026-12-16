@@ -10,7 +10,7 @@ test('real discoveries preserve every retained ID with the approved desktop and 
   const comparison = compareSelections(before, after);
   assert.equal(comparison.beforeCount, comparison.afterCount);
   assert.deepEqual([...new Set(after.selections.chromium.tests.map(row => row.file))].sort(), [
-    'battle-persistence.spec.ts', 'dungeon-end-run.spec.ts', 'dungeon-exploration.spec.ts', 'dungeon-lifecycle.spec.ts',
+    'battle-persistence.spec.ts', 'dungeon-end-run.spec.ts', 'dungeon-exploration.spec.ts', 'dungeon-hazards.spec.ts', 'dungeon-lifecycle.spec.ts',
     'dungeon-loot.spec.ts', 'dungeon.spec.ts', 'guarded-effects.spec.ts', 'main-menu.spec.ts',
     'public-asset-base.spec.ts',
   ]);
@@ -145,6 +145,15 @@ test('routine verification clears each first-floor scenario once and checks both
     assert.deepEqual(profilesFor('fresh preparation cancels a pending automatic step'), [stage === 'chromium' ? desktop : portrait]);
     assert.deepEqual(profilesFor('hero progression commits once, heals at a threshold and survives inspection and reload'), [stage === 'chromium' ? desktop : portrait]);
     assert.deepEqual(profilesFor('auto loot defaults on: one delayed ordinary step, pickup, enemy tick and durable resume'), [stage === 'chromium' ? desktop : portrait]);
+  }
+});
+
+test('both hazard journeys remain selected on all Chromium profiles', () => {
+  const cases = after.selections.chromium.tests.filter(row => row.file === 'dungeon-hazards.spec.ts');
+  assert.equal(cases.length, 6);
+  for (const biome of ['quarry', 'ember-wastes']) {
+    const selected = cases.filter(row => row.title.startsWith(`hazard journey: ${biome} v10 encounter`));
+    assert.deepEqual(selected.map(row => row.project).sort(), ['desktop', 'mobile-landscape', 'mobile-portrait']);
   }
 });
 
