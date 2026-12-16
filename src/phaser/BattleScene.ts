@@ -14,7 +14,7 @@ import { BattleSession, type Presentation } from '../app/BattleSession';
 import { previewMove, previewMovement } from '../domain/grid';
 import { measurements, setBattleAudioDiagnostics } from '../diagnostics/browser';
 import type { Point, BoardRegion } from '../geometry/iso';
-import { BattleHud, unitFeedback } from '../ui/hud';
+import { BattleHud, spikeGrowthNotice, unitFeedback } from '../ui/hud';
 import { BattleDialogs } from '../ui/dialogs';
 import { createBattleLogContent, downloadBattleLog, downloadSerializedBattleLog, serializeBattleLog } from '../ui/battleLog';
 import { battleCutscenes, loadCutscene, playCutscene } from '../ui/cutscene';
@@ -26,7 +26,6 @@ import { BattleSelection, selectableSpecials } from '../ui/battleSelection';
 import { activeSolidFogCast, SOLID_FOG, solidFogSlotsRemaining, scopedSolidFogProfile } from '../domain/solidFog';
 import { activeIceStormCells, ICE_STORM, scopedIceStormProfile } from '../domain/iceStorm';
 import { FIREBALL, scopedFireballProfile } from '../domain/fireball';
-import { activeSpikeGrowthCells } from '../domain/spikeGrowth';
 import { BATTLE_KEYS, friendlyFire, spikeCrossingWarning } from '../ui/battleActions';
 import { BattleRadial, clientPointFromCanvas } from '../ui/battleRadial';
 import { resolveCombatControlsSkin, watchCombatControls, type CombatSkin } from '../ui/combatControls';
@@ -161,13 +160,14 @@ export class BattleScene extends Phaser.Scene {
       // Picking changes independently of the cached controls. Compose a fresh
       // caption so hover cannot accumulate hints or retain a cleared hint.
       const shownState=presentationStart??session.state;
+      const spikes=spikeGrowthNotice(shownState,catalog);
       const fog=activeSolidFogCast(shownState,catalog);
       const fogSlots=fog ? solidFogSlotsRemaining(shownState,fog) : 0;
       const captionText=board.pickingHint+(session.phase==='player' && action && action!=='move' && (!session.active.hasActed || action==='haste-strike')
         ? 'Gold: active · ✓ valid target · × unavailable · Double outline: selected'
         : 'Gold: active · White: selected · Teal: reachable')+' · Purple dots: ability reach · Pink +: target in reach · Ring: preview origin'
         +(selection.showDanger && session.phase==='player'?' · Orange triangle: hero potentially threatened':'')
-        +(activeSpikeGrowthCells(presentationStart??session.state,catalog).length?' · Pink spikes: crossing harms either side':'')
+        +(spikes?` · ${spikes}`:'')
         +(activeIceStormCells(presentationStart??session.state,catalog).length?' · Ice crosses: entering costs double movement':'')
         +(fogSlots?` · Fog bands: double entry cost and sight blocked beyond adjacent tiles. Expires in ${fogSlots} caster initiative ${fogSlots===1?'slot':'slots'}`:'');
       if(caption.textContent!==captionText)caption.textContent=captionText;
