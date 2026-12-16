@@ -10,9 +10,14 @@ import { resolveBattlefield } from '../../src/domain/battlefield';
 import { dungeonBiome, HAZARD_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { acceptDungeonBattle, dungeonBattle, freshLocalDungeon } from '../../src/domain/dungeon';
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
+import { runEnemyTurn } from '../../src/domain/ai';
+import { previewMove, previewMovement } from '../../src/domain/grid';
+import { summarizeTerrainHazardHits } from '../../src/domain/terrainHazards';
+import type { BattleEvent, Command } from '../../src/domain/types';
 import { manhattanDistance } from '../../src/domain/targeting';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { checkedDungeon, walkWitness } from '../helpers/dungeonFixtures';
+import { playerDecision } from '../helpers/playerPolicy';
 
 const hazardProfiles = [
   ['quarry', 'quarry-v2', 'spikes', ['rubble', 'sand', 'spikes', 'stone']],
@@ -72,31 +77,64 @@ it.each(hazardProfiles)('generates deterministic %s hazard layouts with protecte
   }
 }, 30_000);
 
-it('walks into a v10 hazard encounter, resumes an accepted action and replays it deterministically', () => {
-  for (const [biome, profile, hazardCell] of hazardProfiles) {
-    let seed = -1;
-    // The first battle of a fresh dungeon is depth 1, slot 0, so the entry
-    // biome is fixed by depth 1 alone.
-    for (let candidate = 0; candidate < 256 && seed < 0; candidate++) {
-      if (dungeonBiome(candidate, 1, HAZARD_ENCOUNTER_POLICY) === biome) seed = candidate;
+function hazardReplayWitness(biome: 'quarry' | 'ember-wastes', seed: number) {
+  const entered = walkWitness(freshLocalDungeon(`hazard-${biome}`, seed));
+  const battle = dungeonBattle(entered)!;
+  // Start from the real seeded deployment, not a fabricated unit position.
+  // Use legal turns until a hero can take a nonlethal hazardous walk.
+  let state = battle.state;
+  const commands: Command[] = [], events: BattleEvent[] = [];
+  for (let step = 0; step < 200 && state.outcome === 'ongoing'; step++) {
+    const actor = state.units.find(u => u.id === state.initiative[state.activeIndex])!;
+    if (actor.side === 'enemy') {
+      const run = runEnemyTurn(state, actor.id, battle.catalog);
+      assert(run.ok);
+      commands.push(...run.commands);
+      events.push(...run.events);
+      state = run.state;
+      continue;
     }
-    assert(seed >= 0, `No ${biome} seed`);
-    const entered = walkWitness(freshLocalDungeon(`hazard-${biome}`, seed));
-    const battle = dungeonBattle(entered)!;
-    expect(battle.battlefield).toMatchObject(generatedBattlefieldSources[profile]);
-    const map = battle.catalog.maps[battle.state.mapId];
-    expect(map.cells.some(cell => cell.terrainId === hazardCell)).toBe(true);
-    const command = { type: 'endTurn', unitId: battle.state.initiative[battle.state.activeIndex] } as const;
-    const acted = dispatch(battle.state, command, battle.catalog);
+    const reachable = previewMovement(state, actor.id, battle.catalog);
+    const hazardousMove = reachable.ok && reachable.cells.map(({ cell }) =>
+      previewMove(state, { type: 'move', unitId: actor.id, to: cell }, battle.catalog))
+      .find(preview => preview.ok && preview.hazardHits?.length &&
+        summarizeTerrainHazardHits(preview.hazardHits).total < actor.hp);
+    const command = hazardousMove && hazardousMove.ok ? hazardousMove.command : playerDecision(state, battle.catalog);
+    const acted = dispatch(state, command, battle.catalog);
     assert(acted.ok);
-    const checkpoint = checkedDungeon(acceptDungeonBattle(entered, acted.state));
-    const encoded = encodeDungeon(checkpoint);
-    assert(encoded.ok);
-    const restored = checkedDungeon(decodeDungeon(encoded.text));
-    const resumed = dungeonBattle(restored)!;
-    expect(restored).toEqual(checkpoint);
-    expect(resumed.battlefield).toEqual(battle.battlefield);
-    expect(resumed.catalog.maps[battle.state.mapId]).toEqual(battle.catalog.maps[battle.state.mapId]);
-    expect(replayCommandSequence(battle.state, [command], resumed.catalog)).toMatchObject({ ok: true, state: acted.state });
+    commands.push(command);
+    events.push(...acted.events);
+    state = acted.state;
+    if (hazardousMove) {
+      expect(acted.events).toContainEqual(expect.objectContaining({ type: 'terrainHazardTriggered', unitId: actor.id }));
+      expect(state.units.find(u => u.id === actor.id)!.hp).toBeLessThan(actor.hp);
+      return { entered, battle, state, commands, events };
+    }
   }
+  return null;
+}
+
+it.each(hazardProfiles)('walks into %s, saves real hazard damage and replays the accepted battle history', (biome, profile, hazardCell) => {
+  // As in the browser witness, not every generated encounter exposes a
+  // reachable hazard before the battle ends. Search a bounded seed range.
+  let witness: ReturnType<typeof hazardReplayWitness> = null;
+  for (let seed = 0; seed < 256 && !witness; seed++) {
+    if (dungeonBiome(seed, 1, HAZARD_ENCOUNTER_POLICY) === biome) witness = hazardReplayWitness(biome, seed);
+  }
+  assert(witness, `No legal hazard move witness for ${biome}`);
+  const { entered, battle, state, commands, events } = witness;
+  expect(battle.battlefield).toMatchObject(generatedBattlefieldSources[profile]);
+  const map = battle.catalog.maps[battle.state.mapId];
+  expect(map.cells.some(cell => cell.terrainId === hazardCell)).toBe(true);
+  expect(state.outcome).toBe('ongoing');
+  const checkpoint = checkedDungeon(acceptDungeonBattle(entered, state));
+  const encoded = encodeDungeon(checkpoint);
+  assert(encoded.ok);
+  const restored = checkedDungeon(decodeDungeon(encoded.text));
+  const resumed = dungeonBattle(restored)!;
+  expect(restored).toEqual(checkpoint);
+  expect(restored.activeBattle).toEqual(state);
+  expect(resumed.battlefield).toEqual(battle.battlefield);
+  expect(resumed.catalog.maps[battle.state.mapId]).toEqual(map);
+  expect(replayCommandSequence(resumed.state, commands, resumed.catalog)).toEqual({ ok: true, state, events });
 }, 30_000);

@@ -505,6 +505,26 @@ describe('terrain hazard awareness', () => {
     expect(run.state.units.find(u => u.id === 3)?.hp).toBe(2);
   });
 
+  it('takes a safe two-turn detour when the nearest strike cell and canonical direct path are lethal', () => {
+    const { catalog, state } = hazardSetup('spikes', ['4,0'], { ...catalogFixture.terrains, spikes: spikeBed() });
+    const wounded = changeUnit(state, 3, { hp: 2 });
+    const before = copy(wounded);
+    // The canonical path to (4,2) crosses (3,1); only starting the turn
+    // from (2,2) makes the next move to that flank hazard-free.
+    const detour = [{ type: 'move', unitId: 3, to: { x: 2, y: 2 } }, wait];
+    expect(commands(wounded, catalog)).toEqual(detour);
+    expect(commands(wounded, catalog)).toEqual(detour);
+    expect(wounded).toEqual(before);
+    const first = runEnemyTurn(wounded, 3, catalog); assert(first.ok);
+    expect(first.events.some(event => event.type === 'terrainHazardTriggered')).toBe(false);
+    expect(first.state.units.find(u => u.id === 3)).toMatchObject({ hp: 2, cell: { x: 2, y: 2 } });
+    const next = dispatch(first.state, { type: 'endTurn', unitId: 1 }, catalog); assert(next.ok);
+    expect(commands(next.state, catalog)).toEqual([{ type: 'move', unitId: 3, to: { x: 4, y: 2 } }, attack(1), wait]);
+    const second = runEnemyTurn(next.state, 3, catalog); assert(second.ok);
+    expect(second.events.some(event => event.type === 'terrainHazardTriggered')).toBe(false);
+    expect(second.state.units.find(u => u.id === 3)).toMatchObject({ hp: 2, cell: { x: 4, y: 2 } });
+  });
+
   it('prices the guaranteed end-of-turn burn when comparing equal attacks', () => {
     const { catalog, state } = hazardSetup('lava_flow', chokepoint, { ...catalogFixture.terrains, lava_flow: lavaFord() });
     // Ending on the ford costs 3 entry plus the certain 3 end-of-turn burn, so

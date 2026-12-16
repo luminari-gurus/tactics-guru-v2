@@ -142,27 +142,41 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
   const fog = activeSolidFogCells(state,catalog);
   // Preserve existing Ice-only pursuit; with active fog price entries in both directions.
   const entryCost = fog.length ? battleEntryCost(state,catalog,fog) : undefined;
-  const fromOrigin = routeDistances(map, catalog, stats, actor.cell, occupied, false, entryCost);
-  const goals = [];
+  const goals: { cell: CellPosition; targetId: number; abilityId: string }[] = [];
   for (const ability of abilities) for (const target of abilityTargets(ability)) for (const cell of map.cells) {
     const distance = manhattanDistance(cell, target.cell);
     if (occupied.has(cellKey(cell)) || !catalog.terrains[cell.terrainId].walkable || distance < ability.rangeMin ||
       distance > ability.rangeMax || battleLineOfSightBlocked(catalog,state,cell,target.cell,fog)) continue;
     if (ability.kind !== 'attack' && ability.kind !== 'shieldBash' && supportScore({ ...state, units: state.units.map(u => u.id === unitId ? { ...u, cell: { x: cell.x, y: cell.y } } : u) },
       { type: 'useAbility', unitId, abilityId: ability.id, target: { unitId: target.id } }, target) <= 0) continue;
-    const cost = fromOrigin.get(cellKey(cell));
-    if (cost !== undefined) goals.push({cell, cost, targetId: target.id, abilityId: ability.id});
+    goals.push({cell, targetId: target.id, abilityId: ability.id});
   }
-  goals.sort((a,b) => a.cost-b.cost || a.targetId-b.targetId || lexical(a.abilityId,b.abilityId) || a.cell.y-b.cell.y || a.cell.x-b.cell.x);
-  const goal = goals[0];
-  if (goal) {
-    const remaining = routeDistances(map, catalog, stats, goal.cell, occupied,true,entryCost);
-    const formationAt = (p: Position) => formationAccuracy(p.state.units.find(u => u.id === unitId)!, p.state.units);
-    const closer = positions.filter(p => p.move && (remaining.get(cellKey(p.cell)) ?? Infinity) < goal.cost)
+  const formationAt = (p: Position) => formationAccuracy(p.state.units.find(u => u.id === unitId)!, p.state.units);
+  const pursue = (costOfEntry: typeof entryCost, safeOnly = false) => {
+    const fromOrigin = routeDistances(map, catalog, stats, actor.cell, occupied, false, costOfEntry);
+    const goal = goals.flatMap(g => {
+      const cost = fromOrigin.get(cellKey(g.cell));
+      return cost === undefined ? [] : [{...g, cost}];
+    }).sort((a,b) => a.cost-b.cost || a.targetId-b.targetId || lexical(a.abilityId,b.abilityId) || a.cell.y-b.cell.y || a.cell.x-b.cell.x)[0];
+    if (!goal) return undefined;
+    const remaining = routeDistances(map, catalog, stats, goal.cell, occupied,true,costOfEntry);
+    return positions.filter(p => p.move && (!safeOnly || !p.hazardRisk) && (remaining.get(cellKey(p.cell)) ?? Infinity) < goal.cost)
       .sort((a,b) => remaining.get(cellKey(a.cell))! - remaining.get(cellKey(b.cell))! ||
         (a.hazardRisk??0)-(b.hazardRisk??0) || (a.spikeRisk??0)-(b.spikeRisk??0) || formationAt(b) - formationAt(a) || a.cost-b.cost || cellOrder(a,b))[0];
-    if (closer) return { ok: true, commands: [closer.move!, wait] };
-  }
+  };
+  // Pursue a strike cell along hazard-free terrain when such a route exists,
+  // even if it requires backing away from the closest (potentially lethal)
+  // goal. Infinity excludes hazard entries from both distance searches without
+  // modifying movement rules. A waypoint is still selected only from the real
+  // move previews above: the canonical path may differ from the safe distance
+  // path, so an apparently safe destination is not enough.
+  // If no safe route makes progress, allow the ordinary pursuit of a reachable
+  // goal using only the already-screened survivable movement candidates.
+  const hazardCells = new Set(map.cells.filter(cell => catalog.terrains[cell.terrainId].hazard).map(cellKey));
+  const safeEntryCost = (base: number, destination: CellPosition) =>
+    hazardCells.has(cellKey(destination)) ? Infinity : entryCost?.(base,destination) ?? base;
+  const closer = (hazardCells.size ? pursue(safeEntryCost, true) : undefined) ?? pursue(entryCost);
+  if (closer) return { ok: true, commands: [closer.move!, wait] };
   return { ok: true, commands: [wait] };
 }
 
