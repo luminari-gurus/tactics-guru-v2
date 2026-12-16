@@ -26,3 +26,18 @@ a replay of older matching bytes if all evidence of later receipts is lost,
 or independent deletion of the fence and all receipt-bearing evidence.
 Do not downgrade to a build that lacks format-2 and fence-aware recovery
 after the first receipt. Recovery and rollback need a compatible reader.
+
+The Dungeon pickup integration remains fixture-only. The developer test
+admission is explicit and is not called by an app route; fresh ordinary
+dungeons still write format 20, and format-21 saves still decode and resume
+without enabling account pickup. A launch needs a safe receipt retirement
+and recovery policy, not automatic enrollment of ordinary dungeons.
+
+The fixture acquires the Dungeon writer lock, then the Dungeon primary
+lock, then the account lock. The account callback rechecks the exact
+durable Dungeon slots, run snapshot and local account provider after
+queuing. It never acquires Dungeon locks from inside the account lock.
+Only accepted or replayed grants can write a reduced pile, and the final
+Dungeon write compares the reviewed bytes. No-fit and capacity refusal
+never rotate either backup. If the account grant commits but the Dungeon
+write fails, the original receipt settles the same pile on retry.
