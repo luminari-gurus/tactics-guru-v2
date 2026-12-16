@@ -528,7 +528,12 @@ ${selection.message}`,[
       board.fit(this.scale.width,this.scale.height,region);
       if(regionChanged && radial.mode==='tap')radial.reposition();
     };
-    const observer=new ResizeObserver(fit);observer.observe(drawable);observer.observe(document.querySelector('#battle-shell')!);this.scale.on(Phaser.Scale.Events.RESIZE,fit);
+    const observer=new ResizeObserver(fit);
+    // Wrapping a terrain warning can shift the board without changing its minimum height.
+    observer.observe(caption);
+    observer.observe(drawable);
+    observer.observe(document.querySelector('#battle-shell')!);
+    this.scale.on(Phaser.Scale.Events.RESIZE,fit);
     refresh();fit();
     const onReady=()=>{if(!live)return;measurements.sceneReady(performance.now());ready=true;this.status('ready');refresh();if(session.phase==='player'){initialFit=false;fit();board.resetView();measurements.controlsUsable(performance.now());}pump();};
     this.game.events.once(Phaser.Core.Events.POST_RENDER,onReady);
