@@ -242,12 +242,6 @@ export function dungeonGatherNodes(id: string, seed: number, descriptor: FloorDe
     id: `${id}:floor:${descriptor.depth}:node:${node.index}`, cell: node.cell,
     materials: node.materials.map(drop => ({ ...drop, remaining: drop.quantity })) }));
 }
-/** Turn gathering on for a dungeon that has not left its first floor's starting state. Used at creation only. */
-export function withDungeonGathering(s: DungeonState): DungeonResult {
-  if (s.gathering || !s.materialLoot || s.revision !== 0 || s.floors.length !== 1 || !supportsOptionalVault(s.encounterPolicy)) return fail('invalidState');
-  const [floor] = s.floors;
-  return readDungeon({ ...s, gathering: DUNGEON_GATHERING, floors: [{ ...floor, nodes: dungeonGatherNodes(s.id, s.seed, floor.descriptor) }] });
-}
 /** The seeded material drops for one victory on a floor, all still on the pile. Never reads battle RNG. */
 export function dungeonMaterialLoot(s: Pick<DungeonState, 'seed'> & { readonly depth: number }, descriptor: Pick<FloorDescriptor, 'biome'>, rewardIndex: number): DungeonMaterialPile[] {
   const biome = BIOMES.find(entry => entry.version === descriptor.biome);
