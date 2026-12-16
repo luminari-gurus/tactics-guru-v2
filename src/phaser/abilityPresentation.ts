@@ -1,6 +1,7 @@
 import { CURE_LIGHT_WOUNDS } from '../domain/cureLightWounds';
 import type { ContentCatalog } from '../content/types';
 import { DRIVING_BASH, scopedDrivingBashProfile } from '../domain/drivingBash';
+import { SCORCHING_RAY } from '../domain/scorchingRay';
 import { movementBlockSource } from '../domain/effects';
 import type { BattleEvent, UnitState } from '../domain/types';
 
@@ -8,7 +9,7 @@ export function showsSnareBadge(unit: UnitState, units: readonly UnitState[]): b
   return unit.movementBlock?.abilityId === 'ability:frost_snare' && !!movementBlockSource(unit, units);
 }
 
-export type SignatureKind = 'guarded_strike' | 'high_shot' | 'magic_missile';
+export type SignatureKind = 'guarded_strike' | 'high_shot' | 'magic_missile' | 'scorching_ray';
 export interface CombatFeedback {
   unitId: number;
   text: string;
@@ -51,7 +52,8 @@ export function abilityPresentation(events: readonly BattleEvent[], catalog: Con
   const missile = events.find(e => e.type === 'missileRolled');
   const kind: SignatureKind | null = used?.abilityId === 'ability:guarded_strike' ? 'guarded_strike'
     : used?.abilityId === 'ability:high_shot' ? 'high_shot'
-    : used?.abilityId === 'ability:magic_missile' ? 'magic_missile' : null;
+    : used?.abilityId === 'ability:magic_missile' ? 'magic_missile'
+    : used?.abilityId === SCORCHING_RAY.id ? 'scorching_ray' : null;
   const resolved = attack ?? missile;
   const signature = kind && used && resolved ? {
     kind, actorId: used.unitId, targetId: resolved.targetId,
@@ -66,7 +68,7 @@ export function abilityPresentation(events: readonly BattleEvent[], catalog: Con
     // Rapid Shot rolls twice on one target. A second distinct target is Cleave.
     if (event.type==='attackRolled' && !displayed.has(event.targetId)) {
       displayed.add(event.targetId);
-      const prefix=event===attack?'':'Cleave · ';
+      const prefix=event!==attack?'Cleave · ':kind==='scorching_ray'?'Scorching Ray · ':'';
       const rapidShot=used!==undefined && catalog.abilities[used.abilityId]?.kind==='rapidShot';
       feedback.push({unitId:event.targetId,kind:'result',text:prefix+attackText(event,events,rapidShot)});
     }

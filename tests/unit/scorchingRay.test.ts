@@ -12,6 +12,8 @@ import { rollDie, seedRng } from '../../src/domain/rng';
 import { SCORCHING_RAY, SCORCHING_RAY_CANDIDATE, scopedScorchingRayProfile } from '../../src/domain/scorchingRay';
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
+import { abilityPresentation } from '../../src/phaser/abilityPresentation';
+import { combatPresentationTiming } from '../../src/phaser/combatPace';
 import { previewText } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
 
@@ -190,8 +192,21 @@ it.each([[1,'miss'],[7,'miss'],[12,'hit'],[20,'critical']] as const)('uses one o
   expect(accepted.events[1]).toMatchObject({result,natural:face,armorClass:17});
   expect(accepted.events[2]).toEqual({type:'markConsumed',unitId:4,sourceId:2});
   expect(accepted.events.filter(e=>e.type==='damaged')).toEqual(expected?[{type:'damaged',unitId:4,damage:expected,hp:60-expected}]:[]);
+  const {signature,feedback}=abilityPresentation(accepted.events,catalog);
+  expect(signature).toEqual({kind:'scorching_ray',actorId:3,targetId:4,missed:result==='miss',guarded:false});
+  const label={hit:'Hit',critical:'Critical',miss:'Miss'}[result];
+  expect(feedback).toEqual([{unitId:4,kind:'result',text:`Scorching Ray · ${label}${expected?` · −${expected}`:''}`}]);
   expect(unit(accepted.state,4)).not.toHaveProperty('markedBy');
   expect(unit(accepted.state,3).scorchingRayUsed).toBe(true);
+});
+
+it('keeps a named stationary Scorching Ray result in the reduced-motion hold',()=>{
+  const catalog=selected(), {mage}=begin(catalog);
+  const {events}=use({...mage,rng:seededFace(1)},ray,catalog);
+  const {signature,feedback}=abilityPresentation(events,catalog);
+  const timing=combatPresentationTiming({kind:signature?'signature':'feedback',hasFeedback:feedback.length>0},'normal',true);
+  expect(timing).toMatchObject({kind:'signature',reducedMotion:true,durationMs:180});
+  expect(feedback).toEqual([{unitId:4,kind:'result',text:'Scorching Ray · Miss'}]);
 });
 
 it('rejects damage RNG exhaustion atomically, but a legal miss needs only the d20',()=>{
