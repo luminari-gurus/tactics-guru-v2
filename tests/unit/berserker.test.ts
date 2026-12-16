@@ -205,7 +205,8 @@ it('enables the variant only in the new local Quarry pack and preserves older ba
   const content=berserkerBattleContent(skeletonArcherBattleContent(fullBiomeDungeonBattleCatalog));
   const checked=readDungeonEncounterCatalog(berserkerEncounterCatalog,content);
   assert(checked.ok,JSON.stringify(checked.ok ? [] : checked));
-  const local=dungeonBattle(freshLocalDungeon('orc',919))!;
+  const local=dungeonBattle(freshDungeon('orc',919,BERSERKER_ENCOUNTER_POLICY,true))!;
+  expect(dungeonBattle(freshLocalDungeon('orc',919))!.selection).toMatchObject({biome:'quarry',compositionId:'quarry_berserker'});
   expect(local.selection).toMatchObject({policy:BERSERKER_ENCOUNTER_POLICY,biome:'quarry',compositionId:'quarry_berserker'});
   const authored=validateContent(encounterBattleCatalog(local.selection));
   assert(authored.ok,JSON.stringify(authored.ok?[]:authored.errors));
