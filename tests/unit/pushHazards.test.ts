@@ -1,4 +1,5 @@
 import { assert, describe, expect, it } from 'vitest';
+import { BattleSession } from '../../src/app/BattleSession';
 import { recklessCharge } from '../../src/content/abilities';
 import { battleCatalog } from '../../src/content/catalog';
 import { hobgoblinBattleContent } from '../../src/content/hobgoblin';
@@ -8,11 +9,14 @@ import { NATURAL_AUTO_MISS, NATURAL_CRITICAL, REPLAY_FORMAT_VERSION } from '../.
 import { previewAttack } from '../../src/domain/combat';
 import { previewPush } from '../../src/domain/forcedMovement';
 import { previewMove } from '../../src/domain/grid';
+import { previewTacticalPlan } from '../../src/domain/tacticalPlan';
 import { rollDie } from '../../src/domain/rng';
 import { decodeBattleSave, encodeBattleSave } from '../../src/domain/saveEnvelope';
 import { createBattle, dispatch, replayBattle } from '../../src/domain/turns';
 import type { BattleEvent, BattleState } from '../../src/domain/types';
 import { previewText } from '../../src/ui/hud';
+import { BattleSelection } from '../../src/ui/battleSelection';
+import { terrainHazardWarning } from '../../src/ui/battleActions';
 
 /** Legacy Quarry Shaft spike_trap parity: 2 damage on crossing/entry at move cost 1. */
 const spikeTerrain = (triggers: readonly TerrainHazardTrigger[] = ['crossing', 'entry'], damage = 2): TerrainRecord =>
@@ -223,7 +227,7 @@ describe('forced movement hazard hooks', () => {
     const move = startMoveFixture({ 2: 'spikes' });
     const crossing = previewMove(move.state, { type: 'move', unitId: 1, to: { x: 3, y: 0 } }, move.catalog);
     assert(crossing.ok);
-    expect(previewText(crossing)).toContain('terrain hazards deal 2 damage (1 crossing) on this path · Cannot undo');
+    expect(previewText(crossing)).toContain('terrain hazards can deal up to 2 damage (1 crossing) before temporary HP absorption on this path · Cannot undo');
     const plain = previewMove(move.state, { type: 'move', unitId: 1, to: { x: 1, y: 0 } }, move.catalog);
     assert(plain.ok);
     expect(previewText(plain)).not.toContain('terrain hazards');
@@ -232,6 +236,85 @@ describe('forced movement hazard hooks', () => {
     const chargePreview = previewAttack({ ...charge.state, activeIndex: charge.state.initiative.indexOf(2) },
       { type: 'useAbility', unitId: 2, abilityId: recklessCharge.id, target: { unitId: 1 } }, charge.catalog);
     assert(chargePreview.ok && 'charge' in chargePreview);
-    expect(previewText(chargePreview)).toContain('terrain hazards deal 4 damage (1 crossing and 1 entry) on the charge path');
+    expect(previewText(chargePreview)).toContain('terrain hazards can deal up to 4 damage (1 crossing and 1 entry) before temporary HP absorption on the charge path');
+  });
+});
+
+describe('hazardous move-and-ability plans', () => {
+  const spawns: MapRecord['spawns'] = [
+    { id: 1, side: 'heroes', unitId: 'fighter', x: 0, y: 0 },
+    { id: 2, side: 'enemies', unitId: 'hobgoblin_warrior', x: 4, y: 0 },
+  ];
+  const move = { type: 'move', unitId: 1, to: { x: 3, y: 0 } } as const;
+  const ability = { type: 'useAbility', unitId: 1, abilityId: 'ability:basic_attack', target: { unitId: 2 } } as const;
+
+  it.each([['crossing', 2], ['entry', 3]] as const)('requires a separate reviewed move for a %s hazard', (trigger, x) => {
+    const { state, catalog } = startMoveFixture({ [x]: 'spikes' }, spawns);
+    const session = new BattleSession(catalog, state, 0, undefined, true);
+    const selection = new BattleSelection(session);
+    const before = structuredClone(session.state);
+    const rejection = { ok: false, reason: 'terrainHazardMoveFirst' };
+    const preview = previewMove(session.state, move, catalog);
+    assert(preview.ok);
+    expect(preview.hazardHits).toEqual([{ cell: { x, y: 0 }, trigger, damage: 2 }]);
+    expect(previewTacticalPlan(session.state, move, ability, catalog)).toEqual(rejection);
+    expect(session.preparePlan(move, ability)).toEqual(rejection);
+    expect(session.pendingPlan).toBeNull();
+    expect(session.confirmPlan()).toBeNull();
+
+    selection.startPlan();
+    expect(selection.choosePlanDestination(move.to)).toBe(false);
+    expect(selection.planMove).toBeNull();
+    expect(selection.message).toContain('choose Move to cross it separately');
+    expect(selection.canConfirm()).toBe(false);
+    expect(session.state).toEqual(before);
+    expect(session.replay?.commands).toEqual([]);
+
+    // Cancel the plan, then ordinary movement remains legal and carries the warning.
+    selection.clear();
+    selection.setAction('move');
+    selection.selectCell(move.to);
+    expect(session.pending).toEqual(move);
+    expect(selection.message).toContain(`up to 2 damage (1 ${trigger}) before temporary HP absorption`);
+    expect(terrainHazardWarning(session, move)).toContain(`up to 2 damage (1 ${trigger}) before temporary HP absorption`);
+    expect(terrainHazardWarning(session, move)).toContain('This move cannot be undone.');
+    expect(terrainHazardWarning(session, ability)).toBe('');
+    const step = session.confirm();
+    assert(step);
+    expect(step.events).toContainEqual({ type: 'terrainHazardTriggered', unitId: 1, cell: { x, y: 0 }, trigger, damage: 2 });
+    session.finishPresentation(step.token);
+    expect(session.canUndoMove).toBe(false);
+    expect(session.preview(ability).ok).toBe(true);
+  });
+
+  it('rejects a lethal route without staging the ability and warns about the full-route maximum', () => {
+    const { state, catalog } = startMoveFixture({ 2: 'spikes', 3: 'spikes' }, spawns);
+    const weakened = { ...state, units: state.units.map(row => row.id === 1 ? { ...row, hp: 1 } : row) };
+    const session = new BattleSession(catalog, weakened, 0, undefined, true);
+    const rejection = { ok: false, reason: 'terrainHazardMoveFirst' };
+    expect(session.preparePlan(move, ability)).toEqual(rejection);
+    expect(session.confirmPlan()).toBeNull();
+    expect(session.state).toEqual(weakened);
+    expect(terrainHazardWarning(session, move)).toContain('up to 4 damage (1 crossing and 1 entry)');
+    assert(session.prepare(move).ok);
+    const step = session.confirm();
+    assert(step);
+    expect(step.events.filter(event => event.type === 'terrainHazardTriggered')).toHaveLength(1);
+    expect(step.events.some(event => event.type === 'abilityUsed')).toBe(false);
+    expect(step.after.outcome).toBe('playerLoss');
+    expect(unit(step.after, 1)).toMatchObject({ hp: 0, cell: { x: 2, y: 0 } });
+  });
+
+  it('allows a safe move-and-ability plan on a map containing hazards elsewhere', () => {
+    const { state, catalog } = startMoveFixture({ 5: 'spikes' }, spawns);
+    const session = new BattleSession(catalog, state, 0, undefined, true);
+    const selection = new BattleSelection(session);
+    expect(terrainHazardWarning(session, move)).toBe('');
+    expect(previewTacticalPlan(session.state, move, ability, catalog).ok).toBe(true);
+    selection.startPlan();
+    expect(selection.choosePlanDestination(move.to)).toBe(true);
+    selection.setAction('basic');
+    selection.selectCell({ x: 4, y: 0 });
+    expect(session.pendingPlan).toEqual({ move, ability });
   });
 });

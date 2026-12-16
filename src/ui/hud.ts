@@ -89,13 +89,14 @@ function hitPercent(bonus: number, armorClass: number): number {
 
 export function previewText(preview: ActionPreview): string {
   if (!preview.ok && preview.reason==='spikeGrowthMoveFirst') return 'Spike Growth crosses this route. Cancel the plan and choose Move to cross it separately.';
+  if (!preview.ok && preview.reason==='terrainHazardMoveFirst') return 'Terrain hazards affect this route. Cancel the plan and choose Move to cross it separately.';
   if (!preview.ok && preview.reason==='blockedBlastCenter') return 'Unavailable: choose an unobstructed battlefield tile';
   if (!preview.ok && preview.reason==='noVegetation') return 'Unavailable: choose a vegetated tile';
   if (!preview.ok && preview.reason==='noEntangleTargets') return 'Unavailable: no living units in the vegetated area';
   if (!preview.ok) return `Unavailable: ${displayName(preview.reason.replace(/([A-Z])/g,' $1'))}`;
   if ('path' in preview) return `Move ${preview.path.length-1} steps · cost ${preview.cost} · uses movement`+
     (preview.spikeCells ? ` · Warning: ${preview.spikeCells.length} Spike Growth tiles, 1d${SPIKE_GROWTH.die} piercing per tile; a failed Dexterity save (DC ${SPIKE_GROWTH.dc}) halves next move · Cannot undo` : '')+
-    (preview.hazardHits ? ` · Warning: terrain hazards deal ${terrainHazardDamageText(preview.hazardHits)} on this path · Cannot undo` : '');
+    (preview.hazardHits ? ` · Warning: terrain hazards can deal ${terrainHazardDamageText(preview.hazardHits)} on this path · Cannot undo` : '');
   if ('kind' in preview && preview.kind==='cureLightWounds') {
     const healing=preview.minimumHealing===preview.maximumHealing ? String(preview.maximumHealing) : `${preview.minimumHealing}–${preview.maximumHealing}`;
     return `Cure Light Wounds · Restore ${healing} HP · Uses action, keeps unused movement · Once per encounter`;
@@ -106,7 +107,7 @@ export function previewText(preview: ActionPreview): string {
       (preview.exposed ? ' (Reckless Exposure −2 AC)' : '');
     const breakdown = attackBonusText(preview.bonusBreakdown, preview.rapidShot ? ' (first roll only)' : ' (consumed on roll)');
     if (preview.charge) return `Reckless Charge · ${preview.charge.path.length-1} steps · Hit ${chance}% · attack ${accuracy} · damage ${preview.damage} (${preview.criticalDamage} critical) · uses movement and action · Reckless Exposure −2 AC even on a miss · Blood Frenzy +1 accuracy on HP damage (max +3)${breakdown}`+
-      (preview.charge.hazardHits ? ` · Warning: terrain hazards deal ${terrainHazardDamageText(preview.charge.hazardHits)} on the charge path` : '');
+      (preview.charge.hazardHits ? ` · Warning: terrain hazards can deal ${terrainHazardDamageText(preview.charge.hazardHits)} on the charge path` : '');
     if (preview.rapidShot) {
       const second = hitPercent(preview.rapidShot.followUpBonus, preview.armorClass);
       return `Arrow 1: ${chance}% to hit · Arrow 2: ${second}% to hit if the target survives` +
@@ -170,7 +171,7 @@ export function previewText(preview: ActionPreview): string {
   }
   if ('kind' in preview && preview.kind==='trippingStrike') return `Tripping Strike · d20 + ${preview.attackerPower} vs d20 + ${preview.defenderModifier}; ties resist · Prone: −4 AC vs melee until the target stands using its next move · no damage · uses action and 1 battle use`;
   if ('kind' in preview && preview.kind==='drivingBash') return `Driving Bash · d20 + ${preview.attackerPower} vs d20 + ${preview.defenderPower} · push to (${preview.push.to.x}, ${preview.push.to.y}) on a win`+
-    (preview.push.hazard ? ` · ${preview.push.hazard.damage} terrain hazard damage on entry` : '')+` · no damage · uses action`;
+    (preview.push.hazard ? ` · no direct damage · on a win, ${preview.push.hazard.damage} terrain hazard damage on entry (before temporary HP absorption)` : ' · no damage')+` · uses action`;
   if ('kind' in preview && preview.kind === 'taunt') return `Taunt · only target Fighter #${preview.sourceId} until target ends its next turn · uses action · no roll`;
   if ('kind' in preview && preview.kind === 'markTarget') return 'Mark Target · next player attack roll gains +2 accuracy and consumes Mark, including a miss · uses action · no damage or roll';
   if ('kind' in preview && (preview.kind === 'pinningShot' || preview.kind === 'frostSnare'))

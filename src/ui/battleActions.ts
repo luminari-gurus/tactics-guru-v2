@@ -215,7 +215,7 @@ export function spikeCrossingWarning(session:BattleSession,command:Command) {
 export function terrainHazardDamageText(hits:readonly TerrainHazardHit[]) {
   const {total,crossing,entry}=summarizeTerrainHazardHits(hits);
   const parts=[...(crossing?[`${crossing} crossing`]:[]),...(entry?[`${entry} entry`]:[])];
-  return `${total} damage (${parts.join(' and ')})`;
+  return `up to ${total} damage (${parts.join(' and ')}) before temporary HP absorption`;
 }
 
 /** Warn before committing a move across terrain hazard cells (issue #171).
@@ -224,7 +224,7 @@ export function terrainHazardWarning(session:BattleSession,command:Command) {
   if(command.type!=='move' || !Object.values(session.catalog.terrains).some(terrain=>terrain.hazard!==undefined))return '';
   const preview=previewMove(session.state,command,session.catalog);
   if(!preview.ok || !preview.hazardHits?.length)return '';
-  return `This path crosses ${preview.hazardHits.length} terrain hazard ${preview.hazardHits.length===1?'cell':'cells'} for ${terrainHazardDamageText(preview.hazardHits)}. This move cannot be undone.`;
+  return `This path has ${preview.hazardHits.length} terrain hazard ${preview.hazardHits.length===1?'cell':'cells'} that can deal ${terrainHazardDamageText(preview.hazardHits)}. This move cannot be undone.`;
 }
 
 export const FIREBALL_WARNING='Friendly fire: the blast hits allies or the caster. ';

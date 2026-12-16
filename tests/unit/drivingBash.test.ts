@@ -223,7 +223,8 @@ it('hazard geometry: a won push fires the destination entry hook and the preview
   const start=until(initial,1,catalog,log);
   const preview=previewAbility(start,bash,catalog); assert(preview.ok && 'kind' in preview && preview.kind==='drivingBash');
   expect(preview.push.hazard).toEqual({cell:{x:5,y:3},trigger:'entry',damage:2});
-  expect(previewText(preview)).toContain('2 terrain hazard damage on entry');
+  expect(previewText(preview)).toContain('no direct damage · on a win, 2 terrain hazard damage on entry (before temporary HP absorption)');
+  expect(previewText(preview)).not.toContain(' · no damage');
   const result=use(start,bash,catalog,log);
   const maxHp=catalog.enemies.goblin_grunt.stats.maxHp;
   expect(result.events).toEqual([
