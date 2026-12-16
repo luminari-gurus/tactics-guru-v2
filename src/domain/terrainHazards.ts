@@ -1,4 +1,4 @@
-import type { CellPosition, ContentCatalog, MapCell, MapRecord, TerrainHazard, TerrainHazardTrigger } from '../content/types';
+import type { CellPosition, ContentCatalog, MapRecord, TerrainHazard, TerrainHazardTrigger } from '../content/types';
 
 /** One resolved hazard hook: the tile, the lifecycle trigger that fired, and its fixed damage. */
 export type TerrainHazardHit = {
@@ -8,12 +8,35 @@ export type TerrainHazardHit = {
 };
 
 const tileKey = (cell: CellPosition): string => `${cell.x},${cell.y}`;
-function tileMap(map: MapRecord): Map<string, MapCell> {
-  return new Map(map.cells.map(cell => [tileKey(cell), cell] as const));
-}
-function hazardAt(cell: CellPosition, tiles: ReadonlyMap<string, MapCell>, catalog: ContentCatalog): TerrainHazard | null {
-  const tile = tiles.get(tileKey(cell));
-  return tile ? catalog.terrains[tile.terrainId].hazard ?? null : null;
+type HazardIndex = ReadonlyMap<string, TerrainHazard>;
+type MapHazards = WeakMap<MapRecord, HazardIndex | null>;
+// Content is immutable (as required by contentVersion). Key by both terrain
+// dictionary and map identity, not map ID: projections can reuse a map while
+// changing terrain definitions, or reuse an ID for a different layout.
+// Weak keys let discarded battle catalogs/maps be collected.
+const hazardIndexes = new WeakMap<ContentCatalog['terrains'], MapHazards | null>();
+
+function hazardsOnMap(map: MapRecord, catalog: ContentCatalog): HazardIndex | null {
+  const { terrains } = catalog;
+  let maps = hazardIndexes.get(terrains);
+  if (maps === undefined) {
+    maps = Object.values(terrains).some(terrain => terrain.hazard !== undefined) ? new WeakMap() : null;
+    hazardIndexes.set(terrains, maps);
+  }
+  // Ordinary catalogs do not carry any hazard metadata, so never scan tiles.
+  if (maps === null) return null;
+  let index = maps.get(map);
+  if (index === undefined) {
+    const hits = new Map<string, TerrainHazard>();
+    for (const cell of map.cells) {
+      const hazard = terrains[cell.terrainId].hazard;
+      if (hazard) hits.set(tileKey(cell), hazard);
+    }
+    // Cache the absence of hazards too, including unused optional terrain.
+    index = hits.size ? hits : null;
+    maps.set(map, index);
+  }
+  return index;
 }
 
 /**
@@ -23,10 +46,12 @@ function hazardAt(cell: CellPosition, tiles: ReadonlyMap<string, MapCell>, catal
  * A hazard-free path yields an empty list.
  */
 export function pathHazardHits(path: readonly CellPosition[], map: MapRecord, catalog: ContentCatalog): TerrainHazardHit[] {
-  const tiles = tileMap(map);
+  if (path.length < 2) return [];
+  const hazards = hazardsOnMap(map, catalog);
+  if (!hazards) return [];
   const hits: TerrainHazardHit[] = [];
   for (let index = 1; index < path.length; index++) {
-    const hazard = hazardAt(path[index], tiles, catalog);
+    const hazard = hazards.get(tileKey(path[index]));
     const trigger: TerrainHazardTrigger = index === path.length - 1 ? 'entry' : 'crossing';
     if (hazard?.triggers.includes(trigger)) hits.push({ cell: { ...path[index] }, trigger, damage: hazard.damage });
   }
@@ -37,6 +62,6 @@ export function pathHazardHits(path: readonly CellPosition[], map: MapRecord, ca
 export function endOfTurnHazard(unit: { readonly cell: CellPosition; readonly hp: number },
   map: MapRecord, catalog: ContentCatalog): TerrainHazardHit | null {
   if (unit.hp <= 0) return null;
-  const hazard = hazardAt(unit.cell, tileMap(map), catalog);
+  const hazard = hazardsOnMap(map, catalog)?.get(tileKey(unit.cell));
   return hazard?.triggers.includes('endOfTurn') ? { cell: { ...unit.cell }, trigger: 'endOfTurn', damage: hazard.damage } : null;
 }
