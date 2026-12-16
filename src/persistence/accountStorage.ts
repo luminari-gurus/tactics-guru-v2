@@ -8,15 +8,16 @@ import type { RunStorageAccess, RunStorageProvider } from './runStorage';
  * leaderboard-profile provider (#899) can be added without changing them. Async because that
  * provider is network-backed.
  */
-export type AccountStorageSource = 'local' | 'isolated';
-export type AccountLoad = { readonly ok: true; readonly inventory: AccountInventory; readonly from: 'primary' | 'backup' | 'empty' }
+export type AccountStorageSource = 'local' | 'isolated' | 'profile';
+export type AccountLoad = { readonly ok: true; readonly inventory: AccountInventory; readonly from: 'primary' | 'backup' | 'empty' | 'profile' }
   | { readonly ok: false; readonly reason: 'unavailable' | 'recoveryRequired' };
 export type AccountWrite = { readonly ok: true }
   | { readonly ok: false; readonly reason: 'unavailable' | 'recoveryRequired' | 'invalid' | 'changed' | 'uncertain' };
 export interface AccountStorage {
   readonly source: AccountStorageSource;
   load(): Promise<AccountLoad>;
-  /** Read-modify-write under the provider's lock. `update` must be pure; returning the same value writes nothing. */
+  /** Read-modify-write under the provider's lock. `update` must be pure; returning the same value writes nothing.
+   * An uncertain result may have committed: reload and reconcile before retrying a non-idempotent update. */
   mutate(update: (inventory: AccountInventory) => AccountInventory): Promise<AccountWrite>;
 }
 
@@ -42,7 +43,7 @@ function queueLock(): AccountLock {
   return action => { const run = tail.then(action, action); tail = run.catch(() => undefined); return run; };
 }
 
-function createAccountStorage(source: AccountStorageSource, provider: RunStorageProvider, lock: AccountLock): AccountStorage {
+function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, provider: RunStorageProvider, lock: AccountLock): AccountStorage {
   const read = (key: string): Slot => {
     try {
       const storage = provider(); if (!storage) return { status: 'unavailable', text: null };
@@ -53,9 +54,10 @@ function createAccountStorage(source: AccountStorageSource, provider: RunStorage
   };
   const inspect = () => ({ primary: read(ACCOUNT_INVENTORY_KEYS.primary), backup: read(ACCOUNT_INVENTORY_KEYS.backup) });
   type Review = ReturnType<typeof inspect>;
+  const unavailable = (review: Review) => review.primary.status === 'unavailable' || review.backup.status === 'unavailable';
   /** Missing everywhere is an empty account; any unreadable or unknown bytes fail closed and are left in place. */
   function select(review: Review): AccountLoad {
-    if (review.primary.status === 'unavailable' || review.backup.status === 'unavailable') return { ok: false, reason: 'unavailable' };
+    if (unavailable(review)) return { ok: false, reason: 'unavailable' };
     if (review.primary.status === 'invalid' || review.backup.status === 'invalid') return { ok: false, reason: 'recoveryRequired' };
     if (review.primary.status === 'valid') return { ok: true, inventory: review.primary.inventory, from: 'primary' };
     if (review.backup.status === 'valid') return { ok: true, inventory: review.backup.inventory, from: 'backup' };
@@ -77,9 +79,13 @@ function createAccountStorage(source: AccountStorageSource, provider: RunStorage
       // A no-op never creates, repairs or rotates anything.
       if (canonical(after) === canonical(loaded.inventory)) return { ok: true };
       const current = inspect();
+      // Missing and unreadable slots both carry null text; only a successful read can confirm absence.
+      if (unavailable(current)) return { ok: false, reason: 'unavailable' };
       if (current.primary.text !== review.primary.text || current.backup.text !== review.backup.text) return { ok: false, reason: 'changed' };
-      // Keep the last known good bytes as backup; only our two keys are ever written.
-      const backup = review.primary.status === 'valid' ? review.primary.text : review.backup.status === 'valid' ? review.backup.text : text;
+      // Preserve the previous inventory, including a missing save's logical empty inventory.
+      // A failed first primary write must not make the new grant visible through the backup.
+      const backup = review.primary.status === 'valid' ? review.primary.text : review.backup.status === 'valid' ? review.backup.text : encodeAccountInventory(emptyAccountInventory());
+      if (backup === null) return { ok: false, reason: 'invalid' };
       let attempted = false;
       try {
         const storage = provider(); if (!storage) return { ok: false, reason: 'unavailable' };

@@ -25,6 +25,7 @@ describe('local account storage', () => {
     expect(await store.mutate(inventory => inventory)).toEqual({ ok: true });
     expect(m.writes).toEqual([]);
     expect(await store.mutate(grant(5))).toEqual({ ok: true });
+    expect(m.data.get(ACCOUNT_INVENTORY_KEYS.backup)).toBe(encodeAccountInventory(emptyAccountInventory()));
     const first = m.data.get(ACCOUNT_INVENTORY_KEYS.primary);
     expect(await store.mutate(grant(3, dust))).toEqual({ ok: true });
     expect(m.data.get(ACCOUNT_INVENTORY_KEYS.backup)).toBe(first);
@@ -85,6 +86,74 @@ describe('local account storage', () => {
     expect(await createLocalAccountStorage(() => m, () => Promise.reject(Error('lock'))).load()).toEqual({ ok: false, reason: 'unavailable' });
     expect(m.writes).toEqual([]);
   });
+
+  it('fails closed when either previously missing slot becomes unreadable on the pre-write recheck', async () => {
+    for (const [from, target] of Object.entries(ACCOUNT_INVENTORY_KEYS)) {
+      const m = memory(), concurrent = grant(8)(emptyAccountInventory()), good = encodeAccountInventory(concurrent)!;
+      let reads = 0;
+      const access = { ...m, getItem(key: string) {
+        if (key === target && ++reads === 2) {
+          m.data.set(target, good);
+          throw Error('Transient read failure');
+        }
+        return m.getItem(key);
+      } };
+      const store = createLocalAccountStorage(() => access, direct);
+      expect(await store.mutate(grant(2))).toEqual({ ok: false, reason: 'unavailable' });
+      expect(m.writes).toEqual([]);
+      expect(m.data).toEqual(new Map([[target, good]]));
+      expect(await store.load()).toEqual({ ok: true, inventory: concurrent, from });
+    }
+  });
+
+  it('also refuses a readable change between the initial inspection and the recheck', async () => {
+    const m = memory(), good = encodeAccountInventory(grant(8)(emptyAccountInventory()))!;
+    let reads = 0;
+    const access = { ...m, getItem(key: string) {
+      if (key === ACCOUNT_INVENTORY_KEYS.primary && ++reads === 2) m.data.set(key, good);
+      return m.getItem(key);
+    } };
+    const store = createLocalAccountStorage(() => access, direct);
+    expect(await store.mutate(grant(2))).toEqual({ ok: false, reason: 'changed' });
+    expect(m.writes).toEqual([]);
+    expect(m.data.get(ACCOUNT_INVENTORY_KEYS.primary)).toBe(good);
+  });
+
+  it('keeps the previous empty inventory when the first primary write fails, so a reconciled retry grants only once', async () => {
+    const m = memory();
+    let failPrimary = true;
+    const access = { ...m, setItem(key: string, text: string) {
+      if (key === ACCOUNT_INVENTORY_KEYS.primary && failPrimary) throw Error('QuotaExceededError');
+      m.setItem(key, text);
+    } };
+    const store = createLocalAccountStorage(() => access, direct);
+    expect(await store.mutate(grant(5))).toEqual({ ok: false, reason: 'uncertain' });
+    expect(m.data.has(ACCOUNT_INVENTORY_KEYS.primary)).toBe(false);
+    expect(m.data.get(ACCOUNT_INVENTORY_KEYS.backup)).toBe(encodeAccountInventory(emptyAccountInventory()));
+    expect(await store.load()).toEqual({ ok: true, inventory: emptyAccountInventory(), from: 'backup' });
+    failPrimary = false;
+    expect(await store.mutate(grant(5))).toEqual({ ok: true });
+    expect(await store.load()).toEqual({ ok: true, inventory: grant(5)(emptyAccountInventory()), from: 'primary' });
+  });
+
+  it('remains uncertain if a successful primary write cannot be confirmed; reload reveals the committed inventory', async () => {
+    const m = memory();
+    let failConfirmation = false;
+    const access = { ...m, getItem(key: string) {
+      if (key === ACCOUNT_INVENTORY_KEYS.primary && failConfirmation) {
+        failConfirmation = false;
+        throw Error('Confirmation failed');
+      }
+      return m.getItem(key);
+    }, setItem(key: string, text: string) {
+      m.setItem(key, text);
+      if (key === ACCOUNT_INVENTORY_KEYS.primary) failConfirmation = true;
+    } };
+    const store = createLocalAccountStorage(() => access, direct);
+    expect(await store.mutate(grant(5))).toEqual({ ok: false, reason: 'uncertain' });
+    expect(m.data.get(ACCOUNT_INVENTORY_KEYS.backup)).toBe(encodeAccountInventory(emptyAccountInventory()));
+    expect(await store.load()).toEqual({ ok: true, inventory: grant(5)(emptyAccountInventory()), from: 'primary' });
+  });
 });
 
 describe('isolated account storage', () => {
@@ -113,7 +182,13 @@ describe('isolated account storage', () => {
 describe('provider selection', () => {
   const spies = () => {
     const local = vi.fn((): AccountStorage => createIsolatedAccountStorage().storage);
-    const profile = vi.fn((): AccountStorage => createIsolatedAccountStorage().storage);
+    const profile = vi.fn((): AccountStorage => {
+      const backing = createIsolatedAccountStorage().storage;
+      return { ...backing, source: 'profile', load: async () => {
+        const loaded = await backing.load();
+        return loaded.ok ? { ...loaded, from: 'profile' } : loaded;
+      } };
+    });
     return { local, profile };
   };
 
@@ -130,13 +205,16 @@ describe('provider selection', () => {
     }
   });
 
-  it('signed-out persistent sessions use local storage; signed-in never fall back to it', () => {
+  it('signed-out persistent sessions use local storage; signed-in never fall back to it', async () => {
     const entry = resolveAppEntry('/', '?game=dungeon'); expect(entry.persistent).toBe(true);
     let f = spies();
     expect(accountStorageForEntry(entry, { signedIn: false }, f)?.source).toBe('isolated');
     expect(f.local).toHaveBeenCalledOnce(); expect(f.profile).not.toHaveBeenCalled();
     f = spies();
-    accountStorageForEntry(entry, { signedIn: true }, f);
+    const profile = accountStorageForEntry(entry, { signedIn: true }, f);
+    assert(profile);
+    expect(profile.source).toBe('profile');
+    expect(await profile.load()).toEqual({ ok: true, inventory: emptyAccountInventory(), from: 'profile' });
     expect(f.profile).toHaveBeenCalledOnce(); expect(f.local).not.toHaveBeenCalled();
     f = spies();
     expect(accountStorageForEntry(entry, { signedIn: true }, { local: f.local })).toBeNull();
