@@ -16,8 +16,9 @@ import { afterEach, assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
 import { admitClassFeatCombatOption, inspectEarnedRangerL10TestParty, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
 import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
-import { decodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
-import { CLASS_FEAT_PROGRESSION_VERSION } from '../../src/domain/classFeatProgression';
+import { decodeClassFeatSave, encodeClassFeatSave } from '../../src/domain/classFeatSaveEnvelope';
+import { CLASS_FEAT_PROGRESSION_VERSION, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
+import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot, freshLocalDungeonFeatSnapshot } from '../../src/domain/localDungeonFeatEnvelope';
 import { hashCanonical } from '../../src/domain/contentIdentity';
 import type { HeroId } from '../../src/content/types';
 import { createIsolatedDungeonProvisioningStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
@@ -30,7 +31,28 @@ import { approachLocalFeatEncounter, descendLocalFeatJourney, playLocalFeatEncou
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
 const scope={mode:'local-dungeon',policy:CLASS_FEAT_PROGRESSION_VERSION,runId:'dev-party-test'} as const;
 
-async function earnRangerL10(chooseBarkskin?:(storage:LocalFeatStorage,grant:LocalFeatTestGrant)=>Promise<void>) {
+type PartyElement = ReturnType<typeof syntheticPartyDom>['body'];
+type InspectBytes = () => ReadonlyMap<string,string>;
+
+function rethrowBarkskinFailure(error:unknown,dialog:PartyElement,expectedRevision:number,inspectBytes:InspectBytes):never {
+  try {
+    if (error instanceof Error) {
+      const status=dialog.querySelector('.feat-picker')?.children.find(node=>node.getAttribute('role')==='status')?.textContent ?? null;
+      const state=decodeLocalDungeonFeatSnapshot(inspectBytes().get(DUNGEON_KEYS.primary),scope)?.snapshot;
+      const decoded=state && decodeClassFeatSave(state.featText,localDungeonFeatContext(scope,state));
+      const rangerBarkskin=decoded?.ok ? decoded.ledgers[1].picks.some(p=>p.earnedTier===8 && p.candidateId===BARKSKIN_CANDIDATE) : null;
+      const note='\nBarkskin fixture '+JSON.stringify({status,expectedRevision,currentRevision:state?.world.revision ?? null,rangerBarkskin});
+      // Vitest's JSON reporter prefers an already captured stack over the message.
+      const stack=error.stack;
+      error.message+=note;
+      if (stack) error.stack=stack+note;
+    }
+  } catch { /* Diagnostics must never replace the assertion. */ }
+  throw error;
+}
+
+async function earnRangerL10(chooseBarkskin?:(storage:LocalFeatStorage,grant:LocalFeatTestGrant,
+  expectedRevision:number,inspect:InspectBytes)=>Promise<void>) {
   vi.stubGlobal('navigator',{locks:{request:async(name:string,_:unknown,fn:(lock:object)=>unknown)=>await fn({name})}});
   const receipt=JSON.parse(readFileSync('tests/fixtures/encounters/mage-l8-seed73.json','utf8')) as {
     seed:number;choices:{candidateId:string;revision:number}[];
@@ -62,7 +84,7 @@ async function earnRangerL10(chooseBarkskin?:(storage:LocalFeatStorage,grant:Loc
   expect(prior.state.world.depth).toBe(6);
   expect(prior.state.party.map(hero=>hero.xp)).toEqual([0,1400,1400]);
   const atL8=prior;
-  if (chooseBarkskin) await chooseBarkskin(storage,grant);
+  if (chooseBarkskin) await chooseBarkskin(storage,grant,atL8.revision+1,inspectBytes);
   const resting=writer.read();assert(resting);
   expect(resting.revision).toBe(atL8.revision+(chooseBarkskin?1:0));
   const descending=descendLocalFeatJourney(resting.state);
@@ -133,7 +155,7 @@ it.each([[FAR_SHOT_CANDIDATE,'Far Shot','Cure Light Wounds'],[CURE_LIGHT_WOUNDS_
     const make=(tag:string)=>dom.document.createElement(tag) as unknown as HTMLElement;
     const root=make('main');dom.body.append(root as unknown as ReturnType<typeof dom.document.createElement>);
     const dialogs=new BattleDialogs(()=>{},()=>{});
-    const dialog=dialogs.element as unknown as InstanceType<typeof dom.ElementNode>;
+    const dialog=dialogs.element as unknown as PartyElement;
     const button=(id:string)=>dom.document.querySelector('#'+id);
     const view={root,dialogs,tools:make('div'),map:{root:make('section'),controlsRoot:make('div') as HTMLDivElement,
       render:vi.fn(),fitPendingViewport:vi.fn()}};
@@ -146,11 +168,15 @@ it.each([[FAR_SHOT_CANDIDATE,'Far Shot','Cure Light Wounds'],[CURE_LIGHT_WOUNDS_
       const option=options.find(row=>row.value===candidate);assert(option);
       option.checked=true;option.dispatchEvent(new Event('change'));
     };
-    const {storage,inspectBytes,writer,grant,final,atL8,postPickRoute}=await earnRangerL10(async(storage,grant)=>{
+    const {storage,inspectBytes,writer,grant,final,atL8,postPickRoute}=await earnRangerL10(async(storage,grant,expectedRevision,inspect)=>{
       const host=mountLocalDungeonFeatTestParty(view,storage,scope,grant);assert(host);
       select(BARKSKIN_CANDIDATE,[BARKSKIN_CANDIDATE,'class-feat:ranger:spike-growth','class-feat:ranger:pinning-shot','class-feat:ranger:rapid-shot','class-feat:ranger:entangle']);
       button('feat-picker-confirm')!.click();
-      await vi.waitFor(()=>expect(dialog.textContent).toContain('Learned Barkskin.'),{interval:10});
+      try {
+        await vi.waitFor(()=>expect(dialog.textContent).toContain('Learned Barkskin.'),{interval:10});
+      } catch (error) {
+        rethrowBarkskinFailure(error,dialog,expectedRevision,inspect);
+      }
       host.dispose();
     });
     const bytes=()=>[...inspectBytes()];
@@ -294,3 +320,32 @@ it.each([[FAR_SHOT_CANDIDATE,'Far Shot','Cure Light Wounds'],[CURE_LIGHT_WOUNDS_
     expect(await battle.finish(player)).toBe('stale');
     expect(witness.openNextEncounter(postPickRoute)).toBeNull();
 },20_000);
+
+it.each([false,true])('reports a failed Barkskin wait without changing the fixture (saved=%s)',saved=>{
+  const {body,document}=syntheticPartyDom();
+  const picker=document.createElement('section'), status=document.createElement('p');
+  picker.className='feat-picker';
+  status.setAttribute('role','status');
+  status.textContent='Saving your choice…';
+  picker.append(status);body.append(picker);
+  const fresh=freshLocalDungeonFeatSnapshot(scope.runId,73), revision=saved?2:1;
+  const party=fresh.party.map(hero=>hero.heroId==='ranger'?{...hero,xp:1400}:hero);
+  const picks=['mark-target','point-blank-shot','manyshot',...(saved?['barkskin']:[])].map((id,i)=>
+    ({earnedTier:2*(i+1),candidateId:'class-feat:ranger:'+id}));
+  const snapshot={...fresh,party,world:{...fresh.world,revision}};
+  const feats=encodeClassFeatSave(party.map(({heroId,xp})=>({...freshClassFeatLedger(heroId),xp,
+    picks:heroId==='ranger'?picks:[]})),localDungeonFeatContext(scope,snapshot));
+  assert(feats.ok);
+  const primary=encodeLocalDungeonFeatSnapshot({...snapshot,featText:feats.text},scope);assert(primary);
+  const {inspectBytes}=createIsolatedDungeonProvisioningStorage(new Map([[DUNGEON_KEYS.primary,primary]]));
+  const error=new Error('original failure'), stack=error.stack;
+  let caught:unknown;
+  try { rethrowBarkskinFailure(error,body,2,inspectBytes); }
+  catch (failure) { caught=failure; }
+  expect(caught).toBe(error);
+  const note='\nBarkskin fixture '+JSON.stringify({status:status.textContent,expectedRevision:2,currentRevision:revision,rangerBarkskin:saved});
+  expect(error.message).toBe('original failure'+note);
+  expect(error.stack).toBe(stack+note);
+  const after=inspectBytes();
+  expect(after.size===1 && after.get(DUNGEON_KEYS.primary)===primary).toBe(true);
+});
