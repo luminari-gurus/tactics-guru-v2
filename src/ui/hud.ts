@@ -26,7 +26,7 @@ import { mountBattleSoundControls } from './battleSoundControls';
 import { publicAssetUrl } from './publicAssetUrl';
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants';
 
-import { BATTLE_KEYS, CONE_OF_COLD_WARNING, FIREBALL_WARNING, ICE_STORM_WARNING, farShotNote, ownedAbilities, actionCommand, actionTargets, groundSpellCenters, friendlyFire, legalHasteStrike, isUiSelfTarget, terrainHazardDamageText, type Action } from './battleActions';
+import { BATTLE_KEYS, CONE_OF_COLD_WARNING, FIREBALL_WARNING, ICE_STORM_WARNING, farShotNote, ownedAbilities, actionCommand, actionTargets, groundSpellCenters, friendlyFire, legalHasteStrike, isUiSelfTarget, terrainHazardDamageText, turnEndHazardText, type Action } from './battleActions';
 import { mountCombatControlsPreference, type CombatSkin } from './combatControls';
 import { draughtsSpent } from '../domain/draughts';
 import { BattleTurnQueue } from './battleTurnQueue';
@@ -96,7 +96,8 @@ export function previewText(preview: ActionPreview): string {
   if (!preview.ok) return `Unavailable: ${displayName(preview.reason.replace(/([A-Z])/g,' $1'))}`;
   if ('path' in preview) return `Move ${preview.path.length-1} steps · cost ${preview.cost} · uses movement`+
     (preview.spikeCells ? ` · Warning: ${preview.spikeCells.length} Spike Growth tiles, 1d${SPIKE_GROWTH.die} piercing per tile; a failed Dexterity save (DC ${SPIKE_GROWTH.dc}) halves next move · Cannot undo` : '')+
-    (preview.hazardHits ? ` · Warning: terrain hazards can deal ${terrainHazardDamageText(preview.hazardHits)} on this path · Cannot undo` : '');
+    (preview.hazardHits ? ` · Warning: terrain hazards can deal ${terrainHazardDamageText(preview.hazardHits)} on this path · Cannot undo` : '')+
+    (preview.turnEndHazard ? ` · Warning: ${turnEndHazardText(preview.turnEndHazard,'move')}` : '');
   if ('kind' in preview && preview.kind==='cureLightWounds') {
     const healing=preview.minimumHealing===preview.maximumHealing ? String(preview.maximumHealing) : `${preview.minimumHealing}–${preview.maximumHealing}`;
     return `Cure Light Wounds · Restore ${healing} HP · Uses action, keeps unused movement · Once per encounter`;
@@ -141,7 +142,7 @@ export function previewText(preview: ActionPreview): string {
     const tiles=preview.cells.map(({x,y})=>`(${x}, ${y})`).join(', ');
     return `Solid Fog · tiles ${tiles} · both sides: double movement cost to enter, blocks sight into, out of or across the cloud beyond adjacent tiles · until the caster's initiative two rounds later · no damage or save · uses action and 1 battle use`;
   }
-  if ('kind' in preview && preview.kind==='dimensionDoor') return `Dimension Door · land at (${preview.to.x}, ${preview.to.y}) · Mage only · Ends the Mage’s turn · uses action and 1 battle use`;
+  if ('kind' in preview && preview.kind==='dimensionDoor') return `Dimension Door · land at (${preview.to.x}, ${preview.to.y}) · Mage only · Ends the Mage’s turn · uses action and 1 battle use`+(preview.turnEndHazard ? ` · Warning: ${turnEndHazardText(preview.turnEndHazard,'teleport')}` : '');
   if ('kind' in preview && preview.kind==='coneOfCold') {
     const allies=preview.targets.some(target=>target.side==='player');
     const tiles=preview.cells.map(({x,y})=>`(${x}, ${y})`).join(', ');
@@ -228,6 +229,7 @@ export function eventText(event: BattleEvent, name: (id:number)=>string): string
     case 'fireballBurst': return `${name(event.unitId)} rolls ${event.dice.join(' + ')} = ${event.damage} fire before saves`;
     case 'spikeGrowthCast': return `${name(event.unitId)} grows spikes on ${event.cells.length} tiles`;
     case 'spikeGrowthExpired': return 'Spike Growth expires';
+    case 'terrainHazardTriggered': return `${name(event.unitId)} triggers terrain hazard at (${event.cell.x}, ${event.cell.y}) on ${event.trigger==='endOfTurn'?'turn end':event.trigger} · ${event.damage} damage before temporary HP absorption`;
     case 'spikeGrowthTriggered': return `${name(event.unitId)} enters Spike Growth at (${event.cell.x}, ${event.cell.y}) · ${event.natural} piercing before adjustments`;
     case 'spikeGrowthSlowed': return `${name(event.unitId)} is slowed by Spike Growth through its next turn`;
     case 'spikeGrowthSlowExpired': return `${name(event.unitId)} is no longer slowed by Spike Growth`;
@@ -745,7 +747,7 @@ export class BattleHud {
       b.setAttribute('aria-pressed',String(b.dataset.action===action));
       b.querySelector('span')!.textContent=reason || (b.dataset.action==='move'?'Uses movement':needsMove?'Uses movement and action':'Uses action');
     });
-    this.root.querySelector('#battle-availability')!.textContent=locked || `${actor.hasMoved?'Movement spent. ':''}${actor.hasActed?'Action spent. ':''}Choose an action, then a target. Wait asks for confirmation if you can still move or have an unspent action.`;
+    this.root.querySelector('#battle-availability')!.textContent=locked || `${actor.hasMoved?'Movement spent. ':''}${actor.hasActed?'Action spent. ':''}Choose an action, then a target. Wait asks for confirmation if you can still move, have an unspent action, or will take terrain hazard damage.`;
     (this.root.querySelector('#battle-next') as HTMLButtonElement).disabled=!enabled;
     const review=this.root.querySelector<HTMLButtonElement>('#battle-review')!;
     review.disabled=!enabled || (!s.pending && !s.pendingPlan);

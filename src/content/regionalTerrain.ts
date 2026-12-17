@@ -34,9 +34,13 @@ const terrains = {
   ice: { id: 'ice', surfaceAssetId: 'asset:terrain_water', moveCost: 1, walkable: true, blocksLineOfSight: false },
   crystal: { id: 'crystal', surfaceAssetId: 'asset:terrain_rock', moveCost: 1, walkable: false, blocksLineOfSight: true },
   rubble: { id: 'rubble', surfaceAssetId: 'asset:terrain_rock', moveCost: 1, walkable: false, blocksLineOfSight: true },
-  // Legacy Quarry Shaft spike_trap parity: 2 damage on crossing/entry. Not projected into any
-  // profile yet; hazard-bearing layouts arrive with the versioned opt-in (issue #171 PR 4).
+  // Legacy Quarry Shaft spike_trap parity: 2 damage on crossing/entry. Projected
+  // only into the hazard-bearing quarry-v2 profile (issue #171 PR 4).
   spikes: { id: 'spikes', surfaceAssetId: 'asset:terrain_rock', moveCost: 1, walkable: true, blocksLineOfSight: false, hazard: { triggers: ['crossing', 'entry'], damage: 2 } },
+  // Legacy Ember lava parity as a crossing: 3 damage on crossing/entry/end of
+  // turn and 2 movement. Projected only into ember-wastes-v2; ember-wastes-v1
+  // keeps the impassable lava record above so earlier maps and saves are unchanged.
+  lava_flow: { id: 'lava_flow', surfaceAssetId: 'asset:terrain_lava', moveCost: 2, walkable: true, blocksLineOfSight: false, hazard: { triggers: ['crossing', 'entry', 'endOfTurn'], damage: 3 } },
 } as const satisfies Record<string, TerrainRecord>;
 type RegionalTerrain = keyof typeof terrains;
 
@@ -44,8 +48,10 @@ const profileTerrains: Partial<Record<GeneratedBattlefieldSource['profileVersion
   'wetlands-v1': ['mud'],
   'underdeep-caverns-v1': ['crystal', 'rubble'],
   'quarry-v1': ['rubble'],
+  'quarry-v2': ['rubble', 'spikes'],
   'graveyard-v1': ['rubble'],
   'ember-wastes-v1': ['ash', 'lava', 'rubble'],
+  'ember-wastes-v2': ['ash', 'lava_flow', 'rubble'],
   'winter-tundra-v1': ['snow', 'ice', 'rubble'],
   'storm-coast-v1': ['rubble'],
   'shattered-citadel-v1': ['rubble'],

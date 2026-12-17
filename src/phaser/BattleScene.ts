@@ -27,7 +27,7 @@ import { activeSolidFogCast, SOLID_FOG, solidFogSlotsRemaining, scopedSolidFogPr
 import { activeIceStormCells, ICE_STORM, scopedIceStormProfile } from '../domain/iceStorm';
 import { FIREBALL, scopedFireballProfile } from '../domain/fireball';
 import { activeSpikeGrowthCells } from '../domain/spikeGrowth';
-import { BATTLE_KEYS, friendlyFire, spikeCrossingWarning, terrainHazardWarning } from '../ui/battleActions';
+import { BATTLE_KEYS, friendlyFire, spikeCrossingWarning, terrainHazardWarning, terrainEndTurnWarning } from '../ui/battleActions';
 import { BattleRadial, clientPointFromCanvas } from '../ui/battleRadial';
 import { resolveCombatControlsSkin, watchCombatControls, type CombatSkin } from '../ui/combatControls';
 import { lightHaptic, type RadialSliceId } from '../ui/radialGesture';
@@ -454,10 +454,11 @@ ${selection.message}`,[
         };
         const movement = hasMoved ? null : previewMovement(reviewed, id, catalog);
         const canMove = movement?.ok && movement.cells.some(cell => cell.cost > 0);
-        if(!canMove && hasActed){accept();return;}
-        const remaining = !canMove ? 'has not acted' : hasActed ? 'still has movement' : 'still has movement and has not acted';
+        const hazard=terrainEndTurnWarning(session);
+        if(!canMove && hasActed && !hazard){accept();return;}
+        const remaining = !canMove ? hasActed ? '' : 'has not acted' : hasActed ? 'still has movement' : 'still has movement and has not acted';
         keepRadialDuringDialog=radial.mode==='tap';
-        dialogs.showChoices('End Turn?', `This unit ${remaining}. End turn anyway?`, [
+        dialogs.showChoices('End Turn?', [hazard,remaining ? `This unit ${remaining}. End turn anyway?` : 'End turn anyway?'].filter(Boolean).join(' '), [
           {id:'battle-end-turn-cancel',label:'Cancel',run:releaseRadial},
           {id:'battle-end-turn-confirm',label:'End Turn',run:accept},
         ],releaseRadial);

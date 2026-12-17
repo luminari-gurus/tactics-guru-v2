@@ -1,3 +1,4 @@
+import { previewTurnEndHazard } from './terrainHazards';
 import { planDimensionDoor, scopedDimensionDoorProfile } from './dimensionDoor';
 import { CONE_OF_COLD_RULES, coneFacing, planConeOfCold, rollConeOfCold, scopedConeOfColdProfile } from './coneOfCold';
 import { scopedCureLightWoundsProfile } from './cureLightWounds';
@@ -938,8 +939,10 @@ function checkedDimensionDoor(state:unknown,input:unknown,catalog:ContentCatalog
 
 export function previewDimensionDoor(state:unknown,input:unknown,catalog:ContentCatalog) {
   const checked=checkedDimensionDoor(state,input,catalog); if (!checked.ok) return checked;
-  const {command,plan}=checked;
-  return {...plan,kind:'dimensionDoor',command} as const;
+  const {command,plan,snapshot}=checked;
+  const caster=snapshot.units.find(u=>u.id===command.unitId)!;
+  const turnEndHazard=previewTurnEndHazard(caster,plan.to,catalog.maps[snapshot.mapId],catalog);
+  return {...plan,kind:'dimensionDoor',command,...(turnEndHazard?{turnEndHazard}:{})} as const;
 }
 
 function resolveDimensionDoor(state:unknown,input:unknown,catalog:ContentCatalog):CommandResult {

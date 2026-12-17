@@ -63,6 +63,26 @@ describe('battle log', () => {
     expect(filterBattleLog(entries, 'all')).toBe(entries);
   });
 
+  it('retains crossing, entry and end-of-turn terrain hazards in visible/filterable and exported logs', () => {
+    const log = new BattleLog(fighterTurn,false,displayName,eventText);
+    const cell={x:2,y:1};
+    const triggers=['crossing','entry','endOfTurn'] as const;
+    const hits=triggers.map(trigger=>({type:'terrainHazardTriggered',unitId:fighter.id,cell,trigger,damage:3} as const));
+    log.append(fighterTurn,[{type:'moved',unitId:fighter.id,path:[fighter.cell,cell]},hits[0],hits[1]]);
+    log.append({...fighterTurn,commandCount:1},[hits[2],{type:'defeated',unitId:fighter.id},{type:'battleEnded',outcome:'playerLoss'}]);
+    const snapshot=log.snapshot();
+    const entries=filterBattleLog(snapshot.entries,'damageHealing').filter(e=>e.type==='terrainHazardTriggered');
+    expect(entries.map(e=>e.result)).toEqual(triggers.map(trigger=>({cell,trigger,damage:3})));
+    expect(entries.map(e=>e.context.action.type)).toEqual(['move','move','endTurn']);
+    for(const [i,trigger] of triggers.entries()) {
+      expect(entries[i].text).toContain(`terrain hazard at (2, 1) on ${trigger==='endOfTurn'?'turn end':trigger}`);
+      expect(entries[i].text).toContain('3 damage before temporary HP absorption');
+    }
+    const parsed=JSON.parse(serializeBattleLog(snapshot,build,initial.versions));
+    expect(parsed.groups.flatMap((g:{entries:BattleEvent[]})=>g.entries).filter((e:BattleEvent)=>e.type==='terrainHazardTriggered'))
+      .toEqual(entries.map(({context:_,...e})=>e));
+  });
+
   it('keeps 40 events in a long battle and retains the context of a partial first action', () => {
     const log = new BattleLog(fighterTurn, false, displayName, eventText);
     const opening = log.snapshot();

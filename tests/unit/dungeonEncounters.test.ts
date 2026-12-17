@@ -2,7 +2,8 @@ import { assert, expect, it, vi } from 'vitest';
 import { dungeonBattleCatalog, dungeonEncounterCatalog, dungeonEncounterCatalogIdentity, hobgoblinDungeonBattleCatalog, hobgoblinDungeonEncounterCatalog, readDungeonEncounterCatalog, ENCOUNTER_KINDS } from '../../src/content/dungeonEncounters';
 import { desertRunCatalog } from '../../src/content/desertCatalog';
 import { CONTENT_BOUNDS, ENEMY_IDS, HERO_IDS } from '../../src/content/constants';
-import { ENDLESS_SCALING_POLICY, ENEMY_SCALING_POLICY, PARTY_SCALING_POLICY, EXPANDED_ENCOUNTER_POLICY, FULL_BIOME_ENCOUNTER_POLICY, dungeonBiome, encounterBattleCatalog, readDungeonEncounterSelection, encounterSelectionSeed, projectDungeonEnemies, scaleEnemyStat, selectDungeonEncounter } from '../../src/domain/dungeonEncounters';
+import { ENDLESS_SCALING_POLICY, ENEMY_SCALING_POLICY, PARTY_SCALING_POLICY, EXPANDED_ENCOUNTER_POLICY, FULL_BIOME_ENCOUNTER_POLICY, BERSERKER_ENCOUNTER_POLICY, CURRENT_DUNGEON_ENCOUNTER_POLICY, HAZARD_ENCOUNTER_POLICY, dungeonBiome, encounterBattleCatalog, readDungeonEncounterSelection, encounterSelectionSeed, projectDungeonEnemies, scaleEnemyStat, selectDungeonEncounter } from '../../src/domain/dungeonEncounters';
+import { generatedBattlefieldSources } from '../../src/content/battlefieldTypes';
 import { resolveBattlefield, layoutSeed } from '../../src/domain/battlefield';
 import { createBattle } from '../../src/domain/turns';
 import * as encounterRules from '../../src/domain/dungeonEncounters';
@@ -12,7 +13,9 @@ import { freshExploration } from '../../src/domain/exploration';
 import { seedRng } from '../../src/domain/rng';
 import { battleCatalog } from '../../src/content/catalog';
 import { authoredEncounters, runCatalog } from '../../src/content/encounters';
-import { expandedDungeonBattleCatalog, expandedDungeonEncounterCatalog, fullBiomeDungeonBattleCatalog, fullBiomeDungeonEncounterCatalog } from '../../src/content/expandedDungeonEncounters';
+import { expandedDungeonBattleCatalog, expandedDungeonEncounterCatalog, fullBiomeDungeonBattleCatalog, fullBiomeDungeonEncounterCatalog, berserkerEncounterIdentity, hazardEncounterCatalog, hazardEncounterIdentity } from '../../src/content/expandedDungeonEncounters';
+import { berserkerBattleContent } from '../../src/content/quarryFamily';
+import { skeletonArcherBattleContent } from '../../src/content/graveyardFamily';
 import { validateContent } from '../../src/content/validate';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { BIOMES, EXPANDED_BIOMES } from '../../src/map/biomes';
@@ -314,3 +317,59 @@ it('starts and restores a battle whose scaled enemies exceed the authored HP lim
     fixture.mockRestore();
   }
 });
+
+it('opts Quarry and Ember Wastes into hazard profiles on the shared selection stream', () => {
+  expect(CURRENT_DUNGEON_ENCOUNTER_POLICY).toBe(HAZARD_ENCOUNTER_POLICY);
+  const content = berserkerBattleContent(skeletonArcherBattleContent(fullBiomeDungeonBattleCatalog));
+  const checked = readDungeonEncounterCatalog(hazardEncounterCatalog, content);
+  assert(checked.ok, JSON.stringify(checked));
+  expect(hazardEncounterIdentity).not.toBe(berserkerEncounterIdentity);
+  const found = new Set<string>();
+  for (let seed = 0; seed < 128; seed++) for (const depth of [1, 2, 3]) for (let slot = 0; slot < 3; slot++) {
+    const biome = dungeonBiome(seed, depth, BERSERKER_ENCOUNTER_POLICY);
+    expect(dungeonBiome(seed, depth, HAZARD_ENCOUNTER_POLICY)).toBe(biome);
+    const prior = selectDungeonEncounter(seed, depth, slot, BERSERKER_ENCOUNTER_POLICY);
+    const current = selectDungeonEncounter(seed, depth, slot, HAZARD_ENCOUNTER_POLICY);
+    const { encounter: pe, ...ps } = prior;
+    const { encounter: ce, ...cs } = current;
+    expect(cs).toEqual({ ...ps, policy: HAZARD_ENCOUNTER_POLICY, catalogIdentity: hazardEncounterIdentity });
+    expect(ce.id).toBe(pe.id); expect(ce.roster).toEqual(pe.roster);
+    // Only the two hazard biomes change source; every other pool stays byte-identical.
+    if (biome === 'quarry' || biome === 'ember-wastes') {
+      expect(ce.source).toEqual(biome === 'quarry' ? generatedBattlefieldSources['quarry-v2'] : generatedBattlefieldSources['ember-wastes-v2']);
+      found.add(biome);
+    } else expect(ce.source).toEqual(pe.source);
+  }
+  expect([...found].sort()).toEqual(['ember-wastes', 'quarry']);
+}, 30_000);
+
+it('round-trips v10 selections, pins them against v9 and keeps v9 battle content hazard-free', () => {
+  const profiles = {
+    quarry: { v1: 'quarry-v1', v2: 'quarry-v2' },
+    'ember-wastes': { v1: 'ember-wastes-v1', v2: 'ember-wastes-v2' },
+  } as const;
+  const seedFor = (biome: keyof typeof profiles) => {
+    for (let seed = 0; seed < 256; seed++) for (const depth of [1, 2, 3]) {
+      if (dungeonBiome(seed, depth, HAZARD_ENCOUNTER_POLICY) === biome) return { seed, depth };
+    }
+    throw Error(`No ${biome} seed`);
+  };
+  for (const biome of Object.keys(profiles) as (keyof typeof profiles)[]) {
+    const { seed, depth } = seedFor(biome);
+    const selection = selectDungeonEncounter(seed, depth, 0, HAZARD_ENCOUNTER_POLICY);
+    expect(selection.encounter.source).toEqual(generatedBattlefieldSources[profiles[biome].v2]);
+    expect(readDungeonEncounterSelection(selection, depth, 0, biome, HAZARD_ENCOUNTER_POLICY)).toEqual(selection);
+    const prior = selectDungeonEncounter(seed, depth, 0, BERSERKER_ENCOUNTER_POLICY);
+    expect(prior.encounter.source).toEqual(generatedBattlefieldSources[profiles[biome].v1]);
+    expect(readDungeonEncounterSelection(prior, depth, 0, biome, BERSERKER_ENCOUNTER_POLICY)).toEqual(prior);
+    // Policies stay pinned: neither selection reads under the other's policy.
+    expect(readDungeonEncounterSelection({ ...selection, policy: BERSERKER_ENCOUNTER_POLICY }, depth, 0, biome, BERSERKER_ENCOUNTER_POLICY)).toBeNull();
+    expect(readDungeonEncounterSelection({ ...prior, policy: HAZARD_ENCOUNTER_POLICY }, depth, 0, biome, HAZARD_ENCOUNTER_POLICY)).toBeNull();
+    const v10 = encounterBattleCatalog(selection);
+    const hazardTerrain = biome === 'quarry' ? v10.terrains.spikes : v10.terrains.lava_flow;
+    expect(hazardTerrain?.walkable).toBe(true);
+    expect(hazardTerrain?.hazard).toBeDefined();
+    const v9 = encounterBattleCatalog(prior);
+    expect(Object.values(v9.terrains).some(terrain => terrain.hazard !== undefined)).toBe(false);
+  }
+}, 30_000);
