@@ -1,5 +1,5 @@
 import type { AssetId, ContentCatalog, MapId } from '../content/types';
-import { tileDepth, type Tile } from './iso';
+import { projectTile, tileDepth, type Bounds, type Tile } from './iso';
 
 export const OCCUPANT_LAYER = 2.5;
 export type DesertLandmark = 'sandstone' | 'cactus';
@@ -29,4 +29,23 @@ export function buildBoardPresentation(catalog: ContentCatalog, mapId: MapId) {
     };
   });
   return { tiles, occupants };
+}
+
+/** Like canopy fading, use the projected solid artwork bounds, not the ground tile.
+ * A shadow or grid edge alone is not an occluding obstacle. */
+export function landmarkOccludes(
+  tile: Tile & { depth: number; desertLandmark?: DesertLandmark },
+  unit: { depth: number; art: Bounds },
+): boolean {
+  if (!tile.desertLandmark || tile.depth <= unit.depth) return false;
+  const point = projectTile(tile);
+  // Match the solid forms in drawDesertLandmark; omit the translucent shadow.
+  const regions = tile.desertLandmark === 'cactus'
+    ? [{ left: -6, right: 6, top: -30, bottom: 6 },
+      { left: -17, right: 18, top: -20, bottom: -3 }]
+    : [{ left: -24, right: 26, top: -23, bottom: 13 }];
+  return regions.some(bounds => point.x + bounds.left < unit.art.right
+    && point.x + bounds.right > unit.art.left
+    && point.y + bounds.top < unit.art.bottom
+    && point.y + bounds.bottom > unit.art.top);
 }
