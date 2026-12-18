@@ -3,7 +3,7 @@ import { battleCatalog } from '../../src/content/catalog';
 import { desertRunCatalog } from '../../src/content/desertCatalog';
 import { battlefieldEncounters } from '../../src/content/encounters';
 import { resolveBattlefield } from '../../src/domain/battlefield';
-import { buildBoardPresentation } from '../../src/geometry/boardPresentation';
+import { buildBoardPresentation, landmarkOccludes } from '../../src/geometry/boardPresentation';
 import { orderTiles, projectTile, tileDepth } from '../../src/geometry/iso';
 import { pickTile, screenToBoard } from '../../src/geometry/picking';
 
@@ -72,4 +72,18 @@ it('draws both desert landmarks on existing rock cells with stable, seed-depende
   });
   expect(layouts[0]).toEqual(layouts[2]);
   expect(layouts[0]).not.toEqual(layouts[1]);
+});
+
+describe('landmark occlusion', () => {
+  it.each(['sandstone', 'cactus'] as const)('only fades a foreground %s overlapping unit art', desertLandmark => {
+    const tile = { x: 3, y: 3, elevation: 0, depth: 100, desertLandmark };
+    const { x, y } = projectTile(tile);
+    const art = { left: x - 4, right: x + 4, top: y - 25, bottom: y - 10 };
+    expect(landmarkOccludes(tile, { depth: 99, art })).toBe(true);
+    expect(landmarkOccludes(tile, { depth: 100, art })).toBe(false);
+    expect(landmarkOccludes(tile, { depth: 101, art })).toBe(false);
+    expect(landmarkOccludes(tile, { depth: 99, art: { ...art, left: x + 27, right: x + 40 } })).toBe(false);
+    expect(landmarkOccludes(tile, { depth: 99, art: { ...art, top: y + 14, bottom: y + 20 } })).toBe(false);
+    expect(landmarkOccludes({ ...tile, elevation: 2 }, { depth: 99, art })).toBe(false);
+  });
 });
