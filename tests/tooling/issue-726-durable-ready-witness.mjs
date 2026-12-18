@@ -190,6 +190,7 @@ try {
   // Stage each current active source from a legal prefix starting at the
   // exact contact above. Only the last command and terminal state are
   // durably written in each branch of the witness.
+  let defeatedBackup;
   for(const phase of ['ready','defeat']) {
     const terminalProof=await first.evaluate(async ({request,primary,contactText,phase})=>{
       const module=await import('/tests/helpers/issue726DurableContact.ts');
@@ -241,6 +242,9 @@ try {
     assert.equal(restored?.world.phase,phase);
     const floor=restored.world.floors[0];
     if(phase==='defeat') {
+      assert.equal(restored.world.id,id);
+      assert.equal(restored.world.seed,seed);
+      defeatedBackup={label:'tagged defeat',text:afterTerminal[primary],expected:{runId:id,seed,...terminalProof.after}};
       assert.deepEqual(restored.party.map(hero=>[hero.xp,hero.hp]),[[0,0],[0,0],[0,0]]);
       assert.deepEqual(floor.exploration.cleared,[]);
       assert.equal(floor.loot,undefined);
@@ -270,10 +274,11 @@ try {
   const candidates=await first.evaluate(async ({id,seed,steps})=>{
     const {planFreshReady}=await import('/tests/helpers/issue726DurableReady.ts');
     const {planFixtureReadyApproach}=await import('/tests/helpers/issue726DurableContact.ts');
+    const {planIncompatibleReadyBackups}=await import('/tests/helpers/issue726DurableBackup.ts');
     const {text,...expected}=planFreshReady(id,seed);
     const newer=planFixtureReadyApproach(id,seed,steps);
     if(newer.revision<=expected.revision) throw Error('Need a newer canonical primary');
-    return {older:text,newer:newer.text,expected};
+    return {older:text,newer:newer.text,expected,incompatible:planIncompatibleReadyBackups(id,seed)};
   },entry);
   const stage=async records=>first.evaluate(records=>{
     localStorage.clear();
@@ -331,6 +336,19 @@ try {
   assert.equal(await tryBackup(first),'ended'); // Receipt appeared after review.
   assert.equal(await reviewBackup(second),false);
   assert.deepEqual(await keys(first),ended);
+  // Both incompatible ready saves pass their own complete slot readers with
+  // matching identity/revision/digest. The real tagged defeat also passes
+  // the tagged reader, but review must reject its phase.
+  assert(defeatedBackup);
+  assert.deepEqual(candidates.incompatible.map(candidate=>candidate.label),['ordinary ready','DEV format-1 ready']);
+  for(const candidate of [...candidates.incompatible,defeatedBackup]){
+    const records={[backup]:candidate.text};
+    await stage(records);
+    assert.equal(await reviewBackup(first,candidate.expected),false,candidate.label);
+    assert.equal(await tryBackup(first),'closed',candidate.label);
+    assert.deepEqual(await keys(first),records,candidate.label);
+  }
+  // Preserve the original foreign active and isolated ledger cases.
   for(const old of [fixtureBytes('legacy-capped-active-dungeon.json'),fixtureBytes('class-feats-local-dungeon-v1.json')]){
     await stage({[backup]:old});
     const digest=await first.evaluate(async old=>(await import('/src/domain/contentIdentity.ts')).hashCanonical(old),old);
@@ -338,7 +356,7 @@ try {
     assert.equal(await tryBackup(second),'closed');
     assert.deepEqual(await keys(first),{[backup]:old});
   }
-  process.stdout.write('Disposable Chromium backup witness passed: newer primary protected, stale/ended/lock/legacy denied, exact tagged backup-only remains unpromoted.\n');
+  process.stdout.write('Disposable Chromium backup witness passed: newer primary protected, stale/ended/lock/ordinary/DEV/non-ready denied, exact tagged backup-only remains unpromoted.\n');
 
 } finally {
   await browser?.close();
