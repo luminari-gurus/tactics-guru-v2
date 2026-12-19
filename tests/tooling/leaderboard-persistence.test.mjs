@@ -141,6 +141,8 @@ test('a conflicting rollover does not shorten its predecessor', async t => {
 test('migration CLI publishes a successor from environment without changing issued v1 pins', async t => {
   const database = join(await temporary(t), 'prior-schema.sqlite');
   const previous = new DatabaseSync(database);
+  // Commit the historical fixture once before the real migration opens it.
+  previous.exec('BEGIN');
   for (const migration of leaderboardMigrations.slice(0, 8)) previous.exec(migration);
   previous.exec('PRAGMA user_version = 8');
   previous.prepare('INSERT INTO rulesets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
@@ -150,6 +152,7 @@ test('migration CLI publishes a successor from environment without changing issu
   );
   previous.exec(`INSERT INTO player_profiles (id, issuer, subject, created_at) VALUES ('player', 'issuer', 'subject', 1000);
     INSERT INTO ranked_attempts VALUES ('first', 'player', 'old-key', 'ranked-dungeon-v1', 42, 'open', 2000, NULL);`);
+  previous.exec('COMMIT');
   previous.close();
   const env = {
     ...process.env, LEADERBOARD_DB_PATH: database, LEADERBOARD_BOARD_RULESET: rankedDungeonV2.id,
@@ -174,6 +177,7 @@ test('migration CLI publishes a successor from environment without changing issu
 test('upgrades schema 5 with verified results and rejects opening a future schema', async t => {
   const database = join(await temporary(t), 'upgrade.sqlite');
   const old = new DatabaseSync(database);
+  old.exec('BEGIN');
   for (const migration of leaderboardMigrations.slice(0, 5)) old.exec(migration);
   old.exec(`PRAGMA user_version = 5;
     INSERT INTO player_profiles VALUES ('prior-owner', 'issuer', 'subject', 'Test', 'test', 42);
@@ -182,6 +186,7 @@ test('upgrades schema 5 with verified results and rejects opening a future schem
     INSERT INTO ranked_attempts VALUES ('prior-run', 'prior-owner', 'prior-key', 'prior-board', 42, 'finished', 100);
     INSERT INTO ranked_finish_jobs (run_id, digest, received_at, status) VALUES ('prior-run', 'replay-digest', 150, 'verified');
     INSERT INTO ranked_results VALUES ('prior-run', 'prior-owner', 'prior-board', 1, 3, 151, 'state-digest');`);
+  old.exec('COMMIT');
   old.close();
 
   const upgraded = new LeaderboardStore(database);
@@ -318,10 +323,12 @@ test('migration preserves deletion markers from schema 6', async t => {
   const subject = 'removed-profile';
   const digest = createHash('sha256').update(JSON.stringify([issuer, subject])).digest('hex');
   const sql = new DatabaseSync(filename);
+  sql.exec('BEGIN');
   for (const migration of leaderboardMigrations.slice(0, 6)) sql.exec(migration);
   sql.exec('PRAGMA user_version = 6');
   sql.prepare("INSERT INTO player_profiles (id, issuer, subject, created_at, deleted_at) VALUES (?, 'deleted', ?, 1, 2)")
     .run(randomUUID(), digest);
+  sql.exec('COMMIT');
   sql.close();
 
   const upgraded = new LeaderboardStore(filename);
