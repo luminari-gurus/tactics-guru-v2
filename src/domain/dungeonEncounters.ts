@@ -11,6 +11,7 @@ import { canonical, hashJson, rulesContent } from './contentIdentity';
 import { rollDie, seedRng } from './rng';
 import { battlefieldEncounters } from '../content/encounters';
 import { hasShape } from './validation';
+import { resolveBattlefield } from './battlefield';
 import { BIOMES, EXPANDED_BIOMES } from '../map/biomes';
 import {
   expandedDungeonBattleCatalog, expandedDungeonEncounterCatalog, expandedDungeonEncounterIdentity, expandedEncounterBattleCatalog,
@@ -106,6 +107,24 @@ export function encounterBattleCatalog(selection: EncounterSelection): ContentCa
   return selection.policy === DUNGEON_ENCOUNTER_POLICY && selection.mapId === 'hobgoblin_formation'
     ? hobgoblinDungeonBattleCatalog : dungeonBattleCatalog;
 }
+/** Only registered pairings can supply practice content. Never accept map or spawn data from storage. */
+const current = expandedPolicies[CURRENT_DUNGEON_ENCOUNTER_POLICY];
+export const bestiaryCompositions = current.catalog.compositions;
+export function practiceArena(id: string) {
+  const composition = bestiaryCompositions.find(c => c.id === id);
+  const choice = current.catalog.pools.flatMap(pool => pool.maps).find(map => map.compositionIds.includes(id));
+  if (!composition || !choice) return null;
+  const checked = readBattlefieldEncounter({
+    id: `encounter:${choice.id}`, source: choice.source, roster: composition.roster,
+  }, current.content);
+  if (!checked.ok) return null;
+  const content = expandedBattleCatalog(checked.encounter, current.content);
+  const resolved = resolveBattlefield(checked.encounter, 1, content);
+  if (!resolved.ok) return null;
+  const map = resolved.map;
+  return { mapId: map.id, catalog: { ...content, maps: { [map.id]: map } } };
+}
+
 /**
  * Additional pin for the L10 playtest only, not a replacement for existing
  * encounter identities. Enumerate legal registry pairings, not sampled seeds.

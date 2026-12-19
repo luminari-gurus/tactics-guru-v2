@@ -2,7 +2,7 @@ import { DIMENSION_DOOR, scopedDimensionDoorProfile } from '../domain/dimensionD
 import { CONE_OF_COLD, scopedConeOfColdProfile } from '../domain/coneOfCold';
 import { playSpringAttack, springAttackFrames } from './springAttackPlayback';
 import { showSpringAttackReview } from '../ui/springAttackReview';
-import { routeHref } from '../app/routes';
+import { bestiaryHref, routeHref } from '../app/routes';
 import { testingProgress } from '../ui/testingProgress';
 import { enemyThreats, type Threat } from '../domain/threat';
 import { progressionLabel } from '../domain/progression';
@@ -13,6 +13,7 @@ import type { AbilityId, CellPosition, ContentCatalog, MapId } from '../content/
 import { BattleSession, type Presentation } from '../app/BattleSession';
 import { previewMove, previewMovement } from '../domain/grid';
 import { measurements, setBattleAudioDiagnostics } from '../diagnostics/browser';
+import type { BattleState } from '../domain/types';
 import type { Point, BoardRegion } from '../geometry/iso';
 import { BattleHud, unitFeedback } from '../ui/hud';
 import { BattleDialogs } from '../ui/dialogs';
@@ -57,6 +58,7 @@ function focusBattlePanel(): void {
 export interface BattleVariant {
   readonly catalog: unknown;
   readonly mapId: MapId;
+  readonly practice?: { readonly id: string; readonly initial: BattleState };
   readonly style?: BoardStyle & { readonly background?: string };
 }
 export class BattleScene extends Phaser.Scene {
@@ -85,17 +87,26 @@ export class BattleScene extends Phaser.Scene {
     let modalTransition=()=>{};
     const dialogs=new BattleDialogs(()=>modalTransition(),()=>this.requestRestart(),focusBattlePanel);
     const outcomeKey=crypto.randomUUID();
-    const session=new BattleSession(catalog,this.variant?.mapId??FIRST_BATTLE_MAP_ID,this.testingSeed,()=>{
-      if(session.state.outcome!=='ongoing')track('battle_outcome',{route:'battle',phase:'ended',outcome:session.state.outcome==='playerWin'?'victory':'defeat'},outcomeKey);
-    });
-    track('battle_started',{route:'battle',phase:session.phase});
+    const practice=this.variant?.practice;
+    const session=practice ? new BattleSession(catalog,practice.initial,practice.initial.seed,undefined,true)
+      : new BattleSession(catalog,this.variant?.mapId??FIRST_BATTLE_MAP_ID,this.testingSeed,()=>{
+        if(session.state.outcome!=='ongoing')track('battle_outcome',{route:'battle',phase:'ended',outcome:session.state.outcome==='playerWin'?'victory':'defeat'},outcomeKey);
+      });
+    if(!practice)track('battle_started',{route:'battle',phase:session.phase});
     const tools=document.querySelector<HTMLElement>('#battle-persistence')!;
     const notice=testingProgress('battle');
-    const menu=menuReturnLink();tools.hidden=false;tools.replaceChildren(notice,menu);
+    const menu=menuReturnLink();
+    if(practice) {
+      notice.textContent='Practice only. No rewards or scores. Reload starts over.';
+      menu.textContent='Back to Bestiary';
+      menu.href=bestiaryHref(practice.id,import.meta.env.BASE_URL);
+    }
+    tools.hidden=false;tools.replaceChildren(notice,menu);
     this.restartAction=()=>{
       if(dialogs.open)return;
       const restart = () => {
-        this.testingSeed=(this.testingSeed+1)>>>0;this.status('loading');this.scene.restart();
+        if(!practice)this.testingSeed=(this.testingSeed+1)>>>0;
+        this.status('loading');this.scene.restart();
       };
       if (this.variant || location.pathname.replace(/\/+$/, '') !== routeHref('menu',import.meta.env.BASE_URL).replace(/\/+$/, '') ||
         new URLSearchParams(location.search).get('game') !== 'battle' || session.phase === 'ended') {
@@ -201,7 +212,7 @@ export class BattleScene extends Phaser.Scene {
         } else {
           dialogs.showChoices(clip.title, 'Battle complete. Restart for a fresh battle.', [
             { id: 'dialog-restart', label: 'Restart battle', run: () => this.requestRestart() },
-            ...(returnToMenu ? [{ id: 'save-main-menu', label: 'Main menu', run: returnToMenu }] : []),
+            ...(returnToMenu ? [{ id: 'save-main-menu', label: this.variant?.practice ? 'Back to Bestiary' : 'Main menu', run: returnToMenu }] : []),
           ], () => {});
         }
       }
