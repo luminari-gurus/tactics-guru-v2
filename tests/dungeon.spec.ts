@@ -1541,6 +1541,11 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
  });
  const mounts=()=>page.evaluate(()=>Reflect.get(window,'dungeonStartupMounts') as string[]);
  const menu=page.locator('#main-menu'),map=page.locator('#dungeon-map'),game=page.locator('#game');
+ // The accepted dungeon snapshot can precede the deferred Phaser scene on both entry and resume.
+ const expectPlayerBattle=async()=>{
+  await expect(game).toHaveAttribute('data-ready','true',{timeout:15_000});
+  await expect(game).toHaveAttribute('data-phase','player');
+ };
  const resume=page.getByRole('button',{name:'Continue',exact:true});
  await page.goto('./');
  await expect(menu).toBeVisible();await expect(resume).toBeDisabled();
@@ -1566,7 +1571,7 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
  expect(await page.locator('#dungeon-screen').evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
  await page.screenshot({path:test.info().outputPath('floor-entry.png'),fullPage:true});
  await walkDungeon(page,undefined,isMobile?'touch':'keyboard');
- await expect(game).toHaveAttribute('data-phase','player');
+ await expectPlayerBattle();
  expect(await mounts()).not.toContain('continuation');
  const shortcutEntry=await snapshot(page);
  expect(shortcutEntry.battlefield).toMatchObject({ kind: 'generated', biome: 'wetlands', profileVersion: 'wetlands-v1' });
@@ -1584,7 +1589,7 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
  await expect(menu).toBeVisible();await expect(resume).toBeEnabled();
  await expect(page.locator('canvas')).toHaveCount(0);
  await page.goto('./?game=dungeon');
- await expect(game).toHaveAttribute('data-phase','player');
+ await expectPlayerBattle();
  expect(await mounts()).toEqual([]);
  expect((await readSession(page)).state).toEqual(saved.activeBattle);expect((await readSession(page)).events).toEqual([]);
  await page.screenshot({path:test.info().outputPath('battle-resumed.png')});expect(errors).toEqual([]);

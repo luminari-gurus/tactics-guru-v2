@@ -43,22 +43,27 @@ async function earnRangerL10(chooseBarkskin?:(storage:LocalFeatStorage,grant:Loc
     localOnly:()=>true,option:(context,hero,id,text)=>admitClassFeatCombatOption(context,context,dungeonContent.catalog,hero,id,text),
   });
   assert(writer && authority);
-  expect(writer.read()?.state.party.map(hero=>hero.xp)).toEqual([0,0,0]);
+  let prior=writer.read();assert(prior);
+  expect(prior.state.party.map(hero=>hero.xp)).toEqual([0,0,0]);
   expect(receipt.battles).toHaveLength(23);
   for (const row of receipt.battles) {
-    const prior=writer.read();assert(prior);
     const encounter=openLocalDungeonFeatTestEncounter(storage,scope,prior.checkpoint,row.path,grant);assert(encounter);
     expect([encounter.initial.seed,encounter.kind]).toEqual([row.seed,row.kind]);
     expect(await encounter.finish(row.commands)).toBe('committed');
     expect(hashCanonical(inspectBytes().get(DUNGEON_KEYS.primary)!)).toBe(row.digest);
+    // Each read decodes both slots. Refresh after every write, including
+    // consecutive choices earned in the same battle.
+    prior=writer.read();assert(prior);
+    expect(prior.revision).toBe(row.revision);
     for (const {candidateId,revision} of receipt.choices) {
-      if (revision!==writer.read()?.revision) continue;
+      if (revision!==prior.revision) continue;
       const heroId=candidateId.split(':')[1] as HeroId;
       const earnedTier=({shield:2,'false-life':4,'mark-target':2,'point-blank-shot':4,manyshot:6} as Record<string,2|4|6>)[candidateId.split(':')[2]];
       expect((await commitClassFeatChoice(authority,{mode:scope.mode,runId:scope.runId,heroId,revision,candidateId,earnedTier})).ok).toBe(true);
+      prior=writer.read();assert(prior);
+      expect(prior.revision).toBe(revision+1);
     }
   }
-  const prior=writer.read();assert(prior);
   expect(prior.state.world.depth).toBe(6);
   expect(prior.state.party.map(hero=>hero.xp)).toEqual([0,1400,1400]);
   const atL8=prior;

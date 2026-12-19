@@ -19,8 +19,18 @@ import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
 const command = promisify(execFile);
 const entry = 'dist-leaderboard/leaderboard.mjs';
 
-async function temporary(t, root = tmpdir()) {
-  const directory = await mkdtemp(join(root, 'tactics-leaderboard-test-'));
+async function temporary(t) {
+  // Avoid slow VM disk flushes in CI. Keep real, private files so WAL,
+  // subprocesses, restarts and restores exercise the same SQLite paths.
+  const create = root => mkdtemp(join(root, 'tactics-leaderboard-test-'));
+  let directory;
+  if (process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true') {
+    try {
+      const { bavail, bsize } = await statfs('/dev/shm');
+      if (bavail * bsize >= 64 * 1024 * 1024) directory = await create('/dev/shm');
+    } catch { /* Use the normal temp directory if shared memory is unavailable. */ }
+  }
+  directory ??= await create(tmpdir());
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }
@@ -200,22 +210,8 @@ test('upgrades schema 5 with verified results and rejects opening a future schem
   assert.throws(() => new LeaderboardStore(database), /schema is unsupported/);
 });
 
-async function standingsDirectory(t) {
-  // This single-session ranking fixture needs file-backed WAL and real commits,
-  // but has no restart or durability checks. Keep all other fixtures on tmpdir().
-  if (process.platform === 'linux') {
-    try {
-      const { bavail, bsize } = await statfs('/dev/shm');
-      if (bavail * bsize >= 16 * 1024 * 1024) return await temporary(t, '/dev/shm');
-    } catch (error) {
-      if (!['ENOENT', 'EACCES', 'EROFS', 'ENOSPC', 'EPERM'].includes(error.code)) throw error;
-    }
-  }
-  return temporary(t);
-}
-
 test('standings and personal rank agree on shared ranks, equal bests, limits and eligibility', async t => {
-  const filename = join(await standingsDirectory(t), 'standings.sqlite');
+  const filename = join(await temporary(t), 'standings.sqlite');
   const store = new LeaderboardStore(filename);
   t.after(() => store.close());
   const ruleset = { ...rankedDungeonV1, opensAt: 100, closesAt: 10_000, finishBy: 11_000 };
