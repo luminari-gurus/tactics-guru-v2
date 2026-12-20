@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { battleCatalog } from '../../src/content/catalog';
+import { createBattle } from '../../src/domain/turns';
 import { BoardRenderer } from '../../src/phaser/BoardRenderer';
-import { fitBoard, type BoardRegion } from '../../src/geometry/iso';
+import { UNIT_ART, UNIT_SPRITE_CANVAS } from '../../src/geometry/canopy';
+import { fitBoard, projectTile, tileDepth, type BoardRegion } from '../../src/geometry/iso';
 import { MAX_ZOOM } from '../../src/geometry/picking';
 
 vi.mock('phaser', () => ({ default: {} }));
@@ -67,4 +70,37 @@ describe('battle camera layout constraints', () => {
       expect(transform).toEqual(saved);
     }
   });
+});
+
+it('fades raised sandstone over a living unit and restores opacity when it moves clear or dies', () => {
+  const { renderer } = camera();
+  const tile = (x: number, y: number, elevation = 0) => ({ x, y, elevation, depth: tileDepth({ x, y }, 7) });
+  const { width, height, anchor } = UNIT_SPRITE_CANVAS;
+  const battle = createBattle('map:forest_ruins', 1, battleCatalog);
+  if (!battle.ok) throw Error(battle.reason);
+  const unit = battle.state.units[0];
+  const setAlpha = vi.fn();
+  Object.assign(renderer, {
+    raisedTerrain: [],
+    landmarks: [{ tile: { ...tile(3, 3, 1), desertLandmark: 'sandstone' }, image: { setAlpha } }],
+    byCell: new Map([['1,2', tile(1, 2)], ['2,2', tile(2, 2)]]),
+    images: new Map([[unit.id, {
+      originX: anchor.x / width, originY: anchor.y / height,
+      displayWidth: UNIT_ART.width, displayHeight: UNIT_ART.height,
+    }]]),
+  });
+  const update = (x: number, hp: number) => renderer['updateTerrainOcclusion']({
+    ...battle.state, units: [{ ...unit, cell: { x, y: 2 }, hp }],
+  });
+
+  update(1, 1);
+  update(2, 1);
+  // Mid-step the snapshot still has the old cell, but the sprite has cleared the rock.
+  renderer['moving'] = { unitId: unit.id, point: projectTile(tile(1.5, 2)), depth: tile(1, 2).depth };
+  update(2, 1);
+  renderer['moving'] = null;
+  update(1, 1);
+  update(2, 1);
+  update(2, 0);
+  expect(setAlpha.mock.calls).toEqual([[1], [0.35], [1], [1], [0.35], [1]]);
 });
