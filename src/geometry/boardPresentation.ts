@@ -31,6 +31,9 @@ export function buildBoardPresentation(catalog: ContentCatalog, mapId: MapId) {
   return { tiles, occupants };
 }
 
+/** Convex, clockwise in screen coordinates. Excludes the ground shadow. */
+export const SANDSTONE_OUTLINE = [[-24, 3], [-18, -12], [-7, -23], [9, -21], [23, -9], [26, 4], [9, 13], [-12, 12]] as const;
+
 /** Like canopy fading, use the projected solid artwork bounds, not the ground tile.
  * A shadow or grid edge alone is not an occluding obstacle. */
 export function landmarkOccludes(
@@ -44,8 +47,20 @@ export function landmarkOccludes(
     ? [{ left: -6, right: 6, top: -30, bottom: 6 },
       { left: -17, right: 18, top: -20, bottom: -3 }]
     : [{ left: -24, right: 26, top: -23, bottom: 13 }];
-  return regions.some(bounds => point.x + bounds.left < unit.art.right
+  const overlaps = regions.some(bounds => point.x + bounds.left < unit.art.right
     && point.x + bounds.right > unit.art.left
     && point.y + bounds.top < unit.art.bottom
     && point.y + bounds.bottom > unit.art.top);
+  if (!overlaps || tile.desertLandmark === 'cactus') return overlaps;
+
+  // The rectangle check covers both axis-aligned separating axes. For each
+  // sandstone edge, test the box corner furthest toward the polygon interior.
+  return SANDSTONE_OUTLINE.every(([x, y], i) => {
+    const [nextX, nextY] = SANDSTONE_OUTLINE[(i + 1) % SANDSTONE_OUTLINE.length];
+    const dx = nextX - x;
+    const dy = nextY - y;
+    const cornerX = dy > 0 ? unit.art.left : unit.art.right;
+    const cornerY = dx > 0 ? unit.art.bottom : unit.art.top;
+    return dx * (cornerY - point.y - y) - dy * (cornerX - point.x - x) > 0;
+  });
 }
