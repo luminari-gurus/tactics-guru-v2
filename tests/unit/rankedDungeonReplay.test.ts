@@ -200,7 +200,11 @@ it.each([
     return [input];
   })).toEqual(expectedInputs);
   const result = verifyRankedDungeonReplay(journal.finish.replay, attempt, playerId);
-  expect(result).toMatchObject({ ok: true, score: fixture.expected.score });
+  // Terminal state from the historical capture/replay fixtures on 936be484.
+  const stateHash = original ? 'sha256:09d4686e40afb205bb22e5839c0fae64b1e2aeb2ffe6ff7d0b9629f3a785288d'
+    : mode === 'v2 vault skipped' ? 'sha256:132f8686ffd29f2afb7f14d896555fe9e933ae777137cc19b5cbc0b1d0b6f9eb'
+    : 'sha256:52144d922f3ba4a202d9a9079a51ce667ff3633e7b87cd4a3ba3c9919f005b07';
+  expect(result).toMatchObject({ ok: true, score: fixture.expected.score, stateHash });
   const differentRuleset = original ? 'ranked-dungeon-v2' : rankedDungeonV1.id;
   expect(verifyRankedDungeonReplay(journal.finish.replay, { ...attempt, rulesetId: differentRuleset }, playerId))
     .toMatchObject({ ok: false, reason: 'attemptMismatch' });
