@@ -900,11 +900,11 @@ savedWetlandsTest('saved dungeon downloads only after explicit recovery export',
  });
 });
 
-test('desert landmarks cover their grid outlines and fade only behind living units', async ({ page, isMobile }, info) => {
+test('desert landmarks cover their grid outlines and sandstone stays opaque beside a Glass Viper', async ({ page, isMobile }, info) => {
  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('landmark-test', 18, CURRENT_DUNGEON_ENCOUNTER_POLICY), 0)));
  const { catalog, battlefield, state } = dungeonBattle(entry)!;
  const battle = new BattleSession(catalog, state, state.seed, undefined, true, battlefield);
- // Reach the legal player boundary just before the archer moves out from behind the rock.
+ // At command 21 the Glass Viper is beside the sloped sandstone edge, clear of the solid art.
  while (battle.state.commandCount < 21) {
   if (battle.phase === 'player') expect(battle.prepare(playerDecision(battle.state, catalog)).ok).toBe(true);
   const step = battle.phase === 'player' ? battle.confirm() : battle.nextEnemy();
@@ -916,22 +916,24 @@ test('desert landmarks cover their grid outlines and fade only behind living uni
  await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(entry, battle.state)));
  const game = page.locator('#game');
  await expect(game).toHaveAttribute('data-phase', 'player');
- const checkLandmarks = async (faded: boolean) => {
+ const viper = (await readSession(page)).state.units.find(unit => unit.defId === 'glass_viper' && unit.hp > 0);
+ expect(viper?.cell).toEqual({ x: 7, y: 8 });
+ const checkLandmarks = async () => {
   const { landmarks }: { landmarks: { tile: { x: number; y: number; desertLandmark: string }; depth: number; gridDepth: number; alpha: number }[] } = await boardReport(page);
   expect(new Set(landmarks.map(landmark => landmark.tile.desertLandmark))).toEqual(new Set(['sandstone', 'cactus']));
-  expect(landmarks.filter(landmark => landmark.alpha < 1).map(landmark => [landmark.tile.x, landmark.tile.y])).toEqual(faded ? [[8, 8]] : []);
+  expect(landmarks.find(({ tile }) => tile.x === 8 && tile.y === 8)?.tile.desertLandmark).toBe('sandstone');
   for (const landmark of landmarks) {
    expect(landmark.depth).toBeGreaterThan(landmark.gridDepth);
-   expect(landmark.alpha).toBe(faded && landmark.tile.x === 8 && landmark.tile.y === 8 ? 0.35 : 1);
+   expect(landmark.alpha).toBe(1);
   }
  };
- await checkLandmarks(true);
- await page.screenshot({ path: info.outputPath('desert-landmarks-faded.png') });
+ await checkLandmarks();
+ await page.screenshot({ path: info.outputPath('desert-landmarks-adjacent.png') });
  await endTurn(page, selector => isMobile ? page.locator(selector).tap() : page.locator(selector).click());
  await expect(game).toHaveAttribute('data-phase', 'player');
  await expect.poll(async () => (await readSession(page)).state.commandCount).toBe(27);
- await checkLandmarks(false);
- await page.screenshot({ path: info.outputPath('desert-landmarks-opaque.png') });
+ await checkLandmarks();
+ await page.screenshot({ path: info.outputPath('desert-landmarks-after-end-turn.png') });
 });
 
 test('Forest Elite keeps a living goblin visible behind raised terrain', async ({ page }, info) => {
