@@ -127,6 +127,11 @@ export class DungeonSession {
     if (!storage) this.message = 'Testing dungeon. Progress resets on reload.';
     syncDungeonTelemetryPhase(this.current.phase);
   }
+  get issuedFeatPolicy() {
+    if (this.disposed || !this.started || !this.savesProgress || this.hasUnsavedProgress || this.expectedBackup ||
+        !this.storage?.matchesRankedPrimary(this.expectedPrimary)) return null;
+    return this.ranked?.issuedFeatPolicy(this.current) ?? null;
+  }
   get snapshot() { return structuredClone(this.current); }
   /** Commands need only copied scalar identity; keep the full state private. */
   get spatialBoundary() { const {id,depth,revision}=this.current; return {id,depth,revision}; }
