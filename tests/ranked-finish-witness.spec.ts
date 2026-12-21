@@ -123,3 +123,17 @@ test('ranked defeat screen updates automatically and Hall Global retains verifie
     await expect(hall.getByRole('tabpanel', { name: 'Local', exact: true }).getByRole('status', { name: 'Ranked dungeon finishes' })).toContainText('Ranked finish verified.');
   } finally { releaseUpload(); }
 });
+
+test('issued Fighter pick survives Dungeon Continue after enrollment closes', async ({ page }) => {
+  await page.goto('/tests/fixtures/issued-feat/');
+  const party = page.getByRole('button', { name: 'Choose feats' });
+  await party.click();
+  await page.getByRole('button', { name: 'Fighter: 1 pending feat pick' }).click();
+  await page.getByRole('radio', { name: /Second Wind/ }).check();
+  await page.locator('#feat-picker-confirm').click();
+  await expect(page.locator('.feat-picker')).toContainText('Learned Second Wind.');
+  await page.reload();
+  await page.locator('#dungeon-hero-fighter').click();
+  await expect(page.locator('.dungeon-sheet')).toContainText('Tier 2 feat: Second Wind');
+  await expect(party).toHaveCount(0);
+});

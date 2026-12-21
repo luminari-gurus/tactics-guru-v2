@@ -1,3 +1,4 @@
+import { fighterFirstFeatCards } from '../ui/fighterFirstFeatCards';
 import { consumeMageL10PartyMount } from '../persistence/localDungeonFeatEncounter';
 import { CONE_OF_COLD_RULES, CONE_OF_COLD_CANDIDATE } from '../domain/coneOfCold';
 import { DIMENSION_DOOR, DIMENSION_DOOR_CANDIDATE } from '../domain/dimensionDoor';
@@ -92,14 +93,7 @@ const mageL10Name=(id:string)=>id===CONE_OF_COLD_CANDIDATE?'Cone of Cold':'Dimen
 
 
 const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' | 'tier'>>> = Object.freeze({
-  'class-feat:fighter:second-wind': {
-    effect:'Restore up to 4 + your power in missing HP.',
-    kind:'Active', timing:'One action.', targeting:'Fighter only.', limits:'Once per battle; cannot revive.',
-  },
-  'class-feat:fighter:taunt': {
-    effect:'An enemy must target the Fighter with hostile actions until its next turn ends.',
-    kind:'Active', timing:'One action.', targeting:'One adjacent living enemy in line of sight.', limits:'No damage or movement block.',
-  },
+  ...fighterFirstFeatCards,
   'class-feat:fighter:power-attack': {
     effect:'Trade −2 accuracy for +2 melee damage on one strike.',
     kind:'Active', timing:'One action.', targeting:'One adjacent living enemy.', limits:'The penalty applies before the roll.',

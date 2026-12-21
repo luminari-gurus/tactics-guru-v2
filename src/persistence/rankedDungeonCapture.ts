@@ -26,6 +26,8 @@ interface Journal {
   readonly admission: RankedDungeonAdmission;
   readonly head: Boundary;
   readonly previous?: Boundary;
+  // Local review only. The primary revision commits this staged choice.
+  readonly localFeat?: { revision: number; digest: string; candidateId: string };
   readonly chunks: readonly Chunk[];
   readonly finish?: LocalRankedFinish;
   readonly replacement?: string;
@@ -84,7 +86,7 @@ export class RankedDungeonCapture {
   get status() { return this.active ? 'Ranked dungeon. Replay inputs are being saved on this device.' : this.notice; }
   get isActive() { return this.active !== undefined; }
 
-  // Read-only until the feat input format has its own capture and replay path.
+  // Local choices never enter the canonical replay cursor.
   // No production caller installs this resolver. Never feed these journals to v1.
   private resolveFeats?: typeof issuedRankedDungeonFeats;
   private featBoundary?: { owner: string; key: string; text: string; digest: string };
@@ -101,6 +103,51 @@ export class RankedDungeonCapture {
       if (isDungeonEnded(this.storage(), state.id) || this.storage().getItem(boundary.key) !== boundary.text ||
           digest(state) !== boundary.digest) return null;
       return this.resolveFeats(JSON.parse(boundary.text).admission, boundary.owner, Date.now())?.policy ?? null;
+    } catch { return null; }
+  }
+
+  reviewIssuedFeat(state: DungeonState) {
+    const policy = this.issuedFeatPolicy(state);
+    if (!policy || state.phase !== 'ready' || state.activeBattle !== null) return null;
+    const boundary = this.featBoundary;
+    if (!boundary) return null;
+    const journal: Journal = JSON.parse(boundary.text);
+    const fighter = state.party.find(hero => hero.heroId === 'fighter');
+    if (!fighter) return null;
+    const staged = journal.localFeat;
+    if (staged === undefined && journal.head.digest === boundary.digest) return policy.fighter(fighter.xp);
+    if (!staged || staged.revision !== state.revision || staged.digest !== boundary.digest ||
+        typeof staged.candidateId !== 'string') return null;
+    return policy.fighter(fighter.xp, staged.candidateId);
+  }
+
+  stageIssuedFeat(state: DungeonState, candidateId: string) {
+    const boundary = this.featBoundary;
+    const offer = this.reviewIssuedFeat(state)?.offer;
+    if (!boundary || !offer?.options.some(option => option.id === candidateId) ||
+        !Number.isSafeInteger(state.revision + 1)) return null;
+    const next = { ...state, revision: state.revision + 1 };
+    const localFeat = { revision: next.revision, digest: digest(next), candidateId };
+    const original = boundary.text;
+    const text = JSON.stringify({ ...JSON.parse(original), localFeat });
+    if (utf8Bytes(text) > rankedInputLimits.bytes) return null;
+    try {
+      const storage = this.storage();
+      storage.setItem(boundary.key, text);
+      if (storage.getItem(boundary.key) !== text) return null;
+      boundary.text = text;
+      return {
+        next,
+        // Only the writer that observed the failed primary write can undo
+        // its own stage. A later Continue cannot infer that from an old save.
+        rollback() {
+          try {
+            if (storage.getItem(boundary.key) !== text) return;
+            storage.setItem(boundary.key, original);
+            if (storage.getItem(boundary.key) === original) boundary.text = original;
+          } catch { /* An unresolved stage keeps the old primary ineligible. */ }
+        },
+      };
     } catch { return null; }
   }
 
@@ -170,9 +217,14 @@ export class RankedDungeonCapture {
       if (!isRankedDungeonAdmission(admission, owner)) {
         if (!this.resolveFeats || backup || owner !== this.account.rankedOwner || state.phase === 'defeat') return;
         const issued = this.resolveFeats(admission, owner, Date.now());
+        // A restored backup and an interrupted stage can share the old digest.
+        // With a choice recorded, admit only its exact revision-only successor.
+        const staged = saved.journal.localFeat;
+        if (staged !== undefined && (staged?.revision !== state.revision || staged.digest !== digest(state))) return;
+        const base = staged ? { ...state, revision: state.revision - 1 } : state;
         if (issued && issued.runId === state.id && issued.seed === state.seed && issued.encounterPolicy === state.encounterPolicy &&
-            matchesIssuedHead(saved.journal, state))
-          this.featBoundary = { owner, key: saved.key, text: saved.text, digest: saved.journal.head.digest };
+            matchesIssuedHead(saved.journal, base))
+          this.featBoundary = { owner, key: saved.key, text: saved.text, digest: digest(state) };
         return;
       }
       if (admission.runId !== state.id || saved.journal.retired || saved.journal.admission.seed !== state.seed

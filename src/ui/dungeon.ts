@@ -224,6 +224,8 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
       el('dt', 'Armor class'), el('dd', String(stats.armorClass)),
     );
     sheet.append(portrait(name, sheetPortraits[heroId], 96), details, el('p', session.describeProgression?.(hero) ?? progressionLabel(hero)));
+    const learned = featEntry?.learnedLabel?.(heroId);
+    if (learned) sheet.append(el('p', learned));
     const passives = session.passiveFeats?.(heroId);
     if (passives?.length) sheet.append(el('p', `Passive feats: ${passives.join(', ')}`));
     const equipment = el('section');
