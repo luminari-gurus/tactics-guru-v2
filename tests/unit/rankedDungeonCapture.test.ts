@@ -1,3 +1,5 @@
+import { awardHero } from '../../src/domain/progression';
+import { dungeonContent } from '../../src/content/dungeon';
 import { assert, expect, test, vi } from 'vitest';
 import { AccountError } from '../../src/accounts/playerAccount';
 import { DungeonSession } from '../../src/app/DungeonSession';
@@ -491,13 +493,14 @@ test('a retirement flush settles on a storage error inside the writer lock and r
   }
 });
 
-function issuedFixture(moves = 0) {
+function issuedFixture(moves = 0, xp = 0) {
   const { first, playerId, storage, journal, capture } = setupOutbox();
   const account = { rankedOwner: playerId as string | undefined, expiredRankedOwner: playerId, rankedNamespace: 'fixture',
     canConnect: true, async retireRankedDungeon() {}, rankedDungeonFinish: vi.fn() };
   const { featVersion, ...pins } = rankedDungeonFeatsL10;
   const attempt = { ...first, rulesetId: pins.id, ruleset: { ...pins, opensAt: 0, closesAt: 2, finishBy: 10 } };
-  const start = freshDungeon(first.runId, first.seed, pins.encounterPolicy, true);
+  const fresh = freshDungeon(first.runId, first.seed, pins.encounterPolicy, true);
+  const start = { ...fresh, party: fresh.party.map(hero => hero.heroId === 'fighter' ? awardHero(hero, xp, dungeonContent.catalog) : hero) };
   const saves = createDungeonStorage(() => storage);
   assert(saves.save(start).ok);
   const key = `fixture:ranked:v1:${playerId}:${start.id}`;
@@ -505,7 +508,7 @@ function issuedFixture(moves = 0) {
   const seed = capture(account);
   expect(seed.begin(attempt, start)).toBe(false);
   assert(seed.begin({ ...first, rulesetId: rankedDungeonV2.id, ruleset: { ...first.ruleset, ...rankedDungeonV2 } }, start));
-  let saved = start;
+  let saved: typeof fresh = start;
   if (moves > 0) {
     seed.attach(start);
     assert(seed.isActive);
@@ -527,10 +530,10 @@ function issuedFixture(moves = 0) {
   const original = { ...journal(start.id), admission: attempt };
   const put = (patch: object) => storage.setItem(key, JSON.stringify({ ...original, ...patch }));
   put({});
-  function resume(enabled = true) {
+  function resume(enabled = true, lock: typeof serializeBrowserDungeonWrite = run => { void run(); }) {
     const ranked = capture(account);
     if (enabled) ranked.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats);
-    const session = new DungeonSession(start, createDungeonStorage(() => storage), null, () => 0, undefined, ranked);
+    const session = new DungeonSession(start, createDungeonStorage(() => storage), null, () => 0, lock, ranked);
     assert(session.continue(session.inspect()));
     return { session, ranked };
   }
@@ -646,5 +649,76 @@ test('Continue resolves an issued policy against a progressed, contiguous replay
     expect(resume().session.issuedFeatPolicy).toBeNull();
     put({ chunks: [first, second] });
     expectResume();
+  } finally { clock.mockRestore(); }
+});
+
+const secondWind = 'class-feat:fighter:second-wind';
+test('one issued Fighter choice commits only the revision and survives a new Continue handle', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(5);
+  try {
+    const { resume, storage, saved, account, original } = issuedFixture(2, 60);
+    const old = storage.getItem(DUNGEON_KEYS.primary);
+    const { session } = resume();
+    const other = resume().session;
+    expect(session.issuedFeatReview?.offer?.earnedTier).toBe(2);
+    const pick = (handle: DungeonSession) => handle.confirmIssuedFeat(saved.id, saved.revision, secondWind);
+    expect(await pick(session)).toBe('saved');
+    const committed = storage.getItem(DUNGEON_KEYS.primary);
+    expect(committed).not.toBe(old);
+    expect(await pick(session)).toBe('stale');
+    expect(await pick(other)).toBe('stale');
+    expect(other.issuedFeatReview).toBeNull();
+    const slots = other.inspect();
+    expect(slots.backup.text).toBe(old);
+    expect(other.continue(slots, 'backup')).toBe(true);
+    expect(other.snapshot).toEqual(saved);
+    expect(other.issuedFeatReview).toBeNull();
+    session.dispose();
+    const { session: reopened, ranked } = resume();
+    expect(reopened.snapshot).toEqual({ ...saved, revision: saved.revision + 1 });
+    expect(reopened.issuedFeatReview).toEqual({ offer: null, pick: { earnedTier: 2, candidateId: secondWind } });
+    expect(await reopened.confirmIssuedFeat(saved.id, saved.revision + 1, secondWind)).toBe('stale');
+    expect(storage.getItem(DUNGEON_KEYS.primary)).toBe(committed);
+    const journal = JSON.parse(storage.getItem(`fixture:ranked:v1:${account.rankedOwner}:${saved.id}`)!);
+    expect(journal).toEqual({ ...original, localFeat: { revision: 3, candidateId: secondWind, digest: expect.any(String) } });
+    expect(ranked.isActive).toBe(false);
+    expect(account.rankedDungeonFinish).not.toHaveBeenCalled();
+  } finally { clock.mockRestore(); }
+});
+
+test('an uncommitted stage leaves the original primary and entitlement intact', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(5);
+  try {
+    const { resume, storage, saved } = issuedFixture(2, 60);
+    const { session } = resume();
+    const write = storage.setItem;
+    storage.setItem = (key, value) => {
+      if (key === DUNGEON_KEYS.primary) throw Error('unavailable');
+      write(key, value);
+    };
+    expect(await session.confirmIssuedFeat(saved.id, saved.revision, secondWind)).toBe('uncertain');
+    storage.setItem = write;
+    const retry = resume().session;
+    expect(retry.snapshot).toEqual(saved);
+    expect(retry.issuedFeatReview?.offer?.earnedTier).toBe(2);
+    expect(await retry.confirmIssuedFeat(saved.id, saved.revision, secondWind)).toBe('saved');
+    expect(resume().session.issuedFeatReview?.pick?.candidateId).toBe(secondWind);
+  } finally { clock.mockRestore(); }
+});
+
+test.each(['owner', 'deadline'] as const)('rechecks %s inside the Dungeon lock', async change => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(5);
+  try {
+    expect(issuedFixture(2).resume().session.issuedFeatReview).toBeNull();
+    const { resume, account, saved, storage } = issuedFixture(2, 60);
+    let release!: () => void;
+    const { session } = resume(true, run => { release = run; });
+    const old = storage.getItem(DUNGEON_KEYS.primary);
+    const pending = session.confirmIssuedFeat(saved.id, saved.revision, secondWind);
+    if (change === 'owner') account.rankedOwner = undefined;
+    else clock.mockReturnValue(10);
+    release();
+    expect(await pending).toBe('stale');
+    expect(storage.getItem(DUNGEON_KEYS.primary)).toBe(old);
   } finally { clock.mockRestore(); }
 });

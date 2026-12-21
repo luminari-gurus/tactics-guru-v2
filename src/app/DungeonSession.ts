@@ -132,6 +132,22 @@ export class DungeonSession {
         !this.storage?.matchesRankedPrimary(this.expectedPrimary)) return null;
     return this.ranked?.issuedFeatPolicy(this.current) ?? null;
   }
+  get issuedFeatReview() {
+    return this.issuedFeatPolicy ? this.ranked?.reviewIssuedFeat(this.current) ?? null : null;
+  }
+  confirmIssuedFeat(runId: string, revision: number, candidateId: string) {
+    return this.mutate<'saved' | 'stale' | 'uncertain' | 'refused'>(() => {
+      if (!this.serializeWrite || !this.ranked || this.current.id !== runId || this.current.revision !== revision ||
+          !this.issuedFeatReview?.offer) return 'stale';
+      const next = this.ranked.stageIssuedFeat(this.current, candidateId);
+      if (!next) return 'refused';
+      if (!this.write(next).ok) return 'uncertain';
+      this.current = next;
+      this.ranked.attach(next);
+      this.report('Dungeon saved on this device');
+      return this.ranked.reviewIssuedFeat(this.current)?.pick?.candidateId === candidateId ? 'saved' : 'uncertain';
+    }, 'refused');
+  }
   get snapshot() { return structuredClone(this.current); }
   /** Commands need only copied scalar identity; keep the full state private. */
   get spatialBoundary() { const {id,depth,revision}=this.current; return {id,depth,revision}; }

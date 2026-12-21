@@ -2,7 +2,7 @@ import { CLASS_FEAT_CANDIDATE_VERSION, classFeatCandidates } from '../content/cl
 import { CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID } from './classFeatL10PlaytestProjection';
 import { chooseQualifiedL10Candidate, L10_OFFER_CEILING, qualifiedL10Ids, qualifiedL10Offers,
   readQualifiedL10Ledger } from './classFeatL10Qualification';
-import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS } from './classFeatProgression';
+import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS, freshClassFeatLedger } from './classFeatProgression';
 import { hashJson } from './contentIdentity';
 import { matchesIssuedDungeon } from './rankedDungeonAdmission';
 import { hasShape } from './validation';
@@ -39,6 +39,16 @@ export function rankedDungeonFeatPolicy(input: unknown) {
   if (builtFeatVersion !== pin.featVersion || !hasShape(input, Object.keys(pin)) ||
       !Object.entries(pin).every(([key, value]) => input[key] === value)) return null;
   return {
+    // First resting Fighter entitlement only. XP comes from the saved party.
+    fighter(xp: number, selected?: unknown) {
+      const ledger = readQualifiedL10Ledger({ ...freshClassFeatLedger('fighter'), xp });
+      if (!ledger) return null;
+      const view = qualifiedL10Offers(ledger);
+      if (!view.offer || view.pending !== 1) return null;
+      if (selected === undefined) return { offer: view.offer, pick: null };
+      const result = chooseQualifiedL10Candidate(ledger, { heroId: 'fighter', earnedTier: 2, candidateId: selected });
+      return result.ok ? { offer: null, pick: result.ledger.picks[0] } : null;
+    },
     offers(value: unknown) {
       const ledger = readQualifiedL10Ledger(value);
       return ledger && qualifiedL10Offers(ledger);
