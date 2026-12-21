@@ -139,9 +139,13 @@ export class DungeonSession {
     return this.mutate<'saved' | 'stale' | 'uncertain' | 'refused'>(() => {
       if (!this.serializeWrite || !this.ranked || this.current.id !== runId || this.current.revision !== revision ||
           !this.issuedFeatReview?.offer) return 'stale';
-      const next = this.ranked.stageIssuedFeat(this.current, candidateId);
-      if (!next) return 'refused';
-      if (!this.write(next).ok) return 'uncertain';
+      const stage = this.ranked.stageIssuedFeat(this.current, candidateId);
+      if (!stage) return 'refused';
+      const { next } = stage;
+      if (!this.write(next).ok) {
+        if (this.storage?.matchesRankedPrimary(this.expectedPrimary)) stage.rollback();
+        return 'uncertain';
+      }
       this.current = next;
       this.ranked.attach(next);
       this.report('Dungeon saved on this device');

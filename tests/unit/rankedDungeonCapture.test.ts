@@ -686,6 +686,33 @@ test('one issued Fighter choice commits only the revision and survives a new Con
   } finally { clock.mockRestore(); }
 });
 
+test('backup recovery preserves the spent entitlement across fresh Continue handles', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(5);
+  try {
+    const { resume, saved, storage, account } = issuedFixture(2, 60);
+    const { session } = resume();
+    expect(await session.confirmIssuedFeat(saved.id, saved.revision, secondWind)).toBe('saved');
+    const key = `fixture:ranked:v1:${account.rankedOwner}:${saved.id}`;
+    const committed = storage.getItem(key);
+    const restoreBackup = async (handle: DungeonSession) => {
+      expect(handle.continue(handle.inspect(), 'backup')).toBe(true);
+      expect(await handle.save()).toBe(true);
+      handle.dispose();
+      return resume().session;
+    };
+    const older = await restoreBackup(session);
+    expect(older.snapshot).toEqual(saved);
+    expect(older.issuedFeatPolicy).toBeNull();
+    expect(older.issuedFeatReview).toBeNull();
+    expect(storage.getItem(key)).toBe(committed);
+
+    const restored = await restoreBackup(older);
+    expect(restored.snapshot).toEqual({ ...saved, revision: saved.revision + 1 });
+    expect(restored.issuedFeatReview).toEqual({ offer: null, pick: { earnedTier: 2, candidateId: secondWind } });
+    expect(storage.getItem(key)).toBe(committed);
+  } finally { clock.mockRestore(); }
+});
+
 test('an uncommitted stage leaves the original primary and entitlement intact', async () => {
   const clock = vi.spyOn(Date, 'now').mockReturnValue(5);
   try {
@@ -703,6 +730,29 @@ test('an uncommitted stage leaves the original primary and entitlement intact', 
     expect(retry.issuedFeatReview?.offer?.earnedTier).toBe(2);
     expect(await retry.confirmIssuedFeat(saved.id, saved.revision, secondWind)).toBe('saved');
     expect(resume().session.issuedFeatReview?.pick?.candidateId).toBe(secondWind);
+  } finally { clock.mockRestore(); }
+});
+
+test.each([false, true])('uncertain storage keeps the choice closed when primary landed = %s', async landed => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(5);
+  try {
+    const { resume, storage, saved } = issuedFixture(2, 60);
+    const { session } = resume();
+    const write = storage.setItem;
+    let offline = false;
+    storage.setItem = (key, value) => {
+      if (offline) throw Error('unavailable');
+      if (key !== DUNGEON_KEYS.primary) return write(key, value);
+      if (landed) write(key, value);
+      offline = true;
+      throw Error('unavailable');
+    };
+    expect(await session.confirmIssuedFeat(saved.id, saved.revision, secondWind)).toBe('uncertain');
+    storage.setItem = write;
+    expect(session.issuedFeatReview).toBeNull();
+    const reopened = resume().session;
+    expect(reopened.snapshot).toEqual({ ...saved, revision: saved.revision + Number(landed) });
+    expect(reopened.issuedFeatReview).toEqual(landed ? { offer: null, pick: { earnedTier: 2, candidateId: secondWind } } : null);
   } finally { clock.mockRestore(); }
 });
 
