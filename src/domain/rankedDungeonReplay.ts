@@ -8,7 +8,7 @@ import { acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, fresh
 import { decodeDungeon, encodeDungeon, utf8Bytes } from './dungeonSaveEnvelope';
 import { undoRecordedMove } from './movementUndo';
 import { scoreRankedDungeon, type RankedDungeonAttempt, type RankedDungeonScore } from './rankedDungeon';
-import { rankedFloorLimit, rankedReloadLimit } from './rankedDungeonAdmission';
+import { type RankedDungeonAdmission, rankedFloorLimit, rankedReloadLimit } from './rankedDungeonAdmission';
 import { rankedDungeonRuleset } from './rankedDungeonVersions';
 import { acceptBattleStats, dungeonProgressStats } from './runStats';
 import { dispatch } from './turns';
@@ -294,4 +294,40 @@ export function replayFirstDungeonCombatPrefix(entry: DungeonState, decisions: r
     if (advanceReplayCombat(progress, source, decisions) || progress.inputIndex !== 0) return null;
   }
   return progress.dungeon.activeBattle;
+}
+
+/** Synthetic ranked prefix ending at the first victory. No save, continuation
+ * or score is accepted as evidence of the party's earned progression. */
+export function replayFirstRankedVictory(
+  runId: string, seed: number, pins: Pick<RankedDungeonAdmission['ruleset'],
+    'encounterPolicy' | 'rulesVersion' | 'rngVersion' | 'contentVersion'>,
+  inputs: readonly unknown[],
+) {
+  if (pins.rulesVersion !== builtVersions.rules || pins.rngVersion !== builtVersions.rng ||
+      pins.contentVersion !== builtVersions.content || !isDenseArray(inputs, rankedDungeonReplayLimits.inputs)) return null;
+  let dungeon = freshDungeon(runId, seed, pins.encounterPolicy, true);
+  const decisions: unknown[] = [];
+  for (const input of inputs) {
+    if (dungeon.phase === 'ready') {
+      if (!hasShape(input, ['type', 'destination']) || input.type !== 'walk' ||
+          typeof input.destination !== 'number' || !Number.isSafeInteger(input.destination)) return null;
+      const step = stepDungeon(dungeon, { id: dungeon.id, depth: dungeon.depth, revision: dungeon.revision, destination: input.destination });
+      if (!step.ok) return null;
+      dungeon = step.state;
+    } else if (hasShape(input, ['type', 'decision']) && input.type === 'combat') {
+      if (!isPlainRecord(input.decision) || input.decision.type === 'reload') return null;
+      decisions.push(input.decision);
+    } else if (hasShape(input, ['type', 'atCommand']) && input.type === 'reload') {
+      decisions.push(input);
+    } else return null;
+  }
+  const source = dungeonBattle(dungeon);
+  if (!source || !dungeon.activeBattle) return null;
+  const progress: RankedDungeonReplayProgress = {
+    dungeon, inputIndex: 0, decisionIndex: 0, battle: null, commands: 0, battles: [], reloads: [],
+  };
+  while (progress.inputIndex === 0) {
+    if (advanceReplayCombat(progress, source, decisions)) return null;
+  }
+  return progress.dungeon.phase === 'ready' && progress.battles[0]?.outcome === 'playerWin' ? progress.dungeon : null;
 }

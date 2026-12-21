@@ -41,7 +41,7 @@ interface DefeatEvidence {
   readonly finish: LocalRankedFinish;
 }
 
-function digest(state: DungeonState): string {
+export function digest(state: DungeonState): string {
   // The independent playtime checkpoint can change without any gameplay input.
   return hashJson(state.stats ? { ...state, stats: { ...state.stats, activeMs: 0 } } : state);
 }
@@ -54,6 +54,8 @@ function matchesIssuedHead(journal: Journal, state: DungeonState) {
   for (const chunk of journal.chunks) {
     if (!isPlainRecord(chunk) || chunk.runId !== state.id || chunk.from !== through ||
         !isDenseArray(chunk.inputs, rankedInputLimits.chunk) || !chunk.inputs.length) return false;
+    // Canonical feat inputs require seeded replay, never local review.
+    if (chunk.inputs.some((input: unknown) => isPlainRecord(input) && input.type === 'feat')) return false;
     through += chunk.inputs.length;
   }
   return through <= rankedInputLimits.inputs && journal.head?.through === through && journal.head.digest === digest(state);
