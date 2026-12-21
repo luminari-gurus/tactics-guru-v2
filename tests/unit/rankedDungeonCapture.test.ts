@@ -1,3 +1,4 @@
+import { reachIssuedFighterTurn } from '../helpers/issuedDungeonCombat';
 import { awardHero } from '../../src/domain/progression';
 import { dungeonContent } from '../../src/content/dungeon';
 import { assert, expect, test, vi } from 'vitest';
@@ -493,14 +494,18 @@ test('a retirement flush settles on a storage error inside the writer lock and r
   }
 });
 
-function issuedFixture(moves = 0, xp = 0) {
+function issuedFixture(moves = 0, xp = 0, damage = 0) {
   const { first, playerId, storage, journal, capture } = setupOutbox();
   const account = { rankedOwner: playerId as string | undefined, expiredRankedOwner: playerId, rankedNamespace: 'fixture',
     canConnect: true, async retireRankedDungeon() {}, rankedDungeonFinish: vi.fn() };
   const { featVersion, ...pins } = rankedDungeonFeatsL10;
   const attempt = { ...first, rulesetId: pins.id, ruleset: { ...pins, opensAt: 0, closesAt: 2, finishBy: 10 } };
   const fresh = freshDungeon(first.runId, first.seed, pins.encounterPolicy, true);
-  const start = { ...fresh, party: fresh.party.map(hero => hero.heroId === 'fighter' ? awardHero(hero, xp, dungeonContent.catalog) : hero) };
+  const start = { ...fresh, party: fresh.party.map(hero => {
+    if (hero.heroId !== 'fighter') return hero;
+    const earned = awardHero(hero, xp, dungeonContent.catalog);
+    return { ...earned, hp: earned.hp - damage };
+  }) };
   const saves = createDungeonStorage(() => storage);
   assert(saves.save(start).ok);
   const key = `fixture:ranked:v1:${playerId}:${start.id}`;
@@ -770,5 +775,45 @@ test.each(['owner', 'deadline'] as const)('rechecks %s inside the Dungeon lock',
     release();
     expect(await pending).toBe('stale');
     expect(storage.getItem(DUNGEON_KEYS.primary)).toBe(old);
+  } finally { clock.mockRestore(); }
+});
+
+test('issued Second Wind heals after fresh Continue and ranked combat replay regenerates the same state', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(5);
+  try {
+    const { resume, saved, storage, account } = issuedFixture(0, 60, 12);
+    const { session } = resume();
+    expect(saved.party.find(h => h.heroId === 'fighter')?.learned).toContain('ability:second_wind');
+    expect(reachIssuedFighterTurn(session)).toBeNull();
+    expect(await session.confirmIssuedFeat(saved.id, saved.revision, secondWind)).toBe('saved');
+    session.dispose();
+    const primary = storage.getItem(DUNGEON_KEYS.primary);
+    const reopened = resume().session;
+    const turn = reachIssuedFighterTurn(reopened);
+    assert(turn);
+    const { combat, command } = turn;
+    const before = combat.active.hp;
+    expect(combat.act(command)).toBe(true);
+    expect(combat.active.hp).toBeGreaterThan(before);
+    expect(combat.active.secondWindUsed).toBe(true);
+    expect(combat.replay()).toEqual(combat.state);
+    const pending = reachIssuedFighterTurn(reopened);
+    assert(pending);
+    clock.mockReturnValue(10);
+    expect(pending.combat.act(pending.command)).toBe(false);
+    expect(reachIssuedFighterTurn(reopened)).toBeNull();
+    expect(storage.getItem(DUNGEON_KEYS.primary)).toBe(primary);
+    expect(account.rankedDungeonFinish).not.toHaveBeenCalled();
+  } finally { clock.mockRestore(); }
+});
+
+test('a persisted Taunt pick cannot authorize the Second Wind encounter at the same XP', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(5);
+  try {
+    const { resume, saved } = issuedFixture(0, 60, 12);
+    const { session } = resume();
+    expect(await session.confirmIssuedFeat(saved.id, saved.revision, 'class-feat:fighter:taunt')).toBe('saved');
+    session.dispose();
+    expect(reachIssuedFighterTurn(resume().session)).toBeNull();
   } finally { clock.mockRestore(); }
 });
