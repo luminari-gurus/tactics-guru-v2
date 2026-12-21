@@ -278,3 +278,20 @@ export function verifyRankedDungeonReplay(text: string, attempt: RankedDungeonAt
   if (slice.status === 'pending') throw new Error('Unbounded replay returned a continuation');
   return slice.result;
 }
+
+/** Synthetic first encounter only. Recompute enemy turns up to the last player
+ * decision. This partial history cannot produce a score or a resume cursor. */
+export function replayFirstDungeonCombatPrefix(entry: DungeonState, decisions: readonly ReplayCommand[]) {
+  if (!entry.stats || entry.phase !== 'battle' || entry.activeBattle?.commandCount !== 0 ||
+      dungeonProgressStats(entry).battlesWon !== 0 || !decisions.length ||
+      decisions.length > rankedDungeonReplayLimits.inputs) return null;
+  const source = dungeonBattle(entry);
+  if (!source || hashJson(source.state) !== hashJson(entry.activeBattle)) return null;
+  const progress: RankedDungeonReplayProgress = {
+    dungeon: entry, inputIndex: 0, decisionIndex: 0, battle: null, commands: 0, battles: [], reloads: [],
+  };
+  while (progress.decisionIndex < decisions.length) {
+    if (advanceReplayCombat(progress, source, decisions) || progress.inputIndex !== 0) return null;
+  }
+  return progress.dungeon.activeBattle;
+}

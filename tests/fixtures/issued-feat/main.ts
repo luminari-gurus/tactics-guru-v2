@@ -1,3 +1,4 @@
+import { reachIssuedFighterTurn } from '../../helpers/issuedDungeonCombat';
 import '../../../src/style.css';
 import { DungeonSession } from '../../../src/app/DungeonSession';
 import { issuedDungeonFeatPicker } from '../../../src/app/issuedDungeonFeatPicker';
@@ -21,7 +22,7 @@ if (localStorage.getItem(DUNGEON_KEYS.primary) === null) {
   const admission = { playerId, runId, seed: fresh.seed, status: 'open', createdAt: now - 2000,
     rulesetId: rankedDungeonFeatsL10.id,
     ruleset: { ...rankedDungeonFeatsL10, opensAt: now - 3000, closesAt: now - 1000, finishBy: now + 120_000 } };
-  const state = { ...fresh, party: fresh.party.map(hero => hero.heroId === 'fighter' ? awardHero(hero, 60, dungeonContent.catalog) : hero) };
+  const state = { ...fresh, party: fresh.party.map(hero => hero.heroId === 'fighter' ? { ...awardHero(hero, 60, dungeonContent.catalog), hp: 12 } : hero) };
   if (!saves.save(state).ok) throw Error('fixture save failed');
   localStorage.setItem(`synthetic:ranked:v1:${playerId}:${runId}`, JSON.stringify({
     admission, head: { digest: hashJson(state), through: 0 }, chunks: [],
@@ -41,3 +42,24 @@ function render() {
 }
 session.onChange = render;
 render();
+
+if (session.issuedFeatReview?.pick) {
+  const button = document.createElement('button');
+  button.textContent = 'Continue to combat';
+  document.body.prepend(button);
+  button.onclick = () => {
+    const turn = reachIssuedFighterTurn(session);
+    if (!turn) throw Error('Cannot reach Fighter turn');
+    const { combat, command } = turn;
+    const before = combat.active.hp;
+    button.textContent = 'Use Second Wind';
+    button.onclick = () => {
+      if (!combat.act(command)) throw Error('Second Wind rejected');
+      const after = combat.active.hp;
+      if (after <= before || !combat.active.secondWindUsed || hashJson(combat.replay()) !== hashJson(combat.state))
+        throw Error('Replay mismatch');
+      button.disabled = true;
+      button.textContent = `Fighter HP ${before} → ${after} · Replay matched`;
+    };
+  };
+}

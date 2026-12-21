@@ -136,4 +136,8 @@ test('issued Fighter pick survives Dungeon Continue after enrollment closes', as
   await page.locator('#dungeon-hero-fighter').click();
   await expect(page.locator('.dungeon-sheet')).toContainText('Tier 2 feat: Second Wind');
   await expect(party).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('button', { name: 'Continue to combat' }).click();
+  await page.getByRole('button', { name: 'Use Second Wind' }).click();
+  await expect(page.getByRole('button', { name: /Fighter HP 12 → \d+ · Replay matched/ })).toBeDisabled();
 });
