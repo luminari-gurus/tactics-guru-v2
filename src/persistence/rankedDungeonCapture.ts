@@ -1,3 +1,4 @@
+import type { issuedRankedDungeonFeats } from '../domain/rankedDungeonFeatPolicy';
 import { AccountError, type PlayerAccount } from '../accounts/playerAccount';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
 import { rankedFinishRejections } from '../domain/rankedDungeonFinish';
@@ -43,6 +44,19 @@ function digest(state: DungeonState): string {
   return hashJson(state.stats ? { ...state, stats: { ...state.stats, activeMs: 0 } } : state);
 }
 
+// Check the local cursor only. Canonical input verification belongs to replay.
+function matchesIssuedHead(journal: Journal, state: DungeonState) {
+  if (journal.retired !== undefined || journal.finish !== undefined || journal.replacement !== undefined ||
+      journal.retirementAcknowledged !== undefined || !isDenseArray(journal.chunks, rankedInputLimits.inputs)) return false;
+  let through = 0;
+  for (const chunk of journal.chunks) {
+    if (!isPlainRecord(chunk) || chunk.runId !== state.id || chunk.from !== through ||
+        !isDenseArray(chunk.inputs, rankedInputLimits.chunk) || !chunk.inputs.length) return false;
+    through += chunk.inputs.length;
+  }
+  return through <= rankedInputLimits.inputs && journal.head?.through === through && journal.head.digest === digest(state);
+}
+
 function reloadCount(inputs: readonly RankedDungeonInput[]) {
   return inputs.filter(input => input.type === 'reload').length;
 }
@@ -70,9 +84,30 @@ export class RankedDungeonCapture {
   get status() { return this.active ? 'Ranked dungeon. Replay inputs are being saved on this device.' : this.notice; }
   get isActive() { return this.active !== undefined; }
 
+  // Read-only until the feat input format has its own capture and replay path.
+  // No production caller installs this resolver. Never feed these journals to v1.
+  private resolveFeats?: typeof issuedRankedDungeonFeats;
+  private featBoundary?: { owner: string; key: string; text: string; digest: string };
+
+  admitIssuedFeatsTestOnly(resolve: typeof issuedRankedDungeonFeats) {
+    if (import.meta.env.DEV === true) this.resolveFeats = resolve;
+  }
+
+  issuedFeatPolicy(state: DungeonState) {
+    const boundary = this.featBoundary;
+    if (!boundary || !this.resolveFeats || boundary.owner !== this.account.rankedOwner ||
+        state.phase === 'defeat' || boundary.key !== this.key(boundary.owner, state.id)) return null;
+    try {
+      if (isDungeonEnded(this.storage(), state.id) || this.storage().getItem(boundary.key) !== boundary.text ||
+          digest(state) !== boundary.digest) return null;
+      return this.resolveFeats(JSON.parse(boundary.text).admission, boundary.owner, Date.now())?.policy ?? null;
+    } catch { return null; }
+  }
+
   private get captureOwner() { return this.account.rankedOwner ?? this.account.expiredRankedOwner; }
 
   accountChanged() {
+    if (this.featBoundary?.owner !== this.account.rankedOwner) this.featBoundary = undefined;
     if (this.active && this.active.journal.admission.playerId !== this.captureOwner) this.active = undefined;
     this.notice = '';
   }
@@ -80,7 +115,7 @@ export class RankedDungeonCapture {
   private ownerPrefix(owner: string) { return `${this.account.rankedNamespace}:ranked:v1:${owner}:`; }
   private key(owner: string, runId: string) { return this.ownerPrefix(owner) + runId; }
 
-  private read(owner: string, runId: string, skipMalformed = false) {
+  private readJournal(owner: string, runId: string, skipMalformed = false) {
     if (!rankedIdPattern.test(runId)) return;
     const key = this.key(owner, runId);
     const text = this.storage().getItem(key);
@@ -93,13 +128,19 @@ export class RankedDungeonCapture {
       if (skipMalformed && error instanceof SyntaxError) return;
       throw error;
     }
-    if (!isRankedDungeonAdmission(journal.admission, owner) || journal.admission.runId !== runId) return;
     return { key, text, journal };
+  }
+
+  private read(owner: string, runId: string, skipMalformed = false) {
+    const saved = this.readJournal(owner, runId, skipMalformed);
+    if (saved && isRankedDungeonAdmission(saved.journal.admission, owner) && saved.journal.admission.runId === runId)
+      return saved;
   }
 
   /** Initialise the capture before publishing the admitted dungeon to the ordinary save slot. */
   begin(admission: RankedDungeonAdmission, initial: DungeonState) {
-    if (admission.playerId !== this.account.rankedOwner || admission.runId !== initial.id
+    const owner = this.account.rankedOwner;
+    if (!owner || !isRankedDungeonAdmission(admission, owner) || admission.runId !== initial.id
       || admission.seed !== initial.seed || admission.ruleset.encounterPolicy !== initial.encounterPolicy) return false;
     try {
       const storage = this.storage();
@@ -117,13 +158,24 @@ export class RankedDungeonCapture {
   /** A backup or divergent save is a local branch. Only the exact primary can resume the capture. */
   attach(state: DungeonState, backup = false, recordReload = true) {
     this.active = undefined;
+    this.featBoundary = undefined;
     this.notice = '';
     const owner = this.captureOwner;
     if (!owner) return;
     try {
       if (isDungeonEnded(this.storage(), state.id)) return;
-      const saved = this.read(owner, state.id);
-      if (!saved || saved.journal.retired || saved.journal.admission.seed !== state.seed
+      const saved = this.readJournal(owner, state.id);
+      if (!saved) return;
+      const { admission } = saved.journal;
+      if (!isRankedDungeonAdmission(admission, owner)) {
+        if (!this.resolveFeats || backup || owner !== this.account.rankedOwner || state.phase === 'defeat') return;
+        const issued = this.resolveFeats(admission, owner, Date.now());
+        if (issued && issued.runId === state.id && issued.seed === state.seed && issued.encounterPolicy === state.encounterPolicy &&
+            matchesIssuedHead(saved.journal, state))
+          this.featBoundary = { owner, key: saved.key, text: saved.text, digest: saved.journal.head.digest };
+        return;
+      }
+      if (admission.runId !== state.id || saved.journal.retired || saved.journal.admission.seed !== state.seed
         || saved.journal.admission.ruleset.encounterPolicy !== state.encounterPolicy) return;
       const current = digest(state);
       if (saved.journal.finish) {

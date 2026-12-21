@@ -4,6 +4,7 @@ import { chooseQualifiedL10Candidate, L10_OFFER_CEILING, qualifiedL10Ids, qualif
   readQualifiedL10Ledger } from './classFeatL10Qualification';
 import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS } from './classFeatProgression';
 import { hashJson } from './contentIdentity';
+import { matchesIssuedDungeon } from './rankedDungeonAdmission';
 import { hasShape } from './validation';
 
 // Dormant contract only. Keep out of rankedDungeonRuleset until capture, replay and
@@ -47,4 +48,21 @@ export function rankedDungeonFeatPolicy(input: unknown) {
       return ledger ? chooseQualifiedL10Candidate(ledger, request) : { ok: false, reason: 'invalidLedger' } as const;
     },
   };
+}
+
+/** Stored rulesets carry the replay pins and window. The immutable ID supplies
+ * the feat version. This clock check is for play only, never queued settlement. */
+export function issuedRankedDungeonFeats(data: unknown, owner: string, now: number) {
+  const { featVersion, ...pins } = rankedDungeonFeatsL10;
+  if (!owner || !matchesIssuedDungeon(data, owner, pins)) return null;
+  const { opensAt, closesAt, finishBy } = data.ruleset;
+  if (!Number.isSafeInteger(now) || !(opensAt <= data.createdAt && data.createdAt < closesAt &&
+      closesAt <= finishBy && data.createdAt <= now && now < finishBy)) return null;
+  const keys = [...Object.keys(pins), 'opensAt', 'closesAt', 'finishBy'];
+  const stored: unknown = data.ruleset;
+  if (hasShape(stored, [...keys, 'featVersion'])) {
+    if (stored.featVersion !== featVersion) return null;
+  } else if (!hasShape(stored, keys)) return null;
+  const policy = rankedDungeonFeatPolicy(rankedDungeonFeatsL10);
+  return policy && { runId: data.runId, seed: data.seed, encounterPolicy: pins.encounterPolicy, policy };
 }

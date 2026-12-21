@@ -8,7 +8,9 @@ import type { RankedFinishReceipt } from '../../src/domain/rankedDungeonFinish';
 import { freshDungeon, floorMap, stepDungeon } from '../../src/domain/dungeon';
 import { neighbors } from '../../src/domain/exploration';
 import { rankedFloorLimit, rankedReloadLimit, type RankedDungeonAdmission } from '../../src/domain/rankedDungeonAdmission';
-import { rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions';
+import { issuedRankedDungeonFeats, rankedDungeonFeatsL10 } from '../../src/domain/rankedDungeonFeatPolicy';
+import { freshClassFeatLedger } from '../../src/domain/classFeatProgression';
+import { rankedDungeonV1, rankedDungeonV2 } from '../../src/domain/rankedDungeonVersions';
 import { RankedDungeonCapture } from '../../src/persistence/rankedDungeonCapture';
 
 const admission: RankedDungeonAdmission = {
@@ -487,4 +489,93 @@ test('a retirement flush settles on a storage error inside the writer lock and r
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+function issuedFixture() {
+  const { first, playerId, storage, journal, capture } = setupOutbox();
+  const account = { rankedOwner: playerId as string | undefined, expiredRankedOwner: playerId, rankedNamespace: 'fixture',
+    canConnect: true, async retireRankedDungeon() {}, rankedDungeonFinish: vi.fn() };
+  const { featVersion, ...pins } = rankedDungeonFeatsL10;
+  const attempt = { ...first, rulesetId: pins.id, ruleset: { ...pins, opensAt: 0, closesAt: 2, finishBy: 10 } };
+  const start = freshDungeon(first.runId, first.seed, pins.encounterPolicy, true);
+  const saves = createDungeonStorage(() => storage);
+  assert(saves.save(start).ok);
+  const key = `fixture:ranked:v1:${playerId}:${start.id}`;
+  // Use the capture's digest format, then substitute a synthetic issued record.
+  const seed = capture(account);
+  expect(seed.begin(attempt, start)).toBe(false);
+  assert(seed.begin({ ...first, rulesetId: rankedDungeonV2.id, ruleset: { ...first.ruleset, ...rankedDungeonV2 } }, start));
+  const original = { ...journal(start.id), admission: attempt };
+  const put = (patch: object) => storage.setItem(key, JSON.stringify({ ...original, ...patch }));
+  put({});
+  function resume(enabled = true) {
+    const ranked = capture(account);
+    if (enabled) ranked.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats);
+    const session = new DungeonSession(start, saves, null, () => 0, undefined, ranked);
+    assert(session.continue(session.inspect()));
+    return { session, ranked };
+  }
+  return { resume, account, storage, put, attempt, featVersion, start, original };
+}
+
+test('Continue resolves only the current owner’s issued policy after enrollment closes', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(2);
+  try {
+    const { resume, account, storage, put } = issuedFixture();
+    expect(resume(false).session.issuedFeatPolicy).toBeNull();
+    const { session, ranked } = resume();
+    const ledger = { ...freshClassFeatLedger('fighter'), xp: 4200 };
+    expect(session.issuedFeatPolicy?.offers(ledger)?.pending).toBe(5);
+    expect(resume().session.issuedFeatPolicy?.offers(ledger)?.pending).toBe(5);
+    expect(ranked.isActive).toBe(false);
+    clock.mockReturnValue(10);
+    expect(session.issuedFeatPolicy).toBeNull();
+    expect(resume().session.issuedFeatPolicy).toBeNull();
+    clock.mockReturnValue(9);
+    account.rankedOwner = undefined;
+    ranked.accountChanged();
+    expect(session.issuedFeatPolicy).toBeNull();
+    expect(resume().session.issuedFeatPolicy).toBeNull();
+    account.rankedOwner = 'other';
+    expect(resume().session.issuedFeatPolicy).toBeNull();
+    account.rankedOwner = admission.playerId;
+    expect(session.issuedFeatPolicy).toBeNull();
+    const live = resume().session;
+    assert(live.issuedFeatPolicy);
+    put({ finish: { status: 'pending', at: 2 } });
+    expect(live.issuedFeatPolicy).toBeNull();
+    expect(resume().session.issuedFeatPolicy).toBeNull();
+    await ranked.flushFinishes();
+    expect(account.rankedDungeonFinish).not.toHaveBeenCalled();
+    put({});
+    const stale = resume().session;
+    storage.setItem(DUNGEON_KEYS.primary, 'changed');
+    expect(stale.issuedFeatPolicy).toBeNull();
+  } finally { clock.mockRestore(); }
+});
+
+test('issued feat continuation rejects divergent or closed journals and mismatched pins', () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(5);
+  try {
+    const { resume, put, attempt, featVersion, start, original } = issuedFixture();
+    const { playerId, ruleset } = attempt;
+    expect(issuedRankedDungeonFeats(attempt, playerId, 0)).toBeNull();
+    expect(issuedRankedDungeonFeats(attempt, 'other', 5)).toBeNull();
+    expect(issuedRankedDungeonFeats({ ...attempt, ruleset: { ...ruleset, featVersion } }, playerId, 5)).toBeTruthy();
+    for (const key of Object.keys(ruleset))
+      expect(issuedRankedDungeonFeats({ ...attempt, ruleset: { ...ruleset, [key]: 'changed' } }, playerId, 5)).toBeNull();
+    for (const patch of [{ chunks: null }, { head: { ...original.head, through: 1 } },
+      { retired: 'abandoned' }, { replacement: 'next' }, { head: { ...original.head, digest: 'stale' } },
+      ...[{ seed: 65 }, { playerId: 'other' }, { runId: playerId }, { status: 'finished' }, { createdAt: 2 },
+        { rulesetId: rankedDungeonV1.id }, { ruleset: { ...ruleset, featVersion: 'changed' } }]
+        .map(change => ({ admission: { ...attempt, ...change } }))]) {
+      put(patch);
+      expect(resume().session.issuedFeatPolicy).toBeNull();
+    }
+    put({});
+    const { ranked } = resume();
+    expect(ranked.issuedFeatPolicy({ ...start, revision: 1 })).toBeNull();
+    ranked.attach(start, true);
+    expect(ranked.issuedFeatPolicy(start)).toBeNull();
+  } finally { clock.mockRestore(); }
 });
