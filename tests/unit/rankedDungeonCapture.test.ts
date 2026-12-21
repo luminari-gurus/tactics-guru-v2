@@ -709,6 +709,11 @@ test('backup recovery preserves the spent entitlement across fresh Continue hand
     expect(older.snapshot).toEqual(saved);
     expect(older.issuedFeatPolicy).toBeNull();
     expect(older.issuedFeatReview).toBeNull();
+    const primary = storage.getItem(DUNGEON_KEYS.primary);
+    const backup = storage.getItem(DUNGEON_KEYS.backup);
+    expect(await older.confirmIssuedFeat(saved.id, saved.revision, 'class-feat:fighter:taunt')).toBe('stale');
+    expect(storage.getItem(DUNGEON_KEYS.primary)).toBe(primary);
+    expect(storage.getItem(DUNGEON_KEYS.backup)).toBe(backup);
     expect(storage.getItem(key)).toBe(committed);
 
     const restored = await restoreBackup(older);
