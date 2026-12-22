@@ -1,3 +1,5 @@
+import type { replayIssuedFeatJournal } from './issuedFeatJournal';
+import type { RunStorageAccess } from './runStorage';
 import type { issuedRankedDungeonFeats } from '../domain/rankedDungeonFeatPolicy';
 import { AccountError, type PlayerAccount } from '../accounts/playerAccount';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
@@ -5,7 +7,7 @@ import { rankedFinishRejections } from '../domain/rankedDungeonFinish';
 import { freezeRankedFinish, rankedFinishEvidenceAge, rankedFinishMessage, type LocalRankedFinish } from './rankedFinishOutbox';
 import type { DungeonState } from '../domain/dungeon';
 import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
-import { createDungeonStorage, serializeBrowserDungeonWrite } from './dungeonStorage';
+import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from './dungeonStorage';
 import { isDungeonEnded } from './dungeonEndReceipt';
 import { dungeonReplacementReceiptPrefix, readDungeonReplacement, stageDungeonReplacement } from './dungeonReplacementReceipt';
 import { isRankedDungeonAdmission, rankedIdPattern, rankedInputLimits, rankedFloorLimit, rankedReloadLimit,
@@ -91,10 +93,18 @@ export class RankedDungeonCapture {
   // Local choices never enter the canonical replay cursor.
   // No production caller installs this resolver. Never feed these journals to v1.
   private resolveFeats?: typeof issuedRankedDungeonFeats;
-  private featBoundary?: { owner: string; key: string; text: string; digest: string };
+  private replayFeats?: typeof replayIssuedFeatJournal;
+  private featBoundary?: {
+    canonical?: { storage: Storage; replay: NonNullable<ReturnType<typeof replayIssuedFeatJournal>> };
+    owner: string; key: string; text: string; digest: string;
+  };
 
-  admitIssuedFeatsTestOnly(resolve: typeof issuedRankedDungeonFeats) {
-    if (import.meta.env.DEV === true) this.resolveFeats = resolve;
+  admitIssuedFeatsTestOnly(resolve: typeof issuedRankedDungeonFeats, replay?: typeof replayIssuedFeatJournal) {
+    if (import.meta.env.DEV === true) {
+      this.resolveFeats = resolve;
+      this.replayFeats = replay;
+      this.featBoundary = undefined;
+    }
   }
 
   issuedFeatPolicy(state: DungeonState) {
@@ -102,7 +112,8 @@ export class RankedDungeonCapture {
     if (!boundary || !this.resolveFeats || boundary.owner !== this.account.rankedOwner ||
         state.phase === 'defeat' || boundary.key !== this.key(boundary.owner, state.id)) return null;
     try {
-      if (isDungeonEnded(this.storage(), state.id) || this.storage().getItem(boundary.key) !== boundary.text ||
+      if ((boundary.canonical && this.storage() !== boundary.canonical.storage) ||
+          isDungeonEnded(this.storage(), state.id) || this.storage().getItem(boundary.key) !== boundary.text ||
           digest(state) !== boundary.digest) return null;
       return this.resolveFeats(JSON.parse(boundary.text).admission, boundary.owner, Date.now())?.policy ?? null;
     } catch { return null; }
@@ -113,6 +124,7 @@ export class RankedDungeonCapture {
     if (!policy || state.phase !== 'ready' || state.activeBattle !== null) return null;
     const boundary = this.featBoundary;
     if (!boundary) return null;
+    if (boundary.canonical) return structuredClone(boundary.canonical.replay.review);
     const journal: Journal = JSON.parse(boundary.text);
     const fighter = state.party.find(hero => hero.heroId === 'fighter');
     if (!fighter) return null;
@@ -131,19 +143,29 @@ export class RankedDungeonCapture {
     const next = { ...state, revision: state.revision + 1 };
     const localFeat = { revision: next.revision, digest: digest(next), candidateId };
     const original = boundary.text;
-    const text = JSON.stringify({ ...JSON.parse(original), localFeat });
-    if (utf8Bytes(text) > rankedInputLimits.bytes) return null;
+    const { canonical } = boundary;
+    if (canonical && candidateId !== 'class-feat:fighter:second-wind') return null;
+    const text = canonical ? canonical.replay.appendSecondWind(Date.now()) : JSON.stringify({ ...JSON.parse(original), localFeat });
+    if (!text || utf8Bytes(text) > rankedInputLimits.bytes) return null;
     try {
       const storage = this.storage();
+      if (canonical && (canonical.storage !== storage || storage.getItem(boundary.key) !== original)) return null;
       storage.setItem(boundary.key, text);
       if (storage.getItem(boundary.key) !== text) return null;
-      boundary.text = text;
+      if (!canonical) boundary.text = text;
+      const guard = canonical && ((access: RunStorageAccess) =>
+        access === storage && this.storage() === storage && this.featBoundary === boundary &&
+        boundary.owner === this.account.rankedOwner && boundary.key === this.key(boundary.owner, state.id) &&
+        storage.getItem(boundary.key) === text && !isDungeonEnded(storage, state.id) &&
+        !!this.resolveFeats?.(JSON.parse(original).admission, boundary.owner, Date.now()));
       return {
-        next,
+        next, guard,
         // Only the writer that observed the failed primary write can undo
         // its own stage. A later Continue cannot infer that from an old save.
-        rollback() {
+        rollback: (primary: string | null | undefined) => {
           try {
+            // A replacement provider may show the old primary even after our write landed.
+            if (canonical && (storage !== this.storage() || storage.getItem(DUNGEON_KEYS.primary) !== primary)) return;
             if (storage.getItem(boundary.key) !== text) return;
             storage.setItem(boundary.key, original);
             if (storage.getItem(boundary.key) === original) boundary.text = original;
@@ -219,6 +241,14 @@ export class RankedDungeonCapture {
       if (!isRankedDungeonAdmission(admission, owner)) {
         if (!this.resolveFeats || backup || owner !== this.account.rankedOwner || state.phase === 'defeat') return;
         const issued = this.resolveFeats(admission, owner, Date.now());
+        if (this.replayFeats) {
+          // Never fall back to a local XP offer on an interrupted or divergent pair.
+          const replay = issued && this.replayFeats(saved.text, owner, Date.now());
+          if (replay && digest(replay.state) === digest(state))
+            this.featBoundary = { owner, key: saved.key, text: saved.text, digest: digest(state),
+              canonical: { storage: this.storage(), replay } };
+          return;
+        }
         // A restored backup and an interrupted stage can share the old digest.
         // With a choice recorded, admit only its exact revision-only successor.
         const staged = saved.journal.localFeat;

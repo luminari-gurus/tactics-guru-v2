@@ -4,7 +4,7 @@ import { BattleSession } from './BattleSession';
 import { stepDungeon, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../domain/dungeonSaveEnvelope';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
-import { createDungeonStorage, hasSavedDungeonDefeat, sameDungeonSlot, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
+import { createDungeonStorage, hasSavedDungeonDefeat, sameDungeonSlot, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type PairedJournalGuard, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
 import { dungeonRunRecord, type RunRecord } from '../domain/runRecords';
 import type { RunHistory } from './RunHistory';
 import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, type AcceptedBattle } from '../domain/runStats';
@@ -142,8 +142,8 @@ export class DungeonSession {
       const stage = this.ranked.stageIssuedFeat(this.current, candidateId);
       if (!stage) return 'refused';
       const { next } = stage;
-      if (!this.write(next).ok) {
-        if (this.storage?.matchesRankedPrimary(this.expectedPrimary)) stage.rollback();
+      if (!this.write(next, stage.guard).ok) {
+        if (this.storage?.matchesRankedPrimary(this.expectedPrimary)) stage.rollback(this.expectedPrimary);
         return 'uncertain';
       }
       this.current = next;
@@ -160,12 +160,12 @@ export class DungeonSession {
   get hasUnsavedProgress() { return !this.ended && this.storage !== null && (this.unsaved || !this.progressSaved); }
   /** Saving mode stays enabled while ordinary writes are pending or need recovery. */
   get savesProgress() { return !this.ended && this.storage !== null && !this.unsaved; }
-  private write(state: DungeonState) {
+  private write(state: DungeonState, pairedJournal?: PairedJournalGuard) {
     if (!this.storage) throw Error('Testing dungeons have no save storage');
     const storage = this.storage;
     if (storage.ended(state.id)) return { ok: false as const, reason: 'this dungeon has ended' };
     let result: ReturnType<typeof storage.save> = { ok: false, reason: 'ranked replay could not be saved' };
-    const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup)).ok;
+    const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup, pairedJournal)).ok;
     if (this.ranked) this.ranked.save(state, write, () => storage.matchesRankedPrimary(this.expectedPrimary));
     else write();
     if (result.ok) {

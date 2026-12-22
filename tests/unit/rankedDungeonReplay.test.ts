@@ -11,7 +11,7 @@ import type { RankedDungeonAdmission, RankedDungeonInput } from '../../src/domai
 import { replayFirstRankedVictory, verifyRankedDungeonReplay, type RankedDungeonReplayInput } from '../../src/domain/rankedDungeonReplay';
 import { rankedDungeonRuleset, rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions';
 import { digest, RankedDungeonCapture } from '../../src/persistence/rankedDungeonCapture';
-import { createDungeonStorage, createIsolatedDungeonProvisioningStorage } from '../../src/persistence/dungeonStorage';
+import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from '../../src/persistence/dungeonStorage';
 import { replayIssuedFeatJournal } from '../../src/persistence/issuedFeatJournal';
 import { issuedRankedDungeonFeats, rankedDungeonFeatsL10 } from '../../src/domain/rankedDungeonFeatPolicy';
 import fixtureJson from '../fixtures/replays/ranked-dungeon-v1.json';
@@ -181,16 +181,124 @@ it.each([
         const committed = JSON.parse(selected);
         expect(committed.chunks.at(-1)).toEqual(choiceChunk);
         expect(committed.head).toEqual(selectedHead);
-        assert(createDungeonStorage(() => storage).save(saved).ok);
-        storage.setItem(key, selected);
-        const reopened = createIsolatedDungeonProvisioningStorage(bytes);
-        const { primary } = reopened.storage.inspect();
-        assert(primary.status === 'valid');
-        const replayed = replayIssuedFeatJournal(reopened.inspectBytes().get(key)!, playerId, 3);
-        assert(replayed);
-        expect(replayed.state).toEqual(primary.state);
-        expect(replayed.review).toEqual({ offer: null, pick });
-        expect(replayed.appendSecondWind(3)).toBeNull();
+        // Exercise the default app providers, including backup rotation and both locks.
+        storage.setItem(key, journal);
+        const initial = new Map(bytes);
+        const reset = () => {
+          bytes.clear();
+          initial.forEach((value, name) => bytes.set(name, value));
+        };
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(3);
+        const locks: string[] = [];
+        vi.stubGlobal('navigator', { locks: {
+          async request(name: string, ...args: unknown[]) {
+            locks.push(name);
+            const run = args.at(-1);
+            assert(typeof run === 'function');
+            return run({});
+          },
+        } });
+        vi.stubGlobal('localStorage', storage);
+        vi.stubGlobal('window', { localStorage: storage });
+        const resume = () => {
+          const capture = new RankedDungeonCapture(account);
+          capture.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats, replayIssuedFeatJournal);
+          const handle = new DungeonSession(start, createDungeonStorage(), null, () => 0, serializeBrowserDungeonWrite, capture);
+          assert(handle.continue(handle.inspect()));
+          return handle;
+        };
+        const choose = (handle: DungeonSession) => handle.confirmIssuedFeat(runId, handle.snapshot.revision, pick.candidateId);
+        const write = storage.setItem;
+        try {
+          const first = resume(), stale = resume();
+          expect(first.issuedFeatReview?.offer?.earnedTier).toBe(2);
+          expect(await Promise.all([choose(first), choose(stale)])).toEqual(['saved', 'stale']);
+          expect(locks.slice(0, 2)).toEqual([DUNGEON_KEYS.primary + ':writer', DUNGEON_KEYS.primary]);
+          expect(bytes.get(key)).toBe(selected);
+          const local = new RankedDungeonCapture(account);
+          local.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats);
+          local.attach(saved);
+          expect(local.reviewIssuedFeat(saved)).toBeNull();
+          const continued = resume();
+          expect(continued.snapshot).toEqual(saved);
+          expect(continued.issuedFeatReview).toEqual({ offer: null, pick });
+          expect(await choose(continued)).toBe('stale');
+          expect(continued.continue(continued.inspect(), 'backup')).toBe(true);
+          expect(continued.snapshot).toEqual(state);
+          expect(await choose(continued)).toBe('stale');
+          expect(await continued.save()).toBe(true);
+          const older = resume();
+          expect(older.snapshot).toEqual(state);
+          expect(older.issuedFeatReview).toBeNull();
+          expect(await choose(older)).toBe('stale');
+          expect(older.continue(older.inspect(), 'backup')).toBe(true);
+          expect(await older.save()).toBe(true);
+          expect(resume().issuedFeatReview).toEqual({ offer: null, pick });
+          expect(bytes.get(key)).toBe(selected);
+
+          reset();
+          const retry = resume();
+          storage.setItem = (name, value) => {
+            if (name === DUNGEON_KEYS.primary) throw Error('interrupted');
+            write(name, value);
+          };
+          expect(await choose(retry)).toBe('uncertain');
+          expect(bytes.get(key)).toBe(journal);
+          storage.setItem = write;
+          expect(await choose(resume())).toBe('saved');
+          expect(bytes.get(key)).toBe(selected);
+
+          for (const stop of [key, DUNGEON_KEYS.primary]) {
+            reset();
+            storage.setItem = (name, value) => {
+              write(name, value);
+              if (name === stop) throw Error('lost acknowledgement');
+            };
+            expect(await choose(resume())).not.toBe('saved');
+            storage.setItem = write;
+            const recovery = resume();
+            expect(recovery.issuedFeatReview).toEqual(stop === key ? null : { offer: null, pick });
+            expect(await choose(recovery)).toBe('stale');
+            expect(bytes.get(key)).toBe(selected);
+          }
+
+          reset();
+          const swapped = resume();
+          const replacement = { ...storage, getItem: (name: string) => initial.get(name) ?? null };
+          storage.setItem = (name, value) => {
+            write(name, value);
+            if (name === DUNGEON_KEYS.primary) vi.stubGlobal('window', { localStorage: replacement });
+          };
+          expect(await choose(swapped)).toBe('uncertain');
+          expect(bytes.get(key)).toBe(selected);
+          storage.setItem = write;
+          vi.stubGlobal('window', { localStorage: storage });
+          expect(resume().issuedFeatReview?.pick).toEqual(pick);
+
+          reset();
+          const expired = resume();
+          const pending = choose(expired);
+          clock.mockReturnValue(4);
+          expect(await pending).toBe('stale');
+          expect(bytes).toEqual(initial);
+          clock.mockReturnValue(3);
+          const replaced = resume();
+          write(key, journal + ' ');
+          expect(await choose(replaced)).toBe('stale');
+          expect(bytes.get(key)).toBe(journal + ' ');
+          reset();
+          storage.setItem = (name, value) => {
+            write(name, value);
+            if (name === DUNGEON_KEYS.backup) write(key, 'replacement');
+          };
+          expect(await choose(resume())).toBe('uncertain');
+          expect(bytes.get(key)).toBe('replacement');
+          expect(bytes.get(DUNGEON_KEYS.primary)).toBe(initial.get(DUNGEON_KEYS.primary));
+        } finally {
+          storage.setItem = write;
+          clock.mockRestore();
+          vi.unstubAllGlobals();
+        }
 
         // Corrupt one invariant at a time using the otherwise valid journal.
         const reject = (name: string, malformed: unknown) =>
@@ -208,14 +316,6 @@ it.each([
           chunks: [{ ...choiceChunk, from: 0 }, ...captured.chunks.map((chunk: { from: number }) =>
             ({ ...chunk, from: chunk.from + 1 }))] });
 
-        // A fresh local reviewer must not offer the already spent tier again.
-        const clock = vi.spyOn(Date, 'now').mockReturnValue(3);
-        try {
-          const local = new RankedDungeonCapture(account, () => storage as Storage);
-          local.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats);
-          local.attach(primary.state);
-          expect(local.reviewIssuedFeat(primary.state)).toBeNull();
-        } finally { clock.mockRestore(); }
         expect(replayIssuedFeatJournal(selected, playerId, 4)).toBeNull();
         return;
       }
