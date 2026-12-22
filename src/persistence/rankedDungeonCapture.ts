@@ -95,7 +95,10 @@ export class RankedDungeonCapture {
   private resolveFeats?: typeof issuedRankedDungeonFeats;
   private replayFeats?: typeof replayIssuedFeatJournal;
   private featBoundary?: {
-    canonical?: { storage: Storage; replay: NonNullable<ReturnType<typeof replayIssuedFeatJournal>> };
+    canonical?: {
+      matchesPrimary: (access: RunStorageAccess) => boolean;
+      replay: NonNullable<ReturnType<typeof replayIssuedFeatJournal>>;
+    };
     owner: string; key: string; text: string; digest: string;
   };
 
@@ -112,8 +115,9 @@ export class RankedDungeonCapture {
     if (!boundary || !this.resolveFeats || boundary.owner !== this.account.rankedOwner ||
         state.phase === 'defeat' || boundary.key !== this.key(boundary.owner, state.id)) return null;
     try {
-      if ((boundary.canonical && this.storage() !== boundary.canonical.storage) ||
-          isDungeonEnded(this.storage(), state.id) || this.storage().getItem(boundary.key) !== boundary.text ||
+      const storage = this.storage();
+      if ((boundary.canonical && !boundary.canonical.matchesPrimary(storage)) ||
+          isDungeonEnded(storage, state.id) || storage.getItem(boundary.key) !== boundary.text ||
           digest(state) !== boundary.digest) return null;
       return this.resolveFeats(JSON.parse(boundary.text).admission, boundary.owner, Date.now())?.policy ?? null;
     } catch { return null; }
@@ -149,7 +153,7 @@ export class RankedDungeonCapture {
     if (!text || utf8Bytes(text) > rankedInputLimits.bytes) return null;
     try {
       const storage = this.storage();
-      if (canonical && (canonical.storage !== storage || storage.getItem(boundary.key) !== original)) return null;
+      if (canonical && (storage.getItem(boundary.key) !== original || !canonical.matchesPrimary(storage))) return null;
       storage.setItem(boundary.key, text);
       if (storage.getItem(boundary.key) !== text) return null;
       if (!canonical) boundary.text = text;
@@ -186,10 +190,10 @@ export class RankedDungeonCapture {
   private ownerPrefix(owner: string) { return `${this.account.rankedNamespace}:ranked:v1:${owner}:`; }
   private key(owner: string, runId: string) { return this.ownerPrefix(owner) + runId; }
 
-  private readJournal(owner: string, runId: string, skipMalformed = false) {
+  private readJournal(owner: string, runId: string, skipMalformed = false, storage = this.storage()) {
     if (!rankedIdPattern.test(runId)) return;
     const key = this.key(owner, runId);
-    const text = this.storage().getItem(key);
+    const text = storage.getItem(key);
     if (!text) return;
     let journal: Journal;
     try {
@@ -227,15 +231,16 @@ export class RankedDungeonCapture {
   }
 
   /** A backup or divergent save is a local branch. Only the exact primary can resume the capture. */
-  attach(state: DungeonState, backup = false, recordReload = true) {
+  attach(state: DungeonState, backup = false, recordReload = true, primaryMatches?: (access: RunStorageAccess) => boolean) {
     this.active = undefined;
     this.featBoundary = undefined;
     this.notice = '';
     const owner = this.captureOwner;
     if (!owner) return;
     try {
-      if (isDungeonEnded(this.storage(), state.id)) return;
-      const saved = this.readJournal(owner, state.id);
+      const storage = this.storage();
+      if (isDungeonEnded(storage, state.id)) return;
+      const saved = this.readJournal(owner, state.id, false, storage);
       if (!saved) return;
       const { admission } = saved.journal;
       if (!isRankedDungeonAdmission(admission, owner)) {
@@ -243,10 +248,14 @@ export class RankedDungeonCapture {
         const issued = this.resolveFeats(admission, owner, Date.now());
         if (this.replayFeats) {
           // Never fall back to a local XP offer on an interrupted or divergent pair.
-          const replay = issued && this.replayFeats(saved.text, owner, Date.now());
-          if (replay && digest(replay.state) === digest(state))
+          if (!issued || !primaryMatches) return;
+          const matchesPrimary = (access: RunStorageAccess) => access === storage && primaryMatches(storage);
+          if (!matchesPrimary(this.storage())) return;
+          const replay = this.replayFeats(saved.text, owner, Date.now());
+          if (replay && digest(replay.state) === digest(state) && matchesPrimary(this.storage()) &&
+              storage.getItem(saved.key) === saved.text)
             this.featBoundary = { owner, key: saved.key, text: saved.text, digest: digest(state),
-              canonical: { storage: this.storage(), replay } };
+              canonical: { matchesPrimary, replay } };
           return;
         }
         // A restored backup and an interrupted stage can share the old digest.

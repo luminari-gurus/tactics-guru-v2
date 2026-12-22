@@ -127,6 +127,11 @@ export class DungeonSession {
     if (!storage) this.message = 'Testing dungeon. Progress resets on reload.';
     syncDungeonTelemetryPhase(this.current.phase);
   }
+  private attachSavedDungeon(backup = false) {
+    const storage = this.storage, primary = this.expectedPrimary;
+    this.ranked?.attach(this.current, backup, true,
+      access => typeof primary === 'string' && !!storage?.matchesRankedPrimary(primary, access));
+  }
   get issuedFeatPolicy() {
     if (this.disposed || !this.started || !this.savesProgress || this.hasUnsavedProgress || this.expectedBackup ||
         !this.storage?.matchesRankedPrimary(this.expectedPrimary)) return null;
@@ -147,7 +152,7 @@ export class DungeonSession {
         return 'uncertain';
       }
       this.current = next;
-      this.ranked.attach(next);
+      this.attachSavedDungeon();
       this.report('Dungeon saved on this device');
       return this.ranked.reviewIssuedFeat(this.current)?.pick?.candidateId === candidateId ? 'saved' : 'uncertain';
     }, 'refused');
@@ -690,7 +695,7 @@ export class DungeonSession {
     this.expectedBackup = slot === 'backup' ? selected : undefined;
     this.started = true; this.boundaryError = ''; this.savedRevision = this.current.revision; this.openedEncounter = null;
     this.savedActiveMs = selected.state.stats?.activeMs ?? 0;
-    this.ranked?.attach(this.current, slot === 'backup');
+    this.attachSavedDungeon(slot === 'backup');
     this.victoryNotice = '';
   }
   retryWouldReplaceSave(review: DungeonInspection) {

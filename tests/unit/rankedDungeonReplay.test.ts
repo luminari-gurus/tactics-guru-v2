@@ -200,9 +200,9 @@ it.each([
         } });
         vi.stubGlobal('localStorage', storage);
         vi.stubGlobal('window', { localStorage: storage });
-        const resume = () => {
+        const resume = (replay = replayIssuedFeatJournal) => {
           const capture = new RankedDungeonCapture(account);
-          capture.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats, replayIssuedFeatJournal);
+          capture.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats, replay);
           const handle = new DungeonSession(start, createDungeonStorage(), null, () => 0, serializeBrowserDungeonWrite, capture);
           assert(handle.continue(handle.inspect()));
           return handle;
@@ -210,6 +210,52 @@ it.each([
         const choose = (handle: DungeonSession) => handle.confirmIssuedFeat(runId, handle.snapshot.revision, pick.candidateId);
         const write = storage.setItem;
         try {
+          // Even an identical primary in another store cannot authorize this journal.
+          const foreignBytes = new Map(initial);
+          const foreign = { ...storage, getItem: (name: string) => foreignBytes.get(name) ?? null,
+            setItem: vi.fn((name: string, value: string) => { foreignBytes.set(name, value); }) };
+          vi.stubGlobal('localStorage', foreign);
+          const split = resume();
+          expect(split.issuedFeatReview).toBeNull();
+          expect(await choose(split)).toBe('stale');
+          expect(foreign.setItem).not.toHaveBeenCalled();
+          expect(bytes).toEqual(initial);
+          vi.stubGlobal('localStorage', storage);
+
+          // Continue must discard a review that changed during replay, even if
+          // the original primary is subsequently restored.
+          const primary = initial.get(DUNGEON_KEYS.primary)!;
+          const changed = resume((...args) => {
+            const replay = replayIssuedFeatJournal(...args);
+            write(DUNGEON_KEYS.primary, primary + ' ');
+            return replay;
+          });
+          reset();
+          expect(changed.issuedFeatReview).toBeNull();
+
+          // Simulate replacement between locked review and staging. Count writes
+          // so a temporary journal write followed by rollback cannot pass.
+          for (const change of ['provider', 'bytes']) {
+            const handle = resume((...args) => {
+              const replay = replayIssuedFeatJournal(...args);
+              return replay && { ...replay, appendSecondWind(at) {
+                const proposed = replay.appendSecondWind(at);
+                if (change === 'provider') vi.stubGlobal('window', { localStorage: foreign });
+                else write(DUNGEON_KEYS.primary, primary + ' ');
+                return proposed;
+              } };
+            });
+            expect(handle.issuedFeatReview?.offer?.earnedTier).toBe(2);
+            const writes = vi.spyOn(storage, 'setItem');
+            expect(await choose(handle)).toBe('refused');
+            expect(writes).not.toHaveBeenCalled();
+            expect(foreign.setItem).not.toHaveBeenCalled();
+            expect(handle.issuedFeatReview).toBeNull();
+            writes.mockRestore();
+            vi.stubGlobal('window', { localStorage: storage });
+            reset();
+          }
+
           const first = resume(), stale = resume();
           expect(first.issuedFeatReview?.offer?.earnedTier).toBe(2);
           expect(await Promise.all([choose(first), choose(stale)])).toEqual(['saved', 'stale']);

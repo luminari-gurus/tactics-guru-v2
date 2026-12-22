@@ -503,8 +503,12 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     } catch { /* Retry from the menu; the receipt remains durable. */ }
   }
 
-  function matchesRankedPrimary(primary: string | null | undefined) {
-    try { return primary !== undefined && provider()?.getItem(DUNGEON_KEYS.primary) === primary; }
+  function matchesRankedPrimary(primary: string | null | undefined, expectedAccess?: RunStorageAccess) {
+    try {
+      if (primary === undefined) return false;
+      const access = provider();
+      return (!expectedAccess || access === expectedAccess) && access?.getItem(DUNGEON_KEYS.primary) === primary;
+    }
     catch { return false; }
   }
 
