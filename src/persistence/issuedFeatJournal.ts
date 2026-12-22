@@ -41,12 +41,16 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
   const state = chosen ? next : victory;
   if (journal.head.digest !== digest(state)) return null;
   const { admission, chunks } = journal;
+  const earnedXp = fighter.xp;
+  const head = { through: through + 1, digest: digest(next) };
   return {
     state, review,
     // Return proposed bytes only. A paired primary/journal writer is separate.
-    appendSecondWind() {
-      if (chosen || through === rankedInputLimits.inputs || !policy.fighter(fighter.xp, secondWind)?.pick) return null;
-      const head = { through: through + 1, digest: digest(next) };
+    appendSecondWind(at: number) {
+      // The offer may have been left open until the issued attempt expired.
+      if (chosen || through === rankedInputLimits.inputs || at < now) return null;
+      const current = issuedRankedDungeonFeats(admission, owner, at);
+      if (!current?.policy.fighter(earnedXp, secondWind)?.pick) return null;
       const updated = JSON.stringify({ admission, head, chunks: [...chunks, { runId, from: through, inputs: [choice] }] });
       return utf8Bytes(updated) <= rankedInputLimits.bytes ? updated : null;
     },

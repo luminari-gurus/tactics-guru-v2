@@ -8,7 +8,7 @@ import { dungeonRunRecord } from '../../src/domain/runRecords';
 import { dungeonProgressStats } from '../../src/domain/runStats';
 import type { ReplayCommand } from '../../src/domain/types';
 import type { RankedDungeonAdmission, RankedDungeonInput } from '../../src/domain/rankedDungeonAdmission';
-import { verifyRankedDungeonReplay, type RankedDungeonReplayInput } from '../../src/domain/rankedDungeonReplay';
+import { replayFirstRankedVictory, verifyRankedDungeonReplay, type RankedDungeonReplayInput } from '../../src/domain/rankedDungeonReplay';
 import { rankedDungeonRuleset, rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions';
 import { RankedDungeonCapture } from '../../src/persistence/rankedDungeonCapture';
 import { createDungeonStorage, createIsolatedDungeonProvisioningStorage } from '../../src/persistence/dungeonStorage';
@@ -157,6 +157,7 @@ it.each([
         const earned = replayIssuedFeatJournal(journal, playerId, 2);
         const xp = state.party.find(hero => hero.heroId === 'fighter')?.xp;
         if (mode === 'below first entitlement') {
+          expect(replayFirstRankedVictory(runId, fixture.seed, rankedDungeonFeatsL10, expectedInputs)).toEqual(state);
           expect(xp).toBe(55);
           expect(earned).toBeNull();
           return;
@@ -165,7 +166,8 @@ it.each([
         assert(earned);
         expect(earned.state).toEqual(state);
         expect(earned.review.offer?.earnedTier).toBe(2);
-        const selected = earned.appendSecondWind();
+        expect(earned.appendSecondWind(4)).toBeNull();
+        const selected = earned.appendSecondWind(3);
         assert(selected);
         const pick = { earnedTier: 2, candidateId: 'class-feat:fighter:second-wind' };
         expect(JSON.parse(selected).chunks.at(-1)).toEqual({ runId, from: expectedInputs.length,
@@ -180,7 +182,7 @@ it.each([
         assert(replayed);
         expect(replayed.state).toEqual(primary.state);
         expect(replayed.review).toEqual({ offer: null, pick });
-        expect(replayed.appendSecondWind()).toBeNull();
+        expect(replayed.appendSecondWind(3)).toBeNull();
         // A fresh local reviewer must not offer the already spent tier again.
         const clock = vi.spyOn(Date, 'now').mockReturnValue(3);
         try {
