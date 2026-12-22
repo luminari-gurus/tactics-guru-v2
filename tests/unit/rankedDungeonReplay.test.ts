@@ -535,8 +535,9 @@ describe('earned Second Wind', () => {
     const verify = vi.fn(replayIssuedFeatJournal);
     const reopened = resume(verify);
     expect(verify).toHaveBeenCalledWith(interrupted.get(key), fixture.playerId, 3);
-    const victory = verify.mock.results[0].value?.state;
-    assert(victory);
+    const result = verify.mock.results[0];
+    assert(result.type === 'return' && result.value);
+    const victory = result.value.state;
     expect(dungeonProgressStats(victory).battlesWon).toBe(2);
     expect(victory.party.find(hero => hero.heroId === 'fighter')?.xp).toBe(125);
     expect(victory.floors[0].loot?.filter(item => item.cell === 267)).toMatchObject([{ remaining: 1 }]);
