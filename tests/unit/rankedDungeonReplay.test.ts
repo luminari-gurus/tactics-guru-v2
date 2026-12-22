@@ -200,10 +200,11 @@ it.each([
         } });
         vi.stubGlobal('localStorage', storage);
         vi.stubGlobal('window', { localStorage: storage });
+        let elapsed = 0;
         const resume = (replay = replayIssuedFeatJournal) => {
           const capture = new RankedDungeonCapture(account);
           capture.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats, replay);
-          const handle = new DungeonSession(start, createDungeonStorage(), null, () => 0, serializeBrowserDungeonWrite, capture);
+          const handle = new DungeonSession(start, createDungeonStorage(), null, () => elapsed, serializeBrowserDungeonWrite, capture);
           assert(handle.continue(handle.inspect()));
           return handle;
         };
@@ -222,9 +223,56 @@ it.each([
           expect(bytes).toEqual(initial);
           vi.stubGlobal('localStorage', storage);
 
+          const primary = initial.get(DUNGEON_KEYS.primary)!;
+          for (const source of ['checkpoint', 'flush']) {
+            const activeMs = state.stats!.activeMs + 500;
+            if (source === 'checkpoint')
+              expect(createDungeonStorage().clockCheckpoint(runId, primary, undefined, activeMs)).toBe(activeMs);
+            const timed = resume();
+            if (source === 'flush') {
+              timed.setPlaytimeActive(true);
+              elapsed += 500;
+            }
+            await timed.flushPlaytime();
+            expect(timed.hasUnsavedProgress).toBe(false);
+            expect(timed.snapshot.stats?.activeMs).toBe(activeMs);
+            expect(bytes.get(DUNGEON_KEYS.primary)).not.toBe(primary);
+            expect(bytes.get(key)).toBe(journal);
+            expect(timed.issuedFeatReview?.offer?.earnedTier, source).toBe(2);
+            expect(await choose(timed)).toBe('saved');
+            expect(bytes.get(key)).toBe(selected);
+            expect(timed.issuedFeatReview).toEqual({ offer: null, pick });
+            reset();
+          }
+
+          const staleClock = resume();
+          staleClock.setPlaytimeActive(true);
+          elapsed += 500;
+          write(DUNGEON_KEYS.primary, primary + ' ');
+          await staleClock.flushPlaytime();
+          expect(staleClock.hasUnsavedProgress).toBe(true);
+          expect(await choose(staleClock)).toBe('stale');
+          expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary + ' ');
+          expect(bytes.get(key)).toBe(journal);
+          reset();
+
+          const interrupted = resume();
+          interrupted.setPlaytimeActive(true);
+          elapsed += 500;
+          storage.setItem = (name, value) => {
+            write(name, value);
+            if (name === DUNGEON_KEYS.backup) write(key, journal + ' ');
+          };
+          await interrupted.flushPlaytime();
+          storage.setItem = write;
+          expect(interrupted.hasUnsavedProgress).toBe(true);
+          expect(await choose(interrupted)).toBe('stale');
+          expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary);
+          expect(bytes.get(key)).toBe(journal + ' ');
+          reset();
+
           // Continue must discard a review that changed during replay, even if
           // the original primary is subsequently restored.
-          const primary = initial.get(DUNGEON_KEYS.primary)!;
           const changed = resume((...args) => {
             const replay = replayIssuedFeatJournal(...args);
             write(DUNGEON_KEYS.primary, primary + ' ');

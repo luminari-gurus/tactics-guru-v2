@@ -96,6 +96,8 @@ export class RankedDungeonCapture {
   private replayFeats?: typeof replayIssuedFeatJournal;
   private featBoundary?: {
     canonical?: {
+      storage: Storage;
+      clockSaved: () => void;
       matchesPrimary: (access: RunStorageAccess) => boolean;
       replay: NonNullable<ReturnType<typeof replayIssuedFeatJournal>>;
     };
@@ -137,6 +139,20 @@ export class RankedDungeonCapture {
     if (!staged || staged.revision !== state.revision || staged.digest !== boundary.digest ||
         typeof staged.candidateId !== 'string') return null;
     return policy.fighter(fighter.xp, staged.candidateId);
+  }
+
+  // The replay digest excludes only activeMs. Keep the original review and
+  // advance its exact primary bytes only after the guarded save verifies.
+  prepareIssuedClock(state: DungeonState) {
+    const boundary = this.featBoundary;
+    const canonical = boundary?.canonical;
+    if (!canonical || !this.issuedFeatPolicy(state)) return;
+    const guard = (access: RunStorageAccess) =>
+      access === canonical.storage && this.storage() === access && this.featBoundary === boundary &&
+      boundary.owner === this.account.rankedOwner && boundary.key === this.key(boundary.owner, state.id) &&
+      access.getItem(boundary.key) === boundary.text && !isDungeonEnded(access, state.id) &&
+      !!this.resolveFeats?.(JSON.parse(boundary.text).admission, boundary.owner, Date.now());
+    return { guard, commit: canonical.clockSaved };
   }
 
   stageIssuedFeat(state: DungeonState, candidateId: string) {
@@ -231,7 +247,10 @@ export class RankedDungeonCapture {
   }
 
   /** A backup or divergent save is a local branch. Only the exact primary can resume the capture. */
-  attach(state: DungeonState, backup = false, recordReload = true, primaryMatches?: (access: RunStorageAccess) => boolean) {
+  attach(state: DungeonState, backup = false, recordReload = true, primary?: {
+    matches: (access: RunStorageAccess) => boolean;
+    clockSaved: () => void;
+  }) {
     this.active = undefined;
     this.featBoundary = undefined;
     this.notice = '';
@@ -248,14 +267,14 @@ export class RankedDungeonCapture {
         const issued = this.resolveFeats(admission, owner, Date.now());
         if (this.replayFeats) {
           // Never fall back to a local XP offer on an interrupted or divergent pair.
-          if (!issued || !primaryMatches) return;
-          const matchesPrimary = (access: RunStorageAccess) => access === storage && primaryMatches(storage);
+          if (!issued || !primary) return;
+          const matchesPrimary = (access: RunStorageAccess) => access === storage && primary.matches(storage);
           if (!matchesPrimary(this.storage())) return;
           const replay = this.replayFeats(saved.text, owner, Date.now());
           if (replay && digest(replay.state) === digest(state) && matchesPrimary(this.storage()) &&
               storage.getItem(saved.key) === saved.text)
             this.featBoundary = { owner, key: saved.key, text: saved.text, digest: digest(state),
-              canonical: { matchesPrimary, replay } };
+              canonical: { storage, matchesPrimary, clockSaved: primary.clockSaved, replay } };
           return;
         }
         // A restored backup and an interrupted stage can share the old digest.

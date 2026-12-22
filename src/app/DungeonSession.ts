@@ -128,9 +128,14 @@ export class DungeonSession {
     syncDungeonTelemetryPhase(this.current.phase);
   }
   private attachSavedDungeon(backup = false) {
-    const storage = this.storage, primary = this.expectedPrimary;
-    this.ranked?.attach(this.current, backup, true,
-      access => typeof primary === 'string' && !!storage?.matchesRankedPrimary(primary, access));
+    // Retry can adopt different bytes. Only a verified clock write may move
+    // this review forward without a fresh Continue or choice confirmation.
+    const storage = this.storage;
+    let primary = this.expectedPrimary;
+    this.ranked?.attach(this.current, backup, true, {
+      matches: access => typeof primary === 'string' && !!storage?.matchesRankedPrimary(primary, access),
+      clockSaved: () => { primary = storage?.lastSavedText(); },
+    });
   }
   get issuedFeatPolicy() {
     if (this.disposed || !this.started || !this.savesProgress || this.hasUnsavedProgress || this.expectedBackup ||
@@ -170,11 +175,14 @@ export class DungeonSession {
     const storage = this.storage;
     if (storage.ended(state.id)) return { ok: false as const, reason: 'this dungeon has ended' };
     let result: ReturnType<typeof storage.save> = { ok: false, reason: 'ranked replay could not be saved' };
-    const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup, pairedJournal)).ok;
+    const clock = !pairedJournal && !this.expectedBackup && state.revision === this.savedRevision &&
+      (state.stats?.activeMs ?? 0) > this.savedActiveMs ? this.ranked?.prepareIssuedClock(state) : undefined;
+    const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup, pairedJournal ?? clock?.guard)).ok;
     if (this.ranked) this.ranked.save(state, write, () => storage.matchesRankedPrimary(this.expectedPrimary));
     else write();
     if (result.ok) {
       this.expectedPrimary = this.storage.lastSavedText();
+      clock?.commit();
       this.expectedBackup = undefined;
       this.savedRevision = state.revision; this.savedActiveMs = state.stats?.activeMs ?? 0;
       this.storage.clearClockCheckpoint();
