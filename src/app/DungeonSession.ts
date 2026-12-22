@@ -4,7 +4,7 @@ import { BattleSession } from './BattleSession';
 import { stepDungeon, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../domain/dungeonSaveEnvelope';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
-import { createDungeonStorage, hasSavedDungeonDefeat, sameDungeonSlot, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
+import { createDungeonStorage, hasSavedDungeonDefeat, sameDungeonSlot, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type PairedJournalGuard, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
 import { dungeonRunRecord, type RunRecord } from '../domain/runRecords';
 import type { RunHistory } from './RunHistory';
 import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, type AcceptedBattle } from '../domain/runStats';
@@ -127,6 +127,16 @@ export class DungeonSession {
     if (!storage) this.message = 'Testing dungeon. Progress resets on reload.';
     syncDungeonTelemetryPhase(this.current.phase);
   }
+  private attachSavedDungeon(backup = false) {
+    // Retry can adopt different bytes. Only a verified clock write may move
+    // this review forward without a fresh Continue or choice confirmation.
+    const storage = this.storage;
+    let primary = this.expectedPrimary;
+    this.ranked?.attach(this.current, backup, true, {
+      matches: access => typeof primary === 'string' && !!storage?.matchesRankedPrimary(primary, access),
+      clockSaved: () => { primary = storage?.lastSavedText(); },
+    });
+  }
   get issuedFeatPolicy() {
     if (this.disposed || !this.started || !this.savesProgress || this.hasUnsavedProgress || this.expectedBackup ||
         !this.storage?.matchesRankedPrimary(this.expectedPrimary)) return null;
@@ -142,12 +152,12 @@ export class DungeonSession {
       const stage = this.ranked.stageIssuedFeat(this.current, candidateId);
       if (!stage) return 'refused';
       const { next } = stage;
-      if (!this.write(next).ok) {
-        if (this.storage?.matchesRankedPrimary(this.expectedPrimary)) stage.rollback();
+      if (!this.write(next, stage.guard).ok) {
+        if (this.storage?.matchesRankedPrimary(this.expectedPrimary)) stage.rollback(this.expectedPrimary);
         return 'uncertain';
       }
       this.current = next;
-      this.ranked.attach(next);
+      this.attachSavedDungeon();
       this.report('Dungeon saved on this device');
       return this.ranked.reviewIssuedFeat(this.current)?.pick?.candidateId === candidateId ? 'saved' : 'uncertain';
     }, 'refused');
@@ -160,16 +170,19 @@ export class DungeonSession {
   get hasUnsavedProgress() { return !this.ended && this.storage !== null && (this.unsaved || !this.progressSaved); }
   /** Saving mode stays enabled while ordinary writes are pending or need recovery. */
   get savesProgress() { return !this.ended && this.storage !== null && !this.unsaved; }
-  private write(state: DungeonState) {
+  private write(state: DungeonState, pairedJournal?: PairedJournalGuard) {
     if (!this.storage) throw Error('Testing dungeons have no save storage');
     const storage = this.storage;
     if (storage.ended(state.id)) return { ok: false as const, reason: 'this dungeon has ended' };
     let result: ReturnType<typeof storage.save> = { ok: false, reason: 'ranked replay could not be saved' };
-    const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup)).ok;
+    const clock = !pairedJournal && !this.expectedBackup && state.revision === this.savedRevision &&
+      (state.stats?.activeMs ?? 0) > this.savedActiveMs ? this.ranked?.prepareIssuedClock(state) : undefined;
+    const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup, pairedJournal ?? clock?.guard)).ok;
     if (this.ranked) this.ranked.save(state, write, () => storage.matchesRankedPrimary(this.expectedPrimary));
     else write();
     if (result.ok) {
       this.expectedPrimary = this.storage.lastSavedText();
+      clock?.commit();
       this.expectedBackup = undefined;
       this.savedRevision = state.revision; this.savedActiveMs = state.stats?.activeMs ?? 0;
       this.storage.clearClockCheckpoint();
@@ -690,7 +703,7 @@ export class DungeonSession {
     this.expectedBackup = slot === 'backup' ? selected : undefined;
     this.started = true; this.boundaryError = ''; this.savedRevision = this.current.revision; this.openedEncounter = null;
     this.savedActiveMs = selected.state.stats?.activeMs ?? 0;
-    this.ranked?.attach(this.current, slot === 'backup');
+    this.attachSavedDungeon(slot === 'backup');
     this.victoryNotice = '';
   }
   retryWouldReplaceSave(review: DungeonInspection) {
