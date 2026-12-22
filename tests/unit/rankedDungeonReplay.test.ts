@@ -1,4 +1,4 @@
-import { assert, expect, it } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import type { BattleSession } from '../../src/app/BattleSession';
 import { DungeonSession } from '../../src/app/DungeonSession';
 import { dungeonBoundary, freshDungeon, type DungeonItemCommand, type DungeonState } from '../../src/domain/dungeon';
@@ -8,10 +8,12 @@ import { dungeonRunRecord } from '../../src/domain/runRecords';
 import { dungeonProgressStats } from '../../src/domain/runStats';
 import type { ReplayCommand } from '../../src/domain/types';
 import type { RankedDungeonAdmission, RankedDungeonInput } from '../../src/domain/rankedDungeonAdmission';
-import { verifyRankedDungeonReplay, type RankedDungeonReplayInput } from '../../src/domain/rankedDungeonReplay';
+import { replayFirstRankedVictory, verifyRankedDungeonReplay, type RankedDungeonReplayInput } from '../../src/domain/rankedDungeonReplay';
 import { rankedDungeonRuleset, rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions';
-import { RankedDungeonCapture } from '../../src/persistence/rankedDungeonCapture';
-import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
+import { digest, RankedDungeonCapture } from '../../src/persistence/rankedDungeonCapture';
+import { createDungeonStorage, createIsolatedDungeonProvisioningStorage } from '../../src/persistence/dungeonStorage';
+import { replayIssuedFeatJournal } from '../../src/persistence/issuedFeatJournal';
+import { issuedRankedDungeonFeats, rankedDungeonFeatsL10 } from '../../src/domain/rankedDungeonFeatPolicy';
 import fixtureJson from '../fixtures/replays/ranked-dungeon-v1.json';
 import skipVaultFixture from '../fixtures/replays/ranked-dungeon-v2-skip.json';
 import clearVaultFixture from '../fixtures/replays/ranked-dungeon-v2-vault.json';
@@ -45,12 +47,14 @@ function advanceEnemies(battle: BattleSession) {
 }
 
 it.each([
+  ['earned Second Wind', clearVaultFixture],
+  ['below first entitlement', skipVaultFixture],
   ['saved defeat', fixtureJson],
   ['blocked defeat then reload', fixtureJson],
   ['legacy reload marker', fixtureJson],
   ['v2 vault skipped', skipVaultFixture],
   ['v2 vault completed', clearVaultFixture],
-] as const)('replays the pinned two-floor dungeon with %s', async (mode, source) => {
+] as const)('replays pinned dungeon inputs with %s', async (mode, source) => {
   const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const fixture = JSON.parse(JSON.stringify(source).replaceAll(source.runId, runId)) as Fixture;
   expect(fixture.version).toBe(1);
@@ -139,6 +143,82 @@ it.each([
       const completed = session.completedBattle as { selection: { kind: string } } | null;
       assert(completed && battle.state.outcome !== 'ongoing');
       const state = session.snapshot;
+      if (mode === 'earned Second Wind' || mode === 'below first entitlement') {
+        await session.flushPlaytime();
+        session.dispose();
+        const key = `fixture:ranked:v1:${playerId}:${runId}`;
+        const captured = JSON.parse(bytes.get(key)!);
+        expect(captured.chunks.flatMap((chunk: { inputs: RankedDungeonInput[] }) => chunk.inputs)).toEqual(expectedInputs);
+        // Only reuse the opening moves and battle under the same encounter,
+        // content, rules and RNG pins. No issued run is admitted by the app.
+        const admission = { ...attempt, rulesetId: rankedDungeonFeatsL10.id,
+          ruleset: { ...rankedDungeonFeatsL10, opensAt: 0, closesAt: 2, finishBy: 4 } };
+        const journal = JSON.stringify({ ...captured, admission });
+        const earned = replayIssuedFeatJournal(journal, playerId, 2);
+        const xp = state.party.find(hero => hero.heroId === 'fighter')?.xp;
+        const pick = { earnedTier: 2, candidateId: 'class-feat:fighter:second-wind' };
+        const choiceChunk = { runId, from: expectedInputs.length, inputs: [{ type: 'feat', heroId: 'fighter', ...pick }] };
+        const saved = { ...state, revision: state.revision + 1 };
+        const selectedHead = { through: expectedInputs.length + 1, digest: digest(saved) };
+        expect(captured.head).toEqual({ through: expectedInputs.length, digest: digest(state) });
+        if (mode === 'below first entitlement') {
+          expect(replayFirstRankedVictory(runId, fixture.seed, rankedDungeonFeatsL10, expectedInputs)).toEqual(state);
+          expect(xp).toBe(55);
+          expect(earned).toBeNull();
+          // Even a correctly framed choice with the exact successor digest
+          // cannot manufacture an entitlement not earned by seeded replay.
+          const forged = JSON.stringify({ admission, head: selectedHead, chunks: [...captured.chunks, choiceChunk] });
+          expect(replayIssuedFeatJournal(forged, playerId, 3)).toBeNull();
+          return;
+        }
+        expect(xp).toBe(70);
+        assert(earned);
+        expect(earned.state).toEqual(state);
+        expect(earned.review.offer?.earnedTier).toBe(2);
+        expect(earned.appendSecondWind(4)).toBeNull();
+        const selected = earned.appendSecondWind(3);
+        assert(selected);
+        const committed = JSON.parse(selected);
+        expect(committed.chunks.at(-1)).toEqual(choiceChunk);
+        expect(committed.head).toEqual(selectedHead);
+        assert(createDungeonStorage(() => storage).save(saved).ok);
+        storage.setItem(key, selected);
+        const reopened = createIsolatedDungeonProvisioningStorage(bytes);
+        const { primary } = reopened.storage.inspect();
+        assert(primary.status === 'valid');
+        const replayed = replayIssuedFeatJournal(reopened.inspectBytes().get(key)!, playerId, 3);
+        assert(replayed);
+        expect(replayed.state).toEqual(primary.state);
+        expect(replayed.review).toEqual({ offer: null, pick });
+        expect(replayed.appendSecondWind(3)).toBeNull();
+
+        // Corrupt one invariant at a time using the otherwise valid journal.
+        const reject = (name: string, malformed: unknown) =>
+          expect(replayIssuedFeatJournal(JSON.stringify(malformed), playerId, 3), name).toBeNull();
+        reject('wrong digest', { ...committed, head: { ...selectedHead, digest: digest(state) } });
+        reject('wrong cursor', { ...committed, head: { ...selectedHead, through: selectedHead.through - 1 } });
+        reject('discontinuous chunk', { ...committed,
+          chunks: [...committed.chunks.slice(0, -1), { ...choiceChunk, from: choiceChunk.from + 1 }] });
+        reject('duplicate terminal choice', { ...committed,
+          head: { ...selectedHead, through: selectedHead.through + 1 },
+          chunks: [...committed.chunks, { ...choiceChunk, from: selectedHead.through }] });
+        // Keep the cursor contiguous and the digest equal to the unchosen victory;
+        // rejecting this journal must depend on the misplaced choice, not framing.
+        reject('nonterminal choice', { ...committed, head: { ...selectedHead, digest: digest(state) },
+          chunks: [{ ...choiceChunk, from: 0 }, ...captured.chunks.map((chunk: { from: number }) =>
+            ({ ...chunk, from: chunk.from + 1 }))] });
+
+        // A fresh local reviewer must not offer the already spent tier again.
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(3);
+        try {
+          const local = new RankedDungeonCapture(account, () => storage as Storage);
+          local.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats);
+          local.attach(primary.state);
+          expect(local.reviewIssuedFeat(primary.state)).toBeNull();
+        } finally { clock.mockRestore(); }
+        expect(replayIssuedFeatJournal(selected, playerId, 4)).toBeNull();
+        return;
+      }
       battles.push({ depth: state.depth, kind: completed.selection.kind, outcome: battle.state.outcome, ...dungeonProgressStats(state) });
     }
     if (index < fixture.inputs.length - 1) expect(scoreRankedDungeon(session.snapshot, attempt, playerId, ruleset)).toBeNull();
