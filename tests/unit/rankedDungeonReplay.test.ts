@@ -1,3 +1,4 @@
+import { dungeonEndKey } from '../../src/persistence/dungeonEndReceipt';
 import { openIssuedDungeonCombat } from '../../src/app/issuedDungeonCombat';
 import { afterEach, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { BattleSession } from '../../src/app/BattleSession';
@@ -11,9 +12,9 @@ import type { ReplayCommand } from '../../src/domain/types';
 import type { RankedDungeonAdmission, RankedDungeonInput } from '../../src/domain/rankedDungeonAdmission';
 import { replayFirstRankedVictory, verifyRankedDungeonReplay, type RankedDungeonReplayInput } from '../../src/domain/rankedDungeonReplay';
 import { rankedDungeonRuleset, rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions';
-import { digest, RankedDungeonCapture } from '../../src/persistence/rankedDungeonCapture';
+import { digest, issuedCommitKey, RankedDungeonCapture } from '../../src/persistence/rankedDungeonCapture';
 import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from '../../src/persistence/dungeonStorage';
-import { replayIssuedFeatJournal, readIssuedFinish } from '../../src/persistence/issuedFeatJournal';
+import { replayIssuedFeatJournal, readIssuedFinish, recoverIssuedFinish } from '../../src/persistence/issuedFeatJournal';
 import { issuedRankedDungeonFeats, rankedDungeonFeatsL10 } from '../../src/domain/rankedDungeonFeatPolicy';
 import fixtureJson from '../fixtures/replays/ranked-dungeon-v1.json';
 import skipVaultFixture from '../fixtures/replays/ranked-dungeon-v2-skip.json';
@@ -547,8 +548,115 @@ describe('earned Second Wind', () => {
       expect(finish).toMatchObject({ at: 3, status: 'pending' });
       expect(readIssuedFinish(storage, { ...account, rankedOwner: 'different' }, runId)).toBeNull();
       expect(pending()).toEqual(finish);
+      if (fault === 'primary') {
+        expect(bytes.has(issuedCommitKey(key))).toBe(false);
+        const { source, ...legacy } = JSON.parse(bytes.get(key)!);
+        write(key, JSON.stringify(legacy));
+        expect(pending()).toEqual(finish);
+        write(key, frozen.get(key)!);
+      }
     }
     expect(bytes).toEqual(frozen);
+  }, 60_000);
+
+  it('rolls a journal-only defeat forward once from the exact spent checkpoint', async () => {
+    const { combat, continued, storage, write, key, bytes, account, selected, resume, clock } = await playElite(true);
+    const { runId } = fixture;
+    const { admission } = JSON.parse(selected);
+    const retry = () => recoverIssuedFinish(account, runId, admission);
+    const primary = bytes.get(DUNGEON_KEYS.primary)!;
+    storage.setItem = (name, value) => {
+      write(name, value);
+      if (name === key) throw Error('stage landed');
+    };
+    expect(await combat.finish()).toBe('refused');
+    continued.dispose();
+    storage.setItem = write;
+    expect(resume().issuedFeatReview).toBeNull();
+    expect(readIssuedFinish(storage, account, runId)).toBeNull();
+    const staged = bytes.get(key)!;
+    const { source, ...legacy } = JSON.parse(staged);
+    expect(source).toBe(primary);
+    write(key, JSON.stringify(legacy));
+    expect(await retry()).toBe(false);
+    write(key, staged);
+    write(DUNGEON_KEYS.primary, primary + ' ');
+    expect(await retry()).toBe(false);
+    write(DUNGEON_KEYS.primary, primary);
+    expect(await recoverIssuedFinish(account, runId, { ...admission, createdAt: 0 })).toBe(false);
+    clock.mockReturnValue(4);
+    expect(await retry()).toBe(false);
+    clock.mockReturnValue(3);
+    storage.setItem = (name, value) => {
+      if (name === DUNGEON_KEYS.primary) throw Error('no space');
+      write(name, value);
+    };
+    expect(await retry()).toBe(false);
+    expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary);
+    expect(bytes.get(issuedCommitKey(key))).toBeUndefined();
+    storage.setItem = write;
+    expect(await retry()).toBe(true);
+    const saved = createDungeonStorage().inspect().primary;
+    assert(saved.status === 'valid');
+    expect(saved.state.phase).toBe('defeat');
+    expect(bytes.get(issuedCommitKey(key))).toBe(staged);
+    const frozen = new Map(bytes);
+    expect(await retry()).toBe(true);
+    expect(bytes).toEqual(frozen);
+  }, 60_000);
+
+  it.each(['saved', 'refused', 'lost'])('retains only exact evidence after replacement (commit %s)', async fault => {
+    const { combat, continued, storage, write, key, bytes, account, selected, resume, clock, journal, primary: victoryPrimary } = await playElite(true);
+    const { runId } = fixture;
+    const { admission } = JSON.parse(selected);
+    const commit = issuedCommitKey(key);
+    const primary = bytes.get(DUNGEON_KEYS.primary)!;
+    storage.setItem = (name, value) => {
+      if (name === commit && fault === 'refused') throw Error('no space');
+      write(name, value);
+      if (name === commit && fault === 'lost') throw Error('lost commit acknowledgement');
+    };
+    expect(await combat.finish()).toBe(fault === 'saved' ? 'saved' : 'uncertain');
+    continued.dispose();
+    storage.setItem = write;
+    const pending = () => readIssuedFinish(storage, account, runId);
+    const finish = pending();
+    assert(finish);
+    clock.mockReturnValue(5);
+    if (fault === 'refused') expect(bytes.has(commit)).toBe(false);
+    else expect(bytes.get(commit)).toBe(bytes.get(key));
+    expect(await recoverIssuedFinish(account, runId, admission)).toBe(true);
+    const saves = createDungeonStorage();
+    expect(saves.replace(saves.inspect(), freshDungeon('replacement', 7)).ok).toBe(true);
+    expect(pending()).toEqual(finish);
+    expect(readIssuedFinish(storage, { ...account, rankedNamespace: 'elsewhere' }, runId)).toBeNull();
+    const frozen = new Map(bytes);
+    expect(await recoverIssuedFinish(account, runId, admission)).toBe(true);
+    expect(bytes).toEqual(frozen);
+    if (fault !== 'saved') return;
+    const text = bytes.get(key)!;
+    bytes.delete(commit);
+    expect(pending()).toBeNull();
+    expect(await recoverIssuedFinish(account, runId, admission)).toBe(false);
+    write(commit, text + ' ');
+    expect(pending()).toBeNull();
+    write(commit, text);
+    write(dungeonEndKey(runId), '1');
+    expect(pending()).toBeNull();
+    bytes.delete(dungeonEndKey(runId));
+    const altered = JSON.parse(text);
+    altered.admission.ruleset.id = rankedDungeonV1.id;
+    write(key, JSON.stringify(altered));
+    write(commit, JSON.stringify(altered));
+    expect(pending()).toBeNull();
+    write(commit, text);
+    write(key, journal);
+    write(DUNGEON_KEYS.primary, victoryPrimary);
+    clock.mockReturnValue(3);
+    expect(resume().issuedFeatReview).toBeNull();
+    write(key, selected);
+    write(DUNGEON_KEYS.primary, primary);
+    expect(resume().issuedFeatReview).toBeNull();
   }, 60_000);
 
   it('reopens an earned pick after close and saves the replayed elite victory', async () => {

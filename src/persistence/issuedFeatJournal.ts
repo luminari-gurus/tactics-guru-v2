@@ -7,9 +7,9 @@ import { replayFirstRankedProgress, replaySecondRankedCombat } from '../domain/r
 import { hasShape, isDenseArray } from '../domain/validation';
 import type { RunStorageAccess } from './runStorage';
 import { isDungeonEnded } from './dungeonEndReceipt';
-import { DUNGEON_KEYS } from './dungeonStorage';
+import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from './dungeonStorage';
 import type { PlayerAccount } from '../accounts/playerAccount';
-import { digest, rankedOwnerPrefix } from './rankedDungeonCapture';
+import { digest, issuedCommitKey, rankedOwnerPrefix } from './rankedDungeonCapture';
 
 const secondWind = 'class-feat:fighter:second-wind';
 const choice = { type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: secondWind } as const;
@@ -67,7 +67,7 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
   const earnedXp = fighter.xp;
   const head = { through: through + 1, digest: digest(next) };
   return {
-    state, review,
+    state, review, selectedCheckpoint: continued ? next : null,
     // Return proposed bytes only. A paired primary/journal writer is separate.
     appendEncounter(at: number, suffix: readonly RankedDungeonInput[], expectedDigest: string): { text: string; state: DungeonState } | null {
       if (!chosen || continued || at < now || !suffix.length || through + suffix.length > rankedInputLimits.inputs) return null;
@@ -96,31 +96,94 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
   };
 }
 
-/** Read local evidence only. The freeze time is never a server receipt or
- * permission to submit a first finish after finishBy. */
-export function readIssuedFinish(storage: RunStorageAccess,
-  account: Pick<PlayerAccount, 'rankedOwner' | 'rankedNamespace'>, runId: string) {
-  try {
-    const owner = account.rankedOwner;
-    if (!owner) return null;
-    const key = rankedOwnerPrefix(account.rankedNamespace, owner) + runId;
-    const text = storage.getItem(key);
-    const primary = storage.getItem(DUNGEON_KEYS.primary);
-    if (!text || !primary || utf8Bytes(text) > rankedInputLimits.bytes || isDungeonEnded(storage, runId)) return null;
-    const journal: unknown = JSON.parse(text);
-    if (!hasShape(journal, ['admission', 'head', 'chunks', 'finish']) || !isDenseArray(journal.chunks, 0) ||
-        !hasShape(journal.finish, ['at', 'status', 'replay'])) return null;
-    const { at, status, replay } = journal.finish;
-    if (typeof at !== 'number' || status !== 'pending' || typeof replay !== 'string' ||
-        issuedRankedDungeonFeats(journal.admission, owner, at)?.runId !== runId) return null;
+type Owner = Pick<PlayerAccount, 'rankedOwner' | 'rankedNamespace'>;
+
+function inspectFinish(storage: RunStorageAccess, account: Owner, runId: string) {
+  const owner = account.rankedOwner;
+  if (!owner || isDungeonEnded(storage, runId)) return null;
+  const key = rankedOwnerPrefix(account.rankedNamespace, owner) + runId;
+  const commitKey = issuedCommitKey(key);
+  const text = storage.getItem(key);
+  const commit = storage.getItem(commitKey);
+  if (!text || utf8Bytes(text) > rankedInputLimits.bytes || (commit !== null && commit !== text)) return null;
+  const journal: unknown = JSON.parse(text);
+  const fields = ['admission', 'head', 'chunks', 'finish'];
+  if ((!hasShape(journal, fields) && !hasShape(journal, [...fields, 'source'])) ||
+      !isDenseArray(journal.chunks, 0) || !hasShape(journal.finish, ['at', 'status', 'replay'])) return null;
+  const { at, status, replay } = journal.finish;
+  if (typeof at !== 'number' || status !== 'pending' || typeof replay !== 'string' ||
+      issuedRankedDungeonFeats(journal.admission, owner, at)?.runId !== runId) return null;
+  const inner = JSON.parse(replay);
+  if (JSON.stringify(inner.admission) !== JSON.stringify(journal.admission) ||
+      JSON.stringify(inner.head) !== JSON.stringify(journal.head)) return null;
+  const verified = replayIssuedFeatJournal(replay, owner, at);
+  if (verified?.state.phase !== 'defeat' || !verified.selectedCheckpoint) return null;
+  const { source, admission } = journal;
+  if (source !== undefined) {
+    if (typeof source !== 'string') return null;
+    const previous = decodeDungeon(source);
+    if (!previous.ok || digest(previous.state) !== digest(verified.selectedCheckpoint)) return null;
+  } else if (commit !== null) return null;
+  const current = () => account.rankedOwner === owner && rankedOwnerPrefix(account.rankedNamespace, owner) + runId === key &&
+    storage.getItem(key) === text && !isDungeonEnded(storage, runId);
+  const paired = (primary: string | null) => {
+    if (!primary) return false;
     const saved = decodeDungeon(primary);
-    if (!saved.ok || saved.state.id !== runId || saved.state.phase !== 'defeat') return null;
-    const inner = JSON.parse(replay);
-    if (JSON.stringify(inner.admission) !== JSON.stringify(journal.admission) ||
-        JSON.stringify(inner.head) !== JSON.stringify(journal.head)) return null;
-    const verified = replayIssuedFeatJournal(replay, owner, at);
-    if (account.rankedOwner !== owner || verified?.state.phase !== 'defeat' || digest(verified.state) !== digest(saved.state) ||
-        storage.getItem(key) !== text || storage.getItem(DUNGEON_KEYS.primary) !== primary || isDungeonEnded(storage, runId)) return null;
-    return { at, status, replay } as const;
+    return saved.ok && saved.state.id === runId && saved.state.phase === 'defeat' &&
+      digest(saved.state) === digest(verified.state) && storage.getItem(DUNGEON_KEYS.primary) === primary;
+  };
+  return { finish: { at, status, replay } as const, commit, commitKey, text, source, admission, owner,
+    state: verified.state, current, paired };
+}
+
+/** Local freeze time never authorizes first submission. Keep pre-commit-format
+ * evidence readable only while the matching terminal save is still present. */
+export function readIssuedFinish(storage: RunStorageAccess, account: Owner, runId: string) {
+  try {
+    const record = inspectFinish(storage, account, runId);
+    if (!record || (record.commit === null && !record.paired(storage.getItem(DUNGEON_KEYS.primary))) ||
+        !record.current() || storage.getItem(record.commitKey) !== record.commit) return null;
+    return record.finish;
   } catch { return null; }
+}
+
+/** Explicit synthetic retry. Never rewind to an offer or infer a checkpoint
+ * from a backup. A paired defeat may be archived after cutoff, but publishing
+ * a missing primary still requires a currently playable attempt. */
+export function recoverIssuedFinish(account: Owner, runId: string, expectedAdmission: unknown) {
+  const owner = account.rankedOwner;
+  const namespace = account.rankedNamespace;
+  if (!owner) return Promise.resolve(false);
+  let storage: Storage, expected: string, staged: string | null;
+  try {
+    storage = window.localStorage;
+    expected = JSON.stringify(expectedAdmission);
+    staged = storage.getItem(rankedOwnerPrefix(namespace, owner) + runId);
+  } catch { return Promise.resolve(false); }
+  const sameStore = () => window.localStorage === storage && localStorage === storage &&
+    account.rankedOwner === owner && account.rankedNamespace === namespace;
+  return new Promise<boolean>(resolve => serializeBrowserDungeonWrite(() => {
+    try {
+      const record = inspectFinish(storage, account, runId);
+      if (!record || record.text !== staged || typeof record.source !== 'string' ||
+          JSON.stringify(record.admission) !== expected || !record.current() || !sameStore()) return resolve(false);
+      const { commitKey, text, state, source, admission } = record;
+      if (record.commit !== null) return resolve(storage.getItem(commitKey) === text);
+      const unchanged = () => sameStore() && record.current() && storage.getItem(commitKey) === null;
+      let primary = storage.getItem(DUNGEON_KEYS.primary);
+      if (primary === source) {
+        const previous = decodeDungeon(source);
+        if (!previous.ok || !previous.state.stats || !state.stats) return resolve(false);
+        const next = { ...state, stats: { ...state.stats, activeMs: previous.state.stats.activeMs } };
+        const guard = (access: RunStorageAccess) => access === storage && unchanged() &&
+          Date.now() >= record.finish.at && !!issuedRankedDungeonFeats(admission, record.owner, Date.now());
+        const saves = createDungeonStorage();
+        if (!saves.save(next, source, undefined, guard).ok) return resolve(false);
+        primary = saves.lastSavedText() ?? null;
+      }
+      if (!record.paired(primary) || !unchanged()) return resolve(false);
+      storage.setItem(commitKey, text);
+      resolve(sameStore() && record.current() && storage.getItem(commitKey) === text);
+    } catch { resolve(false); }
+  }, () => resolve(false)));
 }

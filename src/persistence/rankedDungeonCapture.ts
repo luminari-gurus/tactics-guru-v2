@@ -47,6 +47,9 @@ export function rankedOwnerPrefix(namespace: string, owner: string) {
   return `${namespace}:ranked:v1:${owner}:`;
 }
 
+// Outside the legacy outbox scan. A staged journal alone is never a commit.
+export const issuedCommitKey = (key: string) => 'issued-defeat:v1:' + key;
+
 export function digest(state: DungeonState): string {
   // The independent playtime checkpoint can change without any gameplay input.
   return hashJson(state.stats ? { ...state, stats: { ...state.stats, activeMs: 0 } } : state);
@@ -122,7 +125,7 @@ export class RankedDungeonCapture {
         state.phase === 'defeat' || boundary.key !== this.key(boundary.owner, state.id)) return null;
     try {
       const storage = this.storage();
-      if ((boundary.canonical && !boundary.canonical.matchesPrimary(storage)) ||
+      if (storage.getItem(issuedCommitKey(boundary.key)) !== null || (boundary.canonical && !boundary.canonical.matchesPrimary(storage)) ||
           isDungeonEnded(storage, state.id) || storage.getItem(boundary.key) !== boundary.text ||
           digest(state) !== boundary.digest) return null;
       return this.resolveFeats(JSON.parse(boundary.text).admission, boundary.owner, Date.now())?.policy ?? null;
@@ -154,7 +157,7 @@ export class RankedDungeonCapture {
     const guard = (access: RunStorageAccess) =>
       access === canonical.storage && this.storage() === access && this.featBoundary === boundary &&
       boundary.owner === this.account.rankedOwner && boundary.key === this.key(boundary.owner, state.id) &&
-      access.getItem(boundary.key) === boundary.text && !isDungeonEnded(access, state.id) &&
+      access.getItem(issuedCommitKey(boundary.key)) === null && access.getItem(boundary.key) === boundary.text && !isDungeonEnded(access, state.id) &&
       !!this.resolveFeats?.(JSON.parse(boundary.text).admission, boundary.owner, Date.now());
     return { guard, commit: canonical.clockSaved };
   }
@@ -189,23 +192,39 @@ export class RankedDungeonCapture {
     try {
       const storage = this.storage();
       if (canonical && (storage.getItem(boundary.key) !== original || !canonical.matchesPrimary(storage))) return null;
+      const commitKey = issuedCommitKey(boundary.key);
+      if (storage.getItem(commitKey) !== null) return null;
+      if (canonical && next.phase === 'defeat') {
+        const source = storage.getItem(DUNGEON_KEYS.primary);
+        if (!source || !canonical.matchesPrimary(storage)) return null;
+        text = JSON.stringify({ ...JSON.parse(text), source });
+        if (utf8Bytes(text) > rankedInputLimits.bytes) return null;
+      }
       storage.setItem(boundary.key, text);
       if (storage.getItem(boundary.key) !== text) return null;
       if (!canonical) boundary.text = text;
       const guard = canonical && ((access: RunStorageAccess) =>
         access === storage && this.storage() === storage && this.featBoundary === boundary &&
         boundary.owner === this.account.rankedOwner && boundary.key === this.key(boundary.owner, next.id) &&
-        storage.getItem(boundary.key) === text && !isDungeonEnded(storage, next.id) &&
+        storage.getItem(commitKey) === null && storage.getItem(boundary.key) === text && !isDungeonEnded(storage, next.id) &&
         !!this.resolveFeats?.(JSON.parse(original).admission, boundary.owner, Date.now()));
       return {
         next, guard,
+        commitDefeat: (primary: string | null | undefined) => {
+          try {
+            if (!text || !primary || !guard?.(storage) || storage.getItem(DUNGEON_KEYS.primary) !== primary) return false;
+            storage.setItem(commitKey, text);
+            return storage.getItem(commitKey) === text && storage.getItem(boundary.key) === text &&
+              this.storage() === storage && this.account.rankedOwner === boundary.owner && !isDungeonEnded(storage, next.id);
+          } catch { return false; }
+        },
         // Only the writer that observed the failed primary write can undo
         // its own stage. A later Continue cannot infer that from an old save.
         rollback: (primary: string | null | undefined) => {
           try {
             // A replacement provider may show the old primary even after our write landed.
             if (canonical && (storage !== this.storage() || storage.getItem(DUNGEON_KEYS.primary) !== primary)) return;
-            if (storage.getItem(boundary.key) !== text) return;
+            if (storage.getItem(commitKey) !== null || storage.getItem(boundary.key) !== text) return;
             storage.setItem(boundary.key, original);
             if (storage.getItem(boundary.key) === original) boundary.text = original;
           } catch { /* An unresolved stage keeps the old primary ineligible. */ }

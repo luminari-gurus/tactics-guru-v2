@@ -167,10 +167,11 @@ export class DungeonSession {
       if (this.storage?.matchesRankedPrimary(this.expectedPrimary)) stage.rollback(this.expectedPrimary);
       return 'uncertain';
     }
+    const committed = next.phase !== 'defeat' || stage.commitDefeat(this.expectedPrimary);
     this.current = next;
     this.attachSavedDungeon();
     this.report('Dungeon saved on this device');
-    if (next.phase === 'defeat') return 'saved';
+    if (next.phase === 'defeat') return committed ? 'saved' : 'uncertain';
     return this.ranked?.reviewIssuedFeat(this.current)?.pick?.candidateId === candidateId ? 'saved' : 'uncertain';
   }
   get snapshot() { return structuredClone(this.current); }
