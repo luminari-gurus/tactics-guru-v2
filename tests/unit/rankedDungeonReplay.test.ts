@@ -1,4 +1,4 @@
-import { assert, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { BattleSession } from '../../src/app/BattleSession';
 import { DungeonSession } from '../../src/app/DungeonSession';
 import { dungeonBoundary, freshDungeon, type DungeonItemCommand, type DungeonState } from '../../src/domain/dungeon';
@@ -46,15 +46,35 @@ function advanceEnemies(battle: BattleSession) {
   }
 }
 
-it.each([
-  ['earned Second Wind', clearVaultFixture],
+const pick = Object.freeze({ earnedTier: 2, candidateId: 'class-feat:fighter:second-wind' });
+
+const journeys = [
   ['below first entitlement', skipVaultFixture],
   ['saved defeat', fixtureJson],
   ['blocked defeat then reload', fixtureJson],
   ['legacy reload marker', fixtureJson],
   ['v2 vault skipped', skipVaultFixture],
   ['v2 vault completed', clearVaultFixture],
-] as const)('replays pinned dungeon inputs with %s', async (mode, source) => {
+] as const;
+
+it.each(journeys)('replays pinned dungeon inputs with %s', async (mode, source) => {
+  await runFixture(mode, source);
+}, 60_000);
+
+function fixtureStorage(bytes: Map<string, string>) {
+  return {
+    getItem: (key: string) => bytes.get(key) ?? null,
+    setItem: (key: string, value: string) => { bytes.set(key, value); },
+    removeItem: (key: string) => { bytes.delete(key); },
+  };
+}
+
+function fixtureAccount(playerId: string) {
+  return { rankedOwner: playerId, rankedNamespace: 'fixture', canConnect: false, async retireRankedDungeon() {},
+    async rankedDungeonFinish() { throw Error('offline'); } };
+}
+
+async function runFixture(mode: typeof journeys[number][0] | 'earned Second Wind', source: { runId: string }) {
   const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const fixture = JSON.parse(JSON.stringify(source).replaceAll(source.runId, runId)) as Fixture;
   expect(fixture.version).toBe(1);
@@ -70,13 +90,8 @@ it.each([
   };
   const start = freshDungeon(fixture.runId, fixture.seed, fixture.encounterPolicy, true);
   const bytes = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => bytes.get(key) ?? null,
-    setItem: (key: string, value: string) => { bytes.set(key, value); },
-    removeItem: (key: string) => { bytes.delete(key); },
-  };
-  const account = { rankedOwner: playerId, rankedNamespace: 'fixture', canConnect: false, async retireRankedDungeon() {},
-    async rankedDungeonFinish() { throw Error('offline'); } };
+  const storage = fixtureStorage(bytes);
+  const account = fixtureAccount(playerId);
   const recoverDefeat = mode === 'blocked defeat then reload' || mode === 'legacy reload marker';
   let blockWrites = false;
   const owner = () => new DungeonSession(freshDungeon('local', 0), createDungeonStorage(() => storage), null,
@@ -154,14 +169,13 @@ it.each([
         const admission = { ...attempt, rulesetId: rankedDungeonFeatsL10.id,
           ruleset: { ...rankedDungeonFeatsL10, opensAt: 0, closesAt: 2, finishBy: 4 } };
         const journal = JSON.stringify({ ...captured, admission });
-        const earned = replayIssuedFeatJournal(journal, playerId, 2);
-        const xp = state.party.find(hero => hero.heroId === 'fighter')?.xp;
-        const pick = { earnedTier: 2, candidateId: 'class-feat:fighter:second-wind' };
         const choiceChunk = { runId, from: expectedInputs.length, inputs: [{ type: 'feat', heroId: 'fighter', ...pick }] };
         const saved = { ...state, revision: state.revision + 1 };
         const selectedHead = { through: expectedInputs.length + 1, digest: digest(saved) };
         expect(captured.head).toEqual({ through: expectedInputs.length, digest: digest(state) });
         if (mode === 'below first entitlement') {
+          const xp = state.party.find(hero => hero.heroId === 'fighter')?.xp;
+          const earned = replayIssuedFeatJournal(journal, playerId, 2);
           expect(replayFirstRankedVictory(runId, fixture.seed, rankedDungeonFeatsL10, expectedInputs)).toEqual(state);
           expect(xp).toBe(55);
           expect(earned).toBeNull();
@@ -171,247 +185,14 @@ it.each([
           expect(replayIssuedFeatJournal(forged, playerId, 3)).toBeNull();
           return;
         }
-        expect(xp).toBe(70);
-        assert(earned);
-        expect(earned.state).toEqual(state);
-        expect(earned.review.offer?.earnedTier).toBe(2);
-        expect(earned.appendSecondWind(4)).toBeNull();
-        const selected = earned.appendSecondWind(3);
-        assert(selected);
-        const committed = JSON.parse(selected);
-        expect(committed.chunks.at(-1)).toEqual(choiceChunk);
-        expect(committed.head).toEqual(selectedHead);
-        // Exercise the default app providers, including backup rotation and both locks.
+        // Share only immutable inputs. Each scenario must replay its own journal
+        // and start with independent storage, session, account and clock state.
         storage.setItem(key, journal);
-        const initial = new Map(bytes);
-        const reset = () => {
-          bytes.clear();
-          initial.forEach((value, name) => bytes.set(name, value));
-        };
-        const clock = vi.spyOn(Date, 'now').mockReturnValue(3);
-        const locks: string[] = [];
-        vi.stubGlobal('navigator', { locks: {
-          async request(name: string, ...args: unknown[]) {
-            locks.push(name);
-            const run = args.at(-1);
-            assert(typeof run === 'function');
-            return run({});
-          },
-        } });
-        vi.stubGlobal('localStorage', storage);
-        vi.stubGlobal('window', { localStorage: storage });
-        let elapsed = 0;
-        const resume = (replay = replayIssuedFeatJournal) => {
-          const capture = new RankedDungeonCapture(account);
-          capture.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats, replay);
-          const handle = new DungeonSession(start, createDungeonStorage(), null, () => elapsed, serializeBrowserDungeonWrite, capture);
-          assert(handle.continue(handle.inspect()));
-          return handle;
-        };
-        const choose = (handle: DungeonSession) => handle.confirmIssuedFeat(runId, handle.snapshot.revision, pick.candidateId);
-        const write = storage.setItem;
-        try {
-          // Even an identical primary in another store cannot authorize this journal.
-          const foreignBytes = new Map(initial);
-          const foreign = { ...storage, getItem: (name: string) => foreignBytes.get(name) ?? null,
-            setItem: vi.fn((name: string, value: string) => { foreignBytes.set(name, value); }) };
-          vi.stubGlobal('localStorage', foreign);
-          const split = resume();
-          expect(split.issuedFeatReview).toBeNull();
-          expect(await choose(split)).toBe('stale');
-          expect(foreign.setItem).not.toHaveBeenCalled();
-          expect(bytes).toEqual(initial);
-          vi.stubGlobal('localStorage', storage);
-
-          const primary = initial.get(DUNGEON_KEYS.primary)!;
-          for (const source of ['checkpoint', 'flush']) {
-            const activeMs = state.stats!.activeMs + 500;
-            if (source === 'checkpoint')
-              expect(createDungeonStorage().clockCheckpoint(runId, primary, undefined, activeMs)).toBe(activeMs);
-            const timed = resume();
-            if (source === 'flush') {
-              timed.setPlaytimeActive(true);
-              elapsed += 500;
-            }
-            await timed.flushPlaytime();
-            expect(timed.hasUnsavedProgress).toBe(false);
-            expect(timed.snapshot.stats?.activeMs).toBe(activeMs);
-            expect(bytes.get(DUNGEON_KEYS.primary)).not.toBe(primary);
-            expect(bytes.get(key)).toBe(journal);
-            expect(timed.issuedFeatReview?.offer?.earnedTier, source).toBe(2);
-            expect(await choose(timed)).toBe('saved');
-            expect(bytes.get(key)).toBe(selected);
-            expect(timed.issuedFeatReview).toEqual({ offer: null, pick });
-            reset();
-          }
-
-          const staleClock = resume();
-          staleClock.setPlaytimeActive(true);
-          elapsed += 500;
-          write(DUNGEON_KEYS.primary, primary + ' ');
-          await staleClock.flushPlaytime();
-          expect(staleClock.hasUnsavedProgress).toBe(true);
-          expect(await choose(staleClock)).toBe('stale');
-          expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary + ' ');
-          expect(bytes.get(key)).toBe(journal);
-          reset();
-
-          const interrupted = resume();
-          interrupted.setPlaytimeActive(true);
-          elapsed += 500;
-          storage.setItem = (name, value) => {
-            write(name, value);
-            if (name === DUNGEON_KEYS.backup) write(key, journal + ' ');
-          };
-          await interrupted.flushPlaytime();
-          storage.setItem = write;
-          expect(interrupted.hasUnsavedProgress).toBe(true);
-          expect(await choose(interrupted)).toBe('stale');
-          expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary);
-          expect(bytes.get(key)).toBe(journal + ' ');
-          reset();
-
-          // Continue must discard a review that changed during replay, even if
-          // the original primary is subsequently restored.
-          const changed = resume((...args) => {
-            const replay = replayIssuedFeatJournal(...args);
-            write(DUNGEON_KEYS.primary, primary + ' ');
-            return replay;
-          });
-          reset();
-          expect(changed.issuedFeatReview).toBeNull();
-
-          // Simulate replacement between locked review and staging. Count writes
-          // so a temporary journal write followed by rollback cannot pass.
-          for (const change of ['provider', 'bytes']) {
-            const handle = resume((...args) => {
-              const replay = replayIssuedFeatJournal(...args);
-              return replay && { ...replay, appendSecondWind(at) {
-                const proposed = replay.appendSecondWind(at);
-                if (change === 'provider') vi.stubGlobal('window', { localStorage: foreign });
-                else write(DUNGEON_KEYS.primary, primary + ' ');
-                return proposed;
-              } };
-            });
-            expect(handle.issuedFeatReview?.offer?.earnedTier).toBe(2);
-            const writes = vi.spyOn(storage, 'setItem');
-            expect(await choose(handle)).toBe('refused');
-            expect(writes).not.toHaveBeenCalled();
-            expect(foreign.setItem).not.toHaveBeenCalled();
-            expect(handle.issuedFeatReview).toBeNull();
-            writes.mockRestore();
-            vi.stubGlobal('window', { localStorage: storage });
-            reset();
-          }
-
-          const first = resume(), stale = resume();
-          expect(first.issuedFeatReview?.offer?.earnedTier).toBe(2);
-          expect(await Promise.all([choose(first), choose(stale)])).toEqual(['saved', 'stale']);
-          expect(locks.slice(0, 2)).toEqual([DUNGEON_KEYS.primary + ':writer', DUNGEON_KEYS.primary]);
-          expect(bytes.get(key)).toBe(selected);
-          const local = new RankedDungeonCapture(account);
-          local.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats);
-          local.attach(saved);
-          expect(local.reviewIssuedFeat(saved)).toBeNull();
-          const continued = resume();
-          expect(continued.snapshot).toEqual(saved);
-          expect(continued.issuedFeatReview).toEqual({ offer: null, pick });
-          expect(await choose(continued)).toBe('stale');
-          expect(continued.continue(continued.inspect(), 'backup')).toBe(true);
-          expect(continued.snapshot).toEqual(state);
-          expect(await choose(continued)).toBe('stale');
-          expect(await continued.save()).toBe(true);
-          const older = resume();
-          expect(older.snapshot).toEqual(state);
-          expect(older.issuedFeatReview).toBeNull();
-          expect(await choose(older)).toBe('stale');
-          expect(older.continue(older.inspect(), 'backup')).toBe(true);
-          expect(await older.save()).toBe(true);
-          expect(resume().issuedFeatReview).toEqual({ offer: null, pick });
-          expect(bytes.get(key)).toBe(selected);
-
-          reset();
-          const retry = resume();
-          storage.setItem = (name, value) => {
-            if (name === DUNGEON_KEYS.primary) throw Error('interrupted');
-            write(name, value);
-          };
-          expect(await choose(retry)).toBe('uncertain');
-          expect(bytes.get(key)).toBe(journal);
-          storage.setItem = write;
-          expect(await choose(resume())).toBe('saved');
-          expect(bytes.get(key)).toBe(selected);
-
-          for (const stop of [key, DUNGEON_KEYS.primary]) {
-            reset();
-            storage.setItem = (name, value) => {
-              write(name, value);
-              if (name === stop) throw Error('lost acknowledgement');
-            };
-            expect(await choose(resume())).not.toBe('saved');
-            storage.setItem = write;
-            const recovery = resume();
-            expect(recovery.issuedFeatReview).toEqual(stop === key ? null : { offer: null, pick });
-            expect(await choose(recovery)).toBe('stale');
-            expect(bytes.get(key)).toBe(selected);
-          }
-
-          reset();
-          const swapped = resume();
-          const replacement = { ...storage, getItem: (name: string) => initial.get(name) ?? null };
-          storage.setItem = (name, value) => {
-            write(name, value);
-            if (name === DUNGEON_KEYS.primary) vi.stubGlobal('window', { localStorage: replacement });
-          };
-          expect(await choose(swapped)).toBe('uncertain');
-          expect(bytes.get(key)).toBe(selected);
-          storage.setItem = write;
-          vi.stubGlobal('window', { localStorage: storage });
-          expect(resume().issuedFeatReview?.pick).toEqual(pick);
-
-          reset();
-          const expired = resume();
-          const pending = choose(expired);
-          clock.mockReturnValue(4);
-          expect(await pending).toBe('stale');
-          expect(bytes).toEqual(initial);
-          clock.mockReturnValue(3);
-          const replaced = resume();
-          write(key, journal + ' ');
-          expect(await choose(replaced)).toBe('stale');
-          expect(bytes.get(key)).toBe(journal + ' ');
-          reset();
-          storage.setItem = (name, value) => {
-            write(name, value);
-            if (name === DUNGEON_KEYS.backup) write(key, 'replacement');
-          };
-          expect(await choose(resume())).toBe('uncertain');
-          expect(bytes.get(key)).toBe('replacement');
-          expect(bytes.get(DUNGEON_KEYS.primary)).toBe(initial.get(DUNGEON_KEYS.primary));
-        } finally {
-          storage.setItem = write;
-          clock.mockRestore();
-          vi.unstubAllGlobals();
-        }
-
-        // Corrupt one invariant at a time using the otherwise valid journal.
-        const reject = (name: string, malformed: unknown) =>
-          expect(replayIssuedFeatJournal(JSON.stringify(malformed), playerId, 3), name).toBeNull();
-        reject('wrong digest', { ...committed, head: { ...selectedHead, digest: digest(state) } });
-        reject('wrong cursor', { ...committed, head: { ...selectedHead, through: selectedHead.through - 1 } });
-        reject('discontinuous chunk', { ...committed,
-          chunks: [...committed.chunks.slice(0, -1), { ...choiceChunk, from: choiceChunk.from + 1 }] });
-        reject('duplicate terminal choice', { ...committed,
-          head: { ...selectedHead, through: selectedHead.through + 1 },
-          chunks: [...committed.chunks, { ...choiceChunk, from: selectedHead.through }] });
-        // Keep the cursor contiguous and the digest equal to the unchosen victory;
-        // rejecting this journal must depend on the misplaced choice, not framing.
-        reject('nonterminal choice', { ...committed, head: { ...selectedHead, digest: digest(state) },
-          chunks: [{ ...choiceChunk, from: 0 }, ...captured.chunks.map((chunk: { from: number }) =>
-            ({ ...chunk, from: chunk.from + 1 }))] });
-
-        expect(replayIssuedFeatJournal(selected, playerId, 4)).toBeNull();
-        return;
+        return Object.freeze({
+          runId, playerId, key, journal, initial: JSON.stringify([...bytes]),
+          start: JSON.stringify(start), victory: JSON.stringify(state), through: expectedInputs.length,
+          selected: JSON.stringify({ admission, head: selectedHead, chunks: [...captured.chunks, choiceChunk] }),
+        });
       }
       battles.push({ depth: state.depth, kind: completed.selection.kind, outcome: battle.state.outcome, ...dungeonProgressStats(state) });
     }
@@ -483,4 +264,295 @@ it.each([
   expect(verifyRankedDungeonReplay(journal.finish.replay, { ...attempt, rulesetId: differentRuleset }, playerId))
     .toMatchObject({ ok: false, reason: 'attemptMismatch' });
   session.dispose();
-}, 60_000);
+}
+
+describe('earned Second Wind', () => {
+  let fixture: NonNullable<Awaited<ReturnType<typeof runFixture>>>;
+  beforeAll(async () => {
+    const prepared = await runFixture('earned Second Wind', clearVaultFixture);
+    assert(prepared);
+    fixture = prepared;
+  }, 60_000);
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('replays the earned tier and rejects invalid choices, framing and expiry', () => {
+    const { journal, runId, playerId, through } = fixture;
+    const captured = JSON.parse(journal);
+    const state: DungeonState = JSON.parse(fixture.victory);
+    const earned = replayIssuedFeatJournal(journal, playerId, 2);
+    const xp = state.party.find(hero => hero.heroId === 'fighter')?.xp;
+    const choiceChunk = { runId, from: through, inputs: [{ type: 'feat', heroId: 'fighter', ...pick }] };
+    const saved = { ...state, revision: state.revision + 1 };
+    const selectedHead = { through: through + 1, digest: digest(saved) };
+    expect(xp).toBe(70);
+    assert(earned);
+    expect(earned.state).toEqual(state);
+    expect(earned.review.offer?.earnedTier).toBe(2);
+    expect(earned.appendSecondWind(4)).toBeNull();
+    const selected = earned.appendSecondWind(3);
+    assert(selected);
+    const committed = JSON.parse(selected);
+    expect(committed.chunks.at(-1)).toEqual(choiceChunk);
+    expect(committed.head).toEqual(selectedHead);
+    expect(selected).toBe(fixture.selected);
+
+    // Corrupt one invariant at a time using the otherwise valid journal.
+    const reject = (name: string, malformed: unknown) =>
+      expect(replayIssuedFeatJournal(JSON.stringify(malformed), playerId, 3), name).toBeNull();
+    reject('wrong digest', { ...committed, head: { ...selectedHead, digest: digest(state) } });
+    reject('wrong cursor', { ...committed, head: { ...selectedHead, through: selectedHead.through - 1 } });
+    reject('discontinuous chunk', { ...committed,
+      chunks: [...committed.chunks.slice(0, -1), { ...choiceChunk, from: choiceChunk.from + 1 }] });
+    reject('duplicate terminal choice', { ...committed,
+      head: { ...selectedHead, through: selectedHead.through + 1 },
+      chunks: [...committed.chunks, { ...choiceChunk, from: selectedHead.through }] });
+    // Keep the cursor contiguous and the digest equal to the unchosen victory;
+    // rejecting this journal must depend on the misplaced choice, not framing.
+    reject('nonterminal choice', { ...committed, head: { ...selectedHead, digest: digest(state) },
+      chunks: [{ ...choiceChunk, from: 0 }, ...captured.chunks.map((chunk: { from: number }) =>
+        ({ ...chunk, from: chunk.from + 1 }))] });
+
+    expect(replayIssuedFeatJournal(selected, playerId, 4)).toBeNull();
+  }, 60_000);
+
+  function scenario() {
+    const { playerId, runId, key, journal, selected } = fixture;
+    const initial = new Map<string, string>(JSON.parse(fixture.initial));
+    const bytes = new Map(initial);
+    const storage = fixtureStorage(bytes);
+    const account = fixtureAccount(playerId);
+    const state: DungeonState = JSON.parse(fixture.victory);
+    const start: DungeonState = JSON.parse(fixture.start);
+    const primary = initial.get(DUNGEON_KEYS.primary)!;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(3);
+    const locks: string[] = [];
+    vi.stubGlobal('navigator', { locks: {
+      async request(name: string, ...args: unknown[]) {
+        locks.push(name);
+        const run = args.at(-1);
+        assert(typeof run === 'function');
+        return run({});
+      },
+    } });
+    vi.stubGlobal('localStorage', storage);
+    vi.stubGlobal('window', { localStorage: storage });
+    let elapsed = 0;
+    const resume = (replay = replayIssuedFeatJournal) => {
+      const capture = new RankedDungeonCapture(account);
+      capture.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats, replay);
+      const handle = new DungeonSession(start, createDungeonStorage(), null, () => elapsed, serializeBrowserDungeonWrite, capture);
+      assert(handle.continue(handle.inspect()));
+      return handle;
+    };
+    const choose = (handle: DungeonSession) => handle.confirmIssuedFeat(runId, handle.snapshot.revision, pick.candidateId);
+    const write = storage.setItem;
+    return { key, journal, selected, initial, bytes, storage, account, state, primary,
+      clock, locks, resume, choose, write, advance: () => { elapsed += 500; } };
+  }
+
+  function foreignStorage(initial: Map<string, string>) {
+    const storage = fixtureStorage(new Map(initial));
+    return { ...storage, setItem: vi.fn(storage.setItem) };
+  }
+
+  it('refuses a journal in a separate store with identical primary bytes', async () => {
+    const { initial, resume, choose, bytes } = scenario();
+    const foreign = foreignStorage(initial);
+    vi.stubGlobal('localStorage', foreign);
+    const split = resume();
+    expect(split.issuedFeatReview).toBeNull();
+    expect(await choose(split)).toBe('stale');
+    expect(foreign.setItem).not.toHaveBeenCalled();
+    expect(bytes).toEqual(initial);
+  }, 60_000);
+
+  it.each(['checkpoint', 'flush'])('preserves the offer after a 500 ms %s', async (source) => {
+    const { runId } = fixture;
+    const { state, primary, resume, advance, bytes, key, journal, choose, selected } = scenario();
+    const activeMs = state.stats!.activeMs + 500;
+    if (source === 'checkpoint')
+      expect(createDungeonStorage().clockCheckpoint(runId, primary, undefined, activeMs)).toBe(activeMs);
+    const timed = resume();
+    if (source === 'flush') {
+      timed.setPlaytimeActive(true);
+      advance();
+    }
+    await timed.flushPlaytime();
+    expect(timed.hasUnsavedProgress).toBe(false);
+    expect(timed.snapshot.stats?.activeMs).toBe(activeMs);
+    expect(bytes.get(DUNGEON_KEYS.primary)).not.toBe(primary);
+    expect(bytes.get(key)).toBe(journal);
+    expect(timed.issuedFeatReview?.offer?.earnedTier, source).toBe(2);
+    expect(await choose(timed)).toBe('saved');
+    expect(bytes.get(key)).toBe(selected);
+    expect(timed.issuedFeatReview).toEqual({ offer: null, pick });
+  }, 60_000);
+
+  it('refuses a clock save over replaced primary bytes', async () => {
+    const { resume, advance, write, primary, choose, bytes, key, journal } = scenario();
+    const staleClock = resume();
+    staleClock.setPlaytimeActive(true);
+    advance();
+    write(DUNGEON_KEYS.primary, primary + ' ');
+    await staleClock.flushPlaytime();
+    expect(staleClock.hasUnsavedProgress).toBe(true);
+    expect(await choose(staleClock)).toBe('stale');
+    expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary + ' ');
+    expect(bytes.get(key)).toBe(journal);
+  }, 60_000);
+
+  it('refuses a clock save when backup rotation changes the journal', async () => {
+    const { resume, advance, storage, write, key, journal, choose, bytes, primary } = scenario();
+    const interrupted = resume();
+    interrupted.setPlaytimeActive(true);
+    advance();
+    storage.setItem = (name, value) => {
+      write(name, value);
+      if (name === DUNGEON_KEYS.backup) write(key, journal + ' ');
+    };
+    await interrupted.flushPlaytime();
+    storage.setItem = write;
+    expect(interrupted.hasUnsavedProgress).toBe(true);
+    expect(await choose(interrupted)).toBe('stale');
+    expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary);
+    expect(bytes.get(key)).toBe(journal + ' ');
+  }, 60_000);
+
+  it('discards a Continue review changed during replay even after restoration', async () => {
+    const { resume, write, primary } = scenario();
+    const changed = resume((...args) => {
+      const replay = replayIssuedFeatJournal(...args);
+      write(DUNGEON_KEYS.primary, primary + ' ');
+      return replay;
+    });
+    write(DUNGEON_KEYS.primary, primary);
+    expect(changed.issuedFeatReview).toBeNull();
+  }, 60_000);
+
+  it.each(['provider', 'bytes'])('refuses a primary %s change before staging without writing the journal', async (change) => {
+    const { initial, resume, write, primary, storage, choose } = scenario();
+    const foreign = foreignStorage(initial);
+    const handle = resume((...args) => {
+      const replay = replayIssuedFeatJournal(...args);
+      return replay && { ...replay, appendSecondWind(at) {
+        const proposed = replay.appendSecondWind(at);
+        if (change === 'provider') vi.stubGlobal('window', { localStorage: foreign });
+        else write(DUNGEON_KEYS.primary, primary + ' ');
+        return proposed;
+      } };
+    });
+    expect(handle.issuedFeatReview?.offer?.earnedTier).toBe(2);
+    const writes = vi.spyOn(storage, 'setItem');
+    expect(await choose(handle)).toBe('refused');
+    expect(writes).not.toHaveBeenCalled();
+    expect(foreign.setItem).not.toHaveBeenCalled();
+    expect(handle.issuedFeatReview).toBeNull();
+    writes.mockRestore();
+  }, 60_000);
+
+  it('serializes competing confirmations and restores both backup generations without a second spend', async () => {
+    const { resume, choose, locks, bytes, key, selected, account, state } = scenario();
+    const saved = { ...state, revision: state.revision + 1 };
+    const first = resume(), stale = resume();
+    expect(first.issuedFeatReview?.offer?.earnedTier).toBe(2);
+    expect(await Promise.all([choose(first), choose(stale)])).toEqual(['saved', 'stale']);
+    expect(locks.slice(0, 2)).toEqual([DUNGEON_KEYS.primary + ':writer', DUNGEON_KEYS.primary]);
+    expect(bytes.get(key)).toBe(selected);
+    const local = new RankedDungeonCapture(account);
+    local.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats);
+    local.attach(saved);
+    expect(local.reviewIssuedFeat(saved)).toBeNull();
+    const continued = resume();
+    expect(continued.snapshot).toEqual(saved);
+    expect(continued.issuedFeatReview).toEqual({ offer: null, pick });
+    expect(await choose(continued)).toBe('stale');
+    expect(continued.continue(continued.inspect(), 'backup')).toBe(true);
+    expect(continued.snapshot).toEqual(state);
+    expect(await choose(continued)).toBe('stale');
+    expect(await continued.save()).toBe(true);
+    const older = resume();
+    expect(older.snapshot).toEqual(state);
+    expect(older.issuedFeatReview).toBeNull();
+    expect(await choose(older)).toBe('stale');
+    expect(older.continue(older.inspect(), 'backup')).toBe(true);
+    expect(await older.save()).toBe(true);
+    expect(resume().issuedFeatReview).toEqual({ offer: null, pick });
+    expect(bytes.get(key)).toBe(selected);
+  }, 60_000);
+
+  it('rolls back a failed primary and retries on a fresh Continue', async () => {
+    const { resume, storage, write, choose, bytes, key, journal, selected } = scenario();
+    const retry = resume();
+    storage.setItem = (name, value) => {
+      if (name === DUNGEON_KEYS.primary) throw Error('interrupted');
+      write(name, value);
+    };
+    expect(await choose(retry)).toBe('uncertain');
+    expect(bytes.get(key)).toBe(journal);
+    storage.setItem = write;
+    expect(await choose(resume())).toBe('saved');
+    expect(bytes.get(key)).toBe(selected);
+  }, 60_000);
+
+  it.each(['journal', 'primary'])('keeps the tier closed after lost %s acknowledgement', async (slot) => {
+    const { key, storage, write, choose, resume, bytes, selected } = scenario();
+    const stop = slot === 'journal' ? key : DUNGEON_KEYS.primary;
+    storage.setItem = (name, value) => {
+      write(name, value);
+      if (name === stop) throw Error('lost acknowledgement');
+    };
+    expect(await choose(resume())).not.toBe('saved');
+    storage.setItem = write;
+    const recovery = resume();
+    expect(recovery.issuedFeatReview).toEqual(stop === key ? null : { offer: null, pick });
+    expect(await choose(recovery)).toBe('stale');
+    expect(bytes.get(key)).toBe(selected);
+  }, 60_000);
+
+  it('keeps the committed journal when the provider changes after publication', async () => {
+    const { resume, storage, initial, write, choose, bytes, key, selected } = scenario();
+    const swapped = resume();
+    const replacement = { ...storage, getItem: (name: string) => initial.get(name) ?? null };
+    storage.setItem = (name, value) => {
+      write(name, value);
+      if (name === DUNGEON_KEYS.primary) vi.stubGlobal('window', { localStorage: replacement });
+    };
+    expect(await choose(swapped)).toBe('uncertain');
+    expect(bytes.get(key)).toBe(selected);
+    storage.setItem = write;
+    vi.stubGlobal('window', { localStorage: storage });
+    expect(resume().issuedFeatReview?.pick).toEqual(pick);
+  }, 60_000);
+
+  it('refuses confirmation queued through the deadline', async () => {
+    const { resume, choose, clock, bytes, initial } = scenario();
+    const expired = resume();
+    const pending = choose(expired);
+    clock.mockReturnValue(4);
+    expect(await pending).toBe('stale');
+    expect(bytes).toEqual(initial);
+  }, 60_000);
+
+  it('refuses confirmation after journal replacement', async () => {
+    const { resume, write, key, journal, choose, bytes } = scenario();
+    const replaced = resume();
+    write(key, journal + ' ');
+    expect(await choose(replaced)).toBe('stale');
+    expect(bytes.get(key)).toBe(journal + ' ');
+  }, 60_000);
+
+  it('preserves a replacement journal during backup rotation', async () => {
+    const { storage, write, key, choose, resume, bytes, initial } = scenario();
+    storage.setItem = (name, value) => {
+      write(name, value);
+      if (name === DUNGEON_KEYS.backup) write(key, 'replacement');
+    };
+    expect(await choose(resume())).toBe('uncertain');
+    expect(bytes.get(key)).toBe('replacement');
+    expect(bytes.get(DUNGEON_KEYS.primary)).toBe(initial.get(DUNGEON_KEYS.primary));
+  }, 60_000);
+});
