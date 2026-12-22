@@ -43,6 +43,10 @@ interface DefeatEvidence {
   readonly finish: LocalRankedFinish;
 }
 
+export function rankedOwnerPrefix(namespace: string, owner: string) {
+  return `${namespace}:ranked:v1:${owner}:`;
+}
+
 export function digest(state: DungeonState): string {
   // The independent playtime checkpoint can change without any gameplay input.
   return hashJson(state.stats ? { ...state, stats: { ...state.stats, activeMs: 0 } } : state);
@@ -169,10 +173,10 @@ export class RankedDungeonCapture {
     return this.stageIssuedPair(boundary, next, text);
   }
 
-  stageIssuedVictory(state: DungeonState, next: DungeonState, inputs: readonly RankedDungeonInput[]) {
+  stageIssuedEncounter(state: DungeonState, next: DungeonState, inputs: readonly RankedDungeonInput[]) {
     const boundary = this.featBoundary;
     if (!boundary?.canonical || !this.reviewIssuedFeat(state)?.pick) return null;
-    const verified = boundary.canonical.replay.appendVictory(Date.now(), inputs, digest(next));
+    const verified = boundary.canonical.replay.appendEncounter(Date.now(), inputs, digest(next));
     if (!verified?.state.stats || !state.stats || !this.issuedFeatPolicy(state)) return null;
     // Publish replay output, preserving only the independent local clock.
     const timed = { ...verified.state, stats: { ...verified.state.stats, activeMs: state.stats.activeMs } };
@@ -218,7 +222,7 @@ export class RankedDungeonCapture {
     this.notice = '';
   }
 
-  private ownerPrefix(owner: string) { return `${this.account.rankedNamespace}:ranked:v1:${owner}:`; }
+  private ownerPrefix(owner: string) { return rankedOwnerPrefix(this.account.rankedNamespace, owner); }
   private key(owner: string, runId: string) { return this.ownerPrefix(owner) + runId; }
 
   private readJournal(owner: string, runId: string, skipMalformed = false, storage = this.storage()) {

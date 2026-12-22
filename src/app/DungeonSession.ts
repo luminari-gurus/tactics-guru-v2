@@ -152,12 +152,12 @@ export class DungeonSession {
       return this.commitIssued(this.ranked.stageIssuedFeat(this.current, candidateId), candidateId);
     }, 'refused');
   }
-  saveIssuedVictory(checkpoint: { id: string; revision: number }, victory: DungeonState, inputs: readonly RankedDungeonInput[]) {
+  saveIssuedEncounter(checkpoint: { id: string; revision: number }, resolved: DungeonState, inputs: readonly RankedDungeonInput[]) {
     return this.mutate<'saved' | 'stale' | 'uncertain' | 'refused'>(() => {
       const pick = this.issuedFeatReview?.pick;
       if (!pick || !this.serializeWrite || !this.ranked || checkpoint.id !== this.current.id ||
           checkpoint.revision !== this.current.revision) return 'stale';
-      return this.commitIssued(this.ranked.stageIssuedVictory(this.current, victory, inputs), pick.candidateId);
+      return this.commitIssued(this.ranked.stageIssuedEncounter(this.current, resolved, inputs), pick.candidateId);
     }, 'refused');
   }
   private commitIssued(stage: ReturnType<RankedDungeonCapture['stageIssuedFeat']>, candidateId: string) {
@@ -170,6 +170,7 @@ export class DungeonSession {
     this.current = next;
     this.attachSavedDungeon();
     this.report('Dungeon saved on this device');
+    if (next.phase === 'defeat') return 'saved';
     return this.ranked?.reviewIssuedFeat(this.current)?.pick?.candidateId === candidateId ? 'saved' : 'uncertain';
   }
   get snapshot() { return structuredClone(this.current); }

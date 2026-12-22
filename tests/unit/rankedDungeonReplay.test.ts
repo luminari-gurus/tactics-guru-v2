@@ -13,7 +13,7 @@ import { replayFirstRankedVictory, verifyRankedDungeonReplay, type RankedDungeon
 import { rankedDungeonRuleset, rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions';
 import { digest, RankedDungeonCapture } from '../../src/persistence/rankedDungeonCapture';
 import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from '../../src/persistence/dungeonStorage';
-import { replayIssuedFeatJournal } from '../../src/persistence/issuedFeatJournal';
+import { replayIssuedFeatJournal, readIssuedFinish } from '../../src/persistence/issuedFeatJournal';
 import { issuedRankedDungeonFeats, rankedDungeonFeatsL10 } from '../../src/domain/rankedDungeonFeatPolicy';
 import fixtureJson from '../fixtures/replays/ranked-dungeon-v1.json';
 import skipVaultFixture from '../fixtures/replays/ranked-dungeon-v2-skip.json';
@@ -455,12 +455,17 @@ describe('earned Second Wind', () => {
     writes.mockRestore();
   }, 60_000);
 
-  async function playElite() {
+  async function playElite(lose = false) {
     const setup = scenario();
-    const { resume, choose, key, bytes, selected } = setup;
+    const { resume, choose } = setup;
     const first = resume();
     expect(await choose(first)).toBe('saved');
     first.dispose();
+    return continueElite(setup, lose);
+  }
+
+  function continueElite(setup: ReturnType<typeof scenario>, lose: boolean) {
+    const { resume, key, bytes, selected } = setup;
     const continued = resume();
     expect(continued.issuedFeatReview).toEqual({ offer: null, pick });
     const [,, pickup,, path, elite] = clearVaultFixture.inputs as FixtureInput[];
@@ -477,13 +482,74 @@ describe('earned Second Wind', () => {
         expect(combat.active.hp).toBeGreaterThan(before);
         expect(combat.active.secondWindUsed).toBe(true);
         healed = true;
+        if (lose) break;
       }
     }
     expect(healed).toBe(true);
-    expect(combat.state.outcome).toBe('playerWin');
+    if (lose) {
+      while (combat.state.outcome === 'ongoing' && combat.state.commandCount < 500) {
+        assert(combat.act(combat.active.side === 'enemy' ? undefined : { type: 'endTurn', unitId: combat.active.id }));
+      }
+    }
+    expect(combat.state.outcome).toBe(lose ? 'playerLoss' : 'playerWin');
     expect(bytes.get(key)).toBe(selected);
     return { ...setup, combat, continued, pickup, path, elite };
   }
+
+  it.each(['retry', 'journal', 'primary', 'expired'])('freezes only a paired issued defeat (%s)', async fault => {
+    const setup = await playElite(true);
+    const { storage, write, bytes, key, selected, resume, clock, account } = setup;
+    let { combat, continued } = setup;
+    const { runId } = fixture;
+    const primary = bytes.get(DUNGEON_KEYS.primary);
+    const pending = () => readIssuedFinish(storage, account, runId);
+    if (fault === 'retry') {
+      storage.setItem = (name, value) => {
+        if (name === DUNGEON_KEYS.primary) throw Error('primary unavailable');
+        write(name, value);
+      };
+      expect(await combat.finish()).toBe('uncertain');
+      expect(bytes.get(key)).toBe(selected);
+      expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary);
+      expect(pending()).toBeNull();
+      storage.setItem = write;
+      continued.dispose();
+      ({ combat, continued } = continueElite(setup, true));
+    }
+    if (fault === 'expired') clock.mockReturnValue(4);
+    storage.setItem = (name, value) => {
+      write(name, value);
+      if ((fault === 'journal' && name === key) || (fault === 'primary' && name === DUNGEON_KEYS.primary))
+        throw Error('lost acknowledgement');
+    };
+    expect(await combat.finish()).toBe(fault === 'retry' ? 'saved' : fault === 'primary' ? 'uncertain' : 'refused');
+    storage.setItem = write;
+    const frozen = new Map(bytes);
+    expect(await combat.finish()).toBe('refused');
+    continued.dispose();
+    clock.mockReturnValue(5);
+    if (fault === 'expired' || fault === 'journal') {
+      expect(resume().issuedFeatReview).toBeNull();
+      expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary);
+      expect(bytes.get(key) === selected).toBe(fault === 'expired');
+      expect(pending()).toBeNull();
+    } else {
+      // Defeated saves are inspected, never resumable through Continue.
+      const saved = createDungeonStorage().inspect().primary;
+      assert(saved.status === 'valid');
+      const terminal = saved.state;
+      expect(terminal.phase).toBe('defeat');
+      expect(dungeonProgressStats(terminal)).toEqual({ battlesWon: 1, floorsCleared: 0 });
+      expect(terminal.party.find(hero => hero.heroId === 'fighter')?.xp).toBe(70);
+      expect(terminal.floors[0].loot?.some(item => item.cell === 267)).toBeFalsy();
+      const finish = pending();
+      assert(finish);
+      expect(finish).toMatchObject({ at: 3, status: 'pending' });
+      expect(readIssuedFinish(storage, { ...account, rankedOwner: 'different' }, runId)).toBeNull();
+      expect(pending()).toEqual(finish);
+    }
+    expect(bytes).toEqual(frozen);
+  }, 60_000);
 
   it('reopens an earned pick after close and saves the replayed elite victory', async () => {
     const { combat, continued, pickup, path, elite, bytes, key, selected, resume, choose, clock } = await playElite();
@@ -568,7 +634,7 @@ describe('earned Second Wind', () => {
     const { id, depth, revision } = held.state;
     const step = stepDungeon(held.state, { id, depth, revision, destination: 85 });
     assert(step.ok);
-    expect(held.appendVictory(3, [{ type: 'walk', destination: 85 }], digest(step.state))).toBeNull();
+    expect(held.appendEncounter(3, [{ type: 'walk', destination: 85 }], digest(step.state))).toBeNull();
   }, 60_000);
 
   it('serializes competing confirmations and restores both backup generations without a second spend', async () => {

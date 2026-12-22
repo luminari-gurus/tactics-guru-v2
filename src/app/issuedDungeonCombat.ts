@@ -8,7 +8,7 @@ import { BattleSession } from './BattleSession';
 import type { DungeonSession } from './DungeonSession';
 
 // Keep both stores at rest during synthetic play. Only a complete, replayed
-// second victory can advance them. The earlier local prefix remains read-only.
+// second encounter can advance them. The earlier local prefix remains read-only.
 function encounter(session: DungeonSession, cells: readonly number[]) {
   const pick = session.issuedFeatReview?.pick;
   if (!pick || pick.earnedTier !== 2 || !cells.length || cells.length > rankedDungeonReplayLimits.inputs) return null;
@@ -49,8 +49,9 @@ export function openIssuedDungeonCombat(session: DungeonSession, path: readonly 
       return true;
     },
     async finish() {
-      if (!current() || battleNumber !== 1 || battle.state.outcome !== 'playerWin' || live.phase !== 'ready') return 'refused';
-      return session.saveIssuedVictory(checkpoint, live, [
+      if (!current() || battleNumber !== 1 || battle.state.outcome === 'ongoing' ||
+          live.phase !== (battle.state.outcome === 'playerWin' ? 'ready' : 'defeat')) return 'refused';
+      return session.saveIssuedEncounter(checkpoint, live, [
         ...cells.map(destination => ({ type: 'walk' as const, destination })),
         ...decisions.map(decision => ({ type: 'combat' as const, decision })),
       ]);
