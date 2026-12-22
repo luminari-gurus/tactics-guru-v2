@@ -1,39 +1,22 @@
-import { dungeonBattle, stepDungeon } from '../domain/dungeon';
+import { acceptDungeonBattle, dungeonBattle } from '../domain/dungeon';
 import { rankedDungeonReplayLimits, replayFirstDungeonCombatPrefix } from '../domain/rankedDungeonReplay';
 import type { Command, ReplayCommand } from '../domain/types';
-import { dungeonContent } from '../content/dungeon';
-import { projectClassFeatHero } from '../domain/classFeatHeroProjection';
-import { fighterSecondWindAction } from '../domain/classFeatL10PlaytestProjection';
+import { acceptBattleStats, dungeonProgressStats } from '../domain/runStats';
+import { issuedDecision, issuedEncounterEntry } from '../domain/issuedDungeonEncounter';
 
 import { BattleSession } from './BattleSession';
 import type { DungeonSession } from './DungeonSession';
 
-// The issued journal and primary remain at the resting checkpoint. Only the
-// synthetic host can supply the issued policy. No ordinary admission or save.
+// Keep both stores at rest during synthetic play. Only a complete, replayed
+// second victory can advance them. The earlier local prefix remains read-only.
 function encounter(session: DungeonSession, cells: readonly number[]) {
   const pick = session.issuedFeatReview?.pick;
-  const action = pick && fighterSecondWindAction(pick.candidateId);
-  if (!action || pick.earnedTier !== 2 || !cells.length ||
-      cells.length > rankedDungeonReplayLimits.inputs) return null;
-  let entry = session.snapshot;
-  if (!entry.stats || entry.floors.some(floor => floor.completed) ||
-      entry.party.some(hero => hero.level !== (hero.heroId === 'fighter' ? 2 : 1))) return null;
-  for (const destination of cells) {
-    const next = stepDungeon(entry, { id: entry.id, revision: entry.revision, depth: entry.depth, destination });
-    if (!next.ok) return null;
-    entry = next.state;
-  }
-  if (entry.phase !== 'battle' || !entry.activeBattle) return null;
-  // Rebuild Fighter from the starter pair and the issued choice. Legacy
-  // learned[] already grants Second Wind at L2 and cannot authorize it here.
-  const fighter = entry.party.find(hero => hero.heroId === 'fighter');
-  if (!fighter || !fighter.hp) return null;
-  const { heroId, xp, hp } = fighter;
-  const projected = projectClassFeatHero({ heroId, xp, hp }, heroId, dungeonContent.catalog);
-  if (!projected || projected.level !== fighter.level || projected.maxHp !== fighter.maxHp) return null;
-  const learned = [...projected.initialAbilities, action].sort();
-  entry = { ...entry, party: entry.party.map(hero => hero.heroId === heroId ? { ...hero, learned } : hero) };
-  return { entry, pick };
+  if (!pick || pick.earnedTier !== 2 || !cells.length || cells.length > rankedDungeonReplayLimits.inputs) return null;
+  const checkpoint = session.snapshot;
+  const wins = dungeonProgressStats(checkpoint).battlesWon;
+  if (wins > 1 || (wins === 0 && checkpoint.party.some(hero => hero.level !== (hero.heroId === 'fighter' ? 2 : 1)))) return null;
+  const entry = issuedEncounterEntry(checkpoint, cells, pick.candidateId);
+  return entry && { entry, pick };
 }
 
 export function openIssuedDungeonCombat(session: DungeonSession, path: readonly number[]) {
@@ -46,17 +29,31 @@ export function openIssuedDungeonCombat(session: DungeonSession, path: readonly 
   const current = () => session.spatialBoundary.id === checkpoint.id &&
     session.spatialBoundary.revision === checkpoint.revision && session.issuedFeatReview?.pick?.candidateId === opened.pick.candidateId;
   const decisions: ReplayCommand[] = [];
+  let live = opened.entry;
+  const battleNumber = dungeonProgressStats(live).battlesWon;
   const battle = new BattleSession(source.catalog, source.state, source.state.seed,
-    (_, __, decision) => { if (decision) decisions.push(decision); }, true, source.battlefield);
+    (state, batch, decision) => {
+      if (decision) decisions.push(decision);
+      if (battleNumber !== 1) return;
+      const next = acceptDungeonBattle(live, state);
+      if (next.ok) live = { ...next.state, stats: acceptBattleStats(live.stats!, battleNumber, batch) };
+    }, true, source.battlefield);
   return {
     get state() { return battle.state; },
     get active() { return battle.active; },
     act(command?: Command) {
-      if (!current()) return false;
+      if (!current() || (command && !issuedDecision(command))) return false;
       const result = command ? battle.prepare(command).ok && battle.confirm() : battle.nextEnemy();
       if (!result) return false;
       battle.finishPresentation(result.token);
       return true;
+    },
+    async finish() {
+      if (!current() || battleNumber !== 1 || battle.state.outcome !== 'playerWin' || live.phase !== 'ready') return 'refused';
+      return session.saveIssuedVictory(checkpoint, live, [
+        ...cells.map(destination => ({ type: 'walk' as const, destination })),
+        ...decisions.map(decision => ({ type: 'combat' as const, decision })),
+      ]);
     },
     replay() {
       if (!current()) return null;

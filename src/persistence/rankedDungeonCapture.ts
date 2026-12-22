@@ -166,6 +166,21 @@ export class RankedDungeonCapture {
     const { canonical } = boundary;
     if (canonical && candidateId !== 'class-feat:fighter:second-wind') return null;
     const text = canonical ? canonical.replay.appendSecondWind(Date.now()) : JSON.stringify({ ...JSON.parse(original), localFeat });
+    return this.stageIssuedPair(boundary, next, text);
+  }
+
+  stageIssuedVictory(state: DungeonState, next: DungeonState, inputs: readonly RankedDungeonInput[]) {
+    const boundary = this.featBoundary;
+    if (!boundary?.canonical || !this.reviewIssuedFeat(state)?.pick) return null;
+    const verified = boundary.canonical.replay.appendVictory(Date.now(), inputs, digest(next));
+    if (!verified?.state.stats || !state.stats || !this.issuedFeatPolicy(state)) return null;
+    // Publish replay output, preserving only the independent local clock.
+    const timed = { ...verified.state, stats: { ...verified.state.stats, activeMs: state.stats.activeMs } };
+    return this.stageIssuedPair(boundary, timed, verified.text);
+  }
+
+  private stageIssuedPair(boundary: NonNullable<RankedDungeonCapture['featBoundary']>, next: DungeonState, text: string | null) {
+    const { canonical, text: original } = boundary;
     if (!text || utf8Bytes(text) > rankedInputLimits.bytes) return null;
     try {
       const storage = this.storage();
@@ -175,8 +190,8 @@ export class RankedDungeonCapture {
       if (!canonical) boundary.text = text;
       const guard = canonical && ((access: RunStorageAccess) =>
         access === storage && this.storage() === storage && this.featBoundary === boundary &&
-        boundary.owner === this.account.rankedOwner && boundary.key === this.key(boundary.owner, state.id) &&
-        storage.getItem(boundary.key) === text && !isDungeonEnded(storage, state.id) &&
+        boundary.owner === this.account.rankedOwner && boundary.key === this.key(boundary.owner, next.id) &&
+        storage.getItem(boundary.key) === text && !isDungeonEnded(storage, next.id) &&
         !!this.resolveFeats?.(JSON.parse(original).admission, boundary.owner, Date.now()));
       return {
         next, guard,

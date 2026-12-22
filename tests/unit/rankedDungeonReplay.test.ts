@@ -1,7 +1,8 @@
+import { openIssuedDungeonCombat } from '../../src/app/issuedDungeonCombat';
 import { afterEach, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { BattleSession } from '../../src/app/BattleSession';
 import { DungeonSession } from '../../src/app/DungeonSession';
-import { dungeonBoundary, freshDungeon, type DungeonItemCommand, type DungeonState } from '../../src/domain/dungeon';
+import { dungeonBoundary, freshDungeon, stepDungeon, type DungeonItemCommand, type DungeonState } from '../../src/domain/dungeon';
 import { ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY, type DungeonEncounterPolicy } from '../../src/domain/dungeonEncounters';
 import { scoreRankedDungeon, type RankedDungeonAttempt, type RankedDungeonRuleset, type RankedDungeonScore } from '../../src/domain/rankedDungeon';
 import { dungeonRunRecord } from '../../src/domain/runRecords';
@@ -452,6 +453,84 @@ describe('earned Second Wind', () => {
     expect(foreign.setItem).not.toHaveBeenCalled();
     expect(handle.issuedFeatReview).toBeNull();
     writes.mockRestore();
+  }, 60_000);
+
+  async function playElite() {
+    const setup = scenario();
+    const { resume, choose, key, bytes, selected } = setup;
+    const first = resume();
+    expect(await choose(first)).toBe('saved');
+    first.dispose();
+    const continued = resume();
+    expect(continued.issuedFeatReview).toEqual({ offer: null, pick });
+    const [,, pickup,, path, elite] = clearVaultFixture.inputs as FixtureInput[];
+    assert(pickup.type === 'walk' && path.type === 'walk' && elite.type === 'combat');
+    const combat = openIssuedDungeonCombat(continued, [...pickup.cells, ...path.cells]);
+    assert(combat);
+    let healed = false;
+    for (const decision of elite.decisions) {
+      while (combat.state.outcome === 'ongoing' && combat.active.side === 'enemy') assert(combat.act());
+      assert(decision.type !== 'reload' && decision.type !== 'undoMove');
+      const before = combat.active.hp;
+      assert(combat.act(decision), JSON.stringify(decision));
+      if (decision.type === 'useAbility' && decision.abilityId === 'ability:second_wind') {
+        expect(combat.active.hp).toBeGreaterThan(before);
+        expect(combat.active.secondWindUsed).toBe(true);
+        healed = true;
+      }
+    }
+    expect(healed).toBe(true);
+    expect(combat.state.outcome).toBe('playerWin');
+    expect(bytes.get(key)).toBe(selected);
+    return { ...setup, combat, continued, pickup, path, elite };
+  }
+
+  it('reopens an earned pick after close and saves the replayed elite victory', async () => {
+    const { combat, continued, pickup, path, elite, bytes, key, selected, resume, choose, clock } = await playElite();
+    expect(await combat.finish()).toBe('saved');
+    expect(await combat.finish()).toBe('refused');
+    const victory = continued.snapshot;
+    continued.dispose();
+    const text = bytes.get(key)!;
+    const committed = JSON.parse(text);
+    expect(committed.chunks.slice(0, -1)).toEqual(JSON.parse(selected).chunks);
+    expect(committed.chunks.at(-1)).toEqual({ runId: fixture.runId, from: fixture.through + 1, inputs: [
+      ...[...pickup.cells, ...path.cells].map(destination => ({ type: 'walk', destination })),
+      ...elite.decisions.map(decision => ({ type: 'combat', decision })),
+    ] });
+    expect(replayIssuedFeatJournal(JSON.stringify({ ...committed,
+      admission: { ...committed.admission, createdAt: 2 } }), fixture.playerId, 3)).toBeNull();
+    expect(dungeonProgressStats(victory).battlesWon).toBe(2);
+    expect(victory.party.find(hero => hero.heroId === 'fighter')).toMatchObject({ xp: 125, level: 2 });
+    expect(victory.floors[0].loot?.at(-1)).toMatchObject({ cell: 267, remaining: 1 });
+    const verify = vi.fn(replayIssuedFeatJournal);
+    const reopened = resume(verify);
+    expect(verify).toHaveBeenCalledWith(text, fixture.playerId, 3);
+    expect(verify.mock.results[0].value?.state).toEqual(victory);
+    expect(reopened.snapshot).toEqual(victory);
+    expect(reopened.issuedFeatReview).toEqual({ offer: null, pick });
+    expect(await choose(reopened)).toBe('stale');
+    clock.mockReturnValue(4);
+    expect(resume().issuedFeatReview).toBeNull();
+    expect(replayIssuedFeatJournal(text, fixture.playerId, 4)).toBeNull();
+  }, 60_000);
+
+  it('refuses a completed elite victory queued through expiry without advancing either store', async () => {
+    const { combat, bytes, clock } = await playElite();
+    const before = new Map(bytes);
+    const queued = combat.finish();
+    clock.mockReturnValue(4);
+    expect(await queued).toBe('stale');
+    expect(bytes).toEqual(before);
+  }, 60_000);
+
+  it('rejects a walk alone after the choice even with its matching digest', () => {
+    const held = replayIssuedFeatJournal(fixture.selected, fixture.playerId, 3);
+    assert(held);
+    const { id, depth, revision } = held.state;
+    const step = stepDungeon(held.state, { id, depth, revision, destination: 85 });
+    assert(step.ok);
+    expect(held.appendVictory(3, [{ type: 'walk', destination: 85 }], digest(step.state))).toBeNull();
   }, 60_000);
 
   it('serializes competing confirmations and restores both backup generations without a second spend', async () => {

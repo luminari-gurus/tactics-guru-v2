@@ -149,18 +149,28 @@ export class DungeonSession {
     return this.mutate<'saved' | 'stale' | 'uncertain' | 'refused'>(() => {
       if (!this.serializeWrite || !this.ranked || this.current.id !== runId || this.current.revision !== revision ||
           !this.issuedFeatReview?.offer) return 'stale';
-      const stage = this.ranked.stageIssuedFeat(this.current, candidateId);
-      if (!stage) return 'refused';
-      const { next } = stage;
-      if (!this.write(next, stage.guard).ok) {
-        if (this.storage?.matchesRankedPrimary(this.expectedPrimary)) stage.rollback(this.expectedPrimary);
-        return 'uncertain';
-      }
-      this.current = next;
-      this.attachSavedDungeon();
-      this.report('Dungeon saved on this device');
-      return this.ranked.reviewIssuedFeat(this.current)?.pick?.candidateId === candidateId ? 'saved' : 'uncertain';
+      return this.commitIssued(this.ranked.stageIssuedFeat(this.current, candidateId), candidateId);
     }, 'refused');
+  }
+  saveIssuedVictory(checkpoint: { id: string; revision: number }, victory: DungeonState, inputs: readonly RankedDungeonInput[]) {
+    return this.mutate<'saved' | 'stale' | 'uncertain' | 'refused'>(() => {
+      const pick = this.issuedFeatReview?.pick;
+      if (!pick || !this.serializeWrite || !this.ranked || checkpoint.id !== this.current.id ||
+          checkpoint.revision !== this.current.revision) return 'stale';
+      return this.commitIssued(this.ranked.stageIssuedVictory(this.current, victory, inputs), pick.candidateId);
+    }, 'refused');
+  }
+  private commitIssued(stage: ReturnType<RankedDungeonCapture['stageIssuedFeat']>, candidateId: string) {
+    if (!stage) return 'refused';
+    const { next } = stage;
+    if (!this.write(next, stage.guard).ok) {
+      if (this.storage?.matchesRankedPrimary(this.expectedPrimary)) stage.rollback(this.expectedPrimary);
+      return 'uncertain';
+    }
+    this.current = next;
+    this.attachSavedDungeon();
+    this.report('Dungeon saved on this device');
+    return this.ranked?.reviewIssuedFeat(this.current)?.pick?.candidateId === candidateId ? 'saved' : 'uncertain';
   }
   get snapshot() { return structuredClone(this.current); }
   /** Commands need only copied scalar identity; keep the full state private. */

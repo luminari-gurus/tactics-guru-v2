@@ -298,7 +298,7 @@ export function replayFirstDungeonCombatPrefix(entry: DungeonState, decisions: r
 
 /** Synthetic ranked prefix ending at the first victory. No save, continuation
  * or score is accepted as evidence of the party's earned progression. */
-export function replayFirstRankedVictory(
+export function replayFirstRankedProgress(
   runId: string, seed: number, pins: Pick<RankedDungeonAdmission['ruleset'],
     'encounterPolicy' | 'rulesVersion' | 'rngVersion' | 'contentVersion'>,
   inputs: readonly unknown[],
@@ -329,5 +329,20 @@ export function replayFirstRankedVictory(
   while (progress.inputIndex === 0) {
     if (advanceReplayCombat(progress, source, decisions)) return null;
   }
-  return progress.dungeon.phase === 'ready' && progress.battles[0]?.outcome === 'playerWin' ? progress.dungeon : null;
+  return progress.dungeon.phase === 'ready' && progress.battles[0]?.outcome === 'playerWin' ? progress : null;
+}
+
+export function replayFirstRankedVictory(...args: Parameters<typeof replayFirstRankedProgress>) {
+  return replayFirstRankedProgress(...args)?.dungeon ?? null;
+}
+
+/** Internal synthetic continuation. Retain the first battle's stats index and command budget. */
+export function replaySecondRankedCombat(progress: RankedDungeonReplayProgress, entry: DungeonState, decisions: readonly unknown[]) {
+  const source = dungeonBattle(entry);
+  if (!source || !entry.activeBattle || progress.battles.length !== 1 || !decisions.length) return null;
+  progress.dungeon = entry;
+  while (progress.battles.length === 1) {
+    if (advanceReplayCombat(progress, source, decisions)) return null;
+  }
+  return progress.dungeon.phase === 'ready' && progress.battles[1]?.outcome === 'playerWin' ? progress.dungeon : null;
 }
