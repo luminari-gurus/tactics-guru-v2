@@ -515,6 +515,43 @@ describe('earned Second Wind', () => {
     expect(replayIssuedFeatJournal(text, fixture.playerId, 4)).toBeNull();
   }, 60_000);
 
+  it.each(['journal', 'primary'])('recovers only a paired elite victory after lost %s acknowledgement', async slot => {
+    const { combat, continued, storage, write, bytes, key, selected, resume, choose } = await playElite();
+    const checkpoint = continued.snapshot;
+    const primary = bytes.get(DUNGEON_KEYS.primary);
+    const stop = slot === 'journal' ? key : DUNGEON_KEYS.primary;
+    storage.setItem = (name, value) => {
+      write(name, value);
+      if (name === stop) throw Error('lost victory acknowledgement');
+    };
+    expect(await combat.finish()).toBe(slot === 'journal' ? 'refused' : 'uncertain');
+    storage.setItem = write;
+    const interrupted = new Map(bytes);
+    expect(bytes.get(key)).not.toBe(selected);
+    expect(await combat.finish()).toBe('refused');
+    continued.dispose();
+
+    // Inspect the canonical replay already performed by fresh Continue.
+    const verify = vi.fn(replayIssuedFeatJournal);
+    const reopened = resume(verify);
+    expect(verify).toHaveBeenCalledWith(interrupted.get(key), fixture.playerId, 3);
+    const victory = verify.mock.results[0].value?.state;
+    assert(victory);
+    expect(dungeonProgressStats(victory).battlesWon).toBe(2);
+    expect(victory.party.find(hero => hero.heroId === 'fighter')?.xp).toBe(125);
+    expect(victory.floors[0].loot?.filter(item => item.cell === 267)).toMatchObject([{ remaining: 1 }]);
+    if (slot === 'journal') {
+      expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary);
+      expect(reopened.snapshot).toEqual(checkpoint);
+      expect(reopened.issuedFeatReview).toBeNull();
+    } else {
+      expect(reopened.snapshot).toEqual(victory);
+      expect(reopened.issuedFeatReview).toEqual({ offer: null, pick });
+    }
+    expect(await choose(reopened)).toBe('stale');
+    expect(bytes).toEqual(interrupted);
+  }, 60_000);
+
   it('refuses a completed elite victory queued through expiry without advancing either store', async () => {
     const { combat, bytes, clock } = await playElite();
     const before = new Map(bytes);
