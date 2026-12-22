@@ -1,11 +1,15 @@
 import type { DungeonState } from '../domain/dungeon';
-import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
+import { decodeDungeon, utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import { rankedInputLimits, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { issuedRankedDungeonFeats, rankedDungeonFeatsL10 } from '../domain/rankedDungeonFeatPolicy';
 import { issuedDecision, issuedEncounterEntry } from '../domain/issuedDungeonEncounter';
 import { replayFirstRankedProgress, replaySecondRankedCombat } from '../domain/rankedDungeonReplay';
 import { hasShape, isDenseArray } from '../domain/validation';
-import { digest } from './rankedDungeonCapture';
+import type { RunStorageAccess } from './runStorage';
+import { isDungeonEnded } from './dungeonEndReceipt';
+import { DUNGEON_KEYS } from './dungeonStorage';
+import type { PlayerAccount } from '../accounts/playerAccount';
+import { digest, rankedOwnerPrefix } from './rankedDungeonCapture';
 
 const secondWind = 'class-feat:fighter:second-wind';
 const choice = { type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: secondWind } as const;
@@ -65,15 +69,21 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
   return {
     state, review,
     // Return proposed bytes only. A paired primary/journal writer is separate.
-    appendVictory(at: number, suffix: readonly RankedDungeonInput[], expectedDigest: string): { text: string; state: DungeonState } | null {
+    appendEncounter(at: number, suffix: readonly RankedDungeonInput[], expectedDigest: string): { text: string; state: DungeonState } | null {
       if (!chosen || continued || at < now || !suffix.length || through + suffix.length > rankedInputLimits.inputs) return null;
       const updated = [...chunks];
       for (let i = 0; i < suffix.length; i += rankedInputLimits.chunk) {
         updated.push({ runId, from: through + i, inputs: suffix.slice(i, i + rankedInputLimits.chunk) });
       }
-      const proposed = JSON.stringify({ admission, head: { through: through + suffix.length, digest: expectedDigest }, chunks: updated });
+      const head = { through: through + suffix.length, digest: expectedDigest };
+      const proposed = JSON.stringify({ admission, head, chunks: updated });
       const verified = replayIssuedFeatJournal(proposed, owner, at);
-      return verified && { text: proposed, state: verified.state };
+      if (!verified) return null;
+      if (verified.state.phase !== 'defeat') return { text: proposed, state: verified.state };
+      // Keep feat inputs in their own codec. The legacy group encoder cannot represent picks.
+      const finish = { at, status: 'pending', replay: proposed };
+      const text = JSON.stringify({ admission, head, chunks: [], finish });
+      return utf8Bytes(text) <= rankedInputLimits.bytes ? { text, state: verified.state } : null;
     },
     appendSecondWind(at: number) {
       // The offer may have been left open until the issued attempt expired.
@@ -84,4 +94,33 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
       return utf8Bytes(updated) <= rankedInputLimits.bytes ? updated : null;
     },
   };
+}
+
+/** Read local evidence only. The freeze time is never a server receipt or
+ * permission to submit a first finish after finishBy. */
+export function readIssuedFinish(storage: RunStorageAccess,
+  account: Pick<PlayerAccount, 'rankedOwner' | 'rankedNamespace'>, runId: string) {
+  try {
+    const owner = account.rankedOwner;
+    if (!owner) return null;
+    const key = rankedOwnerPrefix(account.rankedNamespace, owner) + runId;
+    const text = storage.getItem(key);
+    const primary = storage.getItem(DUNGEON_KEYS.primary);
+    if (!text || !primary || utf8Bytes(text) > rankedInputLimits.bytes || isDungeonEnded(storage, runId)) return null;
+    const journal: unknown = JSON.parse(text);
+    if (!hasShape(journal, ['admission', 'head', 'chunks', 'finish']) || !isDenseArray(journal.chunks, 0) ||
+        !hasShape(journal.finish, ['at', 'status', 'replay'])) return null;
+    const { at, status, replay } = journal.finish;
+    if (typeof at !== 'number' || status !== 'pending' || typeof replay !== 'string' ||
+        issuedRankedDungeonFeats(journal.admission, owner, at)?.runId !== runId) return null;
+    const saved = decodeDungeon(primary);
+    if (!saved.ok || saved.state.id !== runId || saved.state.phase !== 'defeat') return null;
+    const inner = JSON.parse(replay);
+    if (JSON.stringify(inner.admission) !== JSON.stringify(journal.admission) ||
+        JSON.stringify(inner.head) !== JSON.stringify(journal.head)) return null;
+    const verified = replayIssuedFeatJournal(replay, owner, at);
+    if (account.rankedOwner !== owner || verified?.state.phase !== 'defeat' || digest(verified.state) !== digest(saved.state) ||
+        storage.getItem(key) !== text || storage.getItem(DUNGEON_KEYS.primary) !== primary || isDungeonEnded(storage, runId)) return null;
+    return { at, status, replay } as const;
+  } catch { return null; }
 }

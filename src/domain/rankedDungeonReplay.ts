@@ -344,5 +344,7 @@ export function replaySecondRankedCombat(progress: RankedDungeonReplayProgress, 
   while (progress.battles.length === 1) {
     if (advanceReplayCombat(progress, source, decisions)) return null;
   }
-  return progress.dungeon.phase === 'ready' && progress.battles[1]?.outcome === 'playerWin' ? progress.dungeon : null;
+  const outcome = progress.battles[1]?.outcome;
+  if (outcome === 'playerLoss' && progress.dungeon.phase === 'defeat') return progress.dungeon;
+  return outcome === 'playerWin' && progress.dungeon.phase === 'ready' ? progress.dungeon : null;
 }
