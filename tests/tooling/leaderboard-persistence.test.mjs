@@ -890,7 +890,11 @@ test('bundled replay-worker command handles one bounded job without a database',
   assert.ok(result.checkpoint);
 });
 
-for (const [pin, fixtureName] of [[rankedDungeonV1, 'ranked-dungeon-v1'], [rankedDungeonV2, 'ranked-dungeon-v2-vault']]) {
+for (const [pin, fixtureName] of [
+  [rankedDungeonV1, 'ranked-dungeon-v1'],
+  [rankedDungeonV2, 'ranked-dungeon-v2-vault'],
+  [rankedDungeonV3, 'ranked-dungeon-v3-crafting'],
+]) {
   test(`durable finish queue commits ${pin.id} results during gate changes and preserves them through restore`,
     { timeout: 65_000 }, t => verifyDurableFinishes(t, pin, fixtureName));
 }
@@ -965,6 +969,8 @@ async function verifyDurableFinishes(t, pin, fixtureName) {
   assert.equal(admitted.playerId, player);
   assert.equal(admitted.rulesetId, pin.id);
   assert.equal(admitted.ruleset.encounterPolicy, pin.encounterPolicy);
+  assert.equal(admitted.ruleset.materialLoot, pin.materialLoot);
+  assert.equal(admitted.ruleset.gathering, pin.gathering);
   assert.deepEqual(await read(await start('pilot-key', otherToken), 409), { error: 'admissionsClosed' });
   assert.equal((await request('/internal/replay/claim', 'POST')).status, 404);
   assert.equal((await status(runId, provider.token(other))).status, 404);
