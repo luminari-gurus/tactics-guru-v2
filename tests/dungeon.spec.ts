@@ -443,12 +443,20 @@ dungeonTest('mobile touch battle controls keep 44px tap targets in Auto Radial a
   // Verify real touch interactions remain intact in explicit Rail.
   await page.locator('#battle-ability').selectOption('ability:frost_snare');
   await expect(page.locator('#battle-ability-info')).toContainText('blocks movement');
+  // Like a terrain notice, Danger can wrap the caption and move the board
+  // without resizing its minimum-height drawable area on a portrait phone.
+  const expectBoardAligned = async () => {
+    const top = await page.locator('#battle-board-region').evaluate(el => el.getBoundingClientRect().top);
+    await expect.poll(async () => (await boardReport(page)).region.y).toBeCloseTo(top, 1);
+  };
   const danger = page.getByRole('button', { name: 'Show enemy danger', exact: true });
   await danger.tap();
   const hideDanger = page.getByRole('button', { name: 'Hide enemy danger', exact: true });
   await expect(hideDanger).toHaveAttribute('aria-pressed', 'true');
+  await expectBoardAligned();
   await hideDanger.tap();
   await expect(danger).toHaveAttribute('aria-pressed', 'false');
+  await expectBoardAligned();
   await page.getByRole('button', { name: 'Inspect party', exact: true }).tap();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.locator('#inspection-close').tap();

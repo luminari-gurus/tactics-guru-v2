@@ -12,6 +12,8 @@ import { rollDie } from '../../src/domain/rng';
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
 import { abilityPresentation } from '../../src/phaser/abilityPresentation';
+import { BattleLog } from '../../src/ui/battleLog';
+import { displayName, eventText } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope={mode:'local-dungeon',policy:CLASS_FEAT_PROGRESSION_VERSION,runId:'cleave-mechanics'} as const;
@@ -139,7 +141,14 @@ it.each([basic,guard,power] as const)('uses the same %s mechanics against only t
 it.each([[16,'Hit'],[20,'Critical'],[1,'Miss']] as const)('shows the Cleave roll of %s (%s) on its own target in event order',(face,label)=>{
   const view=projectClassFeatBattle(grantScope,tagged(),fixtureCatalog());assert(view);
   const {catalog}=view, {initial}=seeded(catalog,(a,b)=>a>=12 && a<20 && b===face);
-  const result=use(until(initial,1,catalog),fighterStrike(basic),catalog);
+  const before=until(initial,1,catalog);
+  const result=use(before,fighterStrike(basic),catalog);
+  const log=new BattleLog(before,false,displayName,eventText);
+  log.append(before,result.events);
+  const rolls=log.snapshot().entries.filter(entry=>entry.type==='attackRolled');
+  expect(rolls[0].text).not.toContain('Cleave');
+  expect(rolls[1].text).toContain(`Cleave · Fighter #1: ${label.toLowerCase()}`);
+  expect(rolls[1].text).toContain('Goblin Grunt #5');
   const damage=result.events.filter(event=>event.type==='damaged');
   const snapshot=structuredClone(result.events);
   expect(abilityPresentation(result.events,catalog).feedback).toEqual([

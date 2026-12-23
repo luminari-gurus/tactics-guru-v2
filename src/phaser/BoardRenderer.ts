@@ -595,7 +595,12 @@ export class BoardRenderer {
           }
         }else if(p<0.45){
           const x=a.x+(b.x-a.x)*travel,y=a.y+(b.y-a.y)*travel;
-          if(signature.kind==='high_shot'){
+          if(signature.kind==='scorching_ray'){
+            // A continuous white-hot beam, not a travelling arrow or orb.
+            // Reduced motion uses the stationary, named result instead.
+            graphics.lineStyle(9*size,0xff5b24,0.8).lineBetween(a.x,a.y,x,y);
+            graphics.lineStyle(3*size,0xfff4cc).lineBetween(a.x,a.y,x,y);
+          }else if(signature.kind==='high_shot'){
             graphics.lineStyle(3*size,0xffe3a0).lineBetween(x-dx*28*size,y-dy*28*size,x,y);
             graphics.fillStyle(0xffffff).fillTriangle(x+dx*5*size,y+dy*5*size,x-(dx*7+dy*5)*size,y-(dy*7-dx*5)*size,x-(dx*7-dy*5)*size,y-(dy*7+dx*5)*size);
             graphics.lineStyle(2*size,0xffe3a0).lineBetween(x-(dx*25+dy*5)*size,y-(dy*25-dx*5)*size,x-dx*18*size,y-dy*18*size);
