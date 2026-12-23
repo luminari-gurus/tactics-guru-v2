@@ -2,11 +2,12 @@ import { assert, describe, expect, it } from 'vitest';
 import { MATERIAL_CATALOG } from '../../src/content/craftingMaterials';
 import { BIOMES } from '../../src/map/biomes';
 import {
-  acceptDungeonBattle, currentFloor, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, dungeonMaterialLoot, readDungeon, startDungeonBattle,
+  acceptDungeonBattle, currentFloor, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, dungeonMaterialLoot, freshDungeon, readDungeon, startDungeonBattle,
   stepDungeon, type DungeonState,
 } from '../../src/domain/dungeon';
 import { decodeDungeon, encodeDungeon, MATERIAL_LOOT_SAVE_FORMAT } from '../../src/domain/dungeonSaveEnvelope';
 import { rollMaterialLoot } from '../../src/domain/materialLoot';
+import { LEGACY_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { atCell, checkedDungeon, dungeonContactApproach } from '../helpers/dungeonFixtures';
 
 const withMaterials = (state: DungeonState) =>
@@ -81,10 +82,12 @@ describe('dungeon material loot records', () => {
     expect(readDungeon(unflagged).ok).toBe(false);
   });
 
-  it('requires current victory recovery and the known table version', () => {
+  it('requires a seeded encounter policy and the known table version, with or without victory recovery', () => {
     const { fixture } = battle(1), origin = atCell(fixture.state, fixture.approach);
-    expect(readDungeon({ ...origin, materialLoot: DUNGEON_MATERIAL_LOOT }).ok).toBe(false);
+    expect(readDungeon({ ...origin, materialLoot: DUNGEON_MATERIAL_LOOT }).ok).toBe(true); // Ranked v3 has no recovery.
     expect(readDungeon({ ...origin, victoryRecovery: DUNGEON_VICTORY_RECOVERY, materialLoot: 'material-loot-v2' }).ok).toBe(false);
+    const legacy = freshDungeon('legacy-materials', 1, LEGACY_ENCOUNTER_POLICY);
+    expect(readDungeon({ ...legacy, materialLoot: DUNGEON_MATERIAL_LOOT }).ok).toBe(false);
   });
 
   it('requires every cleared material contact to retain its unique ordered reward row', async () => {

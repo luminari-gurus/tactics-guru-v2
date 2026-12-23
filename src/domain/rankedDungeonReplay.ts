@@ -3,7 +3,7 @@ import { HERO_PROGRESSION } from '../content/progression';
 import { planEnemyTurn } from './ai';
 import { RNG_VERSION, RULES_VERSION } from './constants';
 import { hashJson } from './contentIdentity';
-import { acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, stepDungeon,
+import { acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshRankedDungeon, stepDungeon,
   type DungeonItemCommand, type DungeonState } from './dungeon';
 import { decodeDungeon, encodeDungeon, utf8Bytes } from './dungeonSaveEnvelope';
 import { undoRecordedMove } from './movementUndo';
@@ -15,7 +15,7 @@ import { dispatch } from './turns';
 import type { BattleState, Command, ReplayCommand } from './types';
 import { hasShape, isDenseArray, isPlainRecord } from './validation';
 
-// Both policies use the same combat rules, RNG and content build.
+// Every ruleset uses the same combat rules, RNG and content build. Crafting pins are checked by ruleset id.
 const builtVersions = {
   rules: RULES_VERSION, rng: RNG_VERSION, content: hashJson({ dungeonIdentity, progression: HERO_PROGRESSION }),
 };
@@ -227,7 +227,7 @@ export function verifyRankedDungeonReplaySlice(
   if (maxWork !== Infinity && (!Number.isSafeInteger(maxWork) || maxWork < 1)) throw new RangeError('Invalid replay work budget');
   const { ruleset } = replay;
   const progress: RankedDungeonReplayProgress = continuation ?? {
-    dungeon: freshDungeon(attempt.runId, attempt.seed, ruleset.encounterPolicy, true),
+    dungeon: freshRankedDungeon(attempt.runId, attempt.seed, ruleset),
     inputIndex: 0, decisionIndex: 0, battle: null, commands: 0, battles: [], reloads: [],
   };
   let work = 0;

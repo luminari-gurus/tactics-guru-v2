@@ -1,7 +1,7 @@
 import { freshDungeonTutorial, tutorialStorage } from './dungeonTutorial';
 import { levelUpFeedback } from '../domain/progression';
 import { BattleSession } from './BattleSession';
-import { stepDungeon, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
+import { stepDungeon, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../domain/dungeonSaveEnvelope';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
 import { createDungeonStorage, hasSavedDungeonDefeat, sameDungeonSlot, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type PairedJournalGuard, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
@@ -12,6 +12,7 @@ import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
 import { dungeonContent } from '../content/dungeon';
 import { isRankedDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
+import { rankedDungeonRuleset } from '../domain/rankedDungeonVersions';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
@@ -831,7 +832,7 @@ export class DungeonSession {
       return false;
     }
     const next = this.mode === 'tutorial' ? freshDungeonTutorial(id)
-      : admission ? freshDungeon(id, seed, admission.ruleset.encounterPolicy, true) : freshLocalDungeon(id, seed, startingLayout);
+      : admission ? freshRankedDungeon(id, seed, rankedDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
     if (admission && !this.ranked?.begin(admission, next)) {
       reportDungeonFailure('save_reset', this.current.phase, 'unavailable');
       this.report('Ranked replay storage is unavailable.');

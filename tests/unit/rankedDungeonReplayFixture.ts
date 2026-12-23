@@ -2,7 +2,9 @@ import { openIssuedDungeonCombat } from '../../src/app/issuedDungeonCombat';
 import { afterEach, assert, beforeAll, expect, vi } from 'vitest';
 import type { BattleSession } from '../../src/app/BattleSession';
 import { DungeonSession } from '../../src/app/DungeonSession';
-import { dungeonBoundary, freshDungeon, type DungeonItemCommand, type DungeonState } from '../../src/domain/dungeon';
+import { hashJson } from '../../src/domain/contentIdentity';
+import { createIsolatedAccountStorage } from '../../src/persistence/accountStorage';
+import { dungeonBoundary, freshDungeon, freshRankedDungeon, type DungeonItemCommand, type DungeonState } from '../../src/domain/dungeon';
 import { ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY, type DungeonEncounterPolicy } from '../../src/domain/dungeonEncounters';
 import { scoreRankedDungeon, type RankedDungeonAttempt, type RankedDungeonRuleset, type RankedDungeonScore } from '../../src/domain/rankedDungeon';
 import { dungeonRunRecord } from '../../src/domain/runRecords';
@@ -76,7 +78,7 @@ function fixtureAccount(playerId: string) {
 
 type Journey = (typeof v1Journeys | typeof v2Journeys)[number][0];
 
-export async function runFixture(mode: Journey | 'earned Second Wind', source: { runId: string }) {
+export async function runFixture(mode: Journey | 'v3 crafting' | 'earned Second Wind', source: { runId: string }) {
   const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const fixture = JSON.parse(JSON.stringify(source).replaceAll(source.runId, runId)) as Fixture;
   expect(fixture.version).toBe(1);
@@ -84,23 +86,30 @@ export async function runFixture(mode: Journey | 'earned Second Wind', source: {
   assert(pin);
   const original = pin.id === rankedDungeonV1.id;
   if (original) expect(fixture.encounterPolicy).toBe(ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY);
-  const ruleset: RankedDungeonRuleset = { id: fixture.rulesetId, encounterPolicy: fixture.encounterPolicy };
+  const ruleset: RankedDungeonRuleset = pin;
   const playerId = 'aaabaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const attempt: RankedDungeonAdmission = {
     createdAt: 1, ruleset: { ...pin, opensAt: 0, closesAt: 2, finishBy: 3 },
     playerId, runId: fixture.runId, rulesetId: fixture.rulesetId, seed: fixture.seed, status: 'open',
   };
-  const start = freshDungeon(fixture.runId, fixture.seed, fixture.encounterPolicy, true);
+  const start = freshRankedDungeon(fixture.runId, fixture.seed, pin);
+  const crafting = mode === 'v3 crafting';
+  expect(!!start.materialLoot && !!start.gathering).toBe(crafting);
   const bytes = new Map<string, string>();
   const storage = fixtureStorage(bytes);
   const account = fixtureAccount(playerId);
   const recoverDefeat = mode === 'blocked defeat then reload' || mode === 'legacy reload marker';
   let blockWrites = false;
-  const owner = () => new DungeonSession(freshDungeon('local', 0), createDungeonStorage(() => storage), null,
-    () => 0, (write, unavailable) => {
-      if (blockWrites) unavailable(true);
-      else write();
-    }, new RankedDungeonCapture(account, () => storage as Storage));
+  const materials = createIsolatedAccountStorage();
+  const owner = () => {
+    const session = new DungeonSession(freshDungeon('local', 0), createDungeonStorage(() => storage), null,
+      () => 0, (write, unavailable) => {
+        if (blockWrites) unavailable(true);
+        else write();
+      }, new RankedDungeonCapture(account, () => storage as Storage));
+    session.admitMaterialPickupTestOnly(() => materials.storage);
+    return session;
+  };
   let session = owner();
   assert(await session.replace(session.inspect(), start.id, start.seed, attempt));
   expect(session.snapshot).toEqual(start);
@@ -211,6 +220,15 @@ export async function runFixture(mode: Journey | 'earned Second Wind', source: {
   const terminal = session.snapshot;
   expect(terminal).toMatchObject({ phase: fixture.expected.outcome, depth: fixture.expected.depth });
   expect(scoreRankedDungeon(terminal, attempt, playerId, ruleset)).toEqual(fixture.expected.score);
+  const { materialLoot: _m, gathering: _g, ...withoutCrafting } = ruleset;
+  expect(scoreRankedDungeon(terminal, attempt, playerId, crafting ? withoutCrafting
+    : { ...ruleset, materialLoot: 'material-loot-v1', gathering: 'gathering-v1' })).toBeNull();
+  expect(materials.inspectBytes().size).toBe(0);
+  if (crafting) {
+    const piles = terminal.floors.flatMap(floor => [...floor.loot ?? [], ...floor.nodes ?? []]);
+    expect(piles.some(pile => pile.materials?.length)).toBe(true);
+    expect(piles.every(pile => pile.materials!.every(m => m.remaining === m.quantity))).toBe(true);
+  }
   expect(dungeonRunRecord(terminal, 0)).toMatchObject({ outcome: 'defeat', ...fixture.expected.score });
   // An existing save without an issued ranked attempt still has its local record.
   expect(scoreRankedDungeon(terminal, null, playerId, ruleset)).toBeNull();
@@ -258,7 +276,7 @@ export async function runFixture(mode: Journey | 'earned Second Wind', source: {
   })).toEqual(expectedInputs);
   const result = verifyRankedDungeonReplay(journal.finish.replay, attempt, playerId);
   // Terminal state from the historical capture/replay fixtures on 936be484.
-  const stateHash = original ? 'sha256:09d4686e40afb205bb22e5839c0fae64b1e2aeb2ffe6ff7d0b9629f3a785288d'
+  const stateHash = crafting ? hashJson(terminal) : original ? 'sha256:09d4686e40afb205bb22e5839c0fae64b1e2aeb2ffe6ff7d0b9629f3a785288d'
     : mode === 'v2 vault skipped' ? 'sha256:132f8686ffd29f2afb7f14d896555fe9e933ae777137cc19b5cbc0b1d0b6f9eb'
     : 'sha256:52144d922f3ba4a202d9a9079a51ce667ff3633e7b87cd4a3ba3c9919f005b07';
   expect(result).toMatchObject({ ok: true, score: fixture.expected.score, stateHash });

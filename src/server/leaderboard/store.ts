@@ -15,6 +15,9 @@ export interface Ruleset {
   readonly rngVersion: number;
   readonly contentVersion: string;
   readonly scoringVersion: string;
+  /** Crafting pins; absent for rulesets before ranked-dungeon-v3. */
+  readonly materialLoot?: string;
+  readonly gathering?: string;
   readonly opensAt: number;
   readonly closesAt: number;
   readonly finishBy: number;
@@ -32,7 +35,12 @@ interface PlayerProfile {
 
 const rulesetFields = `r.id, r.encounter_policy AS encounterPolicy, r.replay_version AS replayVersion,
   r.rules_version AS rulesVersion, r.rng_version AS rngVersion, r.content_version AS contentVersion,
-  r.scoring_version AS scoringVersion, r.opens_at AS opensAt, r.closes_at AS closesAt, r.finish_by AS finishBy`;
+  r.scoring_version AS scoringVersion, r.material_loot AS materialLoot, r.gathering AS gathering,
+  r.opens_at AS opensAt, r.closes_at AS closesAt, r.finish_by AS finishBy`;
+/** SQLite returns NULL for unpinned crafting; rulesets omit those keys. */
+function storedRuleset({ materialLoot, gathering, ...ruleset }: Ruleset): Ruleset {
+  return { ...ruleset, ...(materialLoot == null ? {} : { materialLoot }), ...(gathering == null ? {} : { gathering }) };
+}
 const attemptFields = `SELECT a.run_id AS runId, a.player_id AS playerId, a.seed, a.ruleset_id AS rulesetId,
   a.status, a.created_at AS createdAt, ${rulesetFields}
   FROM ranked_attempts a JOIN rulesets r ON r.id = a.ruleset_id WHERE a.player_id = ?`;
@@ -41,7 +49,7 @@ function storedAttempt(row: unknown): StoredAttempt | undefined {
   if (row === undefined) return undefined;
   const { runId, playerId, seed, rulesetId, status, createdAt, ...ruleset } =
     row as Omit<StoredAttempt, 'ruleset'> & Ruleset;
-  return { runId, playerId, seed, rulesetId, status, createdAt, ruleset };
+  return { runId, playerId, seed, rulesetId, status, createdAt, ruleset: storedRuleset(ruleset) };
 }
 
 const deletedIssuer = 'deleted';
@@ -197,7 +205,7 @@ export class LeaderboardStore {
     transaction(this.db, () => {
       const existing = this.db.prepare(`SELECT ${rulesetFields} FROM rulesets r WHERE id = ?`).get(ruleset.id);
       if (existing) {
-        if (Object.keys(existing).some(key => existing[key] !== ruleset[key as keyof Ruleset])) {
+        if (Object.keys(existing).some(key => existing[key] !== (ruleset[key as keyof Ruleset] ?? null))) {
           throw new Error('Published ruleset is immutable');
         }
         if (predecessorId && !this.db.prepare(`SELECT 1 FROM ranked_admission_rollovers
@@ -224,9 +232,11 @@ export class LeaderboardStore {
         throw new Error('Ruleset start windows cannot overlap');
       }
       this.db.prepare(`INSERT INTO rulesets (id, encounter_policy, replay_version, rules_version, rng_version,
-        content_version, scoring_version, opens_at, closes_at, finish_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        content_version, scoring_version, material_loot, gathering, opens_at, closes_at, finish_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         ruleset.id, ruleset.encounterPolicy, ruleset.replayVersion, ruleset.rulesVersion, ruleset.rngVersion,
-        ruleset.contentVersion, ruleset.scoringVersion, ruleset.opensAt, ruleset.closesAt, ruleset.finishBy,
+        ruleset.contentVersion, ruleset.scoringVersion, ruleset.materialLoot ?? null, ruleset.gathering ?? null,
+        ruleset.opensAt, ruleset.closesAt, ruleset.finishBy,
       );
       if (predecessorId) this.db.prepare(`INSERT INTO ranked_admission_rollovers (predecessor_id, successor_id)
         VALUES (?, ?)`).run(predecessorId, ruleset.id);

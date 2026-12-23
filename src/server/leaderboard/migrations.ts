@@ -106,6 +106,9 @@ export const leaderboardMigrations = [
     BEGIN SELECT RAISE(ABORT, 'Published admission rollover is immutable'); END;
   CREATE TRIGGER ranked_admission_rollovers_no_delete BEFORE DELETE ON ranked_admission_rollovers
     BEGIN SELECT RAISE(ABORT, 'Published admission rollover is immutable'); END;`,
+  // Crafting pins (ranked-dungeon-v3, #890). Earlier rulesets keep NULL: no material drops or gathering.
+  `ALTER TABLE rulesets ADD COLUMN material_loot TEXT;
+  ALTER TABLE rulesets ADD COLUMN gathering TEXT CHECK (gathering IS NULL OR material_loot IS NOT NULL);`,
 ] as const;
 
 export function transaction<T>(db: DatabaseSync, callback: () => T): T {
