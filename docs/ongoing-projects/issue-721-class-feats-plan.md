@@ -1350,3 +1350,22 @@ Mage's turn, with no follow-up cast and no allied transport. Only qualify the
 Mage pair once each is separately earned, selected, reloaded, and exercised in
 a lawful subsequent dev encounter. No ordinary/ranked/short or player rollout
 in the rules slice.
+
+### C2b synthetic ranked finish settlement
+
+In an isolated fixture database, pass the frozen replay from `readIssuedFinish`
+to [submitIssuedFeatFinish](../../src/server/leaderboard/issuedFeatFinish.ts).
+Only the first server receipt must precede `finishBy`. Retry the same bytes
+to recover the receipt. The local defeat timestamp cannot extend that window.
+
+`processIssuedFeatFinish` leases one job for this board and replays the opening
+victory, Second Wind choice and terminal defeat at the stored receipt time.
+A lost lease permits full replay after 60 seconds. Pending evidence expires
+after seven days. The queue commits the terminal receipt, attempt closure and
+one immutable score per verified run together. This grants no additional XP,
+items or currency. [Local tests](../../tests/unit/issuedFeatFinish.test.ts)
+cover rollback and restart through the personal Records projection.
+
+Keep these entry points out of live admission, upload and worker dispatch.
+A separate increment must connect the outbox to a fixture transport and
+exercise receipt recovery through the client before considering rollout.
