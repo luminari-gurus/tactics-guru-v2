@@ -98,7 +98,8 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
 
 type Owner = Pick<PlayerAccount, 'rankedOwner' | 'rankedNamespace'>;
 
-function inspectFinish(storage: RunStorageAccess, account: Owner, runId: string) {
+function inspectFinish(storage: RunStorageAccess, account: Owner, runId: string,
+  retry?: { staged: string | null; expected: string }) {
   const owner = account.rankedOwner;
   if (!owner || isDungeonEnded(storage, runId)) return null;
   const key = rankedOwnerPrefix(account.rankedNamespace, owner) + runId;
@@ -113,12 +114,28 @@ function inspectFinish(storage: RunStorageAccess, account: Owner, runId: string)
   const { at, status, replay } = journal.finish;
   if (typeof at !== 'number' || status !== 'pending' || typeof replay !== 'string' ||
       issuedRankedDungeonFeats(journal.admission, owner, at)?.runId !== runId) return null;
+  // Reject impossible reads and retries before replaying both encounters.
+  // These checks never authorize a write. Recheck the pair after replay and
+  // the live window inside the primary write guard.
+  const { source, admission } = journal;
+  if (retry && (retry.staged !== text || typeof source !== 'string' ||
+      JSON.stringify(admission) !== retry.expected)) return null;
+  if (commit === null) {
+    const primary = storage.getItem(DUNGEON_KEYS.primary);
+    if (!primary) return null;
+    if (retry && primary === source) {
+      const now = Date.now();
+      if (now < at || !issuedRankedDungeonFeats(admission, owner, now)) return null;
+    } else {
+      const saved = decodeDungeon(primary);
+      if (!saved.ok || saved.state.id !== runId || saved.state.phase !== 'defeat') return null;
+    }
+  }
   const inner = JSON.parse(replay);
   if (JSON.stringify(inner.admission) !== JSON.stringify(journal.admission) ||
       JSON.stringify(inner.head) !== JSON.stringify(journal.head)) return null;
   const verified = replayIssuedFeatJournal(replay, owner, at);
   if (verified?.state.phase !== 'defeat' || !verified.selectedCheckpoint) return null;
-  const { source, admission } = journal;
   if (source !== undefined) {
     if (typeof source !== 'string') return null;
     const previous = decodeDungeon(source);
@@ -164,9 +181,8 @@ export function recoverIssuedFinish(account: Owner, runId: string, expectedAdmis
     account.rankedOwner === owner && account.rankedNamespace === namespace;
   return new Promise<boolean>(resolve => serializeBrowserDungeonWrite(() => {
     try {
-      const record = inspectFinish(storage, account, runId);
-      if (!record || record.text !== staged || typeof record.source !== 'string' ||
-          JSON.stringify(record.admission) !== expected || !record.current() || !sameStore()) return resolve(false);
+      const record = inspectFinish(storage, account, runId, { staged, expected });
+      if (!record || typeof record.source !== 'string' || !record.current() || !sameStore()) return resolve(false);
       const { commitKey, text, state, source, admission } = record;
       if (record.commit !== null) return resolve(storage.getItem(commitKey) === text);
       const unchanged = () => sameStore() && record.current() && storage.getItem(commitKey) === null;
