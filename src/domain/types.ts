@@ -97,7 +97,7 @@ export type Command =
 export type RejectionReason = 'malformedCommand' | 'invalidState' | 'battleOver' | 'commandLimit' | 'unknownUnit' |
   'unitDefeated' | 'notActiveUnit' | 'alreadyMoved' | 'outOfBounds' | 'sameCell' | 'notWalkable' |
   'occupied' | 'unreachable' | 'unsafePushElevation' | 'alreadyActed' | 'unknownAbility' | 'abilityNotOwned' |
-  'wrongTargetKind' | 'missingTarget' | 'targetDefeated' | 'sameSide' | 'outOfRange' | 'blockedLos' | 'noVegetation' | 'noEntangleTargets' | 'blockedBlastCenter' | 'blockedFogCenter' | 'spikeGrowthMoveFirst' | 'springAttackHazard' | 'springAttackBudget' | 'wrongMissileCount' | 'targetsTooFarApart' |
+  'wrongTargetKind' | 'missingTarget' | 'targetDefeated' | 'sameSide' | 'outOfRange' | 'blockedLos' | 'noVegetation' | 'noEntangleTargets' | 'blockedBlastCenter' | 'blockedFogCenter' | 'spikeGrowthMoveFirst' | 'terrainHazardMoveFirst' | 'springAttackHazard' | 'springAttackBudget' | 'wrongMissileCount' | 'targetsTooFarApart' |
   'fullHealth' | 'useExhausted' | 'selfTargetRequired' | 'tauntedTargetRequired' | 'alreadyImmobilized' | 'alreadyProne' | 'immobilized' | 'ineligibleAlly' | 'immune' | 'noDraught';
 export type Rejection = { readonly ok: false; readonly reason: RejectionReason };
 export type CommandPreview = { readonly ok: true; readonly command: Command } | Rejection;

@@ -8,12 +8,14 @@ type EntryBoundary = Pick<FeatPickerOffer, 'mode' | 'runId' | 'revision'> & {
   readonly phase: 'ready' | 'reward' | 'preparation';
 };
 export interface FeatEntryProjection extends EntryBoundary {
-  readonly kind: 'opt-in-local-feats';
+  readonly kind: 'opt-in-local-feats' | 'issued-dungeon-feats';
   /** One oldest outstanding pick per eligible hero, with implemented options only. */
   readonly offers: readonly FeatPickerOffer[];
 }
 type PickerDialog = Pick<BattleDialogs, 'showChoices'>;
 export interface FeatEntryPort {
+  readonly issuedDungeon?: true;
+  learnedLabel?(hero: HeroId): string | null;
   /** Trusted host projection; never inferred from legacy progress, a route or a save label. */
   read(): FeatEntryProjection | null;
   open(offer: FeatPickerOffer, returnFocus: () => HTMLElement | null): void;
@@ -27,7 +29,7 @@ export function readFeatEntry(port: FeatEntryPort | undefined, boundary: EntryBo
   if (!port) return null;
   try {
     const entry = port.read();
-    if (!entry || entry.kind !== 'opt-in-local-feats' || entry.mode !== boundary.mode || entry.runId !== boundary.runId ||
+    if (!entry || entry.kind !== (boundary.mode === 'issued-dungeon' ? 'issued-dungeon-feats' : 'opt-in-local-feats') || entry.mode !== boundary.mode || entry.runId !== boundary.runId ||
         entry.revision !== boundary.revision || entry.phase !== boundary.phase) return null;
     const heroes = new Set<HeroId>();
     const offers: FeatPickerOffer[] = [];
@@ -57,7 +59,7 @@ export function readFeatEntry(port: FeatEntryPort | undefined, boundary: EntryBo
 export function readDungeonFeatEntry(port: FeatEntryPort | undefined, state: { readonly id: string; readonly revision: number;
   readonly phase: string; readonly activeBattle: unknown }, ownsRanked: () => boolean): PickerEntry | null {
   if (!port || (state.phase !== 'ready' && state.phase !== 'reward') || state.activeBattle !== null || ownsRanked()) return null;
-  return readFeatEntry(port, { mode:'local-dungeon', runId:state.id, revision:state.revision, phase:state.phase });
+  return readFeatEntry(port, { mode:port.issuedDungeon ? 'issued-dungeon' : 'local-dungeon', runId:state.id, revision:state.revision, phase:state.phase });
 }
 
 /** The tagged save revision is independent of the old encounter/loot counters. */

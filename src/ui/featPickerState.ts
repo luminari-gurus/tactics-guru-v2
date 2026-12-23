@@ -13,7 +13,7 @@ export interface FeatPickerCard {
 export interface FeatPickerOffer {
   readonly runId: string;
   readonly revision: number;
-  readonly mode: 'short-run' | 'local-dungeon';
+  readonly mode: 'short-run' | 'local-dungeon' | 'issued-dungeon';
   readonly heroId: HeroId;
   readonly heroLabel: string;
   readonly tier: number;

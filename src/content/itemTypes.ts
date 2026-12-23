@@ -1,3 +1,4 @@
+import type { GearRarity } from './gearRarity.ts';
 import type { HeroId } from './types.ts';
 
 export type ItemId = `item:${string}`;
@@ -35,7 +36,12 @@ export const ITEM_BOUNDS = {
 
 /** Owned data consumed by pure domain/items commands and future #79/#80 save integration. */
 export interface OwnedConsumable { readonly itemId: ItemId; readonly quantity: number }
-export interface OwnedEquipment { readonly instanceId: string; readonly itemId: ItemId }
+export interface OwnedEquipment {
+  readonly instanceId: string;
+  readonly itemId: ItemId;
+  /** Present exactly when the owning save tracks gear rarity (#892). */
+  readonly rarity?: GearRarity;
+}
 export interface EquipmentAssignment { readonly heroId: HeroId; readonly slot: EquipmentSlot; readonly instanceId: string }
 export interface ItemOwnership {
   readonly consumables: readonly OwnedConsumable[];

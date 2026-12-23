@@ -1,3 +1,4 @@
+import { previewTurnEndHazard } from './terrainHazards';
 import { planDimensionDoor, scopedDimensionDoorProfile } from './dimensionDoor';
 import { CONE_OF_COLD_RULES, coneFacing, planConeOfCold, rollConeOfCold, scopedConeOfColdProfile } from './coneOfCold';
 import { scopedCureLightWoundsProfile } from './cureLightWounds';
@@ -22,7 +23,7 @@ import { CRITICAL_DAMAGE_MULTIPLIER, D20_SIDES, HEIGHT_ATTACK_MODIFIER, MIN_HIT_
 import { entangleCells, isEntangleVegetation, scopedEntangleProfile } from './entangle';
 import { scopedDrivingBashProfile } from './drivingBash';
 import { FALSE_LIFE, scopedFalseLifeBonus } from './falseLife';
-import { previewPush } from './forcedMovement';
+import { applyPush, previewPush } from './forcedMovement';
 import { MANYSHOT, scopedManyshotProfile } from './manyshot';
 import { activeMageShield, scopedMageShieldProfile } from './mageShield';
 import { POWER_ATTACK, isScopedPowerAttack } from './powerAttack';
@@ -339,10 +340,7 @@ export function resolveAttack(state: unknown, input: unknown, catalog: ContentCa
       units=clearDefeatedTaunts(units,events);
       units=clearDefeatedControlEffects(units,events);
     }
-    if (damage>0 && hp>0 && push?.ok) {
-      units=units.map(unit=>unit.id===targetId?{...unit,cell:push.to}:unit);
-      events.push({type:'pushed',unitId:targetId,path:[push.from,push.to]});
-    }
+    if (damage>0 && hp>0 && push?.ok) units=applyPush(units,events,targetId,push);
   }
   const outcome = !units.some(u => u.side === 'player' && u.hp > 0) ? 'playerLoss' : !units.some(u => u.side === 'enemy' && u.hp > 0) ? 'playerWin' : 'ongoing';
   if (grantsGuard) events.push({ type: 'guarded', unitId: command.unitId });
@@ -752,13 +750,21 @@ function resolveDrivingBash(state: unknown, input: unknown, catalog: ContentCata
   try { attack=rollDie(snapshot.rng,D20_SIDES); defense=rollDie(attack.rng,D20_SIDES); }
   catch { return {ok:false,reason:'invalidState'}; }
   const won=attack.value+attackerPower>defense.value+defenderPower; // Ties resist; no attack-roll criticals.
-  return {ok:true,state:{...snapshot,rng:defense.rng,commandCount:snapshot.commandCount+1,
-    units:snapshot.units.map(unit=>unit.id===command.unitId?{...unit,hasActed:true}
-      : won && unit.id===targetId?{...unit,cell:push.to}:unit)},events:[
+  const events:BattleEvent[]=[
     {type:'abilityUsed',unitId:command.unitId,abilityId:command.abilityId,target:command.target},
     {type:'pushContested',unitId:command.unitId,targetId,attack:attack.value,defense:defense.value,attackerPower,defenderPower,won},
-    ...(won?[{type:'pushed' as const,unitId:targetId,path:[push.from,push.to] as const}]:[]),
-  ]};
+  ];
+  let units=snapshot.units.map(unit=>unit.id===command.unitId?{...unit,hasActed:true}:unit);
+  if (won) units=applyPush(units,events,targetId,push);
+  const driven=units.find(unit=>unit.id===targetId)!;
+  if (driven.hp>0) return {ok:true,state:{...snapshot,rng:defense.rng,commandCount:snapshot.commandCount+1,units},events};
+  // A hazard on the driven-back tile can end the battle; settle defeat like every damage path.
+  units=clearDefeatedTaunts(units,events);
+  units=clearDefeatedControlEffects(units,events);
+  const outcome=!units.some(unit=>unit.side==='player'&&unit.hp>0)?'playerLoss':!units.some(unit=>unit.side==='enemy'&&unit.hp>0)?'playerWin':'ongoing';
+  units=releaseTerminalScopedEffects(units,outcome);
+  if (outcome!=='ongoing') events.push({type:'battleEnded',outcome});
+  return {ok:true,state:{...snapshot,rng:defense.rng,commandCount:snapshot.commandCount+1,units,outcome},events};
 }
 
 type TrippingStrikePreview = { readonly ok:true; readonly kind:'trippingStrike'; readonly command:AttackPreview['command'];
@@ -933,8 +939,10 @@ function checkedDimensionDoor(state:unknown,input:unknown,catalog:ContentCatalog
 
 export function previewDimensionDoor(state:unknown,input:unknown,catalog:ContentCatalog) {
   const checked=checkedDimensionDoor(state,input,catalog); if (!checked.ok) return checked;
-  const {command,plan}=checked;
-  return {...plan,kind:'dimensionDoor',command} as const;
+  const {command,plan,snapshot}=checked;
+  const caster=snapshot.units.find(u=>u.id===command.unitId)!;
+  const turnEndHazard=previewTurnEndHazard(caster,plan.to,catalog.maps[snapshot.mapId],catalog);
+  return {...plan,kind:'dimensionDoor',command,...(turnEndHazard?{turnEndHazard}:{})} as const;
 }
 
 function resolveDimensionDoor(state:unknown,input:unknown,catalog:ContentCatalog):CommandResult {

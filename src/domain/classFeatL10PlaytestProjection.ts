@@ -79,6 +79,13 @@ const mechanics: Readonly<Partial<Record<ClassFeatCandidate['id'],Mechanic>>> = 
 });
 
 /** Pin the selected-mechanic recipes independently of the authored encounter catalog. */
+/** Narrow lookup for the issued Fighter continuation. No playtest mode admission. */
+export function fighterSecondWindAction(candidateId: string) {
+  if (candidateId !== 'class-feat:fighter:second-wind') return null;
+  const mechanic = mechanics[candidateId];
+  return mechanic?.kind === 'action' ? mechanic.profile.id : null;
+}
+
 export const CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID=hashJson(mechanics);
 
 const starters = {

@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import type { DesertLandmark } from '../geometry/boardPresentation';
+import { SANDSTONE_OUTLINE, type DesertLandmark } from '../geometry/boardPresentation';
 
 /** Compact silhouettes leave the tile edges and movement overlays visible. */
 export function drawDesertLandmark(graphics: Phaser.GameObjects.Graphics, landmark: DesertLandmark): void {
@@ -21,7 +21,7 @@ export function drawDesertLandmark(graphics: Phaser.GameObjects.Graphics, landma
     return;
   }
 
-  face(0x52392d, [[-24, 3], [-18, -12], [-7, -23], [9, -21], [23, -9], [26, 4], [9, 13], [-12, 12]]);
+  face(0x52392d, SANDSTONE_OUTLINE);
   face(0xca9769, [[-21, 2], [-16, -11], [-6, -21], [8, -19], [2, -10], [-8, -6]]);
   face(0x996748, [[-21, 2], [-8, -6], [2, -10], [5, -2], [9, 11], [-11, 10]]);
   face(0x75503a, [[8, -19], [21, -8], [24, 3], [9, 11], [5, -2], [2, -10]]);

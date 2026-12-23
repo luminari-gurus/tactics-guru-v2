@@ -313,7 +313,7 @@ test('legal enemy defeat waits for its save and returns to the menu during a pen
  await expect(page.locator('#main-menu')).toBeVisible();
  await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeDisabled();
  await page.getByRole('button',{name:'Save recovery',exact:true}).click();
- await page.getByRole('link',{name:/^Dungeon/}).click();
+ await page.getByRole('link',{name:'Dungeon',exact:true}).click();
  const recovery=page.getByRole('dialog',{name:'Dungeon save recovery',exact:true});
  await expect(recovery.getByRole('button',{name:'Export primary save',exact:true})).toBeVisible();
  await expect(recovery.getByRole('button',{name:'Continue primary dungeon',exact:true})).toHaveCount(0);
