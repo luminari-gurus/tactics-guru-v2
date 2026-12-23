@@ -9,7 +9,9 @@ explicitly selected E2E journeys. It validates content
 and types once before bundling. `npm run test:pr -- --list` shows the browser list;
 `npm run test:pr -- <filters>` runs focused browser feedback after a successful build.
 The command records per-stage logs, unit/browser JSON and a source-bound summary
-under `verification-receipts/pr/`. Failures stop the command before dependent work.
+under `verification-receipts/pr/`. Units and leaderboard integration run concurrently
+after tooling. Both must pass before typechecking, build checks and browser journeys.
+A failure cancels the sibling process and waits for cleanup.
 Owned-process cleanup uses the existing timing runner, including on interruption.
 
 The self-hosted `PR verification` workflow has a ten-minute **active job** budget,

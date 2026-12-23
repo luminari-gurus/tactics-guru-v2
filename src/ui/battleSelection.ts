@@ -3,7 +3,7 @@ import type { AbilityId, CellPosition } from '../content/types';
 import type { BattleSession } from '../app/BattleSession';
 import type { Command } from '../domain/types';
 import { previewMovement } from '../domain/grid';
-import { previewTacticalPlan } from '../domain/tacticalPlan';
+import { planMoveHazardReason, previewTacticalPlan } from '../domain/tacticalPlan';
 import { CONE_OF_COLD_WARNING, actionCommand, actionTargets, groundSpellCenters, farShotNote, friendlyFire, hasteStrikeWindow, isIssuedPersonalTarget, isUiSelfTarget, ownedAbilities, plannedPersonalCell, type Action } from './battleActions';
 import { previewText, displayName } from './hud';
 import { targetOverlays } from './targetPreview';
@@ -144,9 +144,12 @@ export class BattleSelection {
   describe(command: Command): string {
     if (this.planning && command.type === 'move') {
       const result = this.session.preview(command);
-      if(result.ok && 'path' in result && result.spikeCells) {
-        this.planMove=null;
-        return previewText({ok:false,reason:'spikeGrowthMoveFirst'});
+      if(result.ok && 'path' in result) {
+        const reason=planMoveHazardReason(result);
+        if(reason) {
+          this.planMove=null;
+          return previewText({ok:false,reason});
+        }
       }
       this.planMove = result.ok ? command : null;
       return result.ok ? 'Move planned. Choose an ability and target.' : previewText(result);

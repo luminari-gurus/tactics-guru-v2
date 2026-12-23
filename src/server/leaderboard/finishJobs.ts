@@ -86,19 +86,31 @@ export class RankedFinishJobs {
   }
 
   claim(now = Date.now()): ClaimedFinish | undefined {
+    const job = this.claimNext(now);
+    if (!job) return;
+    const { receivedAt: _receivedAt, ...lease } = job;
+    return lease;
+  }
+
+  claimRuleset(rulesetId: string, now = Date.now()) {
+    return this.claimNext(now, rulesetId);
+  }
+
+  private claimNext(now: number, rulesetId?: string) {
     return transaction(this.db, () => {
       this.expire(now);
-      const row = this.db.prepare(`SELECT j.run_id AS runId, a.player_id AS playerId, j.replay, j.checkpoint, j.revision
+      const row = this.db.prepare(`SELECT j.run_id AS runId, a.player_id AS playerId, j.replay, j.checkpoint, j.revision, j.received_at AS receivedAt
         FROM ranked_finish_jobs j JOIN ranked_attempts a USING (run_id)
         WHERE a.status = 'open' AND j.status = 'pending' AND (j.lease_until IS NULL OR j.lease_until <= ?)
-        ORDER BY j.received_at, j.run_id LIMIT 1`).get(now) as {
-        runId: string; playerId: string; replay: string; checkpoint: string | null; revision: number;
+        AND (? IS NULL OR a.ruleset_id = ?)
+        ORDER BY j.received_at, j.run_id LIMIT 1`).get(now, rulesetId ?? null, rulesetId ?? null) as {
+        runId: string; playerId: string; replay: string; checkpoint: string | null; revision: number; receivedAt: number;
       } | undefined;
       if (!row) return;
       const leaseId = randomUUID();
       this.db.prepare('UPDATE ranked_finish_jobs SET lease_id = ?, lease_until = ? WHERE run_id = ?')
         .run(leaseId, now + leaseMs, row.runId);
-      return { runId: row.runId, leaseId, revision: row.revision, replay: row.replay, checkpoint: row.checkpoint ?? undefined,
+      return { runId: row.runId, leaseId, receivedAt: row.receivedAt, revision: row.revision, replay: row.replay, checkpoint: row.checkpoint ?? undefined,
         attempt: this.getAttempt(row.playerId, row.runId)! };
     });
   }

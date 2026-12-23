@@ -9,7 +9,7 @@ import Phaser from 'phaser';
 import type { CellPosition, ContentCatalog, MapId } from '../content/types';
 import type { BattleEvent, BattleState } from '../domain/types';
 import { guardedEffect } from '../domain/effects';
-import { buildBoardPresentation, OCCUPANT_LAYER } from '../geometry/boardPresentation';
+import { buildBoardPresentation, landmarkOccludes, OCCUPANT_LAYER, type DesertLandmark } from '../geometry/boardPresentation';
 import { CANOPY_ART, canopyBounds, canopyOccludes, unitArtSize, unitBounds, unitOverlayOffsets } from '../geometry/canopy';
 import { boardBounds, fitBoard, orderTiles, projectTile, tileFaces, BASE_THICKNESS, ELEVATION_STEP, MAX_BOARD_SCALE, TILE_HEIGHT, TILE_WIDTH, type BoardRegion, type Bounds, type Point, type Tile } from '../geometry/iso';
 import { constrainView, DRAG_THRESHOLD, faceContainsPoint, MAX_ZOOM, pickTileCandidates, screenToBoard, type View } from '../geometry/picking';
@@ -66,7 +66,7 @@ export class BoardRenderer {
   private moving: { unitId: number; point: Point; depth: number } | null = null;
   private readonly rings = new Map<number, Phaser.GameObjects.Graphics>();
   private readonly canopies: { tile: Tile; graphics: Phaser.GameObjects.Graphics }[] = [];
-  private readonly landmarks: { tile: Tile & { depth: number }; image: Phaser.GameObjects.Image }[] = [];
+  private readonly landmarks: { tile: Tile & { depth: number; desertLandmark?: DesertLandmark }; image: Phaser.GameObjects.Image }[] = [];
   private readonly surfaces: { tile: Tile; image: Phaser.GameObjects.Image }[] = [];
   private readonly raisedTerrain: {
     tile: Tile & { depth: number };
@@ -216,8 +216,10 @@ export class BoardRenderer {
         const variant = tile.desertLandmark;
         const key = this.shapeTexture(`landmark-${variant}`, DESERT_LANDMARK_BOUNDS,
           graphics => drawDesertLandmark(graphics, variant));
+        // Obstacles are occupants, not ground material: paint above the
+        // tile's grid outline and overlays, while preserving painter order.
         const landmark = scene.add.image(point.x + left, point.y + top, key)
-          .setOrigin(0).setDisplaySize(right - left, bottom - top).setDepth(tile.depth + 1.5);
+          .setOrigin(0).setDisplaySize(right - left, bottom - top).setDepth(tile.depth + OCCUPANT_LAYER);
         this.root.add(landmark);
         this.landmarks.push({ tile, image: landmark });
       }
@@ -421,20 +423,27 @@ export class BoardRenderer {
   }
 
   private updateTerrainOcclusion(snapshot: BattleState): void {
-    if (!this.raisedTerrain.length) return;
+    if (!this.raisedTerrain.length && !this.landmarks.length) return;
     const living = snapshot.units.filter(unit => unit.hp > 0).map(unit => {
       const tile = this.byCell.get(cellKey(unit.cell))!;
       const moving = this.moving?.unitId === unit.id ? this.moving : null;
       const anchor = moving?.point ?? projectTile(tile);
       const image = this.images.get(unit.id)!;
+      const left = anchor.x - image.originX * image.displayWidth;
+      const top = anchor.y - image.originY * image.displayHeight;
       return {
         depth: moving?.depth ?? tile.depth,
+        art: { left, top: top - BOB_HEIGHT, right: left + image.displayWidth, bottom: top + image.displayHeight },
         center: {
           x: anchor.x + (0.5 - image.originX) * image.displayWidth,
           y: anchor.y + (0.5 - image.originY) * image.displayHeight,
         },
       };
     });
+    // Landmarks only fade for living unit art behind them, never for grid lines.
+    for (const { tile, image } of this.landmarks) {
+      image.setAlpha(living.some(unit => landmarkOccludes(tile, unit)) ? CANOPY_ART.fadedAlpha : 1);
+    }
     // Keep the painter order and tile hit testing intact. An elevated foreground
     // face can cover a unit's body even though its cell and target are still live.
     for (const { tile, faces, column, surface } of this.raisedTerrain) {
@@ -652,6 +661,7 @@ export class BoardRenderer {
       unit.health.screen={x:screen.x,y:screen.y};
       unit.guard=this.badgeReport(this.guardBadges.get(move.unitId)!);
       unit.snare=this.badgeReport(this.snareBadges.get(move.unitId)!);
+      report.landmarks = this.landmarkReport();
       report.fadedTerrain = this.fadedTerrainReport();
       game.dataset.battleReport=JSON.stringify(report);
     },onComplete:finish});
@@ -915,6 +925,12 @@ export class BoardRenderer {
     return artTile ? [artTile,...candidates.filter(candidate=>cellKey(candidate)!==cellKey(artTile))] : candidates;
   }
 
+  private landmarkReport() {
+    return this.landmarks.map(({ tile, image }) => ({
+      tile, depth: image.depth, gridDepth: this.highlights.get(cellKey(tile))!.depth, alpha: image.alpha,
+    }));
+  }
+
   private fadedTerrainReport() {
     return this.raisedTerrain.filter(({ column }) => column.alpha < 1)
       .map(({ tile, column, surface }) => ({ x: tile.x, y: tile.y, columnAlpha: column.alpha, surfaceAlpha: surface.alpha }));
@@ -977,6 +993,7 @@ export class BoardRenderer {
       depthOrder: this.root.list.map(object => Number('depth' in object ? object.depth : 0)),
       surfaceCornerError: Math.max(...surfaceErrors),
       canopies: this.canopies.map(({ tile, graphics }) => ({ tile, depth: graphics.depth, alpha: graphics.alpha })),
+      landmarks: this.landmarkReport(),
       fadedTerrain: this.fadedTerrainReport(),
       bounds: { left: x + this.bounds.left * scale, right: x + this.bounds.right * scale,
         top: y + this.bounds.top * scale, bottom: y + this.bounds.bottom * scale },
