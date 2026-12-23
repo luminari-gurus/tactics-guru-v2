@@ -48,8 +48,8 @@ export type DungeonPresentationSession = Pick<DungeonSession, 'explorationStatus
 };
 export type DungeonPresentationMap = Pick<DungeonMap, 'root' | 'controlsRoot' | 'render' | 'fitPendingViewport'>;
 type DungeonPresentationActions =
-  | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never }
-  | { inspectOnly?: false; tutorial?: boolean; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void };
+  | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never; materials?: never }
+  | { inspectOnly?: false; tutorial?: boolean; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void; materials?: (button: HTMLButtonElement) => void };
 // Derive the next lesson from the saved world, including automatic pickup and reload.
 function tutorialHint(s: DungeonState): string {
   const floor = currentFloor(s), cleared = clearedDungeonSlots(floor);
@@ -363,6 +363,11 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     else after.prepend(inventory);
   }
   if (!after.querySelector('#dungeon-travel')) {
+    if (actions.materials) {
+      const launcher = button('Materials', actions.materials, false, 'dungeon-materials');
+      launcher.setAttribute('aria-haspopup', 'dialog');
+      after.append(launcher);
+    }
     const travel=disclosure('dungeon-travel','Travel and map guide');
     if(tutorial)travel.append(el('p','Practice is saved separately. Reopen Dungeon tutorial to resume. It never counts in the Hall of Records.'));
     travel.append(
