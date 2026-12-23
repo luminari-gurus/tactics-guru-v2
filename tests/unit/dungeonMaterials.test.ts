@@ -43,7 +43,9 @@ it('shows every capped stack under its origin without writing or losing textual 
   const { body, open, view } = setup();
   const materials = Object.values(MATERIAL_CATALOG).map(({id, stackMax}) => ({ materialId:id, quantity:stackMax }))
     .sort((a, b) => a.materialId < b.materialId ? -1 : 1);
-  const isolated = createIsolatedAccountStorage({ materials });
+  const isolated = createIsolatedAccountStorage({
+    materials, pickups: [{ key: 'fixture:codex', accepted: [materials[0]] }],
+  });
   const before = isolated.inspectBytes();
   await open(isolated.storage);
   const rows = body.querySelectorAll('li');
@@ -78,7 +80,7 @@ it('ignores a late load after dismissal and reopening with another inventory', a
   const pending = open({ load: () => new Promise(resolve => { finish = resolve; }) });
   dialogs.dismiss();
   await open(createIsolatedAccountStorage().storage);
-  finish({ ok: true, from: 'profile', inventory: { materials: [{ materialId: 'material:arcane-dust', quantity: 12 }] } });
+  finish({ ok: true, from: 'profile', inventory: { pickups: [], materials: [{ materialId: 'material:arcane-dust', quantity: 12 }] } });
   await pending;
   expect(body.textContent).toContain('No materials owned yet.');
   expect(body.textContent).not.toContain('Arcane Dust');

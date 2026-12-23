@@ -1620,7 +1620,7 @@ test('overworld materials: inventory and codex are read-only and return focus to
  await expect(launcher).toBeFocused();
 
  // Seed the real account provider after dismissal; reopening must refresh the snapshot.
- const text = encodeAccountInventory({ materials: [
+ const text = encodeAccountInventory({ pickups: [], materials: [
   { materialId: 'material:forest-spirit-moss', quantity: 99 },
   { materialId: 'material:leather-scrap', quantity: 2 },
  ] });
@@ -1663,13 +1663,13 @@ test('overworld materials: inventory and codex are read-only and return focus to
  if (isMobile) await close.tap(); else await page.keyboard.press('Escape');
  await expect(launcher).toBeFocused();
  expectSameProgress(await dungeonSnapshot(page), before);
- expect(await page.evaluate(keys => [localStorage.getItem(keys.primary), localStorage.getItem(keys.backup)], ACCOUNT_INVENTORY_KEYS)).toEqual([text, null]);
+ expect(await page.evaluate(keys => [localStorage.getItem(keys.primary), localStorage.getItem(keys.backup), localStorage.getItem(keys.receiptFence)], ACCOUNT_INVENTORY_KEYS)).toEqual([text, null, null]);
 });
 
 test('overworld materials: testing and tutorial do not access material storage', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page }) => {
  await page.addInitScript(keys => {
   const report = (key: string) => {
-   if (key === keys.primary || key === keys.backup) document.documentElement.dataset.inventoryAccess = 'true';
+   if (key === keys.primary || key === keys.backup || key === keys.receiptFence) document.documentElement.dataset.inventoryAccess = 'true';
   };
   const { getItem, setItem, removeItem } = Storage.prototype;
   Storage.prototype.getItem = function(key) { report(key); return getItem.call(this, key); };
