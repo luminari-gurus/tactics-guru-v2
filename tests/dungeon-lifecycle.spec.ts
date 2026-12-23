@@ -119,7 +119,7 @@ test('dungeon previous-format recovery preserves and exports both original slots
 });
 async function snapshot(page:Page):Promise<DungeonState>{return JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);}
 test('dungeon victory recovery survives a refused save, Continue, and the next encounter', async ({page, isMobile}) => {
- const seed = 64;
+ const seed = 256; // v11: the Ranger finishes at 8 HP and the Mage falls.
  const fixture = dungeonVictoryBoundary(seed, 0, true, freshLocalDungeon('victory-recovery-browser', seed));
  if (!fixture) throw Error('Missing legal local victory fixture');
  const { snapshot: entry, command } = fixture;

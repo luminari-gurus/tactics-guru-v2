@@ -34,7 +34,8 @@ export const SKELETON_ARCHER_ENCOUNTER_POLICY = 'dungeon-encounters-v8';
 export const BERSERKER_ENCOUNTER_POLICY = 'dungeon-encounters-v9';
 /** Terrain-hazard opt-in: Quarry spike beds and Ember Wastes lava fords (issue #171 PR 4). */
 export const HAZARD_ENCOUNTER_POLICY = 'dungeon-encounters-v10';
-export const CURRENT_DUNGEON_ENCOUNTER_POLICY = HAZARD_ENCOUNTER_POLICY;
+export const MAGE_ARMOR_ENCOUNTER_POLICY = 'dungeon-encounters-v11';
+export const CURRENT_DUNGEON_ENCOUNTER_POLICY = MAGE_ARMOR_ENCOUNTER_POLICY;
 export const ENEMY_SCALING_POLICY = 'enemy-depth-v1';
 export const LEGACY_ENCOUNTER_POLICY = 'legacy-fixed-v1';
 export const PARTY_SCALING_POLICY = 'enemy-party-v1';
@@ -46,6 +47,10 @@ const allProceduralEncounters = {
   selectionStream: FULL_BIOME_ENCOUNTER_POLICY, requiresEndlessScaling: true,
 };
 const archerContent = skeletonArcherBattleContent(fullBiomeDungeonBattleCatalog);
+const hazardEncounters = {
+  ...allProceduralEncounters, catalog: hazardEncounterCatalog,
+  identity: hazardEncounterIdentity, content: berserkerBattleContent(archerContent),
+};
 const expandedPolicies = {
   [EXPANDED_ENCOUNTER_POLICY]: {
     biomes: EXPANDED_BIOMES, catalog: expandedDungeonEncounterCatalog,
@@ -72,16 +77,18 @@ const expandedPolicies = {
   [SKELETON_ARCHER_ENCOUNTER_POLICY]: { ...allProceduralEncounters, content: archerContent },
   [BERSERKER_ENCOUNTER_POLICY]: { ...allProceduralEncounters, catalog: berserkerEncounterCatalog,
     identity: berserkerEncounterIdentity, content: berserkerBattleContent(archerContent) },
-  [HAZARD_ENCOUNTER_POLICY]: { ...allProceduralEncounters, catalog: hazardEncounterCatalog,
-    identity: hazardEncounterIdentity, content: berserkerBattleContent(archerContent) },
+  [HAZARD_ENCOUNTER_POLICY]: hazardEncounters,
+  [MAGE_ARMOR_ENCOUNTER_POLICY]: hazardEncounters,
 };
 type SeededEncounterPolicy = typeof DUNGEON_ENCOUNTER_POLICY | keyof typeof expandedPolicies;
 export function isSeededEncounterPolicy(value: unknown): value is SeededEncounterPolicy {
   return value === DUNGEON_ENCOUNTER_POLICY || (typeof value === 'string' && Object.hasOwn(expandedPolicies, value));
 }
 export type DungeonEncounterPolicy = SeededEncounterPolicy | typeof LEGACY_ENCOUNTER_POLICY;
-export function supportsOptionalVault(policy: DungeonEncounterPolicy): policy is typeof OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY | typeof SKELETON_ARCHER_ENCOUNTER_POLICY | typeof BERSERKER_ENCOUNTER_POLICY | typeof HAZARD_ENCOUNTER_POLICY {
-  return policy === OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY || policy === SKELETON_ARCHER_ENCOUNTER_POLICY || policy === BERSERKER_ENCOUNTER_POLICY || policy === HAZARD_ENCOUNTER_POLICY;
+const vaultPolicies = [OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, SKELETON_ARCHER_ENCOUNTER_POLICY,
+  BERSERKER_ENCOUNTER_POLICY, HAZARD_ENCOUNTER_POLICY, MAGE_ARMOR_ENCOUNTER_POLICY] as const;
+export function supportsOptionalVault(policy: DungeonEncounterPolicy): policy is typeof vaultPolicies[number] {
+  return vaultPolicies.some(id => id === policy);
 }
 export const VAULT_DUNGEON_SLOT = 3;
 export interface DungeonEncounterSelection {
@@ -100,9 +107,16 @@ function expandedBattleCatalog({source,roster}:BattlefieldEncounter,baseline:Con
   return source.kind==='generated'?regionalTerrainContent(catalog,source):catalog;
 }
 
+/** Party inspection and battle creation both apply this base before progression and equipment. */
+export function dungeonHeroCatalog(policy: DungeonEncounterPolicy, base: ContentCatalog): ContentCatalog {
+  if (policy !== MAGE_ARMOR_ENCOUNTER_POLICY) return base;
+  const { mage } = base.heroes;
+  return { ...base, heroes: { ...base.heroes, mage: { ...mage, stats: { ...mage.stats, armorClass: 13 } } } };
+}
+
 export function encounterBattleCatalog(selection: EncounterSelection): ContentCatalog {
   if (selection.policy !== LEGACY_ENCOUNTER_POLICY && selection.policy !== DUNGEON_ENCOUNTER_POLICY) {
-    return expandedBattleCatalog(selection.encounter,expandedPolicies[selection.policy].content);
+    return dungeonHeroCatalog(selection.policy, expandedBattleCatalog(selection.encounter, expandedPolicies[selection.policy].content));
   }
   return selection.policy === DUNGEON_ENCOUNTER_POLICY && selection.mapId === 'hobgoblin_formation'
     ? hobgoblinDungeonBattleCatalog : dungeonBattleCatalog;

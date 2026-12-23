@@ -319,7 +319,6 @@ it('starts and restores a battle whose scaled enemies exceed the authored HP lim
 });
 
 it('opts Quarry and Ember Wastes into hazard profiles on the shared selection stream', () => {
-  expect(CURRENT_DUNGEON_ENCOUNTER_POLICY).toBe(HAZARD_ENCOUNTER_POLICY);
   const content = berserkerBattleContent(skeletonArcherBattleContent(fullBiomeDungeonBattleCatalog));
   const checked = readDungeonEncounterCatalog(hazardEncounterCatalog, content);
   assert(checked.ok, JSON.stringify(checked));
@@ -357,6 +356,10 @@ it('round-trips v10 selections, pins them against v9 and keeps v9 battle content
   for (const biome of Object.keys(profiles) as (keyof typeof profiles)[]) {
     const { seed, depth } = seedFor(biome);
     const selection = selectDungeonEncounter(seed, depth, 0, HAZARD_ENCOUNTER_POLICY);
+    const local = selectDungeonEncounter(seed, depth, 0, CURRENT_DUNGEON_ENCOUNTER_POLICY);
+    expect(local).toEqual({ ...selection, policy: CURRENT_DUNGEON_ENCOUNTER_POLICY });
+    expect(encounterBattleCatalog(selection).heroes.mage.stats.armorClass).toBe(11);
+    expect(encounterBattleCatalog(local).heroes.mage.stats.armorClass).toBe(13);
     expect(selection.encounter.source).toEqual(generatedBattlefieldSources[profiles[biome].v2]);
     expect(readDungeonEncounterSelection(selection, depth, 0, biome, HAZARD_ENCOUNTER_POLICY)).toEqual(selection);
     const prior = selectDungeonEncounter(seed, depth, 0, BERSERKER_ENCOUNTER_POLICY);
