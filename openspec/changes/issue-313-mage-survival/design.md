@@ -38,3 +38,18 @@ Replaying seeds **1–100** through v9 and the original pre-hazard armor candida
 | All three standing in final fight / 100 starts | 21 → 29 | 11 → 18 |
 
 The Ranger is the main trade-off: it now has the lowest base AC and falls more often. The party finished intact more often on both floors but this does not make every run easier. To roll back, select v10 as default while retaining the v11 reader for existing saves.
+
+## Integration with the v10 hazard policy
+
+The shipped v10 already defines hazards. The armor change uses v11 so saved v10 battles retain AC 11. Both versions share the same encounter registry, selection stream and optional vault behavior.
+
+The two-floor simulation ran again at `8f9cd421` for seeds 1–100, using the v10 hazard policy with revive-at-one and the v11 local default. Counts reflect scripted outcomes before recovery. Earlier wipes change the number of fights and the party reaching floor 2.
+
+| Outcome | Floor 1 v10 → v11 | Floor 2 v10 → v11 |
+| --- | --- | --- |
+| Mage standing / fights | 123/292 → 205/293 | 75/196 → 118/174 |
+| Ranger standing / fights | 214/292 → 134/293 | 140/196 → 92/174 |
+| Floor cleared / 100 starts | 62 → 55 | 42 → 41 |
+| All three standing in the last fight of a cleared floor / 100 starts | 21 → 29 | 12 → 17 |
+
+The AC change met the Mage survival goal on both floors. The Ranger fell more often and fewer parties cleared floor 1. This sample supports the targeted armor change while leaving Ranger balance for separate evaluation.
