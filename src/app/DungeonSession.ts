@@ -167,10 +167,11 @@ export class DungeonSession {
       if (this.storage?.matchesRankedPrimary(this.expectedPrimary)) stage.rollback(this.expectedPrimary);
       return 'uncertain';
     }
+    const committed = next.phase !== 'defeat' || stage.commitDefeat(this.expectedPrimary);
     this.current = next;
     this.attachSavedDungeon();
     this.report('Dungeon saved on this device');
-    if (next.phase === 'defeat') return 'saved';
+    if (next.phase === 'defeat') return committed ? 'saved' : 'uncertain';
     return this.ranked?.reviewIssuedFeat(this.current)?.pick?.candidateId === candidateId ? 'saved' : 'uncertain';
   }
   get snapshot() { return structuredClone(this.current); }
@@ -187,13 +188,13 @@ export class DungeonSession {
     if (storage.ended(state.id)) return { ok: false as const, reason: 'this dungeon has ended' };
     let result: ReturnType<typeof storage.save> = { ok: false, reason: 'ranked replay could not be saved' };
     const clock = !pairedJournal && !this.expectedBackup && state.revision === this.savedRevision &&
-      (state.stats?.activeMs ?? 0) > this.savedActiveMs ? this.ranked?.prepareIssuedClock(state) : undefined;
+      (state.stats?.activeMs ?? 0) > this.savedActiveMs ? this.ranked?.prepareIssuedClock(state, this.expectedPrimary) : undefined;
     const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup, pairedJournal ?? clock?.guard)).ok;
     if (this.ranked) this.ranked.save(state, write, () => storage.matchesRankedPrimary(this.expectedPrimary));
     else write();
     if (result.ok) {
       this.expectedPrimary = this.storage.lastSavedText();
-      clock?.commit();
+      clock?.commit?.();
       this.expectedBackup = undefined;
       this.savedRevision = state.revision; this.savedActiveMs = state.stats?.activeMs ?? 0;
       this.storage.clearClockCheckpoint();
