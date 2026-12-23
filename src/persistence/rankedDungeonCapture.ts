@@ -311,6 +311,11 @@ export class RankedDungeonCapture {
     const owner = this.captureOwner;
     if (!owner) return;
     try {
+      // Continue may enqueue a clock save even when the first storage read
+      // throws. Protect the owner's source without granting a playable review.
+      if (this.replayFeats && primary && !backup && owner === this.account.rankedOwner &&
+          state.phase !== 'defeat' && rankedIdPattern.test(state.id))
+        this.issuedClockJournal = { runId: state.id, key: this.key(owner, state.id) };
       const storage = this.storage();
       if (isDungeonEnded(storage, state.id)) return;
       const saved = this.readJournal(owner, state.id, false, storage);
@@ -320,7 +325,6 @@ export class RankedDungeonCapture {
         if (!this.resolveFeats || backup || owner !== this.account.rankedOwner || state.phase === 'defeat') return;
         const issued = this.resolveFeats(admission, owner, Date.now());
         if (this.replayFeats) {
-          this.issuedClockJournal = { runId: state.id, key: saved.key };
           // Never fall back to a local XP offer on an interrupted or divergent pair.
           if (!issued || !primary) return;
           const matchesPrimary = (access: RunStorageAccess) => access === storage && primary.matches(storage);

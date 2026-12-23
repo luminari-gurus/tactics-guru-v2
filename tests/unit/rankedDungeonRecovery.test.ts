@@ -29,6 +29,22 @@ describe('earned Second Wind', () => {
     await new Promise<void>((resolve, reject) => serializeBrowserDungeonWrite(resolve, reject));
     expect(continued.snapshot.stats!.activeMs).toBe(before + 500);
     expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary);
+    const read = storage.getItem;
+    function failNextRead(target: string) {
+      storage.getItem = name => {
+        if (name !== target) return read(name);
+        storage.getItem = read;
+        throw Error('transient storage failure');
+      };
+    }
+    const pending = new Map(bytes);
+    failNextRead(key);
+    const interrupted = resume();
+    expect(storage.getItem).toBe(read);
+    expect(interrupted.issuedFeatReview).toBeNull();
+    await interrupted.flushPlaytime();
+    expect(bytes).toEqual(pending);
+    interrupted.dispose();
     const reopened = resume();
     expect(reopened.snapshot.stats!.activeMs).toBe(before + 500);
     await reopened.flushPlaytime();
@@ -36,7 +52,14 @@ describe('earned Second Wind', () => {
     expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary);
     expect(bytes.get(key)).toBe(staged);
     expect(readIssuedFinish(storage, account, runId)).toBeNull();
+    const receipt = DUNGEON_KEYS.primary + ':pending-playtime';
+    expect(bytes.has(receipt)).toBe(true);
+    failNextRead(receipt);
+    expect(await recoverIssuedFinish(account, runId, admission)).toBe(false);
+    expect(storage.getItem).toBe(read);
+    expect(bytes).toEqual(pending);
     expect(await recoverIssuedFinish(account, runId, admission)).toBe(true);
+    expect(bytes.has(receipt)).toBe(false);
     expect(createDungeonStorage().inspect().primary).toMatchObject({
       status: 'valid', state: { phase: 'defeat', stats: { activeMs: before + 500 } },
     });

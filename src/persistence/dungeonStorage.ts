@@ -408,13 +408,18 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
   // pagehide cannot await a Web Lock. Only the sampled counter crosses unload;
   // normal locked writes still own both game slots and validate their exact source.
   function clockCheckpoint(id: string, primary: string | null, backup?: Slot, activeMs?: number): number {
+    // Ordinary playtime is best effort. Terminal recovery must distinguish
+    // an unavailable receipt from a successful read with no matching time.
+    return tryClockCheckpoint(id, primary, backup, activeMs) ?? 0;
+  }
+  function tryClockCheckpoint(id: string, primary: string | null, backup?: Slot, activeMs?: number): number | undefined {
     try {
       const storage = provider();
-      if (!storage) return 0;
+      if (!storage) return undefined;
       const key = pendingPlaytimeKey(backup ? 'backup' : 'primary');
       const text = storage.getItem(key);
       if (text === null && activeMs === undefined) return 0;
-      if (storage.getItem(DUNGEON_KEYS.primary) !== primary || backup && !sameDungeonSlot(inspect().backup, backup)) return 0;
+      if (storage.getItem(DUNGEON_KEYS.primary) !== primary || backup && !sameDungeonSlot(inspect().backup, backup)) return undefined;
       const source = hashJson([id, primary, backup?.text ?? null, backup?.status === 'valid' ? backup.checkpoint ?? null : null]);
       const [binding, value] = (text ?? '').split('\n');
       const previous = binding === source && Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
@@ -426,7 +431,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       if (text !== receipt) storage.setItem(key, receipt);
       pendingClock = { key, text: receipt };
       return Math.max(activeMs, previous);
-    } catch { return 0; } // Storage denial leaves the ordinary checkpoint pending.
+    } catch { return undefined; }
   }
   function clearClockCheckpoint() {
     if (!pendingClock) return;
@@ -607,7 +612,8 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     return { read, commit, initialize };
   }
 
-  return { inspect, save, replace, remove, end, ended, endReceiptStatus, acknowledgeEndRecord, acknowledge, matchesRankedPrimary, clockCheckpoint, clearClockCheckpoint, encodedRevisions, lastSavedText: () => lastWritten };
+  return { inspect, save, replace, remove, end, ended, endReceiptStatus, acknowledgeEndRecord, acknowledge, matchesRankedPrimary,
+    clockCheckpoint, tryClockCheckpoint, clearClockCheckpoint, encodedRevisions, lastSavedText: () => lastWritten };
 }
 
 // Keep requests from one document in order. A second document must not join the
