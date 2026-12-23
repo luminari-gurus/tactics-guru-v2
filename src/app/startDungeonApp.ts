@@ -24,7 +24,8 @@ import { DelayedDungeonStep } from './DelayedDungeonStep';
 import { createDungeonEngineLoad } from './dungeonEngineLoad';
 import { RunHistory } from './RunHistory';
 import { dungeonRunRecord } from '../domain/runRecords';
-import { freshDungeon, freshLocalDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
+import { rememberOpponent } from './bestiary';
+import { activeDungeonSlot, currentFloor, freshDungeon, freshLocalDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
 import type { DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
 import { newDungeonEntryAction, type MenuDungeonReview } from './newDungeonEntry';
 import { createDungeonStorage, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
@@ -710,6 +711,7 @@ async function start(){
     },restart:requestNew};
     currentEngine.scene.remove('battle');currentEngine.scene.add('battle',new BattleScene(value=>{
      if(!live||generation!==loadGeneration)return;
+     if(ordinary && value==='ready')rememberOpponent(currentFloor(state).descriptor.encounters[activeDungeonSlot(state)].selection);
      status.textContent=value==='ready'?'Battle ready':value==='loading'?'Loading':'Error';container.dataset.ready=String(value==='ready');restart.disabled=value!=='ready';
      playtime?.sync();
     },message=>{
