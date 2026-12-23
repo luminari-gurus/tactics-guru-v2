@@ -49,11 +49,14 @@ function advanceEnemies(battle: BattleSession) {
 
 export const pick = Object.freeze({ earnedTier: 2, candidateId: 'class-feat:fighter:second-wind' });
 
-export const journeys = [
-  ['below first entitlement', skipVaultFixture],
+export const v1Journeys = [
   ['saved defeat', fixtureJson],
   ['blocked defeat then reload', fixtureJson],
   ['legacy reload marker', fixtureJson],
+] as const;
+
+export const v2Journeys = [
+  ['below first entitlement', skipVaultFixture],
   ['v2 vault skipped', skipVaultFixture],
   ['v2 vault completed', clearVaultFixture],
 ] as const;
@@ -71,7 +74,9 @@ function fixtureAccount(playerId: string) {
     async rankedDungeonFinish() { throw Error('offline'); } };
 }
 
-export async function runFixture(mode: typeof journeys[number][0] | 'earned Second Wind', source: { runId: string }) {
+type Journey = (typeof v1Journeys | typeof v2Journeys)[number][0];
+
+export async function runFixture(mode: Journey | 'earned Second Wind', source: { runId: string }) {
   const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const fixture = JSON.parse(JSON.stringify(source).replaceAll(source.runId, runId)) as Fixture;
   expect(fixture.version).toBe(1);

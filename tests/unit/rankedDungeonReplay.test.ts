@@ -1,6 +1,6 @@
 import { it } from 'vitest';
-import { journeys, runFixture } from './rankedDungeonReplayFixture';
+import { v1Journeys, runFixture } from './rankedDungeonReplayFixture';
 
-it.each(journeys)('replays pinned dungeon inputs with %s', async (mode, source) => {
+it.each(v1Journeys)('replays pinned dungeon inputs with %s', async (mode, source) => {
   await runFixture(mode, source);
 }, 60_000);
