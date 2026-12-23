@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `17f6fd93c72e7a28ea65291aa607c7f8e3adf4ee` · Development branch: `work/issue-928-reuse-encounter-geometry`
 
-Status: implemented on the development branch. Focused tests, both typechecks and lint pass. The local gate, the hosted comparison and human review are still open.
+Status: implemented and verified in [PR #948](https://github.com/luminari-gurus/tactics-guru-v2/pull/948), ready for human review. Remaining: merge, then archive the OpenSpec change and decide where to track the separate journey timeout below.
 
 Working checkout: `~/projects/tactics-guru-928` in WSL (a native clone, much faster than the OneDrive mount). Spec: [`openspec/changes/issue-928-reuse-encounter-geometry`](../../openspec/changes/issue-928-reuse-encounter-geometry/proposal.md).
 
@@ -53,7 +53,24 @@ A throwaway prototype on the planning base, not committed, passed its 43 selecte
 | `rankedDungeonVictory` | 51.6s | 16.5s |
 | `rankedDungeonV3` | 46.5s | 17.0s |
 
-From this I expect the hosted gate to drop by roughly two minutes. That is a projection until a hosted run confirms it.
+### Result
+
+[Run 51457125559](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51457125559) passed for PR head `55c7a61f` (tested as GitHub's merge commit `12537279`) on the same runner in **283s**, against 461s for run 51453153711. Later commits on the PR change documentation only.
+
+| Stage or file | Before | After |
+| --- | --- | --- |
+| Units | 394s | 225s |
+| Leaderboard | 81s | 39s |
+| Journeys | 55s | 46s |
+| `rankedDungeonReplacement` | 132s | 39s |
+| `rankedDungeonDefeat` | 108s | 31s |
+| `rankedDungeonRecovery` | 97s | 29s |
+| `rankedDungeonReplay` | 75s | 20s |
+| `rankedDungeonChoices` | 72s | 20s |
+
+Summed test-file time fell from 1353s to 789s. All 2,731 baseline tests still ran and passed, plus one new case. The local gate passed at the same commit in 166s on a different machine.
+
+### Checks
 
 1. Focused: `npx vitest run tests/unit/dungeonEncounterGeometry.test.ts tests/unit/dungeon.test.ts tests/unit/dungeonBattle.test.ts tests/unit/rankedDungeon`. The pinned replay state hashes must not change.
    Done: 344 tests in 17 files passed (this list plus `dungeonEncounters.test.ts`), with both typecheck scopes and lint. The new reuse case failed before the change.
@@ -62,7 +79,7 @@ From this I expect the hosted gate to drop by roughly two minutes. That is a pro
 
 | Acceptance criterion | Covered by |
 | --- | --- |
-| Identify avoidable overhead using comparable timings | Cause above, then the hosted comparison |
+| Identify avoidable overhead using comparable timings | Cause and Result above |
 | Preserve assertions, isolation, checks and budgets | No gate, config or existing-assertion changes |
 | Complete exact-head verification before merging #906 | Already met: [run 50350017113](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/50350017113) passed at `235f7350`, and #906 merged on Dec 18. The PR adds a fresh run. |
 
@@ -72,4 +89,7 @@ From this I expect the hosted gate to drop by roughly two minutes. That is a pro
 
 ## The separate journey timeout
 
-- [Run 51450376821](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51450376821) also failed because the desktop battle-resume journey exceeded its own 30s limit in `selectOption`. That is a different limit from the gate budget, and this change does not address it. The saved trace shows the action was only the one running when time ran out, after 268ms. Browser setup had already used 18.3s of the 30s, 13.9s of it creating the browser context. The WebKit case spent 30.9s in setup and never reached its test body. The time went to browser startup on the runner, not to battle code. Why the runner stalled is not established. The PR uses `Refs #928`; whether to track the stall in #928 or its own issue is a maintainer decision.
+- [Run 51450376821](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51450376821) also failed because the desktop battle-resume journey exceeded its own 30s limit in `selectOption`. That is a different limit from the gate budget, and this change does not address it. The saved trace shows the action was only the one running when time ran out, after 268ms. Browser setup had already used 18.3s of the 30s, 13.9s of it creating the browser context. The WebKit case spent 30.9s in setup and never reached its test body. The time went to browser startup on the runner, not to battle code. Why the runner stalled is not established.
+- The risk is still live. The same desktop case took 25.9s of its 30s limit in the passing run above, 23.5s in run 51050741213 and 14.1s in run 51453153711. [Run 50142089065](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/50142089065) on Dec 17 failed it with `Core graphics setup exceeded 15000ms`.
+- Next step: measure browser launch, context and graphics setup separately on `tactics-browser-01` before changing anything. Do not raise the 30s limit or add retries.
+- The PR uses `Refs #928`; whether to track this in #928 or its own issue is a maintainer decision.
