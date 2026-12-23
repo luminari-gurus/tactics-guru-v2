@@ -174,11 +174,13 @@ export function recoverIssuedFinish(account: Owner, runId: string, expectedAdmis
       if (primary === source) {
         const previous = decodeDungeon(source);
         if (!previous.ok || !previous.state.stats || !state.stats) return resolve(false);
-        const next = { ...state, stats: { ...state.stats, activeMs: previous.state.stats.activeMs } };
+        const saves = createDungeonStorage();
+        const activeMs = Math.max(previous.state.stats.activeMs, saves.clockCheckpoint(runId, source));
+        const next = { ...state, stats: { ...state.stats, activeMs } };
         const guard = (access: RunStorageAccess) => access === storage && unchanged() &&
           Date.now() >= record.finish.at && !!issuedRankedDungeonFeats(admission, record.owner, Date.now());
-        const saves = createDungeonStorage();
         if (!saves.save(next, source, undefined, guard).ok) return resolve(false);
+        saves.clearClockCheckpoint();
         primary = saves.lastSavedText() ?? null;
       }
       if (!record.paired(primary) || !unchanged()) return resolve(false);

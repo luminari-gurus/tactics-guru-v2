@@ -559,6 +559,43 @@ describe('earned Second Wind', () => {
     expect(bytes).toEqual(frozen);
   }, 60_000);
 
+  it('protects a staged defeat through disposal and Continue with pending playtime', async () => {
+    const { combat, continued, advance, storage, write, key, bytes, account, selected, resume } = await playElite(true);
+    const { runId } = fixture;
+    const { admission } = JSON.parse(selected);
+    const primary = bytes.get(DUNGEON_KEYS.primary)!;
+    continued.setPlaytimeActive(true);
+    advance();
+    storage.setItem = (name, value) => {
+      write(name, value);
+      if (name === key) throw Error('lost terminal journal acknowledgement');
+    };
+    expect(await combat.finish()).toBe('refused');
+    storage.setItem = write;
+    const staged = bytes.get(key)!;
+    expect(JSON.parse(staged).source).toBe(primary);
+    const before = continued.snapshot.stats!.activeMs;
+    continued.dispose();
+    // Queue behind the disposal save even though the disposed handle no longer flushes.
+    await new Promise<void>((resolve, reject) => serializeBrowserDungeonWrite(resolve, reject));
+    expect(continued.snapshot.stats!.activeMs).toBe(before + 500);
+    expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary);
+    const reopened = resume();
+    expect(reopened.snapshot.stats!.activeMs).toBe(before + 500);
+    await reopened.flushPlaytime();
+    expect(reopened.issuedFeatReview).toBeNull();
+    expect(bytes.get(DUNGEON_KEYS.primary)).toBe(primary);
+    expect(bytes.get(key)).toBe(staged);
+    expect(readIssuedFinish(storage, account, runId)).toBeNull();
+    expect(await recoverIssuedFinish(account, runId, admission)).toBe(true);
+    expect(createDungeonStorage().inspect().primary).toMatchObject({
+      status: 'valid', state: { phase: 'defeat', stats: { activeMs: before + 500 } },
+    });
+    const frozen = new Map(bytes);
+    expect(await recoverIssuedFinish(account, runId, admission)).toBe(true);
+    expect(bytes).toEqual(frozen);
+  }, 60_000);
+
   it('rolls a journal-only defeat forward once from the exact spent checkpoint', async () => {
     const { combat, continued, storage, write, key, bytes, account, selected, resume, clock } = await playElite(true);
     const { runId } = fixture;

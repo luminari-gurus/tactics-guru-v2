@@ -188,13 +188,13 @@ export class DungeonSession {
     if (storage.ended(state.id)) return { ok: false as const, reason: 'this dungeon has ended' };
     let result: ReturnType<typeof storage.save> = { ok: false, reason: 'ranked replay could not be saved' };
     const clock = !pairedJournal && !this.expectedBackup && state.revision === this.savedRevision &&
-      (state.stats?.activeMs ?? 0) > this.savedActiveMs ? this.ranked?.prepareIssuedClock(state) : undefined;
+      (state.stats?.activeMs ?? 0) > this.savedActiveMs ? this.ranked?.prepareIssuedClock(state, this.expectedPrimary) : undefined;
     const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup, pairedJournal ?? clock?.guard)).ok;
     if (this.ranked) this.ranked.save(state, write, () => storage.matchesRankedPrimary(this.expectedPrimary));
     else write();
     if (result.ok) {
       this.expectedPrimary = this.storage.lastSavedText();
-      clock?.commit();
+      clock?.commit?.();
       this.expectedBackup = undefined;
       this.savedRevision = state.revision; this.savedActiveMs = state.stats?.activeMs ?? 0;
       this.storage.clearClockCheckpoint();

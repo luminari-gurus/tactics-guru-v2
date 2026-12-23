@@ -101,6 +101,9 @@ export class RankedDungeonCapture {
   // No production caller installs this resolver. Never feed these journals to v1.
   private resolveFeats?: typeof issuedRankedDungeonFeats;
   private replayFeats?: typeof replayIssuedFeatJournal;
+  // Continue can queue a recovered clock sample before a staged defeat has
+  // been repaired. Keep its journal key even when no playable review exists.
+  private issuedClockJournal?: { runId: string; key: string };
   private featBoundary?: {
     canonical?: {
       storage: Storage;
@@ -150,10 +153,22 @@ export class RankedDungeonCapture {
 
   // The replay digest excludes only activeMs. Keep the original review and
   // advance its exact primary bytes only after the guarded save verifies.
-  prepareIssuedClock(state: DungeonState) {
+  prepareIssuedClock(state: DungeonState, primary: string | null | undefined) {
     const boundary = this.featBoundary;
     const canonical = boundary?.canonical;
-    if (!canonical || !this.issuedFeatPolicy(state)) return;
+    if (!canonical || !this.issuedFeatPolicy(state)) {
+      const journal = this.issuedClockJournal;
+      if (!journal || journal.runId !== state.id || !primary) return;
+      // A lost stage acknowledgement invalidates the review. Never fall
+      // through to an unguarded clock write over the exact recovery source.
+      const guard = (access: RunStorageAccess) => {
+        const text = access.getItem(journal.key);
+        if (!text) return true;
+        const staged = JSON.parse(text);
+        return !staged?.finish || staged.source !== primary;
+      };
+      return { guard };
+    }
     const guard = (access: RunStorageAccess) =>
       access === canonical.storage && this.storage() === access && this.featBoundary === boundary &&
       boundary.owner === this.account.rankedOwner && boundary.key === this.key(boundary.owner, state.id) &&
@@ -291,6 +306,7 @@ export class RankedDungeonCapture {
   }) {
     this.active = undefined;
     this.featBoundary = undefined;
+    this.issuedClockJournal = undefined;
     this.notice = '';
     const owner = this.captureOwner;
     if (!owner) return;
@@ -304,6 +320,7 @@ export class RankedDungeonCapture {
         if (!this.resolveFeats || backup || owner !== this.account.rankedOwner || state.phase === 'defeat') return;
         const issued = this.resolveFeats(admission, owner, Date.now());
         if (this.replayFeats) {
+          this.issuedClockJournal = { runId: state.id, key: saved.key };
           // Never fall back to a local XP offer on an interrupted or divergent pair.
           if (!issued || !primary) return;
           const matchesPrimary = (access: RunStorageAccess) => access === storage && primary.matches(storage);
