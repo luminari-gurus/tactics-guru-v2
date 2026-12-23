@@ -1,6 +1,7 @@
-import { assert, expect, it } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
 import { HERO_IDS } from '../../src/content/constants';
+import * as battlefields from '../../src/domain/battlefield';
 import { resolveBattlefield } from '../../src/domain/battlefield';
 import { projectClassFeatHero } from '../../src/domain/classFeatHeroProjection';
 import { CLASS_FEAT_XP_THRESHOLDS } from '../../src/domain/classFeatProgression';
@@ -55,6 +56,33 @@ it.each([
     expect(resolveDungeonEncounterGeometry({...input,plan:{...plan,battlefield:null}})).toBeNull();
     expect(resolveDungeonEncounterGeometry({...input,seed:74})).toBeNull();
   }
+});
+
+it('resolves a repeated encounter once while still checking the saved descriptor and party', () => {
+  const run = freshDungeon('geometry-reuse', 73, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY);
+  const plans = currentFloor(run).descriptor.encounters;
+  const party = HERO_IDS.map(heroId=>({heroId,hp:10,maxHp:10}));
+  const query = (slot:number, changes = {}) => resolveDungeonEncounterGeometry({seed:run.seed,depth:run.depth,slot,plan:plans[slot],party,...changes});
+  query(1); // Start from another encounter, whatever ran before this case.
+  const resolver = vi.spyOn(battlefields,'resolveBattlefield');
+  try {
+    const first = query(0);
+    assert(first);
+    expect(query(0,{plan:structuredClone(plans[0])})).toEqual(first);
+    expect(resolver).toHaveBeenCalledTimes(1);
+
+    const tampered = {...plans[0],battlefield:{...plans[0].battlefield!,mapHash:'sha256:'+'0'.repeat(64)}};
+    expect(query(0,{plan:tampered})).toBeNull();
+    const reduced = query(0,{party:party.map(hero=>hero.heroId==='mage'?{...hero,hp:0}:hero)});
+    expect(reduced!.map.spawns).toEqual(first.map.spawns.filter(spawn=>spawn.unitId!=='mage'));
+    expect(query(0)).toEqual(first);
+    expect(resolver).toHaveBeenCalledTimes(1);
+
+    expect(query(1)!.battlefield).toEqual(plans[1].battlefield);
+    expect(resolver).toHaveBeenCalledTimes(2);
+    expect(query(1,{seed:74})).toBeNull();
+    expect(resolver).toHaveBeenCalledTimes(3);
+  } finally { resolver.mockRestore(); }
 });
 
 it('uses actual projected L6 HP capacity and injured strength without a legacy party or changed spawn cells', () => {

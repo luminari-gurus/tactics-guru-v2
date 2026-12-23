@@ -358,13 +358,19 @@ type DungeonEncounterGeometrySource = Pick<DungeonState, 'seed' | 'depth'> & {
   readonly party: readonly Pick<RunHero, 'heroId' | 'hp' | 'maxHp'>[];
 };
 
+// Every accepted battle command rebuilds its encounter, and only one battle is active at a time.
+// The catalog is derived from the selection, so seed and selection cover every generator input.
+let lastBattlefield: { readonly key: string; readonly resolved: ReturnType<typeof resolveBattlefield> & { ok: true } } | undefined;
+
 /** Query a previously validated floor plan. This does not enter a battle or admit a save. */
 export function resolveDungeonEncounterGeometry({seed,depth,slot,plan,party}: DungeonEncounterGeometrySource) {
   const living = new Set(party.filter(h => h.hp > 0).map(h => h.heroId));
   const partyStrength = party.reduce((total, hero) => total + (hero.hp > 0 ? (1 + hero.hp / hero.maxHp) / 2 : 0), 0);
   const authored = plan.selection.policy === LEGACY_ENCOUNTER_POLICY ? dungeonContent.catalog : encounterBattleCatalog(plan.selection);
   const battleSeed = dungeonSeed(seed, depth, 'battle', slot);
-  const resolved = resolveBattlefield(plan.selection.encounter, battleSeed, authored);
+  const key = canonical({ seed: battleSeed, selection: plan.selection });
+  const resolved = lastBattlefield?.key === key ? lastBattlefield.resolved : resolveBattlefield(plan.selection.encounter, battleSeed, authored);
+  if (resolved.ok) lastBattlefield = { key, resolved };
   if (!resolved.ok || (plan.battlefield === null ? plan.selection.policy !== LEGACY_ENCOUNTER_POLICY : !sameBattlefield(plan.battlefield, resolved.descriptor))) return null;
   const baseline = plan.selection.policy === LEGACY_ENCOUNTER_POLICY ? authored
     : projectDungeonEnemies(depth, plan.selection.kind, authored, plan.selection.scalingPolicy, partyStrength);
