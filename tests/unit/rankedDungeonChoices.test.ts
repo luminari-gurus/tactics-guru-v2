@@ -83,6 +83,23 @@ describe('earned Second Wind', () => {
     expect(timed.issuedFeatReview).toEqual({ offer: null, pick });
   }, 60_000);
 
+  it.each(['expired', 'signed out'])('saves ordinary playtime without authorizing an offer (%s)', async identity => {
+    const { account, resume, choose, advance, bytes, key, journal, state } = scenario();
+    if (identity === 'expired') account.expiredRankedOwner = account.rankedOwner;
+    account.rankedOwner = undefined;
+    const handle = resume();
+    expect(handle.issuedFeatReview).toBeNull();
+    expect(await choose(handle)).toBe('stale');
+    handle.setPlaytimeActive(true);
+    advance();
+    await handle.flushPlaytime();
+    expect(handle.hasUnsavedProgress).toBe(false);
+    expect(createDungeonStorage().inspect().primary).toMatchObject({
+      status: 'valid', state: { stats: { activeMs: state.stats!.activeMs + 500 } },
+    });
+    expect(bytes.get(key)).toBe(journal);
+  }, 60_000);
+
   it('refuses a clock save over replaced primary bytes', async () => {
     const { resume, advance, write, primary, choose, bytes, key, journal } = scenario();
     const staleClock = resume();

@@ -103,7 +103,7 @@ export class RankedDungeonCapture {
   private replayFeats?: typeof replayIssuedFeatJournal;
   // Continue can queue a recovered clock sample before a staged defeat has
   // been repaired. Keep its journal key even when no playable review exists.
-  private issuedClockJournal?: { runId: string; key: string };
+  private issuedClockJournal?: { runId: string; prefix: string; key?: string };
   private featBoundary?: {
     canonical?: {
       storage: Storage;
@@ -162,10 +162,22 @@ export class RankedDungeonCapture {
       // A lost stage acknowledgement invalidates the review. Never fall
       // through to an unguarded clock write over the exact recovery source.
       const guard = (access: RunStorageAccess) => {
-        const text = access.getItem(journal.key);
-        if (!text) return true;
-        const staged = JSON.parse(text);
-        return !staged?.finish || staged.source !== primary;
+        const protectsSource = (key: string) => {
+          const text = access.getItem(key);
+          if (!text) return false;
+          const staged = JSON.parse(text);
+          if (!staged?.finish || staged.source !== primary) return false;
+          if (key === journal.key) return true;
+          return staged.admission?.runId === state.id && typeof staged.admission.playerId === 'string' &&
+            key === journal.prefix + staged.admission.playerId + ':' + state.id;
+        };
+        if (journal.key && protectsSource(journal.key)) return false;
+        // A fresh Continue after sign-out or an account switch can still
+        // target the shared primary. Like canEnd, only veto replacement;
+        // never expose a review or grant recovery from another owner's key.
+        const suffix = ':' + state.id;
+        return !Object.keys(access).some(key => key !== journal.key && key.startsWith(journal.prefix) &&
+          key.endsWith(suffix) && protectsSource(key));
       };
       return { guard };
     }
@@ -309,13 +321,13 @@ export class RankedDungeonCapture {
     this.issuedClockJournal = undefined;
     this.notice = '';
     const owner = this.captureOwner;
-    if (!owner) return;
     try {
-      // Continue may enqueue a clock save even when the first storage read
-      // throws. Protect the owner's source without granting a playable review.
-      if (this.replayFeats && primary && !backup && owner === this.account.rankedOwner &&
-          state.phase !== 'defeat' && rankedIdPattern.test(state.id))
-        this.issuedClockJournal = { runId: state.id, key: this.key(owner, state.id) };
+      // Establish protection before storage reads. An expired identity can
+      // locate the checkpoint, but only rankedOwner can authorize play.
+      if (this.replayFeats && primary && !backup && state.phase !== 'defeat' && rankedIdPattern.test(state.id))
+        this.issuedClockJournal = { runId: state.id, prefix: this.account.rankedNamespace + ':ranked:v1:',
+          key: owner ? this.key(owner, state.id) : undefined };
+      if (!owner) return;
       const storage = this.storage();
       if (isDungeonEnded(storage, state.id)) return;
       const saved = this.readJournal(owner, state.id, false, storage);

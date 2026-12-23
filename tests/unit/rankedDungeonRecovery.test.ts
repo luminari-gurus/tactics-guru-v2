@@ -68,6 +68,61 @@ describe('earned Second Wind', () => {
     expect(bytes).toEqual(frozen);
   }, 60_000);
 
+  it('protects a staged source through expiry and sign-out until the original owner returns', async () => {
+    const { account, combat, continued, storage, write, bytes, key, selected, advance, resume } = await playElite(true);
+    const { runId, playerId } = suite.fixture;
+    const { admission } = JSON.parse(selected);
+    const retry = () => recoverIssuedFinish(account, runId, admission);
+    const before = continued.snapshot.stats!.activeMs;
+    continued.setPlaytimeActive(true);
+    advance();
+    storage.setItem = (name, value) => {
+      write(name, value);
+      if (name === key) throw Error('lost journal acknowledgement');
+    };
+    expect(await combat.finish()).toBe('refused');
+    storage.setItem = write;
+    account.rankedOwner = undefined;
+    account.expiredRankedOwner = playerId;
+    continued.dispose();
+    await new Promise<void>((resolve, reject) => serializeBrowserDungeonWrite(resolve, reject));
+    const pending = new Map(bytes);
+    expect(bytes.get(DUNGEON_KEYS.primary)).toBe(JSON.parse(bytes.get(key)!).source);
+    // Fail the guard's storage read after Continue has queued the clock save.
+    const expired = resume();
+    const read = storage.getItem;
+    storage.getItem = name => {
+      if (name !== key) return read(name);
+      storage.getItem = read;
+      throw Error('journal unavailable during clock save');
+    };
+    await expired.flushPlaytime();
+    expect(storage.getItem).toBe(read);
+    expect(bytes).toEqual(pending);
+    expired.dispose();
+    for (const identity of ['expired', 'signed out', 'different owner']) {
+      if (identity === 'signed out') account.expiredRankedOwner = undefined;
+      if (identity === 'different owner') account.rankedOwner = 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+      const reopened = resume();
+      expect(reopened.snapshot.stats!.activeMs).toBe(before + 500);
+      await reopened.flushPlaytime();
+      expect(reopened.issuedFeatReview).toBeNull();
+      reopened.dispose();
+      expect(await retry()).toBe(false);
+      expect(readIssuedFinish(storage, account, runId)).toBeNull();
+      expect(bytes, identity).toEqual(pending);
+    }
+    account.rankedOwner = playerId;
+    expect(await retry()).toBe(true);
+    expect(createDungeonStorage().inspect().primary).toMatchObject({
+      status: 'valid', state: { phase: 'defeat', stats: { activeMs: before + 500 } },
+    });
+    account.rankedOwner = undefined;
+    account.expiredRankedOwner = playerId;
+    expect(readIssuedFinish(storage, account, runId)).toBeNull();
+    expect(await retry()).toBe(false);
+  }, 60_000);
+
   it('rolls a journal-only defeat forward once from the exact spent checkpoint', async () => {
     const { combat, continued, storage, write, key, bytes, account, selected, resume, clock } = await playElite(true);
     const { runId } = suite.fixture;

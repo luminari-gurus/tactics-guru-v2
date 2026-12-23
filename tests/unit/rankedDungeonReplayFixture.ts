@@ -282,7 +282,10 @@ export function setupSecondWind() {
     const initial = new Map<string, string>(JSON.parse(fixture.initial));
     const bytes = new Map(initial);
     const storage = fixtureStorage(bytes);
-    const account = fixtureAccount(playerId);
+    // Browser Storage enumerates stored keys, including this issued journal.
+    Object.defineProperty(storage, key, { enumerable: true, get: () => bytes.get(key) });
+    const account = { ...fixtureAccount(playerId), rankedOwner: playerId as string | undefined,
+      expiredRankedOwner: undefined as string | undefined };
     const state: DungeonState = JSON.parse(fixture.victory);
     const start: DungeonState = JSON.parse(fixture.start);
     const primary = initial.get(DUNGEON_KEYS.primary)!;
