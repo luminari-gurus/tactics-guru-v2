@@ -58,10 +58,33 @@ export function pathHazardHits(path: readonly CellPosition[], map: MapRecord, ca
   return hits;
 }
 
+/** Deterministic damage summary for previews and warnings. Pure data; never
+ * resolves triggers, consumes RNG, or mutates state. */
+export function summarizeTerrainHazardHits(hits: readonly TerrainHazardHit[]) {
+  let total = 0, crossing = 0, entry = 0;
+  for (const hit of hits) {
+    total += hit.damage;
+    if (hit.trigger === 'crossing') crossing++;
+    else if (hit.trigger === 'entry') entry++;
+  }
+  return { total, crossing, entry };
+}
+
 /** The end-of-turn hook for a living unit occupying a hazard cell, or null when inert. */
 export function endOfTurnHazard(unit: { readonly cell: CellPosition; readonly hp: number },
   map: MapRecord, catalog: ContentCatalog): TerrainHazardHit | null {
   if (unit.hp <= 0) return null;
   const hazard = hazardsOnMap(map, catalog)?.get(tileKey(unit.cell));
   return hazard?.triggers.includes('endOfTurn') ? { cell: { ...unit.cell }, trigger: 'endOfTurn', damage: hazard.damage } : null;
+}
+
+/** Preview a landing/turn-end burn after fixed path damage and temporary HP
+ * absorption. No burn is possible if the actor cannot survive the path. */
+export type TurnEndHazardPreview = { readonly damage: number; readonly lethal: boolean };
+export function previewTurnEndHazard(unit: {readonly hp:number; readonly falseLifeHp?:number}, cell:CellPosition,
+  map:MapRecord, catalog:ContentCatalog, pathDamage=0): TurnEndHazardPreview | undefined {
+  const remaining=unit.hp+(unit.falseLifeHp??0)-pathDamage;
+  if (unit.hp<=0 || remaining<=0) return undefined;
+  const hit=endOfTurnHazard({cell,hp:remaining},map,catalog);
+  return hit ? {damage:hit.damage,lethal:remaining<=hit.damage} : undefined;
 }

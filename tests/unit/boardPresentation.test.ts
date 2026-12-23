@@ -3,7 +3,8 @@ import { battleCatalog } from '../../src/content/catalog';
 import { desertRunCatalog } from '../../src/content/desertCatalog';
 import { battlefieldEncounters } from '../../src/content/encounters';
 import { resolveBattlefield } from '../../src/domain/battlefield';
-import { buildBoardPresentation } from '../../src/geometry/boardPresentation';
+import { buildBoardPresentation, landmarkOccludes } from '../../src/geometry/boardPresentation';
+import { UNIT_SPRITE_CANVAS, unitBounds } from '../../src/geometry/canopy';
 import { orderTiles, projectTile, tileDepth } from '../../src/geometry/iso';
 import { pickTile, screenToBoard } from '../../src/geometry/picking';
 
@@ -72,4 +73,41 @@ it('draws both desert landmarks on existing rock cells with stable, seed-depende
   });
   expect(layouts[0]).toEqual(layouts[2]);
   expect(layouts[0]).not.toEqual(layouts[1]);
+});
+
+describe('landmark occlusion', () => {
+  it('keeps sandstone opaque beside the Dune Archer but fades over its art on raised ground', () => {
+    const rock = { x: 3, y: 3, elevation: 0, desertLandmark: 'sandstone' as const };
+    const tile = { ...rock, depth: tileDepth(rock, 7) };
+    const { anchor, width, height } = UNIT_SPRITE_CANVAS;
+    const archer = (y: number) => {
+      const cell = { x: 2, y, elevation: 0 };
+      const art = unitBounds(cell, { x: anchor.x / width, y: anchor.y / height });
+      return { depth: tileDepth(cell, 7), art: { ...art, top: art.top - 2 } };
+    };
+    expect(landmarkOccludes(tile, archer(3))).toBe(false);
+    expect(landmarkOccludes({ ...tile, elevation: 1 }, archer(2))).toBe(true);
+  });
+
+  it('requires positive overlap at a sloped sandstone edge and ignores the shadow', () => {
+    const tile = { x: 3, y: 3, elevation: 0, depth: 100, desertLandmark: 'sandstone' as const };
+    const { x, y } = projectTile(tile);
+    const corner = { left: x - 20, right: x - 12, top: y - 23, bottom: y - 18 };
+    expect(landmarkOccludes(tile, { depth: 99, art: corner })).toBe(false);
+    expect(landmarkOccludes(tile, { depth: 99, art: { ...corner, bottom: y - 17 } })).toBe(true);
+    const shadow = { left: x - 19, right: x - 18, top: y + 9, bottom: y + 10 };
+    expect(landmarkOccludes(tile, { depth: 99, art: shadow })).toBe(false);
+  });
+
+  it.each(['sandstone', 'cactus'] as const)('only fades a foreground %s overlapping unit art', desertLandmark => {
+    const tile = { x: 3, y: 3, elevation: 0, depth: 100, desertLandmark };
+    const { x, y } = projectTile(tile);
+    const art = { left: x - 4, right: x + 4, top: y - 25, bottom: y - 10 };
+    expect(landmarkOccludes(tile, { depth: 99, art })).toBe(true);
+    expect(landmarkOccludes(tile, { depth: 100, art })).toBe(false);
+    expect(landmarkOccludes(tile, { depth: 101, art })).toBe(false);
+    expect(landmarkOccludes(tile, { depth: 99, art: { ...art, left: x + 27, right: x + 40 } })).toBe(false);
+    expect(landmarkOccludes(tile, { depth: 99, art: { ...art, top: y + 14, bottom: y + 20 } })).toBe(false);
+    expect(landmarkOccludes({ ...tile, elevation: 2 }, { depth: 99, art })).toBe(false);
+  });
 });

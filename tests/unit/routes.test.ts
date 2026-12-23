@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { dungeonTutorialHref, telemetryEligible, classifyRoute, consumeEntryIntent, menuGameHref, otherModeHref, resolveAppEntry, routeHref } from '../../src/app/routes';
+import { practiceHref, bestiaryHref, dungeonTutorialHref, telemetryEligible, classifyRoute, consumeEntryIntent, menuGameHref, otherModeHref, resolveAppEntry, routeHref } from '../../src/app/routes';
 afterEach(() => vi.unstubAllGlobals());
 describe('base-aware menu routing', () => {
   for (const base of ['/', '/prototype/']) {
@@ -81,4 +81,19 @@ it('replaces an invalid game query with the menu URL before mounting', async () 
   const { appEntry } = await import('../../src/app/entry');
   expect(appEntry.route).toBe('menu');
   expect(history.replaceState.mock.calls).toEqual([[history.state, '', '/']]);
+});
+
+it('keeps Bestiary links base-aware, unscored and separate from every game intent', () => {
+  for (const base of ['/', '/prototype/']) {
+    const url = new URL(practiceHref('forest_ruins_shaman_v1', base), 'https://test.invalid');
+    const entry = resolveAppEntry(url.pathname, url.search, base);
+    expect(entry).toEqual({ route: 'battle', persistent: false, practice: 'forest_ruins_shaman_v1' });
+    expect(telemetryEligible(entry)).toBe(false);
+    expect(bestiaryHref('forest_ruins_shaman_v1', base)).toBe(base + '#bestiary=forest_ruins_shaman_v1');
+    for (const query of ['?practice=', '?practice='+'a'.repeat(49), '?practice=../x', '?practice=1',
+      '?practice=a&practice=b', '?practice=a&scene=proof', '?practice=a&game=dungeon&entry=new']) {
+      expect(resolveAppEntry(base, query, base)).toEqual({ route: 'menu', persistent: false, redirectToMenu: true });
+    }
+    expect(resolveAppEntry(base + 'battle', '?practice=a', base).route).toBe('menu');
+  }
 });

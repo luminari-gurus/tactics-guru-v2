@@ -88,13 +88,32 @@ describe('terrain hazard content contract', () => {
   });
 });
 
-describe('no live hazard rules ship with the schema', () => {
-  it.each(Object.keys(generatedBattlefieldSources))('projects no hazard terrain for %s', key => {
+describe('hazard projections stay behind the versioned opt-in', () => {
+  const hazardProfiles = ['quarry-v2', 'ember-wastes-v2'] as const;
+  it.each(Object.keys(generatedBattlefieldSources).filter(key => !hazardProfiles.includes(key as typeof hazardProfiles[number])))
+  ('projects no hazard terrain for %s', key => {
     const source = generatedBattlefieldSources[key as keyof typeof generatedBattlefieldSources];
     const projected = regionalTerrainContent(catalogFixture as ContentCatalog, source);
     for (const terrain of Object.values(projected.terrains) as readonly TerrainRecord[])
       expect(Object.hasOwn(terrain, 'hazard')).toBe(false);
     expect(Object.hasOwn(projected.terrains, 'spikes')).toBe(false);
+  });
+
+  it('projects the legacy-parity spike bed only into quarry-v2', () => {
+    const projected = regionalTerrainContent(catalogFixture as ContentCatalog, generatedBattlefieldSources['quarry-v2']);
+    const spikes = projected.terrains.spikes as TerrainRecord;
+    expect(spikes.walkable).toBe(true);
+    expect(spikes.moveCost).toBe(1);
+    expect(spikes.hazard).toEqual({ triggers: ['crossing', 'entry'], damage: 2 });
+  });
+
+  it('projects walkable lava fords only into ember-wastes-v2', () => {
+    const projected = regionalTerrainContent(catalogFixture as ContentCatalog, generatedBattlefieldSources['ember-wastes-v2']);
+    const lava = projected.terrains.lava_flow as TerrainRecord;
+    expect(lava.walkable).toBe(true);
+    expect(lava.moveCost).toBe(2);
+    expect(lava.hazard).toEqual({ triggers: ['crossing', 'entry', 'endOfTurn'], damage: 3 });
+    expect(Object.hasOwn(projected.terrains, 'lava')).toBe(false);
   });
 
   it('keeps ember-wastes lava impassable and hazard-free', () => {

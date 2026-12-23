@@ -1,3 +1,6 @@
+import { endTurn, readSession } from './helpers/battlePolicy';
+import { hobgoblinDungeonBoundary } from './helpers/dungeonFixtures';
+import { openSavedDungeon } from './helpers/dungeonTraversal';
 import { readFile } from 'node:fs/promises';
 import { menuFixture } from './helpers/menuFixtures';
 import { readFileSync } from 'node:fs';
@@ -794,7 +797,17 @@ test('main menu: five-stat records and retained personal bests stay keyboard and
   await expect(dialog).toContainText('Historical best coverage is limited');
   await page.screenshot({path:info.outputPath('records-recent.png'),fullPage:true});
   const bests=dialog.locator('.run-personal-bests > summary');
-  if(isMobile)await bests.tap();else{await dialog.getByRole('button',{name:'Close',exact:true}).focus();await page.keyboard.press('Tab');await expect(dialog.getByRole('tab',{name:'Local'})).toBeFocused();await page.keyboard.press('Tab');await expect(bests).toBeFocused();await page.keyboard.press('Enter');}
+  if (isMobile) await bests.tap();
+  else {
+    await dialog.getByRole('button', {name:'Close', exact:true}).focus();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('tab', {name:'Local'})).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByText('Bestiary · Practice battles', {exact:true})).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(bests).toBeFocused();
+    await page.keyboard.press('Enter');
+  }
   await expect(dialog.getByRole('heading',{name:'Three-encounter run',exact:true,level:3})).toBeVisible();
   const winner=dialog.locator('[data-best=run-enemiesKilled]');await expect(winner.locator('summary')).toHaveText('Most enemies killed: 900');
   if(isMobile)await winner.locator('summary').tap();else{await page.keyboard.press('Tab');await expect(winner.locator('summary')).toBeFocused();await page.keyboard.press('Enter');}
@@ -891,4 +904,64 @@ test('main menu: independent audio choices persist without loading music before 
  await activate(settings);
  await expect(music).not.toBeChecked();
  await expect(sfx).toBeChecked();
+});
+
+test('main menu: Bestiary practice returns to the discovered formation without touching saves or records', async ({page,isMobile}, info) => {
+  test.setTimeout(90_000);
+  const activate = (target: Locator) => isMobile ? target.tap() : target.press('Enter');
+  const game = page.locator('#game');
+  const records = page.getByRole('button', { name: 'Hall of Records', exact: true });
+  const summary = page.getByText('Bestiary · Practice battles', { exact: true });
+  const fight = page.getByRole('link', { name: /Practice: Hobgoblin Formation.*Hobgoblin Warrior, Hobgoblin Warrior/ });
+  const back = page.getByRole('link', { name: 'Back to Bestiary' });
+  const stored = () => page.evaluate(() => ({...localStorage}));
+  await page.goto('./?practice=hobgoblin_formation_v1');
+  await expect(page.getByRole('alert')).toContainText('Practice unavailable');
+  await expect(page.locator('canvas')).toHaveCount(0);
+  await activate(back);
+  await expect(page.getByText(/Meet opponents in a dungeon/)).toBeVisible();
+  const fixture = hobgoblinDungeonBoundary();
+  await openSavedDungeon(page, fixture.entry);
+  await expect(game).toHaveAttribute('data-phase', 'player');
+  await activate(page.getByRole('link', { name: 'Main menu', exact: true }));
+  await expect(records).toBeVisible();
+  await page.evaluate(values => { for (const [key,value] of Object.entries(values)) localStorage.setItem(key, value); }, {
+    [RUN_STORAGE_KEYS.primary]: menuFixture('run'),
+    [BATTLE_STORAGE_KEYS.primary]: menuFixture('battle'),
+    [RUN_RECORD_KEYS.primary]: encodeRunRecords(emptyRunRecords())!,
+    'tactics-guru:account:offline:/:test:session:ranked:v1:observer:example': 'unrelated journal',
+    'tactics-guru:combat-pace': '{"version":1,"pace":"fast"}',
+  });
+  const before = await stored();
+  await activate(records);
+  await activate(summary);
+  await expect(page.getByRole('link', { name: /^Practice:/ })).toHaveCount(1);
+  await expect(fight).toBeVisible();
+  await page.screenshot({path:info.outputPath('bestiary.png')});
+  await activate(fight);
+  await expect(game).toHaveAttribute('data-phase', 'player');
+  const first = (await readSession(page)).state;
+  expect(first.units.filter(unit=>unit.side==='enemy').map(unit=>unit.defId)).toEqual(['hobgoblin_warrior','hobgoblin_warrior']);
+  await page.screenshot({path:info.outputPath('practice.png')});
+  await endTurn(page, selector => activate(page.locator(selector)));
+  await expect.poll(async () => (await readSession(page)).state.commandCount).toBeGreaterThan(first.commandCount);
+  await page.reload();
+  await expect(game).toHaveAttribute('data-phase', 'player');
+  expect((await readSession(page)).state).toEqual(first);
+  expect(await stored()).toEqual(before);
+  await activate(back);
+  await expect(fight).toBeFocused();
+  expect(await stored()).toEqual(before);
+  if (!isMobile) {
+    await activate(fight);
+    await expect(game).toHaveAttribute('data-phase', 'player');
+    for (let turn = 0; turn < 100; turn++) {
+      await expect(game).toHaveAttribute('data-phase', /^(player|ended)$/);
+      if ((await readSession(page)).phase === 'ended') break;
+      await endTurn(page, selector => activate(page.locator(selector)));
+    }
+    await activate(page.getByRole('button', {name:'Back to Bestiary'}));
+    await expect(fight).toBeFocused();
+    expect(await stored()).toEqual(before);
+  }
 });

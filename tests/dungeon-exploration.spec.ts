@@ -12,6 +12,8 @@ import { VAULT_DUNGEON_SLOT } from '../src/domain/dungeonEncounters';
 import { dungeonContent } from '../src/content/dungeon';
 import { canonical } from '../src/domain/contentIdentity';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
+import { ACCOUNT_INVENTORY_KEYS } from '../src/persistence/accountStorage';
+import { encodeAccountInventory } from '../src/domain/accountInventory';
 import { endTurn, battleTool, readSession,playCommand } from './helpers/battlePolicy';
 import { installRailControls } from './helpers/forceRailControls';
 import { playerDecision } from './helpers/playerPolicy';
@@ -1595,4 +1597,90 @@ test('Guardian-first reward, map and encounter state survive claim and reload at
  await page.reload();await expectDungeonResumed(page);await checkMap();
  await expect(rewardPanel).toHaveCount(0);
  await expect(accessibleMap).toHaveAccessibleDescription(/Guardian · Goblins at row \d+, column \d+\. Cleared\./);
+});
+
+test('overworld materials: inventory and codex are read-only and return focus to the launcher', async ({ page, isMobile }) => {
+ const activate = (control: Locator) => isMobile ? control.tap() : control.press('Enter');
+ if (!isMobile) await page.setViewportSize({ width: 1280, height: 800 });
+ await page.goto('./');
+ await activate(page.getByRole('button', { name: 'New Game', exact: true }));
+ const launcher = page.getByRole('button', { name: 'Materials', exact: true });
+ await expect(launcher).toBeVisible();
+ const launchBox = (await launcher.boundingBox())!;
+ expect(Math.min(launchBox.width, launchBox.height)).toBeGreaterThanOrEqual(44);
+ await expectDungeonMovementVisible(page);
+ const before = await dungeonSnapshot(page);
+ const dialog = page.getByRole('dialog', { name: 'Materials' });
+ const close = dialog.getByRole('button', { name: 'Close' });
+ const codex = dialog.getByRole('button', { name: 'Codex' });
+ const inventory = dialog.getByRole('button', { name: 'Inventory' });
+ await activate(launcher);
+ await expect(dialog.getByRole('status')).toHaveText('No materials owned yet.');
+ await activate(close);
+ await expect(launcher).toBeFocused();
+
+ // Seed the real account provider after dismissal; reopening must refresh the snapshot.
+ const text = encodeAccountInventory({ pickups: [], materials: [
+  { materialId: 'material:forest-spirit-moss', quantity: 99 },
+  { materialId: 'material:leather-scrap', quantity: 2 },
+ ] });
+ if (!text) throw Error('Invalid materials fixture');
+ await page.evaluate(({ key, text }) => localStorage.setItem(key, text), { key: ACCOUNT_INVENTORY_KEYS.primary, text });
+ await activate(launcher);
+ await expect(dialog.getByRole('listitem')).toHaveCount(2);
+ await expect(dialog.getByRole('heading', { level: 3 })).toHaveText(['Universal', 'Forest']);
+ const moss = dialog.getByRole('listitem').filter({ hasText: 'Spirit Moss' });
+ await expect(moss).toContainText('Rare · Owned');
+ await expect(moss).toContainText('99 / 99');
+ await activate(codex);
+ const list = dialog.getByRole('region', { name: 'Codex' });
+ await expect(codex).toHaveAttribute('aria-pressed', 'true');
+ const missing = list.getByRole('listitem').filter({ hasText: 'Arcane Dust' });
+ await expect(missing).toContainText('Not owned');
+ await expect(missing).toContainText('0 / 99');
+ if (!isMobile) {
+  await page.keyboard.press('Tab');
+  await expect(list).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('End');
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+ } else {
+  await page.setViewportSize(page.viewportSize()!.width < 500 ? { width: 320, height: 568 } : { width: 568, height: 320 });
+ }
+ const last = list.getByRole('list', { name: 'Shattered Citadel' }).getByRole('listitem').filter({ hasText: 'Sigil Fragment' });
+ await last.scrollIntoViewIfNeeded();
+ await expect(last).toBeInViewport({ ratio: 1 });
+ await expect(list.getByRole('heading', { name: 'Shattered Citadel' })).toBeInViewport({ ratio: 1 });
+ for (const control of [inventory, codex, close]) {
+  await expect(control).toBeInViewport({ ratio: 1 });
+  const box = (await control.boundingBox())!;
+  expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+ }
+ expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+ await page.screenshot({ path: test.info().outputPath('materials-codex.png') });
+ await activate(inventory);
+ await expect(dialog.getByRole('listitem')).toHaveCount(2);
+ if (isMobile) await close.tap(); else await page.keyboard.press('Escape');
+ await expect(launcher).toBeFocused();
+ expectSameProgress(await dungeonSnapshot(page), before);
+ expect(await page.evaluate(keys => [localStorage.getItem(keys.primary), localStorage.getItem(keys.backup), localStorage.getItem(keys.receiptFence)], ACCOUNT_INVENTORY_KEYS)).toEqual([text, null, null]);
+});
+
+test('overworld materials: testing and tutorial do not access material storage', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page }) => {
+ await page.addInitScript(keys => {
+  const report = (key: string) => {
+   if (key === keys.primary || key === keys.backup || key === keys.receiptFence) document.documentElement.dataset.inventoryAccess = 'true';
+  };
+  const { getItem, setItem, removeItem } = Storage.prototype;
+  Storage.prototype.getItem = function(key) { report(key); return getItem.call(this, key); };
+  Storage.prototype.setItem = function(key, value) { report(key); setItem.call(this, key, value); };
+  Storage.prototype.removeItem = function(key) { report(key); removeItem.call(this, key); };
+ }, ACCOUNT_INVENTORY_KEYS);
+ for (const url of ['./dungeon', './?game=dungeon&tutorial=1']) {
+  await page.goto(url);
+  await expect(page.locator('#dungeon-map')).toBeVisible();
+  await openDungeonInventory(page);
+  await expect(page.getByRole('button', { name: 'Materials' })).toHaveCount(0);
+  expect(await page.locator('html').getAttribute('data-inventory-access')).toBeNull();
+ }
 });

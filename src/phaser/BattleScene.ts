@@ -2,7 +2,7 @@ import { DIMENSION_DOOR, scopedDimensionDoorProfile } from '../domain/dimensionD
 import { CONE_OF_COLD, scopedConeOfColdProfile } from '../domain/coneOfCold';
 import { playSpringAttack, springAttackFrames } from './springAttackPlayback';
 import { showSpringAttackReview } from '../ui/springAttackReview';
-import { routeHref } from '../app/routes';
+import { bestiaryHref, routeHref } from '../app/routes';
 import { testingProgress } from '../ui/testingProgress';
 import { enemyThreats, type Threat } from '../domain/threat';
 import { progressionLabel } from '../domain/progression';
@@ -13,6 +13,7 @@ import type { AbilityId, CellPosition, ContentCatalog, MapId } from '../content/
 import { BattleSession, type Presentation } from '../app/BattleSession';
 import { previewMove, previewMovement } from '../domain/grid';
 import { measurements, setBattleAudioDiagnostics } from '../diagnostics/browser';
+import type { BattleState } from '../domain/types';
 import type { Point, BoardRegion } from '../geometry/iso';
 import { BattleHud, spikeGrowthNotice, unitFeedback } from '../ui/hud';
 import { BattleDialogs } from '../ui/dialogs';
@@ -26,7 +27,7 @@ import { BattleSelection, selectableSpecials } from '../ui/battleSelection';
 import { activeSolidFogCast, SOLID_FOG, solidFogSlotsRemaining, scopedSolidFogProfile } from '../domain/solidFog';
 import { activeIceStormCells, ICE_STORM, scopedIceStormProfile } from '../domain/iceStorm';
 import { FIREBALL, scopedFireballProfile } from '../domain/fireball';
-import { BATTLE_KEYS, friendlyFire, spikeCrossingWarning } from '../ui/battleActions';
+import { BATTLE_KEYS, friendlyFire, spikeCrossingWarning, terrainHazardWarning, terrainEndTurnWarning } from '../ui/battleActions';
 import { BattleRadial, clientPointFromCanvas } from '../ui/battleRadial';
 import { resolveCombatControlsSkin, watchCombatControls, type CombatSkin } from '../ui/combatControls';
 import { lightHaptic, type RadialSliceId } from '../ui/radialGesture';
@@ -56,6 +57,7 @@ function focusBattlePanel(): void {
 export interface BattleVariant {
   readonly catalog: unknown;
   readonly mapId: MapId;
+  readonly practice?: { readonly id: string; readonly initial: BattleState };
   readonly style?: BoardStyle & { readonly background?: string };
 }
 export class BattleScene extends Phaser.Scene {
@@ -84,17 +86,26 @@ export class BattleScene extends Phaser.Scene {
     let modalTransition=()=>{};
     const dialogs=new BattleDialogs(()=>modalTransition(),()=>this.requestRestart(),focusBattlePanel);
     const outcomeKey=crypto.randomUUID();
-    const session=new BattleSession(catalog,this.variant?.mapId??FIRST_BATTLE_MAP_ID,this.testingSeed,()=>{
-      if(session.state.outcome!=='ongoing')track('battle_outcome',{route:'battle',phase:'ended',outcome:session.state.outcome==='playerWin'?'victory':'defeat'},outcomeKey);
-    });
-    track('battle_started',{route:'battle',phase:session.phase});
+    const practice=this.variant?.practice;
+    const session=practice ? new BattleSession(catalog,practice.initial,practice.initial.seed,undefined,true)
+      : new BattleSession(catalog,this.variant?.mapId??FIRST_BATTLE_MAP_ID,this.testingSeed,()=>{
+        if(session.state.outcome!=='ongoing')track('battle_outcome',{route:'battle',phase:'ended',outcome:session.state.outcome==='playerWin'?'victory':'defeat'},outcomeKey);
+      });
+    if(!practice)track('battle_started',{route:'battle',phase:session.phase});
     const tools=document.querySelector<HTMLElement>('#battle-persistence')!;
     const notice=testingProgress('battle');
-    const menu=menuReturnLink();tools.hidden=false;tools.replaceChildren(notice,menu);
+    const menu=menuReturnLink();
+    if(practice) {
+      notice.textContent='Practice only. No rewards or scores. Reload starts over.';
+      menu.textContent='Back to Bestiary';
+      menu.href=bestiaryHref(practice.id,import.meta.env.BASE_URL);
+    }
+    tools.hidden=false;tools.replaceChildren(notice,menu);
     this.restartAction=()=>{
       if(dialogs.open)return;
       const restart = () => {
-        this.testingSeed=(this.testingSeed+1)>>>0;this.status('loading');this.scene.restart();
+        if(!practice)this.testingSeed=(this.testingSeed+1)>>>0;
+        this.status('loading');this.scene.restart();
       };
       if (this.variant || location.pathname.replace(/\/+$/, '') !== routeHref('menu',import.meta.env.BASE_URL).replace(/\/+$/, '') ||
         new URLSearchParams(location.search).get('game') !== 'battle' || session.phase === 'ended') {
@@ -200,7 +211,7 @@ export class BattleScene extends Phaser.Scene {
         } else {
           dialogs.showChoices(clip.title, 'Battle complete. Restart for a fresh battle.', [
             { id: 'dialog-restart', label: 'Restart battle', run: () => this.requestRestart() },
-            ...(returnToMenu ? [{ id: 'save-main-menu', label: 'Main menu', run: returnToMenu }] : []),
+            ...(returnToMenu ? [{ id: 'save-main-menu', label: this.variant?.practice ? 'Back to Bestiary' : 'Main menu', run: returnToMenu }] : []),
           ], () => {});
         }
       }
@@ -364,6 +375,8 @@ ${selection.message}`,[
         return;
       }
       const crossing=command?spikeCrossingWarning(session,command):'';
+      const hazard=command?terrainHazardWarning(session,command):'';
+      const warning=[crossing,hazard].filter(Boolean).join(' ');
       // Radial gestures otherwise commit immediately. Ground actions with a footprint
       // or turn-ending effect require review even on empty ground.
       const door=command?.type==='useAbility' && command.abilityId===DIMENSION_DOOR.id && scopedDimensionDoorProfile(catalog);
@@ -374,16 +387,16 @@ ${selection.message}`,[
         command.abilityId===ICE_STORM.id && scopedIceStormProfile(catalog) ? 'Ice Storm' :
         command.abilityId===SOLID_FOG.id && scopedSolidFogProfile(catalog) ? 'Solid Fog' : null);
       const friendly=command && friendlyFire(session,command);
-      if(crossing || friendly || area){
+      if(warning || friendly || area){
         const railTarget=skin==='rail'?hud.target:null;
         const cancelFriendlyAction=()=>{
           if(!railTarget){cancel();return;}
           selection.selectCell(null);
           refresh();
         };
-        dialogs.showChoices(crossing?'Cross Spike Growth?':friendly?'Friendly fire?':`Cast ${area}?`,crossing || selection.message,[
+        dialogs.showChoices(crossing && !hazard ? 'Cross Spike Growth?' : warning ? 'Cross hazardous terrain?' : friendly ? 'Friendly fire?' : `Cast ${area}?`,warning || selection.message,[
           {id:'battle-friendly-cancel',label:'Cancel',run:cancelFriendlyAction},
-          {id:'battle-friendly-confirm',label:crossing?'Confirm hazardous move':area?`Cast ${area}`:'Confirm friendly action',run:accept},
+          {id:'battle-friendly-confirm',label:warning?'Confirm hazardous move':area?`Cast ${area}`:'Confirm friendly action',run:accept},
         ],cancelFriendlyAction,railTarget?{returnFocus:()=>railTarget}:door?{returnFocus:()=>canvas}:{});
       }else accept();
     };
@@ -451,10 +464,11 @@ ${selection.message}`,[
         };
         const movement = hasMoved ? null : previewMovement(reviewed, id, catalog);
         const canMove = movement?.ok && movement.cells.some(cell => cell.cost > 0);
-        if(!canMove && hasActed){accept();return;}
-        const remaining = !canMove ? 'has not acted' : hasActed ? 'still has movement' : 'still has movement and has not acted';
+        const hazard=terrainEndTurnWarning(session);
+        if(!canMove && hasActed && !hazard){accept();return;}
+        const remaining = !canMove ? hasActed ? '' : 'has not acted' : hasActed ? 'still has movement' : 'still has movement and has not acted';
         keepRadialDuringDialog=radial.mode==='tap';
-        dialogs.showChoices('End Turn?', `This unit ${remaining}. End turn anyway?`, [
+        dialogs.showChoices('End Turn?', [hazard,remaining ? `This unit ${remaining}. End turn anyway?` : 'End turn anyway?'].filter(Boolean).join(' '), [
           {id:'battle-end-turn-cancel',label:'Cancel',run:releaseRadial},
           {id:'battle-end-turn-confirm',label:'End Turn',run:accept},
         ],releaseRadial);

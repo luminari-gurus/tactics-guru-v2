@@ -8,8 +8,12 @@ export const generatedBattlefieldSources = {
   'wetlands-v1': { kind: 'generated', biome: 'wetlands', generatorVersion: 1, profileVersion: 'wetlands-v1' },
   'underdeep-caverns-v1': { kind: 'generated', biome: 'underdeep-caverns', generatorVersion: 1, profileVersion: 'underdeep-caverns-v1' },
   'quarry-v1': { kind: 'generated', biome: 'quarry', generatorVersion: 1, profileVersion: 'quarry-v1' },
+  // Hazard-bearing opt-in profiles (issue #171 PR 4): Quarry spike beds and
+  // Ember Wastes lava fords. Distinct prefixes keep v1 map identities stable.
+  'quarry-v2': { kind: 'generated', biome: 'quarry', generatorVersion: 1, profileVersion: 'quarry-v2' },
   'graveyard-v1': { kind: 'generated', biome: 'graveyard', generatorVersion: 1, profileVersion: 'graveyard-v1' },
   'ember-wastes-v1': { kind: 'generated', biome: 'ember-wastes', generatorVersion: 1, profileVersion: 'ember-wastes-v1' },
+  'ember-wastes-v2': { kind: 'generated', biome: 'ember-wastes', generatorVersion: 1, profileVersion: 'ember-wastes-v2' },
   'winter-tundra-v1': { kind: 'generated', biome: 'winter-tundra', generatorVersion: 1, profileVersion: 'winter-tundra-v1' },
   'storm-coast-v1': { kind: 'generated', biome: 'storm-coast', generatorVersion: 1, profileVersion: 'storm-coast-v1' },
   'shattered-citadel-v1': { kind: 'generated', biome: 'shattered-citadel', generatorVersion: 1, profileVersion: 'shattered-citadel-v1' },
@@ -29,8 +33,10 @@ const generatedMapPrefixes = {
   'wetlands-v1': 'wetlands_',
   'underdeep-caverns-v1': 'underdeep_caverns_',
   'quarry-v1': 'quarry_',
+  'quarry-v2': 'quarry_v2_',
   'graveyard-v1': 'graveyard_',
   'ember-wastes-v1': 'ember_wastes_',
+  'ember-wastes-v2': 'ember_wastes_v2_',
   'winter-tundra-v1': 'winter_tundra_',
   'storm-coast-v1': 'storm_coast_',
   'shattered-citadel-v1': 'shattered_citadel_',

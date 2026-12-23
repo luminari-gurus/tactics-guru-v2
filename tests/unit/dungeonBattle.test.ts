@@ -20,7 +20,7 @@ import { playerDecision } from '../helpers/playerPolicy';
 import { encodeDungeon,decodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { dungeonContent } from '../../src/content/dungeon';
 import { dispatch, replayCommandSequence } from '../../src/domain/turns';
-import { EXPANDED_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
+import { BERSERKER_ENCOUNTER_POLICY, HAZARD_ENCOUNTER_POLICY, EXPANDED_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY, MAGE_ARMOR_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { freshExploration } from '../../src/domain/exploration';
 import { createDungeonStorage, DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
 
@@ -65,8 +65,8 @@ it.each([false, true])('settles recovery once with the victory reward (ground lo
 });
 
 it.each([
-  ['new local', () => freshLocalDungeon('recovery', 3), [15, 1, 1]],
-  ['prior local', (): DungeonState => ({ ...freshLocalDungeon('recovery', 3), victoryRecovery: SURVIVOR_VICTORY_RECOVERY }), [15, 0, 0]],
+  ['revive-at-one', (): DungeonState => ({ ...freshDungeon('recovery', 3, BERSERKER_ENCOUNTER_POLICY, true), victoryRecovery: DUNGEON_VICTORY_RECOVERY }), [15, 1, 1]],
+  ['survivor-only', (): DungeonState => ({ ...freshDungeon('recovery', 3, BERSERKER_ENCOUNTER_POLICY, true), victoryRecovery: SURVIVOR_VICTORY_RECOVERY }), [15, 0, 0]],
   [rankedDungeonV1.id, () => freshDungeon('recovery', 3, rankedDungeonV1.encounterPolicy, true), [13, 0, 0]],
   [rankedDungeonV2.id, () => freshDungeon('recovery', 3, rankedDungeonV2.encounterPolicy, true), [13, 0, 0]],
 ] as const)('preserves %s settlement across reload when Ranger and Mage fall', (_name, create, expectedHp) => {
@@ -75,7 +75,9 @@ it.each([
   const savedBattle = encodeDungeon(fixture.snapshot);
   assert(savedBattle.ok);
   const entry = checkedDungeon(decodeDungeon(savedBattle.text));
-  const win = dispatch(entry.activeBattle!, fixture.command, dungeonBattle(entry)!.catalog);
+  const { catalog } = dungeonBattle(entry)!;
+  expect(catalog.heroes.mage.stats.armorClass).toBe(11);
+  const win = dispatch(entry.activeBattle!, fixture.command, catalog);
   assert(win.ok && win.state.outcome === 'playerWin');
   expect(win.state.units.filter(unit => unit.side === 'player').map(unit => unit.hp)).toEqual([13, 0, 0]);
   const settled = checkedDungeon(acceptDungeonBattle(entry, win.state));
@@ -85,6 +87,38 @@ it.each([
   expect(restored).toEqual(settled);
   expect(restored.party.map(hero => hero.hp)).toEqual(expectedHp);
   expect(restored.party.map(hero => hero.xp)).toEqual([30, 0, 0]);
+});
+
+it('keeps a local Mage standing for XP without changing a saved v10 fight on the same seed', () => {
+  const local = freshLocalDungeon('mage-armor', 2);
+  const prior: DungeonState = { ...freshDungeon(local.id, local.seed, HAZARD_ENCOUNTER_POLICY, true), victoryRecovery: DUNGEON_VICTORY_RECOVERY };
+  expect(local.encounterPolicy).toBe(MAGE_ARMOR_ENCOUNTER_POLICY);
+  const finish = (start: DungeonState, armor: number) => {
+    const fixture = dungeonVictoryBoundary(start.seed, 0, true, start);
+    assert(fixture);
+    const save = encodeDungeon(fixture.snapshot);
+    assert(save.ok);
+    const entry = checkedDungeon(decodeDungeon(save.text));
+    const { catalog } = dungeonBattle(entry)!;
+    expect(catalog.heroes.mage.stats).toMatchObject({ maxHp: 11, armorClass: armor });
+    const win = dispatch(entry.activeBattle!, fixture.command, catalog);
+    assert(win.ok && win.state.outcome === 'playerWin');
+    return checkedDungeon(acceptDungeonBattle(entry, win.state));
+  };
+  const current = finish(local, 13), old = finish(prior, 11);
+  expect(current.party.slice(0, 2)).toEqual(old.party.slice(0, 2));
+  expect(old.party[2]).toMatchObject({ heroId: 'mage', hp: 1, xp: 0 });
+  expect(current.party[2]).toMatchObject({ heroId: 'mage', hp: 8, xp: 30 });
+
+  const loot = current.floors[0].loot![0];
+  expect(loot.itemId).toBe('item:warding_charm');
+  const collected = checkedDungeon(stepDungeon(current, { id: current.id, revision: current.revision, depth: 1, destination: loot.cell }));
+  const equipped = checkedDungeon(dungeonItem(collected, { ...dungeonBoundary(collected), type: 'equipItem',
+    heroId: 'mage', slot: 'charm', instanceId: collected.ownership.equipment[0].instanceId }));
+  const next = walkWitness(equipped);
+  const saved = encodeDungeon(next);
+  assert(saved.ok);
+  expect(dungeonBattle(checkedDungeon(decodeDungeon(saved.text)))!.catalog.heroes.mage.stats.armorClass).toBe(14);
 });
 
 it.each([5, 42])('settles the final Dungeon victory after resolving progression for seed %s', seed => {
