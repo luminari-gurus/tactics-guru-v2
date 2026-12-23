@@ -1,8 +1,9 @@
+import { rosterName } from './rosterName';
 import { leaderboardAccess, leaderboardConfiguredForBrowser } from '../accounts/leaderboardFlag';
 import { inspectMenuSave } from '../app/menuSaves';
 import { RunHistory } from '../app/RunHistory';
 import { readRunRecord, type RunRecord } from '../domain/runRecords';
-import { dungeonTutorialHref, menuGameHref, otherModeHref } from '../app/routes';
+import { bestiaryHref, practiceHref, dungeonTutorialHref, menuGameHref, otherModeHref } from '../app/routes';
 import { createDungeonStorage, resumableDungeonSlot } from '../persistence/dungeonStorage';
 import { captureMenuDungeonReview } from '../app/newDungeonEntry';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
@@ -27,6 +28,37 @@ export const menuDefinition = [
 ] as const;
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   const node = document.createElement(tag); if (text) node.textContent = text; return node;
+}
+function bestiaryPanel(returnTo?: string) {
+  const bestiary = element('details');
+  bestiary.className = 'bestiary';
+  const summary = element('summary', 'Bestiary · Practice battles');
+  const choices = element('div');
+  bestiary.append(summary, choices);
+  bestiary.ontoggle = async () => {
+    if (!bestiary.open) return;
+    choices.replaceChildren(element('p', 'Loading opponents…'));
+    try {
+      const { discoveredOpponents } = await import('../app/bestiary');
+      if (!bestiary.isConnected || !bestiary.open) return;
+      const entries = discoveredOpponents();
+      choices.replaceChildren(element('p', !entries ? 'Bestiary storage unavailable on this device.'
+        : !entries.length ? 'Meet opponents in a dungeon to unlock practice on this device.'
+        : 'Fresh level-one party. No saves, rewards or scores. Reload starts over.'));
+      for (const { id, enemies } of entries ?? []) {
+        const link = element('a');
+        const title = rosterName(id.replace(/_v\d+$/, ''));
+        link.append(element('strong', `Practice: ${title}`), element('span', enemies.map(rosterName).join(', ')));
+        link.href = practiceHref(id, import.meta.env.BASE_URL);
+        link.onclick = () => window.history.replaceState(window.history.state, '', bestiaryHref(id, import.meta.env.BASE_URL));
+        choices.append(link);
+        if (id === returnTo) link.focus();
+      }
+      returnTo = undefined;
+    } catch { choices.replaceChildren(element('p', 'Could not load the Bestiary. Close and reopen to retry.')); }
+  };
+  bestiary.open = returnTo !== undefined;
+  return bestiary;
 }
 const pendingDefeatPrefix = 'tactics-guru:pending-defeat-history:';
 function retryDefeatHistory(history: RunHistory, record: RunRecord | null) {
@@ -138,7 +170,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       void retryFinishes?.();
     });
   }
-  function showRecords(callback?: AccountCallback) {
+  function showRecords(callback?: AccountCallback, returnTo?: string) {
     show('Hall of Records', () => {
       dialog.classList.add('records-dialog');
       const device = element('section');
@@ -193,6 +225,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       });
       body.append(tabs, local, global);
       device.append(element('h3', 'Device records'));
+      device.append(bestiaryPanel(returnTo));
       local.append(device);
       select(callback ? 1 : 0);
       const recoverRanked = element('button', 'Recover ranked start');
@@ -368,9 +401,11 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       actions.append(newGame,records);body.append(actions);
     });
   }
-  if (accountCallback) {
+  const bestiaryId = /^#bestiary=([a-z][a-z0-9_]{0,47})$/.exec(location.hash)?.[1];
+  if (accountCallback || (bestiaryId && !record)) {
     buttons.get('records')?.focus();
-    showRecords(accountCallback);
+    showRecords(accountCallback ?? undefined, accountCallback ? undefined : bestiaryId);
+    if (bestiaryId) history.replaceState(history.state, '', location.pathname + location.search);
   }
   for (const event of ['focus', 'pageshow', 'storage']) window.addEventListener(event, refresh);
   document.addEventListener('keydown', event => {

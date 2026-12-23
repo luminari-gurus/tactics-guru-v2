@@ -9,7 +9,9 @@ explicitly selected E2E journeys. It validates content
 and types once before bundling. `npm run test:pr -- --list` shows the browser list;
 `npm run test:pr -- <filters>` runs focused browser feedback after a successful build.
 The command records per-stage logs, unit/browser JSON and a source-bound summary
-under `verification-receipts/pr/`. Failures stop the command before dependent work.
+under `verification-receipts/pr/`. Units and leaderboard integration run concurrently
+after tooling. Both must pass before typechecking, build checks and browser journeys.
+A failure cancels the sibling process and waits for cleanup.
 Owned-process cleanup uses the existing timing runner, including on interruption.
 
 The self-hosted `PR verification` workflow has a ten-minute **active job** budget,
@@ -211,8 +213,7 @@ PR readiness selects the applicable rows under the change matrix.
 | Performance capture | `npm run measure:fit` | Isolated production proof-scene collector; this is not a substitute for runtime budget assertions in browser tests. Required for affected performance work and release qualification, not every docs/UI-copy edit. |
 
 The broad Chromium matrix covers `dungeon.spec.ts`, `dungeon-exploration.spec.ts`,
-`dungeon-lifecycle.spec.ts`, `dungeon-loot.spec.ts`, `dungeon-materials.spec.ts` (desktop; WebKit portrait via the
-exploration config), the Dungeon Guarded and
+`dungeon-lifecycle.spec.ts`, `dungeon-loot.spec.ts`, the Dungeon Guarded and
 Chromium BFCache history cases, main menu, and public asset paths. Run the separate
 extended configs for the full character progression journeys. Record meaningful
 engine and input skips so each assertion can be verified on its owning profile.

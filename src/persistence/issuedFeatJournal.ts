@@ -1,0 +1,209 @@
+import type { DungeonState } from '../domain/dungeon';
+import { decodeDungeon, utf8Bytes } from '../domain/dungeonSaveEnvelope';
+import { rankedInputLimits, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
+import { issuedRankedDungeonFeats, rankedDungeonFeatsL10 } from '../domain/rankedDungeonFeatPolicy';
+import { issuedDecision, issuedEncounterEntry } from '../domain/issuedDungeonEncounter';
+import { replayFirstRankedProgress, replaySecondRankedCombat } from '../domain/rankedDungeonReplay';
+import { hasShape, isDenseArray } from '../domain/validation';
+import type { RunStorageAccess } from './runStorage';
+import { isDungeonEnded } from './dungeonEndReceipt';
+import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from './dungeonStorage';
+import type { PlayerAccount } from '../accounts/playerAccount';
+import { digest, issuedCommitKey, rankedOwnerPrefix } from './rankedDungeonCapture';
+
+const secondWind = 'class-feat:fighter:second-wind';
+const choice = { type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: secondWind } as const;
+
+/** Synthetic codec only. A committed first-victory journal may include one
+ * Second Wind pick followed by one complete encounter. Never consume a staged local pick or a supplied party. */
+export function replayIssuedFeatJournal(text: string, owner: string, now: number) {
+  if (text.length > rankedInputLimits.bytes || utf8Bytes(text) > rankedInputLimits.bytes) return null;
+  let journal: unknown;
+  try { journal = JSON.parse(text); } catch { return null; }
+  if (!hasShape(journal, ['admission', 'head', 'chunks']) ||
+      !hasShape(journal.head, ['digest', 'through']) ||
+      !isDenseArray(journal.chunks, rankedInputLimits.inputs)) return null;
+  const issued = issuedRankedDungeonFeats(journal.admission, owner, now);
+  if (!issued) return null;
+  const { runId, seed, policy } = issued;
+  const inputs: unknown[] = [];
+  for (const chunk of journal.chunks) {
+    if (!hasShape(chunk, ['runId', 'from', 'inputs']) || chunk.runId !== runId || chunk.from !== inputs.length ||
+        !isDenseArray(chunk.inputs, rankedInputLimits.chunk) || !chunk.inputs.length) return null;
+    inputs.push(...chunk.inputs);
+    if (inputs.length > rankedInputLimits.inputs) return null;
+  }
+  const through = inputs.length;
+  if (journal.head.through !== through) return null;
+  const index = inputs.findIndex(input => hasShape(input, Object.keys(choice)) &&
+    Object.entries(choice).every(([key, value]) => input[key] === value));
+  const chosen = index >= 0;
+  const progress = replayFirstRankedProgress(runId, seed, rankedDungeonFeatsL10, chosen ? inputs.slice(0, index) : inputs);
+  if (!progress) return null;
+  const victory = progress.dungeon;
+  const fighter = victory.party.find(hero => hero.heroId === 'fighter');
+  if (!fighter) return null;
+  const review = policy.fighter(fighter.xp, chosen ? secondWind : undefined);
+  if (!review) return null;
+  const next = { ...victory, revision: victory.revision + 1 };
+  let state = chosen ? next : victory;
+  const continued = chosen && index + 1 < through;
+  if (continued) {
+    const cells: number[] = [], decisions: unknown[] = [];
+    for (const input of inputs.slice(index + 1)) {
+      if (!decisions.length && hasShape(input, ['type', 'destination']) && input.type === 'walk' &&
+          typeof input.destination === 'number' && Number.isSafeInteger(input.destination)) cells.push(input.destination);
+      else if (hasShape(input, ['type', 'decision']) && input.type === 'combat' && issuedDecision(input.decision))
+        decisions.push(input.decision);
+      else return null;
+    }
+    const entry = issuedEncounterEntry(next, cells, secondWind);
+    const resolved = entry && replaySecondRankedCombat(progress, entry, decisions);
+    if (!resolved) return null;
+    state = resolved;
+  }
+  if (journal.head.digest !== digest(state)) return null;
+  const { admission, chunks } = journal;
+  const earnedXp = fighter.xp;
+  const head = { through: through + 1, digest: digest(next) };
+  return {
+    state, review, selectedCheckpoint: continued ? next : null,
+    // Return proposed bytes only. A paired primary/journal writer is separate.
+    appendEncounter(at: number, suffix: readonly RankedDungeonInput[], expectedDigest: string): { text: string; state: DungeonState } | null {
+      if (!chosen || continued || at < now || !suffix.length || through + suffix.length > rankedInputLimits.inputs) return null;
+      const updated = [...chunks];
+      for (let i = 0; i < suffix.length; i += rankedInputLimits.chunk) {
+        updated.push({ runId, from: through + i, inputs: suffix.slice(i, i + rankedInputLimits.chunk) });
+      }
+      const head = { through: through + suffix.length, digest: expectedDigest };
+      const proposed = JSON.stringify({ admission, head, chunks: updated });
+      const verified = replayIssuedFeatJournal(proposed, owner, at);
+      if (!verified) return null;
+      if (verified.state.phase !== 'defeat') return { text: proposed, state: verified.state };
+      // Keep feat inputs in their own codec. The legacy group encoder cannot represent picks.
+      const finish = { at, status: 'pending', replay: proposed };
+      const text = JSON.stringify({ admission, head, chunks: [], finish });
+      return utf8Bytes(text) <= rankedInputLimits.bytes ? { text, state: verified.state } : null;
+    },
+    appendSecondWind(at: number) {
+      // The offer may have been left open until the issued attempt expired.
+      if (chosen || through === rankedInputLimits.inputs || at < now) return null;
+      const current = issuedRankedDungeonFeats(admission, owner, at);
+      if (!current?.policy.fighter(earnedXp, secondWind)?.pick) return null;
+      const updated = JSON.stringify({ admission, head, chunks: [...chunks, { runId, from: through, inputs: [choice] }] });
+      return utf8Bytes(updated) <= rankedInputLimits.bytes ? updated : null;
+    },
+  };
+}
+
+type Owner = Pick<PlayerAccount, 'rankedOwner' | 'rankedNamespace'>;
+
+function inspectFinish(storage: RunStorageAccess, account: Owner, runId: string,
+  retry?: { staged: string | null; expected: string }) {
+  const owner = account.rankedOwner;
+  if (!owner || isDungeonEnded(storage, runId)) return null;
+  const key = rankedOwnerPrefix(account.rankedNamespace, owner) + runId;
+  const commitKey = issuedCommitKey(key);
+  const text = storage.getItem(key);
+  const commit = storage.getItem(commitKey);
+  if (!text || utf8Bytes(text) > rankedInputLimits.bytes || (commit !== null && commit !== text)) return null;
+  const journal: unknown = JSON.parse(text);
+  const fields = ['admission', 'head', 'chunks', 'finish'];
+  if ((!hasShape(journal, fields) && !hasShape(journal, [...fields, 'source'])) ||
+      !isDenseArray(journal.chunks, 0) || !hasShape(journal.finish, ['at', 'status', 'replay'])) return null;
+  const { at, status, replay } = journal.finish;
+  if (typeof at !== 'number' || status !== 'pending' || typeof replay !== 'string' ||
+      issuedRankedDungeonFeats(journal.admission, owner, at)?.runId !== runId) return null;
+  // Reject impossible reads and retries before replaying both encounters.
+  // These checks never authorize a write. Recheck the pair after replay and
+  // the live window inside the primary write guard.
+  const { source, admission } = journal;
+  if (retry && (retry.staged !== text || typeof source !== 'string' ||
+      JSON.stringify(admission) !== retry.expected)) return null;
+  if (commit === null) {
+    const primary = storage.getItem(DUNGEON_KEYS.primary);
+    if (!primary) return null;
+    if (retry && primary === source) {
+      const now = Date.now();
+      if (now < at || !issuedRankedDungeonFeats(admission, owner, now)) return null;
+    } else {
+      const saved = decodeDungeon(primary);
+      if (!saved.ok || saved.state.id !== runId || saved.state.phase !== 'defeat') return null;
+    }
+  }
+  const inner = JSON.parse(replay);
+  if (JSON.stringify(inner.admission) !== JSON.stringify(journal.admission) ||
+      JSON.stringify(inner.head) !== JSON.stringify(journal.head)) return null;
+  const verified = replayIssuedFeatJournal(replay, owner, at);
+  if (verified?.state.phase !== 'defeat' || !verified.selectedCheckpoint) return null;
+  if (source !== undefined) {
+    if (typeof source !== 'string') return null;
+    const previous = decodeDungeon(source);
+    if (!previous.ok || digest(previous.state) !== digest(verified.selectedCheckpoint)) return null;
+  } else if (commit !== null) return null;
+  const current = () => account.rankedOwner === owner && rankedOwnerPrefix(account.rankedNamespace, owner) + runId === key &&
+    storage.getItem(key) === text && !isDungeonEnded(storage, runId);
+  const paired = (primary: string | null) => {
+    if (!primary) return false;
+    const saved = decodeDungeon(primary);
+    return saved.ok && saved.state.id === runId && saved.state.phase === 'defeat' &&
+      digest(saved.state) === digest(verified.state) && storage.getItem(DUNGEON_KEYS.primary) === primary;
+  };
+  return { finish: { at, status, replay } as const, commit, commitKey, text, source, admission, owner,
+    state: verified.state, current, paired };
+}
+
+/** Local freeze time never authorizes first submission. Keep pre-commit-format
+ * evidence readable only while the matching terminal save is still present. */
+export function readIssuedFinish(storage: RunStorageAccess, account: Owner, runId: string) {
+  try {
+    const record = inspectFinish(storage, account, runId);
+    if (!record || (record.commit === null && !record.paired(storage.getItem(DUNGEON_KEYS.primary))) ||
+        !record.current() || storage.getItem(record.commitKey) !== record.commit) return null;
+    return record.finish;
+  } catch { return null; }
+}
+
+/** Explicit synthetic retry. Never rewind to an offer or infer a checkpoint
+ * from a backup. A paired defeat may be archived after cutoff, but publishing
+ * a missing primary still requires a currently playable attempt. */
+export function recoverIssuedFinish(account: Owner, runId: string, expectedAdmission: unknown) {
+  const owner = account.rankedOwner;
+  const namespace = account.rankedNamespace;
+  if (!owner) return Promise.resolve(false);
+  let storage: Storage, expected: string, staged: string | null;
+  try {
+    storage = window.localStorage;
+    expected = JSON.stringify(expectedAdmission);
+    staged = storage.getItem(rankedOwnerPrefix(namespace, owner) + runId);
+  } catch { return Promise.resolve(false); }
+  const sameStore = () => window.localStorage === storage && localStorage === storage &&
+    account.rankedOwner === owner && account.rankedNamespace === namespace;
+  return new Promise<boolean>(resolve => serializeBrowserDungeonWrite(() => {
+    try {
+      const record = inspectFinish(storage, account, runId, { staged, expected });
+      if (!record || typeof record.source !== 'string' || !record.current() || !sameStore()) return resolve(false);
+      const { commitKey, text, state, source, admission } = record;
+      if (record.commit !== null) return resolve(storage.getItem(commitKey) === text);
+      const unchanged = () => sameStore() && record.current() && storage.getItem(commitKey) === null;
+      let primary = storage.getItem(DUNGEON_KEYS.primary);
+      if (primary === source) {
+        const previous = decodeDungeon(source);
+        if (!previous.ok || !previous.state.stats || !state.stats) return resolve(false);
+        const saves = createDungeonStorage(() => sameStore() ? storage : null);
+        const pendingMs = saves.tryClockCheckpoint(runId, source);
+        if (pendingMs === undefined) return resolve(false);
+        const activeMs = Math.max(previous.state.stats.activeMs, pendingMs);
+        const next = { ...state, stats: { ...state.stats, activeMs } };
+        const guard = (access: RunStorageAccess) => access === storage && unchanged() &&
+          Date.now() >= record.finish.at && !!issuedRankedDungeonFeats(admission, record.owner, Date.now());
+        if (!saves.save(next, source, undefined, guard).ok) return resolve(false);
+        saves.clearClockCheckpoint();
+        primary = saves.lastSavedText() ?? null;
+      }
+      if (!record.paired(primary) || !unchanged()) return resolve(false);
+      storage.setItem(commitKey, text);
+      resolve(sameStore() && record.current() && storage.getItem(commitKey) === text);
+    } catch { resolve(false); }
+  }, () => resolve(false)));
+}

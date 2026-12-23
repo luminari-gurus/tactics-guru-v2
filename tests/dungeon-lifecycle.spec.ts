@@ -119,7 +119,7 @@ test('dungeon previous-format recovery preserves and exports both original slots
 });
 async function snapshot(page:Page):Promise<DungeonState>{return JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);}
 test('dungeon victory recovery survives a refused save, Continue, and the next encounter', async ({page, isMobile}) => {
- const seed = 64;
+ const seed = 256; // v11: the Ranger finishes at 8 HP and the Mage falls.
  const fixture = dungeonVictoryBoundary(seed, 0, true, freshLocalDungeon('victory-recovery-browser', seed));
  if (!fixture) throw Error('Missing legal local victory fixture');
  const { snapshot: entry, command } = fixture;
@@ -313,7 +313,7 @@ test('legal enemy defeat waits for its save and returns to the menu during a pen
  await expect(page.locator('#main-menu')).toBeVisible();
  await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeDisabled();
  await page.getByRole('button',{name:'Save recovery',exact:true}).click();
- await page.getByRole('link',{name:/^Dungeon/}).click();
+ await page.getByRole('link',{name:'Dungeon',exact:true}).click();
  const recovery=page.getByRole('dialog',{name:'Dungeon save recovery',exact:true});
  await expect(recovery.getByRole('button',{name:'Export primary save',exact:true})).toBeVisible();
  await expect(recovery.getByRole('button',{name:'Continue primary dungeon',exact:true})).toHaveCount(0);

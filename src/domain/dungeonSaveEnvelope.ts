@@ -41,6 +41,8 @@ const materialLootIdentities = Object.fromEntries(Object.entries(craftingBases)
   .map(([recovery, identity]) => [recovery, hashJson({ dungeon: identity, materialLoot: DUNGEON_MATERIAL_LOOT })])) as typeof craftingBases;
 const gatheringIdentities = Object.fromEntries(Object.entries(materialLootIdentities)
   .map(([recovery, identity]) => [recovery, hashJson({ dungeon: identity, gathering: DUNGEON_GATHERING })])) as typeof craftingBases;
+/** Canonical format-22 identity, also used to pin disposable successor fixtures. */
+export const dungeonGatheringSaveIdentity = (recovery: DungeonState['victoryRecovery']) => gatheringIdentities[recovery ?? NO_RECOVERY];
 
 export function requiresFinalRewardSupport(state: DungeonState): boolean {
   return (state.phase === 'reward' && state.floors[state.depth - 1].completed >= 3) ||
@@ -58,6 +60,8 @@ export function encodeDungeonWithState(input: unknown): { ok: true; text: string
   const checked = readDungeon(input);
   if (!checked.ok) return checked;
   const { state } = checked;
+  // F23 is not an admitted local slot format; never strip the rating into F22.
+  if (state.gearRarity !== undefined) return { ok: false, reason: 'incompatible' };
   const draughts = state.activeBattle?.draughts;
   const groundLoot = hasGroundLoot(state);
   const format = state.gathering ? GATHERING_SAVE_FORMAT
@@ -68,7 +72,7 @@ export function encodeDungeonWithState(input: unknown): { ok: true; text: string
     : state.stats ? (hasWallSight(state) ? WALL_SIGHT_STATS_SAVE_FORMAT : STATS_DUNGEON_SAVE_FORMAT)
     : hasWallSight(state) ? (draughts ? WALL_SIGHT_DRAUGHT_SAVE_FORMAT : WALL_SIGHT_DUNGEON_SAVE_FORMAT)
     : draughts ? DRAUGHT_DUNGEON_SAVE_FORMAT : DUNGEON_SAVE_FORMAT;
-  const identity = state.gathering ? gatheringIdentities[state.victoryRecovery ?? NO_RECOVERY]
+  const identity = state.gathering ? dungeonGatheringSaveIdentity(state.victoryRecovery)
     : state.materialLoot ? materialLootIdentities[state.victoryRecovery ?? NO_RECOVERY]
     : state.victoryRecovery ? recoveryIdentities[state.victoryRecovery]
     : groundLoot ? GROUND_LOOT_IDENTITY
@@ -128,6 +132,7 @@ export function decodeDungeon(text: string): DungeonResult {
   try {
     const input: unknown = JSON.parse(text);
     if (!hasShape(input, ['kind','format','identity','payload','digest'])) return { ok: false, reason: 'invalidEnvelope' };
+    if (input.format === 23) return { ok: false, reason: 'incompatible' };
     const previous = input.format === 9 && input.identity === PREVIOUS_IDENTITY;
     const encounterEntry = input.format === ENCOUNTER_ENTRY_SAVE_FORMAT && input.identity === ENCOUNTER_ENTRY_IDENTITY;
     const groundLoot = input.format === GROUND_LOOT_SAVE_FORMAT && input.identity === GROUND_LOOT_IDENTITY;
@@ -159,7 +164,7 @@ export function decodeDungeon(text: string): DungeonResult {
     // Older clients equate the party's cell with the encounter cell. New entry
     // semantics must never be passed off as one of those older formats.
     if (recovery !== read.state.victoryRecovery || materialLoot !== (read.state.materialLoot !== undefined) ||
-        gathering !== (read.state.gathering !== undefined) ||
+        gathering !== (read.state.gathering !== undefined) || read.state.gearRarity !== undefined ||
         !recoveryFamily && (groundLoot !== hasGroundLoot(read.state) || !groundLoot && encounterEntry !== (read.state.encounterEntry !== undefined)))
       return { ok: false, reason: 'incompatible' };
     if (encounterEntry || groundLoot || recoveryFamily) {

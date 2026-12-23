@@ -3,6 +3,7 @@ import '../style.css';
 import { diagnosticsSnapshot, measurements } from '../diagnostics/browser';
 import { mountBattleLayout } from '../ui/battleLayout';
 import { appEntry } from './entry';
+import { bestiaryHref } from './routes';
 
 const container = document.querySelector<HTMLElement>('#game')!;
 const statusLabel = document.querySelector<HTMLElement>('#fit-status')!;
@@ -16,12 +17,15 @@ const qbert = appEntry.route === 'qbert';
 const contentSmoke = !qbert && new URLSearchParams(location.search).get('scene') === 'content-smoke';
 const battle = qbert || (!contentSmoke && new URLSearchParams(location.search).get('scene') !== 'proof');
 if (battle) {
-  const runLink=document.createElement('a');runLink.href=`${import.meta.env.BASE_URL}run`;runLink.textContent='Play three-encounter run';runLink.className='run-entry-link';
-  document.querySelector('#fit-panel')!.append(runLink);
+  if (!appEntry.practice) {
+    const runLink=document.createElement('a');runLink.href=`${import.meta.env.BASE_URL}run`;runLink.textContent='Play three-encounter run';runLink.className='run-entry-link';
+    document.querySelector('#fit-panel')!.append(runLink);
+  }
   document.querySelector<HTMLElement>('#battle-controls')!.hidden = false;
   document.querySelector<HTMLElement>('#fit-panel')!.setAttribute('aria-label', 'Battle controls');
   document.querySelector<HTMLElement>('#board-caption')!.textContent = 'Gold: active · White: selected · Teal: reachable · Tap to select · Drag to pan · Wheel/pinch to zoom · Keyboard: arrows, Enter selects, Escape cancels';
   restartButton.textContent = 'Restart battle';
+  if (appEntry.practice) document.querySelector<HTMLElement>('#battle-heading h1')!.textContent = 'Bestiary practice';
   if (qbert) document.querySelector<HTMLElement>('#battle-heading h1')!.textContent = 'Q*bert Pyramid';
   mountBattleLayout();
 }
@@ -69,9 +73,21 @@ window.addEventListener('error', () => showError('The scene encountered a runtim
 window.addEventListener('unhandledrejection', () => showError('The scene encountered an asynchronous error', false));
 
 try {
-  const { startProof } = await import('../phaser/start');
-  const variant = qbert ? await import('../content/qbertPyramid').then(m => ({ catalog: m.qbertCatalog, mapId: m.QBERT_MAP_ID, style: m.QBERT_BOARD_STYLE })) : undefined;
-  restart = startProof(setStatus, showError, variant);
+  const variant = appEntry.practice ? (await import('./bestiary')).practiceBattle(appEntry.practice)
+    : qbert ? await import('../content/qbertPyramid').then(m => ({ catalog: m.qbertCatalog, mapId: m.QBERT_MAP_ID, style: m.QBERT_BOARD_STYLE })) : undefined;
+  if (variant === null) {
+    setStatus('error');
+    statusLabel.textContent = 'Practice unavailable. Encounter these opponents in a dungeon on this device first.';
+    statusLabel.setAttribute('role', 'alert');
+    const back = document.createElement('a');
+    back.href = bestiaryHref(appEntry.practice!, import.meta.env.BASE_URL);
+    back.textContent = 'Back to Bestiary';
+    back.className = 'run-entry-link';
+    document.querySelector('#fit-panel')!.append(back);
+  } else {
+    const { startProof } = await import('../phaser/start');
+    restart = startProof(setStatus, showError, variant);
+  }
 } catch {
   showError('Could not load or start Phaser');
 }

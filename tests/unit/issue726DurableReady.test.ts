@@ -131,9 +131,37 @@ it('encodes one legal defeat with no XP, loot or encounter completion',async()=>
   const settled=decodeClassFeatL10PlaytestSave(defeated.text);assert(settled);
   const prior=decodeClassFeatL10PlaytestSave(ready.text);assert(prior);
   expect(settled.party).toEqual(prior.party.map(hero=>({...hero,hp:0})));
-  expect(settled.world).toMatchObject({id,phase:'defeat',revision:defeated.revision,activeBattle:null,battlefield:null,offer:null});
+  expect(settled.world).toMatchObject({id,seed:73,phase:'defeat',revision:defeated.revision,activeBattle:null,battlefield:null,offer:null});
+  const {validateFixtureBackup}=await import('../helpers/issue726DurableBackup');
+  const {hashCanonical}=await import('../../src/domain/contentIdentity');
+  // The actual tagged defeat is valid and independently pinned, but not ready.
+  expect(hashCanonical(defeated.text)).toBe(defeated.digest);
+  expect(validateFixtureBackup(defeated.text,{runId:id,seed:73,revision:defeated.revision,digest:defeated.digest})).toBe(false);
   expect(settled.world.floors).toEqual(prior.world.floors);
   expect(await planFixtureDefeat(frame,active.text,recorded.command)).toEqual(defeated);
   expect(await planFixtureDefeat(frame,defeated.text,recorded.command)).toBeNull();
   expect(await planFixtureVictory(frame,active.text,recorded.command)).toBeNull();
+});
+
+it('validates only exact tagged ready evidence for the deny-only backup witness',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {hashCanonical}=await import('../../src/domain/contentIdentity');
+  const {validateFixtureBackup,attemptDisposableBackupRecovery,planIncompatibleReadyBackups}=await import('../helpers/issue726DurableBackup');
+  const ready=planFreshReady('durable-ready-fixture',73);assert(ready);
+  const {runId,seed,revision,digest}=ready, expected={runId,seed,revision,digest};
+  expect(validateFixtureBackup(ready.text,expected)).toBe(true);
+  for(const mismatch of [{...expected,runId:'foreign'},{...expected,seed:74},{...expected,revision:1},{...expected,digest:'wrong'}])
+    expect(validateFixtureBackup(ready.text,mismatch)).toBe(false);
+  const incompatible=planIncompatibleReadyBackups(runId,seed);
+  expect(incompatible.map(candidate=>candidate.label)).toEqual(['ordinary ready','DEV format-1 ready']);
+  for(const candidate of incompatible){
+    expect(candidate.expected).toEqual({runId,seed,revision,digest:hashCanonical(candidate.text)});
+    expect(validateFixtureBackup(candidate.text,candidate.expected),candidate.label).toBe(false);
+  }
+  // Retain the historical active-save and isolated ledger negatives as well.
+  for(const name of ['legacy-capped-active-dungeon.json','class-feats-local-dungeon-v1.json']){
+    const old=readFileSync('tests/fixtures/saves/issue-726/'+name,'utf8');
+    expect(validateFixtureBackup(old,{...expected,digest:hashCanonical(old)})).toBe(false);
+  }
+  expect(await attemptDisposableBackupRecovery(true,expected)).toBe('closed');
 });

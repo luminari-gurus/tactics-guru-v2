@@ -26,7 +26,7 @@ import { groupCombatFeedback } from '../../src/phaser/combatFeedbackLayout';
 import { enemyThreats } from '../../src/domain/threat';
 import { actionCommand, friendlyFire, groundSpellCenters, spikeCrossingWarning } from '../../src/ui/battleActions';
 import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
-import { battleGroundTargetOptions, eventText, previewText } from '../../src/ui/hud';
+import { battleGroundTargetOptions, eventText, previewText, unitFeedback } from '../../src/ui/hud';
 import { hudTargetInfo } from '../helpers/hudTargetInfo';
 import { runContext } from '../helpers/runItemFixtures';
 import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
@@ -237,7 +237,13 @@ it('uses ordered per-tile piercing then one Reflex save, excluding the origin an
   ]);
   expect(after.state.rng.cursor).toBe(prepared.rng.cursor+4);
   expect(unit(after.state,4).spikeSlowRound).toBe(after.state.round);
-  const slow=until(use(after.state,wait(4),catalog).state,4,catalog);
+  const status=(state:BattleState)=>unitFeedback(new BattleSession(catalog,state,state.seed),unit(state,4)).status;
+  let pending=use(after.state,wait(4),catalog).state;
+  while(pending.round===after.state.round) pending=use(pending,wait(active(pending)),catalog).state;
+  expect(active(pending)).not.toBe(4);
+  expect(status(pending)).toContain('half movement next turn');
+  const slow=until(pending,4,catalog);
+  expect(status(slow)).toContain('half movement through this turn');
   const reach=previewMovement(slow,4,catalog);assert(reach.ok);
   expect(Math.max(...reach.cells.map(p=>p.cost))).toBe(Math.floor(catalog.enemies.goblin_grunt.stats.move/2));
   // This path starts on a spike, but only its safe destination is entered.
@@ -247,6 +253,7 @@ it('uses ordered per-tile piercing then one Reflex save, excluding the origin an
   const recovered=use(leaves.state,wait(4),catalog);
   expect(recovered.events.map(e=>e.type)).toContain('spikeGrowthSlowExpired');
   expect(unit(recovered.state,4).spikeSlowRound).toBeUndefined();
+  expect(status(recovered.state)).not.toContain('Spike Growth');
 
   const tie=use(withFaces(enemy,4,[3,3,3,11]),move(4,3,4),catalog);
   expect(tie.events.filter(e=>e.type==='saveRolled')).toMatchObject([{total:12,saved:true}]);
@@ -265,6 +272,13 @@ it('spikes survive the caster dying to their own step and expire at the skipped 
   expect(state.rng.cursor).toBe(growing.rng.cursor+1);
   expect(losesRanger.events.map(e=>e.type)).toEqual(['moved','spikeGrowthTriggered','damaged','defeated','turnEnded','turnStarted']);
   expect(activeSpikeGrowthCells(state,catalog)).toEqual(cross);
+  const warning=(snapshot:BattleState)=>{
+    const resumed=BattleSession.fromSnapshot(catalog,snapshot);assert(resumed.ok);
+    const {info,render}=hudTargetInfo(resumed.session,center);
+    render('move');
+    return info.textContent;
+  };
+  expect(warning(state)).toContain(`until the Ranger’s initiative slot in round ${growing.round+2}`);
   let before=state, expired=false;
   const casterSlot=state.initiative.indexOf(2);
   for(let i=0;i<13;i++){
@@ -274,6 +288,9 @@ it('spikes survive the caster dying to their own step and expire at the skipped 
       expect(next.state.round).toBe(growing.round+2);
       expect(next.state.activeIndex).toBeGreaterThan(casterSlot);
       expect(activeSpikeGrowthCells(next.state,catalog)).toEqual([]);
+      expect(warning(before)).toContain('Spike Growth');
+      expect(unit(next.state,2).spikeGrowth).toBeDefined(); // Spent use, not active terrain.
+      expect(warning(next.state)).not.toContain('Spike Growth');
       expect(next.events.filter(e=>e.type==='spikeGrowthExpired')).toMatchObject([{unitId:2,cells:cross}]);
       const forward=use(next.state,wait(active(next.state)),catalog,history);
       expect(forward.events.some(e=>e.type==='spikeGrowthExpired')).toBe(false);
@@ -504,7 +521,7 @@ it('keeps the Spike Growth warning when a Move destination has only a defeated o
   const session=new BattleSession(catalog,{...growing,units},growing.seed);
   const {info,inspect,render}=hudTargetInfo(session,center);
   render('move');
-  expect(info.textContent).toBe('Spike Growth: entering harms either side.');
+  expect(info.textContent).toBe(`Spike Growth: entering harms either side until the Ranger’s initiative slot in round ${growing.round+2}.`);
   expect(inspect.hidden).toBe(true);
   expect(inspect.dataset.unitId).toBe('');
 });

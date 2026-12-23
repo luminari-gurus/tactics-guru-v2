@@ -38,8 +38,7 @@ const rulesetFields = `r.id, r.encounter_policy AS encounterPolicy, r.replay_ver
   r.scoring_version AS scoringVersion, r.material_loot AS materialLoot, r.gathering AS gathering,
   r.opens_at AS opensAt, r.closes_at AS closesAt, r.finish_by AS finishBy`;
 /** SQLite returns NULL for unpinned crafting; rulesets omit those keys. */
-function storedRuleset(row: Record<string, unknown>): Ruleset {
-  const { materialLoot, gathering, ...ruleset } = row as unknown as Ruleset;
+function storedRuleset({ materialLoot, gathering, ...ruleset }: Ruleset): Ruleset {
   return { ...ruleset, ...(materialLoot == null ? {} : { materialLoot }), ...(gathering == null ? {} : { gathering }) };
 }
 const attemptFields = `SELECT a.run_id AS runId, a.player_id AS playerId, a.seed, a.ruleset_id AS rulesetId,
@@ -50,7 +49,7 @@ function storedAttempt(row: unknown): StoredAttempt | undefined {
   if (row === undefined) return undefined;
   const { runId, playerId, seed, rulesetId, status, createdAt, ...ruleset } =
     row as Omit<StoredAttempt, 'ruleset'> & Ruleset;
-  return { runId, playerId, seed, rulesetId, status, createdAt, ruleset: storedRuleset(ruleset as unknown as Record<string, unknown>) };
+  return { runId, playerId, seed, rulesetId, status, createdAt, ruleset: storedRuleset(ruleset) };
 }
 
 const deletedIssuer = 'deleted';

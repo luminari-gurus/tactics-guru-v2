@@ -2,7 +2,6 @@ import { floorMusic, mountDungeonMusic } from '../ui/dungeonMusic';
 import { audioEnabled } from '../ui/audioPreferences';
 import { leaderboardAccess } from '../accounts/leaderboardFlag';
 import { AccountError, createPlayerAccount, type PlayerAccount } from '../accounts/playerAccount';
-import { accountStorageForEntry, createLocalAccountStorage, type AccountStorage } from '../persistence/accountStorage';
 import { rankedFinishMessage } from '../persistence/rankedFinishOutbox';
 import { watchRankedFinishes } from '../ui/rankedFinishes';
 import { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
@@ -25,12 +24,15 @@ import { DelayedDungeonStep } from './DelayedDungeonStep';
 import { createDungeonEngineLoad } from './dungeonEngineLoad';
 import { RunHistory } from './RunHistory';
 import { dungeonRunRecord } from '../domain/runRecords';
-import { freshDungeon, freshLocalDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
+import { rememberOpponent } from './bestiary';
+import { activeDungeonSlot, currentFloor, freshDungeon, freshLocalDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
 import type { DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
 import { newDungeonEntryAction, type MenuDungeonReview } from './newDungeonEntry';
 import { createDungeonStorage, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
 import { dungeonElement as el, renderDungeon } from '../ui/dungeon';
 import { BattleDialogs, type DialogChoice } from '../ui/dialogs';
+import { showMaterials } from '../ui/dungeonMaterials';
+import { accountStorageForEntry, createLocalAccountStorage } from '../persistence/accountStorage';
 import { downloadSerializedBattleLog } from '../ui/battleLog';
 import type { RunBattleHost } from '../phaser/BattleScene';
 import { mountBattleLayout } from '../ui/battleLayout';
@@ -52,12 +54,6 @@ const session = tutorial ? DungeonSession.tutorial(crypto.randomUUID(), serializ
  : new DungeonSession((ordinary ? freshLocalDungeon : freshDungeon)(crypto.randomUUID(), newSeed()),
    ordinary ? createDungeonStorage() : null, ordinary ? new RunHistory('dungeon') : null, undefined, serializeBrowserDungeonWrite, ranked);
 const storage = session.storage;
-// Crafting materials: signed-out saved dungeons use this browser's account storage. Signed-in players get none until
-// the leaderboard-profile provider (#899); testing routes and the tutorial never construct a provider.
-let localAccount: AccountStorage | null = null;
-session.materialAccount = () => accountStorageForEntry(tutorial ? { ...appEntry, persistent: false } : appEntry,
- { signedIn: account?.canConnect === true || account?.sessionUnavailable === true },
- { local: () => (localAccount ??= createLocalAccountStorage()) });
 const restartLabel = tutorial ? 'Restart tutorial' : 'Start new dungeon';
 const cache = new FloorCache();
 let guidanceScope: { id: string; run: ClassGuidanceRun; persistent: boolean } | null = null;
@@ -221,7 +217,14 @@ function refreshDefeatRankedStatus() {
  if (defeatRankedStatus.textContent !== text) defeatRankedStatus.textContent = text;
 }
 const retryRankedFinishes = ranked && watchRankedFinishes(ranked, refreshDefeatRankedStatus, automaticStepEvents.signal);
+function openMaterials(launcher: HTMLButtonElement) {
+ if (dialogs.open || submittingStep) return;
+ const signedIn = account?.canConnect === true || account?.sessionUnavailable === true;
+ const provider = accountStorageForEntry(appEntry, { signedIn }, { local: createLocalAccountStorage });
+ void showMaterials(dialogs, launcher, provider);
+}
 const unwatchAccount = account?.onSessionChanged(() => {
+ if (dialogs.element.querySelector('#dungeon-materials-view')) dialogs.dismiss();
  ranked?.accountChanged();
  retryRetirements();
  void retryRankedFinishes?.();
@@ -276,7 +279,10 @@ function render(){
    title.focus();
   }
  }else {
-  renderDungeon(screen,state,session,dialogs,{start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined},cache,mapView,explorationTools);
+  renderDungeon(screen,state,session,dialogs,{
+   start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined,
+   materials:ordinary?openMaterials:undefined,
+  },cache,mapView,explorationTools);
   if(loadError){
    const error=el('p',storage?'Could not load the encounter. Reload the page to try again, or open Save recovery.':'Could not load the encounter. Reload the page to try again, or start a new dungeon.');
    error.id='dungeon-load-error';error.tabIndex=-1;error.setAttribute('role','alert');
@@ -705,6 +711,7 @@ async function start(){
     },restart:requestNew};
     currentEngine.scene.remove('battle');currentEngine.scene.add('battle',new BattleScene(value=>{
      if(!live||generation!==loadGeneration)return;
+     if(ordinary && value==='ready')rememberOpponent(currentFloor(state).descriptor.encounters[activeDungeonSlot(state)].selection);
      status.textContent=value==='ready'?'Battle ready':value==='loading'?'Loading':'Error';container.dataset.ready=String(value==='ready');restart.disabled=value!=='ready';
      playtime?.sync();
     },message=>{

@@ -24,6 +24,7 @@ function actionFor(event: BattleEvent, displayName: (id: string) => string): Log
     case 'abilityUsed': return { type: 'ability', abilityId: event.abilityId, label: displayName(event.abilityId) };
     case 'moved': return { type: 'move', label: 'Move' };
     case 'moveUndone': return { type: 'undoMove', label: 'Undo move' };
+    case 'terrainHazardTriggered': return event.trigger==='endOfTurn' ? { type:'endTurn',label:'End turn' } : { type:'event',label:'Combat event' };
     case 'turnEnded': return { type: 'endTurn', label: 'End turn' };
     case 'healed': return { type: 'drinkDraught', label: 'Drink Healing Draught' };
     default: return { type: 'event', label: 'Combat event' };
@@ -48,6 +49,7 @@ function resultFor(event: BattleEvent) {
     case 'damaged': return { damage: event.damage, hp: event.hp, ...(event.physical ? { physical:event.physical } : {}), ...(event.damageType ? {damageType:event.damageType} : {}) };
     case 'bloodFrenzy': return {stacks:event.stacks};
     case 'barkskinApplied': return { naturalArmorBonus:event.naturalArmorBonus };
+    case 'terrainHazardTriggered': return { cell:event.cell,trigger:event.trigger,damage:event.damage };
     case 'spikeGrowthTriggered': return { natural:event.natural,cell:event.cell };
     case 'iceStormBurst': return { dice:event.dice,bludgeoning:event.bludgeoning,cold:event.cold,cells:event.cells };
     case 'dimensionDoorLanded': return {from:event.from,to:event.to};
@@ -106,13 +108,17 @@ export class BattleLog {
       // A compound charge also emits movement before its attack.
       action: actionFor(events.find(e=>e.type==='abilityUsed') ?? first, this.displayName),
     };
+    const firstRoll=events.find(event=>event.type==='attackRolled');
     let turnStart: LogContext | undefined;
     for (const event of events) {
       if (event.type === 'turnStarted') {
         turnStart = { round: event.round, actor: unit(event.unitId), commandNumber, action: { type: 'turnStart', label: 'Turn begins' } };
       }
-      const text = this.formatEvent(event, id => unit(id).name);
-      if (!text) continue;
+      const description = this.formatEvent(event, id => unit(id).name);
+      if (!description) continue;
+      // Cleave changes targets within a command. Rapid Shot repeats the same one.
+      const cleave = event.type==='attackRolled' && event.unitId===firstRoll?.unitId && event.targetId!==firstRoll.targetId;
+      const text = cleave ? `Cleave · ${description}` : description;
       // Standing spends the incoming actor's move, not the actor ending the turn.
       const eventContext = turnStart &&
         (event.type === 'turnStarted' || (event.type === 'stoodFromProne' && event.unitId === turnStart.actor.id))

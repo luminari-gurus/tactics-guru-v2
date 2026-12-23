@@ -262,10 +262,18 @@ keeps v2's encounter policy, rules, content, RNG, replay format and scoring.
 Its ruleset row pins both crafting versions in the `material_loot` and
 `gathering` columns, added by a schema migration that leaves earlier rows NULL.
 Materials stay on the ground during a captured ranked run, so the replay never
-depends on account inventory. Roll out v3 the same way as v2: deploy the
-worker, API and web client that know v3 first, then publish it with
-`LEADERBOARD_BOARD_RULESET=ranked-dungeon-v3`, optionally with
-`LEADERBOARD_BOARD_SUCCESSOR_OF=ranked-dungeon-v2`.
+depends on account inventory.
+
+**Keep v3 unpublished.** The materials-only version is for isolated tests.
+Before publishing, implement stash inputs (#892) and the required account
+replay inputs (#893 and #899), then qualify the worker, API and web client
+together. Keep the existing board configuration during upgrades.
+
+Opening the database applies the schema migration even without a v3 board.
+The previous image rejects that schema. Before upgrading, pause writes,
+take a verified backup and rehearse rollback in staging. After writes resume,
+use a schema-compatible fix. Restoring the old snapshot would discard later
+admissions, finishes and account updates.
 
 1. Deploy the dual-ruleset replay worker and API before opening v2. Keep
    the original board dates during this deployment. Deploy the compatible

@@ -7,7 +7,7 @@ import { rollDie, type RngState } from './rng';
 import type { CellPosition, ContentCatalog } from '../content/types';
 import { previewCommand, readBattleState } from './battle';
 import { movementEdgeCost } from './movementEdge';
-import { pathHazardHits, type TerrainHazardHit } from './terrainHazards';
+import { pathHazardHits, previewTurnEndHazard, summarizeTerrainHazardHits, type TerrainHazardHit, type TurnEndHazardPreview } from './terrainHazards';
 import { D20_SIDES, MIN_HIT_DAMAGE, MOVEMENT_DIRECTIONS } from './constants';
 import { clearDefeatedControlEffects, clearDefeatedDefenses, clearDefeatedTaunts, movementBlockSource } from './effects';
 import type { BattleEvent, BattleState, Command, CommandResult, PhysicalDamage, Rejection, UnitState } from './types';
@@ -15,7 +15,8 @@ import type { BattleEvent, BattleState, Command, CommandResult, PhysicalDamage, 
 type ReachableCell = { readonly cell: CellPosition; readonly cost: number };
 type Route = ReachableCell & { readonly path: readonly CellPosition[] };
 export type MovePreview = { readonly ok: true; readonly command: Extract<Command, {type:'move'}>;
-  readonly path: readonly CellPosition[]; readonly cost: number; readonly spikeCells?:readonly CellPosition[] };
+  readonly path: readonly CellPosition[]; readonly cost: number; readonly spikeCells?:readonly CellPosition[];
+  readonly hazardHits?:readonly TerrainHazardHit[]; readonly turnEndHazard?:TurnEndHazardPreview };
 const key = (cell: CellPosition): string => `${cell.x},${cell.y}`;
 const compare = (a: ReachableCell, b: ReachableCell): number => a.cost - b.cost || a.cell.y - b.cell.y || a.cell.x - b.cell.x;
 /** Shared terrain-independent allowance, including existing speed modifiers. */
@@ -27,8 +28,9 @@ export function movementAllowance(unit:BattleState['units'][number],catalog:Cont
   return {mobility,moveBudget};
 }
 
-/** Occupancy is derived from the current validated snapshot, never cached separately. */
-function search(state: BattleState, unitId: number, catalog: ContentCatalog): Map<string, Route> {
+/** Canonical paths for a trusted snapshot (including AI spatial lookahead).
+ * Occupancy is derived from that snapshot, never cached separately. */
+export function movementRoutes(state: BattleState, unitId: number, catalog: ContentCatalog): Map<string, Route> {
   const unit = state.units.find(u => u.id === unitId)!;
   const map = catalog.maps[state.mapId];
   const {mobility,moveBudget}=movementAllowance(unit,catalog);
@@ -66,7 +68,7 @@ export function previewMovement(state: unknown, unitId: number, catalog: Content
   const unit = checked.state.units.find(u => u.id === unitId)!;
   if (unit.hasMoved) return { ok: false, reason: 'alreadyMoved' };
   if (unit.entangled?.effect==='restrained' || movementBlockSource(unit, checked.state.units)) return { ok: true, cells: [{ cell: { ...unit.cell }, cost: 0 }] };
-  return { ok: true, cells: [...search(checked.state, unitId, catalog).values()].sort(compare).map(({ cell, cost }) => ({ cell, cost })) };
+  return { ok: true, cells: [...movementRoutes(checked.state, unitId, catalog).values()].sort(compare).map(({ cell, cost }) => ({ cell, cost })) };
 }
 function checkedMove(state: unknown, input: unknown, catalog: ContentCatalog):
   { readonly ok: true; readonly snapshot: BattleState; readonly preview: MovePreview } | Rejection {
@@ -84,12 +86,16 @@ function checkedMove(state: unknown, input: unknown, catalog: ContentCatalog):
   const tile = map.cells.find(c => key(c) === key(to));
   if (!tile || !catalog.terrains[tile.terrainId].walkable) return { ok: false, reason: 'notWalkable' };
   if (snapshot.units.some(u => u.hp > 0 && u.id !== unit.id && key(u.cell) === key(to))) return { ok: false, reason: 'occupied' };
-  const route = search(snapshot, unit.id, catalog).get(key(to));
+  const route = movementRoutes(snapshot, unit.id, catalog).get(key(to));
   if (!route) return { ok: false, reason: 'unreachable' };
   const hazard=activeSpikeGrowthCells(snapshot,catalog);
   const spikeCells=hazard.length ? route.path.slice(1).filter(step=>hazard.some(patch=>key(step)===key(patch))) : [];
+  // Expected terrain hazard hits ride along with the preview so resolution and
+  // previews cannot drift apart. Hazard-free catalogs short-circuit to no work.
+  const hazardHits=pathHazardHits(route.path,catalog.maps[snapshot.mapId],catalog);
+  const turnEndHazard=previewTurnEndHazard(unit,to,map,catalog,summarizeTerrainHazardHits(hazardHits).total);
   return { ok: true, snapshot, preview: { ok: true, command, path: route.path, cost: route.cost,
-    ...(spikeCells.length?{spikeCells}:{}) } };
+    ...(spikeCells.length?{spikeCells}:{}), ...(hazardHits.length?{hazardHits}:{}), ...(turnEndHazard?{turnEndHazard}:{}) } };
 }
 export function previewMove(state: unknown, input: unknown, catalog: ContentCatalog): MovePreview | Rejection {
   const checked = checkedMove(state, input, catalog);
@@ -111,7 +117,7 @@ export function previewMovePosition(state: unknown, input: unknown, catalog: Con
 export function moveUnit(state: unknown, input: unknown, catalog: ContentCatalog): CommandResult {
   const moved = previewMovePosition(state, input, catalog); if (!moved.ok) return moved;
   const { projectedState, preview } = moved;
-  const hazards = pathHazardHits(preview.path, catalog.maps[projectedState.mapId], catalog);
+  const hazards = preview.hazardHits ?? [];
   if (hazards.length || preview.spikeCells) return resolveHazardMovement(projectedState,preview,hazards,catalog);
   return { ok: true, state: projectedState,
     events: [{ type: 'moved', unitId: preview.command.unitId, path: preview.path }] };

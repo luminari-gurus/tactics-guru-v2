@@ -1,3 +1,4 @@
+import { runFixture } from './rankedDungeonReplayFixture';
 import { assert, describe, expect, it } from 'vitest';
 import { currentFloor, DUNGEON_GATHERING, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, dungeonGatherNodes, freshDungeon, freshRankedDungeon,
   type DungeonState } from '../../src/domain/dungeon';
@@ -13,6 +14,10 @@ import vaultFixture from '../fixtures/replays/ranked-dungeon-v2-vault.json';
 const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', playerId = 'fixture-player';
 
 describe('ranked-dungeon-v3', () => {
+  it('captures a v3 finish through reload without granting account materials', async () => {
+    await runFixture('v3 crafting', craftingFixture);
+  }, 60_000);
+
   it('pins crafting on top of v2 and leaves v1 and v2 unchanged', () => {
     expect(rankedDungeonV3).toEqual({ ...rankedDungeonV2, id: 'ranked-dungeon-v3',
       materialLoot: DUNGEON_MATERIAL_LOOT, gathering: DUNGEON_GATHERING });
@@ -68,6 +73,7 @@ describe('ranked-dungeon-v3', () => {
   it('matches dungeon flags to ruleset pins exactly', () => {
     const v3 = freshRankedDungeon(runId, 10, rankedDungeonV3), v2 = freshRankedDungeon(runId, 10, rankedDungeonV2);
     expect(matchesRankedRuleset(v3, rankedDungeonV3)).toBe(true);
+    expect(matchesRankedRuleset({ ...v3, victoryRecovery: DUNGEON_VICTORY_RECOVERY }, rankedDungeonV3)).toBe(false);
     expect(matchesRankedRuleset(v2, rankedDungeonV2)).toBe(true);
     expect(matchesRankedRuleset(v2, { ...rankedDungeonV2, materialLoot: null, gathering: null })).toBe(true);
     expect(matchesRankedRuleset(v3, rankedDungeonV2)).toBe(false);

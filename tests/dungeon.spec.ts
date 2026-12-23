@@ -145,6 +145,16 @@ test('desktop Rail keeps Frost Snare controls visible and its target picker clic
   expect(previewBounds.y + previewBounds.height).toBeLessThanOrEqual(confirmBounds.y);
   expect(await page.locator('#battle-scroll').evaluate(rail=>rail.scrollTop)).toBe(0);
 
+  const inspect = page.getByRole('button',{name:'Inspect target',exact:true});
+  await expect(inspect).toBeInViewport({ratio:1});
+  await expect(page.getByRole('button',{name:'Magic Missile',exact:true})).toBeInViewport({ratio:1});
+  await expect(page.getByRole('combobox',{name:'Ability',exact:true})).toBeHidden();
+  await inspect.press('Enter');
+  await expect(page.locator('#battle-dialog-title')).toContainText('Inspection only');
+  await page.keyboard.press('Escape');
+  await expect(inspect).toBeFocused();
+  expect((await readSession(page)).pending).toEqual(fixture.command);
+
   // The confirmation row stays reachable when this same content exceeds the rail.
   await page.setViewportSize({width:1280,height:660});
   await expect(confirm).toBeInViewport({ratio:1});
@@ -173,6 +183,51 @@ test('desktop Rail keeps Frost Snare controls visible and its target picker clic
   await page.mouse.click(point.x,point.y);
   await expect(picker).toBeFocused();
   expect((await readSession(page)).state).toEqual(fixture.state.activeBattle);
+});
+
+dungeonTest('desktop Radial keeps budgets visible and preserves aim through Battle tools', async ({page,isMobile}) => {
+  test.skip(isMobile, 'Desktop fine-pointer Radial dock');
+  await page.addInitScript(key => localStorage.setItem(key,'radial'), COMBAT_CONTROLS_KEY);
+  const fixture = stagedMageAbility('ability:frost_snare');
+  await openSavedDungeon(page,fixture.state);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  await expect(page.locator('body')).toHaveAttribute('data-combat-skin','radial');
+  const budgets = page.locator('#battle-budgets');
+  await expect(budgets).toHaveText('Move ready / Action ready');
+  for (const height of [580,720]) {
+    await page.setViewportSize({width:1280,height});
+    for (const id of ['battle-active','battle-actor-name','battle-hp','battle-budgets','battle-next']) {
+      await expect(page.locator('#'+id)).toBeInViewport({ratio:1});
+    }
+    expect(await page.locator('#battle-actor').evaluate(el => el.scrollTop)).toBe(0);
+  }
+
+  const {units} = fixture.state.activeBattle!;
+  const mage = units.find(u => u.id===fixture.command.unitId)!;
+  const target = units.find(u => u.id===fixture.command.target.unitId)!;
+  await page.locator('canvas').focus();
+  for (const axis of ['x','y'] as const) {
+    const delta = target.cell[axis] - mage.cell[axis];
+    const key = axis==='x' ? (delta>0?'ArrowRight':'ArrowLeft') : (delta>0?'ArrowDown':'ArrowUp');
+    for (let i=0;i<Math.abs(delta);i++) await page.keyboard.press(key);
+  }
+  await page.keyboard.press('1');
+  const spell = page.locator('[data-radial-ability="ability:frost_snare"]');
+  await expect(spell).toBeFocused();
+  const tools = page.locator('#battle-overflow > summary');
+  await tools.press('Enter');
+  const log = page.locator('#battle-log-open');
+  await log.press('Enter');
+  await expect(page.locator('#battle-log')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(log).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(tools).toBeFocused();
+  await expect(spell).toHaveAttribute('aria-pressed','true');
+  expect((await readSession(page)).state).toEqual(fixture.state.activeBattle);
+  await spell.press('c');
+  await expect(budgets).toHaveText('Move ready / Action spent');
+  await expect(budgets).toBeInViewport({ratio:1});
 });
 
 test('desktop Rail keeps #battle-scroll anchored when confirming a legal move or attack', async ({page,isMobile,browserName}) => {
@@ -388,12 +443,20 @@ dungeonTest('mobile touch battle controls keep 44px tap targets in Auto Radial a
   // Verify real touch interactions remain intact in explicit Rail.
   await page.locator('#battle-ability').selectOption('ability:frost_snare');
   await expect(page.locator('#battle-ability-info')).toContainText('blocks movement');
+  // Like a terrain notice, Danger can wrap the caption and move the board
+  // without resizing its minimum-height drawable area on a portrait phone.
+  const expectBoardAligned = async () => {
+    const top = await page.locator('#battle-board-region').evaluate(el => el.getBoundingClientRect().top);
+    await expect.poll(async () => (await boardReport(page)).region.y).toBeCloseTo(top, 1);
+  };
   const danger = page.getByRole('button', { name: 'Show enemy danger', exact: true });
   await danger.tap();
   const hideDanger = page.getByRole('button', { name: 'Hide enemy danger', exact: true });
   await expect(hideDanger).toHaveAttribute('aria-pressed', 'true');
+  await expectBoardAligned();
   await hideDanger.tap();
   await expect(danger).toHaveAttribute('aria-pressed', 'false');
+  await expectBoardAligned();
   await page.getByRole('button', { name: 'Inspect party', exact: true }).tap();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.locator('#inspection-close').tap();
@@ -843,6 +906,42 @@ savedWetlandsTest('saved dungeon downloads only after explicit recovery export',
   await expect(dialog).not.toBeVisible();await unchanged();
   expect(downloads).toEqual([expectedName]);
  });
+});
+
+test('desert landmarks cover their grid outlines and sandstone stays opaque beside a Glass Viper', async ({ page, isMobile }, info) => {
+ const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('landmark-test', 18, CURRENT_DUNGEON_ENCOUNTER_POLICY), 0)));
+ const { catalog, battlefield, state } = dungeonBattle(entry)!;
+ const battle = new BattleSession(catalog, state, state.seed, undefined, true, battlefield);
+ // At command 21 the Glass Viper is beside the sloped sandstone edge, clear of the solid art.
+ while (battle.state.commandCount < 21) {
+  if (battle.phase === 'player') expect(battle.prepare(playerDecision(battle.state, catalog)).ok).toBe(true);
+  const step = battle.phase === 'player' ? battle.confirm() : battle.nextEnemy();
+  if (!step) throw Error('Desert landmark fixture did not advance');
+  battle.finishPresentation(step.token);
+ }
+ expect(battle.phase).toBe('player');
+ await page.addInitScript(key => localStorage.setItem(key, JSON.stringify({ version: 1, pace: 'fast' })), COMBAT_PACE_KEY);
+ await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(entry, battle.state)));
+ const game = page.locator('#game');
+ await expect(game).toHaveAttribute('data-phase', 'player');
+ const viper = (await readSession(page)).state.units.find(unit => unit.defId === 'glass_viper' && unit.hp > 0);
+ expect(viper?.cell).toEqual({ x: 7, y: 8 });
+ const checkLandmarks = async () => {
+  const { landmarks }: { landmarks: { tile: { x: number; y: number; desertLandmark: string }; depth: number; gridDepth: number; alpha: number }[] } = await boardReport(page);
+  expect(new Set(landmarks.map(landmark => landmark.tile.desertLandmark))).toEqual(new Set(['sandstone', 'cactus']));
+  expect(landmarks.find(({ tile }) => tile.x === 8 && tile.y === 8)?.tile.desertLandmark).toBe('sandstone');
+  for (const landmark of landmarks) {
+   expect(landmark.depth).toBeGreaterThan(landmark.gridDepth);
+   expect(landmark.alpha).toBe(1);
+  }
+ };
+ await checkLandmarks();
+ await page.screenshot({ path: info.outputPath('desert-landmarks-adjacent.png') });
+ await endTurn(page, selector => isMobile ? page.locator(selector).tap() : page.locator(selector).click());
+ await expect(game).toHaveAttribute('data-phase', 'player');
+ await expect.poll(async () => (await readSession(page)).state.commandCount).toBe(27);
+ await checkLandmarks();
+ await page.screenshot({ path: info.outputPath('desert-landmarks-after-end-turn.png') });
 });
 
 test('Forest Elite keeps a living goblin visible behind raised terrain', async ({ page }, info) => {
@@ -1486,6 +1585,11 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
  });
  const mounts=()=>page.evaluate(()=>Reflect.get(window,'dungeonStartupMounts') as string[]);
  const menu=page.locator('#main-menu'),map=page.locator('#dungeon-map'),game=page.locator('#game');
+ // The accepted dungeon snapshot can precede the deferred Phaser scene on both entry and resume.
+ const expectPlayerBattle=async()=>{
+  await expect(game).toHaveAttribute('data-ready','true',{timeout:15_000});
+  await expect(game).toHaveAttribute('data-phase','player');
+ };
  const resume=page.getByRole('button',{name:'Continue',exact:true});
  await page.goto('./');
  await expect(menu).toBeVisible();await expect(resume).toBeDisabled();
@@ -1511,7 +1615,7 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
  expect(await page.locator('#dungeon-screen').evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
  await page.screenshot({path:test.info().outputPath('floor-entry.png'),fullPage:true});
  await walkDungeon(page,undefined,isMobile?'touch':'keyboard');
- await expect(game).toHaveAttribute('data-phase','player');
+ await expectPlayerBattle();
  expect(await mounts()).not.toContain('continuation');
  const shortcutEntry=await snapshot(page);
  expect(shortcutEntry.battlefield).toMatchObject({ kind: 'generated', biome: 'wetlands', profileVersion: 'wetlands-v1' });
@@ -1529,7 +1633,7 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
  await expect(menu).toBeVisible();await expect(resume).toBeEnabled();
  await expect(page.locator('canvas')).toHaveCount(0);
  await page.goto('./?game=dungeon');
- await expect(game).toHaveAttribute('data-phase','player');
+ await expectPlayerBattle();
  expect(await mounts()).toEqual([]);
  expect((await readSession(page)).state).toEqual(saved.activeBattle);expect((await readSession(page)).events).toEqual([]);
  await page.screenshot({path:test.info().outputPath('battle-resumed.png')});expect(errors).toEqual([]);
@@ -2143,7 +2247,7 @@ test('fresh dungeon keeps the map and party in view and opens the selected chara
  expect((await expectDungeonMovementVisible(page)).scrollTop).toBe(initialLayout.scrollTop);
  if (isMobile) await mage.tap(); else await mage.click();
  const mageSheet = page.getByRole('dialog',{name:'Mage character sheet'});
- await expect(mageSheet).toContainText('11/11 HP');
+ await expect(mageSheet.locator('.dungeon-sheet > dl dd')).toHaveText(['11/11 HP', '3', '13']);
  await mageSheet.getByRole('button',{name:'Close',exact:true}).click();
  await expect(mage).toBeFocused();
  expect((await expectDungeonMovementVisible(page)).scrollTop).toBe(initialLayout.scrollTop);

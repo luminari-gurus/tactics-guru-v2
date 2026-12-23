@@ -25,9 +25,10 @@ export interface RankedDungeonRuleset {
 }
 
 /** The dungeon's rule flags are exactly those its ranked ruleset pins. */
-export function matchesRankedRuleset(state: Pick<DungeonState, 'encounterPolicy' | 'materialLoot' | 'gathering'>,
+export function matchesRankedRuleset(state: Pick<DungeonState, 'encounterPolicy' | 'materialLoot' | 'gathering' | 'victoryRecovery' | 'gearRarity'>,
   ruleset: Omit<RankedDungeonRuleset, 'id'>): boolean {
-  return state.encounterPolicy === ruleset.encounterPolicy && state.materialLoot === (ruleset.materialLoot ?? undefined) &&
+  return state.victoryRecovery === undefined && state.gearRarity === undefined &&
+    state.encounterPolicy === ruleset.encounterPolicy && state.materialLoot === (ruleset.materialLoot ?? undefined) &&
     state.gathering === (ruleset.gathering ?? undefined);
 }
 

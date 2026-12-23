@@ -1,3 +1,6 @@
+import type { replayIssuedFeatJournal } from './issuedFeatJournal';
+import type { RunStorageAccess } from './runStorage';
+import type { issuedRankedDungeonFeats } from '../domain/rankedDungeonFeatPolicy';
 import { AccountError, type PlayerAccount } from '../accounts/playerAccount';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
 import { rankedFinishRejections } from '../domain/rankedDungeonFinish';
@@ -5,7 +8,7 @@ import { freezeRankedFinish, rankedFinishEvidenceAge, rankedFinishMessage, type 
 import type { DungeonState } from '../domain/dungeon';
 import { matchesRankedRuleset } from '../domain/rankedDungeon';
 import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
-import { createDungeonStorage, serializeBrowserDungeonWrite } from './dungeonStorage';
+import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from './dungeonStorage';
 import { isDungeonEnded } from './dungeonEndReceipt';
 import { dungeonReplacementReceiptPrefix, readDungeonReplacement, stageDungeonReplacement } from './dungeonReplacementReceipt';
 import { isRankedDungeonAdmission, rankedIdPattern, rankedInputLimits, rankedFloorLimit, rankedReloadLimit,
@@ -26,6 +29,8 @@ interface Journal {
   readonly admission: RankedDungeonAdmission;
   readonly head: Boundary;
   readonly previous?: Boundary;
+  // Local review only. The primary revision commits this staged choice.
+  readonly localFeat?: { revision: number; digest: string; candidateId: string };
   readonly chunks: readonly Chunk[];
   readonly finish?: LocalRankedFinish;
   readonly replacement?: string;
@@ -39,9 +44,31 @@ interface DefeatEvidence {
   readonly finish: LocalRankedFinish;
 }
 
-function digest(state: DungeonState): string {
+export function rankedOwnerPrefix(namespace: string, owner: string) {
+  return `${namespace}:ranked:v1:${owner}:`;
+}
+
+// Outside the legacy outbox scan. A staged journal alone is never a commit.
+export const issuedCommitKey = (key: string) => 'issued-defeat:v1:' + key;
+
+export function digest(state: DungeonState): string {
   // The independent playtime checkpoint can change without any gameplay input.
   return hashJson(state.stats ? { ...state, stats: { ...state.stats, activeMs: 0 } } : state);
+}
+
+// Check the local cursor only. Canonical input verification belongs to replay.
+function matchesIssuedHead(journal: Journal, state: DungeonState) {
+  if (journal.retired !== undefined || journal.finish !== undefined || journal.replacement !== undefined ||
+      journal.retirementAcknowledged !== undefined || !isDenseArray(journal.chunks, rankedInputLimits.inputs)) return false;
+  let through = 0;
+  for (const chunk of journal.chunks) {
+    if (!isPlainRecord(chunk) || chunk.runId !== state.id || chunk.from !== through ||
+        !isDenseArray(chunk.inputs, rankedInputLimits.chunk) || !chunk.inputs.length) return false;
+    // Canonical feat inputs require seeded replay, never local review.
+    if (chunk.inputs.some((input: unknown) => isPlainRecord(input) && input.type === 'feat')) return false;
+    through += chunk.inputs.length;
+  }
+  return through <= rankedInputLimits.inputs && journal.head?.through === through && journal.head.digest === digest(state);
 }
 
 function reloadCount(inputs: readonly RankedDungeonInput[]) {
@@ -71,20 +98,184 @@ export class RankedDungeonCapture {
   get status() { return this.active ? 'Ranked dungeon. Replay inputs are being saved on this device.' : this.notice; }
   get isActive() { return this.active !== undefined; }
 
+  // Local choices never enter the canonical replay cursor.
+  // No production caller installs this resolver. Never feed these journals to v1.
+  private resolveFeats?: typeof issuedRankedDungeonFeats;
+  private replayFeats?: typeof replayIssuedFeatJournal;
+  // Continue can queue a recovered clock sample before a staged defeat has
+  // been repaired. Keep its journal key even when no playable review exists.
+  private issuedClockJournal?: { runId: string; prefix: string; key?: string };
+  private featBoundary?: {
+    canonical?: {
+      storage: Storage;
+      clockSaved: () => void;
+      matchesPrimary: (access: RunStorageAccess) => boolean;
+      replay: NonNullable<ReturnType<typeof replayIssuedFeatJournal>>;
+    };
+    owner: string; key: string; text: string; digest: string;
+  };
+
+  admitIssuedFeatsTestOnly(resolve: typeof issuedRankedDungeonFeats, replay?: typeof replayIssuedFeatJournal) {
+    if (import.meta.env.DEV === true) {
+      this.resolveFeats = resolve;
+      this.replayFeats = replay;
+      this.featBoundary = undefined;
+    }
+  }
+
+  issuedFeatPolicy(state: DungeonState) {
+    const boundary = this.featBoundary;
+    if (!boundary || !this.resolveFeats || boundary.owner !== this.account.rankedOwner ||
+        state.phase === 'defeat' || boundary.key !== this.key(boundary.owner, state.id)) return null;
+    try {
+      const storage = this.storage();
+      if (storage.getItem(issuedCommitKey(boundary.key)) !== null || (boundary.canonical && !boundary.canonical.matchesPrimary(storage)) ||
+          isDungeonEnded(storage, state.id) || storage.getItem(boundary.key) !== boundary.text ||
+          digest(state) !== boundary.digest) return null;
+      return this.resolveFeats(JSON.parse(boundary.text).admission, boundary.owner, Date.now())?.policy ?? null;
+    } catch { return null; }
+  }
+
+  reviewIssuedFeat(state: DungeonState) {
+    const policy = this.issuedFeatPolicy(state);
+    if (!policy || state.phase !== 'ready' || state.activeBattle !== null) return null;
+    const boundary = this.featBoundary;
+    if (!boundary) return null;
+    if (boundary.canonical) return structuredClone(boundary.canonical.replay.review);
+    const journal: Journal = JSON.parse(boundary.text);
+    const fighter = state.party.find(hero => hero.heroId === 'fighter');
+    if (!fighter) return null;
+    const staged = journal.localFeat;
+    if (staged === undefined && journal.head.digest === boundary.digest) return policy.fighter(fighter.xp);
+    if (!staged || staged.revision !== state.revision || staged.digest !== boundary.digest ||
+        typeof staged.candidateId !== 'string') return null;
+    return policy.fighter(fighter.xp, staged.candidateId);
+  }
+
+  // The replay digest excludes only activeMs. Keep the original review and
+  // advance its exact primary bytes only after the guarded save verifies.
+  prepareIssuedClock(state: DungeonState, primary: string | null | undefined) {
+    const boundary = this.featBoundary;
+    const canonical = boundary?.canonical;
+    if (!canonical || !this.issuedFeatPolicy(state)) {
+      const journal = this.issuedClockJournal;
+      if (!journal || journal.runId !== state.id || !primary) return;
+      // A lost stage acknowledgement invalidates the review. Never fall
+      // through to an unguarded clock write over the exact recovery source.
+      const guard = (access: RunStorageAccess) => {
+        const protectsSource = (key: string) => {
+          const text = access.getItem(key);
+          if (!text) return false;
+          const staged = JSON.parse(text);
+          if (!staged?.finish || staged.source !== primary) return false;
+          if (key === journal.key) return true;
+          return staged.admission?.runId === state.id && typeof staged.admission.playerId === 'string' &&
+            key === journal.prefix + staged.admission.playerId + ':' + state.id;
+        };
+        if (journal.key && protectsSource(journal.key)) return false;
+        // A fresh Continue after sign-out or an account switch can still
+        // target the shared primary. Like canEnd, only veto replacement;
+        // never expose a review or grant recovery from another owner's key.
+        const suffix = ':' + state.id;
+        return !Object.keys(access).some(key => key !== journal.key && key.startsWith(journal.prefix) &&
+          key.endsWith(suffix) && protectsSource(key));
+      };
+      return { guard };
+    }
+    const guard = (access: RunStorageAccess) =>
+      access === canonical.storage && this.storage() === access && this.featBoundary === boundary &&
+      boundary.owner === this.account.rankedOwner && boundary.key === this.key(boundary.owner, state.id) &&
+      access.getItem(issuedCommitKey(boundary.key)) === null && access.getItem(boundary.key) === boundary.text && !isDungeonEnded(access, state.id) &&
+      !!this.resolveFeats?.(JSON.parse(boundary.text).admission, boundary.owner, Date.now());
+    return { guard, commit: canonical.clockSaved };
+  }
+
+  stageIssuedFeat(state: DungeonState, candidateId: string) {
+    const boundary = this.featBoundary;
+    const offer = this.reviewIssuedFeat(state)?.offer;
+    if (!boundary || !offer?.options.some(option => option.id === candidateId) ||
+        !Number.isSafeInteger(state.revision + 1)) return null;
+    const next = { ...state, revision: state.revision + 1 };
+    const localFeat = { revision: next.revision, digest: digest(next), candidateId };
+    const original = boundary.text;
+    const { canonical } = boundary;
+    if (canonical && candidateId !== 'class-feat:fighter:second-wind') return null;
+    const text = canonical ? canonical.replay.appendSecondWind(Date.now()) : JSON.stringify({ ...JSON.parse(original), localFeat });
+    return this.stageIssuedPair(boundary, next, text);
+  }
+
+  stageIssuedEncounter(state: DungeonState, next: DungeonState, inputs: readonly RankedDungeonInput[]) {
+    const boundary = this.featBoundary;
+    if (!boundary?.canonical || !this.reviewIssuedFeat(state)?.pick) return null;
+    const verified = boundary.canonical.replay.appendEncounter(Date.now(), inputs, digest(next));
+    if (!verified?.state.stats || !state.stats || !this.issuedFeatPolicy(state)) return null;
+    // Publish replay output, preserving only the independent local clock.
+    const timed = { ...verified.state, stats: { ...verified.state.stats, activeMs: state.stats.activeMs } };
+    return this.stageIssuedPair(boundary, timed, verified.text);
+  }
+
+  private stageIssuedPair(boundary: NonNullable<RankedDungeonCapture['featBoundary']>, next: DungeonState, text: string | null) {
+    const { canonical, text: original } = boundary;
+    if (!text || utf8Bytes(text) > rankedInputLimits.bytes) return null;
+    try {
+      const storage = this.storage();
+      if (canonical && (storage.getItem(boundary.key) !== original || !canonical.matchesPrimary(storage))) return null;
+      const commitKey = issuedCommitKey(boundary.key);
+      if (storage.getItem(commitKey) !== null) return null;
+      if (canonical && next.phase === 'defeat') {
+        const source = storage.getItem(DUNGEON_KEYS.primary);
+        if (!source || !canonical.matchesPrimary(storage)) return null;
+        text = JSON.stringify({ ...JSON.parse(text), source });
+        if (utf8Bytes(text) > rankedInputLimits.bytes) return null;
+      }
+      storage.setItem(boundary.key, text);
+      if (storage.getItem(boundary.key) !== text) return null;
+      if (!canonical) boundary.text = text;
+      const guard = canonical && ((access: RunStorageAccess) =>
+        access === storage && this.storage() === storage && this.featBoundary === boundary &&
+        boundary.owner === this.account.rankedOwner && boundary.key === this.key(boundary.owner, next.id) &&
+        storage.getItem(commitKey) === null && storage.getItem(boundary.key) === text && !isDungeonEnded(storage, next.id) &&
+        !!this.resolveFeats?.(JSON.parse(original).admission, boundary.owner, Date.now()));
+      return {
+        next, guard,
+        commitDefeat: (primary: string | null | undefined) => {
+          try {
+            if (!text || !primary || !guard?.(storage) || storage.getItem(DUNGEON_KEYS.primary) !== primary) return false;
+            storage.setItem(commitKey, text);
+            return storage.getItem(commitKey) === text && storage.getItem(boundary.key) === text &&
+              this.storage() === storage && this.account.rankedOwner === boundary.owner && !isDungeonEnded(storage, next.id);
+          } catch { return false; }
+        },
+        // Only the writer that observed the failed primary write can undo
+        // its own stage. A later Continue cannot infer that from an old save.
+        rollback: (primary: string | null | undefined) => {
+          try {
+            // A replacement provider may show the old primary even after our write landed.
+            if (canonical && (storage !== this.storage() || storage.getItem(DUNGEON_KEYS.primary) !== primary)) return;
+            if (storage.getItem(commitKey) !== null || storage.getItem(boundary.key) !== text) return;
+            storage.setItem(boundary.key, original);
+            if (storage.getItem(boundary.key) === original) boundary.text = original;
+          } catch { /* An unresolved stage keeps the old primary ineligible. */ }
+        },
+      };
+    } catch { return null; }
+  }
+
   private get captureOwner() { return this.account.rankedOwner ?? this.account.expiredRankedOwner; }
 
   accountChanged() {
+    if (this.featBoundary?.owner !== this.account.rankedOwner) this.featBoundary = undefined;
     if (this.active && this.active.journal.admission.playerId !== this.captureOwner) this.active = undefined;
     this.notice = '';
   }
 
-  private ownerPrefix(owner: string) { return `${this.account.rankedNamespace}:ranked:v1:${owner}:`; }
+  private ownerPrefix(owner: string) { return rankedOwnerPrefix(this.account.rankedNamespace, owner); }
   private key(owner: string, runId: string) { return this.ownerPrefix(owner) + runId; }
 
-  private read(owner: string, runId: string, skipMalformed = false) {
+  private readJournal(owner: string, runId: string, skipMalformed = false, storage = this.storage()) {
     if (!rankedIdPattern.test(runId)) return;
     const key = this.key(owner, runId);
-    const text = this.storage().getItem(key);
+    const text = storage.getItem(key);
     if (!text) return;
     let journal: Journal;
     try {
@@ -94,13 +285,19 @@ export class RankedDungeonCapture {
       if (skipMalformed && error instanceof SyntaxError) return;
       throw error;
     }
-    if (!isRankedDungeonAdmission(journal.admission, owner) || journal.admission.runId !== runId) return;
     return { key, text, journal };
+  }
+
+  private read(owner: string, runId: string, skipMalformed = false) {
+    const saved = this.readJournal(owner, runId, skipMalformed);
+    if (saved && isRankedDungeonAdmission(saved.journal.admission, owner) && saved.journal.admission.runId === runId)
+      return saved;
   }
 
   /** Initialise the capture before publishing the admitted dungeon to the ordinary save slot. */
   begin(admission: RankedDungeonAdmission, initial: DungeonState) {
-    if (admission.playerId !== this.account.rankedOwner || admission.runId !== initial.id
+    const owner = this.account.rankedOwner;
+    if (!owner || !isRankedDungeonAdmission(admission, owner) || admission.runId !== initial.id
       || admission.seed !== initial.seed || !matchesRankedRuleset(initial, admission.ruleset)) return false;
     try {
       const storage = this.storage();
@@ -116,16 +313,54 @@ export class RankedDungeonCapture {
   }
 
   /** A backup or divergent save is a local branch. Only the exact primary can resume the capture. */
-  attach(state: DungeonState, backup = false, recordReload = true) {
+  attach(state: DungeonState, backup = false, recordReload = true, primary?: {
+    matches: (access: RunStorageAccess) => boolean;
+    clockSaved: () => void;
+  }) {
     this.active = undefined;
+    this.featBoundary = undefined;
+    this.issuedClockJournal = undefined;
     this.notice = '';
     const owner = this.captureOwner;
-    if (!owner) return;
     try {
-      if (isDungeonEnded(this.storage(), state.id)) return;
-      const saved = this.read(owner, state.id);
-      if (!saved || saved.journal.retired || saved.journal.admission.seed !== state.seed
-        || !matchesRankedRuleset(state, saved.journal.admission.ruleset)) return;
+      // Establish protection before storage reads. An expired identity can
+      // locate the checkpoint, but only rankedOwner can authorize play.
+      if (this.replayFeats && primary && !backup && state.phase !== 'defeat' && rankedIdPattern.test(state.id))
+        this.issuedClockJournal = { runId: state.id, prefix: this.account.rankedNamespace + ':ranked:v1:',
+          key: owner ? this.key(owner, state.id) : undefined };
+      if (!owner) return;
+      const storage = this.storage();
+      if (isDungeonEnded(storage, state.id)) return;
+      const saved = this.readJournal(owner, state.id, false, storage);
+      if (!saved) return;
+      const { admission } = saved.journal;
+      if (!isRankedDungeonAdmission(admission, owner)) {
+        if (!this.resolveFeats || backup || owner !== this.account.rankedOwner || state.phase === 'defeat') return;
+        const issued = this.resolveFeats(admission, owner, Date.now());
+        if (this.replayFeats) {
+          // Never fall back to a local XP offer on an interrupted or divergent pair.
+          if (!issued || !primary) return;
+          const matchesPrimary = (access: RunStorageAccess) => access === storage && primary.matches(storage);
+          if (!matchesPrimary(this.storage())) return;
+          const replay = this.replayFeats(saved.text, owner, Date.now());
+          if (replay && digest(replay.state) === digest(state) && matchesPrimary(this.storage()) &&
+              storage.getItem(saved.key) === saved.text)
+            this.featBoundary = { owner, key: saved.key, text: saved.text, digest: digest(state),
+              canonical: { storage, matchesPrimary, clockSaved: primary.clockSaved, replay } };
+          return;
+        }
+        // A restored backup and an interrupted stage can share the old digest.
+        // With a choice recorded, admit only its exact revision-only successor.
+        const staged = saved.journal.localFeat;
+        if (staged !== undefined && (staged?.revision !== state.revision || staged.digest !== digest(state))) return;
+        const base = staged ? { ...state, revision: state.revision - 1 } : state;
+        if (issued && issued.runId === state.id && issued.seed === state.seed && issued.encounterPolicy === state.encounterPolicy &&
+            matchesIssuedHead(saved.journal, base))
+          this.featBoundary = { owner, key: saved.key, text: saved.text, digest: digest(state) };
+        return;
+      }
+      if (admission.runId !== state.id || saved.journal.retired || saved.journal.admission.seed !== state.seed
+        || !matchesRankedRuleset(state, admission.ruleset)) return;
       const current = digest(state);
       if (saved.journal.finish) {
         if (owner !== this.account.rankedOwner) return;

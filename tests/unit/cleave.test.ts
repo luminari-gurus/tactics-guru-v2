@@ -11,6 +11,9 @@ import { decodeLocalDungeonFeatSnapshot, encodeLocalDungeonFeatSnapshot, freshLo
 import { rollDie } from '../../src/domain/rng';
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
+import { abilityPresentation } from '../../src/phaser/abilityPresentation';
+import { BattleLog } from '../../src/ui/battleLog';
+import { displayName, eventText } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope={mode:'local-dungeon',policy:CLASS_FEAT_PROGRESSION_VERSION,runId:'cleave-mechanics'} as const;
@@ -133,6 +136,41 @@ it.each([basic,guard,power] as const)('uses the same %s mechanics against only t
   const replay=replayCommandSequence(initial,log,catalog);assert(replay.ok);
   expect(replay.state).toEqual(accepted.state);
   expect(replay.events.slice(-accepted.events.length)).toEqual(accepted.events);
+});
+
+it.each([[16,'Hit'],[20,'Critical'],[1,'Miss']] as const)('shows the Cleave roll of %s (%s) on its own target in event order',(face,label)=>{
+  const view=projectClassFeatBattle(grantScope,tagged(),fixtureCatalog());assert(view);
+  const {catalog}=view, {initial}=seeded(catalog,(a,b)=>a>=12 && a<20 && b===face);
+  const before=until(initial,1,catalog);
+  const result=use(before,fighterStrike(basic),catalog);
+  const log=new BattleLog(before,false,displayName,eventText);
+  log.append(before,result.events);
+  const rolls=log.snapshot().entries.filter(entry=>entry.type==='attackRolled');
+  expect(rolls[0].text).not.toContain('Cleave');
+  expect(rolls[1].text).toContain(`Cleave · Fighter #1: ${label.toLowerCase()}`);
+  expect(rolls[1].text).toContain('Goblin Grunt #5');
+  const damage=result.events.filter(event=>event.type==='damaged');
+  const snapshot=structuredClone(result.events);
+  expect(abilityPresentation(result.events,catalog).feedback).toEqual([
+    {unitId:4,kind:'result',text:`Hit · −${damage[0].damage}`},
+    {unitId:4,kind:'defeat',text:'Defeated'},
+    {unitId:5,kind:'result',text:`Cleave · ${label}${face===1?'':` · −${damage[1].damage}`}`},
+    ...(face===1?[]:[{unitId:5,kind:'defeat',text:'Defeated'}]),
+  ]);
+  expect(result.events).toEqual(snapshot);
+});
+
+it('keeps absorbed damage on the Cleave target without a duplicate result',()=>{
+  const view=projectClassFeatBattle(grantScope,tagged(),fixtureCatalog());assert(view);
+  const {catalog}=view, {initial}=seeded(catalog,(a,b)=>a>=12 && b===16);
+  const {events}=use(until(initial,1,catalog),fighterStrike(basic),catalog);
+  // Enemy units do not learn False Life. Model the accepted presentation packets only.
+  const roll=events.find(event=>event.type==='attackRolled' && event.targetId===5);assert(roll?.type==='attackRolled');
+  const prefix=events.slice(0,events.indexOf(roll)+1);
+  expect(abilityPresentation([...prefix,
+    {type:'temporaryHpAbsorbed',unitId:5,amount:2,remaining:0},
+    {type:'damaged',unitId:5,damage:3,hp:8}],catalog).feedback.filter(item=>item.unitId===5))
+    .toEqual([{unitId:5,kind:'result',text:'Cleave · Hit · −3 · 2 absorbed (False Life)'}]);
 });
 
 it('does not draw a follow-up on a miss, nonlethal attack, unreachable foe, or another hero’s kill',()=>{

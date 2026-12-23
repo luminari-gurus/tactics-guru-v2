@@ -39,9 +39,7 @@ function contextFor(scope: LocalDungeonFeatScope, revision: number, heroes: read
 
 /** Construct only from a new local run, never from an existing/legacy save. */
 export function freshLocalDungeonFeatSnapshot(runId: string, seed: number, layout?: FloorDescriptor['generator']): LocalDungeonFeatSnapshot {
-  // Class-feat dungeons keep their own envelope and do not drop crafting materials yet (#890 scope).
-  const { party: initial, materialLoot: _, gathering: _gathering, floors: gatheredFloors, ...rest } = freshLocalDungeon(runId, seed, layout, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY);
-  const world = { ...rest, floors: gatheredFloors.map(({ nodes: _nodes, ...floor }) => floor) };
+  const { party: initial, ...world } = freshLocalDungeon(runId, seed, layout, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY);
   const party = initial.map(({ heroId, hp }) => ({ heroId, hp, xp: 0 }));
   const scope = { mode: 'local-dungeon', policy: CLASS_FEAT_PROGRESSION_VERSION, runId } as const;
   const encoded = encodeClassFeatSave(HERO_IDS.map(freshClassFeatLedger), contextFor(scope, world.revision, party));
@@ -54,7 +52,8 @@ function readSnapshot(value: unknown, scope: LocalDungeonFeatScope) {
       value.party.length !== HERO_IDS.length || typeof value.featText !== 'string') return null;
   const world = value.world;
   // Do not lose hidden keys or invoke getters when spreading an in-memory world into the shared reader.
-  if (!isPlainRecord(world) || !hasShape(world, Object.keys(world)) || Object.hasOwn(world, 'party') || world.id !== scope.runId ||
+  if (!isPlainRecord(world) || !hasShape(world, Object.keys(world)) || Object.hasOwn(world, 'party') ||
+      Object.hasOwn(world, 'gearRarity') || world.id !== scope.runId ||
       world.encounterPolicy !== OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY || world.victoryRecovery !== SURVIVOR_VICTORY_RECOVERY ||
       !Object.hasOwn(world, 'stats') || !(world.phase === 'ready' || world.phase === 'reward') ||
       world.activeBattle !== null || world.battlefield !== null) return null;
