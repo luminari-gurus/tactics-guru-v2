@@ -4,7 +4,9 @@
 
 Assignee: `moshehbenavraham` · Planning base: `17f6fd93c72e7a28ea65291aa607c7f8e3adf4ee` · Development branch: `work/issue-928-reuse-encounter-geometry`
 
-Status: planned, not implemented.
+Status: implemented on the development branch. Focused tests, both typechecks and lint pass. The local gate, the hosted comparison and human review are still open.
+
+Working checkout: `~/projects/tactics-guru-928` in WSL (a native clone, much faster than the OneDrive mount). Spec: [`openspec/changes/issue-928-reuse-encounter-geometry`](../../openspec/changes/issue-928-reuse-encounter-geometry/proposal.md).
 
 ## Outcome
 
@@ -28,7 +30,7 @@ The `units` stage grew. The other stages did not, apart from run-to-run variatio
 
 One PR, two files.
 
-1. [`src/domain/dungeon.ts`](../../src/domain/dungeon.ts): in `resolveDungeonEncounterGeometry`, remember the last successful `resolveBattlefield` result, keyed by `hashJson({ seed: battleSeed, selection })`. The content catalog is derived from the selection, so the key covers every input. Keep everything after it running on each call: the `sameBattlefield` comparison with the saved descriptor, the enemy projection and the living-hero spawn filter. Do not remember failures.
+1. [`src/domain/dungeon.ts`](../../src/domain/dungeon.ts): in `resolveDungeonEncounterGeometry`, remember the last successful `resolveBattlefield` result, keyed by `canonical({ seed: battleSeed, selection })` (with one entry, hashing the key adds work and saves nothing). The content catalog is derived from the selection, so the key covers every input. Keep everything after it running on each call: the `sameBattlefield` comparison with the saved descriptor, the enemy projection and the living-hero spawn filter. Do not remember failures.
 2. [`tests/unit/dungeonEncounterGeometry.test.ts`](../../tests/unit/dungeonEncounterGeometry.test.ts): extend the existing cases. Repeated queries for one encounter resolve once; a different seed or slot resolves again. With the result already remembered, a tampered `mapHash` still returns null and a changed party still changes the hero spawns.
 
 ## Ablation
@@ -54,6 +56,7 @@ A throwaway prototype on the planning base, not committed, passed its 43 selecte
 From this I expect the hosted gate to drop by roughly two minutes. That is a projection until a hosted run confirms it.
 
 1. Focused: `npx vitest run tests/unit/dungeonEncounterGeometry.test.ts tests/unit/dungeon.test.ts tests/unit/dungeonBattle.test.ts tests/unit/rankedDungeon`. The pinned replay state hashes must not change.
+   Done: 344 tests in 17 files passed (this list plus `dungeonEncounters.test.ts`), with both typecheck scopes and lint. The new reuse case failed before the change.
 2. Aggregate: `npm run verify:pr`, which covers all units, the leaderboard and replay worker, both TypeScript scopes, builds and the five core journeys.
 3. Hosted: one complete exact-head `PR verification` run under the ordinary gate. Compare its stages and per-file times with run 51453153711, confirm that no existing test was removed or skipped, and post the comparison on #928.
 
@@ -67,8 +70,6 @@ From this I expect the hosted gate to drop by roughly two minutes. That is a pro
 
 **20–30 minutes** of agent time: a few minutes for the change and tests, the rest waiting for one local and one hosted gate run. Runner queue time and human review are separate.
 
-## Open questions
+## The separate journey timeout
 
-None block implementation. One decision affects when #928 closes:
-
-- [Run 51450376821](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51450376821) also failed because the desktop battle-resume journey exceeded its own 30s limit in `selectOption`. That is a different limit from the gate budget, and its cause is not established. Should it stay in #928 or become its own issue? Default: the PR uses `Refs #928`, and the issue stays open until that journey is explained or split out.
+- [Run 51450376821](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51450376821) also failed because the desktop battle-resume journey exceeded its own 30s limit in `selectOption`. That is a different limit from the gate budget, and this change does not address it. The saved trace shows the action was only the one running when time ran out, after 268ms. Browser setup had already used 18.3s of the 30s, 13.9s of it creating the browser context. The WebKit case spent 30.9s in setup and never reached its test body. The time went to browser startup on the runner, not to battle code. Why the runner stalled is not established. The PR uses `Refs #928`; whether to track the stall in #928 or its own issue is a maintainer decision.
