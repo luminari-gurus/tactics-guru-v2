@@ -1,3 +1,5 @@
+import { hashCanonical } from '../domain/contentIdentity';
+import type { LocalRankedFinish } from './rankedFinishOutbox';
 import type { DungeonState } from '../domain/dungeon';
 import { decodeDungeon, utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import { rankedInputLimits, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
@@ -162,6 +164,33 @@ export function readIssuedFinish(storage: RunStorageAccess, account: Owner, runI
         !record.current() || storage.getItem(record.commitKey) !== record.commit) return null;
     return record.finish;
   } catch { return null; }
+}
+
+/** Keep the committed journal and its exact duplicate immutable. A receipt
+ * only describes this owner's specific committed evidence, never a staged save. */
+export function issuedFinishOutbox(storage: Storage, account: Owner, runId: string) {
+  const owner = account.rankedOwner;
+  if (!owner) return;
+  const journal = rankedOwnerPrefix(account.rankedNamespace, owner) + runId;
+  const commit = issuedCommitKey(journal);
+  const original = storage.getItem(commit);
+  if (!original || storage.getItem(journal) !== original) return;
+  const frozen = readIssuedFinish(storage, account, runId);
+  if (!frozen) return;
+  const key = 'issued-receipt:v1:' + journal + ':' + hashCanonical(original);
+  const text = storage.getItem(key);
+  let finish: LocalRankedFinish = frozen;
+  if (text !== null) {
+    const receipt: unknown = JSON.parse(text);
+    if (hasShape(receipt, ['status']) && (receipt.status === 'verified' || receipt.status === 'pending'))
+      finish = { at: frozen.at, status: receipt.status };
+    else if (hasShape(receipt, ['status', 'reason']) && receipt.status === 'rejected' && typeof receipt.reason === 'string')
+      finish = { at: frozen.at, status: 'rejected', reason: receipt.reason };
+    else return;
+  }
+  const current = () => account.rankedOwner === owner && rankedOwnerPrefix(account.rankedNamespace, owner) + runId === journal &&
+    storage.getItem(journal) === original && storage.getItem(commit) === original && !isDungeonEnded(storage, runId);
+  return { key, text, finish, current };
 }
 
 /** Explicit synthetic retry. Never rewind to an offer or infer a checkpoint

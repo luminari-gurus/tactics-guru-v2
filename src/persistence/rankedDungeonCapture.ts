@@ -1,4 +1,4 @@
-import type { replayIssuedFeatJournal } from './issuedFeatJournal';
+import type { issuedFinishOutbox, replayIssuedFeatJournal } from './issuedFeatJournal';
 import type { RunStorageAccess } from './runStorage';
 import type { issuedRankedDungeonFeats } from '../domain/rankedDungeonFeatPolicy';
 import { AccountError, type PlayerAccount } from '../accounts/playerAccount';
@@ -559,16 +559,28 @@ export class RankedDungeonCapture {
     } catch { return false; }
   }
 
-  private finishes(owner: string) {
+  private issuedOutbox?: { read: typeof issuedFinishOutbox; send: PlayerAccount['rankedDungeonFinish'] };
+
+  connectIssuedFinishTestOnly(read: typeof issuedFinishOutbox, send: PlayerAccount['rankedDungeonFinish']) {
+    if (import.meta.env.DEV === true) this.issuedOutbox = { read, send };
+  }
+
+  private finishes(owner: string, includeIssued = true) {
     const records = [];
     const storage = this.storage();
     const prefix = this.ownerPrefix(owner);
     for (const key of Object.keys(storage)) {
       if (!key.startsWith(prefix)) continue;
       try {
-        const saved = this.read(owner, key.slice(prefix.length));
+        const runId = key.slice(prefix.length);
+        const saved = this.read(owner, runId);
+        if (!saved && includeIssued && this.issuedOutbox && rankedIdPattern.test(runId)) {
+          const issued = this.issuedOutbox.read(storage, this.account, runId);
+          if (issued) records.push({ saved: issued, runId, finish: issued.finish, send: this.issuedOutbox.send });
+          continue;
+        }
         const finish = saved?.journal.finish;
-        if (saved && finish && !isDungeonEnded(storage, saved.journal.admission.runId) && Number.isFinite(finish.at)) records.push({ saved, finish });
+        if (saved && finish && !isDungeonEnded(storage, saved.journal.admission.runId) && Number.isFinite(finish.at)) records.push({ saved, runId, finish, send: undefined });
       } catch { /* A damaged journal cannot block other finishes. */ }
     }
     return records.sort((a, b) => b.finish.at - a.finish.at);
@@ -577,7 +589,7 @@ export class RankedDungeonCapture {
   finishStatuses() {
     const owner = this.account.rankedOwner;
     if (!owner) return [];
-    try { return this.finishes(owner).map(({ saved, finish }) => ({ runId: saved.journal.admission.runId, finish })); }
+    try { return this.finishes(owner).map(({ runId, finish }) => ({ runId, finish })); }
     catch { return []; }
   }
 
@@ -589,22 +601,27 @@ export class RankedDungeonCapture {
     if (!owner) return Promise.resolve();
     const drain = async () => {
       const storage = this.storage();
-      for (const { saved, finish } of this.finishes(owner).reverse()) {
+      for (const { saved, finish, runId, send } of this.finishes(owner).reverse()) {
         if (this.account.rankedOwner !== owner) return;
-        if (finish.status !== 'pending' || isDungeonEnded(storage, saved.journal.admission.runId) || storage.getItem(saved.key) !== saved.text) continue;
+        const current = (text: string | null) => this.account.rankedOwner === owner && storage.getItem(saved.key) === text &&
+          (!('current' in saved) || (storage === this.storage() && saved.current()));
+        if (finish.status !== 'pending' || isDungeonEnded(storage, runId) || !current(saved.text)) continue;
         const { at } = finish;
         const expired = at <= Date.now() - rankedFinishEvidenceAge;
         const replay = expired ? undefined : finish.replay;
-        const replace = (text: string, update: LocalRankedFinish) => {
-          if (this.account.rankedOwner !== owner || storage.getItem(saved.key) !== text) return;
-          const next = JSON.stringify({ ...saved.journal, finish: update });
+        const replace = (text: string | null, update: LocalRankedFinish) => {
+          if (!current(text)) return;
+          const { at: _at, ...receipt } = update;
+          const next = JSON.stringify('journal' in saved ? { ...saved.journal, finish: update } : receipt);
           if (next !== text) storage.setItem(saved.key, next);
           return next;
         };
         const text = expired ? replace(saved.text, { at, status: 'pending' }) : saved.text;
-        if (!text || !this.canUpload) continue;
+        if (text === undefined || !this.canUpload) continue;
         try {
-          const { runId, ...receipt } = await this.account.rankedDungeonFinish(owner, saved.journal.admission.runId, replay);
+          const result = send ? await send(owner, runId, replay) : await this.account.rankedDungeonFinish(owner, runId, replay);
+          const { runId: received, ...receipt } = result;
+          if (received !== runId) continue;
           replace(text, { at, ...receipt });
         } catch (error) {
           if (!(error instanceof AccountError) || ![...rankedFinishRejections, 'notFound', 'submissionConflict', 'bodyTooLarge', 'invalidBody'].includes(error.code)) return;
@@ -613,7 +630,7 @@ export class RankedDungeonCapture {
         }
       }
       // Keep a bounded local receipt history. Pending evidence survives until it can be delivered or expires.
-      const terminal = this.finishes(owner).filter(record => record.finish.status !== 'pending');
+      const terminal = this.finishes(owner, false).filter(record => record.finish.status !== 'pending');
       for (const { saved } of terminal.slice(10)) {
         if (storage.getItem(saved.key) === saved.text) storage.removeItem(saved.key);
       }

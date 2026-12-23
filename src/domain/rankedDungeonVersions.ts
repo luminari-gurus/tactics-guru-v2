@@ -14,6 +14,9 @@ export const rankedDungeonV2 = {
   encounterPolicy: 'dungeon-encounters-v7',
 } as const;
 
+// Reserved for isolated fixture queues. Never resolve this as a live ruleset.
+export const issuedFeatFixtureId = 'ranked-dungeon-feats-l10-v1';
+
 export function rankedDungeonRuleset(id: unknown) {
   if (id === rankedDungeonV1.id) return rankedDungeonV1;
   if (id === rankedDungeonV2.id) return rankedDungeonV2;
