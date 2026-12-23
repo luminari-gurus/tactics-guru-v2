@@ -11,6 +11,7 @@ import { canonical, hashJson, rulesContent } from './contentIdentity';
 import { rollDie, seedRng } from './rng';
 import { battlefieldEncounters } from '../content/encounters';
 import { hasShape } from './validation';
+import { resolveBattlefield } from './battlefield';
 import { BIOMES, EXPANDED_BIOMES } from '../map/biomes';
 import {
   expandedDungeonBattleCatalog, expandedDungeonEncounterCatalog, expandedDungeonEncounterIdentity, expandedEncounterBattleCatalog,
@@ -19,6 +20,7 @@ import {
   forestProceduralDungeonEncounterCatalog, forestProceduralDungeonEncounterIdentity,
   allProceduralDungeonEncounterCatalog, allProceduralDungeonEncounterIdentity,
   berserkerEncounterCatalog, berserkerEncounterIdentity,
+  hazardEncounterCatalog, hazardEncounterIdentity,
 } from '../content/expandedDungeonEncounters';
 
 export const DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v1';
@@ -30,7 +32,9 @@ export const ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v6';
 export const OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY = 'dungeon-encounters-v7';
 export const SKELETON_ARCHER_ENCOUNTER_POLICY = 'dungeon-encounters-v8';
 export const BERSERKER_ENCOUNTER_POLICY = 'dungeon-encounters-v9';
-export const MAGE_ARMOR_ENCOUNTER_POLICY = 'dungeon-encounters-v10';
+/** Terrain-hazard opt-in: Quarry spike beds and Ember Wastes lava fords (issue #171 PR 4). */
+export const HAZARD_ENCOUNTER_POLICY = 'dungeon-encounters-v10';
+export const MAGE_ARMOR_ENCOUNTER_POLICY = 'dungeon-encounters-v11';
 export const CURRENT_DUNGEON_ENCOUNTER_POLICY = MAGE_ARMOR_ENCOUNTER_POLICY;
 export const ENEMY_SCALING_POLICY = 'enemy-depth-v1';
 export const LEGACY_ENCOUNTER_POLICY = 'legacy-fixed-v1';
@@ -43,9 +47,9 @@ const allProceduralEncounters = {
   selectionStream: FULL_BIOME_ENCOUNTER_POLICY, requiresEndlessScaling: true,
 };
 const archerContent = skeletonArcherBattleContent(fullBiomeDungeonBattleCatalog);
-const berserkerEncounters = {
-  ...allProceduralEncounters, catalog: berserkerEncounterCatalog,
-  identity: berserkerEncounterIdentity, content: berserkerBattleContent(archerContent),
+const hazardEncounters = {
+  ...allProceduralEncounters, catalog: hazardEncounterCatalog,
+  identity: hazardEncounterIdentity, content: berserkerBattleContent(archerContent),
 };
 const expandedPolicies = {
   [EXPANDED_ENCOUNTER_POLICY]: {
@@ -71,8 +75,10 @@ const expandedPolicies = {
   [ALL_PROCEDURAL_DUNGEON_ENCOUNTER_POLICY]: allProceduralEncounters,
   [OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY]: allProceduralEncounters,
   [SKELETON_ARCHER_ENCOUNTER_POLICY]: { ...allProceduralEncounters, content: archerContent },
-  [BERSERKER_ENCOUNTER_POLICY]: berserkerEncounters,
-  [MAGE_ARMOR_ENCOUNTER_POLICY]: berserkerEncounters,
+  [BERSERKER_ENCOUNTER_POLICY]: { ...allProceduralEncounters, catalog: berserkerEncounterCatalog,
+    identity: berserkerEncounterIdentity, content: berserkerBattleContent(archerContent) },
+  [HAZARD_ENCOUNTER_POLICY]: hazardEncounters,
+  [MAGE_ARMOR_ENCOUNTER_POLICY]: hazardEncounters,
 };
 type SeededEncounterPolicy = typeof DUNGEON_ENCOUNTER_POLICY | keyof typeof expandedPolicies;
 export function isSeededEncounterPolicy(value: unknown): value is SeededEncounterPolicy {
@@ -80,7 +86,7 @@ export function isSeededEncounterPolicy(value: unknown): value is SeededEncounte
 }
 export type DungeonEncounterPolicy = SeededEncounterPolicy | typeof LEGACY_ENCOUNTER_POLICY;
 const vaultPolicies = [OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY, SKELETON_ARCHER_ENCOUNTER_POLICY,
-  BERSERKER_ENCOUNTER_POLICY, MAGE_ARMOR_ENCOUNTER_POLICY] as const;
+  BERSERKER_ENCOUNTER_POLICY, HAZARD_ENCOUNTER_POLICY, MAGE_ARMOR_ENCOUNTER_POLICY] as const;
 export function supportsOptionalVault(policy: DungeonEncounterPolicy): policy is typeof vaultPolicies[number] {
   return vaultPolicies.some(id => id === policy);
 }
@@ -115,6 +121,24 @@ export function encounterBattleCatalog(selection: EncounterSelection): ContentCa
   return selection.policy === DUNGEON_ENCOUNTER_POLICY && selection.mapId === 'hobgoblin_formation'
     ? hobgoblinDungeonBattleCatalog : dungeonBattleCatalog;
 }
+/** Only registered pairings can supply practice content. Never accept map or spawn data from storage. */
+const current = expandedPolicies[CURRENT_DUNGEON_ENCOUNTER_POLICY];
+export const bestiaryCompositions = current.catalog.compositions;
+export function practiceArena(id: string) {
+  const composition = bestiaryCompositions.find(c => c.id === id);
+  const choice = current.catalog.pools.flatMap(pool => pool.maps).find(map => map.compositionIds.includes(id));
+  if (!composition || !choice) return null;
+  const checked = readBattlefieldEncounter({
+    id: `encounter:${choice.id}`, source: choice.source, roster: composition.roster,
+  }, current.content);
+  if (!checked.ok) return null;
+  const content = expandedBattleCatalog(checked.encounter, current.content);
+  const resolved = resolveBattlefield(checked.encounter, 1, content);
+  if (!resolved.ok) return null;
+  const map = resolved.map;
+  return { mapId: map.id, catalog: { ...content, maps: { [map.id]: map } } };
+}
+
 /**
  * Additional pin for the L10 playtest only, not a replacement for existing
  * encounter identities. Enumerate legal registry pairings, not sampled seeds.

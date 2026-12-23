@@ -1,6 +1,34 @@
 # Issue #401 desktop battle HUD layout
 
-The first increment prioritizes the battlefield and the controls needed to act. The next increment will group secondary tools and detailed stats behind labeled disclosures and verify focus restoration for that layout.
+## Desktop Rail and Radial follow-up
+
+Compare the level-three Mage in the same saved Dungeon encounter on Chromium, **before on the left** (`6bbf1108`) and **after on the right**. Rail has Frost Snare aimed at Goblin Grunt #4, not yet confirmed. Radial is ready for input. Both use reduced motion and start at zero scroll.
+
+| Viewport | Rail | Radial |
+| --- | --- | --- |
+| 1440 × 900 | [Targeting](desktop/rail-1440x900.webp) | [Ready](desktop/radial-1440x900.webp) |
+| 1280 × 720 | [Targeting](desktop/rail-1280x720.webp) | [Ready](desktop/radial-1280x720.webp) |
+
+At 1280 × 720 the Rail ended at y=707, but **Inspect target** ended at 727 in Chromium and 740 in WebKit. Keeping HP beside the actor name and removing the duplicate desktop Ability selector moved that edge to 632 and 637. Both spell buttons and the target picker remain available. Enter opens inspection; Escape returns focus without losing the pending cast.
+
+At 1280 × 580 the Radial actor panel ended at y=567 and the move/action line started at 590 in Chromium. Moving the budgets beside the turn puts them at y=494–512 in both engines. The regression also aims a spell with the keyboard, opens the log through Battle tools, backs out of both layers and confirms the preserved selection.
+
+The production bundle used Node 24.15.0 and the unchanged lockfile. Both regressions failed on the Chromium baseline and passed on desktop Chromium and WebKit with Playwright 1.64.1. The stylesheet and scene bundle SHA-256 values are:
+
+```text
+dcc859aa81b900a87b2cfba0752e8e0c506855ef1eda29fed7f5a4f5998f6fa9  dist/assets/battleLayout-B2p2COjt.css
+124dd0789ae734b2975d383734d521284485aaad41e0336ce8c90bdd26de14e0  dist/assets/BattleScene-phTGCIV1.js
+```
+
+Additional checks on this build:
+
+- In Chromium, start a standalone battle and the first encounter of a three-encounter run with each control style. At both listed sizes, check for horizontal overflow and hit-test the primary controls. Move and undo, cancel End turn with Escape, then play through a special, a completed end turn and a basic attack. The initial run smoke stopped before the encounter because it omitted **Start new run**. Both run styles passed after including that step.
+- In Chromium and WebKit, focus the compact Rail ability picker at 699 × 900, resize to 1280 × 720, select Magic Missile, then Tab out. Focus stays on the picker through resize. The picker disappears on blur and the matching action stays selected without making a cast.
+- The Dungeon touch case passed on emulated Pixel 7 and iPhone 13 in portrait and landscape. It checks both Auto Radial and explicit Rail with native touch and 44px controls.
+
+## Initial layout
+
+The first increment prioritized the battlefield and the controls needed to act. The next grouped secondary tools and detailed stats behind labeled disclosures.
 
 ## Before and after
 

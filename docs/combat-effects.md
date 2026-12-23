@@ -88,7 +88,7 @@ expire at the end of the Orc’s next turn, not on a global round change.
 
 ### Skeleton Archer (#169)
 
-Encounter policies v8 through v10 include the Skeleton Archer upgrade. Existing
+Encounter policies v8 through v11 include the Skeleton Archer upgrade. Existing
 Graveyard and Winter Tundra rosters place the same units on the same seed.
 Only Skeleton Archer trades Shortbow Shot for Bone Arrow, an ordinary hostile
 attack with clear line of sight, Manhattan range 2–4, base damage 2, and piercing

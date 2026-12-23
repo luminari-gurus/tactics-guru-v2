@@ -1,8 +1,10 @@
+import { rosterName } from './rosterName';
 import { DUNGEON_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY, VAULT_DUNGEON_SLOT, type EncounterSelection } from '../domain/dungeonEncounters';
 import type { DungeonFloor, DungeonState, ExplorationCommand } from '../domain/dungeon';
 import { currentFloor, clearedDungeonSlots, dungeonContactAt, dungeonStairStatus } from '../domain/dungeon';
 import { dungeonContent } from '../content/dungeon';
 import type { ItemId } from '../content/itemTypes';
+import { MATERIAL_CATALOG, type MaterialId } from '../content/craftingMaterials';
 import { currentSight, neighbors, poiCell } from '../domain/exploration';
 import type { GeneratedMap } from '../map/generate';
 import { createMapArt, ART_STYLES, type ArtStyle } from '../map/art';
@@ -14,7 +16,6 @@ export function dungeonBiomeLabel(s: DungeonState): string {
 }
 type EncounterKind = EncounterSelection['kind'];
 const encounterKinds: Record<EncounterKind, string> = { normal: 'Normal', elite: 'Elite', vault: 'Vault', boss: 'Guardian' };
-const rosterName = (id: string) => id.replace(/_boss$/, '').replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase());
 
 export function dungeonContactLabel(floor: DungeonFloor, slot: number): string {
   const { kind, encounter } = floor.descriptor.encounters[slot].selection;
@@ -43,13 +44,15 @@ export function dungeonCellMarker(stair: '' | '↑' | '↓', encounter: Encounte
 const WASD_PREFERENCE_KEY = 'tactics-guru:dungeon-wasd';
 const lanternBands = ['source', 'near', 'rim'] as const;
 
-type LootContent = { readonly cell: number; readonly itemId: ItemId; readonly remaining: 0 | 1 };
+type LootContent = { readonly cell: number; readonly itemId: ItemId; readonly remaining: 0 | 1;
+  readonly materials?: readonly { readonly materialId: MaterialId; readonly remaining: number }[] };
+const hasContents = (loot: LootContent) => loot.remaining > 0 || !!loot.materials?.some(pile => pile.remaining > 0);
 
 /** Presentation groups contents without changing encounter reward identities or pickup order. */
 export function dungeonLootPiles(floor: DungeonFloor & { readonly loot?: readonly LootContent[] }): Map<number, readonly LootContent[]> {
   const piles = new Map<number, LootContent[]>();
   for (const loot of floor.loot ?? []) {
-    if (!loot.remaining) continue;
+    if (!hasContents(loot)) continue;
     const contents = piles.get(loot.cell) ?? [];
     contents.push(loot);
     piles.set(loot.cell, contents);
@@ -58,10 +61,13 @@ export function dungeonLootPiles(floor: DungeonFloor & { readonly loot?: readonl
 }
 
 export function dungeonLootContents(contents: readonly LootContent[]): string {
-  const quantities = new Map<ItemId, number>();
-  for (const loot of contents) if (loot.remaining) quantities.set(loot.itemId, (quantities.get(loot.itemId) ?? 0) + loot.remaining);
-  return [...quantities].sort(([a], [b]) => a.localeCompare(b))
-    .map(([itemId, quantity]) => `${dungeonContent.items[itemId].label} ×${quantity}`).join(', ');
+  const quantities = new Map<ItemId, number>(), materials = new Map<MaterialId, number>();
+  for (const loot of contents) {
+    if (loot.remaining) quantities.set(loot.itemId, (quantities.get(loot.itemId) ?? 0) + loot.remaining);
+    for (const pile of loot.materials ?? []) if (pile.remaining) materials.set(pile.materialId, (materials.get(pile.materialId) ?? 0) + pile.remaining);
+  }
+  return [...[...quantities].sort(([a], [b]) => a.localeCompare(b)).map(([itemId, quantity]) => `${dungeonContent.items[itemId].label} ×${quantity}`),
+    ...[...materials].sort(([a], [b]) => a.localeCompare(b)).map(([id, quantity]) => `${MATERIAL_CATALOG[id].label} ×${quantity}`)].join(', ');
 }
 
 /** View-local art state and bindings; no simulation timer or authoritative DOM state. */

@@ -8,6 +8,7 @@ import { draughtsSpent, type DraughtLedger } from './draughts';
 import { itemCatalogIdentity, readRewardOffer, rewardOffer, type RewardOffer, type RewardClaimIntent } from './rewards';
 import { readRunState, runBoundaryId, transitionRun, deriveRunSeed, type RunDefinition, type RunState, type RunEvent } from './run';
 import { hasShape, isDenseArray } from './validation';
+import { isGearRarity, keepsAcrossRuns, type GearRarity } from '../content/gearRarity';
 
 export const ITEM_REVISION_BOUNDS = { min: 0, max: Number.MAX_SAFE_INTEGER } as const;
 export interface RunItems {
@@ -44,9 +45,12 @@ const compare = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 
 export function emptyItemOwnership(): ItemOwnership { return { consumables: [], equipment: [], assignments: [] }; }
 
+/** Whether equipment instances must carry a rarity (#892) or must not. Older saves never have one. */
+export type EquipmentRarityMode = 'absent' | 'required';
+
 /** Unknown JSON ownership against a trusted validated catalog and current run ID. */
-export function readItemOwnership(input: unknown, runId: string, catalog: ItemCatalog, validInstance?: (id: string) => boolean):
-  { readonly ok: true; readonly ownership: ItemOwnership } | ItemFailure {
+export function readItemOwnership(input: unknown, runId: string, catalog: ItemCatalog, validInstance?: (id: string) => boolean,
+  rarity: EquipmentRarityMode = 'absent'): { readonly ok: true; readonly ownership: ItemOwnership } | ItemFailure {
   const invalid = failure('invalidOwnership');
   if (typeof runId !== 'string' || runId.length < 1 || runId.length > 64 || /[^A-Za-z0-9-]/.test(runId) ||
     !hasShape(input, ['consumables', 'equipment', 'assignments']) ||
@@ -61,11 +65,13 @@ export function readItemOwnership(input: unknown, runId: string, catalog: ItemCa
     consumables.push({ itemId: stack.itemId, quantity: stack.quantity });
   }
   for (const instance of input.equipment) {
-    if (!hasShape(instance, ['instanceId', 'itemId']) || !knownItem(instance.itemId, catalog) || catalog[instance.itemId].kind !== 'equipment' ||
+    const rated = rarity === 'required';
+    if (!hasShape(instance, rated ? ['instanceId', 'itemId', 'rarity'] : ['instanceId', 'itemId']) || rated && !isGearRarity(instance.rarity) ||
+      !knownItem(instance.itemId, catalog) || catalog[instance.itemId].kind !== 'equipment' ||
       typeof instance.instanceId !== 'string' || !(validInstance ? validInstance(instance.instanceId) : instance.instanceId.length === runId.length + ':reward:0:option:0'.length &&
       new RegExp(`^${runId}:reward:[01]:option:[01]$`).test(instance.instanceId)) ||
       equipment.some(e => e.instanceId === instance.instanceId)) return invalid;
-    equipment.push({ instanceId: instance.instanceId, itemId: instance.itemId });
+    equipment.push({ instanceId: instance.instanceId, itemId: instance.itemId, ...(rated ? { rarity: instance.rarity as GearRarity } : {}) });
   }
   for (const assignment of input.assignments) {
     if (!hasShape(assignment, ['heroId', 'slot', 'instanceId']) || !heroId(assignment.heroId) || !isEquipmentSlot(assignment.slot) ||
@@ -244,12 +250,19 @@ export function projectOwnedCatalog(ownership: ItemOwnership, party: RunState['p
   return { ...base, heroes };
 }
 
-/** Caller validates the reward boundary; both modes share capacity and unique ownership. */
-export function grantOwnedItem(ownership: ItemOwnership, def: ItemDef, instanceId: string): ItemOwnership | null {
+/** Caller validates the reward boundary; both modes share capacity and unique ownership.
+ * Equipment gets `rarity` only when the owning save tracks it; consumables never have one. */
+export function grantOwnedItem(ownership: ItemOwnership, def: ItemDef, instanceId: string, rarity?: GearRarity): ItemOwnership | null {
   const itemId = def.id;
   if (def.kind === 'equipment') return ownership.equipment.length >= ITEM_BOUNDS.equipmentInstances.max || ownership.equipment.some(e => e.instanceId === instanceId) ? null
-    : { ...ownership, equipment: [...ownership.equipment, { itemId, instanceId }] };
+    : { ...ownership, equipment: [...ownership.equipment, { itemId, instanceId, ...(rarity ? { rarity } : {}) }] };
+  if (rarity) throw new RangeError('Consumables have no rarity');
   const stack = ownership.consumables.find(c => c.itemId === itemId);
   return stack && stack.quantity >= ITEM_BOUNDS.stack.max ? null : { ...ownership, consumables: stack
     ? ownership.consumables.map(c => c.itemId === itemId ? { ...c, quantity: c.quantity + 1 } : c) : [...ownership.consumables, { itemId, quantity: 1 }] };
+}
+
+/** Rare+ equipment instances that survive the end of a run (#892). Unrated (older) instances never do. */
+export function keptEquipment(ownership: ItemOwnership): ItemOwnership['equipment'] {
+  return ownership.equipment.filter(instance => instance.rarity !== undefined && keepsAcrossRuns(instance.rarity));
 }

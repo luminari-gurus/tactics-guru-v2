@@ -53,8 +53,11 @@
 .run-statistics > div { min-width:0; }
 .run-statistics dt { color:var(--records-muted); font-size:.8rem; }
 .run-statistics dd { margin:0; font-weight:600; font-variant-numeric:tabular-nums; }
-.run-personal-bests { border-block:1px solid var(--records-edge); padding:.5rem 0; margin:.75rem 0; }
-.run-personal-bests summary { min-height:44px; padding:.35rem 0; box-sizing:border-box; color:var(--records-accent); cursor:pointer; overflow-wrap:anywhere; }
+.bestiary,.run-personal-bests { border-block:1px solid var(--records-edge); padding:.5rem 0; margin:.75rem 0; }
+.bestiary summary,.run-personal-bests summary { min-height:44px; padding:.35rem 0; box-sizing:border-box; color:var(--records-accent); cursor:pointer; overflow-wrap:anywhere; }
+.bestiary a { flex-direction:column; align-items:flex-start; justify-content:center; text-decoration:none; border-top:1px solid var(--records-edge); }
+.bestiary strong { text-decoration:underline; }
+.bestiary span { color:var(--records-muted); font-size:.9rem; }
 .run-personal-bests h3 { margin:1.5rem 0 .5rem; font-size:1rem; }
 .run-personal-bests [data-best] .run-record-summary { border-inline-start:2px solid var(--records-gold); padding-inline-start:.75rem; margin:.25rem 0 .75rem; }
 @media(max-width:360px) { .run-statistics { grid-template-columns:1fr; } }

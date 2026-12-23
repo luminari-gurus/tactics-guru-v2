@@ -21,15 +21,15 @@ Initial comparison: disposable domain runs on 6bbf1108, seeds 1–50 for each va
 | Raise Mage AC to 12 | 83/137 | 43/79 | 26 / 17 | 16 / 11 |
 | Raise Mage AC to 13 | 101/142 | 57/88 | 27 / 20 | 23 / 15 |
 
-Choose AC 13: among the fixed stat changes this produced the most floor 2 clears with the Mage standing in the last encounter, without giving the Mage more HP than the Ranger. The Mage also acted in 142/142 and 87/88 fights vs. 125/135 and 96/103 at baseline. Preserve the v9 patrol catalog and selection streams. Project base armor in one place for v10 combat and the Party sheet, before equipment.
+Choose AC 13: among the fixed stat changes this produced the most floor 2 clears with the Mage standing in the last encounter, without giving the Mage more HP than the Ranger. The Mage also acted in 142/142 and 87/88 fights vs. 125/135 and 96/103 at baseline. Preserve the hazard catalog and selection streams from v10. Project base armor in one place for v11 combat and the Party sheet, before equipment.
 
 ## Risks / Trade-offs
 
 The first 50 runs lost three two-floor clears. With a second strategy (`fighterDecision`, Second Wind and up to one Taunt per battle), Mage survival rose from 56/135 and 29/94 to 104/142 and 59/97, and two-floor clears changed from 20 to 21. A conditional bonus for starting injured also helped (77/133 and 64/94), but would leave the first fight unchanged and penalize healing to full.
 
-Replaying seeds **1–100** through v9 and the implemented v10 with automatic revival reproduced the original 50 pairs and added 50 new ones. These are survival counts, not targeting telemetry or human win rates.
+Replaying seeds **1–100** through v9 and the original pre-hazard armor candidate with automatic revival reproduced the original 50 pairs and added 50 new ones. These are survival counts, not targeting telemetry or human win rates.
 
-| Outcome | Floor 1 v9 → v10 | Floor 2 v9 → v10 |
+| Outcome | Floor 1 v9 → candidate | Floor 2 v9 → candidate |
 | --- | --- | --- |
 | Mage standing / fights | 120/287 → 210/294 | 71/190 → 124/181 |
 | Ranger standing / fights | 211/287 → 138/294 | 135/190 → 95/181 |
@@ -37,4 +37,4 @@ Replaying seeds **1–100** through v9 and the implemented v10 with automatic re
 | Floor cleared / 100 starts | 61 → 57 | 41 → 42 |
 | All three standing in final fight / 100 starts | 21 → 29 | 11 → 18 |
 
-The Ranger is the main trade-off: it now has the lowest base AC and falls more often. The party finished intact more often on both floors but this does not make every run easier. To roll back, select v9 as default while retaining the v10 reader for existing saves.
+The Ranger is the main trade-off: it now has the lowest base AC and falls more often. The party finished intact more often on both floors but this does not make every run easier. To roll back, select v10 as default while retaining the v11 reader for existing saves.

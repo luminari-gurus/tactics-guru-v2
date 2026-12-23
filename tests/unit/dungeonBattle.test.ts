@@ -20,7 +20,7 @@ import { playerDecision } from '../helpers/playerPolicy';
 import { encodeDungeon,decodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { dungeonContent } from '../../src/content/dungeon';
 import { dispatch, replayCommandSequence } from '../../src/domain/turns';
-import { BERSERKER_ENCOUNTER_POLICY, EXPANDED_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY, MAGE_ARMOR_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
+import { BERSERKER_ENCOUNTER_POLICY, HAZARD_ENCOUNTER_POLICY, EXPANDED_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY, MAGE_ARMOR_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { freshExploration } from '../../src/domain/exploration';
 import { createDungeonStorage, DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
 
@@ -89,9 +89,9 @@ it.each([
   expect(restored.party.map(hero => hero.xp)).toEqual([30, 0, 0]);
 });
 
-it('keeps a local Mage standing for XP without changing a saved v9 fight on the same seed', () => {
+it('keeps a local Mage standing for XP without changing a saved v10 fight on the same seed', () => {
   const local = freshLocalDungeon('mage-armor', 2);
-  const prior: DungeonState = { ...freshDungeon(local.id, local.seed, BERSERKER_ENCOUNTER_POLICY, true), victoryRecovery: DUNGEON_VICTORY_RECOVERY };
+  const prior: DungeonState = { ...freshDungeon(local.id, local.seed, HAZARD_ENCOUNTER_POLICY, true), victoryRecovery: DUNGEON_VICTORY_RECOVERY };
   expect(local.encounterPolicy).toBe(MAGE_ARMOR_ENCOUNTER_POLICY);
   const finish = (start: DungeonState, armor: number) => {
     const fixture = dungeonVictoryBoundary(start.seed, 0, true, start);
