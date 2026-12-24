@@ -1,7 +1,9 @@
 import { assert, expect, it } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
 import { shieldBash } from '../../src/content/abilities';
+import { generatedBattlefieldSources } from '../../src/content/battlefieldTypes';
 import { hobgoblinBattleContent } from '../../src/content/hobgoblin';
+import { regionalTerrainContent } from '../../src/content/regionalTerrain';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
 import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
@@ -223,6 +225,19 @@ it('processes each missile in slot order, and Shield avoids an attack or blocks 
   const missed=accept(withFace(enemy,20,natural),bash,catalog);
   expect(missed.events[1]).toMatchObject({result:'miss'});
   expect(mage(missed.state)).toMatchObject({hp,falseLifeHp:8,cell:mage(enemy).cell});
+});
+
+it('absorbs a turn-end lava burn before normal HP',()=>{
+  const base=regionalTerrainContent(authoredFixture(),generatedBattlefieldSources['ember-wastes-v2']), map=base.maps[mapId];
+  const projection=projectClassFeatBattle(grant,saved(),{...base,
+    maps:{...base.maps,[mapId]:{...map,cells:map.cells.map(cell=>cell.x===3&&cell.y===3?{...cell,terrainId:'lava_flow' as const}:cell)}}});
+  assert(projection);
+  const {catalog}=projection, {active}=begin(catalog);
+  const started=accept(withFace(active,10,4),cast,catalog).state, {hp,falseLifeHp}=mage(started);
+  const ended=accept(started,{type:'endTurn',unitId:3},catalog);
+  expect(ended.events.slice(0,3)).toMatchObject([{type:'terrainHazardTriggered',unitId:3,trigger:'endOfTurn',damage:3},
+    {type:'temporaryHpAbsorbed',unitId:3,amount:3,remaining:falseLifeHp!-3},{type:'turnEnded',unitId:3}]);
+  expect(mage(ended.state)).toMatchObject({hp,falseLifeHp:falseLifeHp!-3});
 });
 
 it('normal healing cannot replenish the pool; defeat follows the excess and terminal combat discards it',()=>{

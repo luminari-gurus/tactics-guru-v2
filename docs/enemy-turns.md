@@ -13,17 +13,23 @@ effective accuracy + power)). Zero healing, already-Weakened and immune Hex
 targets are excluded without drawing RNG. Taunt restricts offensive targets;
 allied healing remains legal. Pin/Snare permit a legal in-place action or Wait.
 
-Ability ordering is higher score, lower movement cost, lower target ID, lexical
-ability ID, then cell y/x. Staying in place costs zero. Without an immediate
-useful action, choose a reachable legal action-position goal by route cost,
+Ability ordering is higher score, lower terrain-hazard damage, fewer Spike Growth
+cells, lower movement cost, lower target ID, lexical ability ID, then cell y/x.
+Staying in place costs zero. Without an immediate useful action, choose a reachable legal action-position goal by route cost,
 target ID, ability ID and y/x, then a legal move that strictly reduces remaining
 route cost. Useful support targets participate in those goals. If no improving
 move exists, Wait. Spent budgets prohibit a second move/action. Dead targets are
 ignored and living occupancy remains authoritative.
 
+Terrain hazards count their fixed path damage plus any burn at the end of the
+turn. A move that this damage would make lethal is never a candidate, and an enemy
+on a lethal tile leaves it when a survivable move exists. Pursuit prefers a
+hazard-free route. Without one, it searches later move endpoints on the current
+board for the route with the least total hazard damage.
+
 Route costs allow a detour that temporarily increases Manhattan distance. There
-are no difficulty profiles, configurable weights, hazard strategy or multi-turn
-lookahead. Living occupancy, movement costs and elevation constrain each route.
+are no difficulty profiles or configurable weights, and the planner does not
+predict player actions or dice. Living occupancy, movement costs and elevation constrain each route.
 Domain execution uses no browser globals, timers or external entropy.
 
 Plans order optional movement, optional ability, then Wait. After state/actor
