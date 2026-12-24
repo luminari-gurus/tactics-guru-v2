@@ -71,7 +71,7 @@ test('supersession cancels only active stale verification for the same PR', asyn
   const cancel = new AsyncFunction('github', 'context', 'core', scripts[0][1]);
   const guard = new AsyncFunction('github', 'context', 'core', scripts[1][1]);
   const repo = { owner: 'owner', repo: 'game' };
-  const pr = { id: 12, number: 7, head: { sha: 'current', ref: 'change', repo: { id: 42 } } };
+  const pr = { id: 12, number: 7, base: { ref: 'main' }, head: { sha: 'current', ref: 'change', repo: { id: 42 } } };
   const context = { repo, payload: { pull_request: pr }, runId: 20 };
   const oldRetry = { id: 10, head_sha: 'old', head_repository: { id: 42 }, pull_requests: [{ id: 12 }], run_attempt: 2 };
   const queuedRun = { ...oldRetry, id: 11, run_attempt: 1 };
@@ -80,9 +80,10 @@ test('supersession cancels only active stale verification for the same PR', asyn
   const failures = [];
   const core = { setOutput: (...args) => output.push(args), setFailed: message => failures.push(message) };
   let liveHead = 'current';
+  let liveBase = 'main';
   const get = async args => {
     assert.deepEqual(args, { ...repo, pull_number: 7 });
-    return { data: { state: 'open', head: { sha: liveHead } } };
+    return { data: { state: 'open', base: { ref: liveBase }, head: { sha: liveHead } } };
   };
   const listWorkflowRuns = () => {};
   const github = {
@@ -109,6 +110,14 @@ test('supersession cancels only active stale verification for the same PR', asyn
   await guard(github, context, core);
   assert.deepEqual(failures, []);
 
+  liveBase = 'parent';
+  await cancel(github, context, core);
+  assert.deepEqual(output, [['current', true]]);
+  await guard(github, context, core);
+  assert.deepEqual(failures, ['This PR commit or base has been superseded.']);
+  failures.length = 0;
+  liveBase = 'main';
+
   const originalPaginate = github.paginate;
   github.paginate = async (...args) => {
     liveHead = 'newer';
@@ -118,7 +127,7 @@ test('supersession cancels only active stale verification for the same PR', asyn
   assert.deepEqual(cancelled, [11, 10]);
   assert.deepEqual(output, [['current', true]]);
   await guard(github, context, core);
-  assert.deepEqual(failures, ['This PR commit has been superseded.']);
+  assert.deepEqual(failures, ['This PR commit or base has been superseded.']);
 });
 
 test('shared runner locks preserve pending checks without concurrent execution', () => {

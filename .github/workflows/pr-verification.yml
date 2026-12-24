@@ -1,6 +1,9 @@
 name: PR verification
 on:
   pull_request:
+    # Retargets need fresh verification. Skipping verify on other edits would
+    # replace the latest run with a skipped job and block the merge gate.
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
     inputs:
       cold_setup:
@@ -30,7 +33,7 @@ jobs:
             const pullRequest = { ...context.repo, pull_number: pr.number };
             const isCurrent = async () => {
               const { data } = await github.rest.pulls.get(pullRequest);
-              return data.state === 'open' && data.head.sha === pr.head.sha;
+              return data.state === 'open' && data.head.sha === pr.head.sha && data.base.ref === pr.base.ref;
             };
             if (!await isCurrent()) return;
 
@@ -81,8 +84,8 @@ jobs:
           script: |
             const pr = context.payload.pull_request;
             const { data } = await github.rest.pulls.get({ ...context.repo, pull_number: pr.number });
-            if (data.state !== 'open' || data.head.sha !== pr.head.sha) {
-              core.setFailed('This PR commit has been superseded.');
+            if (data.state !== 'open' || data.head.sha !== pr.head.sha || data.base.ref !== pr.base.ref) {
+              core.setFailed('This PR commit or base has been superseded.');
             }
       - name: Check host disposition
         run: test ! -f "$RUNNER_TOOL_CACHE/issue208-unsafe-host"

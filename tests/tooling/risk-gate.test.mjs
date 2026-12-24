@@ -26,7 +26,8 @@ function fixture() {
     comments: [{id: 9, node_id: 'COMMENT_9', user: {login: 'assessor'}, updated_at: '2026-11-05T12:00:00Z', body: body()}],
     events: [{id: 10, event: 'labeled', label: {name: 'risk:low'}, actor: {login: 'labeler'}}],
     roles: {author: 'maintain', assessor: 'admin', labeler: 'maintain'},
-    runs: [{id: 11, head_sha: A, event: 'pull_request', status: 'completed', conclusion: 'success', run_number: 1, run_attempt: 1, pull_requests: [{number: 7, base: {ref: 'main'}}]}],
+    history: {pageCount: 0, nodes: []},
+    runs: [{id: 11, created_at: '2026-11-05T12:00:00Z', head_sha: A, event: 'pull_request', status: 'completed', conclusion: 'success', run_number: 1, run_attempt: 1, pull_requests: [{number: 7, base: {ref: 'main'}}]}],
     jobs: [{name: 'verify', status: 'completed', conclusion: 'success'}], reviews: [],
     merges: [], calls: [], hooks: {}, editor: null, lastEditedAt: null, closes: [], warnings: [], issues: {}, referencePages: [[]], delays: [],
     context: {repo: {owner: 'luminari-gurus', repo: 'tactics-guru-v2'}}
@@ -70,6 +71,11 @@ function fixture() {
       listJobsForWorkflowRun: api('jobs', a => {assert.equal(a.filter, 'latest'); return s.jobs;})
     }
   }, graphql: async (_query, args) => {
+    if (_query.includes('BASE_REF_CHANGED_EVENT')) {
+      assert.match(_query, /timelineItems\(last: 1, itemTypes: \[BASE_REF_CHANGED_EVENT\]\)/);
+      assert.equal(args.number, s.pr.number);
+      return {repository: {pullRequest: {baseRefName: s.pr.base.ref, timelineItems: structuredClone(s.history)}}};
+    }
     if (_query.includes('closingIssuesReferences')) {
       s.calls.push({name: 'closingReferences', args});
       await s.hooks.closingReferences?.(args);
@@ -174,8 +180,6 @@ test('a relay does not re-evaluate a PR on a different branch sharing its commit
 });
 test('a relay uses PR numbers from the run even when the head is already on main', async () => {
   const s = fixture();
-  s.pr.base.ref = 'release';
-  s.runs[0].pull_requests[0].base.ref = 'release';
   s.hooks.listPRs = () => { throw new Error('Unexpected fallback lookup'); };
   await s.go();
   assert.equal(s.merges[0].pull_number, 7);
@@ -189,10 +193,9 @@ test('a relay without PR metadata falls back to open PRs on the source branch', 
 test('a rejected merge does not stop the relay from evaluating another PR on the same branch', async () => {
   const s = fixture();
   s.context.payload.workflow_run.pull_requests = [{number: 7}, {number: 8}];
-  s.runs.push({...s.runs[0], id: 12, pull_requests: [{number: 8, base: {ref: 'release'}}]});
+  s.runs.push({...s.runs[0], id: 12, pull_requests: [{number: 8, base: {ref: 'main'}}]});
   s.hooks.pr = ({pull_number}) => {
     s.pr.number = pull_number;
-    s.pr.base.ref = pull_number === 7 ? 'main' : 'release';
   };
   s.hooks.merge = ({pull_number}) => {
     if (pull_number === 7) throw Object.assign(new Error('Branch protection blocks merge'), {status: 405});
@@ -334,15 +337,91 @@ test('pagination deduplicates references and excludes other repositories', async
   const s = fixture(); s.referencePages = [[10, {number: 99, repository: {nameWithOwner: 'other/repo'}}], [11, 10]];
   await s.go(); assert.deepEqual(s.closes.map(c => c.issue_number), [10, 11]);
 });
-test('stacked PR merges without reading or closing issues', async () => {
-  const s = fixture(); s.pr.base.ref = 'feature-parent'; s.runs[0].pull_requests[0].base.ref = 'feature-parent';
-  s.referencePages = [[42]]; await s.go(); assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 0);
+for (const base of ['feature-parent', 'Main', 'trunk']) test(`verified low-risk PR targeting ${base} stays open`, async () => {
+  const s = fixture();
+  s.pr.base.ref = s.runs[0].pull_requests[0].base.ref = base;
+  if (base === 'trunk') s.pr.base.repo.default_branch = base;
+  s.referencePages = [[42]];
+  await s.go();
+  s.comment(); await s.go();
+  s.workflow(); await s.go();
+  assert.equal(s.merges.length, 0);
+  assert.equal(s.closes.length, 0);
   assert.equal(s.calls.some(c => c.name === 'closingReferences'), false);
 });
-test('renamed default branch supports issue closure', async () => {
-  const s = fixture(); s.pr.base.ref = 'trunk'; s.pr.base.repo.default_branch = 'trunk';
-  s.runs[0].pull_requests[0].base.ref = 'trunk'; s.referencePages = [[42]];
-  await s.go(); assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 1);
+test('stacked PRs still invalidate stale assessments and reconcile pending labels', async () => {
+  const s = racingAssessment();
+  s.pr.base.ref = s.runs[0].pull_requests[0].base.ref = 'parent';
+  s.hooks.add = () => s.publish();
+  await s.go();
+  assert.ok(s.calls.some(c => c.name === 'remove' && c.args.name === 'risk:pending'));
+  assert.equal(s.merges.length, 0);
+});
+test('retargeting to main requires successful main verification for the same head', async () => {
+  const verification = normalizeWorkflow(readFileSync(new URL('../../.github/workflows/pr-verification.yml', import.meta.url), 'utf8'));
+  assert.match(verification, /pull_request:\n(?:    #.*\n)*    types: \[opened, synchronize, reopened, edited\]/);
+  const s = fixture();
+  s.pr.base.ref = s.runs[0].pull_requests[0].base.ref = 'parent';
+  await s.go();
+  s.pr.base.ref = 'main';
+  s.comment(); await s.go();
+  const run = {...fixture().runs[0], id: 12, run_number: 2, status: 'queued', conclusion: null};
+  s.runs.push(run);
+  await s.go();
+  assert.equal(s.merges.length, 0);
+  run.status = 'completed'; run.conclusion = 'success';
+  s.workflow(); await s.go();
+  assert.deepEqual(s.merges.map(m => m.sha), [A]);
+});
+function returnToMain(s) {
+  s.pr.base.ref = 'main';
+  s.history = {pageCount: 1, nodes: [{id: 'back', currentRefName: 'main', createdAt: '2026-11-05T12:05:00Z'}]};
+}
+test('returning to main on the same head requires a new run after the latest base change', async () => {
+  const s = fixture();
+  s.pr.base.ref = 'parent';
+  s.history = {pageCount: 1, nodes: [{id: 'away', currentRefName: 'parent', createdAt: '2026-11-05T12:03:00Z'}]};
+  await s.go();
+  returnToMain(s);
+  s.comment(); await s.go();
+  assert.equal(s.merges.length, 0);
+  s.runs[0].run_attempt++;
+  s.workflow(); await s.go();
+  assert.equal(s.merges.length, 0);
+  s.runs.push({...s.runs[0], id: 12, run_number: 2, run_attempt: 1, created_at: '2026-11-05T12:05:01Z'});
+  await s.go();
+  assert.deepEqual(s.merges.map(m => m.sha), [A]);
+});
+for (const [name, change] of [
+  ['missing history', s => s.history = null],
+  ['missing event', s => s.history.nodes = []],
+  ['previous target', s => s.history.nodes[0].currentRefName = 'parent'],
+  ['missing change time', s => delete s.history.nodes[0].createdAt],
+  ['missing run time', s => delete s.runs[0].created_at],
+  ['same second', s => s.runs[0].created_at = s.history.nodes[0].createdAt]
+]) test(`retarget freshness fails closed: ${name}`, async () => {
+  const s = fixture(); returnToMain(s);
+  s.runs[0].created_at = '2026-11-05T12:06:00Z';
+  change(s);
+  await s.go();
+  assert.equal(s.merges.length, 0);
+});
+test('final verification rechecks base history even when the live ref is main again', async () => {
+  const s = fixture();
+  s.hooks.closingReferences = () => returnToMain(s);
+  await s.go();
+  assert.equal(s.merges.length, 0);
+});
+test('retargeting away from main during reference lookup prevents merge', async () => {
+  const s = fixture();
+  s.hooks.closingReferences = () => {s.pr.base.ref = 'parent';};
+  await s.go();
+  assert.equal(s.merges.length, 0);
+});
+test('main skips issue closure if it is no longer the default branch', async () => {
+  const s = fixture(); s.pr.base.repo.default_branch = 'trunk';
+  s.referencePages = [[42]]; await s.go();
+  assert.equal(s.merges.length, 1); assert.equal(s.closes.length, 0);
 });
 test('body text alone never closes issues without authoritative references', async () => {
   const s = fixture(); s.pr.body = 'Closes #42'; await s.go();

@@ -53,6 +53,8 @@ jobs:
             const getPR = async number => (await github.rest.pulls.get({...repo, pull_number: number})).data;
             const eligiblePR = pr => pr.state === 'open' && !pr.merged && !pr.draft &&
               pr.head.repo?.full_name === fullName;
+            // Risk reconciliation still applies to stacked PRs.
+            const eligibleForMerge = pr => eligiblePR(pr) && pr.base.ref === 'main';
             const assessment = async number => {
               const comments = await page(github.rest.issues.listComments, {issue_number: number});
               const candidates = [];
@@ -96,10 +98,30 @@ jobs:
                 r.pull_requests?.some(p => p.number === number && p.base?.ref === baseRef))
                 .sort((a, b) => a.run_number - b.run_number || a.run_attempt - b.run_attempt).at(-1);
               if (!run || run.status !== 'completed' || run.conclusion !== 'success') return null;
+              // A head can return to main. A rerun keeps the original creation
+              // time, and a same-second timestamp cannot establish ordering.
+              const {repository} = await github.graphql(`query($owner: String!, $repo: String!, $number: Int!) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $number) {
+                    baseRefName
+                    timelineItems(last: 1, itemTypes: [BASE_REF_CHANGED_EVENT]) {
+                      pageCount
+                      nodes { ... on BaseRefChangedEvent { id currentRefName createdAt } }
+                    }
+                  }
+                }
+              }`, {...repo, number});
+              const live = repository?.pullRequest;
+              const history = live?.timelineItems;
+              if (live?.baseRefName !== baseRef || !Array.isArray(history?.nodes) ||
+                  history.nodes.length !== history.pageCount || history.pageCount > 1) return null;
+              const change = history.nodes[0];
+              if (history.pageCount && (!change?.id || change.currentRefName !== baseRef ||
+                  !(Date.parse(run.created_at) > Date.parse(change.createdAt)))) return null;
               const jobs = await page(github.rest.actions.listJobsForWorkflowRun, {run_id: run.id, filter: 'latest'});
               const verify = jobs.filter(j => j.name === 'verify');
               if (verify.length !== 1 || verify[0].status !== 'completed' || verify[0].conclusion !== 'success') return null;
-              return `${run.id}:${run.run_attempt}`;
+              return `${run.id}:${run.run_attempt}:${change?.id ?? 'original'}`;
             };
             const changesRequested = async number => {
               const reviews = await page(github.rest.pulls.listReviews, {pull_number: number});
@@ -248,7 +270,7 @@ jobs:
                   pr = await getPR(number);
                 }
               }
-              if (!eligiblePR(pr) || pr.head.sha !== sha || pr.base.ref !== baseRef ||
+              if (!eligibleForMerge(pr) || pr.head.sha !== sha || pr.base.ref !== baseRef ||
                   !hasOnlyLow(pr) || record?.sha !== sha || record.level !== 'low') continue;
               if (!await trusted(pr.user.login)) continue;
               const appliedBy = await labeler(number);
@@ -261,14 +283,14 @@ jobs:
               record = await assessment(number).then(latest => sameAssessment(record, latest) ? latest : null);
               if (!record || await labeler(number) !== appliedBy || await verification(sha, number, pr.base.ref) !== run || await changesRequested(number)) continue;
               pr = await getPR(number);
-              if (!eligiblePR(pr) || pr.head.sha !== sha || pr.base.ref !== baseRef || !hasOnlyLow(pr) ||
+              if (!eligibleForMerge(pr) || pr.head.sha !== sha || pr.base.ref !== baseRef || !hasOnlyLow(pr) ||
                   !await trusted(pr.user.login) || !await trusted(appliedBy)) continue;
               let references = [], referenceError;
               try { references = await closingIssues(pr); }
               catch (error) { referenceError = error; }
               // Recheck after the reference lookup, which may require multiple API calls.
               const current = await getPR(number);
-              if (!eligiblePR(current) || current.head.sha !== sha || current.base.ref !== baseRef ||
+              if (!eligibleForMerge(current) || current.head.sha !== sha || current.base.ref !== baseRef ||
                   !hasOnlyLow(current) || current.body !== pr.body ||
                   current.base.repo?.default_branch !== pr.base.repo?.default_branch ||
                   !sameAssessment(record, await assessment(number)) ||

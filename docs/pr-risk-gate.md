@@ -59,6 +59,10 @@ human comment or remove unrelated labels. Drafts are not assessed.
   last. A subsequent real comment/label/CI event evaluates merge eligibility.
   API failures or conflicting/untrusted evidence remain fail-closed and may need
   a retry; this is not an atomic lock against arbitrary later metadata edits.
+- Only PRs targeting exactly `main` can auto-merge. Other bases still receive
+  normal risk reconciliation. Retargeting triggers PR verification via `edited`,
+  and its completion signals the gate. Title and body edits also run verification
+  because a skipped latest job would block eligibility.
 - Only a sole `risk:low` risk label plus the exact current head's trusted low
   record admits consideration. Pending, high, medium, critical, and unknown
   risk labels block, including contradictory combinations.
@@ -68,6 +72,11 @@ human comment or remove unrelated labels. Drafts are not assessed.
   associated with this PR and base ref, to be completed/successful, with exactly
   one completed/successful `verify` job. Failed, missing, skipped or in-progress
   runs/jobs never qualify. A later failed/pending rerun supersedes old success.
+- On each verification check, read the latest GitHub base-change event. If
+  present, it must name the live target and precede the run's original creation
+  time. Returning to main at the same head requires a new run. Missing history,
+  inconsistent evidence or tied timestamps block merging. A later PR edit can
+  start a fresh run. Retrying an old run keeps its original creation time.
 - Recheck assessment, label actor, CI, reviews, PR state/head/base and labels
   immediately before merging. Merge uses the API's `sha` precondition, so a push
   after the final read cannot merge an unassessed commit. No auto-merge is queued.
