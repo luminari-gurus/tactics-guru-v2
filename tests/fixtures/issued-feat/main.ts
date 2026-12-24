@@ -46,7 +46,7 @@ render();
 if (session.issuedFeatReview?.pick) {
   const button = document.createElement('button');
   button.textContent = 'Continue to combat';
-  document.body.prepend(button);
+  document.querySelector('#fixture-control')!.append(button);
   button.onclick = () => {
     const turn = reachIssuedFighterTurn(session);
     if (!turn) throw Error('Cannot reach Fighter turn');

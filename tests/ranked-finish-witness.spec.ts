@@ -124,7 +124,8 @@ test('ranked defeat screen updates automatically and Hall Global retains verifie
   } finally { releaseUpload(); }
 });
 
-test('issued Fighter pick survives Dungeon Continue after enrollment closes', async ({ page }) => {
+test('issued Fighter pick survives Dungeon Continue after enrollment closes', async ({ page, isMobile }) => {
+  const activate = (button: Locator) => isMobile ? button.tap() : button.click();
   await page.goto('/tests/fixtures/issued-feat/');
   const party = page.getByRole('button', { name: 'Choose feats' });
   await party.click();
@@ -137,7 +138,10 @@ test('issued Fighter pick survives Dungeon Continue after enrollment closes', as
   await expect(page.locator('.dungeon-sheet')).toContainText('Tier 2 feat: Second Wind');
   await expect(party).toHaveCount(0);
   await page.reload();
-  await page.getByRole('button', { name: 'Continue to combat' }).click();
-  await page.getByRole('button', { name: 'Use Second Wind' }).click();
+  const enterCombat = page.getByRole('button', { name: 'Continue to combat' });
+  const control = (await enterCombat.boundingBox())!, dungeon = (await page.locator('#dungeon-screen').boundingBox())!;
+  expect(control.y + control.height).toBeLessThanOrEqual(dungeon.y);
+  await activate(enterCombat);
+  await activate(page.getByRole('button', { name: 'Use Second Wind' }));
   await expect(page.getByRole('button', { name: /Fighter HP 12 → \d+ · Replay matched/ })).toBeDisabled();
 });
