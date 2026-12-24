@@ -124,7 +124,10 @@ test('ranked defeat screen updates automatically and Hall Global retains verifie
   } finally { releaseUpload(); }
 });
 
-test('issued Fighter pick survives Dungeon Continue after enrollment closes', async ({ page, isMobile }) => {
+for (const [hero, feat, result] of [
+  ['Fighter', 'Second Wind', /Fighter HP \d+ → \d+ · Replay matched/],
+  ['Ranger', 'Mark Target', /Target marked · Replay matched/],
+] as const) test(`issued ${hero} pick survives Dungeon Continue after enrollment closes`, async ({ page, isMobile }) => {
   const activate = (button: Locator) => isMobile ? button.tap() : button.click();
   await page.clock.setFixedTime(new Date(1));
   await page.goto('/tests/fixtures/issued-feat/');
@@ -141,28 +144,28 @@ test('issued Fighter pick survives Dungeon Continue after enrollment closes', as
   expect(victory.admission).toEqual(zero.admission);
   expect(victory.head.through).toBeGreaterThan(0);
   await party.click();
-  await page.getByRole('button', { name: 'Fighter: 1 pending feat pick' }).click();
-  await page.getByRole('radio', { name: /Second Wind/ }).check();
+  await page.getByRole('button', { name: `${hero}: 1 pending feat pick` }).click();
+  await page.getByRole('radio', { name: new RegExp(feat) }).check();
   await page.locator('#feat-picker-confirm').click();
-  await expect(page.locator('.feat-picker')).toContainText('Learned Second Wind.');
+  await expect(page.locator('.feat-picker')).toContainText(`Learned ${feat}.`);
   const chosen = await journal();
   expect(chosen.chunks.slice(0, -1)).toEqual(victory.chunks);
   expect(chosen.admission).toEqual(zero.admission);
-  expect(chosen.chunks.at(-1).inputs).toEqual([{ type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: 'class-feat:fighter:second-wind' }]);
+  expect(chosen.chunks.at(-1).inputs).toEqual([{ type: 'feat', heroId: hero.toLowerCase(), earnedTier: 2, candidateId: `class-feat:${hero.toLowerCase()}:${feat.toLowerCase().replace(' ', '-')}` }]);
   await page.clock.setFixedTime(new Date(2));
   await page.reload();
   await expect(page.getByRole('button', { name: 'New issued run' })).toBeDisabled();
   expect(await journal()).toEqual(chosen);
-  await page.locator('#dungeon-hero-fighter').click();
-  await expect(page.locator('.dungeon-sheet')).toContainText('Tier 2 feat: Second Wind');
+  await page.locator(`#dungeon-hero-${hero.toLowerCase()}`).click();
+  await expect(page.locator('.dungeon-sheet')).toContainText(`Tier 2 feat: ${feat}`);
   await expect(party).toHaveCount(0);
   await page.reload();
   const enterCombat = page.getByRole('button', { name: 'Continue to combat' });
   const control = (await enterCombat.boundingBox())!, dungeon = (await page.locator('#dungeon-screen').boundingBox())!;
   expect(control.y + control.height).toBeLessThanOrEqual(dungeon.y);
   await activate(enterCombat);
-  await activate(page.getByRole('button', { name: 'Use Second Wind' }));
-  await expect(page.getByRole('button', { name: /Fighter HP \d+ → \d+ · Replay matched/ })).toBeDisabled();
+  await activate(page.getByRole('button', { name: `Use ${feat}` }));
+  await expect(page.getByRole('button', { name: result })).toBeDisabled();
   const continued = await journal();
   expect(continued.admission).toEqual(zero.admission);
   expect(continued.chunks.slice(0, -1)).toEqual(chosen.chunks);

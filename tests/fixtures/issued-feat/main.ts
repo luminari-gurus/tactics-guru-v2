@@ -1,3 +1,4 @@
+import { rangerElite } from '../../helpers/issuedRanger';
 import { enroll, fixtureAccount, runId, secondRunId, startIssued } from '../../helpers/issuedDungeonStart';
 import opening from '../replays/ranked-dungeon-v2-vault.json';
 import { replayIssuedFeatJournal } from '../../../src/persistence/issuedFeatJournal';
@@ -53,25 +54,29 @@ if (session.issuedFeatReview?.pick) {
     const [,, pickup,, path, elite] = opening.inputs;
     const combat = openIssuedDungeonCombat(session, [...pickup.cells!, ...path.cells!]);
     if (!combat) throw Error('Cannot enter elite encounter');
-    const decisions = elite.decisions! as Command[];
-    const wind = decisions.findIndex(d => d.type === 'useAbility' && d.abilityId === 'ability:second_wind');
+    const ranger = session.issuedFeatReview?.pick?.candidateId === 'class-feat:ranger:mark-target';
+    const decisions = ranger ? rangerElite : elite.decisions! as Command[];
+    const ability = ranger ? 'ability:mark_target' : 'ability:second_wind';
+    const index = decisions.findIndex(d => d.type === 'useAbility' && d.abilityId === ability);
     const advance = (command: Command) => {
       while (combat.active.side === 'enemy') if (!combat.act()) throw Error('Enemy stalled');
       if (!combat.act(command)) throw Error('Elite decision rejected');
     };
-    if (wind < 0) throw Error('Missing Second Wind');
-    decisions.slice(0, wind).forEach(advance);
+    if (index < 0) throw Error('Missing issued action');
+    decisions.slice(0, index).forEach(advance);
     const before = combat.active.hp;
-    button.textContent = 'Use Second Wind';
+    button.textContent = ranger ? 'Use Mark Target' : 'Use Second Wind';
     button.onclick = async () => {
-      advance(decisions[wind]);
+      advance(decisions[index]);
       const after = combat.active.hp;
-      if (after <= before || !combat.active.secondWindUsed) throw Error('Second Wind did not heal');
-      decisions.slice(wind + 1).forEach(advance);
+      if (ranger) {
+        if (!combat.state.units.some(unit => unit.markedBy === combat.active.id)) throw Error('Mark Target did not mark');
+      } else if (after <= before || !combat.active.secondWindUsed) throw Error('Second Wind did not heal');
+      decisions.slice(index + 1).forEach(advance);
       if (combat.state.outcome !== 'playerWin' || await combat.finish() !== 'saved')
         throw Error('Elite replay mismatch');
       button.disabled = true;
-      button.textContent = `Fighter HP ${before} → ${after} · Replay matched`;
+      button.textContent = ranger ? 'Target marked · Replay matched' : `Fighter HP ${before} → ${after} · Replay matched`;
     };
   };
 }

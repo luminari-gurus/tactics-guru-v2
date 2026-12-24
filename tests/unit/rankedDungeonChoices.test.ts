@@ -23,8 +23,8 @@ describe('earned Second Wind', () => {
     assert(earned);
     expect(earned.state).toEqual(state);
     expect(earned.review.offer?.earnedTier).toBe(2);
-    expect(earned.appendSecondWind(4)).toBeNull();
-    const selected = earned.appendSecondWind(3);
+    expect(earned.appendChoice(4, pick.candidateId)).toBeNull();
+    const selected = earned.appendChoice(3, pick.candidateId);
     assert(selected);
     const committed = JSON.parse(selected);
     expect(committed.chunks.at(-1)).toEqual(choiceChunk);
@@ -146,8 +146,8 @@ describe('earned Second Wind', () => {
     const foreign = foreignStorage(initial);
     const handle = resume((...args) => {
       const replay = replayIssuedFeatJournal(...args);
-      return replay && { ...replay, appendSecondWind(at) {
-        const proposed = replay.appendSecondWind(at);
+      return replay && { ...replay, appendChoice(at, candidateId) {
+        const proposed = replay.appendChoice(at, candidateId);
         if (change === 'provider') vi.stubGlobal('window', { localStorage: foreign });
         else write(DUNGEON_KEYS.primary, primary + ' ');
         return proposed;

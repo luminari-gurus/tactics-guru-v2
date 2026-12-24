@@ -14,10 +14,13 @@ import type { PlayerAccount } from '../accounts/playerAccount';
 import { digest, issuedCommitKey, rankedOwnerPrefix } from './rankedDungeonCapture';
 
 const secondWind = 'class-feat:fighter:second-wind';
-const choice = { type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: secondWind } as const;
+const choices = [
+  { type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: secondWind },
+  { type: 'feat', heroId: 'ranger', earnedTier: 2, candidateId: 'class-feat:ranger:mark-target' },
+] as const;
 
 /** Synthetic codec only. A committed first-victory journal may include one
- * Second Wind pick followed by one complete encounter. Never consume a staged local pick or a supplied party. */
+ * Tier 2 pick followed by one complete encounter. Never consume a staged local pick or a supplied party. */
 export function replayIssuedFeatJournal(text: string, owner: string, now: number) {
   if (text.length > rankedInputLimits.bytes || utf8Bytes(text) > rankedInputLimits.bytes) return null;
   let journal: unknown;
@@ -37,15 +40,21 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
   }
   const through = inputs.length;
   if (journal.head.through !== through) return null;
-  const index = inputs.findIndex(input => hasShape(input, Object.keys(choice)) &&
-    Object.entries(choice).every(([key, value]) => input[key] === value));
-  const chosen = index >= 0;
+  const index = inputs.findIndex(input => hasShape(input, Object.keys(choices[0])) && input.type === 'feat');
+  const raw = inputs[index];
+  const chosen = hasShape(raw, Object.keys(choices[0])) && choices.find(choice =>
+    Object.entries(choice).every(([key, value]) => raw[key] === value));
+  if (index >= 0 && !chosen) return null;
   const progress = replayFirstRankedProgress(runId, seed, rankedDungeonFeatsL10, chosen ? inputs.slice(0, index) : inputs);
   if (!progress) return null;
   const victory = progress.dungeon;
   const fighter = victory.party.find(hero => hero.heroId === 'fighter');
   if (!fighter) return null;
-  const review = policy.fighter(fighter.xp, chosen ? secondWind : undefined);
+  const ranger = victory.party.find(hero => hero.heroId === 'ranger');
+  const rangerOffer = !chosen && ranger ? policy.ranger(ranger.xp)?.offer : null;
+  const review = chosen && chosen.heroId === 'ranger'
+    ? ranger && policy.ranger(ranger.xp, chosen.candidateId)
+    : policy.fighter(fighter.xp, chosen ? chosen.candidateId : undefined);
   if (!review) return null;
   const next = { ...victory, revision: victory.revision + 1 };
   let state = chosen ? next : victory;
@@ -55,21 +64,20 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
     for (const input of inputs.slice(index + 1)) {
       if (!decisions.length && hasShape(input, ['type', 'destination']) && input.type === 'walk' &&
           typeof input.destination === 'number' && Number.isSafeInteger(input.destination)) cells.push(input.destination);
-      else if (hasShape(input, ['type', 'decision']) && input.type === 'combat' && issuedDecision(input.decision))
+      else if (hasShape(input, ['type', 'decision']) && input.type === 'combat' && issuedDecision(input.decision, chosen.candidateId))
         decisions.push(input.decision);
       else return null;
     }
-    const entry = issuedEncounterEntry(next, cells, secondWind);
+    const entry = issuedEncounterEntry(next, cells, chosen.candidateId);
     const resolved = entry && replaySecondRankedCombat(progress, entry, decisions);
     if (!resolved) return null;
     state = resolved;
   }
   if (journal.head.digest !== digest(state)) return null;
   const { admission, chunks } = journal;
-  const earnedXp = fighter.xp;
   const head = { through: through + 1, digest: digest(next) };
   return {
-    state, review, selectedCheckpoint: continued ? next : null,
+    state, review, rangerOffer, selectedCheckpoint: continued ? next : null,
     // Return proposed bytes only. A paired primary/journal writer is separate.
     appendEncounter(at: number, suffix: readonly RankedDungeonInput[], expectedDigest: string): { text: string; state: DungeonState } | null {
       if (!chosen || continued || at < now || !suffix.length || through + suffix.length > rankedInputLimits.inputs) return null;
@@ -87,11 +95,14 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
       const text = JSON.stringify({ admission, head, chunks: [], finish });
       return utf8Bytes(text) <= rankedInputLimits.bytes ? { text, state: verified.state } : null;
     },
-    appendSecondWind(at: number) {
+    appendChoice(at: number, candidateId: string) {
       // The offer may have been left open until the issued attempt expired.
       if (chosen || through === rankedInputLimits.inputs || at < now) return null;
       const current = issuedRankedDungeonFeats(admission, owner, at);
-      if (!current?.policy.fighter(earnedXp, secondWind)?.pick) return null;
+      const choice = choices.find(option => option.candidateId === candidateId);
+      if (!choice || !current) return null;
+      const hero = victory.party.find(member => member.heroId === choice.heroId);
+      if (!hero || !current.policy[choice.heroId](hero.xp, candidateId)?.pick) return null;
       const updated = JSON.stringify({ admission, head, chunks: [...chunks, { runId, from: through, inputs: [choice] }] });
       return utf8Bytes(updated) <= rankedInputLimits.bytes ? updated : null;
     },
