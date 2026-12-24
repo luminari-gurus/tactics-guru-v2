@@ -84,14 +84,16 @@ Between encounters, use **Healing Draughts** or equip an **Aiming Charm** or
    target. Hovering a possible destination previews ability reach from that tile.
 2. Read the preview, then press **Confirm action** to commit. Selecting, hovering
    and cancelling leave the battle state unchanged.
-3. Use **Wait / End turn** when ready; it ends the turn immediately. Enemies take
-   their turns automatically.
+3. Use **Wait / End turn** when ready. It asks first if the unit can still move or
+   act, or if ending the turn on hazardous terrain would hurt it. Enemies take
+   their turns automatically. **Settings → Ending turns** can end a turn for you
+   once nothing is left to do; it is off by default.
 
 Click or tap to select, drag to pan, and use the wheel or pinch to zoom. On the
 focused battle board, arrows navigate, **Enter** selects and **Escape** cancels.
 Dungeon exploration supports arrows/WASD, adjacent-cell taps and direction buttons.
 Battle shortcuts: **M** Move, **A** Basic attack, **S** the selected learned ability,
-**1–9** learned abilities in the displayed order, **W** immediate Wait / End turn,
+**1–9** learned abilities in the displayed order, **W** Wait / End turn,
 **C** confirm and **Escape** cancel. Selection previews an action; it does not cast.
 Enter/Space retain board selection and native control activation. The HUD's
 **Keyboard shortcuts** disclosure lists the current hero's bindings. Shortcuts

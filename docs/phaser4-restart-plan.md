@@ -129,7 +129,7 @@ The companion draft §12 uses the same dispositions. Merged implementation is ev
 | T3 | Generator | sfc32 with explicit four-word/cursor state and deterministic die rejection sampling implemented (#4, `src/domain/rng.ts`). |
 | T4 | Unit sprites as pick targets | Current picker uses visible tile faces; sprites/canopies pass input through (#6). Sprite-body targets remain unadopted. |
 | T5 | Desktop commit model | Move/attack use review/confirm/cancel; Wait commits directly (#10, HUD/session). |
-| T6 | Turn ending / unused-action prompt | Explicit Wait / End turn; no automatic turn ending after move+action, no unused-action prompt (#7/#10). |
+| T6 | Turn ending / unused-action prompt | Explicit Wait / End turn by default (#7/#10), with a prompt for unused movement, action or turn-end hazard damage (#413). An opt-in setting submits the same command once nothing is left (#308). |
 | T7 | Keyboard-only play | DOM focus and canvas arrow cell cursor, Enter/Space selection, Escape cancel implemented (#10); physical/accessibility acceptance is not inferred from code. |
 | T8 | AI damage measure | Pure attack preview, integer damage scoring and stable explicit ties implemented (#9, `src/domain/ai.ts`); previews consume no RNG. |
 | T9 | Sound voices and release cues | #62 selected eight generated cues with one active voice and up to four queued per batch, explicit opt-in/mute/retry. The old two-voice/release-impact scheme was not adopted. |

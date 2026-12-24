@@ -11,6 +11,7 @@ import { mountCombatControlsPreference } from './combatControls';
 import { mountAudioPreferences } from './audioPreferences';
 import { mountCutscenePreference } from './cutscenePreference';
 import { mountAutoCollectLootPreference } from './autoCollectLootPreference';
+import { mountAutoEndTurnPreference } from './autoEndTurnPreference';
 import { mountClassGuidancePreferences } from './classGuidancePreferences';
 import { mountCombatPacePreference } from './combatPacePreference';
 import { mountDungeonStartingLayoutPreference } from './dungeonStartingLayoutPreference';
@@ -341,6 +342,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       mountCombatControlsPreference(body);
       mountCutscenePreference(body);
       const disposePace = mountCombatPacePreference(body);
+      mountAutoEndTurnPreference(body);
       mountAutoCollectLootPreference(body);
       const disposeGuidance = mountClassGuidancePreferences(body);
       const disposeLayout = mountDungeonStartingLayoutPreference(body);

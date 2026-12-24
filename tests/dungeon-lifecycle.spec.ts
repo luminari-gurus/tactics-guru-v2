@@ -4,15 +4,17 @@ import { neighbors, poiCell } from '../src/domain/exploration';
 import { MOVEMENT_DIRECTIONS } from '../src/domain/constants';
 import { previewMovement } from '../src/domain/grid';
 import { LEGACY_ENCOUNTER_POLICY } from '../src/domain/dungeonEncounters';
-import { atEncounter, priorDungeonEnvelope } from './helpers/dungeonFixtures';
+import { atEncounter, checkedDungeon, priorDungeonEnvelope } from './helpers/dungeonFixtures';
 import { DUNGEON_OUTCOME_TIMEOUT_MS,openSavedDungeon,openDungeonWithStorage,expectDungeonResumed,expectSameProgress,walkDungeon} from './helpers/dungeonTraversal';
 import {expect,railTest as test,type Page} from './helpers/dungeonEntropy';
 import {dungeonVictoryBoundary} from './helpers/dungeonFixtures';
-import {freshDungeon,freshLocalDungeon,startDungeonBattle,dungeonBattle,floorMap,type DungeonState} from '../src/domain/dungeon';
+import {acceptDungeonBattle,freshDungeon,freshLocalDungeon,startDungeonBattle,dungeonBattle,floorMap,type DungeonState} from '../src/domain/dungeon';
+import {dispatch} from '../src/domain/turns';
+import type {Command} from '../src/domain/types';
 import {BattleSession} from '../src/app/BattleSession';
 import {encodeDungeon} from '../src/domain/dungeonSaveEnvelope';
 import {DUNGEON_KEYS} from '../src/persistence/dungeonStorage';
-import {downloadCombatLog,endTurn,playCommand,readSession} from './helpers/battlePolicy';
+import {downloadCombatLog,endTurn,playCommand,playerDecision,readSession} from './helpers/battlePolicy';
 import { readFileSync } from 'node:fs';
 import { canonical, hashJson } from '../src/domain/contentIdentity';
 import { RUN_RECORD_KEYS } from '../src/persistence/runRecordsStorage';
@@ -63,6 +65,71 @@ test('boxed-in hero can cancel Wait before acting and end immediately after acti
  if (isMobile) await wait.tap(); else await wait.click();
  await expect(dialog).toBeHidden();
  await expect.poll(async () => (await readSession(page)).state.commandCount).toBeGreaterThan(acted.commandCount);
+});
+
+for (const automatic of [false, true]) test(`battle turn: ${automatic ? 'the setting ends' : 'the default keeps'} a turn after movement and action are spent`, async ({page, isMobile}) => {
+ test.setTimeout(60_000);
+ const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('auto-end-turn', 1))));
+ const {catalog, battlefield, state} = dungeonBattle(entry)!;
+ const battle = new BattleSession(catalog, state, state.seed, undefined, true, battlefield);
+ // Stop where the ordinary policy moves a hero and then attacks with the same hero.
+ let decisions: Command[] = [];
+ while (battle.state.outcome === 'ongoing') {
+  if (battle.phase === 'player') {
+   const move = playerDecision(battle.state, catalog), moved = dispatch(battle.state, move, catalog);
+   if (move.type === 'move' && moved.ok) {
+    const action = playerDecision(moved.state, catalog);
+    if (action.type === 'useAbility' && action.unitId === move.unitId) { decisions = [move, action]; break; }
+   }
+   expect(battle.prepare(move).ok).toBe(true);
+  }
+  const step = battle.phase === 'player' ? battle.confirm() : battle.nextEnemy();
+  if (!step) throw Error('Auto end turn fixture did not advance');
+  battle.finishPresentation(step.token);
+ }
+ const [move, action] = decisions;
+ expect(move, 'a move followed by an attack').toBeDefined();
+ const activate = (control: Locator) => isMobile ? control.tap() : control.click();
+ const setting = page.getByRole('checkbox', {name: 'End turns automatically'});
+ await page.goto('./');
+ await activate(page.getByRole('button', {name: 'Settings', exact: true}));
+ await expect(setting).not.toBeChecked();
+ await expect(setting).toHaveAccessibleDescription(/no movement or action is left.*hazardous terrain/);
+ if (automatic) {
+  await activate(setting);
+  await page.reload();
+  await activate(page.getByRole('button', {name: 'Settings', exact: true}));
+  await expect(setting).toBeChecked();
+ }
+ await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(entry, battle.state)));
+ const game = page.locator('#game');
+ await expect(game).toHaveAttribute('data-phase', 'player');
+ const before = battle.state.commandCount;
+ await playCommand(page, move, battle.state, activate);
+ await expect(game).toHaveAttribute('data-phase', 'player');
+ // Movement alone never ends the turn.
+ const moved = (await readSession(page)).state;
+ expect(moved.commandCount).toBe(before + 1);
+ expect(moved.initiative[moved.activeIndex]).toBe(move.unitId);
+ await playCommand(page, action, moved, activate);
+ // The HUD may name a single missile target differently from the policy.
+ const commands = async () => {
+  const {continuation, phase} = await readSession(page);
+  return {phase, commands: continuation!.commands.slice(0, 3).map(({type, unitId}) => ({type, unitId}))};
+ };
+ const spent = [{type: 'move', unitId: move.unitId}, {type: 'useAbility', unitId: move.unitId}];
+ const ended = [...spent, {type: 'endTurn', unitId: move.unitId}];
+ if (automatic) {
+  await expect.poll(async () => (await commands()).commands).toEqual(ended);
+  return;
+ }
+ await expect.poll(commands).toEqual({phase: 'player', commands: spent});
+ const waiting = (await readSession(page)).state;
+ await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 500)));
+ expect((await readSession(page)).state).toEqual(waiting);
+ // Nothing is left, so Wait / End turn needs no confirmation.
+ await activate(page.locator('#battle-next'));
+ await expect.poll(async () => (await commands()).commands).toEqual(ended);
 });
 
 test('dungeon statistics: confirmed replacement pauses pending enemy turns through history', { tag: '@desktop-chromium-portrait-webkit' }, async({page},info)=>{
