@@ -1,11 +1,12 @@
-import { reachIssuedFighterTurn } from '../../helpers/issuedDungeonCombat';
+import { enroll, fixtureAccount, runId, secondRunId, startIssued } from '../../helpers/issuedDungeonStart';
+import opening from '../replays/ranked-dungeon-v2-vault.json';
+import { replayIssuedFeatJournal } from '../../../src/persistence/issuedFeatJournal';
+import { openIssuedDungeonCombat } from '../../../src/app/issuedDungeonCombat';
+import type { Command } from '../../../src/domain/types';
 import '../../../src/style.css';
 import { DungeonSession } from '../../../src/app/DungeonSession';
 import { issuedDungeonFeatPicker } from '../../../src/app/issuedDungeonFeatPicker';
-import { dungeonContent } from '../../../src/content/dungeon';
-import { hashJson } from '../../../src/domain/contentIdentity';
 import { FloorCache, freshDungeon } from '../../../src/domain/dungeon';
-import { awardHero } from '../../../src/domain/progression';
 import { issuedRankedDungeonFeats, rankedDungeonFeatsL10 } from '../../../src/domain/rankedDungeonFeatPolicy';
 import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from '../../../src/persistence/dungeonStorage';
 import { RankedDungeonCapture } from '../../../src/persistence/rankedDungeonCapture';
@@ -13,24 +14,21 @@ import { BattleDialogs } from '../../../src/ui/dialogs';
 import { renderDungeon } from '../../../src/ui/dungeon';
 import { DungeonMap } from '../../../src/ui/dungeonMap';
 
-const playerId = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee';
-const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
-const fresh = freshDungeon(runId, 64, rankedDungeonFeatsL10.encounterPolicy, true);
+const fresh = freshDungeon(runId, opening.seed, rankedDungeonFeatsL10.encounterPolicy, true);
 const saves = createDungeonStorage();
+const controls = document.querySelector('#fixture-control')!;
 if (localStorage.getItem(DUNGEON_KEYS.primary) === null) {
-  const now = Date.now();
-  const admission = { playerId, runId, seed: fresh.seed, status: 'open', createdAt: now - 2000,
-    rulesetId: rankedDungeonFeatsL10.id,
-    ruleset: { ...rankedDungeonFeatsL10, opensAt: now - 3000, closesAt: now - 1000, finishBy: now + 120_000 } };
-  const state = { ...fresh, party: fresh.party.map(hero => hero.heroId === 'fighter' ? { ...awardHero(hero, 60, dungeonContent.catalog), hp: 12 } : hero) };
-  if (!saves.save(state).ok) throw Error('fixture save failed');
-  localStorage.setItem(`synthetic:ranked:v1:${playerId}:${runId}`, JSON.stringify({
-    admission, head: { digest: hashJson(state), through: 0 }, chunks: [],
-  }));
+  const issued = startIssued(localStorage, opening.seed, Date.now());
+  if (!issued) throw Error('Fixture enrollment unavailable');
+  const play = document.createElement('button');
+  play.textContent = 'Play opening replay';
+  controls.append(play);
+  await new Promise<void>(resolve => { play.onclick = () => resolve(); });
+  play.remove();
+  await issued.play(opening);
 }
-const ranked = new RankedDungeonCapture({ rankedOwner: playerId, rankedNamespace: 'synthetic', canConnect: false,
-  async retireRankedDungeon() {}, async rankedDungeonFinish() { throw Error('No settlement'); } });
-ranked.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats);
+const ranked = new RankedDungeonCapture(fixtureAccount);
+ranked.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats, replayIssuedFeatJournal);
 const session = new DungeonSession(fresh, saves, null, undefined, serializeBrowserDungeonWrite, ranked);
 if (!session.continue(session.inspect())) throw Error('fixture Continue failed');
 const dialogs = new BattleDialogs(() => {}, () => {});
@@ -44,20 +42,34 @@ session.onChange = render;
 render();
 
 if (session.issuedFeatReview?.pick) {
+  const another = document.createElement('button');
+  another.textContent = 'New issued run';
+  another.disabled = !enroll(secondRunId, opening.seed, Date.now());
+  controls.append(another);
   const button = document.createElement('button');
   button.textContent = 'Continue to combat';
-  document.querySelector('#fixture-control')!.append(button);
+  controls.append(button);
   button.onclick = () => {
-    const turn = reachIssuedFighterTurn(session);
-    if (!turn) throw Error('Cannot reach Fighter turn');
-    const { combat, command } = turn;
+    const [,, pickup,, path, elite] = opening.inputs;
+    const combat = openIssuedDungeonCombat(session, [...pickup.cells!, ...path.cells!]);
+    if (!combat) throw Error('Cannot enter elite encounter');
+    const decisions = elite.decisions! as Command[];
+    const wind = decisions.findIndex(d => d.type === 'useAbility' && d.abilityId === 'ability:second_wind');
+    const advance = (command: Command) => {
+      while (combat.active.side === 'enemy') if (!combat.act()) throw Error('Enemy stalled');
+      if (!combat.act(command)) throw Error('Elite decision rejected');
+    };
+    if (wind < 0) throw Error('Missing Second Wind');
+    decisions.slice(0, wind).forEach(advance);
     const before = combat.active.hp;
     button.textContent = 'Use Second Wind';
-    button.onclick = () => {
-      if (!combat.act(command)) throw Error('Second Wind rejected');
+    button.onclick = async () => {
+      advance(decisions[wind]);
       const after = combat.active.hp;
-      if (after <= before || !combat.active.secondWindUsed || hashJson(combat.replay()) !== hashJson(combat.state))
-        throw Error('Replay mismatch');
+      if (after <= before || !combat.active.secondWindUsed) throw Error('Second Wind did not heal');
+      decisions.slice(wind + 1).forEach(advance);
+      if (combat.state.outcome !== 'playerWin' || await combat.finish() !== 'saved')
+        throw Error('Elite replay mismatch');
       button.disabled = true;
       button.textContent = `Fighter HP ${before} → ${after} · Replay matched`;
     };

@@ -126,14 +126,33 @@ test('ranked defeat screen updates automatically and Hall Global retains verifie
 
 test('issued Fighter pick survives Dungeon Continue after enrollment closes', async ({ page, isMobile }) => {
   const activate = (button: Locator) => isMobile ? button.tap() : button.click();
+  await page.clock.setFixedTime(new Date(1));
   await page.goto('/tests/fixtures/issued-feat/');
+  const journal = () => page.evaluate(() => JSON.parse(localStorage.getItem(
+    Object.keys(localStorage).find(key => key.startsWith('fixture:ranked:v1:'))!)!));
+  const play = page.getByRole('button', { name: 'Play opening replay' });
+  await expect(play).toBeVisible();
+  const zero = await journal();
+  expect(zero).toMatchObject({ head: { through: 0 }, chunks: [], admission: { createdAt: 1, ruleset: { closesAt: 2 } } });
+  await activate(play);
   const party = page.getByRole('button', { name: 'Choose feats' });
+  await expect(party).toBeVisible();
+  const victory = await journal();
+  expect(victory.admission).toEqual(zero.admission);
+  expect(victory.head.through).toBeGreaterThan(0);
   await party.click();
   await page.getByRole('button', { name: 'Fighter: 1 pending feat pick' }).click();
   await page.getByRole('radio', { name: /Second Wind/ }).check();
   await page.locator('#feat-picker-confirm').click();
   await expect(page.locator('.feat-picker')).toContainText('Learned Second Wind.');
+  const chosen = await journal();
+  expect(chosen.chunks.slice(0, -1)).toEqual(victory.chunks);
+  expect(chosen.admission).toEqual(zero.admission);
+  expect(chosen.chunks.at(-1).inputs).toEqual([{ type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: 'class-feat:fighter:second-wind' }]);
+  await page.clock.setFixedTime(new Date(2));
   await page.reload();
+  await expect(page.getByRole('button', { name: 'New issued run' })).toBeDisabled();
+  expect(await journal()).toEqual(chosen);
   await page.locator('#dungeon-hero-fighter').click();
   await expect(page.locator('.dungeon-sheet')).toContainText('Tier 2 feat: Second Wind');
   await expect(party).toHaveCount(0);
@@ -143,5 +162,8 @@ test('issued Fighter pick survives Dungeon Continue after enrollment closes', as
   expect(control.y + control.height).toBeLessThanOrEqual(dungeon.y);
   await activate(enterCombat);
   await activate(page.getByRole('button', { name: 'Use Second Wind' }));
-  await expect(page.getByRole('button', { name: /Fighter HP 12 → \d+ · Replay matched/ })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /Fighter HP \d+ → \d+ · Replay matched/ })).toBeDisabled();
+  const continued = await journal();
+  expect(continued.admission).toEqual(zero.admission);
+  expect(continued.chunks.slice(0, -1)).toEqual(chosen.chunks);
 });

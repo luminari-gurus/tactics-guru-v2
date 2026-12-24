@@ -1,3 +1,5 @@
+import { startIssued, journalKey as openingKey, enroll, secondRunId } from '../helpers/issuedDungeonStart';
+import { isRankedDungeonAdmission } from '../../src/domain/rankedDungeonAdmission';
 import { openIssuedDungeonCombat } from '../../src/app/issuedDungeonCombat';
 import { afterEach, assert, beforeAll, expect, vi } from 'vitest';
 import type { BattleSession } from '../../src/app/BattleSession';
@@ -82,6 +84,38 @@ export async function runFixture(mode: Journey | 'v3 crafting' | 'earned Second 
   const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const fixture = JSON.parse(JSON.stringify(source).replaceAll(source.runId, runId)) as Fixture;
   expect(fixture.version).toBe(1);
+  if (mode === 'earned Second Wind' || mode === 'below first entitlement') {
+    const bytes = new Map<string, string>();
+    const opening = startIssued(fixtureStorage(bytes), fixture.seed, 1);
+    assert(opening);
+    const { admission, start } = opening;
+    const { playerId } = admission;
+    expect(startIssued(fixtureStorage(bytes), fixture.seed, 1)).toBeNull();
+    expect(isRankedDungeonAdmission(admission, playerId)).toBe(false);
+    expect(start.party.every(hero => hero.xp === 0)).toBe(true);
+    expect(JSON.parse(bytes.get(openingKey)!)).toEqual({ admission, head: { digest: digest(start), through: 0 }, chunks: [] });
+    const { state, journal, inputs } = await opening.play(fixture);
+    const captured = JSON.parse(journal);
+    expect(captured.admission).toEqual(admission);
+    expect(replayFirstRankedVictory(runId, fixture.seed, rankedDungeonFeatsL10, inputs)).toEqual(state);
+    const through = inputs.length;
+    const choice = { runId, from: through, inputs: [{ type: 'feat', heroId: 'fighter', ...pick }] };
+    const head = { through: through + 1, digest: digest({ ...state, revision: state.revision + 1 }) };
+    const selected = JSON.stringify({ admission, head, chunks: [...captured.chunks, choice] });
+    if (mode === 'below first entitlement') {
+      expect(state.party.find(hero => hero.heroId === 'fighter')?.xp).toBe(55);
+      expect(replayIssuedFeatJournal(journal, playerId, 2)).toBeNull();
+      expect(replayIssuedFeatJournal(selected, playerId, 3)).toBeNull();
+      return;
+    }
+    expect(enroll(secondRunId, fixture.seed, 1)).toBeTruthy();
+    expect(enroll(secondRunId, fixture.seed, 2)).toBeNull();
+    const empty = new Map<string, string>();
+    expect(startIssued(fixtureStorage(empty), fixture.seed, 2)).toBeNull();
+    expect(empty.size).toBe(0);
+    return Object.freeze({ runId, playerId, key: openingKey, journal, initial: JSON.stringify([...bytes]),
+      start: JSON.stringify(start), victory: JSON.stringify(state), through, selected });
+  }
   const pin = rankedDungeonRuleset(fixture.rulesetId);
   assert(pin);
   const original = pin.id === rankedDungeonV1.id;
@@ -169,42 +203,6 @@ export async function runFixture(mode: Journey | 'v3 crafting' | 'earned Second 
       const completed = session.completedBattle as { selection: { kind: string } } | null;
       assert(completed && battle.state.outcome !== 'ongoing');
       const state = session.snapshot;
-      if (mode === 'earned Second Wind' || mode === 'below first entitlement') {
-        await session.flushPlaytime();
-        session.dispose();
-        const key = `fixture:ranked:v1:${playerId}:${runId}`;
-        const captured = JSON.parse(bytes.get(key)!);
-        expect(captured.chunks.flatMap((chunk: { inputs: RankedDungeonInput[] }) => chunk.inputs)).toEqual(expectedInputs);
-        // Only reuse the opening moves and battle under the same encounter,
-        // content, rules and RNG pins. No issued run is admitted by the app.
-        const admission = { ...attempt, rulesetId: rankedDungeonFeatsL10.id,
-          ruleset: { ...rankedDungeonFeatsL10, opensAt: 0, closesAt: 2, finishBy: 4 } };
-        const journal = JSON.stringify({ ...captured, admission });
-        const choiceChunk = { runId, from: expectedInputs.length, inputs: [{ type: 'feat', heroId: 'fighter', ...pick }] };
-        const saved = { ...state, revision: state.revision + 1 };
-        const selectedHead = { through: expectedInputs.length + 1, digest: digest(saved) };
-        expect(captured.head).toEqual({ through: expectedInputs.length, digest: digest(state) });
-        if (mode === 'below first entitlement') {
-          const xp = state.party.find(hero => hero.heroId === 'fighter')?.xp;
-          const earned = replayIssuedFeatJournal(journal, playerId, 2);
-          expect(replayFirstRankedVictory(runId, fixture.seed, rankedDungeonFeatsL10, expectedInputs)).toEqual(state);
-          expect(xp).toBe(55);
-          expect(earned).toBeNull();
-          // Even a correctly framed choice with the exact successor digest
-          // cannot manufacture an entitlement not earned by seeded replay.
-          const forged = JSON.stringify({ admission, head: selectedHead, chunks: [...captured.chunks, choiceChunk] });
-          expect(replayIssuedFeatJournal(forged, playerId, 3)).toBeNull();
-          return;
-        }
-        // Share only immutable inputs. Each scenario must replay its own journal
-        // and start with independent storage, session, account and clock state.
-        storage.setItem(key, journal);
-        return Object.freeze({
-          runId, playerId, key, journal, initial: JSON.stringify([...bytes]),
-          start: JSON.stringify(start), victory: JSON.stringify(state), through: expectedInputs.length,
-          selected: JSON.stringify({ admission, head: selectedHead, chunks: [...captured.chunks, choiceChunk] }),
-        });
-      }
       battles.push({ depth: state.depth, kind: completed.selection.kind, outcome: battle.state.outcome, ...dungeonProgressStats(state) });
     }
     if (index < fixture.inputs.length - 1) expect(scoreRankedDungeon(session.snapshot, attempt, playerId, ruleset)).toBeNull();
