@@ -30,6 +30,8 @@ import { poiCell } from '../src/domain/exploration';
 import { movementBlockSource } from '../src/domain/effects';
 import { expectDungeonMovementVisible } from './helpers/dungeonLayout';
 import { BattleSession } from '../src/app/BattleSession';
+import { CANOPY_ART, stackedLayerAlpha } from '../src/geometry/canopy';
+import { expectLivingUnitsDrawn } from './helpers/spriteWitness';
 
 const fixedSeedTest = test.extend({ pinDungeonSeed: 28 });
 // Fresh saved runs avoid the initial dormant seed. Seed 22 clears generated Wetlands with the Fighter policy.
@@ -908,12 +910,12 @@ savedWetlandsTest('saved dungeon downloads only after explicit recovery export',
  });
 });
 
-test('desert landmarks cover their grid outlines and sandstone stays opaque beside a Glass Viper', async ({ page, isMobile }, info) => {
- const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('landmark-test', 18, CURRENT_DUNGEON_ENCOUNTER_POLICY), 0)));
+test('desert landmarks cover their grid outlines and sandstone stays opaque beside a Dune Archer', async ({ page, isMobile }, info) => {
+ const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('landmark-test', 33, CURRENT_DUNGEON_ENCOUNTER_POLICY), 0)));
  const { catalog, battlefield, state } = dungeonBattle(entry)!;
  const battle = new BattleSession(catalog, state, state.seed, undefined, true, battlefield);
- // At command 21 the Glass Viper is beside the sloped sandstone edge, clear of the solid art.
- while (battle.state.commandCount < 21) {
+ // At command 12 the Dune Archer is beside the sloped sandstone edge, clear of the solid art.
+ while (battle.state.commandCount < 12) {
   if (battle.phase === 'player') expect(battle.prepare(playerDecision(battle.state, catalog)).ok).toBe(true);
   const step = battle.phase === 'player' ? battle.confirm() : battle.nextEnemy();
   if (!step) throw Error('Desert landmark fixture did not advance');
@@ -924,12 +926,15 @@ test('desert landmarks cover their grid outlines and sandstone stays opaque besi
  await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(entry, battle.state)));
  const game = page.locator('#game');
  await expect(game).toHaveAttribute('data-phase', 'player');
- const viper = (await readSession(page)).state.units.find(unit => unit.defId === 'glass_viper' && unit.hp > 0);
- expect(viper?.cell).toEqual({ x: 7, y: 8 });
+ const expectArcherBesideSandstone = async () => {
+  const archer = (await readSession(page)).state.units.find(unit => unit.defId === 'dune_archer' && unit.hp > 0);
+  expect(archer?.cell).toEqual({ x: 7, y: 3 });
+ };
+ await expectArcherBesideSandstone();
  const checkLandmarks = async () => {
   const { landmarks }: { landmarks: { tile: { x: number; y: number; desertLandmark: string }; depth: number; gridDepth: number; alpha: number }[] } = await boardReport(page);
   expect(new Set(landmarks.map(landmark => landmark.tile.desertLandmark))).toEqual(new Set(['sandstone', 'cactus']));
-  expect(landmarks.find(({ tile }) => tile.x === 8 && tile.y === 8)?.tile.desertLandmark).toBe('sandstone');
+  expect(landmarks.find(({ tile }) => tile.x === 8 && tile.y === 3)?.tile.desertLandmark).toBe('sandstone');
   for (const landmark of landmarks) {
    expect(landmark.depth).toBeGreaterThan(landmark.gridDepth);
    expect(landmark.alpha).toBe(1);
@@ -939,7 +944,8 @@ test('desert landmarks cover their grid outlines and sandstone stays opaque besi
  await page.screenshot({ path: info.outputPath('desert-landmarks-adjacent.png') });
  await endTurn(page, selector => isMobile ? page.locator(selector).tap() : page.locator(selector).click());
  await expect(game).toHaveAttribute('data-phase', 'player');
- await expect.poll(async () => (await readSession(page)).state.commandCount).toBe(27);
+ await expect.poll(async () => (await readSession(page)).state.commandCount).toBe(16);
+ await expectArcherBesideSandstone();
  await checkLandmarks();
  await page.screenshot({ path: info.outputPath('desert-landmarks-after-end-turn.png') });
 });
@@ -1015,6 +1021,75 @@ test('Forest Elite keeps the round-seven Shaman visible behind overlapping terra
   // Both draws can cover the same pixel. Their combined opacity is bounded.
   expect(1 - (1 - tile.columnAlpha) * (1 - tile.surfaceAlpha)).toBeCloseTo(0.3, 5);
  }
+});
+
+test('Forest Elite keeps a living Grunt visible behind overlapping trees', async ({ page, isMobile }, info) => {
+ if (!isMobile) await page.setViewportSize({ width: 1280, height: 800 });
+ const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility', 41), 1)));
+ const { catalog, battlefield, state } = dungeonBattle(entry)!;
+ const battle = new BattleSession(catalog, state, state.seed, undefined, true, battlefield);
+ while (battle.state.commandCount < 9) {
+  if (battle.phase === 'player') expect(battle.prepare({ type: 'endTurn', unitId: battle.active.id }).ok).toBe(true);
+  const step = battle.phase === 'player' ? battle.confirm() : battle.nextEnemy();
+  if (!step) throw Error('Forest Elite tree fixture did not advance');
+  battle.finishPresentation(step.token);
+ }
+ await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(entry, battle.state)));
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ expect((await readSession(page)).state).toEqual(battle.state);
+ const board = await boardReport(page);
+ const grunt = board.units.find((unit: { unitId: string }) => unit.unitId === 'goblin_grunt');
+ expect(grunt.tile).toMatchObject({ x: 8, y: 6 });
+ expect(grunt.health.hp).toBeGreaterThan(0);
+ const faded: { alpha: number }[] = board.canopies.filter(({ alpha }: { alpha: number }) => alpha < 1);
+ expect(faded.length).toBeGreaterThan(1);
+ // At least two crowns stack over the Grunt, so each needs less than one full fade.
+ for (const { alpha } of faded) expect(alpha).toBeLessThanOrEqual(stackedLayerAlpha(2, CANOPY_ART.fadedAlpha));
+ if (isMobile) await page.screenshot({ path: info.outputPath('forest-elite-trees.png') });
+ else await expectLivingUnitsDrawn(page, catalog, info.outputPath('forest-elite-trees.png'));
+});
+
+test('Forest Elite draws every living unit from battle start through round seven', async ({ page, isMobile }, info) => {
+ test.skip(isMobile, 'Phone sprites are too small for the pixel comparison.');
+ test.setTimeout(240_000);
+ await page.setViewportSize({ width: 1280, height: 800 });
+ await page.addInitScript(key => localStorage.setItem(key, JSON.stringify({ version: 1, pace: 'fast' })), COMBAT_PACE_KEY);
+ const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility', 41), 1)));
+ const { catalog } = dungeonBattle(entry)!, game = page.locator('#game');
+ await openSavedDungeon(page, entry);
+ await expect(game).toHaveAttribute('data-phase', 'player', { timeout: 60_000 });
+ // Hold position until round five, then retreat. The goblins cross open ground,
+ // trees and raised terrain, and all three are still alive in round seven.
+ const retreats = [
+  { round: 5, unitId: 2, to: { x: 2, y: 4 } },
+  { round: 5, unitId: 3, to: { x: 0, y: 11 } },
+  { round: 5, unitId: 1, to: { x: 0, y: 11 } },
+  { round: 6, unitId: 2, to: { x: 0, y: 2 } },
+ ];
+ let { state } = await readSession(page);
+ while (state.round < 7) {
+  await expectLivingUnitsDrawn(page, catalog, info.outputPath(`command-${state.commandCount}.png`));
+  const actor = state.units.find(unit => unit.id === state.initiative[state.activeIndex])!;
+  const move = retreats.find(({ round, unitId }) => round === state.round && unitId === actor.id);
+  const command: Command = move && !actor.hasMoved
+   ? { type: 'move', unitId: actor.id, to: move.to } : { type: 'endTurn', unitId: actor.id };
+  const before = state.commandCount;
+  await playCommand(page, command, state);
+  await expect.poll(async () => {
+   const session = await readSession(page);
+   state = session.state;
+   return session.phase === 'player' && !session.pending && state.commandCount > before;
+  }, { timeout: 60_000 }).toBe(true);
+ }
+ const goblins = ['goblin_grunt', 'goblin_archer', 'goblin_shaman'];
+ const living = await expectLivingUnitsDrawn(page, catalog, info.outputPath('round-seven.png'));
+ expect(living.filter(unit => unit.side === 'enemy').map(unit => unit.unitId)).toEqual(goblins);
+ // A saved round-seven battle must also draw them on its first ready frame.
+ await page.reload();
+ await expectDungeonResumed(page);
+ await expect(game).toHaveAttribute('data-phase', 'player', { timeout: 60_000 });
+ const resumed = await expectLivingUnitsDrawn(page, catalog, info.outputPath('round-seven-resumed.png'));
+ expect(resumed.map(unit => unit.unitId)).toEqual(living.map(unit => unit.unitId));
 });
 
 async function openResumedBattleLog(page: Page, isMobile: boolean) {

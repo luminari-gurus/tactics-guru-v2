@@ -10,7 +10,7 @@ import type { CellPosition, ContentCatalog, MapId } from '../content/types';
 import type { BattleEvent, BattleState } from '../domain/types';
 import { guardedEffect } from '../domain/effects';
 import { buildBoardPresentation, landmarkOccludes, OCCUPANT_LAYER, type DesertLandmark } from '../geometry/boardPresentation';
-import { CANOPY_ART, canopyBounds, canopyOccludes, unitArtSize, unitBounds, unitOverlayOffsets } from '../geometry/canopy';
+import { CANOPY_ART, canopyAlphas, canopyBounds, stackedLayerAlpha, unitArtSize, unitBounds, unitOverlayOffsets } from '../geometry/canopy';
 import { boardBounds, fitBoard, orderTiles, projectTile, tileFaces, BASE_THICKNESS, ELEVATION_STEP, MAX_BOARD_SCALE, TILE_HEIGHT, TILE_WIDTH, type BoardRegion, type Bounds, type Point, type Tile } from '../geometry/iso';
 import { constrainView, DRAG_THRESHOLD, faceContainsPoint, MAX_ZOOM, pickTileCandidates, screenToBoard, type View } from '../geometry/picking';
 import { HEALTH_BAR, HEALTH_COLORS, healthArc, healthBarScale, healthColor, healthFraction } from './healthBar';
@@ -32,7 +32,8 @@ const BOB_HEIGHT = 2;
 const BOB_CYCLE_MS = 1200;
 // A tile draws an opaque column top and a separate textured surface over it.
 // Split the fade across both layers so their combined opacity stays at 30%.
-const OCCLUDING_TERRAIN_LAYER_ALPHA = 1 - Math.sqrt(1 - 0.3);
+const OCCLUDING_TERRAIN_LAYER_ALPHA = stackedLayerAlpha(2, 0.3);
+const CANOPY_BOUNDS = { left: -CANOPY_ART.radius, top: CANOPY_ART.top, right: CANOPY_ART.radius, bottom: CANOPY_ART.bottom } as const;
 const cellKey = (cell: CellPosition): string => `${cell.x},${cell.y}`;
 const DEFAULT_COLUMN_COLORS = { left: 0x354538, right: 0x4c6050, top: 0x5b7157 } as const;
 const DESERT_LANDMARK_BOUNDS = { left: -27, top: -31, right: 27, bottom: 15 } as const;
@@ -65,7 +66,7 @@ export class BoardRenderer {
   private readonly snareBadges = new Map<number, Phaser.GameObjects.Graphics>();
   private moving: { unitId: number; point: Point; depth: number } | null = null;
   private readonly rings = new Map<number, Phaser.GameObjects.Graphics>();
-  private readonly canopies: { tile: Tile; graphics: Phaser.GameObjects.Graphics }[] = [];
+  private readonly canopies: { tile: Tile; image: Phaser.GameObjects.Image }[] = [];
   private readonly landmarks: { tile: Tile & { depth: number; desertLandmark?: DesertLandmark }; image: Phaser.GameObjects.Image }[] = [];
   private readonly surfaces: { tile: Tile; image: Phaser.GameObjects.Image }[] = [];
   private readonly raisedTerrain: {
@@ -226,13 +227,19 @@ export class BoardRenderer {
       if (tile.terrain === 'forest') {
         const trunk = scene.add.graphics().setDepth(tile.depth + OCCUPANT_LAYER);
         trunk.fillStyle(0x63452d).fillRect(point.x - 4, point.y - 40, 8, 40);
-        const foliage = scene.add.graphics().setDepth(tile.depth + OCCUPANT_LAYER);
         // Vector foliage shares the pure occlusion bounds and needs no new art assets.
-        foliage.fillStyle(0x183f30).fillEllipse(point.x, point.y - 50, CANOPY_ART.radius * 2, 64);
-        foliage.fillStyle(0x2b6641).fillEllipse(point.x - 8, point.y - 55, 34, 42);
-        foliage.fillStyle(0x3b7e4b).fillEllipse(point.x + 8, point.y - 61, 30, 35);
+        // Flatten it into one image: fading a Graphics object fades each ellipse
+        // separately, and the overlaps hide a unit that the fade should reveal.
+        const { left, top, right, bottom } = CANOPY_BOUNDS;
+        const key = this.shapeTexture('foliage', CANOPY_BOUNDS, graphics => {
+          graphics.fillStyle(0x183f30).fillEllipse(0, -50, CANOPY_ART.radius * 2, 64);
+          graphics.fillStyle(0x2b6641).fillEllipse(-8, -55, 34, 42);
+          graphics.fillStyle(0x3b7e4b).fillEllipse(8, -61, 30, 35);
+        });
+        const foliage = scene.add.image(point.x + left, point.y + top, key)
+          .setOrigin(0).setDisplaySize(right - left, bottom - top).setDepth(tile.depth + OCCUPANT_LAYER);
         this.root.add([trunk, foliage]);
-        this.canopies.push({ tile, graphics: foliage });
+        this.canopies.push({ tile, image: foliage });
       }
     }
     for (const occupant of this.board.occupants) {
@@ -405,21 +412,25 @@ export class BoardRenderer {
       ring.lineStyle(unit.id === activeId ? 3 : 2, unit.id === activeId ? ACTIVE_COLOR : unit.side === 'player' ? 0x6ddbf5 : 0xf17a73)
         .strokeEllipse(point.x, point.y, 26, 12);
     }
-    for (const canopy of this.canopies) {
-      const overlaps = snapshot.units.some(unit => {
-        if (unit.hp <= 0) return false;
-        const tile = this.byCell.get(cellKey(unit.cell))!;
-        const image = this.images.get(unit.id)!;
-        const art = unitBounds(tile, { x: image.originX, y: image.originY },
-          { width: image.displayWidth, height: image.displayHeight });
-        return canopyOccludes(canopy.tile, tile, { ...art, top: art.top - BOB_HEIGHT }, this.catalog.maps[this.mapId].height);
-      });
-      canopy.graphics.setAlpha(overlaps ? CANOPY_ART.fadedAlpha : 1);
-    }
+    this.updateCanopies(snapshot);
     this.updateTerrainOcclusion(snapshot);
     this.syncBob();
     this.root.sort('depth');
     this.publish();
+  }
+
+  /** `movingTile` places the unit in motion between the cells of its path. */
+  private updateCanopies(snapshot: BattleState, movingTile?: Tile): void {
+    if (!this.canopies.length) return;
+    const units = snapshot.units.filter(unit => unit.hp > 0).map(unit => {
+      const tile = movingTile && this.moving?.unitId === unit.id ? movingTile : this.byCell.get(cellKey(unit.cell))!;
+      const image = this.images.get(unit.id)!;
+      const art = unitBounds(tile, { x: image.originX, y: image.originY },
+        { width: image.displayWidth, height: image.displayHeight });
+      return { tile, art: { ...art, top: art.top - BOB_HEIGHT } };
+    });
+    const alphas = canopyAlphas(this.canopies.map(({ tile }) => tile), units, this.catalog.maps[this.mapId].height);
+    this.canopies.forEach(({ image }, i) => image.setAlpha(alphas[i]));
   }
 
   private updateTerrainOcclusion(snapshot: BattleState): void {
@@ -644,16 +655,7 @@ export class BoardRenderer {
       this.placeHealth(move.unitId,point,depth);
       this.placeBadges(move.unitId,point,depth);
       const movingTile={x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,elevation:a.elevation+(b.elevation-a.elevation)*t};
-      for(const canopy of this.canopies){
-        const overlaps=before.units.some(unit=>{
-          if(unit.hp<=0)return false;
-          const tile=unit.id===move.unitId?movingTile:this.byCell.get(cellKey(unit.cell))!;
-          const image=this.images.get(unit.id)!;
-          return canopyOccludes(canopy.tile,tile,unitBounds(tile,{x:image.originX,y:image.originY},
-            {width:image.displayWidth,height:image.displayHeight}),this.catalog.maps[this.mapId].height);
-        });
-        canopy.graphics.setAlpha(overlaps?CANOPY_ART.fadedAlpha:1);
-      }
+      this.updateCanopies(before,movingTile);
       this.updateTerrainOcclusion(before);
       this.root.sort('depth');
       const game=document.querySelector<HTMLElement>('#game')!;
@@ -997,7 +999,7 @@ export class BoardRenderer {
       feedbackBounds: this.feedbackBounds(),
       depthOrder: this.root.list.map(object => Number('depth' in object ? object.depth : 0)),
       surfaceCornerError: Math.max(...surfaceErrors),
-      canopies: this.canopies.map(({ tile, graphics }) => ({ tile, depth: graphics.depth, alpha: graphics.alpha })),
+      canopies: this.canopies.map(({ tile, image }) => ({ tile, depth: image.depth, alpha: image.alpha })),
       landmarks: this.landmarkReport(),
       fadedTerrain: this.fadedTerrainReport(),
       bounds: { left: x + this.bounds.left * scale, right: x + this.bounds.right * scale,
