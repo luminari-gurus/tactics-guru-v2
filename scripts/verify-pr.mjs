@@ -5,17 +5,39 @@ import { pathToFileURL } from 'node:url';
 import { stageEnvironment } from './verify-full.mjs';
 import { runCommand } from './verification-timings.mjs';
 
-export const stages = [
-  ['tooling', ['exec', '--no', '--', 'node', '--test', 'tests/tooling/verify-pr.test.mjs', 'tests/tooling/verify-full.test.mjs']],
-  // Bound contention between CPU-heavy suites and asset reads on the shared runner.
-  ['units', ['run', 'test:unit', '--', '--maxWorkers=4', '--reporter=json']],
-  ['typecheck', ['run', 'typecheck']],
-  ['leaderboard', ['run', 'test:leaderboard']],
-  ['build-integration', ['run', 'test:build', '--', '--reporter=json']],
-  // All unit/content validation and both type scopes have succeeded at this point.
-  ['bundle', ['run', 'build:bundle']],
-  ['journeys', ['test', '--', '--reporter=line,json']],
+const groups = [
+  [['tooling', ['exec', '--no', '--', 'node', '--test', 'tests/tooling/verify-pr.test.mjs', 'tests/tooling/verify-full.test.mjs']]],
+  // Bundling copies about 460 MB of public assets. Let the CI disk absorb that write
+  // during the units, so it cannot stall the time-limited browser journeys.
+  [['bundle', ['run', 'build:bundle']]],
+  // The server bundle and disposable databases are independent of Vitest.
+  [
+    ['units', ['run', 'test:unit', '--', '--maxWorkers=4', '--reporter=json']],
+    ['leaderboard', ['run', 'test:leaderboard']],
+  ],
+  [['typecheck', ['run', 'typecheck']]],
+  [['build-integration', ['run', 'test:build', '--', '--reporter=json']]],
+  [['journeys', ['test', '--', '--reporter=line,json']]],
 ];
+export const stages = groups.flat();
+
+export async function runGroups(execute, controller) {
+  for (const group of groups) {
+    if (controller.signal.aborted) return false;
+    // Stop siblings on failure and wait for owned-process cleanup before exiting.
+    const results = await Promise.allSettled(group.map(async ([id, command]) => {
+      try {
+        if (!await execute(id, command)) controller.abort();
+      } catch (error) {
+        controller.abort();
+        throw error;
+      }
+    }));
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+  }
+  return !controller.signal.aborted;
+}
 
 export function validateReport(id, report) {
   if (id === 'journeys') {
@@ -45,10 +67,11 @@ export async function main(args = process.argv.slice(2)) {
   process.once('SIGINT', interrupt);
   console.log(`PR receipts: ${directory}`);
   try {
-    for (const [id, command] of stages) {
+    const passed = await runGroups(async (id, command) => {
+      let result;
       const remaining = receipt.budgetMs - (Date.now() - started);
       if (remaining <= 0) {
-        receipt.results.push({ id, status: 'failed', error: 'PR verification exceeded eight minutes' });
+        result = { id, status: 'failed', error: 'PR verification exceeded eight minutes' };
       } else {
         const argv = [...command];
         if (id === 'units' || id === 'build-integration') argv.push(`--outputFile=${join(directory, `${id}.json`)}`);
@@ -64,15 +87,16 @@ export async function main(args = process.argv.slice(2)) {
           catch (error) { child.error = error.message; }
         }
         const status = child.exitCode === 0 && !child.signal && !child.error && !child.timedOut && !child.interrupted ? 'passed' : 'failed';
-        receipt.results.push({ id, command: ['npm', ...argv], log, durationMs: child.wallMs, status, ...child });
+        result = { id, command: ['npm', ...argv], log, durationMs: child.wallMs, status, ...child };
         console.log(`${id}: ${status} (${(child.wallMs / 1000).toFixed(1)}s)`);
         if (status !== 'passed') console.error(readFileSync(log, 'utf8').slice(-12_000));
       }
+      receipt.results.push(result);
       receipt.durationMs = Date.now() - started;
       writeFileSync(join(directory, 'summary.json'), JSON.stringify(receipt, null, 2) + '\n');
-      // Never bundle after failed validation or run against a stale build.
-      if (receipt.results.at(-1).status !== 'passed') return 1;
-    }
+      return result.status === 'passed';
+    }, controller);
+    if (!passed) return 1;
     console.log(`PR verification passed in ${(receipt.durationMs / 1000).toFixed(1)}s`);
     return 0;
   } finally {

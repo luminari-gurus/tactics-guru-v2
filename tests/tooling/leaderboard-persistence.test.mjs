@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { createServer as createHttpsServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { rankDungeonResults } from '../../src/domain/rankedDungeon.ts';
 import { dungeonStandingsLimit, recentRankedFinishesLimit } from '../../src/domain/rankedDungeonStandings.ts';
-import { rankedDungeonV1, rankedDungeonV2 } from '../../src/domain/rankedDungeonVersions.ts';
+import { rankedDungeonV1, rankedDungeonV2, rankedDungeonV3 } from '../../src/domain/rankedDungeonVersions.ts';
 import { leaderboardMigrations } from '../../src/server/leaderboard/migrations.ts';
 import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
 
@@ -20,7 +20,17 @@ const command = promisify(execFile);
 const entry = 'dist-leaderboard/leaderboard.mjs';
 
 async function temporary(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'tactics-leaderboard-test-'));
+  // Avoid slow VM disk flushes in CI. Keep real, private files so WAL,
+  // subprocesses, restarts and restores exercise the same SQLite paths.
+  const create = root => mkdtemp(join(root, 'tactics-leaderboard-test-'));
+  let directory;
+  if (process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true') {
+    try {
+      const { bavail, bsize } = await statfs('/dev/shm');
+      if (bavail * bsize >= 64 * 1024 * 1024) directory = await create('/dev/shm');
+    } catch { /* Use the normal temp directory if shared memory is unavailable. */ }
+  }
+  directory ??= await create(tmpdir());
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }
@@ -131,6 +141,8 @@ test('a conflicting rollover does not shorten its predecessor', async t => {
 test('migration CLI publishes a successor from environment without changing issued v1 pins', async t => {
   const database = join(await temporary(t), 'prior-schema.sqlite');
   const previous = new DatabaseSync(database);
+  // Commit the historical fixture once before the real migration opens it.
+  previous.exec('BEGIN');
   for (const migration of leaderboardMigrations.slice(0, 8)) previous.exec(migration);
   previous.exec('PRAGMA user_version = 8');
   previous.prepare('INSERT INTO rulesets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
@@ -140,6 +152,7 @@ test('migration CLI publishes a successor from environment without changing issu
   );
   previous.exec(`INSERT INTO player_profiles (id, issuer, subject, created_at) VALUES ('player', 'issuer', 'subject', 1000);
     INSERT INTO ranked_attempts VALUES ('first', 'player', 'old-key', 'ranked-dungeon-v1', 42, 'open', 2000, NULL);`);
+  previous.exec('COMMIT');
   previous.close();
   const env = {
     ...process.env, LEADERBOARD_DB_PATH: database, LEADERBOARD_BOARD_RULESET: rankedDungeonV2.id,
@@ -161,9 +174,53 @@ test('migration CLI publishes a successor from environment without changing issu
   assert.equal(store.startAttempt('player', 'new-key', () => 3000).ruleset.id, rankedDungeonV2.id);
 });
 
+test('ranked-dungeon-v3 pins crafting in the ruleset row and keeps v2 rows crafting-free', async t => {
+  const database = join(await temporary(t), 'crafting.sqlite');
+  const previous = new DatabaseSync(database);
+  const craftingMigration = leaderboardMigrations.length - 1;
+  for (const migration of leaderboardMigrations.slice(0, craftingMigration)) previous.exec(migration);
+  previous.exec(`PRAGMA user_version = ${craftingMigration}`);
+  previous.prepare('INSERT INTO rulesets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    rankedDungeonV2.id, rankedDungeonV2.encounterPolicy, rankedDungeonV2.replayVersion,
+    rankedDungeonV2.rulesVersion, rankedDungeonV2.rngVersion, rankedDungeonV2.contentVersion,
+    rankedDungeonV2.scoringVersion, 1000, 4000, 6000,
+  );
+  previous.close();
+  const env = {
+    ...process.env, LEADERBOARD_DB_PATH: database, LEADERBOARD_BOARD_RULESET: rankedDungeonV3.id,
+    LEADERBOARD_BOARD_SUCCESSOR_OF: rankedDungeonV2.id,
+    LEADERBOARD_BOARD_OPENS_AT: '1970-01-01T00:00:03Z',
+    LEADERBOARD_BOARD_CLOSES_AT: '1970-01-01T00:00:08Z',
+    LEADERBOARD_BOARD_FINISH_BY: '1970-01-01T00:00:09Z',
+  };
+  await command(process.execPath, [entry, 'migrate'], { env });
+  const store = new LeaderboardStore(database);
+  t.after(() => store.close());
+  const player = store.ensurePlayer('issuer', 'subject');
+  const before = store.startAttempt(player, 'before', () => 2000);
+  assert.deepEqual(before.ruleset, { ...rankedDungeonV2, opensAt: 1000, closesAt: 4000, finishBy: 6000 });
+  const after = store.startAttempt(player, 'after', () => 3000);
+  assert.deepEqual(after.ruleset, { ...rankedDungeonV3, opensAt: 3000, closesAt: 8000, finishBy: 9000 });
+  store.publishRuleset(after.ruleset, rankedDungeonV2.id);
+  const { materialLoot: _, ...unpinned } = after.ruleset;
+  assert.throws(() => store.publishRuleset(unpinned), /immutable/);
+  assert.throws(() => store.publishRuleset({ ...before.ruleset, gathering: rankedDungeonV3.gathering }), /immutable/);
+  const sql = new DatabaseSync(database);
+  try {
+    assert.deepEqual({ ...sql.prepare('SELECT material_loot, gathering FROM rulesets WHERE id = ?').get(rankedDungeonV2.id) },
+      { material_loot: null, gathering: null });
+    assert.throws(() => sql.prepare(`INSERT INTO rulesets (id, encounter_policy, replay_version, rules_version, rng_version,
+      content_version, scoring_version, material_loot, gathering, opens_at, closes_at, finish_by)
+      VALUES ('broken', 'p', 1, 1, 1, 'c', 's', NULL, 'gathering-v1', 9000, 9001, 9002)`).run(), /CHECK/);
+  } finally {
+    sql.close();
+  }
+});
+
 test('upgrades schema 5 with verified results and rejects opening a future schema', async t => {
   const database = join(await temporary(t), 'upgrade.sqlite');
   const old = new DatabaseSync(database);
+  old.exec('BEGIN');
   for (const migration of leaderboardMigrations.slice(0, 5)) old.exec(migration);
   old.exec(`PRAGMA user_version = 5;
     INSERT INTO player_profiles VALUES ('prior-owner', 'issuer', 'subject', 'Test', 'test', 42);
@@ -172,6 +229,7 @@ test('upgrades schema 5 with verified results and rejects opening a future schem
     INSERT INTO ranked_attempts VALUES ('prior-run', 'prior-owner', 'prior-key', 'prior-board', 42, 'finished', 100);
     INSERT INTO ranked_finish_jobs (run_id, digest, received_at, status) VALUES ('prior-run', 'replay-digest', 150, 'verified');
     INSERT INTO ranked_results VALUES ('prior-run', 'prior-owner', 'prior-board', 1, 3, 151, 'state-digest');`);
+  old.exec('COMMIT');
   old.close();
 
   const upgraded = new LeaderboardStore(database);
@@ -308,10 +366,12 @@ test('migration preserves deletion markers from schema 6', async t => {
   const subject = 'removed-profile';
   const digest = createHash('sha256').update(JSON.stringify([issuer, subject])).digest('hex');
   const sql = new DatabaseSync(filename);
+  sql.exec('BEGIN');
   for (const migration of leaderboardMigrations.slice(0, 6)) sql.exec(migration);
   sql.exec('PRAGMA user_version = 6');
   sql.prepare("INSERT INTO player_profiles (id, issuer, subject, created_at, deleted_at) VALUES (?, 'deleted', ?, 1, 2)")
     .run(randomUUID(), digest);
+  sql.exec('COMMIT');
   sql.close();
 
   const upgraded = new LeaderboardStore(filename);
@@ -830,7 +890,11 @@ test('bundled replay-worker command handles one bounded job without a database',
   assert.ok(result.checkpoint);
 });
 
-for (const [pin, fixtureName] of [[rankedDungeonV1, 'ranked-dungeon-v1'], [rankedDungeonV2, 'ranked-dungeon-v2-vault']]) {
+for (const [pin, fixtureName] of [
+  [rankedDungeonV1, 'ranked-dungeon-v1'],
+  [rankedDungeonV2, 'ranked-dungeon-v2-vault'],
+  [rankedDungeonV3, 'ranked-dungeon-v3-crafting'],
+]) {
   test(`durable finish queue commits ${pin.id} results during gate changes and preserves them through restore`,
     { timeout: 65_000 }, t => verifyDurableFinishes(t, pin, fixtureName));
 }
@@ -905,6 +969,8 @@ async function verifyDurableFinishes(t, pin, fixtureName) {
   assert.equal(admitted.playerId, player);
   assert.equal(admitted.rulesetId, pin.id);
   assert.equal(admitted.ruleset.encounterPolicy, pin.encounterPolicy);
+  assert.equal(admitted.ruleset.materialLoot, pin.materialLoot);
+  assert.equal(admitted.ruleset.gathering, pin.gathering);
   assert.deepEqual(await read(await start('pilot-key', otherToken), 409), { error: 'admissionsClosed' });
   assert.equal((await request('/internal/replay/claim', 'POST')).status, 404);
   assert.equal((await status(runId, provider.token(other))).status, 404);

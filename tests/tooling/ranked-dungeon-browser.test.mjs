@@ -6,7 +6,7 @@ import { createServer } from 'vite';
 
 const browserModule = '/tests/fixtures/replays/rankedDungeonBrowser.ts';
 
-for (const name of ['ranked-dungeon-v1', 'ranked-dungeon-v2-skip', 'ranked-dungeon-v2-vault']) {
+for (const name of ['ranked-dungeon-v1', 'ranked-dungeon-v2-skip', 'ranked-dungeon-v2-vault', 'ranked-dungeon-v3-crafting']) {
   test(`${name} matches Node and production browser owners across a real page reload`,
     { timeout: 90_000 }, () => verifyBrowserReplay(name));
 }

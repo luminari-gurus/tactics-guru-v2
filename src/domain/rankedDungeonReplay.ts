@@ -3,19 +3,19 @@ import { HERO_PROGRESSION } from '../content/progression';
 import { planEnemyTurn } from './ai';
 import { RNG_VERSION, RULES_VERSION } from './constants';
 import { hashJson } from './contentIdentity';
-import { acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, stepDungeon,
+import { acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshRankedDungeon, stepDungeon,
   type DungeonItemCommand, type DungeonState } from './dungeon';
 import { decodeDungeon, encodeDungeon, utf8Bytes } from './dungeonSaveEnvelope';
 import { undoRecordedMove } from './movementUndo';
 import { scoreRankedDungeon, type RankedDungeonAttempt, type RankedDungeonScore } from './rankedDungeon';
-import { rankedFloorLimit, rankedReloadLimit } from './rankedDungeonAdmission';
+import { type RankedDungeonAdmission, rankedFloorLimit, rankedReloadLimit } from './rankedDungeonAdmission';
 import { rankedDungeonRuleset } from './rankedDungeonVersions';
 import { acceptBattleStats, dungeonProgressStats } from './runStats';
 import { dispatch } from './turns';
 import type { BattleState, Command, ReplayCommand } from './types';
 import { hasShape, isDenseArray, isPlainRecord } from './validation';
 
-// Both policies use the same combat rules, RNG and content build.
+// Every ruleset uses the same combat rules, RNG and content build. Crafting pins are checked by ruleset id.
 const builtVersions = {
   rules: RULES_VERSION, rng: RNG_VERSION, content: hashJson({ dungeonIdentity, progression: HERO_PROGRESSION }),
 };
@@ -227,7 +227,7 @@ export function verifyRankedDungeonReplaySlice(
   if (maxWork !== Infinity && (!Number.isSafeInteger(maxWork) || maxWork < 1)) throw new RangeError('Invalid replay work budget');
   const { ruleset } = replay;
   const progress: RankedDungeonReplayProgress = continuation ?? {
-    dungeon: freshDungeon(attempt.runId, attempt.seed, ruleset.encounterPolicy, true),
+    dungeon: freshRankedDungeon(attempt.runId, attempt.seed, ruleset),
     inputIndex: 0, decisionIndex: 0, battle: null, commands: 0, battles: [], reloads: [],
   };
   let work = 0;
@@ -277,4 +277,74 @@ export function verifyRankedDungeonReplay(text: string, attempt: RankedDungeonAt
   const slice = verifyRankedDungeonReplaySlice(prepared.replay, attempt, playerId, Infinity);
   if (slice.status === 'pending') throw new Error('Unbounded replay returned a continuation');
   return slice.result;
+}
+
+/** Synthetic first encounter only. Recompute enemy turns up to the last player
+ * decision. This partial history cannot produce a score or a resume cursor. */
+export function replayFirstDungeonCombatPrefix(entry: DungeonState, decisions: readonly ReplayCommand[]) {
+  if (!entry.stats || entry.phase !== 'battle' || entry.activeBattle?.commandCount !== 0 ||
+      dungeonProgressStats(entry).battlesWon !== 0 || !decisions.length ||
+      decisions.length > rankedDungeonReplayLimits.inputs) return null;
+  const source = dungeonBattle(entry);
+  if (!source || hashJson(source.state) !== hashJson(entry.activeBattle)) return null;
+  const progress: RankedDungeonReplayProgress = {
+    dungeon: entry, inputIndex: 0, decisionIndex: 0, battle: null, commands: 0, battles: [], reloads: [],
+  };
+  while (progress.decisionIndex < decisions.length) {
+    if (advanceReplayCombat(progress, source, decisions) || progress.inputIndex !== 0) return null;
+  }
+  return progress.dungeon.activeBattle;
+}
+
+/** Synthetic ranked prefix ending at the first victory. No save, continuation
+ * or score is accepted as evidence of the party's earned progression. */
+export function replayFirstRankedProgress(
+  runId: string, seed: number, pins: Pick<RankedDungeonAdmission['ruleset'],
+    'encounterPolicy' | 'rulesVersion' | 'rngVersion' | 'contentVersion'>,
+  inputs: readonly unknown[],
+) {
+  if (pins.rulesVersion !== builtVersions.rules || pins.rngVersion !== builtVersions.rng ||
+      pins.contentVersion !== builtVersions.content || !isDenseArray(inputs, rankedDungeonReplayLimits.inputs)) return null;
+  let dungeon = freshDungeon(runId, seed, pins.encounterPolicy, true);
+  const decisions: unknown[] = [];
+  for (const input of inputs) {
+    if (dungeon.phase === 'ready') {
+      if (!hasShape(input, ['type', 'destination']) || input.type !== 'walk' ||
+          typeof input.destination !== 'number' || !Number.isSafeInteger(input.destination)) return null;
+      const step = stepDungeon(dungeon, { id: dungeon.id, depth: dungeon.depth, revision: dungeon.revision, destination: input.destination });
+      if (!step.ok) return null;
+      dungeon = step.state;
+    } else if (hasShape(input, ['type', 'decision']) && input.type === 'combat') {
+      if (!isPlainRecord(input.decision) || input.decision.type === 'reload') return null;
+      decisions.push(input.decision);
+    } else if (hasShape(input, ['type', 'atCommand']) && input.type === 'reload') {
+      decisions.push(input);
+    } else return null;
+  }
+  const source = dungeonBattle(dungeon);
+  if (!source || !dungeon.activeBattle) return null;
+  const progress: RankedDungeonReplayProgress = {
+    dungeon, inputIndex: 0, decisionIndex: 0, battle: null, commands: 0, battles: [], reloads: [],
+  };
+  while (progress.inputIndex === 0) {
+    if (advanceReplayCombat(progress, source, decisions)) return null;
+  }
+  return progress.dungeon.phase === 'ready' && progress.battles[0]?.outcome === 'playerWin' ? progress : null;
+}
+
+export function replayFirstRankedVictory(...args: Parameters<typeof replayFirstRankedProgress>) {
+  return replayFirstRankedProgress(...args)?.dungeon ?? null;
+}
+
+/** Internal synthetic continuation. Retain the first battle's stats index and command budget. */
+export function replaySecondRankedCombat(progress: RankedDungeonReplayProgress, entry: DungeonState, decisions: readonly unknown[]) {
+  const source = dungeonBattle(entry);
+  if (!source || !entry.activeBattle || progress.battles.length !== 1 || !decisions.length) return null;
+  progress.dungeon = entry;
+  while (progress.battles.length === 1) {
+    if (advanceReplayCombat(progress, source, decisions)) return null;
+  }
+  const outcome = progress.battles[1]?.outcome;
+  if (outcome === 'playerLoss' && progress.dungeon.phase === 'defeat') return progress.dungeon;
+  return outcome === 'playerWin' && progress.dungeon.phase === 'ready' ? progress.dungeon : null;
 }

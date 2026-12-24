@@ -9,7 +9,7 @@ import { activeMageShield } from '../domain/mageShield';
 import { activeTotalDefense } from '../domain/totalDefense';
 import { activeSolidFogCast, solidFogCells } from '../domain/solidFog';
 import { activeIceStormCells } from '../domain/iceStorm';
-import { activeSpikeGrowthCells, SPIKE_GROWTH } from '../domain/spikeGrowth';
+import { activeSpikeGrowthCells, SPIKE_GROWTH, spikeGrowthActive } from '../domain/spikeGrowth';
 import type { Threat } from '../domain/threat';
 import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
 import { saveFaceCounts } from '../domain/combat';
@@ -118,9 +118,11 @@ export function previewText(preview: ActionPreview): string {
     const push = preview.push?.ok ? ` · pushes surviving target to (${preview.push.to.x}, ${preview.push.to.y}) on hit`+
       (preview.push.hazard ? ` · ${preview.push.hazard.damage} terrain hazard damage on entry` : '') :
       preview.push ? ` · push blocked (${preview.push.reason})` : '';
+    const threat = preview.criticalThreatMin
+      ? ` · Improved Critical: ${preview.criticalThreatMin}–${NATURAL_CRITICAL} (${preview.criticalThreatMin} must hit)` : '';
     const specialization = preview.weaponSpecializationBonus
       ? ` · Includes Weapon Specialization: +${preview.weaponSpecializationBonus} damage on hit before critical and physical modifiers` : '';
-    return `Hit ${chance}% · attack ${accuracy}${preview.proneArmorPenalty?' (Prone −4 melee AC)':''} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${push} · ${preview.command.hasteStrike?'Haste strike gives up movement':'uses action'}${breakdown}${specialization}`;
+    return `Hit ${chance}% · attack ${accuracy}${preview.proneArmorPenalty?' (Prone −4 melee AC)':''} · damage ${preview.damage}${physicalDamageLabel(preview.physical)} (${preview.criticalDamage} critical)${push} · ${preview.command.hasteStrike?'Haste strike gives up movement':'uses action'}${breakdown}${threat}${specialization}`;
   }
   if ('kind' in preview && preview.kind==='scorchingRay') {
     const {dice,sides,damageType}=preview.scorchingRay, {bonus,armorClass,bonusBreakdown}=preview.roll;
@@ -280,11 +282,14 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
     ...(source?[`Taunted by ${displayName(source.defId)} #${source.id} (only offensive target; expires after this unit’s next turn ends)`]:[]),
     ...(marker?[`Marked by Ranger #${marker.id} (+2 on next player attack roll; consumed even on miss; expires on source/target defeat)`]:[]),
     ...(pinner?[`${unit.movementBlock!.abilityId === 'ability:frost_snare' ? 'Snared by Mage' : 'Pinned by Ranger'} #${pinner.id} (movement blocked; no damage or roll; expires after this unit’s next turn ends or source/target defeat)`]:[]),
-    ...(unit.spikeSlowRound!==undefined?[unit.spikeSlowRound===session.state.round?'Spike Growth: half movement next turn':'Spike Growth: half movement through this turn']:[]),
+    ...(unit.spikeSlowRound!==undefined?[unit.spikeSlowRound<session.state.round && session.active.id===unit.id
+      ?'Spike Growth: half movement through this turn':'Spike Growth: half movement next turn']:[]),
     ...(unit.prone?['Prone (−4 AC vs melee; spends its next move to stand)']:[]),
     ...(unit.entangled?[`Entangle: ${unit.entangled.effect==='restrained'?'movement blocked':'half movement'} until this unit ends its turn. Ends early if this unit or the caster is defeated.`]:[]),
     ...(weakener?[`Weakened by Goblin Shaman #${weakener.id} (−2 accuracy; expires after this unit’s next turn ends or source/target defeat)`]:[]),
-    ...(unit.defId==='fighter' && Object.values(session.catalog.abilities).some(a=>a.kind==='secondWind' && a.owners.includes(unit.defId))?[`Second Wind ${unit.secondWindUsed?'0':'1'}/1 use this battle`]:[])];
+    ...(unit.defId==='fighter' && unit.hp>0 && session.state.outcome==='ongoing' && !unit.secondWindUsed &&
+      Object.values(session.catalog.abilities).some(a=>a.kind==='secondWind' && a.owners.includes(unit.defId))
+      ?['Second Wind 1/1 use this battle']:[])];
   const healCasts = unit.healGoblinRemaining === undefined ? '' :
     ` Heal Goblin: ${unit.healGoblinRemaining}/${HEAL_GOBLIN_CAST_LIMIT} casts remaining.`;
   const support = unit.defId === 'goblin_shaman' ? `Basic Attack range 1. Weakening Hex range 2–4, clear LOS: d20 + target Will vs DC ${10+def.stats.power}; −2 accuracy on failure until target turn end or source/target defeat. Will save chances: ${session.state.units.filter(u=>u.side!==unit.side&&u.hp>0).map(u=>{
@@ -308,19 +313,26 @@ export function unitLabel(session:BattleSession, unit:UnitState) {
   return `${name} #${unit.id} · HP ${unit.hp}/${def.stats.maxHp}${status==='No status effects'?'':` · ${status}`}`;
 }
 
+export function spikeGrowthNotice(state:BattleState, catalog:ContentCatalog, selected?:CellPosition) {
+  const cells=activeSpikeGrowthCells(state,catalog);
+  if (!cells.length || (selected && !cells.some(cell=>cell.x===selected.x && cell.y===selected.y))) return '';
+  // A defeated Ranger's slot still expires the terrain; the cast record outlives it.
+  const cast=state.units.find(unit=>spikeGrowthActive(state,unit))?.spikeGrowth;
+  return cast ? `Spike Growth: entering harms either side until the Ranger’s initiative slot in round ${cast.castRound+SPIKE_GROWTH.duration}.` : '';
+}
+
 export function renderBattleTargetInfo(root:HTMLElement, s:BattleSession, action:Action|null,
   selected:CellPosition|null, skin:CombatSkin, presentationStart:BattleState|null=null) {
   const occupants=selected?s.state.units.filter(u=>u.cell.x===selected.x&&u.cell.y===selected.y):[];
   const target=occupants.find(u=>u.hp>0)??(action===null?occupants[0]:undefined);
   const targetSummary=target?`${action ? 'Target' : 'Inspecting'}: ${unitLabel(s,target)}`:'';
   const shownState=presentationStart??s.state;
-  const spikeTile=selected && activeSpikeGrowthCells(shownState,s.catalog).some(cell=>cell.x===selected.x && cell.y===selected.y);
   const icyTile=selected && activeIceStormCells(shownState,s.catalog).some(cell=>cell.x===selected.x && cell.y===selected.y);
   const fog=activeSolidFogCast(shownState,s.catalog);
   const fogTile=selected && fog && solidFogCells(s.catalog.maps[shownState.mapId],s.catalog,fog.center)
     .some(cell=>cell.x===selected.x && cell.y===selected.y);
   root.querySelector('#battle-target-info')!.textContent=[targetSummary,
-    spikeTile?'Spike Growth: entering harms either side.':'',
+    selected?spikeGrowthNotice(shownState,s.catalog,selected):'',
     icyTile?"Ice Storm: double movement cost to enter until the caster's next initiative slot.":'',
     fogTile?'Solid Fog: double entry cost and blocked sight beyond adjacent tiles, for both sides. No damage.':''].filter(Boolean).join(' · ');
   const inspect=root.querySelector<HTMLButtonElement>('#battle-inspect-target')!;

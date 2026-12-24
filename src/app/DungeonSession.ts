@@ -1,10 +1,10 @@
 import { freshDungeonTutorial, tutorialStorage } from './dungeonTutorial';
 import { levelUpFeedback } from '../domain/progression';
 import { BattleSession } from './BattleSession';
-import { stepDungeon, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
+import { stepDungeon, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../domain/dungeonSaveEnvelope';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
-import { createDungeonStorage, hasSavedDungeonDefeat, sameDungeonSlot, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
+import { createDungeonStorage, hasSavedDungeonDefeat, sameDungeonSlot, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type PairedJournalGuard, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
 import { dungeonRunRecord, type RunRecord } from '../domain/runRecords';
 import type { RunHistory } from './RunHistory';
 import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, type AcceptedBattle } from '../domain/runStats';
@@ -12,6 +12,7 @@ import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
 import { dungeonContent } from '../content/dungeon';
 import { isRankedDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
+import { rankedDungeonRuleset } from '../domain/rankedDungeonVersions';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
@@ -127,6 +128,53 @@ export class DungeonSession {
     if (!storage) this.message = 'Testing dungeon. Progress resets on reload.';
     syncDungeonTelemetryPhase(this.current.phase);
   }
+  private attachSavedDungeon(backup = false) {
+    // Retry can adopt different bytes. Only a verified clock write may move
+    // this review forward without a fresh Continue or choice confirmation.
+    const storage = this.storage;
+    let primary = this.expectedPrimary;
+    this.ranked?.attach(this.current, backup, true, {
+      matches: access => typeof primary === 'string' && !!storage?.matchesRankedPrimary(primary, access),
+      clockSaved: () => { primary = storage?.lastSavedText(); },
+    });
+  }
+  get issuedFeatPolicy() {
+    if (this.disposed || !this.started || !this.savesProgress || this.hasUnsavedProgress || this.expectedBackup ||
+        !this.storage?.matchesRankedPrimary(this.expectedPrimary)) return null;
+    return this.ranked?.issuedFeatPolicy(this.current) ?? null;
+  }
+  get issuedFeatReview() {
+    return this.issuedFeatPolicy ? this.ranked?.reviewIssuedFeat(this.current) ?? null : null;
+  }
+  confirmIssuedFeat(runId: string, revision: number, candidateId: string) {
+    return this.mutate<'saved' | 'stale' | 'uncertain' | 'refused'>(() => {
+      if (!this.serializeWrite || !this.ranked || this.current.id !== runId || this.current.revision !== revision ||
+          !this.issuedFeatReview?.offer) return 'stale';
+      return this.commitIssued(this.ranked.stageIssuedFeat(this.current, candidateId), candidateId);
+    }, 'refused');
+  }
+  saveIssuedEncounter(checkpoint: { id: string; revision: number }, resolved: DungeonState, inputs: readonly RankedDungeonInput[]) {
+    return this.mutate<'saved' | 'stale' | 'uncertain' | 'refused'>(() => {
+      const pick = this.issuedFeatReview?.pick;
+      if (!pick || !this.serializeWrite || !this.ranked || checkpoint.id !== this.current.id ||
+          checkpoint.revision !== this.current.revision) return 'stale';
+      return this.commitIssued(this.ranked.stageIssuedEncounter(this.current, resolved, inputs), pick.candidateId);
+    }, 'refused');
+  }
+  private commitIssued(stage: ReturnType<RankedDungeonCapture['stageIssuedFeat']>, candidateId: string) {
+    if (!stage) return 'refused';
+    const { next } = stage;
+    if (!this.write(next, stage.guard).ok) {
+      if (this.storage?.matchesRankedPrimary(this.expectedPrimary)) stage.rollback(this.expectedPrimary);
+      return 'uncertain';
+    }
+    const committed = next.phase !== 'defeat' || stage.commitDefeat(this.expectedPrimary);
+    this.current = next;
+    this.attachSavedDungeon();
+    this.report('Dungeon saved on this device');
+    if (next.phase === 'defeat') return committed ? 'saved' : 'uncertain';
+    return this.ranked?.reviewIssuedFeat(this.current)?.pick?.candidateId === candidateId ? 'saved' : 'uncertain';
+  }
   get snapshot() { return structuredClone(this.current); }
   /** Commands need only copied scalar identity; keep the full state private. */
   get spatialBoundary() { const {id,depth,revision}=this.current; return {id,depth,revision}; }
@@ -135,16 +183,19 @@ export class DungeonSession {
   get hasUnsavedProgress() { return !this.ended && this.storage !== null && (this.unsaved || !this.progressSaved); }
   /** Saving mode stays enabled while ordinary writes are pending or need recovery. */
   get savesProgress() { return !this.ended && this.storage !== null && !this.unsaved; }
-  private write(state: DungeonState) {
+  private write(state: DungeonState, pairedJournal?: PairedJournalGuard) {
     if (!this.storage) throw Error('Testing dungeons have no save storage');
     const storage = this.storage;
     if (storage.ended(state.id)) return { ok: false as const, reason: 'this dungeon has ended' };
     let result: ReturnType<typeof storage.save> = { ok: false, reason: 'ranked replay could not be saved' };
-    const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup)).ok;
+    const clock = !pairedJournal && !this.expectedBackup && state.revision === this.savedRevision &&
+      (state.stats?.activeMs ?? 0) > this.savedActiveMs ? this.ranked?.prepareIssuedClock(state, this.expectedPrimary) : undefined;
+    const write = () => (result = storage.save(state, this.expectedPrimary, this.expectedBackup, pairedJournal ?? clock?.guard)).ok;
     if (this.ranked) this.ranked.save(state, write, () => storage.matchesRankedPrimary(this.expectedPrimary));
     else write();
     if (result.ok) {
       this.expectedPrimary = this.storage.lastSavedText();
+      clock?.commit?.();
       this.expectedBackup = undefined;
       this.savedRevision = state.revision; this.savedActiveMs = state.stats?.activeMs ?? 0;
       this.storage.clearClockCheckpoint();
@@ -665,7 +716,7 @@ export class DungeonSession {
     this.expectedBackup = slot === 'backup' ? selected : undefined;
     this.started = true; this.boundaryError = ''; this.savedRevision = this.current.revision; this.openedEncounter = null;
     this.savedActiveMs = selected.state.stats?.activeMs ?? 0;
-    this.ranked?.attach(this.current, slot === 'backup');
+    this.attachSavedDungeon(slot === 'backup');
     this.victoryNotice = '';
   }
   retryWouldReplaceSave(review: DungeonInspection) {
@@ -781,7 +832,7 @@ export class DungeonSession {
       return false;
     }
     const next = this.mode === 'tutorial' ? freshDungeonTutorial(id)
-      : admission ? freshDungeon(id, seed, admission.ruleset.encounterPolicy, true) : freshLocalDungeon(id, seed, startingLayout);
+      : admission ? freshRankedDungeon(id, seed, rankedDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
     if (admission && !this.ranked?.begin(admission, next)) {
       reportDungeonFailure('save_reset', this.current.phase, 'unavailable');
       this.report('Ranked replay storage is unavailable.');

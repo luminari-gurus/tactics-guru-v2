@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { discoverSelection } from '../../scripts/verification-selection.mjs';
-import { stages, validateReport } from '../../scripts/verify-pr.mjs';
+import { runGroups, stages, validateReport } from '../../scripts/verify-pr.mjs';
 
 test('PR discovery contains exactly the five core journeys on their intended devices', () => {
   const report = discoverSelection(['-c', 'playwright.pr.config.ts']);
@@ -23,15 +23,39 @@ test('PR discovery contains exactly the five core journeys on their intended dev
 
 });
 
-test('PR validation includes units, type checks, leaderboard and build integrations before bundling', () => {
+test('PR validation bundles before the units and runs every check before the browser journeys', () => {
   assert.deepEqual(stages.map(([id]) => id), [
-    'tooling', 'units', 'typecheck', 'leaderboard', 'build-integration', 'bundle', 'journeys',
+    'tooling', 'bundle', 'units', 'leaderboard', 'typecheck', 'build-integration', 'journeys',
   ]);
   assert.deepEqual(stages.find(([id]) => id === 'leaderboard')[1], ['run', 'test:leaderboard']);
   assert.ok(stages.find(([id]) => id === 'units')[1].includes('test:unit'));
   assert.ok(stages.find(([id]) => id === 'typecheck')[1].includes('typecheck'));
   assert.ok(stages.find(([id]) => id === 'build-integration')[1].includes('test:build'));
   assert.deepEqual(stages.find(([id]) => id === 'journeys')[1], ['test', '--', '--reporter=line,json']);
+});
+
+test('only units and leaderboard overlap and both must pass before later stages', async () => {
+  for (const failed of [null, 'units', 'leaderboard']) {
+    const controller = new AbortController();
+    const started = [], finished = [];
+    const passed = await runGroups(async id => {
+      started.push(id);
+      if (id === 'units' || id === 'leaderboard') {
+        await Promise.resolve();
+        assert.deepEqual(started, ['tooling', 'bundle', 'units', 'leaderboard']);
+        if (failed && id !== failed) {
+          await new Promise(resolve => controller.signal.addEventListener('abort', resolve, { once: true }));
+        }
+      } else {
+        assert.equal(finished.length, started.length - 1);
+      }
+      finished.push(id);
+      return id !== failed;
+    }, controller);
+    assert.equal(passed, failed === null);
+    assert.deepEqual(started, stages.slice(0, failed ? 4 : stages.length).map(([id]) => id));
+    assert.equal(finished.length, started.length);
+  }
 });
 
 test('ordinary Playwright discovery and the PR alias have identical bounded selections and devices', () => {

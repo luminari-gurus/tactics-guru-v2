@@ -5,6 +5,26 @@ and device; it is best-effort browser storage, separate from active game saves.
 Clearing site data also removes history. The view retains the newest 100 journeys,
 ordered by recording time with a stable journey-ID tie-break.
 
+## Bestiary practice (#182)
+
+Choose **Hall of Records → Local → Bestiary** to fight a formation again.
+A regular Dungeon battle unlocks its opponents when it becomes playable,
+including on Continue. Planning a floor, the tutorial and temporary test
+dungeons do not unlock entries. Discovery is local to this browser and is
+not reconstructed from older results. Each `tactics-guru:bestiary:v1:<id>`
+marker contains only the ordered enemy IDs. A blocked write cannot stop
+Dungeon play; clearing site data removes these markers.
+
+Practice starts a fresh level-one party on a fixed-seed board drawn from the
+current validated registry. It does not load your party or rewards, update
+journey saves, write outcomes or submit scores. Restart or reload to try the
+same fight again. **Back to Bestiary** returns to the selected entry during
+or after the battle.
+
+This is option A for #182. A development map editor and custom map packages
+are deferred. No maps, spawns or commands are accepted from practice links
+or local discoveries.
+
 ## Record contract
 
 Each immutable summary identifies an authored run or dungeon, its existing journey

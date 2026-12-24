@@ -41,6 +41,7 @@ export function hasSavedDungeonDefeat(review: DungeonInspection, id: string): bo
   return [review.primary, review.backup].some(slot =>
     slot.status === 'valid' && slot.state.id === id && slot.state.phase === 'defeat');
 }
+export type PairedJournalGuard = (access: RunStorageAccess) => boolean;
 export type DungeonWrite = { ok: true } | { ok: false; reason: string };
 type EncodedRevision<T> = { readonly id: string; readonly seed: number; readonly revision: number; readonly state: T };
 type RevisionCodec<T> = (text: string) => EncodedRevision<T> | null;
@@ -181,12 +182,14 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     } catch { /* The rollback backup remains independently readable. */ }
     return review;
   }
-  function save(state: DungeonState, expectedPrimary?: string | null, expectedBackup?: Slot): DungeonWrite {
+  function save(state: DungeonState, expectedPrimary?: string | null, expectedBackup?: Slot,
+    pairedJournal?: PairedJournalGuard): DungeonWrite {
     if (uncertain) return { ok: false, reason: 'uncertainWrite' };
     const encoded = encodeDungeonWithState(state); if (!encoded.ok) return encoded;
     try {
       const storage = provider(); if (!storage) return { ok: false, reason: 'unavailable' };
       if (isDungeonEnded(storage, state.id)) return { ok: false, reason: 'this dungeon has ended' };
+      if (pairedJournal && (expectedBackup || !expectedPrimary || !pairedJournal(storage))) return { ok: false, reason: 'changed' };
       const old = inspectSlots();
       if (Object.values(old).some(s => s.status === 'unavailable')) return { ok: false, reason: 'unavailable' };
       if (Object.values(old).some(s => s.status === 'invalid')) return { ok: false, reason: 'recoveryRequired' };
@@ -305,11 +308,15 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
           return { ok: false, reason: 'uncertainWrite' };
         }
       }
+      // Backup rotation may itself expose a changed pair. Never publish a stale successor.
+      if (pairedJournal && (provider() !== storage || storage.getItem(DUNGEON_KEYS.primary) !== expectedPrimary ||
+          !pairedJournal(storage))) return { ok: false, reason: 'changed' };
       // Any exception after the write attempt can have an uncertain outcome.
       uncertain = true;
       if (!expectedBackup) storage.setItem(DUNGEON_KEYS.primary, encoded.text);
       // A concurrent removal can invalidate the backup while the primary is being written.
-      if (storage.getItem(DUNGEON_KEYS.primary) !== encoded.text || !backupMatches() ||
+      if ((pairedJournal && (provider() !== storage || !pairedJournal(storage))) ||
+          storage.getItem(DUNGEON_KEYS.primary) !== encoded.text || !backupMatches() ||
           storage.getItem(DUNGEON_RECENT_BACKUP_KEY) !== recentRecord) return { ok: false, reason: 'uncertainWrite' };
       uncertain = false; lastWritten = encoded.text;
       try {
@@ -401,13 +408,18 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
   // pagehide cannot await a Web Lock. Only the sampled counter crosses unload;
   // normal locked writes still own both game slots and validate their exact source.
   function clockCheckpoint(id: string, primary: string | null, backup?: Slot, activeMs?: number): number {
+    // Ordinary playtime is best effort. Terminal recovery must distinguish
+    // an unavailable receipt from a successful read with no matching time.
+    return tryClockCheckpoint(id, primary, backup, activeMs) ?? 0;
+  }
+  function tryClockCheckpoint(id: string, primary: string | null, backup?: Slot, activeMs?: number): number | undefined {
     try {
       const storage = provider();
-      if (!storage) return 0;
+      if (!storage) return undefined;
       const key = pendingPlaytimeKey(backup ? 'backup' : 'primary');
       const text = storage.getItem(key);
       if (text === null && activeMs === undefined) return 0;
-      if (storage.getItem(DUNGEON_KEYS.primary) !== primary || backup && !sameDungeonSlot(inspect().backup, backup)) return 0;
+      if (storage.getItem(DUNGEON_KEYS.primary) !== primary || backup && !sameDungeonSlot(inspect().backup, backup)) return undefined;
       const source = hashJson([id, primary, backup?.text ?? null, backup?.status === 'valid' ? backup.checkpoint ?? null : null]);
       const [binding, value] = (text ?? '').split('\n');
       const previous = binding === source && Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
@@ -419,7 +431,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       if (text !== receipt) storage.setItem(key, receipt);
       pendingClock = { key, text: receipt };
       return Math.max(activeMs, previous);
-    } catch { return 0; } // Storage denial leaves the ordinary checkpoint pending.
+    } catch { return undefined; }
   }
   function clearClockCheckpoint() {
     if (!pendingClock) return;
@@ -496,8 +508,12 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     } catch { /* Retry from the menu; the receipt remains durable. */ }
   }
 
-  function matchesRankedPrimary(primary: string | null | undefined) {
-    try { return primary !== undefined && provider()?.getItem(DUNGEON_KEYS.primary) === primary; }
+  function matchesRankedPrimary(primary: string | null | undefined, expectedAccess?: RunStorageAccess) {
+    try {
+      if (primary === undefined) return false;
+      const access = provider();
+      return (!expectedAccess || access === expectedAccess) && access?.getItem(DUNGEON_KEYS.primary) === primary;
+    }
     catch { return false; }
   }
 
@@ -596,7 +612,8 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     return { read, commit, initialize };
   }
 
-  return { inspect, save, replace, remove, end, ended, endReceiptStatus, acknowledgeEndRecord, acknowledge, matchesRankedPrimary, clockCheckpoint, clearClockCheckpoint, encodedRevisions, lastSavedText: () => lastWritten };
+  return { inspect, save, replace, remove, end, ended, endReceiptStatus, acknowledgeEndRecord, acknowledge, matchesRankedPrimary,
+    clockCheckpoint, tryClockCheckpoint, clearClockCheckpoint, encodedRevisions, lastSavedText: () => lastWritten };
 }
 
 // Keep requests from one document in order. A second document must not join the
