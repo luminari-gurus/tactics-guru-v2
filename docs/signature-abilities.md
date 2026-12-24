@@ -36,6 +36,45 @@ does not show this badge. Effect-only casts emit no attack cue or
 signature animation. No new assets, resistance system, Ember Burst or reward
 upgrade is included.
 
+## Mage area attack: Fireball (#406)
+
+Fireball is the Mage's area attack, in the role the original game gave Ember Burst.
+It is a level 6 class-feat choice (#744), earned as an alternative to Haste. Magic
+Missile stays the starting signature and is unchanged.
+
+**Availability:** the rules, controls and tests below are complete, but class-feat
+choices are still issued only in development builds. Players cannot earn Fireball
+until #744 and #721 open them.
+
+| Rule | Value |
+| --- | --- |
+| Cost | The turn's action and the only Fireball of that battle. Movement is untouched. |
+| Range | Aim at a tile 1–5 tiles away (Manhattan) with line of sight. The tile may be empty. |
+| Area | Every tile within two cardinal steps of the center, up to 13 tiles. |
+| Terrain | Sight-blocking terrain and open air stop the blast. It cannot pass diagonally between two blocked tiles, and such a tile cannot be the center. |
+| Damage | One shared roll of 4d6 fire for everyone in the area. |
+| Save | Each living unit rolls d20 + Dexterity against DC 12. Meeting the DC halves the damage, rounded down. |
+| Friendly fire | Allies and the Mage are hit like anyone else. |
+
+It is not an attack roll: armor, Shield, critical hits, Mark and the physical damage
+traits do not apply. False Life absorbs its damage as usual. Fire is a supported damage
+type here, so the original's `invalid_damage_type` failure has no counterpart.
+
+All damage lands together. Several units can fall to one cast, including the Mage; the
+turn then passes to the next living unit. If the last hero and the last enemy fall
+together, the battle is lost.
+
+The preview outlines every affected tile and names every living unit in it, marking
+allies and the caster. A cast always asks for confirmation, even on empty ground, and
+warns when it would hit an ally or the caster. Cancel and Escape spend no action, battle
+use or random draw. The area, damage, saves, replay and preview use the same domain code
+(`src/domain/fireball.ts`, `previewFireball` and its resolver in `src/domain/combat.ts`).
+
+`tests/unit/fireball.test.ts` covers the rules, replay and saved state.
+`tests/fireball-targeting.spec.ts` checks targeting, cancelling and the accepted cast in
+a browser with both control styles; see
+[the verification policy](verification-policy.md) for its command.
+
 ## Ranger progression (#164)
 
 Mark Target unlocks at level 2 (60 XP); Pinning Shot at level 3 (180 XP).
@@ -146,7 +185,9 @@ above; extra test profiles exercise selection independently. Hero profiles can
 declare `requiredLevel` (default 1); canonical learned state gates availability.
 Implemented kinds are attack, guardedAttack, magicMissile, secondWind, taunt,
 markTarget, pinningShot and frostSnare. Second Wind has one bounded battle use; generic
-resources, cooldowns and cell/area actions remain future work.
+resources and cooldowns remain future work. Class-feat actions such as
+[Fireball](#mage-area-attack-fireball-406) add cell and area targets, and are issued
+separately from this catalog.
 Additional well-formed ability IDs can use these existing profiles with bounded
 values and distinct existing owners. Canonical IDs remain required with their
 original kind and ordered owners. See `src/content/validate.ts` and
