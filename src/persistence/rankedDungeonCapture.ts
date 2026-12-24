@@ -136,12 +136,20 @@ export class RankedDungeonCapture {
     } catch { return null; }
   }
 
+  issuedCandidates(state: DungeonState): readonly string[] {
+    const pick = this.reviewIssuedFeat(state)?.pick;
+    return pick ? [...(this.featBoundary?.canonical?.replay.candidateIds ?? [pick.candidateId])] : [];
+  }
+  issuedFighterOffer(state: DungeonState) {
+    const review = this.reviewIssuedFeat(state);
+    return review && structuredClone(this.featBoundary?.canonical?.replay.fighterOffer ?? review.offer);
+  }
   issuedRangerOffer(state: DungeonState) {
-    if (!this.reviewIssuedFeat(state)?.offer) return null;
+    if (!this.reviewIssuedFeat(state)) return null;
     return structuredClone(this.featBoundary?.canonical?.replay.rangerOffer ?? null);
   }
   issuedMageOffer(state: DungeonState) {
-    if (!this.reviewIssuedFeat(state)?.offer) return null;
+    if (!this.reviewIssuedFeat(state)) return null;
     return structuredClone(this.featBoundary?.canonical?.replay.mageOffer ?? null);
   }
 
@@ -201,8 +209,8 @@ export class RankedDungeonCapture {
 
   stageIssuedFeat(state: DungeonState, candidateId: string) {
     const boundary = this.featBoundary;
-    const offer = this.reviewIssuedFeat(state)?.offer;
-    if (!boundary || !offer || (!offer.options.some(option => option.id === candidateId) &&
+    const offer = this.issuedFighterOffer(state);
+    if (!boundary || (!offer?.options.some(option => option.id === candidateId) &&
         !this.issuedMageOffer(state)?.options.some(option => option.id === candidateId) &&
         !this.issuedRangerOffer(state)?.options.some(option => option.id === candidateId)) ||
         !Number.isSafeInteger(state.revision + 1)) return null;

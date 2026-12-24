@@ -339,15 +339,16 @@ export function replayFirstRankedVictory(...args: Parameters<typeof replayFirstR
 }
 
 /** Internal synthetic continuation. Retain the first battle's stats index and command budget. */
-export function replaySecondRankedCombat(progress: RankedDungeonReplayProgress,
+export function replayIssuedRankedCombat(progress: RankedDungeonReplayProgress,
   encounter: NonNullable<ReturnType<typeof issuedEncounterEntry>>, decisions: readonly unknown[]) {
   const { source, entry, accept } = encounter;
-  if (!entry.activeBattle || progress.battles.length !== 1 || !decisions.length) return null;
+  const index = progress.battles.length;
+  if (!entry.activeBattle || index < 1 || index > 2 || !decisions.length) return null;
   progress.dungeon = entry;
-  while (progress.battles.length === 1) {
+  while (progress.battles.length === index) {
     if (advanceReplayCombat(progress, source, decisions, accept)) return null;
   }
-  const outcome = progress.battles[1]?.outcome;
+  const outcome = progress.battles[index]?.outcome;
   if (outcome === 'playerLoss' && progress.dungeon.phase === 'defeat') return progress.dungeon;
   return outcome === 'playerWin' && progress.dungeon.phase === 'ready' ? progress.dungeon : null;
 }

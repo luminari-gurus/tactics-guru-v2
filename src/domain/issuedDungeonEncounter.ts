@@ -6,9 +6,9 @@ import { contentVersion, readBattleState } from './battle';
 import { acceptDungeonBattle, dungeonBattle, stepDungeon, type DungeonState } from './dungeon';
 import { isPlainRecord } from './validation';
 
-export function issuedEncounterEntry(entry: DungeonState, cells: readonly number[], candidateId: string) {
-  const action = issuedFeatAction(candidateId);
-  if (!action || !entry.stats || entry.party.some(hero => hero.level > 2)) return null;
+export function issuedEncounterEntry(entry: DungeonState, cells: readonly number[], candidateIds: readonly string[]) {
+  const actions = candidateIds.map(issuedFeatAction);
+  if (!actions.length || !entry.stats || entry.party.some(hero => hero.level > 2)) return null;
   for (const destination of cells) {
     const next = stepDungeon(entry, { id: entry.id, revision: entry.revision, depth: entry.depth, destination });
     if (!next.ok) return null;
@@ -16,19 +16,23 @@ export function issuedEncounterEntry(entry: DungeonState, cells: readonly number
   }
   if (entry.phase !== 'battle' || !entry.activeBattle) return null;
   // Check the owner against earned progression independently of legacy unlocks.
-  const owner = action.owners[0];
-  const selected = entry.party.find(hero => hero.heroId === owner);
-  if (!selected || !selected.hp) return null;
-  const { heroId, xp, hp } = selected;
-  const projected = projectClassFeatHero({ heroId, xp, hp }, heroId, dungeonContent.catalog);
-  if (!projected || projected.level !== selected.level || projected.maxHp !== selected.maxHp) return null;
-  if (action.kind !== 'frostSnare') {
-    const learned = [...projected.initialAbilities, action.id].sort();
-    entry = { ...entry, party: entry.party.map(hero => hero.heroId === heroId ? { ...hero, learned } : hero) };
+  for (const action of actions) {
+    if (!action) return null;
+    const owner = action.owners[0];
+    const selected = entry.party.find(hero => hero.heroId === owner);
+    if (!selected || !selected.hp) return null;
+    const { heroId, xp, hp } = selected;
+    const projected = projectClassFeatHero({ heroId, xp, hp }, heroId, dungeonContent.catalog);
+    if (!projected || projected.level !== selected.level || projected.maxHp !== selected.maxHp) return null;
+    if (action.kind !== 'frostSnare') {
+      const learned = [...projected.initialAbilities, action.id].sort();
+      entry = { ...entry, party: entry.party.map(hero => hero.heroId === heroId ? { ...hero, learned } : hero) };
+    }
   }
+  const action = actions.find(profile => profile?.kind === 'frostSnare');
   const source = dungeonBattle(entry);
   if (!source) return null;
-  if (action.kind !== 'frostSnare') return { entry, source, accept: acceptDungeonBattle };
+  if (!action) return { entry, source, accept: acceptDungeonBattle };
 
   // Frost Snare is level 3 in ordinary Dungeon. Only this in-memory encounter
   // and its replay use the Tier 2 profile and corresponding content identity.
@@ -50,10 +54,11 @@ export function issuedEncounterEntry(entry: DungeonState, cells: readonly number
 }
 
 // Other heroes may have earned offers too. Never authorize their automatic
-// legacy unlocks while this slice supports just one issued pick.
-export function issuedDecision(input: unknown, candidateId: string) {
+// legacy unlocks without a corresponding pick.
+export function issuedDecision(input: unknown, selection: string | readonly string[]) {
   if (!isPlainRecord(input)) return false;
   if (input.type !== 'useAbility') return input.type === 'move' || input.type === 'endTurn' || input.type === 'drinkDraught';
+  const ids = typeof selection === 'string' ? [selection] : selection;
   return ['ability:basic_attack', 'ability:guarded_strike', 'ability:high_shot', 'ability:magic_missile',
-    issuedFeatAction(candidateId)?.id].some(id => id === input.abilityId);
+    ...ids.map(id => issuedFeatAction(id)?.id)].some(id => id === input.abilityId);
 }

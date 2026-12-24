@@ -5,7 +5,7 @@ import { decodeDungeon, utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import { rankedInputLimits, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { issuedRankedDungeonFeats, rankedDungeonFeatsL10 } from '../domain/rankedDungeonFeatPolicy';
 import { issuedDecision, issuedEncounterEntry } from '../domain/issuedDungeonEncounter';
-import { replayFirstRankedProgress, replaySecondRankedCombat } from '../domain/rankedDungeonReplay';
+import { replayFirstRankedProgress, replayIssuedRankedCombat } from '../domain/rankedDungeonReplay';
 import { hasShape, isDenseArray } from '../domain/validation';
 import type { RunStorageAccess } from './runStorage';
 import { isDungeonEnded } from './dungeonEndReceipt';
@@ -21,7 +21,7 @@ const choices = [
 ] as const;
 
 /** Synthetic codec only. A committed first-victory journal may include one
- * Tier 2 pick followed by one complete encounter. Never consume a staged local pick or a supplied party. */
+ * Tier 2 pick per hero before combat. Never consume a staged local pick or a supplied party. */
 export function replayIssuedFeatJournal(text: string, owner: string, now: number) {
   if (text.length > rankedInputLimits.bytes || utf8Bytes(text) > rankedInputLimits.bytes) return null;
   let journal: unknown;
@@ -42,46 +42,66 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
   const through = inputs.length;
   if (journal.head.through !== through) return null;
   const index = inputs.findIndex(input => hasShape(input, Object.keys(choices[0])) && input.type === 'feat');
-  const raw = inputs[index];
-  const chosen = hasShape(raw, Object.keys(choices[0])) && choices.find(choice =>
-    Object.entries(choice).every(([key, value]) => raw[key] === value));
-  if (index >= 0 && !chosen) return null;
-  const progress = replayFirstRankedProgress(runId, seed, rankedDungeonFeatsL10, chosen ? inputs.slice(0, index) : inputs);
+  const progress = replayFirstRankedProgress(runId, seed, rankedDungeonFeatsL10, index < 0 ? inputs : inputs.slice(0, index));
   if (!progress) return null;
   const victory = progress.dungeon;
-  const ranger = victory.party.find(hero => hero.heroId === 'ranger');
-  const rangerOffer = !chosen && ranger ? policy.ranger(ranger.xp)?.offer : null;
-  const mage = victory.party.find(hero => hero.heroId === 'mage');
-  const mageOffer = !chosen && mage ? policy.mage(mage.xp)?.offer : null;
-  const ownerId = chosen ? chosen.heroId : 'fighter';
-  const hero = victory.party.find(member => member.heroId === ownerId);
-  const review = hero && policy[ownerId](hero.xp, chosen ? chosen.candidateId : undefined);
-  if (!review) return null;
-  const next = { ...victory, revision: victory.revision + 1 };
-  let state = chosen ? next : victory;
-  const continued = chosen && index + 1 < through;
-  if (continued) {
+  const xp = (id: string) => victory.party.find(hero => hero.heroId === id)?.xp;
+  const selected: (typeof choices[number])[] = [];
+  let cursor = index < 0 ? through : index;
+  while (cursor < through) {
+    const raw = inputs[cursor];
+    if (!hasShape(raw, Object.keys(choices[0])) || raw.type !== 'feat') break;
+    const choice = choices.find(option => Object.entries(option).every(([key, value]) => raw[key] === value));
+    if (!choice || selected.some(item => item.heroId === choice.heroId)) return null;
+    const earned = xp(choice.heroId);
+    if (earned === undefined || !policy[choice.heroId](earned, choice.candidateId)?.pick) return null;
+    selected.push(choice);
+    cursor++;
+  }
+  const candidateIds = selected.map(choice => choice.candidateId);
+  // Keep the original single-pick review contract for the fixture host.
+  const chosen = selected.at(-1);
+  const continued = cursor < through;
+  function remaining(id: typeof choices[number]['heroId']) {
+    const earned = xp(id);
+    if (continued || earned === undefined || selected.some(choice => choice.heroId === id)) return null;
+    return policy[id](earned)?.offer ?? null;
+  }
+  const fighterOffer = remaining('fighter'), rangerOffer = remaining('ranger'), mageOffer = remaining('mage');
+  if (!chosen && !fighterOffer) return null;
+  const review = chosen ? { offer: null, pick: { earnedTier: chosen.earnedTier, candidateId: chosen.candidateId } }
+    : { offer: fighterOffer, pick: null };
+  let state = { ...victory, revision: victory.revision + selected.length };
+  let selectedCheckpoint: DungeonState | null = null;
+  while (cursor < through) {
+    if (!chosen || (progress.battles.length > 1 && selected.length !== choices.length) || progress.battles.length > 2) return null;
+    selectedCheckpoint = state;
     const cells: number[] = [], decisions: unknown[] = [];
-    for (const input of inputs.slice(index + 1)) {
-      if (!decisions.length && hasShape(input, ['type', 'destination']) && input.type === 'walk' &&
-          typeof input.destination === 'number' && Number.isSafeInteger(input.destination)) cells.push(input.destination);
-      else if (hasShape(input, ['type', 'decision']) && input.type === 'combat' && issuedDecision(input.decision, chosen.candidateId))
+    while (cursor < through) {
+      const input = inputs[cursor];
+      if (hasShape(input, ['type', 'destination']) && input.type === 'walk' &&
+          typeof input.destination === 'number' && Number.isSafeInteger(input.destination)) {
+        if (decisions.length) break;
+        cells.push(input.destination);
+      } else if (hasShape(input, ['type', 'decision']) && input.type === 'combat' && issuedDecision(input.decision, candidateIds))
         decisions.push(input.decision);
       else return null;
+      cursor++;
     }
-    const entry = issuedEncounterEntry(next, cells, chosen.candidateId);
-    const resolved = entry && replaySecondRankedCombat(progress, entry, decisions);
+    const entry = issuedEncounterEntry(state, cells, candidateIds);
+    const resolved = entry && replayIssuedRankedCombat(progress, entry, decisions);
     if (!resolved) return null;
     state = resolved;
   }
   if (journal.head.digest !== digest(state)) return null;
   const { admission, chunks } = journal;
-  const head = { through: through + 1, digest: digest(next) };
+  const head = { through: through + 1, digest: digest({ ...state, revision: state.revision + 1 }) };
   return {
-    state, review, rangerOffer, mageOffer, selectedCheckpoint: continued ? next : null,
+    state, review, candidateIds, fighterOffer, rangerOffer, mageOffer, selectedCheckpoint,
     // Return proposed bytes only. A paired primary/journal writer is separate.
     appendEncounter(at: number, suffix: readonly RankedDungeonInput[], expectedDigest: string): { text: string; state: DungeonState } | null {
-      if (!chosen || continued || at < now || !suffix.length || through + suffix.length > rankedInputLimits.inputs) return null;
+      if (!chosen || progress.battles.length >= 3 || state.phase !== 'ready' || at < now ||
+          through + suffix.length > rankedInputLimits.inputs || suffix[0]?.type !== 'walk') return null;
       const updated = [...chunks];
       for (let i = 0; i < suffix.length; i += rankedInputLimits.chunk) {
         updated.push({ runId, from: through + i, inputs: suffix.slice(i, i + rankedInputLimits.chunk) });
@@ -89,7 +109,8 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
       const head = { through: through + suffix.length, digest: expectedDigest };
       const proposed = JSON.stringify({ admission, head, chunks: updated });
       const verified = replayIssuedFeatJournal(proposed, owner, at);
-      if (!verified) return null;
+      // One write must resolve exactly one encounter from this checkpoint.
+      if (!verified?.selectedCheckpoint || digest(verified.selectedCheckpoint) !== digest(state)) return null;
       if (verified.state.phase !== 'defeat') return { text: proposed, state: verified.state };
       // Keep feat inputs in their own codec. The legacy group encoder cannot represent picks.
       const finish = { at, status: 'pending', replay: proposed };
@@ -98,7 +119,7 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
     },
     appendChoice(at: number, candidateId: string) {
       // The offer may have been left open until the issued attempt expired.
-      if (chosen || through === rankedInputLimits.inputs || at < now) return null;
+      if (continued || selected.some(choice => choice.candidateId === candidateId) || through === rankedInputLimits.inputs || at < now) return null;
       const current = issuedRankedDungeonFeats(admission, owner, at);
       const choice = choices.find(option => option.candidateId === candidateId);
       if (!choice || !current) return null;
@@ -128,7 +149,7 @@ function inspectFinish(storage: RunStorageAccess, account: Owner, runId: string,
   const { at, status, replay } = journal.finish;
   if (typeof at !== 'number' || status !== 'pending' || typeof replay !== 'string' ||
       issuedRankedDungeonFeats(journal.admission, owner, at)?.runId !== runId) return null;
-  // Reject impossible reads and retries before replaying both encounters.
+  // Reject impossible reads and retries before replaying the run.
   // These checks never authorize a write. Recheck the pair after replay and
   // the live window inside the primary write guard.
   const { source, admission } = journal;
