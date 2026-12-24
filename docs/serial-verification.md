@@ -34,6 +34,8 @@ dispatch the two matched-pair modes before merging. The older
 `work/issue-208-serial-batches` branch supports `qualify`, `pilot`,
 `parallel-pilot` and `capture`. `work/issue-200-verification-timings` supports
 `qualify`, and `work/issue-208-parallel-pilot` supports both pilot modes.
+These are the names the workflow accepts, not standing branches. Push the commit to
+qualify under the matching name, dispatch the run, and delete the branch afterward.
 Unsupported manual dispatches fail in a hosted job that reports the ref error
 without checking out repository code. Browser jobs require `self-hosted` and
 `tactics-browser`, with `runner` set to `tactics-browser-01` or

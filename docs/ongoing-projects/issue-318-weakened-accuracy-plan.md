@@ -1,6 +1,6 @@
 # Issue #318 — Explain attack accuracy modifiers
 
-[Issue #318](https://github.com/luminari-gurus/tactics-guru-v2/issues/318) · [November planning commit](https://github.com/luminari-gurus/tactics-guru-v2/commit/6898f3c20192d4d1e3ab220a799a30831ca74af1)
+[Issue #318](https://github.com/luminari-gurus/tactics-guru-v2/issues/318)
 
 Branch `branch/issue-318-attack-modifiers` · Base `75d10dd0dc7e08a4a276ca6a1b4073ee1e31b0df` · Started December 10, 2026.
 
