@@ -140,6 +140,10 @@ export class RankedDungeonCapture {
     if (!this.reviewIssuedFeat(state)?.offer) return null;
     return structuredClone(this.featBoundary?.canonical?.replay.rangerOffer ?? null);
   }
+  issuedMageOffer(state: DungeonState) {
+    if (!this.reviewIssuedFeat(state)?.offer) return null;
+    return structuredClone(this.featBoundary?.canonical?.replay.mageOffer ?? null);
+  }
 
   reviewIssuedFeat(state: DungeonState) {
     const policy = this.issuedFeatPolicy(state);
@@ -199,6 +203,7 @@ export class RankedDungeonCapture {
     const boundary = this.featBoundary;
     const offer = this.reviewIssuedFeat(state)?.offer;
     if (!boundary || !offer || (!offer.options.some(option => option.id === candidateId) &&
+        !this.issuedMageOffer(state)?.options.some(option => option.id === candidateId) &&
         !this.issuedRangerOffer(state)?.options.some(option => option.id === candidateId)) ||
         !Number.isSafeInteger(state.revision + 1)) return null;
     const next = { ...state, revision: state.revision + 1 };

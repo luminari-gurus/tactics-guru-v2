@@ -10,6 +10,14 @@ import { fighterFirstFeatCards } from '../ui/fighterFirstFeatCards';
 export function issuedDungeonFeatPicker(session: DungeonSession, dialogs: BattleDialogs): FeatEntryPort {
   function current(heroId: FeatPickerOffer['heroId']): FeatPickerOffer | null {
     const { id, revision } = session.spatialBoundary;
+    if (heroId === 'mage') {
+      const frost = session.issuedMageOffer?.options.find(option => option.id === 'class-feat:mage:frost-snare');
+      if (!frost) return null;
+      return { mode: 'issued-dungeon', runId: id, revision, heroId, heroLabel: 'Mage', tier: 2, remaining: 1,
+        cards: [{ id: frost.id, label: frost.name, tier: frost.tier, kind: 'Active', timing: 'One action.',
+          effect: 'Blocks movement until the enemy ends its next turn. No damage or roll.',
+          targeting: 'One enemy 2–4 tiles away in line of sight.', limits: 'Ends early if the Mage or target falls.' }] };
+    }
     if (heroId === 'ranger') {
       const mark = session.issuedRangerOffer?.options.find(option => option.id === 'class-feat:ranger:mark-target');
       if (!mark) return null;
@@ -33,9 +41,9 @@ export function issuedDungeonFeatPicker(session: DungeonSession, dialogs: Battle
     },
     read() {
       const offer = current('fighter');
-      const ranger = current('ranger');
+      const others = [current('ranger'), current('mage')].filter(option => option !== null);
       return offer && { kind: 'issued-dungeon-feats', mode: offer.mode, runId: offer.runId, revision: offer.revision,
-        phase: 'ready', offers: ranger ? [offer, ranger] : [offer] };
+        phase: 'ready', offers: [offer, ...others] };
     },
     open(offer, returnFocus) {
       const fresh = current(offer.heroId);

@@ -1,4 +1,3 @@
-import { acceptDungeonBattle, dungeonBattle } from '../domain/dungeon';
 import { rankedDungeonReplayLimits, replayFirstDungeonCombatPrefix } from '../domain/rankedDungeonReplay';
 import type { Command, ReplayCommand } from '../domain/types';
 import { acceptBattleStats, dungeonProgressStats } from '../domain/runStats';
@@ -16,26 +15,25 @@ function encounter(session: DungeonSession, cells: readonly number[]) {
   const wins = dungeonProgressStats(checkpoint).battlesWon;
   if (wins > 1 || (wins === 0 && checkpoint.party.some(hero => hero.level !== (hero.heroId === 'fighter' ? 2 : 1)))) return null;
   const entry = issuedEncounterEntry(checkpoint, cells, pick.candidateId);
-  return entry && { entry, pick };
+  return entry && { ...entry, pick };
 }
 
 export function openIssuedDungeonCombat(session: DungeonSession, path: readonly number[]) {
   const cells = [...path];
   const opened = encounter(session, cells);
   if (!opened) return null;
-  const source = dungeonBattle(opened.entry);
-  if (!source) return null;
+  const { source } = opened;
   const checkpoint = session.spatialBoundary;
   const current = () => session.spatialBoundary.id === checkpoint.id &&
     session.spatialBoundary.revision === checkpoint.revision && session.issuedFeatReview?.pick?.candidateId === opened.pick.candidateId;
   const decisions: ReplayCommand[] = [];
-  let live = opened.entry;
+  let live: typeof session.snapshot = opened.entry;
   const battleNumber = dungeonProgressStats(live).battlesWon;
   const battle = new BattleSession(source.catalog, source.state, source.state.seed,
     (state, batch, decision) => {
       if (decision) decisions.push(decision);
       if (battleNumber !== 1) return;
-      const next = acceptDungeonBattle(live, state);
+      const next = opened.accept(live, state);
       if (next.ok) live = { ...next.state, stats: acceptBattleStats(live.stats!, battleNumber, batch) };
     }, true, source.battlefield);
   return {

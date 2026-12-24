@@ -146,6 +146,9 @@ export class DungeonSession {
   get issuedRangerOffer() {
     return this.ranked?.issuedRangerOffer(this.current) ?? null;
   }
+  get issuedMageOffer() {
+    return this.ranked?.issuedMageOffer(this.current) ?? null;
+  }
   get issuedFeatReview() {
     return this.issuedFeatPolicy ? this.ranked?.reviewIssuedFeat(this.current) ?? null : null;
   }

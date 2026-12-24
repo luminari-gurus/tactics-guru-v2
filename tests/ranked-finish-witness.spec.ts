@@ -126,6 +126,7 @@ test('ranked defeat screen updates automatically and Hall Global retains verifie
 
 for (const [hero, feat, result] of [
   ['Fighter', 'Second Wind', /Fighter HP \d+ → \d+ · Replay matched/],
+  ['Mage', 'Frost Snare', /Target snared · Replay matched/],
   ['Ranger', 'Mark Target', /Target marked · Replay matched/],
 ] as const) test(`issued ${hero} pick survives Dungeon Continue after enrollment closes`, async ({ page, isMobile }) => {
   const activate = (button: Locator) => isMobile ? button.tap() : button.click();
