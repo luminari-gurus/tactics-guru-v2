@@ -1,0 +1,49 @@
+/* High Ground: colours and type. Meanings are documented in docs/visual-identity.md.
+   tests/unit/visualIdentity.test.ts checks the contrast of every pair used for text. */
+@font-face { font-family: "Jaro"; src: url("./fonts/jaro-latin.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Kufam"; src: url("./fonts/kufam-latin-variable.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
+
+:root {
+  /* Jaro is cut like stone: titles, commands and headline numbers. Kufam is for reading and tables. */
+  --font-carved: "Jaro", "Arial Narrow", Impact, sans-serif;
+  --font-plain: "Kufam", "Trebuchet MS", Verdana, sans-serif;
+
+  /* Fog: the valley under the castle. The ground everything stands on. */
+  --fog-deep: #121a33;
+  --fog: #1b2747;
+  --fog-lift: #2b3b66;
+  --fog-line: #6277a8;
+  --mist: #edf1f2;
+  --mist-soft: #b8c4dc;
+
+  /* Turf: the lit top of a board tile, and the cliff under it. */
+  --turf: #cdd8ab;
+  --turf-low: #b9c690;
+  --turf-line: #7c8c55;
+  --chalk: #f6f7e8;
+  --cliff-lit: #8d9e63;
+  --cliff: #64763f;
+  --cliff-deep: #43522c;
+  --ink: #161f3b;
+  --ink-soft: #3a4649;
+
+  /* Signals. Each has one meaning on every screen and is always paired with a shape or word. */
+  --dawn: #ffab4f;        /* the active unit, and your current choice */
+  --dawn-side: #ad4f16;
+  --tide: #0a5365;        /* your side: movement, navigation and allies */
+  --tide-side: #063b48;
+  --tide-bright: #7be3d3;
+  --madder: #9c1c3c;      /* harm, enemies, errors and permanent loss */
+  --madder-side: #5c0d22;
+  --madder-bright: #ffa397;
+  --ivy: #2a673b;         /* health and safety */
+  --heather: #5f3f97;     /* abilities and magic */
+  --heather-side: #38215f;
+
+  /* Ground a disabled control lies flat on. Slabs replace these with turf. */
+  --idle: #33426b;
+  --idle-ink: #c3cde2;
+
+  /* One terrace is two of these steps. */
+  --step: 5px;
+}
