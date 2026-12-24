@@ -1036,8 +1036,10 @@ order rather than rewinding an enemy into the round before the Mage cast.
 
 A focused synthetic board check covered desktop keyboard review, Escape and
 focus return, portrait and landscape touch cancellation, and the confirmed
-burst matching the preview. This is not full #406 acceptance or a public
-start. Fireball alone did not open the Mage L6 slot.
+burst matching the preview. `tests/fireball-targeting.spec.ts` now keeps that
+check, with both control styles on Chromium and WebKit, for #406. The rules are
+summarized in [signature abilities](../signature-abilities.md#mage-area-attack-fireball-406).
+This is not a public start. Fireball alone did not open the Mage L6 slot.
 
 #### Mage L6 Haste: scoped mechanics
 
