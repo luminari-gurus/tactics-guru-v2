@@ -98,10 +98,30 @@ jobs:
                 r.pull_requests?.some(p => p.number === number && p.base?.ref === baseRef))
                 .sort((a, b) => a.run_number - b.run_number || a.run_attempt - b.run_attempt).at(-1);
               if (!run || run.status !== 'completed' || run.conclusion !== 'success') return null;
+              // A head can return to main. A rerun keeps the original creation
+              // time, and a same-second timestamp cannot establish ordering.
+              const {repository} = await github.graphql(`query($owner: String!, $repo: String!, $number: Int!) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $number) {
+                    baseRefName
+                    timelineItems(last: 1, itemTypes: [BASE_REF_CHANGED_EVENT]) {
+                      pageCount
+                      nodes { ... on BaseRefChangedEvent { id currentRefName createdAt } }
+                    }
+                  }
+                }
+              }`, {...repo, number});
+              const live = repository?.pullRequest;
+              const history = live?.timelineItems;
+              if (live?.baseRefName !== baseRef || !Array.isArray(history?.nodes) ||
+                  history.nodes.length !== history.pageCount || history.pageCount > 1) return null;
+              const change = history.nodes[0];
+              if (history.pageCount && (!change?.id || change.currentRefName !== baseRef ||
+                  !(Date.parse(run.created_at) > Date.parse(change.createdAt)))) return null;
               const jobs = await page(github.rest.actions.listJobsForWorkflowRun, {run_id: run.id, filter: 'latest'});
               const verify = jobs.filter(j => j.name === 'verify');
               if (verify.length !== 1 || verify[0].status !== 'completed' || verify[0].conclusion !== 'success') return null;
-              return `${run.id}:${run.run_attempt}`;
+              return `${run.id}:${run.run_attempt}:${change?.id ?? 'original'}`;
             };
             const changesRequested = async number => {
               const reviews = await page(github.rest.pulls.listReviews, {pull_number: number});

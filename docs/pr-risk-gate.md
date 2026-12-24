@@ -72,6 +72,11 @@ human comment or remove unrelated labels. Drafts are not assessed.
   associated with this PR and base ref, to be completed/successful, with exactly
   one completed/successful `verify` job. Failed, missing, skipped or in-progress
   runs/jobs never qualify. A later failed/pending rerun supersedes old success.
+- On each verification check, read the latest GitHub base-change event. If
+  present, it must name the live target and precede the run's original creation
+  time. Returning to main at the same head requires a new run. Missing history,
+  inconsistent evidence or tied timestamps block merging. A later PR edit can
+  start a fresh run. Retrying an old run keeps its original creation time.
 - Recheck assessment, label actor, CI, reviews, PR state/head/base and labels
   immediately before merging. Merge uses the API's `sha` precondition, so a push
   after the final read cannot merge an unassessed commit. No auto-merge is queued.

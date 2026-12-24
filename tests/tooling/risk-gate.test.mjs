@@ -26,7 +26,8 @@ function fixture() {
     comments: [{id: 9, node_id: 'COMMENT_9', user: {login: 'assessor'}, updated_at: '2026-11-05T12:00:00Z', body: body()}],
     events: [{id: 10, event: 'labeled', label: {name: 'risk:low'}, actor: {login: 'labeler'}}],
     roles: {author: 'maintain', assessor: 'admin', labeler: 'maintain'},
-    runs: [{id: 11, head_sha: A, event: 'pull_request', status: 'completed', conclusion: 'success', run_number: 1, run_attempt: 1, pull_requests: [{number: 7, base: {ref: 'main'}}]}],
+    history: {pageCount: 0, nodes: []},
+    runs: [{id: 11, created_at: '2026-11-05T12:00:00Z', head_sha: A, event: 'pull_request', status: 'completed', conclusion: 'success', run_number: 1, run_attempt: 1, pull_requests: [{number: 7, base: {ref: 'main'}}]}],
     jobs: [{name: 'verify', status: 'completed', conclusion: 'success'}], reviews: [],
     merges: [], calls: [], hooks: {}, editor: null, lastEditedAt: null, closes: [], warnings: [], issues: {}, referencePages: [[]], delays: [],
     context: {repo: {owner: 'luminari-gurus', repo: 'tactics-guru-v2'}}
@@ -70,6 +71,11 @@ function fixture() {
       listJobsForWorkflowRun: api('jobs', a => {assert.equal(a.filter, 'latest'); return s.jobs;})
     }
   }, graphql: async (_query, args) => {
+    if (_query.includes('BASE_REF_CHANGED_EVENT')) {
+      assert.match(_query, /timelineItems\(last: 1, itemTypes: \[BASE_REF_CHANGED_EVENT\]\)/);
+      assert.equal(args.number, s.pr.number);
+      return {repository: {pullRequest: {baseRefName: s.pr.base.ref, timelineItems: structuredClone(s.history)}}};
+    }
     if (_query.includes('closingIssuesReferences')) {
       s.calls.push({name: 'closingReferences', args});
       await s.hooks.closingReferences?.(args);
@@ -366,6 +372,45 @@ test('retargeting to main requires successful main verification for the same hea
   run.status = 'completed'; run.conclusion = 'success';
   s.workflow(); await s.go();
   assert.deepEqual(s.merges.map(m => m.sha), [A]);
+});
+function returnToMain(s) {
+  s.pr.base.ref = 'main';
+  s.history = {pageCount: 1, nodes: [{id: 'back', currentRefName: 'main', createdAt: '2026-11-05T12:05:00Z'}]};
+}
+test('returning to main on the same head requires a new run after the latest base change', async () => {
+  const s = fixture();
+  s.pr.base.ref = 'parent';
+  s.history = {pageCount: 1, nodes: [{id: 'away', currentRefName: 'parent', createdAt: '2026-11-05T12:03:00Z'}]};
+  await s.go();
+  returnToMain(s);
+  s.comment(); await s.go();
+  assert.equal(s.merges.length, 0);
+  s.runs[0].run_attempt++;
+  s.workflow(); await s.go();
+  assert.equal(s.merges.length, 0);
+  s.runs.push({...s.runs[0], id: 12, run_number: 2, run_attempt: 1, created_at: '2026-11-05T12:05:01Z'});
+  await s.go();
+  assert.deepEqual(s.merges.map(m => m.sha), [A]);
+});
+for (const [name, change] of [
+  ['missing history', s => s.history = null],
+  ['missing event', s => s.history.nodes = []],
+  ['previous target', s => s.history.nodes[0].currentRefName = 'parent'],
+  ['missing change time', s => delete s.history.nodes[0].createdAt],
+  ['missing run time', s => delete s.runs[0].created_at],
+  ['same second', s => s.runs[0].created_at = s.history.nodes[0].createdAt]
+]) test(`retarget freshness fails closed: ${name}`, async () => {
+  const s = fixture(); returnToMain(s);
+  s.runs[0].created_at = '2026-11-05T12:06:00Z';
+  change(s);
+  await s.go();
+  assert.equal(s.merges.length, 0);
+});
+test('final verification rechecks base history even when the live ref is main again', async () => {
+  const s = fixture();
+  s.hooks.closingReferences = () => returnToMain(s);
+  await s.go();
+  assert.equal(s.merges.length, 0);
 });
 test('retargeting away from main during reference lookup prevents merge', async () => {
   const s = fixture();
