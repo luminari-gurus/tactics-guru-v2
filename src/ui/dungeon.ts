@@ -175,6 +175,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   const disclosure = (id: string, label: string) => {
     const panel = el('details'), summary = el('summary', label);
     panel.id = id;
+    panel.className = 'slab';
     panel.open = openPanels.has(id);
     summary.id = `${id}-summary`;
     panel.append(summary);
@@ -194,7 +195,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   const { catalog, items } = dungeonContent;
   if(!keepParty){
   const party = el('section');
-  party.className = 'dungeon-party';
+  party.className = 'dungeon-party slab';
   party.setAttribute('aria-label', 'Party');
   const roster = el('div');
   roster.className = 'dungeon-roster';
@@ -286,7 +287,8 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   // Empty inventory has no commands bound to a revision. Keep its disclosure and focus.
   const reuseInventory = emptyInventory && previousInventory?.dataset.empty === 'true';
   const inventory = reuseInventory ? previousInventory : disclosure('dungeon-inventory','Owned items');
-  if(s.offer){const rewards=el('section');rewards.setAttribute('aria-label','Rewards');rewards.append(el('h2','Saved reward choice'));
+  if(s.offer){const rewards=el('section');rewards.className='dungeon-rewards slab';rewards.setAttribute('aria-label','Rewards');
+    const heading=el('h2','Saved reward choice');heading.className='routed';rewards.append(heading);
     const nextStep = remaining === 0 ? 'unlock descent' : 'prepare the next encounter';
     for (const option of s.offer.options) {
       const def = dungeonContent.items[option.itemId];
@@ -322,7 +324,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     inventory.append(el('p',`Charms ${s.ownership.equipment.length}/${ITEM_BOUNDS.equipmentInstances.max} · Discard a charm with confirmation to free space.`));
     if(!s.ownership.consumables.length&&!s.ownership.equipment.length)inventory.append(el('p','No owned items yet.'));
     for(const entry of [...s.ownership.consumables,...s.ownership.equipment]){
-      const def=dungeonContent.items[entry.itemId],row=el('div'),select=el('select');select.setAttribute('aria-label',`${def.label} target`);
+      const def=dungeonContent.items[entry.itemId],row=el('div'),select=el('select');row.className='dungeon-item hollow';select.setAttribute('aria-label',`${def.label} target`);
       const itemKey = 'quantity' in entry ? entry.itemId : entry.instanceId;
       for(const h of s.party){
         const preview=preparationItemTarget(def,h,s.party);

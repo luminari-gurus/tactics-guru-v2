@@ -72,7 +72,7 @@ function guidanceForRun(id: string): ClassGuidanceRun {
  scope.persistent=persistent;
  return scope.run;
 }
-const screen=el('main');screen.id='dungeon-screen';screen.dataset.boot='loading';document.body.append(screen);
+const screen=el('main');screen.id='dungeon-screen';screen.className='terrain fog-ground';screen.dataset.boot='loading';document.body.append(screen);
 const shell=document.querySelector<HTMLElement>('#battle-shell')!,panel=document.querySelector<HTMLElement>('#fit-panel')!,container=document.querySelector<HTMLElement>('#game')!,status=document.querySelector<HTMLElement>('#fit-status')!,controls=document.querySelector<HTMLElement>('#battle-controls')!,restart=document.querySelector<HTMLButtonElement>('#fit-restart')!,persistence=document.querySelector<HTMLElement>('#battle-persistence')!;
 let live=true,playing=false,startup=true,reviewing=false,loading=false,loadError=false,loadGeneration=0,host:RunBattleHost|null=null;
 let replacing=false, submittingStep=false;

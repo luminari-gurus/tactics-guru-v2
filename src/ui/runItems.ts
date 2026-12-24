@@ -8,11 +8,14 @@ import { preparationItemTarget, projectItemCatalog } from '../domain/items';
 import type { RunItemSession } from '../app/RunItemSession';
 import { BattleDialogs } from './dialogs';
 import { launchFeatEntry, pendingFeatLabel, readShortRunFeatEntry, type ShortRunFeatEntryPort } from './featPickerEntry';
+import './theme/theme.css';
 import './runItems.css';
 
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '') => {
   const node = document.createElement(tag); node.textContent = text; return node;
 };
+const routed = (text: string) => { const node = element('h2', text); node.className = 'routed'; return node; };
+const itemRow = () => { const node = element('div'); node.className = 'hollow'; return node; };
 const heroLabel = (id: HeroId) => id[0].toUpperCase() + id.slice(1);
 export function runEncounterLabel(run: RunState): string {
   const id = run.encounters[run.encounterIndex];
@@ -25,7 +28,7 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
   const abort = new AbortController();
   let renderAbort = new AbortController();
   dialogs.element.classList.add('run-item-dialog');
-  root.classList.add('run-items');
+  root.classList.add('run-items', 'terrain');
   // Ordinary item dialogs must not return focus to the optional feat launcher.
   const focus = () => root.querySelector<HTMLElement>('button:not(:disabled):not(#short-run-feat-entry)')?.focus();
   const button = (label: string, run: () => void) => {
@@ -59,7 +62,7 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
     const status = element('p', session.status); status.setAttribute('role', 'status'); status.id = 'run-item-status';
     const allowed = !activeBattle && (run.phase === 'reward' || run.phase === 'battle' && run.encounterIndex > 0);
     const unavailable = allowed ? '' : activeBattle ? 'Items are unavailable during a battle.' : 'Items are unavailable in this phase.';
-    const party = element('section'); party.setAttribute('aria-label', 'Party');
+    const party = element('section'); party.className = 'slab'; party.setAttribute('aria-label', 'Party');
     const feats = readShortRunFeatEntry(featEntry, snapshot);
     if (featEntry && feats) {
       const latest = () => {
@@ -85,18 +88,18 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
     }
     const sections = [party];
     if (items.offer) {
-      const rewards = element('section'); rewards.setAttribute('aria-label', 'Rewards');
-      rewards.append(element('h2', 'Claim one item'));
+      const rewards = element('section'); rewards.className = 'slab'; rewards.setAttribute('aria-label', 'Rewards');
+      rewards.append(routed('Claim one item'));
       for (const option of items.offer.options) {
         const def = session.context.items[option.itemId];
         const command: ItemCommand = { ...session.boundary(), type: 'claimReward', offerId: items.offer.id, itemId: def.id };
         const claim = button(`Claim ${def.label}`, () => review(`Claim ${def.label}? This advances to the next encounter's preparation.`, command));
         claim.disabled = !allowed;
-        const row = element('div'); row.append(element('p', `${def.label} · ${itemEffectText(def)}`), claim); rewards.append(row);
+        const row = itemRow(); row.append(element('p', `${def.label} · ${itemEffectText(def)}`), claim); rewards.append(row);
       }
       sections.push(rewards);
     }
-    const inventory = element('section'); inventory.setAttribute('aria-label', 'Owned items'); inventory.append(element('h2', 'Owned items'));
+    const inventory = element('section'); inventory.className = 'slab'; inventory.setAttribute('aria-label', 'Owned items'); inventory.append(routed('Owned items'));
     if (!ownership.consumables.length && !ownership.equipment.length) inventory.append(element('p', 'No owned items yet.'));
     const targets = (def: ItemDef, id: string) => {
       const select = element('select'); select.id = id; select.setAttribute('aria-label', `${def.label} target`);
@@ -111,7 +114,7 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
       return select;
     };
     for (const stack of ownership.consumables) {
-      const def = session.context.items[stack.itemId], row = element('div');
+      const def = session.context.items[stack.itemId], row = itemRow();
       const select = targets(def, `target-${def.id}`);
       const use = button(`Use ${def.label}`, () => {
         const hero = run.party.find(h => h.heroId === select.value);
@@ -128,7 +131,7 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
     }
     for (const instance of ownership.equipment) {
       const def = session.context.items[instance.itemId]; if (def.kind !== 'equipment') continue;
-      const assignment = ownership.assignments.find(a => a.instanceId === instance.instanceId), row = element('div');
+      const assignment = ownership.assignments.find(a => a.instanceId === instance.instanceId), row = itemRow();
       const select = targets(def, `target-${instance.instanceId}`);
       const action = assignment ? 'Unequip' : 'Equip';
       const equip = button(`${action} ${def.label}`, () => review(`${action} ${def.label}?`,
@@ -143,5 +146,5 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
   };
   session.onChange = render;
   render();
-  return () => { session.onChange = null; abort.abort(); renderAbort.abort(); dialogs.close(); dialogs.element.classList.remove('run-item-dialog'); root.classList.remove('run-items'); root.replaceChildren(); };
+  return () => { session.onChange = null; abort.abort(); renderAbort.abort(); dialogs.close(); dialogs.element.classList.remove('run-item-dialog'); root.classList.remove('run-items', 'terrain'); root.replaceChildren(); };
 }

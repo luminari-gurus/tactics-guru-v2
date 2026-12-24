@@ -1,4 +1,5 @@
 import { routeHref } from '../app/routes';
+import '../ui/theme/theme.css';
 import './style.css';
 import { generateMap, MAP_TYPES, type MapType } from './generate';
 import { applyBiome, BIOMES, type Biome } from './biomes';
@@ -7,12 +8,12 @@ import { createOverworld, type OverworldState } from './state';
 
 export function startMap(): () => void {
   document.title = 'Overworld map · Tactics Guru';
-  document.body.className = 'map-page';
+  document.body.className = 'map-page terrain fog-ground';
   document.body.innerHTML = `
     <main id="map-page">
       <header><p class="map-eyebrow">Tactics Guru · Exploration prototype</p><h1>Overworld map</h1>
         <p>Twenty by twenty. A seeded layout to explore.</p></header>
-      <form id="map-controls" novalidate>
+      <form id="map-controls" class="slab" novalidate>
         <label for="map-seed">Seed <input id="map-seed" type="text" inputmode="numeric" value="1" maxlength="10" autocomplete="off" aria-describedby="map-seed-help" /></label>
         <div class="map-field"><label for="map-type">Map type</label><select id="map-type">${MAP_TYPES.map(type => `<option value="${type.id}">${type.label}</option>`).join('')}</select></div>
         <div class="map-field"><label for="map-biome">Biome</label><select id="map-biome">${BIOMES.map(biome => `<option value="${biome.id}">${biome.label}</option>`).join('')}</select></div>
