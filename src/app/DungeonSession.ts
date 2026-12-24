@@ -143,6 +143,9 @@ export class DungeonSession {
         !this.storage?.matchesRankedPrimary(this.expectedPrimary)) return null;
     return this.ranked?.issuedFeatPolicy(this.current) ?? null;
   }
+  get issuedRangerOffer() {
+    return this.ranked?.issuedRangerOffer(this.current) ?? null;
+  }
   get issuedFeatReview() {
     return this.issuedFeatPolicy ? this.ranked?.reviewIssuedFeat(this.current) ?? null : null;
   }
