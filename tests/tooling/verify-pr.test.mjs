@@ -23,9 +23,9 @@ test('PR discovery contains exactly the five core journeys on their intended dev
 
 });
 
-test('PR validation includes units, type checks, leaderboard and build integrations before bundling', () => {
+test('PR validation bundles before the units and runs every check before the browser journeys', () => {
   assert.deepEqual(stages.map(([id]) => id), [
-    'tooling', 'units', 'leaderboard', 'typecheck', 'build-integration', 'bundle', 'journeys',
+    'tooling', 'bundle', 'units', 'leaderboard', 'typecheck', 'build-integration', 'journeys',
   ]);
   assert.deepEqual(stages.find(([id]) => id === 'leaderboard')[1], ['run', 'test:leaderboard']);
   assert.ok(stages.find(([id]) => id === 'units')[1].includes('test:unit'));
@@ -42,7 +42,7 @@ test('only units and leaderboard overlap and both must pass before later stages'
       started.push(id);
       if (id === 'units' || id === 'leaderboard') {
         await Promise.resolve();
-        assert.deepEqual(started, ['tooling', 'units', 'leaderboard']);
+        assert.deepEqual(started, ['tooling', 'bundle', 'units', 'leaderboard']);
         if (failed && id !== failed) {
           await new Promise(resolve => controller.signal.addEventListener('abort', resolve, { once: true }));
         }
@@ -53,7 +53,7 @@ test('only units and leaderboard overlap and both must pass before later stages'
       return id !== failed;
     }, controller);
     assert.equal(passed, failed === null);
-    assert.deepEqual(started, stages.slice(0, failed ? 3 : stages.length).map(([id]) => id));
+    assert.deepEqual(started, stages.slice(0, failed ? 4 : stages.length).map(([id]) => id));
     assert.equal(finished.length, started.length);
   }
 });

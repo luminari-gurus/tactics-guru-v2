@@ -7,7 +7,8 @@ import { TOTAL_DEFENSE } from '../../src/domain/totalDefense';
 import { BattleSession } from '../../src/app/BattleSession';
 import { actionCommand, actionTargets, friendlyFire, isIssuedPersonalTarget } from '../../src/ui/battleActions';
 import { BattleSelection, previewAction, selectableSpecials } from '../../src/ui/battleSelection';
-import { unitFeedback, unitLabel } from '../../src/ui/hud';
+import { BattleLog } from '../../src/ui/battleLog';
+import { displayName, eventText, unitFeedback, unitLabel } from '../../src/ui/hud';
 import { abilityPresentation } from '../../src/phaser/abilityPresentation';
 import { HERO_IDS } from '../../src/content/constants';
 import type { AbilityId, ContentCatalog } from '../../src/content/types';
@@ -1080,6 +1081,9 @@ it('shows each Rapid Shot roll with its own damage packet', async () => {
     assert(result.ok);
     const feedback = abilityPresentation(result.events, view.catalog).feedback;
     expect(feedback.filter(item => item.kind === 'result')).toEqual([{unitId:6, kind:'result', text}]);
+    const log=new BattleLog(ranger,false,displayName,eventText);
+    log.append(ranger,result.events);
+    expect(log.snapshot().entries.some(entry=>entry.text.includes('Cleave'))).toBe(false);
   }
 });
 

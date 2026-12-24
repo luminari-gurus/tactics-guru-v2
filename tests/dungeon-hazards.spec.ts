@@ -1,7 +1,7 @@
 import { expect, test, type Page } from './helpers/startupDiagnostics';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
 import { dungeonBiome, HAZARD_ENCOUNTER_POLICY } from '../src/domain/dungeonEncounters';
-import { acceptDungeonBattle, dungeonBattle, freshLocalDungeon } from '../src/domain/dungeon';
+import { acceptDungeonBattle, dungeonBattle, freshDungeon, DUNGEON_VICTORY_RECOVERY } from '../src/domain/dungeon';
 import { previewMove, previewMovement } from '../src/domain/grid';
 import { encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
 import { BattleSession } from '../src/app/BattleSession';
@@ -21,7 +21,7 @@ const boardReport = async (page: Page) =>
 function hazardDungeon(biome: 'quarry' | 'ember-wastes') {
   for (let seed = 0; seed < 1024; seed++) {
     if (dungeonBiome(seed, 1, HAZARD_ENCOUNTER_POLICY) !== biome) continue;
-    const entered = walkWitness(freshLocalDungeon(`hazard-browser-${biome}`, seed));
+    const entered = walkWitness({ ...freshDungeon(`hazard-browser-${biome}`, seed, HAZARD_ENCOUNTER_POLICY, true), victoryRecovery: DUNGEON_VICTORY_RECOVERY });
     const built = dungeonBattle(entered);
     if (!built || !entered.activeBattle) continue;
     const battle = new BattleSession(built.catalog, entered.activeBattle!, entered.activeBattle!.seed, undefined, true, built.battlefield);

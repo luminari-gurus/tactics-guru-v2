@@ -2,7 +2,7 @@ import { DIMENSION_DOOR, scopedDimensionDoorProfile } from '../domain/dimensionD
 import { CONE_OF_COLD, scopedConeOfColdProfile } from '../domain/coneOfCold';
 import { playSpringAttack, springAttackFrames } from './springAttackPlayback';
 import { showSpringAttackReview } from '../ui/springAttackReview';
-import { routeHref } from '../app/routes';
+import { bestiaryHref, routeHref } from '../app/routes';
 import { testingProgress } from '../ui/testingProgress';
 import { enemyThreats, type Threat } from '../domain/threat';
 import { progressionLabel } from '../domain/progression';
@@ -13,8 +13,9 @@ import type { AbilityId, CellPosition, ContentCatalog, MapId } from '../content/
 import { BattleSession, type Presentation } from '../app/BattleSession';
 import { previewMove, previewMovement } from '../domain/grid';
 import { measurements, setBattleAudioDiagnostics } from '../diagnostics/browser';
+import type { BattleState } from '../domain/types';
 import type { Point, BoardRegion } from '../geometry/iso';
-import { BattleHud, unitFeedback } from '../ui/hud';
+import { BattleHud, spikeGrowthNotice, unitFeedback } from '../ui/hud';
 import { BattleDialogs } from '../ui/dialogs';
 import { createBattleLogContent, downloadBattleLog, downloadSerializedBattleLog, serializeBattleLog } from '../ui/battleLog';
 import { battleCutscenes, loadCutscene, playCutscene } from '../ui/cutscene';
@@ -26,7 +27,6 @@ import { BattleSelection, selectableSpecials } from '../ui/battleSelection';
 import { activeSolidFogCast, SOLID_FOG, solidFogSlotsRemaining, scopedSolidFogProfile } from '../domain/solidFog';
 import { activeIceStormCells, ICE_STORM, scopedIceStormProfile } from '../domain/iceStorm';
 import { FIREBALL, scopedFireballProfile } from '../domain/fireball';
-import { activeSpikeGrowthCells } from '../domain/spikeGrowth';
 import { BATTLE_KEYS, friendlyFire, spikeCrossingWarning, terrainHazardWarning, terrainEndTurnWarning } from '../ui/battleActions';
 import { BattleRadial, clientPointFromCanvas } from '../ui/battleRadial';
 import { resolveCombatControlsSkin, watchCombatControls, type CombatSkin } from '../ui/combatControls';
@@ -57,6 +57,7 @@ function focusBattlePanel(): void {
 export interface BattleVariant {
   readonly catalog: unknown;
   readonly mapId: MapId;
+  readonly practice?: { readonly id: string; readonly initial: BattleState };
   readonly style?: BoardStyle & { readonly background?: string };
 }
 export class BattleScene extends Phaser.Scene {
@@ -85,17 +86,26 @@ export class BattleScene extends Phaser.Scene {
     let modalTransition=()=>{};
     const dialogs=new BattleDialogs(()=>modalTransition(),()=>this.requestRestart(),focusBattlePanel);
     const outcomeKey=crypto.randomUUID();
-    const session=new BattleSession(catalog,this.variant?.mapId??FIRST_BATTLE_MAP_ID,this.testingSeed,()=>{
-      if(session.state.outcome!=='ongoing')track('battle_outcome',{route:'battle',phase:'ended',outcome:session.state.outcome==='playerWin'?'victory':'defeat'},outcomeKey);
-    });
-    track('battle_started',{route:'battle',phase:session.phase});
+    const practice=this.variant?.practice;
+    const session=practice ? new BattleSession(catalog,practice.initial,practice.initial.seed,undefined,true)
+      : new BattleSession(catalog,this.variant?.mapId??FIRST_BATTLE_MAP_ID,this.testingSeed,()=>{
+        if(session.state.outcome!=='ongoing')track('battle_outcome',{route:'battle',phase:'ended',outcome:session.state.outcome==='playerWin'?'victory':'defeat'},outcomeKey);
+      });
+    if(!practice)track('battle_started',{route:'battle',phase:session.phase});
     const tools=document.querySelector<HTMLElement>('#battle-persistence')!;
     const notice=testingProgress('battle');
-    const menu=menuReturnLink();tools.hidden=false;tools.replaceChildren(notice,menu);
+    const menu=menuReturnLink();
+    if(practice) {
+      notice.textContent='Practice only. No rewards or scores. Reload starts over.';
+      menu.textContent='Back to Bestiary';
+      menu.href=bestiaryHref(practice.id,import.meta.env.BASE_URL);
+    }
+    tools.hidden=false;tools.replaceChildren(notice,menu);
     this.restartAction=()=>{
       if(dialogs.open)return;
       const restart = () => {
-        this.testingSeed=(this.testingSeed+1)>>>0;this.status('loading');this.scene.restart();
+        if(!practice)this.testingSeed=(this.testingSeed+1)>>>0;
+        this.status('loading');this.scene.restart();
       };
       if (this.variant || location.pathname.replace(/\/+$/, '') !== routeHref('menu',import.meta.env.BASE_URL).replace(/\/+$/, '') ||
         new URLSearchParams(location.search).get('game') !== 'battle' || session.phase === 'ended') {
@@ -161,13 +171,13 @@ export class BattleScene extends Phaser.Scene {
       // Picking changes independently of the cached controls. Compose a fresh
       // caption so hover cannot accumulate hints or retain a cleared hint.
       const shownState=presentationStart??session.state;
+      const spikes=spikeGrowthNotice(shownState,catalog);
       const fog=activeSolidFogCast(shownState,catalog);
       const fogSlots=fog ? solidFogSlotsRemaining(shownState,fog) : 0;
-      const captionText=board.pickingHint+(session.phase==='player' && action && action!=='move' && (!session.active.hasActed || action==='haste-strike')
+      const captionText=board.pickingHint+(spikes?`${spikes} · `:'')+(session.phase==='player' && action && action!=='move' && (!session.active.hasActed || action==='haste-strike')
         ? 'Gold: active · ✓ valid target · × unavailable · Double outline: selected'
         : 'Gold: active · White: selected · Teal: reachable')+' · Purple dots: ability reach · Pink +: target in reach · Ring: preview origin'
         +(selection.showDanger && session.phase==='player'?' · Orange triangle: hero potentially threatened':'')
-        +(activeSpikeGrowthCells(presentationStart??session.state,catalog).length?' · Pink spikes: crossing harms either side':'')
         +(activeIceStormCells(presentationStart??session.state,catalog).length?' · Ice crosses: entering costs double movement':'')
         +(fogSlots?` · Fog bands: double entry cost and sight blocked beyond adjacent tiles. Expires in ${fogSlots} caster initiative ${fogSlots===1?'slot':'slots'}`:'');
       if(caption.textContent!==captionText)caption.textContent=captionText;
@@ -201,7 +211,7 @@ export class BattleScene extends Phaser.Scene {
         } else {
           dialogs.showChoices(clip.title, 'Battle complete. Restart for a fresh battle.', [
             { id: 'dialog-restart', label: 'Restart battle', run: () => this.requestRestart() },
-            ...(returnToMenu ? [{ id: 'save-main-menu', label: 'Main menu', run: returnToMenu }] : []),
+            ...(returnToMenu ? [{ id: 'save-main-menu', label: this.variant?.practice ? 'Back to Bestiary' : 'Main menu', run: returnToMenu }] : []),
           ], () => {});
         }
       }
@@ -532,7 +542,12 @@ ${selection.message}`,[
       board.fit(this.scale.width,this.scale.height,region);
       if(regionChanged && radial.mode==='tap')radial.reposition();
     };
-    const observer=new ResizeObserver(fit);observer.observe(drawable);observer.observe(document.querySelector('#battle-shell')!);this.scale.on(Phaser.Scale.Events.RESIZE,fit);
+    const observer=new ResizeObserver(fit);
+    // Wrapping a terrain warning can shift the board without changing its minimum height.
+    observer.observe(caption);
+    observer.observe(drawable);
+    observer.observe(document.querySelector('#battle-shell')!);
+    this.scale.on(Phaser.Scale.Events.RESIZE,fit);
     refresh();fit();
     const onReady=()=>{if(!live)return;measurements.sceneReady(performance.now());ready=true;this.status('ready');refresh();if(session.phase==='player'){initialFit=false;fit();board.resetView();measurements.controlsUsable(performance.now());}pump();};
     this.game.events.once(Phaser.Core.Events.POST_RENDER,onReady);

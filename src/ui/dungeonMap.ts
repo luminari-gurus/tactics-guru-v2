@@ -1,3 +1,4 @@
+import { rosterName } from './rosterName';
 import { DUNGEON_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY, VAULT_DUNGEON_SLOT, type EncounterSelection } from '../domain/dungeonEncounters';
 import type { DungeonFloor, DungeonState, ExplorationCommand } from '../domain/dungeon';
 import { currentFloor, clearedDungeonSlots, dungeonContactAt, dungeonStairStatus } from '../domain/dungeon';
@@ -15,7 +16,6 @@ export function dungeonBiomeLabel(s: DungeonState): string {
 }
 type EncounterKind = EncounterSelection['kind'];
 const encounterKinds: Record<EncounterKind, string> = { normal: 'Normal', elite: 'Elite', vault: 'Vault', boss: 'Guardian' };
-const rosterName = (id: string) => id.replace(/_boss$/, '').replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase());
 
 export function dungeonContactLabel(floor: DungeonFloor, slot: number): string {
   const { kind, encounter } = floor.descriptor.encounters[slot].selection;

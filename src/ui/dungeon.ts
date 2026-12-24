@@ -17,7 +17,7 @@ import fighterSheet from './dungeonPortraits/fighter.webp?url';
 import rangerSheet from './dungeonPortraits/ranger.webp?url';
 import mageSheet from './dungeonPortraits/mage.webp?url';
 import { dungeonSaveFeedback } from './dungeonSaveFeedback';
-import { VAULT_DUNGEON_SLOT } from '../domain/dungeonEncounters';
+import { dungeonHeroCatalog, VAULT_DUNGEON_SLOT } from '../domain/dungeonEncounters';
 import { dungeonEncountersRemaining } from '../domain/runStats';
 import { launchFeatEntry, pendingFeatLabel, readDungeonFeatEntry, type FeatEntryPort } from './featPickerEntry';
 import './dungeon.css';
@@ -48,8 +48,8 @@ export type DungeonPresentationSession = Pick<DungeonSession, 'explorationStatus
 };
 export type DungeonPresentationMap = Pick<DungeonMap, 'root' | 'controlsRoot' | 'render' | 'fitPendingViewport'>;
 type DungeonPresentationActions =
-  | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never }
-  | { inspectOnly?: false; tutorial?: boolean; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void };
+  | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never; materials?: never }
+  | { inspectOnly?: false; tutorial?: boolean; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void; materials?: (button: HTMLButtonElement) => void };
 // Derive the next lesson from the saved world, including automatic pickup and reload.
 function tutorialHint(s: DungeonState): string {
   const floor = currentFloor(s), cleared = clearedDungeonSlots(floor);
@@ -164,7 +164,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   };
   // Session snapshots are cloned, so compare the values used by cards and sheet handlers.
   // Keep unchanged portraits mounted during movement; revision-bound actions below stay fresh.
-  const partyKey=JSON.stringify([s.id,s.phase,s.party,s.ownership,
+  const partyKey=JSON.stringify([s.id,s.phase,s.encounterPolicy,s.party,s.ownership,
     s.activeBattle?.units.filter(unit=>unit.side==='player').map(unit=>[unit.defId,unit.hp]),
     feats?.offers.map(({heroId,remaining})=>[heroId,remaining])]);
   const previousParty=partyPresentations.get(sidebar);
@@ -214,7 +214,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   const showHeroSheet = (index: number, invokerId: string) => {
     const { hero, name, condition, hpLabel } = rosterMembers[index];
     const { heroId } = hero;
-    const stats = projectOwnedCatalog(s.ownership, s.party, catalog, items).heroes[heroId].stats;
+    const stats = projectOwnedCatalog(s.ownership, s.party, dungeonHeroCatalog(s.encounterPolicy, catalog), items).heroes[heroId].stats;
     const sheet = el('div');
     sheet.className = 'dungeon-sheet';
     const details = el('dl');
@@ -363,6 +363,11 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     else after.prepend(inventory);
   }
   if (!after.querySelector('#dungeon-travel')) {
+    if (actions.materials) {
+      const launcher = button('Materials', actions.materials, false, 'dungeon-materials');
+      launcher.setAttribute('aria-haspopup', 'dialog');
+      after.append(launcher);
+    }
     const travel=disclosure('dungeon-travel','Travel and map guide');
     if(tutorial)travel.append(el('p','Practice is saved separately. Reopen Dungeon tutorial to resume. It never counts in the Hall of Records.'));
     travel.append(

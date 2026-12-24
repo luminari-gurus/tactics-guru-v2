@@ -24,12 +24,15 @@ import { DelayedDungeonStep } from './DelayedDungeonStep';
 import { createDungeonEngineLoad } from './dungeonEngineLoad';
 import { RunHistory } from './RunHistory';
 import { dungeonRunRecord } from '../domain/runRecords';
-import { freshDungeon, freshLocalDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
+import { rememberOpponent } from './bestiary';
+import { activeDungeonSlot, currentFloor, freshDungeon, freshLocalDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
 import type { DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
 import { newDungeonEntryAction, type MenuDungeonReview } from './newDungeonEntry';
 import { createDungeonStorage, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
 import { dungeonElement as el, renderDungeon } from '../ui/dungeon';
 import { BattleDialogs, type DialogChoice } from '../ui/dialogs';
+import { showMaterials } from '../ui/dungeonMaterials';
+import { accountStorageForEntry, createLocalAccountStorage } from '../persistence/accountStorage';
 import { downloadSerializedBattleLog } from '../ui/battleLog';
 import type { RunBattleHost } from '../phaser/BattleScene';
 import { mountBattleLayout } from '../ui/battleLayout';
@@ -214,7 +217,14 @@ function refreshDefeatRankedStatus() {
  if (defeatRankedStatus.textContent !== text) defeatRankedStatus.textContent = text;
 }
 const retryRankedFinishes = ranked && watchRankedFinishes(ranked, refreshDefeatRankedStatus, automaticStepEvents.signal);
+function openMaterials(launcher: HTMLButtonElement) {
+ if (dialogs.open || submittingStep) return;
+ const signedIn = account?.canConnect === true || account?.sessionUnavailable === true;
+ const provider = accountStorageForEntry(appEntry, { signedIn }, { local: createLocalAccountStorage });
+ void showMaterials(dialogs, launcher, provider);
+}
 const unwatchAccount = account?.onSessionChanged(() => {
+ if (dialogs.element.querySelector('#dungeon-materials-view')) dialogs.dismiss();
  ranked?.accountChanged();
  retryRetirements();
  void retryRankedFinishes?.();
@@ -269,7 +279,10 @@ function render(){
    title.focus();
   }
  }else {
-  renderDungeon(screen,state,session,dialogs,{start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined},cache,mapView,explorationTools);
+  renderDungeon(screen,state,session,dialogs,{
+   start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined,
+   materials:ordinary?openMaterials:undefined,
+  },cache,mapView,explorationTools);
   if(loadError){
    const error=el('p',storage?'Could not load the encounter. Reload the page to try again, or open Save recovery.':'Could not load the encounter. Reload the page to try again, or start a new dungeon.');
    error.id='dungeon-load-error';error.tabIndex=-1;error.setAttribute('role','alert');
@@ -698,6 +711,7 @@ async function start(){
     },restart:requestNew};
     currentEngine.scene.remove('battle');currentEngine.scene.add('battle',new BattleScene(value=>{
      if(!live||generation!==loadGeneration)return;
+     if(ordinary && value==='ready')rememberOpponent(currentFloor(state).descriptor.encounters[activeDungeonSlot(state)].selection);
      status.textContent=value==='ready'?'Battle ready':value==='loading'?'Loading':'Error';container.dataset.ready=String(value==='ready');restart.disabled=value!=='ready';
      playtime?.sync();
     },message=>{

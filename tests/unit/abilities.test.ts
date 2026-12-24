@@ -658,6 +658,7 @@ it('heals projected missing HP atomically once with no RNG and resets only in a 
     expect(used.after.rng).toEqual(state.rng);expect(used.events).toContainEqual({type:'healed',unitId:1,healing:Math.min(missing,9),hp:preview.hp});
     expect(abilityPresentation(used.events, catalog).feedback).toContainEqual({unitId:1,kind:'result',text:`+${preview.healing} HP`});
     const resumed=BattleSession.fromSnapshot(catalog,used.after);assert(resumed.ok);expect(resumed.session.state).toEqual(used.after);
+    expect(unitFeedback(resumed.session,resumed.session.active).status).not.toContain('Second Wind');
     let next=used.after;
     do {const ended=endTurn(next,{type:'endTurn',unitId:next.initiative[next.activeIndex]},catalog);assert(ended.ok);next=ended.state;}while(next.initiative[next.activeIndex]!==1);
     expect(next.units.find(u=>u.id===1)?.secondWindUsed).toBe(true);

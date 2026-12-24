@@ -16,6 +16,7 @@ import { rollDie, seedRng } from '../../src/domain/rng';
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
 import { WEAPON_SPECIALIZATION } from '../../src/domain/weaponSpecialization';
+import { previewText } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
 
 const scope={mode:'local-dungeon',policy:CLASS_FEAT_PROGRESSION_VERSION,runId:'fighter-crit-witness',revision:1} as const;
@@ -95,7 +96,9 @@ it('issues a passive for only the exact selected Fighter L10 witness, never the 
   expect(ownsImprovedCriticalCatalog(baseline.catalog)).toBe(false);
   const ordinary=createBattle(mapId,19,baseline.catalog);assert(ordinary.ok);
   const ready={...nextTo(ordinary.state,1,baseline.catalog),rng:rngFor(19)};
-  expect(previewAttack(ready,basic,baseline.catalog)).not.toHaveProperty('criticalThreatMin');
+  const unlearned=previewAttack(ready,basic,baseline.catalog);assert(unlearned.ok);
+  expect(unlearned).not.toHaveProperty('criticalThreatMin');
+  expect(previewText(unlearned)).not.toContain('Improved Critical');
   expect(use(ready,basic,baseline.catalog).events.find(event=>event.type==='attackRolled'))
     .toMatchObject({natural:19,result:'hit'});
   const {catalog,projection,initial}=fixture();
@@ -129,17 +132,24 @@ it('uses a single die and the same critical packet, with equality hitting and hi
 
 it('qualifies only true sword profiles and keeps Weapon Specialization damage separate',()=>{
   const {initial,catalog}=fixture({cleave:false}), ready=nextTo(initial,1,catalog);
-  for(const strike of [basic,guard,power])expect(previewAttack(ready,strike,catalog)).toMatchObject({criticalThreatMin:19,weaponSpecializationBonus:2});
+  for(const strike of [basic,guard,power]) {
+    const forecast=previewAttack(ready,strike,catalog);assert(forecast.ok);
+    expect(forecast).toMatchObject({criticalThreatMin:19,weaponSpecializationBonus:2});
+    expect(previewText(forecast)).toContain('Improved Critical: 19–20 (19 must hit)');
+    expect(previewText(forecast)).toContain('Weapon Specialization: +2');
+  }
   expect(improvedCriticalThreatMin(catalog,unit(ready,1),DRIVING_BASH.id,DRIVING_BASH)).toBeUndefined();
   expect(improvedCriticalThreatMin(catalog,unit(ready,1),shieldBash.id,catalog.abilities[shieldBash.id])).toBeUndefined();
   const ranger=nextTo(initial,2,catalog), ranged={...basic,unitId:2,abilityId:'ability:high_shot'} as const;
   const rangedPreview=previewAttack(ranger,ranged,catalog);assert(rangedPreview.ok);
   expect(rangedPreview).not.toHaveProperty('criticalThreatMin');
+  expect(previewText(rangedPreview)).not.toContain('Improved Critical');
   expect(use({...ranger,rng:rngFor(19)},ranged,catalog).events.find(event=>event.type==='attackRolled'))
     .toMatchObject({natural:19,result:'hit'});
   const mage=nextTo(initial,3,catalog), missile={...basic,unitId:3,abilityId:'ability:magic_missile'} as const;
   const spell=previewMagicMissile(mage,missile,catalog);assert(spell.ok);
   expect(spell).not.toHaveProperty('criticalThreatMin');
+  expect(previewText(spell)).not.toContain('Improved Critical');
   expect(improvedCriticalThreatMin(catalog,unit(mage,3),basic.abilityId,catalog.abilities[basic.abilityId])).toBeUndefined();
   const plain=fixture({specialized:false});
   const without=previewAttack(nextTo(plain.initial,1,plain.catalog),basic,plain.catalog), withBonus=previewAttack(ready,basic,catalog);
@@ -147,6 +157,8 @@ it('qualifies only true sword profiles and keeps Weapon Specialization damage se
   expect(withBonus.damage-without.damage).toBe(2);
   expect(withBonus.criticalDamage-without.criticalDamage).toBe(4);
   expect(without.criticalThreatMin).toBe(withBonus.criticalThreatMin);
+  expect(previewText(without)).toContain('Improved Critical: 19–20');
+  expect(previewText(without)).not.toContain('Weapon Specialization');
 });
 
 it('applies to a Cleave sword follow-up without adding a draw, and to the explicit Haste sword strike',()=>{

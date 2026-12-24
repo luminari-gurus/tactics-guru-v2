@@ -7,6 +7,9 @@ import { runCommand } from './verification-timings.mjs';
 
 const groups = [
   [['tooling', ['exec', '--no', '--', 'node', '--test', 'tests/tooling/verify-pr.test.mjs', 'tests/tooling/verify-full.test.mjs']]],
+  // Bundling copies about 460 MB of public assets. Let the CI disk absorb that write
+  // during the units, so it cannot stall the time-limited browser journeys.
+  [['bundle', ['run', 'build:bundle']]],
   // The server bundle and disposable databases are independent of Vitest.
   [
     ['units', ['run', 'test:unit', '--', '--maxWorkers=4', '--reporter=json']],
@@ -14,7 +17,6 @@ const groups = [
   ],
   [['typecheck', ['run', 'typecheck']]],
   [['build-integration', ['run', 'test:build', '--', '--reporter=json']]],
-  [['bundle', ['run', 'build:bundle']]],
   [['journeys', ['test', '--', '--reporter=line,json']]],
 ];
 export const stages = groups.flat();
