@@ -1,3 +1,4 @@
+import { issuedFeatFixtureId } from './rankedDungeonVersions';
 import { CLASS_FEAT_CANDIDATE_VERSION, classFeatCandidates } from '../content/classFeatCandidates';
 import { CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID } from './classFeatL10PlaytestProjection';
 import { chooseQualifiedL10Candidate, L10_OFFER_CEILING, qualifiedL10Ids, qualifiedL10Offers,
@@ -10,7 +11,7 @@ import { hasShape } from './validation';
 // Dormant contract only. Keep out of rankedDungeonRuleset until capture, replay and
 // durable saves support it. The existing content pin alone cannot identify feats.
 export const rankedDungeonFeatsL10 = Object.freeze({
-  id: 'ranked-dungeon-feats-l10-v1',
+  id: issuedFeatFixtureId,
   encounterPolicy: 'dungeon-encounters-v7',
   replayVersion: 2,
   rulesVersion: 6,
