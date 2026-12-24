@@ -1596,11 +1596,11 @@ fixedSeedTest('dungeon battle undo survives reload', { tag: '@desktop-chromium-p
  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');expect((await readSession(page)).state).toEqual(restored);
  await expect(page.locator('#battle-undo')).toBeDisabled();
 });
-for (const { biome, label, terrains, materials } of [
- { biome: 'grassland', label: 'Grassland', terrains: ['grass', 'grass_path', 'forest'], materials: [] },
- { biome: 'forest', label: 'Forest', terrains: ['grass', 'grass_path', 'forest'], materials: [] },
- { biome: 'ember-wastes', label: 'Ember Wastes', terrains: ['ash', 'lava', 'rubble', 'stone'], materials: ['ash', 'lava'] },
- { biome: 'winter-tundra', label: 'Winter Tundra', terrains: ['ice', 'rubble', 'snow'], materials: [] },
+for (const { biome, label, profileVersion, terrains, materials } of [
+ { biome: 'grassland', label: 'Grassland', profileVersion: 'grassland-v1', terrains: ['grass', 'grass_path', 'forest'], materials: [] },
+ { biome: 'forest', label: 'Forest', profileVersion: 'forest-v1', terrains: ['grass', 'grass_path', 'forest'], materials: [] },
+ { biome: 'ember-wastes', label: 'Ember Wastes', profileVersion: 'ember-wastes-v2', terrains: ['ash', 'lava_flow', 'rubble', 'stone'], materials: ['ash', 'lava'] },
+ { biome: 'winter-tundra', label: 'Winter Tundra', profileVersion: 'winter-tundra-v1', terrains: ['ice', 'rubble', 'snow'], materials: [] },
 ] as const) {
  const seed = Array.from({ length: 128 }, (_, index) => index + 1)
   .find(seed => dungeonBiome(seed, 1, CURRENT_DUNGEON_ENCOUNTER_POLICY) === biome)!;
@@ -1621,7 +1621,7 @@ for (const { biome, label, terrains, materials } of [
   const game = page.locator('#game');
   await expect(game).toHaveAttribute('data-phase', 'player');
   const entry = await snapshot(page);
-  expect(entry.battlefield).toMatchObject({ kind: 'generated', biome, profileVersion: `${biome}-v1` });
+  expect(entry.battlefield).toMatchObject({ kind: 'generated', biome, profileVersion });
   expect(entry.activeBattle!.mapId).toBe(entry.battlefield!.mapId);
   const map = dungeonBattle(entry)!.catalog.maps[entry.battlefield!.mapId];
   expect(new Set(map.cells.map(cell => cell.terrainId))).toEqual(new Set(terrains));
