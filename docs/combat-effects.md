@@ -4,8 +4,9 @@ Source audit: `b343ab02ae033a57f8c5f613f07883764f0752c0`, extended by qualified 
 
 Foundation audit: `2b5a063f4a7e8f4a6329eaf1f80630133754012a`, implemented by the
 approved [#161 staged change](../openspec/changes/issue-161-combat-effects/proposal.md).
-The #164 Ranger consumer builds on main `56e2b0d`; it enables the cases below
-without claiming delivery of every downstream effect.
+The #163–#169 and #171 consumers have since enabled every case that
+[#161](https://github.com/luminari-gurus/tactics-guru-v2/issues/161) planned.
+[Resolution order](#resolution-order) is the shared contract for all of them.
 
 ## Enabled combat effects
 
@@ -63,10 +64,9 @@ displacement. A stop still allows the attack to deal damage. Dead occupants do
 not block a push. No chain push, fall damage, movement-point cost or movement
 action applies. A miss or defeat produces no entry.
 
-The accepted event sequence reports damage before displacement. Hazard entry in
-[#171](https://github.com/luminari-gurus/tactics-guru-v2/issues/171) should resolve
-once after the target enters the destination and before final defeat cleanup and
-outcome. Current battle tiles have no entry damage. The AI compares ordinary
+The accepted event sequence reports damage before displacement. A hazard on the
+destination then fires its `entry` trigger once, before defeat cleanup and the
+outcome; see [Terrain hazards](#terrain-hazards-171). The AI compares ordinary
 attack scores and adds one point per die face that can displace a surviving
 target. Formation changes the attack score and breaks ties between equally
 close approach steps. All candidates go through ordinary movement and targeting.
@@ -107,44 +107,105 @@ missiles keep their formulas. Bone Arrow is the only newly typed weapon.
 Status immunity rejects a matching effect-only cast before any save roll,
 action cost, or event. Weakened is the shipped status tagged `debuff`. Other
 control abilities have no such tag. Status immunity has no effect on damage,
-including criticals. Future typed hazards should apply the same arithmetic per
-entry packet after movement and before defeat cleanup. They require an explicit
-type and critical policy. A future damage immunity would yield zero before the
-minimum and trigger no damage effects.
+including criticals. Content validation accepts only resistance or vulnerability
+to piercing or bludgeoning damage; no unit is immune to damage.
 
 The pinned original defines the weapon, class traits, and multipliers.
 [Bone Arrow](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/content/abilities/bone_arrow.tres) ·
 [Skeleton Archer](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/content/classes/skeleton_archer.tres) ·
 [DamageInteractionService](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/scripts/combat/DamageInteractionService.gd)
 
-## Closed downstream contract — remaining cases are not enabled gameplay
+### Terrain hazards (#171)
 
-| Closed case | Enabled semantics / remaining consumer proposal | Owning issue / implementation gate |
+A terrain record can carry one hazard: a fixed damage amount from 1 to 10 and
+the triggers that fire it. Quarry spike beds deal 2 on `crossing` and `entry`.
+Ember Wastes lava fords deal 3 on `crossing`, `entry` and `endOfTurn`. Both are
+available from encounter policy v10 onward. Older maps and saves keep their own
+terrain, including impassable lava.
+
+| Trigger | Fires | Does not fire |
 | --- | --- | --- |
-| Guarded | One battle-local self status, attack −2/AC +2, grant after accepted hit/miss, replace not stack; expire at source next-turn start; remove on defeat | This increment; existing Guarded Strike |
-| Heal | Living eligible target only; reject full HP; clamp once to projected max HP; no RNG unless profile explicitly requires it | #163 Second Wind / #166 Heal Goblin / #172 item; each owns amount, uses and action cost |
-| Mark | One mark per target, newest replaces; next qualifying player attack roll gains +2 and consumes even on miss; previews and automatic missiles do not consume; target/source defeat removes | #164; source-death cleanup is the approved v2 adaptation |
-| Taunt | One living hostile source; restrict offensive targets to source; allow legal approach or Wait if unreachable; remove on source/target defeat; replace same case | #163; duration anchored to target turn boundary and reviewed in its plan |
-| Movement block | Pin/Snare keep only origin reachable, rejects ordinary moves without spending, permits attack/Wait; target endTurn or source/target defeat expires; already blocked rejects without stacking, replacement or refresh | #164 enables Pin; #165 enables Frost Snare |
-| Accuracy/AC debuff | Add bounded integer modifier once through shared projection; same identity replaces, distinct permitted identities add within derived bounds | #166 weakened / #168 exposure; no guessed DC/duration in this increment |
-| Finite stack | Explicit identity/source/target and cap; add only on consumer's successful trigger; reject overflow in saved input, saturate legitimate gain | #168 frenzy: cap 3, +1 accuracy per stack; trigger/expiry decided with its real profile |
-| Uses | Per-ability finite nonnegative integer remaining uses; whole-command validation before decrement; fresh-battle reset; save mid-battle | #163 Second Wind; no inert resources map now |
+| `crossing` | Once for each hazard cell passed through, in path order | On the starting cell or the destination |
+| `entry` | Once on the destination of a move, charge or push | For a Dimension Door landing |
+| `endOfTurn` | Once when a living unit ends its own turn on the cell | At the end of another unit's turn |
 
-The remaining table entries describe downstream handoffs. Unsupported status/resource fields and ability kinds
-reject through exact-shape readers/validators. There is no general effect script,
-unused resource map or test-only action in production. Future profile amounts,
-DCs, immunity and acquisition remain with their owning issues.
+Hazard damage is untyped. It draws no RNG, cannot critical, and ignores physical
+resistance, vulnerability and status immunity. False Life absorbs it before normal
+HP. Terrain resolves before Spike Growth on the same cell.
 
-Source evidence: pinned legacy [resolver](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/scripts/combat/CombatResolver.gd), [status definitions](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/scripts/content_defs/StatusEffectDefinition.gd), and the linked content issues in the table. Approved v2 [signature rules](signature-abilities.md) take precedence over legacy Guarded/Mage behavior.
+A lethal hit stops the unit on that cell and cancels the rest of the command. A
+charge stopped this way makes no attack roll and grants neither Exposure nor Blood
+Frenzy. If the battle continues, defeat on a unit's own turn passes the turn once.
+An end-of-turn burn resolves before that unit's statuses expire.
 
-## Proposed ordering for later consumers
+Spring Attack rejects a route that would trigger a movement hazard on either leg.
+Move, push and charge previews list the exact hits. The interface warns before a
+harmful move or turn end, and Undo is unavailable after a move that caused damage.
+Enemies never choose a move whose fixed hazard damage would defeat them.
 
-Preflight complete command, targets, uses and immunity policy; project baseline/equipment once; evaluate status/height/profile modifiers; roll required attack/save dice locally; consume qualifying on-attack effects; compute base damage and profile modifiers; multiply critical; combine bounded rational resistance/vulnerability and floor once; apply minimum 1 to a nonimmune damaging hit; clamp HP; clean defeated effects; grant successful-damage stacks; decide terminal outcome; commit state/events atomically. Immunity means zero damage and no damage-trigger stacks. Immune effect-only targets reject before spending or RNG; mixed damage/status profiles must explicitly define blocked-status behavior.
+## Closed effect contract
 
-The Shaman consumer now implements Will saves with the exact arithmetic above;
-other save kinds still need their own reviewed consumers. Ordinary attacks remain
-untyped. Magic Missile retains automatic force hits, range 1–5, 1d4+1 per missile
-and existing count/spread. Skeleton Archer enables physical resistance and vulnerability. Additional movement and hazard triggers belong to #171.
+Each case is a named field or profile with a production consumer. Readers and
+validators reject unsupported status fields, resource fields and ability kinds.
+There is no general effect script, unused resource map or test-only action.
+
+| Case | Semantics | Consumer |
+| --- | --- | --- |
+| Guarded | One battle-local self status, attack −2/AC +2, granted after an accepted hit or miss; replaces rather than stacks; expires at the source's next turn start; removed on defeat | Guarded Strike |
+| Heal | Living eligible target only; rejects full HP; clamps once to projected max HP | #163 Second Wind, #166 Heal Goblin; each owns its amount, uses and action cost |
+| Mark | One mark per target, newest replaces; the next player attack roll gains +2 and consumes it even on a miss; previews and automatic missiles do not; target or source defeat removes it | #164 |
+| Taunt | One living hostile source; restricts offensive targets to that source; allows an approach or Wait when it is unreachable; ends at the target's turn end or on source/target defeat | #163 |
+| Movement block | Keeps only the origin reachable and rejects ordinary moves without spending; permits attack and Wait; ends at the target's turn end or on source/target defeat; a blocked target rejects another block without stacking, replacement or refresh | #164 Pinning Shot, #165 Frost Snare |
+| Accuracy or AC debuff | Weakened is −2 accuracy once; the newest source replaces it. Reckless Exposure is −2 AC once; another charge refreshes it. Both add to other modifiers in the shared projection | #166 Weakening Hex, #168 Reckless Charge |
+| Finite stack | Blood Frenzy adds +1 accuracy per stack, up to three. Dealing HP damage grants or refreshes it. A gain at the cap stays at three; saved input above the cap is rejected | #168 |
+| Uses | Finite per-battle uses, checked before anything is spent; saved mid-battle and reset for a new battle | #163 Second Wind, #166 Heal Goblin |
+| Typed damage | One physical type per packet; half damage when resistant, double when vulnerable | #169 Bone Arrow; Spike Growth and Ice Storm use the same traits |
+| Status immunity | A matching effect-only command rejects before cost, RNG or events | #169 Skeleton Archer |
+| Displacement | One cardinal cell after damage, only for a surviving target with a legal destination | #167 Shield Bash |
+| Terrain hazard | Fixed damage on `crossing`, `entry` or `endOfTurn` | #171 |
+
+Source evidence: pinned legacy [resolver](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/scripts/combat/CombatResolver.gd) and [status definitions](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/scripts/content_defs/StatusEffectDefinition.gd). Approved v2 [signature rules](signature-abilities.md) take precedence over legacy Guarded/Mage behavior.
+
+## Resolution order
+
+One accepted command resolves in this order. Steps that do not apply are skipped.
+
+1. **Preflight.** Check the whole command: actor, budget, uses, target, range, line
+   of sight and status immunity. A rejection returns a reason and changes nothing:
+   no cost, RNG draw or event.
+2. **Approach.** A charge resolves its movement and every hazard on the path. If the
+   attacker is defeated, the command ends here.
+3. **Modifiers.** Accuracy and AC each add their modifiers once, from the shared
+   projection. Class and enemy stats already include equipment.
+4. **Rolls.** Draw the attack or save dice. If RNG runs out, the whole command
+   rejects.
+5. **Mark.** An attack roll consumes the target's Mark, hit or miss.
+6. **Damage amount.** Add power and profile bonuses, multiply a critical, then apply
+   resistance (½) or vulnerability (×2). Round down once, then raise a hit to at
+   least 1. Untyped weapons keep the older rule: raise to at least 1, then multiply.
+   A miss deals zero.
+7. **Damage applied.** Temporary HP absorbs first. The rest reduces HP, down to zero.
+8. **Displacement.** A surviving target is pushed, then a hazard on the new cell
+   fires once.
+9. **Attacker effects.** Guarded and Reckless Exposure apply on a hit or a miss.
+   Blood Frenzy needs lost HP, so damage fully absorbed by temporary HP grants none.
+   The Orc gains neither effect once the battle is decided.
+10. **Defeat cleanup.** Clear effects on defeated units and effects they caused.
+11. **Outcome.** Decide victory or defeat and commit state and events together.
+
+At a turn end, the hazard burn comes first, then the outgoing unit's statuses
+expire, then the next unit's turn starts.
+
+Abilities with several packets apply steps 5–7 to each packet in order. Each packet
+uses its own target's traits. Cleave cleans up after the first defeat before it rolls
+its second attack. Areas and saves round their own way: a Reflex save
+halves the rolled total and rounds down. Ice Storm applies physical traits to its
+bludgeoning part only and adds the cold part unchanged. Fire, cold and force have no
+resistances. Magic Missile stays automatic force damage, range 1–5, 1d4+1 per
+missile.
+
+No current ability combines damage with a status that a target can be immune to. An
+ability that does must say what happens to the damage when the status is blocked.
 
 ## Persistence and acceptance gates
 
@@ -158,12 +219,16 @@ Effects are battle-local and never projected into carried party data. Second Win
 admits bounded spent healing above entry HP in aggregate readers/completion. New
 effects require reviewed versioning, source/lifetime/resource bounds and recovery.
 
-| #161 criterion | This increment | Remaining acceptance |
+| #161 criterion | Delivered by | Evidence |
 | --- | --- | --- |
-| Minimal model | Closed contract; Guarded, Second Wind, Taunt, Mark, Pin/Snare and Shaman support | Additional real consumers |
-| Typed damage/save/immunity | Shaman Will save, weakened/debuff immunity, and Skeleton Archer physical damage responses | Additional downstream effect and hazard consumers |
-| Shared pure evaluation/preflight | Fighter/Ranger/Mage/Shaman combat, movement, support AI and UI projection | Same integration for each remaining kind |
-| Lifecycle/scope | Bounded guard/use/taunt/mark/movement-block/Weakened, target/source expiry and fresh-battle cleanup | Future stack/resource semantics |
-| Serialization/replay | Bounded enabled effects and continuation | Future effects/resources |
+| Minimal model | The cases in the [closed effect contract](#closed-effect-contract), each with a production consumer | [abilities](../tests/unit/abilities.test.ts), [hobgoblin](../tests/unit/hobgoblin.test.ts), [berserker](../tests/unit/berserker.test.ts) |
+| Typed damage, saves and immunity | Shaman Will save, Weakened/debuff immunity, and Skeleton Archer damage responses | [skeletonArcher](../tests/unit/skeletonArcher.test.ts), [abilities](../tests/unit/abilities.test.ts) |
+| Hazard triggers | Crossing, entry and end of turn for moves, pushes and charges | [terrainHazards](../tests/unit/terrainHazards.test.ts), [battleHazards](../tests/unit/battleHazards.test.ts), [pushHazards](../tests/unit/pushHazards.test.ts), [browser hazards](../tests/dungeon-hazards.spec.ts) |
+| Order across effects | [Resolution order](#resolution-order) | [combatEffects](../tests/unit/combatEffects.test.ts), [falseLife](../tests/unit/falseLife.test.ts) |
+| Shared pure evaluation and preflight | Previews, resolution, AI and interface read the same projection | The suites above compare previews with results |
+| Lifecycle, saves and replay | Source, expiry, cap and defeat cleanup for each stored effect | [combatEffects](../tests/unit/combatEffects.test.ts), [berserker](../tests/unit/berserker.test.ts), [battleHazards](../tests/unit/battleHazards.test.ts) |
 
-Keep #161 open until all consumer-dependent gates have production evidence. The original Guarded increment used `Refs #161` and a draft PR. Browser/device emulation is sufficient; physical hardware testing is not claimed. See the task-specific QA report for measured results.
+The [original QA report](qa/issue-161-combat-effects.md) covers only the first Guarded
+increment. A new effect needs its own issue, a row in the contract above, and tests
+for its place in the resolution order. Browser/device emulation is sufficient;
+physical hardware testing is not claimed.
