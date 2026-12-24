@@ -53,6 +53,8 @@ jobs:
             const getPR = async number => (await github.rest.pulls.get({...repo, pull_number: number})).data;
             const eligiblePR = pr => pr.state === 'open' && !pr.merged && !pr.draft &&
               pr.head.repo?.full_name === fullName;
+            // Risk reconciliation still applies to stacked PRs.
+            const eligibleForMerge = pr => eligiblePR(pr) && pr.base.ref === 'main';
             const assessment = async number => {
               const comments = await page(github.rest.issues.listComments, {issue_number: number});
               const candidates = [];
@@ -248,7 +250,7 @@ jobs:
                   pr = await getPR(number);
                 }
               }
-              if (!eligiblePR(pr) || pr.head.sha !== sha || pr.base.ref !== baseRef ||
+              if (!eligibleForMerge(pr) || pr.head.sha !== sha || pr.base.ref !== baseRef ||
                   !hasOnlyLow(pr) || record?.sha !== sha || record.level !== 'low') continue;
               if (!await trusted(pr.user.login)) continue;
               const appliedBy = await labeler(number);
@@ -261,14 +263,14 @@ jobs:
               record = await assessment(number).then(latest => sameAssessment(record, latest) ? latest : null);
               if (!record || await labeler(number) !== appliedBy || await verification(sha, number, pr.base.ref) !== run || await changesRequested(number)) continue;
               pr = await getPR(number);
-              if (!eligiblePR(pr) || pr.head.sha !== sha || pr.base.ref !== baseRef || !hasOnlyLow(pr) ||
+              if (!eligibleForMerge(pr) || pr.head.sha !== sha || pr.base.ref !== baseRef || !hasOnlyLow(pr) ||
                   !await trusted(pr.user.login) || !await trusted(appliedBy)) continue;
               let references = [], referenceError;
               try { references = await closingIssues(pr); }
               catch (error) { referenceError = error; }
               // Recheck after the reference lookup, which may require multiple API calls.
               const current = await getPR(number);
-              if (!eligiblePR(current) || current.head.sha !== sha || current.base.ref !== baseRef ||
+              if (!eligibleForMerge(current) || current.head.sha !== sha || current.base.ref !== baseRef ||
                   !hasOnlyLow(current) || current.body !== pr.body ||
                   current.base.repo?.default_branch !== pr.base.repo?.default_branch ||
                   !sameAssessment(record, await assessment(number)) ||

@@ -59,6 +59,10 @@ human comment or remove unrelated labels. Drafts are not assessed.
   last. A subsequent real comment/label/CI event evaluates merge eligibility.
   API failures or conflicting/untrusted evidence remain fail-closed and may need
   a retry; this is not an atomic lock against arbitrary later metadata edits.
+- Only PRs targeting exactly `main` can auto-merge. Other bases still receive
+  normal risk reconciliation. Retargeting triggers PR verification via `edited`,
+  and its completion signals the gate. Title and body edits also run verification
+  because a skipped latest job would block eligibility.
 - Only a sole `risk:low` risk label plus the exact current head's trusted low
   record admits consideration. Pending, high, medium, critical, and unknown
   risk labels block, including contradictory combinations.
