@@ -42,7 +42,7 @@ export function openIssuedDungeonCombat(session: DungeonSession, path: readonly 
     get state() { return battle.state; },
     get active() { return battle.active; },
     act(command?: Command) {
-      if (!current() || (command && !issuedDecision(command))) return false;
+      if (!current() || (command && !issuedDecision(command, opened.pick.candidateId))) return false;
       const result = command ? battle.prepare(command).ok && battle.confirm() : battle.nextEnemy();
       if (!result) return false;
       battle.finishPresentation(result.token);

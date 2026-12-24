@@ -136,6 +136,11 @@ export class RankedDungeonCapture {
     } catch { return null; }
   }
 
+  issuedRangerOffer(state: DungeonState) {
+    if (!this.reviewIssuedFeat(state)?.offer) return null;
+    return structuredClone(this.featBoundary?.canonical?.replay.rangerOffer ?? null);
+  }
+
   reviewIssuedFeat(state: DungeonState) {
     const policy = this.issuedFeatPolicy(state);
     if (!policy || state.phase !== 'ready' || state.activeBattle !== null) return null;
@@ -193,14 +198,14 @@ export class RankedDungeonCapture {
   stageIssuedFeat(state: DungeonState, candidateId: string) {
     const boundary = this.featBoundary;
     const offer = this.reviewIssuedFeat(state)?.offer;
-    if (!boundary || !offer?.options.some(option => option.id === candidateId) ||
+    if (!boundary || !offer || (!offer.options.some(option => option.id === candidateId) &&
+        !this.issuedRangerOffer(state)?.options.some(option => option.id === candidateId)) ||
         !Number.isSafeInteger(state.revision + 1)) return null;
     const next = { ...state, revision: state.revision + 1 };
     const localFeat = { revision: next.revision, digest: digest(next), candidateId };
     const original = boundary.text;
     const { canonical } = boundary;
-    if (canonical && candidateId !== 'class-feat:fighter:second-wind') return null;
-    const text = canonical ? canonical.replay.appendSecondWind(Date.now()) : JSON.stringify({ ...JSON.parse(original), localFeat });
+    const text = canonical ? canonical.replay.appendChoice(Date.now(), candidateId) : JSON.stringify({ ...JSON.parse(original), localFeat });
     return this.stageIssuedPair(boundary, next, text);
   }
 

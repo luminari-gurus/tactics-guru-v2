@@ -39,17 +39,18 @@ export function rankedDungeonFeatPolicy(input: unknown) {
   const pin = rankedDungeonFeatsL10;
   if (builtFeatVersion !== pin.featVersion || !hasShape(input, Object.keys(pin)) ||
       !Object.entries(pin).every(([key, value]) => input[key] === value)) return null;
+  function first(heroId: 'fighter' | 'ranger', xp: number, selected?: unknown) {
+    const ledger = readQualifiedL10Ledger({ ...freshClassFeatLedger(heroId), xp });
+    if (!ledger) return null;
+    const view = qualifiedL10Offers(ledger);
+    if (!view.offer || view.pending !== 1) return null;
+    if (selected === undefined) return { offer: view.offer, pick: null };
+    const result = chooseQualifiedL10Candidate(ledger, { heroId, earnedTier: 2, candidateId: selected });
+    return result.ok ? { offer: null, pick: result.ledger.picks[0] } : null;
+  }
   return {
-    // First resting Fighter entitlement only. XP comes from the saved party.
-    fighter(xp: number, selected?: unknown) {
-      const ledger = readQualifiedL10Ledger({ ...freshClassFeatLedger('fighter'), xp });
-      if (!ledger) return null;
-      const view = qualifiedL10Offers(ledger);
-      if (!view.offer || view.pending !== 1) return null;
-      if (selected === undefined) return { offer: view.offer, pick: null };
-      const result = chooseQualifiedL10Candidate(ledger, { heroId: 'fighter', earnedTier: 2, candidateId: selected });
-      return result.ok ? { offer: null, pick: result.ledger.picks[0] } : null;
-    },
+    fighter: (xp: number, selected?: unknown) => first('fighter', xp, selected),
+    ranger: (xp: number, selected?: unknown) => first('ranger', xp, selected),
     offers(value: unknown) {
       const ledger = readQualifiedL10Ledger(value);
       return ledger && qualifiedL10Offers(ledger);
