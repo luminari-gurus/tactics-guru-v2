@@ -1369,3 +1369,25 @@ cover rollback and restart through the personal Records projection.
 Keep these entry points out of live admission, upload and worker dispatch.
 A separate increment must connect the outbox to a fixture transport and
 exercise receipt recovery through the client before considering rollout.
+
+### C2c local client receipt recovery
+
+Run `npm run test:unit -- tests/unit/issuedFeatFinish.test.ts`. The fixture
+connects a fresh `RankedDungeonCapture` to the isolated SQLite queue through
+`connectIssuedFinishTestOnly`. It exercises `flushFinishes`, `finishStatuses`
+and the ordinary `PlayerAccount.rankedDungeonFinish` method with an in-memory
+request substitute. No HTTP, authentication, enrollment or picker is enabled.
+
+Only a committed defeat enters this fixture outbox. Save repair stays with
+`recoverIssuedFinish`. The journal and commit remain byte-identical. Local
+receipt state is stored separately by namespace, owner, run and journal hash.
+Until acceptance is known, retry the frozen POST even after the cutoff.
+A lost reply can hide a timely receipt. Once pending is acknowledged, poll
+by GET only. The ordinary seven-day client age limit also switches to lookup
+only. A terminal receipt stops retries across reloads. Neither receipt path
+changes the party, inventory or currency.
+
+The ordinary worker skips this reserved board. The fixture worker claims only
+this board. Keep the fixture transport isolated. Before live qualification,
+address retained local evidence and the cost of revalidating the two encounters
+when reading status, then qualify authenticated transport and worker dispatch.

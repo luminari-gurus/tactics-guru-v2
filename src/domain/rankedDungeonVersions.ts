@@ -14,6 +14,9 @@ export const rankedDungeonV2 = {
   encounterPolicy: 'dungeon-encounters-v7',
 } as const;
 
+// Reserved for isolated fixture queues. Never resolve this as a live ruleset.
+export const issuedFeatFixtureId = 'ranked-dungeon-feats-l10-v1';
+
 /** v2 plus crafting (#890): seeded material drops on victory piles and gathering nodes on every floor. */
 export const rankedDungeonV3 = {
   ...rankedDungeonV2,
