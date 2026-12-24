@@ -15,6 +15,7 @@ import { consumeEntryIntent, dungeonTutorialHref, routeHref } from './routes';
 import { appEntry } from './entry';
 import { menuReturnLink, confirmMenuDeparture } from '../ui/menuReturn';
 import { DungeonMap, dungeonBiomeLabel, dungeonEncounterLabel } from '../ui/dungeonMap';
+import '../ui/theme/theme.css';
 import '../style.css';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
 import { reportDungeonFailure } from '../telemetry/dungeon';

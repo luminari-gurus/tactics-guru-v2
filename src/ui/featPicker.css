@@ -1,24 +1,23 @@
-.feat-picker fieldset {
-  border: 0;
-  margin: 0;
-  min-inline-size: 0;
-  padding: 0;
-}
+/* Each feat is one tile of ground. The chosen one rises to dawn, as a pressed action does. */
+#battle-dialog .feat-picker fieldset { background: none; box-shadow: none; margin: 0; padding: 0; }
 
 .feat-picker-card {
   align-items: start;
-  border: 1px solid currentColor;
+  background: var(--chalk);
+  border-bottom: 5px solid var(--heather);
   box-sizing: border-box;
   cursor: pointer;
   display: grid;
-  gap: 0.25rem 0.5rem;
+  gap: 0.25rem 0.75rem;
   grid-template-columns: auto minmax(0, 1fr);
-  margin-block: 0.4rem;
+  margin-block: 0.6rem;
   min-block-size: 44px;
   overflow-wrap: anywhere;
-  padding: 0.5rem;
+  padding: 0.6rem 0.75rem;
 }
 
-.feat-picker-card span { grid-column: 2; }
-.feat-picker-card:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
-#battle-dialog:has(.feat-picker) .fit-controls button { min-block-size: 44px; min-inline-size: 44px; }
+.feat-picker-card span { font-weight: 500; grid-column: 2; }
+.feat-picker-card input + span { font: 400 1.1rem/1.25 var(--font-carved); }
+.feat-picker-card:has(input:checked) { background: var(--dawn); border-bottom-color: var(--dawn-side); }
+.feat-picker-card:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+.feat-picker-card input:focus-visible { outline: none; }

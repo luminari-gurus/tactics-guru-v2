@@ -2,6 +2,7 @@ import { HERO_IDS } from '../../../src/content/constants';
 import { battleCatalog } from '../../../src/content/catalog';
 import { progressHero, projectProgression } from '../../../src/domain/progression';
 import Phaser from 'phaser';
+import '../../../src/ui/theme/theme.css';
 import '../../../src/style.css';
 import { abilityCatalog,abilitySession } from '../../helpers/abilityCatalog';
 import type { HeroId } from '../../../src/content/types';
