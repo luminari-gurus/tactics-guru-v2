@@ -123,6 +123,9 @@ This dev-server witness uses intercepted fake account and leaderboard services a
 runs desktop and both touch orientations on Chromium and WebKit. Run it for changes
 to ranked finish copy, receipt rendering, or upload/verification status lifecycle.
 It is excluded from ordinary regression discovery and must not contact live services.
+The same command runs `tests/fireball-targeting.spec.ts`, which mounts the battle scene
+on a source fixture page. Run it for changes to Fireball rules, area previews or their
+confirmation.
 
 Telemetry collection is checked separately with `npx --no-install playwright test -c playwright.telemetry.config.ts`.
 It builds `tmp/telemetry-dist` with a fake public token and the automation opt-in,

@@ -27,7 +27,8 @@ import { BattleSelection, selectableSpecials } from '../ui/battleSelection';
 import { activeSolidFogCast, SOLID_FOG, solidFogSlotsRemaining, scopedSolidFogProfile } from '../domain/solidFog';
 import { activeIceStormCells, ICE_STORM, scopedIceStormProfile } from '../domain/iceStorm';
 import { FIREBALL, scopedFireballProfile } from '../domain/fireball';
-import { BATTLE_KEYS, friendlyFire, spikeCrossingWarning, terrainHazardWarning, terrainEndTurnWarning } from '../ui/battleActions';
+import { BATTLE_KEYS, friendlyFire, movementLeft, spikeCrossingWarning, terrainHazardWarning, terrainEndTurnWarning, turnSpent } from '../ui/battleActions';
+import { readAutoEndTurnPreference } from '../ui/autoEndTurnPreference';
 import { BattleRadial, clientPointFromCanvas } from '../ui/battleRadial';
 import { resolveCombatControlsSkin, watchCombatControls, type CombatSkin } from '../ui/combatControls';
 import { lightHaptic, type RadialSliceId } from '../ui/radialGesture';
@@ -344,7 +345,13 @@ export class BattleScene extends Phaser.Scene {
       if(initialFit && session.phase==='player'){initialFit=false;fit();board.resetView();measurements.controlsUsable(performance.now());}
       pump();
     };
-    const pump=()=>{if(live && ready && !document.hidden && !dialogs.open && session.phase==='enemy')void present(session.nextEnemy());};
+    const pump=()=>{
+      if(!live || !ready || document.hidden || dialogs.open)return;
+      if(session.phase==='enemy')void present(session.nextEnemy());
+      // Submit the same command as Wait / End turn, so saves and replays cannot tell them apart.
+      else if(readAutoEndTurnPreference() && turnSpent(session) && session.prepare({type:'endTurn',unitId:session.active.id}).ok)
+        void present(session.confirm());
+    };
     setModalTransition(()=>{removeInput.reset();if(radial.open && !keepRadialDuringDialog){clearRadial();radial.hide();}queueMicrotask(()=>{if(live){refresh();pump();}});});
     const confirm=()=>{
       if(session.phase!=='player' || (!session.pending && !session.pendingPlan) || dialogs.open)return;
@@ -456,14 +463,13 @@ ${selection.message}`,[
       wait:()=>{
         if(!live || !ready || document.hidden || dialogs.open || session.phase!=='player')return;
         const reviewed=session.state;
-        const {id,hasMoved,hasActed}=session.active;
+        const {id,hasActed}=session.active;
         const accept=()=>{
           releaseRadial();
           if(live && !document.hidden && session.state===reviewed && session.prepare({type:'endTurn',unitId:id}).ok)
             void present(session.confirm());
         };
-        const movement = hasMoved ? null : previewMovement(reviewed, id, catalog);
-        const canMove = movement?.ok && movement.cells.some(cell => cell.cost > 0);
+        const canMove=movementLeft(session);
         const hazard=terrainEndTurnWarning(session);
         if(!canMove && hasActed && !hazard){accept();return;}
         const remaining = !canMove ? hasActed ? '' : 'has not acted' : hasActed ? 'still has movement' : 'still has movement and has not acted';

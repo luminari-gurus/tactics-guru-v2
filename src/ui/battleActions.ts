@@ -12,7 +12,7 @@ import { ENTANGLE, isEntangleVegetation, scopedEntangleProfile } from '../domain
 import { SOLID_FOG, scopedSolidFogProfile } from '../domain/solidFog';
 import { ICE_STORM, scopedIceStormProfile } from '../domain/iceStorm';
 import { FIREBALL, scopedFireballProfile } from '../domain/fireball';
-import { previewMove } from '../domain/grid';
+import { previewMove, previewMovement } from '../domain/grid';
 import { isSpikeGrowthVegetation, scopedSpikeGrowthProfile, SPIKE_GROWTH } from '../domain/spikeGrowth';
 import { MAGE_SHIELD, scopedMageShieldProfile } from '../domain/mageShield';
 import { manhattanDistance } from '../domain/targeting';
@@ -242,6 +242,20 @@ export function terrainEndTurnWarning(session:BattleSession) {
   const {active,catalog,state}=session;
   const burn=previewTurnEndHazard(active,active.cell,catalog.maps[state.mapId],catalog);
   return burn ? turnEndHazardText(burn,'wait') : '';
+}
+
+/** Whether the active unit can still leave its cell this turn. */
+export function movementLeft({active,catalog,state}:BattleSession) {
+  const movement=active.hasMoved ? null : previewMovement(state,active.id,catalog);
+  return Boolean(movement?.ok && movement.cells.some(cell=>cell.cost>0));
+}
+
+/** Nothing is left to do or review, so ending the turn costs the player nothing. */
+export function turnSpent(session:BattleSession) {
+  if(session.phase!=='player' || !session.active.hasActed || movementLeft(session))return false;
+  // A hasted unit that is boxed in can still trade its unused movement for a strike.
+  if(!session.active.hasMoved && session.active.haste==='strikeReady')return false;
+  return !terrainEndTurnWarning(session);
 }
 
 export const FIREBALL_WARNING='Friendly fire: the blast hits allies or the caster. ';
