@@ -1,3 +1,4 @@
+import { mageElite } from '../../helpers/issuedMage';
 import { rangerElite } from '../../helpers/issuedRanger';
 import { enroll, fixtureAccount, runId, secondRunId, startIssued } from '../../helpers/issuedDungeonStart';
 import opening from '../replays/ranked-dungeon-v2-vault.json';
@@ -54,9 +55,11 @@ if (session.issuedFeatReview?.pick) {
     const [,, pickup,, path, elite] = opening.inputs;
     const combat = openIssuedDungeonCombat(session, [...pickup.cells!, ...path.cells!]);
     if (!combat) throw Error('Cannot enter elite encounter');
-    const ranger = session.issuedFeatReview?.pick?.candidateId === 'class-feat:ranger:mark-target';
-    const decisions = ranger ? rangerElite : elite.decisions! as Command[];
-    const ability = ranger ? 'ability:mark_target' : 'ability:second_wind';
+    const candidate = session.issuedFeatReview?.pick?.candidateId;
+    const mage = candidate === 'class-feat:mage:frost-snare';
+    const ranger = candidate === 'class-feat:ranger:mark-target';
+    const decisions = mage ? mageElite : ranger ? rangerElite : elite.decisions! as Command[];
+    const ability = mage ? 'ability:frost_snare' : ranger ? 'ability:mark_target' : 'ability:second_wind';
     const index = decisions.findIndex(d => d.type === 'useAbility' && d.abilityId === ability);
     const advance = (command: Command) => {
       while (combat.active.side === 'enemy') if (!combat.act()) throw Error('Enemy stalled');
@@ -65,18 +68,22 @@ if (session.issuedFeatReview?.pick) {
     if (index < 0) throw Error('Missing issued action');
     decisions.slice(0, index).forEach(advance);
     const before = combat.active.hp;
-    button.textContent = ranger ? 'Use Mark Target' : 'Use Second Wind';
+    button.textContent = mage ? 'Use Frost Snare' : ranger ? 'Use Mark Target' : 'Use Second Wind';
     button.onclick = async () => {
       advance(decisions[index]);
       const after = combat.active.hp;
-      if (ranger) {
+      if (mage) {
+        if (!combat.state.units.some(unit => unit.movementBlock?.sourceId === 3 && unit.movementBlock.abilityId === ability))
+          throw Error('Frost Snare did not block movement');
+      } else if (ranger) {
         if (!combat.state.units.some(unit => unit.markedBy === combat.active.id)) throw Error('Mark Target did not mark');
       } else if (after <= before || !combat.active.secondWindUsed) throw Error('Second Wind did not heal');
       decisions.slice(index + 1).forEach(advance);
       if (combat.state.outcome !== 'playerWin' || await combat.finish() !== 'saved')
         throw Error('Elite replay mismatch');
       button.disabled = true;
-      button.textContent = ranger ? 'Target marked · Replay matched' : `Fighter HP ${before} → ${after} · Replay matched`;
+      button.textContent = mage ? 'Target snared · Replay matched' :
+        ranger ? 'Target marked · Replay matched' : `Fighter HP ${before} → ${after} · Replay matched`;
     };
   };
 }

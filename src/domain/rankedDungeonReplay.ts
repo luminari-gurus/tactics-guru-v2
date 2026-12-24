@@ -3,6 +3,7 @@ import { HERO_PROGRESSION } from '../content/progression';
 import { planEnemyTurn } from './ai';
 import { RNG_VERSION, RULES_VERSION } from './constants';
 import { hashJson } from './contentIdentity';
+import type { issuedEncounterEntry } from './issuedDungeonEncounter';
 import { acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshRankedDungeon, stepDungeon,
   type DungeonItemCommand, type DungeonState } from './dungeon';
 import { decodeDungeon, encodeDungeon, utf8Bytes } from './dungeonSaveEnvelope';
@@ -139,6 +140,7 @@ function advanceReplayCombat(
   progress: RankedDungeonReplayProgress,
   source: NonNullable<ReturnType<typeof dungeonBattle>>,
   decisions: readonly unknown[],
+  accept = acceptDungeonBattle,
 ): Failure | undefined {
   const { dungeon, inputIndex, decisionIndex } = progress;
   const battle = dungeon.activeBattle!;
@@ -202,7 +204,7 @@ function advanceReplayCombat(
 
   if (!result.ok) return fail('invalidTransition', inputIndex, decisionIndex);
   if (++progress.commands > rankedDungeonReplayLimits.battleCommands) return fail('resourceLimit', inputIndex, decisionIndex);
-  const next = acceptDungeonBattle(dungeon, result.state);
+  const next = accept(dungeon, result.state);
   if (!next.ok) return fail('invalidTransition', inputIndex, decisionIndex);
   const battleNumber = progress.battles.length; // Every prior battle was won. Defeat ends a run.
   progress.dungeon = { ...next.state, stats: acceptBattleStats(dungeon.stats!, battleNumber, {
@@ -337,12 +339,13 @@ export function replayFirstRankedVictory(...args: Parameters<typeof replayFirstR
 }
 
 /** Internal synthetic continuation. Retain the first battle's stats index and command budget. */
-export function replaySecondRankedCombat(progress: RankedDungeonReplayProgress, entry: DungeonState, decisions: readonly unknown[]) {
-  const source = dungeonBattle(entry);
-  if (!source || !entry.activeBattle || progress.battles.length !== 1 || !decisions.length) return null;
+export function replaySecondRankedCombat(progress: RankedDungeonReplayProgress,
+  encounter: NonNullable<ReturnType<typeof issuedEncounterEntry>>, decisions: readonly unknown[]) {
+  const { source, entry, accept } = encounter;
+  if (!entry.activeBattle || progress.battles.length !== 1 || !decisions.length) return null;
   progress.dungeon = entry;
   while (progress.battles.length === 1) {
-    if (advanceReplayCombat(progress, source, decisions)) return null;
+    if (advanceReplayCombat(progress, source, decisions, accept)) return null;
   }
   const outcome = progress.battles[1]?.outcome;
   if (outcome === 'playerLoss' && progress.dungeon.phase === 'defeat') return progress.dungeon;

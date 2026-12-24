@@ -17,6 +17,7 @@ const secondWind = 'class-feat:fighter:second-wind';
 const choices = [
   { type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: secondWind },
   { type: 'feat', heroId: 'ranger', earnedTier: 2, candidateId: 'class-feat:ranger:mark-target' },
+  { type: 'feat', heroId: 'mage', earnedTier: 2, candidateId: 'class-feat:mage:frost-snare' },
 ] as const;
 
 /** Synthetic codec only. A committed first-victory journal may include one
@@ -48,13 +49,13 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
   const progress = replayFirstRankedProgress(runId, seed, rankedDungeonFeatsL10, chosen ? inputs.slice(0, index) : inputs);
   if (!progress) return null;
   const victory = progress.dungeon;
-  const fighter = victory.party.find(hero => hero.heroId === 'fighter');
-  if (!fighter) return null;
   const ranger = victory.party.find(hero => hero.heroId === 'ranger');
   const rangerOffer = !chosen && ranger ? policy.ranger(ranger.xp)?.offer : null;
-  const review = chosen && chosen.heroId === 'ranger'
-    ? ranger && policy.ranger(ranger.xp, chosen.candidateId)
-    : policy.fighter(fighter.xp, chosen ? chosen.candidateId : undefined);
+  const mage = victory.party.find(hero => hero.heroId === 'mage');
+  const mageOffer = !chosen && mage ? policy.mage(mage.xp)?.offer : null;
+  const ownerId = chosen ? chosen.heroId : 'fighter';
+  const hero = victory.party.find(member => member.heroId === ownerId);
+  const review = hero && policy[ownerId](hero.xp, chosen ? chosen.candidateId : undefined);
   if (!review) return null;
   const next = { ...victory, revision: victory.revision + 1 };
   let state = chosen ? next : victory;
@@ -77,7 +78,7 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
   const { admission, chunks } = journal;
   const head = { through: through + 1, digest: digest(next) };
   return {
-    state, review, rangerOffer, selectedCheckpoint: continued ? next : null,
+    state, review, rangerOffer, mageOffer, selectedCheckpoint: continued ? next : null,
     // Return proposed bytes only. A paired primary/journal writer is separate.
     appendEncounter(at: number, suffix: readonly RankedDungeonInput[], expectedDigest: string): { text: string; state: DungeonState } | null {
       if (!chosen || continued || at < now || !suffix.length || through + suffix.length > rankedInputLimits.inputs) return null;

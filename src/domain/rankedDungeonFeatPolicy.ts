@@ -39,7 +39,7 @@ export function rankedDungeonFeatPolicy(input: unknown) {
   const pin = rankedDungeonFeatsL10;
   if (builtFeatVersion !== pin.featVersion || !hasShape(input, Object.keys(pin)) ||
       !Object.entries(pin).every(([key, value]) => input[key] === value)) return null;
-  function first(heroId: 'fighter' | 'ranger', xp: number, selected?: unknown) {
+  function first(heroId: 'fighter' | 'ranger' | 'mage', xp: number, selected?: unknown) {
     const ledger = readQualifiedL10Ledger({ ...freshClassFeatLedger(heroId), xp });
     if (!ledger) return null;
     const view = qualifiedL10Offers(ledger);
@@ -50,6 +50,7 @@ export function rankedDungeonFeatPolicy(input: unknown) {
   }
   return {
     fighter: (xp: number, selected?: unknown) => first('fighter', xp, selected),
+    mage: (xp: number, selected?: unknown) => first('mage', xp, selected),
     ranger: (xp: number, selected?: unknown) => first('ranger', xp, selected),
     offers(value: unknown) {
       const ledger = readQualifiedL10Ledger(value);
