@@ -39,3 +39,9 @@ describe('High Ground palette', () => {
     expect(contrast(mark, ground)).toBeGreaterThanOrEqual(3);
   });
 });
+
+it.each(['style.css', 'ui/dungeon.css', 'ui/featPicker.css', 'ui/mainMenu.css', 'ui/runFlow.css', 'ui/runItems.css', 'map/style.css', 'telemetry/preferences.css'])(
+  'takes every font in %s from the shared type tokens', path => {
+    const declared = [...read(path).matchAll(/font(?:-family)?:([^;}]+)/g)].map(match => match[1]);
+    expect(declared.filter(value => /serif|system-ui|Georgia|Arial/i.test(value))).toEqual([]);
+  });
