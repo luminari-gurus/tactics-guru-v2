@@ -14,17 +14,25 @@ export default async function setup(project: TestProject) {
   if (project.config.watch) return;
   const consumers = ['rankedDungeonVictory', 'rankedDungeonReplacement', 'rankedDungeonRecovery',
     'rankedDungeonDefeat', 'rankedDungeonChoices', 'issuedParty', 'issuedFeatFinish', 'issuedMage', 'issuedRanger'];
-  const selected = consumers.filter(name =>
-    project.vitest.getModuleSpecifications(resolve(project.config.root, 'tests/unit', name + '.test.ts')).length);
+  // Vitest caches specifications during discovery, before applying file filters.
+  // Only paths selected for this run count toward sharing.
+  const paths = new Set(project.vitest.state.getPaths().map(path => resolve(path)));
+  const selected = consumers.filter(name => paths.has(resolve(project.config.root, 'tests/unit', name + '.test.ts')));
   if (selected.length < 2) return;
   const { prepareSecondWind } = await import('../unit/rankedDungeonReplayFixture');
   // Preserve the original beforeAll deadline even outside the worker.
+  const limit = 60_000;
+  const timeout = () => new Error('Second Wind setup exceeded 60 seconds');
+  const started = performance.now();
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('Second Wind setup exceeded 60 seconds')), 60_000);
+    timer = setTimeout(() => reject(timeout()), limit);
   });
   try {
-    project.provide('secondWind', await Promise.race([prepareSecondWind(), deadline]));
+    const checkpoint = await Promise.race([prepareSecondWind(), deadline]);
+    // Synchronous work or a chain of microtasks can delay the timer callback.
+    if (performance.now() - started >= limit) throw timeout();
+    project.provide('secondWind', checkpoint);
   } finally {
     clearTimeout(timer);
   }
