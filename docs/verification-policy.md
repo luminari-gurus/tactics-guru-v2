@@ -125,7 +125,8 @@ to ranked finish copy, receipt rendering, or upload/verification status lifecycl
 It is excluded from ordinary regression discovery and must not contact live services.
 The same command runs `tests/fireball-targeting.spec.ts`, which mounts the battle scene
 on a source fixture page. Run it for changes to Fireball rules, area previews or their
-confirmation.
+confirmation. It also runs `tests/haste-wait.spec.ts` on the same page. Run that for changes
+to the Wait command, its prompt or the Haste strike.
 
 Telemetry collection is checked separately with `npx --no-install playwright test -c playwright.telemetry.config.ts`.
 It builds `tmp/telemetry-dist` with a fake public token and the automation opt-in,
