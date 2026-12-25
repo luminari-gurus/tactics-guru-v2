@@ -114,7 +114,7 @@ export class BattleScene extends Phaser.Scene {
         return;
       }
       dialogs.showChoices('Start a new battle?', 'End this battle and start a fresh attempt.', [
-        { id: 'battle-confirm-restart', label: 'Start new battle', run: restart },
+        { id: 'battle-confirm-restart', label: 'Start new battle', harm: true, run: restart },
         { id: 'battle-cancel-restart', label: 'Cancel', run: () => {} },
       ], () => {});
     };

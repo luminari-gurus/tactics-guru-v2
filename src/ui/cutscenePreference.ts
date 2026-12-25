@@ -15,8 +15,10 @@ export function routineCutscenesEnabled(): boolean {
 }
 
 export function mountCutscenePreference(parent: HTMLElement): void {
+  const field = document.createElement('fieldset');
+  const legend = document.createElement('legend');
+  legend.textContent = 'Cutscenes';
   const label = document.createElement('label');
-  label.className = 'menu-cutscene-setting';
   const input = document.createElement('input');
   input.type = 'checkbox';
   input.checked = routineCutscenesEnabled();
@@ -24,7 +26,7 @@ export function mountCutscenePreference(parent: HTMLElement): void {
   help.id = 'routine-cutscenes-help';
   help.textContent = 'Turn off to skip routine cutscenes, including dungeon battle victory and defeat. Designated story or progression cutscenes may still play. You can skip any cutscene.';
   input.setAttribute('aria-describedby', help.id);
-  const status = document.createElement('div');
+  const status = document.createElement('p');
   status.setAttribute('role', 'status');
   input.addEventListener('change', () => {
     const value = input.checked ? 'on' : 'off';
@@ -47,5 +49,6 @@ export function mountCutscenePreference(parent: HTMLElement): void {
     status.textContent = '';
   });
   label.append(input, ' Play routine cutscenes');
-  parent.append(label, help, status);
+  field.append(legend, label, help, status);
+  parent.append(field);
 }

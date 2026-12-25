@@ -181,8 +181,8 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     panel.append(summary);
     return panel;
   };
-  const button = (label: string, run: (button: HTMLButtonElement) => void, disabled = false, id?: string) => {
-    const b=el('button',label);b.type='button';b.disabled=disabled;if(id)b.id=id;b.onclick=()=>run(b);return b;
+  const button = (label: string, run: (button: HTMLButtonElement) => void, disabled = false, id?: string, harm = false) => {
+    const b=el('button',label);b.type='button';b.disabled=disabled;if(id)b.id=id;if(harm)b.className='tile-harm';b.onclick=()=>run(b);return b;
   };
   const review = (label: string, command: DungeonItemCommand) => dialogs.showChoices('Review item choice', label,[
     {id:'dungeon-item-confirm',label:'Confirm',run:async()=>{await session.dispatch(command);root.querySelector<HTMLElement>('h1')?.focus();}},
@@ -355,8 +355,8 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
         const focus=()=>root.querySelector<HTMLElement>('h1')?.focus();
         row.append(button(`Discard ${def.label}`,()=>dialogs.showChoices('Discard charm?',`Permanently discard ${def.label}${assignment?` and unequip it from ${assignment.heroId}`:''}? No item or currency is received.`,[
           {id:'dungeon-discard-cancel',label:'Cancel',run:focus},
-          {id:'dungeon-discard-confirm',label:'Discard charm',run:async()=>{await session.dispatch(command);focus();}},
-        ],focus),actions.inspectOnly||!['ready','reward'].includes(s.phase),`dungeon-discard-${itemKey}`));
+          {id:'dungeon-discard-confirm',label:'Discard charm',harm:true,run:async()=>{await session.dispatch(command);focus();}},
+        ],focus),actions.inspectOnly||!['ready','reward'].includes(s.phase),`dungeon-discard-${itemKey}`,true));
       }
       inventory.append(row);
     }
@@ -384,7 +384,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     after.append(travel);
     if(actions.recover)after.append(button('Save recovery',actions.recover,false,'dungeon-recovery'));
     if(actions.restart)after.append(button(tutorial ? 'Restart tutorial' : 'Start new dungeon',actions.restart,false,'dungeon-restart'));
-    if(actions.end)after.append(button('End Run',actions.end,false,'dungeon-end-run'));
+    if(actions.end)after.append(button('End Run',actions.end,false,'dungeon-end-run',true));
     if (!actions.inspectOnly) {
       const nav = el('nav');
       for (const [mode, label] of [['run', 'Three-battle scenario'], ['battle', 'Single battle'], ['map', 'Map prototype']] as const) {

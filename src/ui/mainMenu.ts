@@ -328,7 +328,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       }
       show('Start new dungeon?', () => {
         body.append(element('p', 'End this unfinished journey and replace this device’s dungeon save? Replacing an unfinished ranked attempt on your account closes it without a score. Export saved progress first if needed.'));
-        const confirm = element('button', 'Start new dungeon'); confirm.type = 'button';
+        const confirm = element('button', 'Start new dungeon'); confirm.type = 'button'; confirm.className = 'tile-harm';
         confirm.onclick = () => {
           try {
             sessionStorage.setItem('tactics-guru:menu-new-dungeon-review', JSON.stringify(captureMenuDungeonReview(review)));

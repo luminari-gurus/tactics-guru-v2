@@ -1,4 +1,5 @@
-export interface DialogChoice { id: string; label: string; run: () => void; keepOpen?: boolean }
+/** `harm` marks a command that ends, discards or replaces progress for good. */
+export interface DialogChoice { id: string; label: string; run: () => void; keepOpen?: boolean; harm?: boolean }
 /** One native modal owner for battle actions, outcomes and persistence recovery. */
 export class BattleDialogs {
   readonly element=document.createElement('dialog');
@@ -63,7 +64,7 @@ export class BattleDialogs {
     if(typeof message==='string')this.element.setAttribute('aria-describedby','battle-dialog-message');
     else this.element.removeAttribute('aria-describedby');
     this.element.querySelector('.fit-controls')!.replaceChildren(...choices.map(choice=>{
-      const button=document.createElement('button');button.type='button';button.id=choice.id;button.textContent=choice.label;return button;
+      const button=document.createElement('button');button.type='button';button.id=choice.id;button.textContent=choice.label;button.classList.toggle('tile-harm',choice.harm===true);return button;
     }));
     this.transition();
     if(!this.open)this.element.showModal();

@@ -1,4 +1,5 @@
 import { routeHref } from '../app/routes';
+import { setNotice } from '../ui/notice';
 import '../ui/theme/theme.css';
 import './style.css';
 import { generateMap, MAP_TYPES, type MapType } from './generate';
@@ -75,7 +76,7 @@ export function startMap(): () => void {
       grid.replaceChildren();
       grid.setAttribute('aria-label', 'Overworld unavailable');
       description.textContent = 'No markers placed.';
-      status.textContent = validation + placementFailure;
+      setNotice(status, validation + placementFailure, true);
       return;
     }
     const { map } = world;
@@ -113,7 +114,7 @@ export function startMap(): () => void {
     grid.dataset.artFallback = String(Boolean(open.fallback || blocked.fallback));
     const feedback = fallbacks.has('failed') ? ' · Artwork unavailable; using Simple for affected terrain'
       : fallbacks.has('loading') ? ' · Loading artwork; using Simple while loading' : '';
-    status.textContent = `${validation}${placementFailure}Seed ${map.seed} · ${MAP_TYPES.find(entry => entry.id === map.type)!.label} · ${map.version} · ${biome.label} (${map.biome}) · ${map.biomeVersion} · ${ART_STYLES.find(entry => entry.id === art)!.label} · ${walkable} walkable cells${map.fallback ? ' · Using a safe fallback layout' : ''}${feedback}`;
+    setNotice(status, `${validation}${placementFailure}Seed ${map.seed} · ${MAP_TYPES.find(entry => entry.id === map.type)!.label} · ${map.version} · ${biome.label} (${map.biome}) · ${map.biomeVersion} · ${ART_STYLES.find(entry => entry.id === art)!.label} · ${walkable} walkable cells${map.fallback ? ' · Using a safe fallback layout' : ''}${feedback}`, Boolean(validation || placementFailure));
   }
   function projectMarkers(): void {
     if (!world || !visible()) return;
@@ -138,7 +139,7 @@ export function startMap(): () => void {
       restoreChoices();
       invalidSeed = true;
       input.setAttribute('aria-invalid', 'true');
-      status.textContent = 'Enter a whole number from 0 to 4294967295. The map is unchanged. ' + placementFailure;
+      setNotice(status, 'Enter a whole number from 0 to 4294967295. The map is unchanged. ' + placementFailure, true);
       input.focus();
       return undefined;
     }
