@@ -4,8 +4,8 @@ import type { DungeonState } from '../domain/dungeon';
 import { decodeDungeon, utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import { rankedInputLimits, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { issuedRankedDungeonFeats, rankedDungeonFeatsL10 } from '../domain/rankedDungeonFeatPolicy';
-import { issuedDecision, issuedEncounterEntry } from '../domain/issuedDungeonEncounter';
-import { replayFirstRankedProgress, replayIssuedRankedCombat } from '../domain/rankedDungeonReplay';
+import { issuedDecision, issuedEncounterEntry, isMageRevival, type IssuedStep } from '../domain/issuedDungeonEncounter';
+import { issuedBattleLimit, replayFirstRankedProgress, replayIssuedRankedCombat } from '../domain/rankedDungeonReplay';
 import { hasShape, isDenseArray } from '../domain/validation';
 import type { RunStorageAccess } from './runStorage';
 import { isDungeonEnded } from './dungeonEndReceipt';
@@ -74,21 +74,23 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
   let state = { ...victory, revision: victory.revision + selected.length };
   let selectedCheckpoint: DungeonState | null = null;
   while (cursor < through) {
-    if (!chosen || (progress.battles.length > 1 && selected.length !== choices.length) || progress.battles.length > 2) return null;
+    if (!chosen || (progress.battles.length > 1 && selected.length !== choices.length) || progress.battles.length >= issuedBattleLimit) return null;
     selectedCheckpoint = state;
-    const cells: number[] = [], decisions: unknown[] = [];
+    const steps: IssuedStep[] = [], decisions: unknown[] = [];
     while (cursor < through) {
       const input = inputs[cursor];
       if (hasShape(input, ['type', 'destination']) && input.type === 'walk' &&
           typeof input.destination === 'number' && Number.isSafeInteger(input.destination)) {
         if (decisions.length) break;
-        cells.push(input.destination);
+        steps.push(input.destination);
+      } else if (!decisions.length && isMageRevival(input)) {
+        steps.push(input);
       } else if (hasShape(input, ['type', 'decision']) && input.type === 'combat' && issuedDecision(input.decision, candidateIds))
         decisions.push(input.decision);
       else return null;
       cursor++;
     }
-    const entry = issuedEncounterEntry(state, cells, candidateIds);
+    const entry = issuedEncounterEntry(state, steps, candidateIds);
     const resolved = entry && replayIssuedRankedCombat(progress, entry, decisions);
     if (!resolved) return null;
     state = resolved;
@@ -100,7 +102,7 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
     state, review, candidateIds, fighterOffer, rangerOffer, mageOffer, selectedCheckpoint,
     // Return proposed bytes only. A paired primary/journal writer is separate.
     appendEncounter(at: number, suffix: readonly RankedDungeonInput[], expectedDigest: string): { text: string; state: DungeonState } | null {
-      if (!chosen || progress.battles.length >= 3 || state.phase !== 'ready' || at < now ||
+      if (!chosen || progress.battles.length >= issuedBattleLimit || state.phase !== 'ready' || at < now ||
           through + suffix.length > rankedInputLimits.inputs || suffix[0]?.type !== 'walk') return null;
       const updated = [...chunks];
       for (let i = 0; i < suffix.length; i += rankedInputLimits.chunk) {

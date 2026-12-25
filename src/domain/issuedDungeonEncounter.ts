@@ -3,14 +3,28 @@ import { projectClassFeatHero } from './classFeatHeroProjection';
 import { issuedFeatAction } from './classFeatL10PlaytestProjection';
 import { removeMovementBlock } from './effects';
 import { contentVersion, readBattleState } from './battle';
-import { acceptDungeonBattle, dungeonBattle, stepDungeon, type DungeonState } from './dungeon';
-import { isPlainRecord } from './validation';
+import { acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, stepDungeon, type DungeonState } from './dungeon';
+import { dungeonProgressStats } from './runStats';
+import { hasShape, isPlainRecord } from './validation';
 
-export function issuedEncounterEntry(entry: DungeonState, cells: readonly number[], candidateIds: readonly string[]) {
+export const reviveMage = { type: 'item', choice: { type: 'useItem', itemId: 'item:revive_kit', heroId: 'mage' } } as const;
+export type IssuedStep = number | typeof reviveMage;
+
+export function isMageRevival(input: unknown): input is typeof reviveMage {
+  return hasShape(input, ['type', 'choice']) && input.type === 'item' &&
+    hasShape(input.choice, ['type', 'itemId', 'heroId']) && input.choice.type === 'useItem' &&
+    input.choice.itemId === 'item:revive_kit' && input.choice.heroId === 'mage';
+}
+
+export function issuedEncounterEntry(entry: DungeonState, steps: readonly IssuedStep[], candidateIds: readonly string[]) {
   const actions = candidateIds.map(issuedFeatAction);
-  if (!actions.length || !entry.stats || entry.party.some(hero => hero.level > 2)) return null;
-  for (const destination of cells) {
-    const next = stepDungeon(entry, { id: entry.id, revision: entry.revision, depth: entry.depth, destination });
+  if (!actions.length || !entry.stats || entry.party.some(hero => hero.level > 3)) return null;
+  if (typeof steps[0] !== 'number') return null;
+  for (const destination of steps) {
+    if (typeof destination !== 'number' && (!isMageRevival(destination) || dungeonProgressStats(entry).battlesWon < 3)) return null;
+    const next = typeof destination === 'number'
+      ? stepDungeon(entry, { id: entry.id, revision: entry.revision, depth: entry.depth, destination })
+      : dungeonItem(entry, { ...dungeonBoundary(entry), ...destination.choice });
     if (!next.ok) return null;
     entry = next.state;
   }
@@ -24,7 +38,9 @@ export function issuedEncounterEntry(entry: DungeonState, cells: readonly number
     const { heroId, xp, hp } = selected;
     const projected = projectClassFeatHero({ heroId, xp, hp }, heroId, dungeonContent.catalog);
     if (!projected || projected.level !== selected.level || projected.maxHp !== selected.maxHp) return null;
-    if (action.kind !== 'frostSnare') {
+    // Level 3 saves must retain Dungeon's complete learned list. issuedDecision
+    // still admits only starting actions and the party's actual selections.
+    if (selected.level === 2 && action.kind !== 'frostSnare') {
       const learned = [...projected.initialAbilities, action.id].sort();
       entry = { ...entry, party: entry.party.map(hero => hero.heroId === heroId ? { ...hero, learned } : hero) };
     }

@@ -1,5 +1,8 @@
 import { assert, expect, it } from 'vitest';
+import { freshClassFeatLedger } from '../../src/domain/classFeatProgression';
+import { rankedDungeonFeatPolicy, rankedDungeonFeatsL10 } from '../../src/domain/rankedDungeonFeatPolicy';
 import { openIssuedDungeonCombat } from '../../src/app/issuedDungeonCombat';
+import { reviveMage } from '../../src/domain/issuedDungeonEncounter';
 import { dungeonProgressStats } from '../../src/domain/runStats';
 import type { Command } from '../../src/domain/types';
 import { replayIssuedFeatJournal } from '../../src/persistence/issuedFeatJournal';
@@ -11,7 +14,28 @@ import { pick, setupSecondWind } from './rankedDungeonReplayFixture';
 const suite = setupSecondWind();
 const ids = ['class-feat:mage:frost-snare', pick.candidateId, 'class-feat:ranger:mark-target'];
 
-it('earns and saves three distinct party feats and replays consecutive wins', async () => {
+// Floor two. Close on the hermit first, then take the southern route to the boss.
+const move = (unitId: number, x: number, y: number): Command => ({ type: 'move', unitId, to: { x, y } });
+const end = (unitId: number): Command => ({ type: 'endTurn', unitId });
+const attack = (unitId: number, abilityId: Extract<Command, { type: 'useAbility' }>['abilityId'], target: number): Command =>
+  ({ type: 'useAbility', unitId, abilityId, target: { unitId: target } });
+const missile = (target: number) => attack(3, 'ability:magic_missile', target);
+const strike = (target: number) => attack(1, 'ability:guarded_strike', target);
+const shot = (target: number) => attack(2, 'ability:high_shot', target);
+const floorTwoElite = [
+  move(3, 4, 7), missile(4), end(3), move(1, 5, 5), strike(4), end(1), move(2, 6, 5), shot(4), end(2),
+  missile(4), end(3), strike(4), end(1), shot(4), end(2),
+  missile(5), end(3), move(1, 7, 4), strike(5), end(1), attack(2, 'ability:basic_attack', 5), end(2), missile(5),
+];
+const melee = attack(2, 'ability:basic_attack', 4);
+const floorTwoBoss = [
+  shot(5), end(2), move(3, 7, 8), missile(5), end(3), strike(4), end(1),
+  shot(4), end(2), missile(4), end(3), move(1, 6, 7), strike(4), end(1),
+  melee, end(2), missile(4), end(3), strike(4), end(1),
+  melee, end(2), missile(4), end(3), strike(4), end(1), melee,
+];
+
+it('replays earned party feats, Mage revivals and two floor bosses through the first Tier 4 offers', async () => {
   const { resume, bytes, key, state } = suite.scenario();
   const { runId, playerId } = suite.fixture;
   expect(state.party.map(hero => hero.xp)).toEqual([70, 70, 70]);
@@ -34,7 +58,7 @@ it('earns and saves three distinct party feats and replays consecutive wins', as
   selected.chunks.at(-1)!.inputs[0] = picks[0];
   expect(replayIssuedFeatJournal(JSON.stringify(selected), playerId, 3)).toBeNull();
 
-  const [,, pickup,, path, elite, loot, normalPath, normal] = opening.inputs;
+  const [,, pickup,, path, elite, loot, normalPath, normal, kit,, bossPath, boss, reward,,, stairs, secondPath] = opening.inputs;
   // Keep Second Wind, then snare and mark the turtle. Mage survives to cast a second missile.
   const partyElite = [
     ...(elite.decisions as Command[]).slice(0, 21), ...mageElite.slice(20, 24), rangerElite[23],
@@ -43,11 +67,24 @@ it('earns and saves three distinct party feats and replays consecutive wins', as
   const encounters = [
     { cells: [...pickup.cells!, ...path.cells!], decisions: partyElite, wins: 2, xp: [125, 125, 125] },
     { cells: [...loot.cells!, ...normalPath.cells!], decisions: normal.decisions as Command[], wins: 3, xp: [155, 155, 125] },
+    { cells: [...kit.cells!, reviveMage, ...bossPath.cells!], decisions: boss.decisions as Command[], wins: 4, xp: [245, 245, 125] },
+    { cells: [...reward.cells!, reviveMage, ...stairs.cells!, ...secondPath.cells!],
+      decisions: floorTwoElite, wins: 5, xp: [300, 300, 180] },
+    { cells: [127, 151, 150, 149, 173, 197, 221, 245, 269, 293, 317, 341, 365, 389, 413, 437, 461, 485, 509, 510, 511, 512],
+      decisions: floorTwoBoss, wins: 6, xp: [390, 390, 270] },
   ];
+  const policy = rankedDungeonFeatPolicy(rankedDungeonFeatsL10);
+  assert(policy);
   for (const { cells, decisions, wins, xp } of encounters) {
     const before = new Map(bytes);
+    if (wins === 4 || wins === 5) {
+      expect(openIssuedDungeonCombat(session, cells.filter(step => step !== reviveMage))).toBeNull();
+    }
     const combat = openIssuedDungeonCombat(session, cells);
     assert(combat);
+    if (wins === 4) expect(combat.state.units.some(unit => unit.defId === 'maw_of_the_fen')).toBe(true);
+    if (wins === 6) expect(combat.state.units.some(unit => unit.defId === 'hollow_matriarch_boss')).toBe(true);
+    if (wins === 4 || wins === 5) expect(combat.state.units.find(u => u.defId === 'mage')?.hp).toBe(5);
     const used: string[] = [];
     for (const command of decisions) {
       while (combat.active.side === 'enemy') assert(combat.act());
@@ -64,7 +101,16 @@ it('earns and saves three distinct party feats and replays consecutive wins', as
       } else continue;
       used.push(command.abilityId);
     }
-    if (wins === 2) expect(used).toEqual(['ability:second_wind', 'ability:frost_snare', 'ability:mark_target']);
+    if (wins === 2) {
+      expect(used).toEqual(['ability:second_wind', 'ability:frost_snare', 'ability:mark_target']);
+      const events = combat.events;
+      const consumed = events.findIndex(event => event.type === 'markConsumed');
+      expect(events.filter(event => event.type === 'markConsumed')).toEqual([{ type: 'markConsumed', unitId: 5, sourceId: 2 }]);
+      expect(events[consumed - 1]).toMatchObject({
+        type: 'attackRolled', unitId: 1, targetId: 5, natural: 18, bonus: 4, total: 22,
+        bonusBreakdown: { baseAccuracy: 4, modifiers: [{ kind: 'guardedStrike', amount: -2 }, { kind: 'mark', amount: 2 }] },
+      });
+    }
     expect(bytes).toEqual(before);
     expect(combat.state.outcome).toBe('playerWin');
     expect(await combat.finish()).toBe('saved');
@@ -72,11 +118,25 @@ it('earns and saves three distinct party feats and replays consecutive wins', as
     expect(dungeonProgressStats(saved).battlesWon).toBe(wins);
     expect(saved.party.map(hero => hero.xp)).toEqual(xp);
     if (wins === 2) expect(saved.floors[0].loot?.at(-1)).toMatchObject({ cell: 267, remaining: 1 });
-    else expect(saved.party.find(hero => hero.heroId === 'mage')?.hp).toBe(0);
+    expect(saved.depth).toBe(wins >= 5 ? 2 : 1);
+    if (wins === 4) expect(saved.party.map(hero => hero.level)).toEqual([3, 3, 2]);
+    if (wins === 5) expect(saved.party.map(hero => hero.level)).toEqual([3, 3, 3]);
+    if (wins === 6) expect(saved.party.map(hero => hero.level)).toEqual([4, 4, 3]);
+    if (wins === 3 || wins === 4) expect(saved.party.find(hero => hero.heroId === 'mage')?.hp).toBe(0);
     session.dispose();
     session = resume();
     expect(session.snapshot).toEqual(saved);
     expect(session.issuedCandidates).toEqual(ids);
-    expect(replayIssuedFeatJournal(bytes.get(key)!, playerId, 3)?.state).toEqual(saved);
+    const replay = replayIssuedFeatJournal(bytes.get(key)!, playerId, 3);
+    assert(replay);
+    expect(replay.state).toEqual(saved);
+    expect(replay.candidateIds).toEqual(ids);
+    for (const { heroId, xp } of replay.state.party) {
+      const candidateId = replay.candidateIds.find(id => id.startsWith(`class-feat:${heroId}:`));
+      const view = policy.offers({ ...freshClassFeatLedger(heroId), xp, picks: [{ earnedTier: 2, candidateId }] });
+      if (wins === 6 && heroId !== 'mage') expect(view).toMatchObject({ pending: 1, offer: { earnedTier: 4 } });
+      else expect(view).toEqual({ pending: 0, offer: null });
+    }
   }
+  expect(openIssuedDungeonCombat(session, [512, 513, 514])).toBeNull();
 }, 60_000);
