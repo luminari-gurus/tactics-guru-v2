@@ -338,12 +338,15 @@ export function replayFirstRankedVictory(...args: Parameters<typeof replayFirstR
   return replayFirstRankedProgress(...args)?.dungeon ?? null;
 }
 
+// First victory plus five continuations, ending at the qualified party's first Tier 4 threshold.
+export const issuedBattleLimit = 6;
+
 /** Internal synthetic continuation. Retain the first battle's stats index and command budget. */
 export function replayIssuedRankedCombat(progress: RankedDungeonReplayProgress,
   encounter: NonNullable<ReturnType<typeof issuedEncounterEntry>>, decisions: readonly unknown[]) {
   const { source, entry, accept } = encounter;
   const index = progress.battles.length;
-  if (!entry.activeBattle || index < 1 || index > 2 || !decisions.length) return null;
+  if (!entry.activeBattle || index < 1 || index >= issuedBattleLimit || !decisions.length) return null;
   progress.dungeon = entry;
   while (progress.battles.length === index) {
     if (advanceReplayCombat(progress, source, decisions, accept)) return null;
