@@ -36,7 +36,7 @@ const floorTwoBoss = [
   melee, end(2), missile(4), end(3), strike(4), end(1), melee,
 ];
 
-it('replays earned party feats, Mage revivals and two floor bosses through the floor-three elite', async () => {
+it('replays earned party feats, Mage revivals and two floor bosses through the Mage Tier 4 pick', async () => {
   const { resume, bytes, key, state } = suite.scenario();
   const { runId, playerId } = suite.fixture;
   expect(state.party.map(hero => hero.xp)).toEqual([70, 70, 70]);
@@ -317,4 +317,66 @@ it('replays earned party feats, Mage revivals and two floor bosses through the f
   expect(session.issuedMageOffer).toBeNull();
   expect(replay.appendChoice(3, 'class-feat:mage:scorching-ray')).toBeNull();
   expect(bytes).toEqual(committed);
+
+  // Reach the roaming patrol. Finish the blast adept before it can hit the 1 HP Mage.
+  const patrolPath = [173, 201, 229, 257, 285, 313, 341, 369, 397, 425, 453, 452, 480, 508, 536, 564, 592];
+  const ninth = openIssuedDungeonCombat(session, patrolPath);
+  assert(ninth);
+  const patrolCommands = [
+    move(3, 4, 9), missile(4), end(3), move(1, 5, 5), power(4), end(1), move(2, 8, 9), shot(5), end(2),
+    missile(5), end(3), power(6), end(1), end(2), move(3, 4, 7), missile(6), end(3), power(6),
+  ];
+  for (const command of patrolCommands) {
+    while (ninth.active.side === 'enemy') assert(ninth.act());
+    assert(ninth.act(command), JSON.stringify(command));
+  }
+  expect(ninth.state.outcome).toBe('playerWin');
+  expect(ninth.state.units.find(u => u.defId === 'mage')?.hp).toBe(1);
+  expect(bytes).toEqual(committed);
+  expect(await ninth.finish()).toBe('saved');
+  const won = session.snapshot;
+  expect(won.depth).toBe(3);
+  expect(clearedDungeonSlots(currentFloor(won))).toEqual([0, 1]);
+  expect(won.party.map(hero => hero.xp)).toEqual([505, 505, 385]);
+  expect(won.party.map(hero => hero.level)).toEqual([4, 4, 4]);
+  expect(JSON.parse(bytes.get(key)!).chunks.slice(chunks.length).flatMap((chunk: { inputs: unknown[] }) => chunk.inputs)).toEqual([
+    ...patrolPath.map(destination => ({ type: 'walk', destination })),
+    ...patrolCommands.map(decision => ({ type: 'combat', decision })),
+  ]);
+  expect(dungeonProgressStats(won).battlesWon).toBe(9);
+  const settled = new Map(bytes);
+  expect(await ninth.finish()).toBe('refused');
+  session.dispose();
+  ({ session, replay } = reload());
+  expect(session.snapshot).toEqual(won);
+  expect(replay.state).toEqual(won);
+  expect(replay.candidateIds).toEqual(allPicks);
+  expect(bytes).toEqual(settled);
+
+  const choice = { heroId: 'mage', earnedTier: 4, candidateId: 'class-feat:mage:scorching-ray' } as const;
+  const promoted = replay.state.party.find(hero => hero.heroId === 'mage');
+  assert(promoted && promoted.xp >= CLASS_FEAT_XP_THRESHOLDS[3]);
+  const ledger = { ...freshClassFeatLedger('mage'), xp: promoted.xp,
+    picks: [{ earnedTier: 2, candidateId: ids[0] }] };
+  expect(policy.choose(ledger, choice).ok).toBe(true);
+  expect(session.issuedMageOffer).toEqual(policy.offers(ledger)?.offer);
+  expect(session.issuedMageOffer?.earnedTier).toBe(4);
+  expect(session.issuedMageOffer?.options.map(option => option.id)).toEqual([
+    'class-feat:mage:shield', choice.candidateId, 'class-feat:mage:false-life',
+  ]);
+  expect(session.issuedFighterOffer).toBeNull();
+  expect(session.issuedRangerOffer).toBeNull();
+  expect(await session.confirmIssuedFeat(runId, won.revision, choice.candidateId)).toBe('saved');
+  session.dispose();
+  ({ session, replay } = reload());
+  expect(session.snapshot).toEqual({ ...won, revision: won.revision + 1 });
+  expect(replay.state).toEqual(session.snapshot);
+  expect(session.issuedCandidates).toEqual([...allPicks, choice.candidateId]);
+  expect(replay.candidateIds).toEqual(session.issuedCandidates);
+  expect(JSON.parse(bytes.get(key)!).chunks.at(-1).inputs).toEqual([{ type: 'feat', ...choice }]);
+  expect(session.issuedMageOffer).toBeNull();
+  expect(replay.appendChoice(3, 'class-feat:mage:false-life')).toBeNull();
+  const final = new Map(bytes);
+  expect(await session.confirmIssuedFeat(runId, session.snapshot.revision, choice.candidateId)).toBe('stale');
+  expect(bytes).toEqual(final);
 }, 60_000);

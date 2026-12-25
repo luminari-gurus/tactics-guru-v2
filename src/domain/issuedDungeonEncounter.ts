@@ -10,7 +10,8 @@ import { dungeonProgressStats } from './runStats';
 import { hasShape, isPlainRecord } from './validation';
 
 export const tierFourCheckpoint = 6;
-export const issuedBattleLimit = tierFourCheckpoint + 2;
+export const mageTierFourCheckpoint = tierFourCheckpoint + 3;
+export const issuedBattleLimit = mageTierFourCheckpoint;
 export const reviveMage = { type: 'item', choice: { type: 'useItem', itemId: 'item:revive_kit', heroId: 'mage' } } as const;
 export type IssuedStep = number | typeof reviveMage;
 
