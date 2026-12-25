@@ -278,9 +278,11 @@ use `npm run test:verification`, discovery comparisons and affected browser suit
 It is an execution command, not automatic acceptance of its reports: retain all
 skips, engine/mode limits and performance findings under the policy above.
 
-Root preview uses the ordinary build. For prefix checks:
+Direct prefix checks use the ordinary `dist/` directory. Clear the internal
+aggregate flag first so preview cannot select a stale isolated bundle.
 
 ```sh
+unset PLAYWRIGHT_VERIFY_PREFIX
 npm run build -- --base=/prototype/
 PLAYWRIGHT_BASE_PATH=/prototype/ npx --no-install playwright test -c playwright.prefix-assets.config.ts
 PLAYWRIGHT_BASE_PATH=/prototype/ PLAYWRIGHT_SERVER_MODE=dev npx --no-install playwright test -c playwright.prefix-assets.config.ts
@@ -289,7 +291,8 @@ PLAYWRIGHT_SERVER_MODE=dev npx --no-install playwright test -c playwright.regres
 npm run build
 ```
 
-These environment assignments use POSIX shell syntax. In PowerShell, set the same
+These environment assignments use POSIX shell syntax. In PowerShell, clear
+`$env:PLAYWRIGHT_VERIFY_PREFIX` with `$env:PLAYWRIGHT_VERIFY_PREFIX = $null`, then set the same
 `$env:NAME` values for that invocation and remove them afterward. Clear mode/base
 and telemetry overrides before changing suites. Preserve separate reports before
 Playwright clears its default output root; retain evidence outside `test-results/`

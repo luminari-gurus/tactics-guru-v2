@@ -138,7 +138,7 @@ test('parallel transfer restores only identical public assets and verifies every
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('failed prerequisites block only consumers; prefix failure still restores root', async () => {
+test('failed prerequisites block only consumers and prefix failure still runs dev and isolated cleanup', async () => {
   const rows = definitions().find(job => job.id === 'prefix-assets').stages;
   const prerequisites = preparationIds.map(id => ({ id, status: 'passed' }));
   const executed = [];
