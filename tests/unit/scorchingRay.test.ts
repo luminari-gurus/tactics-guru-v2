@@ -1,4 +1,4 @@
-import { assert, expect, it } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import type { ContentCatalog, MapRecord } from '../../src/content/types';
 import { contentVersion, readBattleState } from '../../src/domain/battle';
 import { admitClassFeatCombatOption, projectClassFeatBattle } from '../../src/domain/classFeatBattle';
@@ -13,9 +13,13 @@ import { SCORCHING_RAY, SCORCHING_RAY_CANDIDATE, scopedScorchingRayProfile } fro
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
 import { abilityPresentation } from '../../src/phaser/abilityPresentation';
+import { BoardRenderer } from '../../src/phaser/BoardRenderer';
 import { combatPresentationTiming } from '../../src/phaser/combatPace';
 import { previewText } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
+
+vi.mock('phaser', () => ({ default: {} }));
+vi.mock('../../src/ui/combatPacePreference', () => ({ readCombatPacePreference: () => 'normal' }));
 
 const scope={mode:'local-dungeon',policy:CLASS_FEAT_PROGRESSION_VERSION,runId:'scorching-ray-mechanics'} as const;
 const grant={...scope,revision:4,checkpoint:'reviewed-scorching-ray'};
@@ -214,6 +218,64 @@ it('keeps a named stationary Scorching Ray result in the reduced-motion hold',()
   const timing=combatPresentationTiming({kind:signature?'signature':'feedback',signatureKind:signature?.kind,hasFeedback:feedback.length>0},'normal',true);
   expect(timing).toMatchObject({kind:'signature',reducedMotion:true,durationMs:1600});
   expect(feedback).toEqual([{unitId:4,kind:'result',text:'Scorching Ray · Miss'}]);
+});
+
+it('cancels a visible Ray result during the post-impact hold and ignores late completion', async () => {
+  const catalog = selected();
+  const before = { ...begin(catalog).mage, rng: seededFace(1) };
+  const { state: after, events } = use(before, ray, catalog);
+  const present = vi.fn(), stop = vi.fn();
+  const label = {
+    scene: {}, destroy: vi.fn(), setResolution() { return this; }, setOrigin() { return this; },
+    setDepth() { return this; }, setVisible: vi.fn().mockReturnThis(),
+  };
+  const graphics = { scene: {}, destroy: vi.fn(), clear: vi.fn(), setDepth() { return this; } };
+  type TweenConfig = {
+    targets: { progress: number }; duration: number; completeDelay: number;
+    onUpdate(): void; onComplete(): void;
+  };
+  const add = vi.fn((_config: TweenConfig) => ({ stop }));
+  const renderer: BoardRenderer = Object.assign(Object.create(BoardRenderer.prototype), {
+    catalog, present, reducedMotion: { matches: false }, view: { scale: 1 },
+    scene: { add: { text: () => label, graphics: () => graphics }, tweens: { add } },
+    root: { scene: {}, add: vi.fn(), sort: vi.fn() },
+    byCell: new Map(catalog.maps[mapId].cells.map(cell => [`${cell.x},${cell.y}`, cell])),
+    images: new Map(before.units.map(u => [u.id, { displayHeight: 64 }])),
+    effectLabels: [], layoutFeedback: vi.fn(), publish: vi.fn(),
+    feedbackBounds: () => [], criticalImpactReport: () => [],
+  });
+
+  const playback = renderer.animate(before, after, events);
+  const completed = vi.fn();
+  const done = playback.done.then(completed);
+  const [tween] = add.mock.calls[0];
+  expect(tween).toMatchObject({ duration: 560, completeDelay: 900 });
+  // Phaser delivers the last update before waiting out completeDelay.
+  vi.stubGlobal('document', { querySelector: () => ({ dataset: { battleReport: '{}' } }) });
+  try {
+    tween.targets.progress = 1;
+    tween.onUpdate();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  await Promise.resolve();
+  expect(completed).not.toHaveBeenCalled();
+  expect(label.setVisible).toHaveBeenLastCalledWith(true);
+  expect(label.destroy).not.toHaveBeenCalled();
+  expect(present).toHaveBeenCalledTimes(1);
+
+  playback.cancel();
+  await done;
+  expect(stop).toHaveBeenCalled();
+  expect(label.destroy).toHaveBeenCalled();
+  expect(graphics.destroy).toHaveBeenCalled();
+  expect(present).toHaveBeenLastCalledWith(after, [], null);
+  playback.cancel();
+  tween.onComplete();
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(label.destroy).toHaveBeenCalledTimes(1);
+  expect(graphics.destroy).toHaveBeenCalledTimes(1);
+  expect(present).toHaveBeenCalledTimes(2);
 });
 
 it('rejects damage RNG exhaustion atomically, but a legal miss needs only the d20',()=>{
