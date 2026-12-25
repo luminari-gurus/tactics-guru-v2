@@ -194,6 +194,13 @@ it.each([[1,'miss'],[7,'miss'],[12,'hit'],[20,'critical']] as const)('uses one o
   expect(accepted.events.filter(e=>e.type==='damaged')).toEqual(expected?[{type:'damaged',unitId:4,damage:expected,hp:60-expected}]:[]);
   const {signature,feedback}=abilityPresentation(accepted.events,catalog);
   expect(signature).toEqual({kind:'scorching_ray',actorId:3,targetId:4,missed:result==='miss',guarded:false});
+  const presentation={kind:'signature',signatureKind:signature!.kind,hasFeedback:feedback.length>0} as const;
+  for(const pace of ['normal','fast'] as const){
+    const timing=combatPresentationTiming(presentation,pace,false);
+    expect(timing.durationMs-timing.resultHoldMs!).toBe(pace==='normal'?560:280);
+    expect(timing.resultHoldMs).toBe(pace==='normal'?900:450);
+    expect(combatPresentationTiming(presentation,pace,true).durationMs).toBe(pace==='normal'?1600:800);
+  }
   const label={hit:'Hit',critical:'Critical',miss:'Miss'}[result];
   expect(feedback).toEqual([{unitId:4,kind:'result',text:`Scorching Ray · ${label}${expected?` · −${expected}`:''}`}]);
   expect(unit(accepted.state,4)).not.toHaveProperty('markedBy');
@@ -204,8 +211,8 @@ it('keeps a named stationary Scorching Ray result in the reduced-motion hold',()
   const catalog=selected(), {mage}=begin(catalog);
   const {events}=use({...mage,rng:seededFace(1)},ray,catalog);
   const {signature,feedback}=abilityPresentation(events,catalog);
-  const timing=combatPresentationTiming({kind:signature?'signature':'feedback',hasFeedback:feedback.length>0},'normal',true);
-  expect(timing).toMatchObject({kind:'signature',reducedMotion:true,durationMs:180});
+  const timing=combatPresentationTiming({kind:signature?'signature':'feedback',signatureKind:signature?.kind,hasFeedback:feedback.length>0},'normal',true);
+  expect(timing).toMatchObject({kind:'signature',reducedMotion:true,durationMs:1600});
   expect(feedback).toEqual([{unitId:4,kind:'result',text:'Scorching Ray · Miss'}]);
 });
 
