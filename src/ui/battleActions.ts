@@ -252,9 +252,9 @@ export function movementLeft({active,catalog,state}:BattleSession) {
 
 /** Null means Wait can end the player turn immediately. */
 export function waitPrompt(session:BattleSession):string|null {
-  const {hasActed,hasMoved,haste}=session.active;
+  const {hasActed}=session.active;
   const canMove=movementLeft(session);
-  const strike=!hasMoved && haste==='strikeReady';
+  const strike=legalHasteStrike(session);
   const hazard=terrainEndTurnWarning(session);
 
   let remaining='';

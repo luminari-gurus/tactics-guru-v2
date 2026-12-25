@@ -200,6 +200,18 @@ it('a boxed-in unit keeps its turn while its Haste strike is ready',()=>{
   expect(waitPrompt(struck)).toBeNull();
 });
 
+it('Wait offers only movement when Cleave defeats both Haste strike targets',()=>{
+  const {initial,catalog}=fixture(3,authored({foe:1}),{},true);
+  const first=nextTurn(use(until(initial,3,catalog),cast(),catalog).state,1,catalog);
+  const session=new BattleSession(catalog,use(first,basic(),catalog).state,3,undefined,true);
+  expect(unit(session.state,4).hp).toBe(0);
+  expect(unit(session.state,5).hp).toBe(0);
+  expect(session.active.haste).toBe('strikeReady');
+  expect(legalHasteStrike(session)).toBe(false);
+  expect(waitPrompt(session)).toBe('This unit still has movement. End turn anyway?');
+  expect(turnSpent(session)).toBe(false);
+});
+
 it('only an explicit basic strike can consume unused movement, even on a miss; replays exactly',()=>{
   const {initial,catalog}=fixture(1),log:Command[]=[];
   const pending=use(until(initial,3,catalog,log),cast(),catalog,log).state;
