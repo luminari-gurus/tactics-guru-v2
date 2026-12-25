@@ -39,23 +39,33 @@ it('replays earned party feats, Mage revivals and two floor bosses through earne
   const { resume, bytes, key, state } = suite.scenario();
   const { runId, playerId } = suite.fixture;
   expect(state.party.map(hero => hero.xp)).toEqual([70, 70, 70]);
-  // Continue already runs the full canonical replay. Inspect that fresh result
-  // for the exact stored bytes, owner and clock instead of replaying twice.
+  // Saving reattaches the committed journal and runs canonical replay. Reuse
+  // that result only for the next identical Continue in this scenario.
+  const observe = vi.fn(replayIssuedFeatJournal);
   function reload() {
-    const observe = vi.fn(replayIssuedFeatJournal);
+    const savedArgs = observe.mock.lastCall;
+    const saved = observe.mock.results.at(-1);
+    assert(savedArgs && saved?.type === 'return' && saved.value);
+    expect(savedArgs).toEqual([bytes.get(key), playerId, 3]);
+    observe.mockClear();
+    observe.mockImplementationOnce((text, owner, now) =>
+      text === savedArgs[0] && owner === savedArgs[1] && now === savedArgs[2]
+        ? saved.value : replayIssuedFeatJournal(text, owner, now));
     const session = resume(observe);
     expect(observe.mock.lastCall).toEqual([bytes.get(key), playerId, 3]);
     const result = observe.mock.results.at(-1);
     assert(result?.type === 'return' && result.value);
+    expect(result.value).toBe(saved.value);
+    observe.mockClear();
     return { session, replay: result.value };
   }
-  let session = resume();
+  let session = resume(observe);
   for (const [index, id] of ids.entries()) {
     const offers = [session.issuedMageOffer, session.issuedFighterOffer, session.issuedRangerOffer];
     expect(offers[index]?.options.some(option => option.id === id)).toBe(true);
     expect(await session.confirmIssuedFeat(runId, session.snapshot.revision, id)).toBe('saved');
     session.dispose();
-    session = resume();
+    session = reload().session;
     expect(session.issuedCandidates).toEqual(ids.slice(0, index + 1));
     const paired = new Map(bytes);
     expect(await session.confirmIssuedFeat(runId, session.snapshot.revision, id)).toBe('stale');
