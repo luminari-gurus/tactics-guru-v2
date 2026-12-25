@@ -930,6 +930,22 @@ test('depth 8 saved floor renders and accepts a step after reload', async ({page
  }
  await page.setViewportSize({width:320,height:740});
  await assertLayout();
+ const enlargedGlyphs=await page.evaluate(()=>{
+  const root=document.documentElement,previous=root.style.fontSize;
+  root.style.fontSize='200%';
+  const buttons=[...document.querySelectorAll<HTMLElement>('.dungeon-directions button')];
+  const glyphs=buttons.flatMap(button=>{
+   const box=button.getBoundingClientRect();
+   return [...button.querySelectorAll('span')].map(span=>{
+    const glyph=span.getBoundingClientRect();
+    return {id:button.id,spill:Math.max(box.left-glyph.left,box.top-glyph.top,glyph.right-box.right,glyph.bottom-box.bottom)};
+   });
+  });
+  root.style.fontSize=previous;
+  return {count:glyphs.length,outside:glyphs.filter(glyph=>glyph.spill>.1)};
+ });
+ expect(enlargedGlyphs.count).toBe(8);
+ expect(enlargedGlyphs.outside,'Enlarged text must keep each compass arrow and letter on its button').toEqual([]);
  if(isMobile&&browserName==='chromium'){
   const beforeSwipe=await dungeonSnapshot(page),geometry=await dungeonMovementGeometry(page);
   const swipe=await map.evaluate(grid=>{

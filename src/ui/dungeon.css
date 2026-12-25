@@ -245,8 +245,8 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
 #dungeon-screen .dungeon-directions button { --rise: 3px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 44px; height: 64px; min-width: 44px; min-height: 44px; margin: 0; padding: 0; justify-self: center; align-self: center; }
 #dungeon-screen .dungeon-directions button:enabled { --side: var(--tide-bright); }
 #dungeon-screen .dungeon-directions button:disabled { --rise: 0px; }
-#dungeon-screen .dungeon-directions button span { font-size: .85rem; line-height: 1; pointer-events: none; }
-#dungeon-screen .dungeon-directions button .dungeon-direction-arrow { font: 700 1.4rem/1 var(--font-plain); }
+#dungeon-screen .dungeon-directions button span { font-size: min(.85rem, 14px); line-height: 1; pointer-events: none; }
+#dungeon-screen .dungeon-directions button .dungeon-direction-arrow { font: 700 min(1.4rem, 23px)/1 var(--font-plain); }
 #dungeon-screen .dungeon-directions #dungeon-step-north, #dungeon-screen .dungeon-directions #dungeon-step-south { width: 64px; height: 44px; }
 #dungeon-step-north { grid-area: 1 / 2; }
 #dungeon-step-east { grid-area: 2 / 3; }
