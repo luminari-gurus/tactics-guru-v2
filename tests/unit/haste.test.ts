@@ -17,7 +17,7 @@ import { MAGE_SHIELD, MAGE_SHIELD_CANDIDATE } from '../../src/domain/mageShield'
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
 import type { BattleState, Command } from '../../src/domain/types';
 import { enemyThreats } from '../../src/domain/threat';
-import { actionCommand, actionTargets, legalHasteStrike, movementLeft, ownedAbilities, turnSpent } from '../../src/ui/battleActions';
+import { actionCommand, actionTargets, legalHasteStrike, movementLeft, ownedAbilities, turnSpent, waitPrompt } from '../../src/ui/battleActions';
 import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
 import { battleUnitTargetOptions, hasteBattleStatus, previewText, unitFeedback } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
@@ -192,9 +192,12 @@ it('a boxed-in unit keeps its turn while its Haste strike is ready',()=>{
   expect(ready.active).toMatchObject({id:1,haste:'strikeReady',hasActed:true,hasMoved:false});
   expect(movementLeft(ready)).toBe(false);
   expect(turnSpent(ready)).toBe(false);
+  expect(waitPrompt(ready)).toBe('This unit can still make a Haste strike. End turn anyway?');
+  expect(legalHasteStrike(ready)).toBe(true);
   const struck=new BattleSession(catalog,use(ready.state,strike(),catalog).state,1,undefined,true);
   expect(struck.active).toMatchObject({id:1,hasActed:true,hasMoved:true});
   expect(turnSpent(struck)).toBe(true);
+  expect(waitPrompt(struck)).toBeNull();
 });
 
 it('only an explicit basic strike can consume unused movement, even on a miss; replays exactly',()=>{
@@ -209,6 +212,7 @@ it('only an explicit basic strike can consume unused movement, even on a miss; r
   expect(dispatch(ready,basic(),catalog)).toEqual({ok:false,reason:'alreadyActed'});
   expect(dispatch(ready,{...strike(),abilityId:'ability:guarded_strike'},catalog)).toEqual({ok:false,reason:'malformedCommand'});
   const session=new BattleSession(catalog,ready,ready.seed,undefined,true);
+  expect(waitPrompt(session)).toContain('move or make a Haste strike');
   expect(session.prepare(strike()).ok).toBe(true);
   session.cancel();
   expect(session.confirm()).toBeNull();
