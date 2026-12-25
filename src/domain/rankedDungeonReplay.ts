@@ -3,7 +3,7 @@ import { HERO_PROGRESSION } from '../content/progression';
 import { planEnemyTurn } from './ai';
 import { RNG_VERSION, RULES_VERSION } from './constants';
 import { hashJson } from './contentIdentity';
-import type { issuedEncounterEntry } from './issuedDungeonEncounter';
+import { tierFourCheckpoint, type issuedEncounterEntry } from './issuedDungeonEncounter';
 import { acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshRankedDungeon, stepDungeon,
   type DungeonItemCommand, type DungeonState } from './dungeon';
 import { decodeDungeon, encodeDungeon, utf8Bytes } from './dungeonSaveEnvelope';
@@ -338,8 +338,8 @@ export function replayFirstRankedVictory(...args: Parameters<typeof replayFirstR
   return replayFirstRankedProgress(...args)?.dungeon ?? null;
 }
 
-// First victory plus five continuations, ending at the qualified party's first Tier 4 threshold.
-export const issuedBattleLimit = 6;
+// Include one battle with the first earned Tier 4 actions.
+export const issuedBattleLimit = tierFourCheckpoint + 1;
 
 /** Internal synthetic continuation. Retain the first battle's stats index and command budget. */
 export function replayIssuedRankedCombat(progress: RankedDungeonReplayProgress,

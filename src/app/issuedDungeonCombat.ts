@@ -10,11 +10,11 @@ import type { DungeonSession } from './DungeonSession';
 // encounter can advance them. The earlier local prefix remains read-only.
 function encounter(session: DungeonSession, steps: readonly IssuedStep[]) {
   const pick = session.issuedFeatReview?.pick;
-  if (!pick || pick.earnedTier !== 2 || !steps.length || steps.length > rankedDungeonReplayLimits.inputs) return null;
+  if (!pick || !steps.length || steps.length > rankedDungeonReplayLimits.inputs) return null;
   const checkpoint = session.snapshot;
   const wins = dungeonProgressStats(checkpoint).battlesWon;
   const ids = session.issuedCandidates;
-  if (wins >= issuedBattleLimit || (wins >= 2 && ids.length !== 3) ||
+  if (wins >= issuedBattleLimit ||
       (wins === 0 && checkpoint.party.some(hero => hero.level !== (hero.heroId === 'fighter' ? 2 : 1)))) return null;
   const entry = issuedEncounterEntry(checkpoint, steps, ids);
   return entry && { ...entry, pick, ids };
