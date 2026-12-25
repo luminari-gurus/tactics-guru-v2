@@ -36,8 +36,9 @@ export function issuedDungeonFeatPicker(session: DungeonSession, dialogs: Battle
     issuedDungeon: true,
     learnedLabel(hero) {
       const pick = session.issuedFeatReview?.pick;
-      const candidate = pick && classFeatCandidates.find(option => option.heroId === hero && option.id === pick.candidateId);
-      return candidate ? `Tier 2 feat: ${candidate.name}` : null;
+      if (!pick) return null;
+      const candidate = classFeatCandidates.find(option => option.heroId === hero && option.id === pick.candidateId);
+      return candidate ? `Tier ${pick.earnedTier} feat: ${candidate.name}` : null;
     },
     read() {
       const offer = current('fighter');
