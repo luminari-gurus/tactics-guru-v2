@@ -227,7 +227,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
             change.onclick = event => {
               event.preventDefault();
               const modal = element('dialog');
-              modal.className = 'menu-dialog';
+              modal.className = 'menu-dialog terrain';
               modal.setAttribute('aria-labelledby', 'change-alias-title');
               const title = element('h3', 'Change alias');
               title.id = 'change-alias-title';
