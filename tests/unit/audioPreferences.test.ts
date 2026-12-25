@@ -5,7 +5,7 @@ import { floorMusic } from '../../src/ui/dungeonMusic';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('only explicit opt-in enables each channel, and failed writes retain tab control', () => {
+it('each channel is on until turned off, and failed writes retain tab control', () => {
   const store = () => {
     const values = new Map<string,string>();
     return {getItem: (key:string) => values.get(key), setItem: (key:string,value:string) => values.set(key,value),
@@ -14,10 +14,9 @@ it('only explicit opt-in enables each channel, and failed writes retain tab cont
   const local = store();
   vi.stubGlobal('localStorage',local);
   vi.stubGlobal('sessionStorage',store());
-  local.setItem('tactics-guru:audio:music','true');
-  expect(audioEnabled('music')).toBe(false);
-  expect(audioEnabled('sfx')).toBe(false);
-  expect(setAudioEnabled('music',true)).toBe('');
+  expect(audioEnabled('music')).toBe(true);
+  expect(audioEnabled('sfx')).toBe(true);
+  expect(setAudioEnabled('sfx',false)).toBe('');
   expect(audioEnabled('music')).toBe(true);
   expect(audioEnabled('sfx')).toBe(false);
   vi.stubGlobal('localStorage',{...local, setItem: () => { throw Error('quota'); }});
@@ -28,6 +27,7 @@ it('only explicit opt-in enables each channel, and failed writes retain tab cont
   expect(audioEnabled('music')).toBe(true);
   vi.stubGlobal('sessionStorage',undefined);
   vi.stubGlobal('localStorage',undefined);
+  expect(audioEnabled('music')).toBe(true);
   expect(setAudioEnabled('music',false)).toMatch(/only on this page/);
   expect(audioEnabled('music')).toBe(false);
 });

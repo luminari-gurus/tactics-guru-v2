@@ -17,7 +17,7 @@ for (const backend of ['Web Audio', 'HTML5']) {
   await page.goto('./dungeon');
   const music = page.locator('#dungeon-screen audio');
   await expect(music).toHaveCount(0);
-  await page.getByRole('button',{name:'Enable music'}).click();
+  await page.locator('#dungeon-title').click();
   await expect(page.locator('#dungeon-music-status')).toHaveText('Music playing');
   const src = await music.getAttribute('src');
   expect(new URL(src!,baseURL).pathname.startsWith(new URL(baseURL!).pathname+'audio/music/')).toBe(true);
@@ -26,7 +26,8 @@ for (const backend of ['Web Audio', 'HTML5']) {
   await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
   expect(await voice!.evaluate(node => (node as HTMLAudioElement).paused && !node.isConnected)).toBe(true);
   await expect.poll(() => page.evaluate(() => window.fitDiagnostics().battleAudio!.load)).toBe('ready');
-  await (await battleTool(page, '#battle-sound')).click();
+  // HTML5 media needs its own gesture once loaded; Web Audio is already unlocked.
+  if (backend === 'HTML5') await (await battleTool(page, '#battle-sound-retry')).click();
   await expect.poll(() => page.evaluate(() => window.fitDiagnostics().battleAudio!.status)).toBe('ready');
   await page.locator('#battle-move').click();
   await page.locator('#battle-target').selectOption({ index: 1 });
