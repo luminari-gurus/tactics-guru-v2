@@ -143,6 +143,12 @@ export class DungeonSession {
         !this.storage?.matchesRankedPrimary(this.expectedPrimary)) return null;
     return this.ranked?.issuedFeatPolicy(this.current) ?? null;
   }
+  get issuedCandidates() {
+    return this.issuedFeatPolicy ? this.ranked?.issuedCandidates(this.current) ?? [] : [];
+  }
+  get issuedFighterOffer() {
+    return this.issuedFeatPolicy ? this.ranked?.issuedFighterOffer(this.current) ?? null : null;
+  }
   get issuedRangerOffer() {
     return this.ranked?.issuedRangerOffer(this.current) ?? null;
   }
@@ -155,7 +161,8 @@ export class DungeonSession {
   confirmIssuedFeat(runId: string, revision: number, candidateId: string) {
     return this.mutate<'saved' | 'stale' | 'uncertain' | 'refused'>(() => {
       if (!this.serializeWrite || !this.ranked || this.current.id !== runId || this.current.revision !== revision ||
-          !this.issuedFeatReview?.offer) return 'stale';
+          !this.issuedFeatPolicy || this.issuedCandidates.includes(candidateId) ||
+          !(this.issuedFighterOffer || this.issuedRangerOffer || this.issuedMageOffer)) return 'stale';
       return this.commitIssued(this.ranked.stageIssuedFeat(this.current, candidateId), candidateId);
     }, 'refused');
   }
