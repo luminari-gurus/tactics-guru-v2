@@ -12,6 +12,26 @@ import { mageElite } from '../helpers/issuedMage';
 import { rangerElite } from '../helpers/issuedRanger';
 import { pick, setupSecondWind } from './rankedDungeonReplayFixture';
 
+// Save validation rebuilds the same battle catalog for consecutive commands.
+// Keep one real digest for identical canonical catalog bytes in this file.
+// Every state, journal and replay still goes through the normal checks.
+vi.mock(import('../../src/domain/contentIdentity'), async importOriginal => {
+  const identity = await importOriginal();
+  let last: { encoded: string; digest: string } | undefined;
+  return {
+    ...identity,
+    hashJson(value: unknown) {
+      if (!value || typeof value !== 'object' || !('maps' in value) || !('abilities' in value)) {
+        return identity.hashJson(value);
+      }
+      const encoded = identity.canonical(value);
+      if (last?.encoded === encoded) return last.digest;
+      last = { encoded, digest: identity.hashJson(value) };
+      return last.digest;
+    },
+  };
+});
+
 const suite = setupSecondWind();
 const ids = ['class-feat:mage:frost-snare', pick.candidateId, 'class-feat:ranger:mark-target'];
 
