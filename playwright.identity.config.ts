@@ -19,11 +19,16 @@ export default defineConfig({
     command: 'npm run dev -- --port 4196 --strictPort',
     url: 'http://127.0.0.1:4196',
     reuseExistingServer: false,
-    // Reserved example hosts: enough to show the signed-out account form. Nothing is submitted.
+    // Reserved example hosts and a fake key: enough to show the account and leaderboard screens.
+    // The photographer answers or blocks every request that leaves this machine.
     env: {
       VITE_LEADERBOARD_API_ORIGIN: 'https://api.example.com',
       VITE_LEADERBOARD_SUPABASE_URL: 'https://auth.example.com',
       VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture',
+      VITE_POSTHOG_ENABLED: 'true',
+      VITE_POSTHOG_KEY: 'phc_fixture',
+      VITE_POSTHOG_HOST: 'https://us.i.posthog.com',
+      VITE_POSTHOG_TEST_OPT_IN: 'true',
     },
   },
 });
