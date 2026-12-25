@@ -5,9 +5,9 @@
 `npm run verify:pr` is the default automated PR check: all fast units (including
 content), both TypeScript scopes, leaderboard backend integration tests, both
 root/prefix build integrations, one ordinary production bundle, and five
-explicitly selected E2E journeys. The bundle comes first, before the units: it
-copies about 460 MB of public assets, and the CI disk needs time to absorb that
-write before the time-limited journeys start. `npm run test:pr -- --list` shows the browser list;
+explicitly selected E2E journeys. The bundle runs before units to give CI disk writes time to settle before
+the time-limited journeys. Production copies skip registered source-only battle
+portrait masters. The originals remain in Git and available through Vite dev. `npm run test:pr -- --list` shows the browser list;
 `npm run test:pr -- <filters>` runs focused browser feedback after a successful build.
 The command records per-stage logs, unit/browser JSON and a source-bound summary
 under `verification-receipts/pr/`. Units and leaderboard integration run concurrently

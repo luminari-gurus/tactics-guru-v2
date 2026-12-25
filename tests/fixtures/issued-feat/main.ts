@@ -2,7 +2,11 @@ import { mageElite } from '../../helpers/issuedMage';
 import { rangerElite } from '../../helpers/issuedRanger';
 import { enroll, fixtureAccount, runId, secondRunId, startIssued } from '../../helpers/issuedDungeonStart';
 import opening from '../replays/ranked-dungeon-v2-vault.json';
-import { replayIssuedFeatJournal } from '../../../src/persistence/issuedFeatJournal';
+import { PlayerAccount } from '../../../src/accounts/playerAccount';
+import { issuedFeatAction } from '../../../src/domain/classFeatL10PlaytestProjection';
+import { dungeonContent } from '../../../src/content/dungeon';
+import { progressHero, progressionLabel, type ProgressHero } from '../../../src/domain/progression';
+import { issuedFinishOutbox, replayIssuedFeatJournal } from '../../../src/persistence/issuedFeatJournal';
 import { openIssuedDungeonCombat } from '../../../src/app/issuedDungeonCombat';
 import type { Command } from '../../../src/domain/types';
 import '../../../src/ui/theme/theme.css';
@@ -30,9 +34,24 @@ if (localStorage.getItem(DUNGEON_KEYS.primary) === null) {
   play.remove();
   await issued.play(opening);
 }
-const ranked = new RankedDungeonCapture(fixtureAccount);
+// Only the settlement witness supplies this in-process Playwright binding.
+declare function fixtureRequest(path: string, method: string, body?: string): Promise<unknown>;
+const settle = typeof fixtureRequest === 'function';
+const ranked = new RankedDungeonCapture({ ...fixtureAccount, canConnect: settle });
+if (settle) ranked.connectIssuedFinishTestOnly(issuedFinishOutbox,
+  PlayerAccount.prototype.rankedDungeonFinish.bind({ request: fixtureRequest }));
 ranked.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats, replayIssuedFeatJournal);
-const session = new DungeonSession(fresh, saves, null, undefined, serializeBrowserDungeonWrite, ranked);
+class IssuedSession extends DungeonSession {
+  describeProgression(hero: ProgressHero) {
+    const learned = [...progressHero(hero.heroId, 0, hero.hp, dungeonContent.catalog).learned];
+    for (const id of this.issuedCandidates) {
+      const action = issuedFeatAction(id);
+      if (action?.owners.includes(hero.heroId)) learned.push(action.id);
+    }
+    return progressionLabel({ ...hero, learned });
+  }
+}
+const session = new IssuedSession(fresh, saves, null, undefined, serializeBrowserDungeonWrite, ranked);
 if (!session.continue(session.inspect())) throw Error('fixture Continue failed');
 const dialogs = new BattleDialogs(() => {}, () => {});
 const picker = issuedDungeonFeatPicker(session, dialogs);
@@ -79,6 +98,26 @@ if (session.issuedFeatReview?.pick) {
       } else if (ranger) {
         if (!combat.state.units.some(unit => unit.markedBy === combat.active.id)) throw Error('Mark Target did not mark');
       } else if (after <= before || !combat.active.secondWindUsed) throw Error('Second Wind did not heal');
+      if (settle) {
+        button.disabled = true;
+        while (combat.state.outcome === 'ongoing' && combat.state.commandCount < 500) {
+          if (!combat.act(combat.active.side === 'enemy' ? undefined : { type: 'endTurn', unitId: combat.active.id }))
+            throw Error('Turn stalled');
+        }
+        if (combat.state.outcome !== 'playerLoss' || await combat.finish() !== 'saved') throw Error('Defeat save failed');
+        const terminal = localStorage.getItem(DUNGEON_KEYS.primary);
+        await ranked.flushFinishes();
+        button.textContent = 'Check result';
+        button.disabled = false;
+        button.onclick = async () => {
+          button.disabled = true;
+          await ranked.flushFinishes();
+          await ranked.flushFinishes();
+          if (!terminal || terminal !== localStorage.getItem(DUNGEON_KEYS.primary)) throw Error('Settlement changed rewards');
+          button.textContent = ranked.finishStatuses()[0]?.finish.status ?? 'Missing receipt';
+        };
+        return;
+      }
       decisions.slice(index + 1).forEach(advance);
       if (combat.state.outcome !== 'playerWin' || await combat.finish() !== 'saved')
         throw Error('Elite replay mismatch');

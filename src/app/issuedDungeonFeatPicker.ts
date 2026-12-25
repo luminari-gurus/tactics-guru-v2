@@ -11,7 +11,9 @@ export function issuedDungeonFeatPicker(session: DungeonSession, dialogs: Battle
   function current(heroId: FeatPickerOffer['heroId']): FeatPickerOffer | null {
     const { id, revision } = session.spatialBoundary;
     if (heroId === 'mage') {
-      const frost = session.issuedMageOffer?.options.find(option => option.id === 'class-feat:mage:frost-snare');
+      const offer = session.issuedMageOffer;
+      if (offer?.earnedTier !== 2) return null;
+      const frost = offer.options.find(option => option.id === 'class-feat:mage:frost-snare');
       if (!frost) return null;
       return { mode: 'issued-dungeon', runId: id, revision, heroId, heroLabel: 'Mage', tier: 2, remaining: 1,
         cards: [{ id: frost.id, label: frost.name, tier: frost.tier, kind: 'Active', timing: 'One action.',
@@ -19,7 +21,9 @@ export function issuedDungeonFeatPicker(session: DungeonSession, dialogs: Battle
           targeting: 'One enemy 2–4 tiles away in line of sight.', limits: 'Ends early if the Mage or target falls.' }] };
     }
     if (heroId === 'ranger') {
-      const mark = session.issuedRangerOffer?.options.find(option => option.id === 'class-feat:ranger:mark-target');
+      const offer = session.issuedRangerOffer;
+      if (offer?.earnedTier !== 2) return null;
+      const mark = offer.options.find(option => option.id === 'class-feat:ranger:mark-target');
       if (!mark) return null;
       return { mode: 'issued-dungeon', runId: id, revision, heroId, heroLabel: 'Ranger', tier: 2, remaining: 1,
         cards: [{ id: mark.id, label: mark.name, tier: mark.tier, kind: 'Active', timing: 'One action.',
@@ -27,24 +31,25 @@ export function issuedDungeonFeatPicker(session: DungeonSession, dialogs: Battle
           targeting: 'One enemy 2–5 tiles away in line of sight.', limits: 'Consumed even on a miss.' }] };
     }
     if (heroId !== 'fighter') return null;
-    const offer = session.issuedFeatReview?.offer;
-    if (!offer || offer.earnedTier !== 2 || !offer.options.every(({ id }) => Object.hasOwn(fighterFirstFeatCards, id))) return null;
+    const offer = session.issuedFighterOffer;
+    if (offer?.earnedTier !== 2) return null;
+    const wind = offer.options.find(option => option.id === 'class-feat:fighter:second-wind');
+    if (!wind) return null;
     return { mode: 'issued-dungeon', runId: id, revision, heroId: 'fighter', heroLabel: 'Fighter', tier: 2, remaining: 1,
-      cards: offer.options.map(({ id, tier, name }) => ({ id, tier, label: name, ...fighterFirstFeatCards[id] })) };
+      cards: [{ id: wind.id, tier: wind.tier, label: wind.name, ...fighterFirstFeatCards[wind.id] }] };
   }
   return {
     issuedDungeon: true,
     learnedLabel(hero) {
-      const pick = session.issuedFeatReview?.pick;
-      if (!pick) return null;
-      const candidate = classFeatCandidates.find(option => option.heroId === hero && option.id === pick.candidateId);
-      return candidate ? `Tier ${pick.earnedTier} feat: ${candidate.name}` : null;
+      const ids = session.issuedCandidates;
+      const learned = classFeatCandidates.filter(option => option.heroId === hero && ids.includes(option.id));
+      return learned.map(option => `Tier ${option.tier} feat: ${option.name}`).join(' · ') || null;
     },
     read() {
-      const offer = current('fighter');
-      const others = [current('ranger'), current('mage')].filter(option => option !== null);
-      return offer && { kind: 'issued-dungeon-feats', mode: offer.mode, runId: offer.runId, revision: offer.revision,
-        phase: 'ready', offers: [offer, ...others] };
+      const offers = [current('fighter'), current('ranger'), current('mage')].filter(option => option !== null);
+      const first = offers[0];
+      return first ? { kind: 'issued-dungeon-feats', mode: first.mode, runId: first.runId, revision: first.revision,
+        phase: 'ready', offers } : null;
     },
     open(offer, returnFocus) {
       const fresh = current(offer.heroId);
