@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, inject, test } from 'vitest';
 import { build } from 'vite';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -22,8 +22,9 @@ import { runInNewContext } from 'node:vm';
 import { APPLICATION_LOAD_FILES_MANIFEST, APPLICATION_LOAD_FILES_META } from '../../src/diagnostics/applicationLoadFailure';
 
 for (const base of ['/', '/tactics/']) {
-  test(`built cache rules cover only versioned code and unchanged battle images at ${base}`, async () => {
-    const result = await build({ base, logLevel: 'silent', build: { write: false } });
+  const write = base === '/' && inject('writeRootBundle') === true;
+  test(`built cache rules cover only versioned code and unchanged battle images at ${base}${write ? " (dist)" : ""}`, async () => {
+    const result = await build({ base, logLevel: 'silent', build: { write } });
     if (!('output' in result)) throw new Error('Expected one production bundle');
     const headers = result.output.find(file => file.fileName === '_headers');
     if (headers?.type !== 'asset') throw new Error('Missing cache headers');

@@ -25,12 +25,12 @@ test('PR discovery contains exactly the five core journeys on their intended dev
 
 test('PR validation bundles before the units and runs every check before the browser journeys', () => {
   assert.deepEqual(stages.map(([id]) => id), [
-    'tooling', 'bundle', 'units', 'leaderboard', 'typecheck', 'build-integration', 'journeys',
+    'tooling', 'build-integration', 'units', 'leaderboard', 'typecheck', 'journeys',
   ]);
   assert.deepEqual(stages.find(([id]) => id === 'leaderboard')[1], ['run', 'test:leaderboard']);
   assert.ok(stages.find(([id]) => id === 'units')[1].includes('test:unit'));
   assert.ok(stages.find(([id]) => id === 'typecheck')[1].includes('typecheck'));
-  assert.ok(stages.find(([id]) => id === 'build-integration')[1].includes('test:build'));
+  assert.ok(stages.find(([id]) => id === 'build-integration')[1].includes('vitest.pr-build.config.ts'));
   assert.deepEqual(stages.find(([id]) => id === 'journeys')[1], ['test', '--', '--reporter=line,json']);
 });
 
@@ -42,7 +42,7 @@ test('only units and leaderboard overlap and both must pass before later stages'
       started.push(id);
       if (id === 'units' || id === 'leaderboard') {
         await Promise.resolve();
-        assert.deepEqual(started, ['tooling', 'bundle', 'units', 'leaderboard']);
+        assert.deepEqual(started, ['tooling', 'build-integration', 'units', 'leaderboard']);
         if (failed && id !== failed) {
           await new Promise(resolve => controller.signal.addEventListener('abort', resolve, { once: true }));
         }
@@ -182,6 +182,16 @@ test('successful process exits cannot hide empty, skipped, failed or flaky cover
   assert.throws(() => validateReport('journeys', { stats: { ...stats, expected: 4 } }));
   for (const id of ['units', 'build-integration']) {
     const report = { numTotalTests: 2, numPassedTests: 2, numFailedTests: 0, numPendingTests: 0, numTodoTests: 0 };
+    if (id === 'build-integration') {
+      assert.throws(() => validateReport(id, report));
+      report.testResults = [{ assertionResults: ['/ (dist)', '/tactics/'].map(base => ({
+        title: 'built cache rules cover only versioned code and unchanged battle images at ' + base, status: 'passed',
+      })) }];
+      for (const row of report.testResults[0].assertionResults) {
+        const incomplete = { ...report, testResults: [{ assertionResults: [row] }] };
+        assert.throws(() => validateReport(id, incomplete));
+      }
+    }
     validateReport(id, report);
     for (const key of ['numFailedTests', 'numPendingTests', 'numTodoTests']) {
       assert.throws(() => validateReport(id, { ...report, [key]: 1 }));

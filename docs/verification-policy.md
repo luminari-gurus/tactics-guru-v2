@@ -4,14 +4,14 @@
 
 `npm run verify:pr` is the default automated PR check: all fast units (including
 content), both TypeScript scopes, leaderboard backend integration tests, both
-root/prefix build integrations, one ordinary production bundle, and five
-explicitly selected E2E journeys. The bundle comes first, before the units: it
+root/prefix build integrations and five
+explicitly selected E2E journeys. The root integration writes the production bundle for the journeys. The prefix build stays in memory. The bundle comes before the units because it
 copies about 460 MB of public assets, and the CI disk needs time to absorb that
 write before the time-limited journeys start. `npm run test:pr -- --list` shows the browser list;
 `npm run test:pr -- <filters>` runs focused browser feedback after a successful build.
 The command records per-stage logs, unit/browser JSON and a source-bound summary
 under `verification-receipts/pr/`. Units and leaderboard integration run concurrently
-after tooling. Both must pass before typechecking, build checks and browser journeys.
+after tooling and build checks. Both must pass before typechecking and browser journeys.
 A failure cancels the sibling process and waits for cleanup.
 Owned-process cleanup uses the existing timing runner, including on interruption.
 
