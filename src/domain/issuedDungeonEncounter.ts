@@ -10,6 +10,7 @@ import { dungeonProgressStats } from './runStats';
 import { hasShape, isPlainRecord } from './validation';
 
 export const tierFourCheckpoint = 6;
+export const issuedBattleLimit = tierFourCheckpoint + 2;
 export const reviveMage = { type: 'item', choice: { type: 'useItem', itemId: 'item:revive_kit', heroId: 'mage' } } as const;
 export type IssuedStep = number | typeof reviveMage;
 
@@ -23,12 +24,12 @@ export function issuedEncounterEntry(entry: DungeonState, steps: readonly Issued
   const actions = candidateIds.map(issuedFeatAction);
   if (!actions.length || !entry.stats) return null;
   const wins = dungeonProgressStats(entry).battlesWon;
-  const seventh = wins === tierFourCheckpoint;
-  if (wins > tierFourCheckpoint || entry.party.some(hero => hero.level > (seventh ? 4 : 3))) return null;
-  if (wins >= 2 && (actions.length !== (seventh ? 5 : 3) || new Set(candidateIds).size !== actions.length)) return null;
+  const tierFour = wins >= tierFourCheckpoint;
+  if (wins >= issuedBattleLimit || entry.party.some(hero => hero.level > (tierFour ? 4 : 3))) return null;
+  if (wins >= 2 && (actions.length !== (tierFour ? 5 : 3) || new Set(candidateIds).size !== actions.length)) return null;
   const power = actions.find(profile => profile?.kind === 'powerAttack');
   const rapid = actions.find(profile => profile?.kind === 'rapidShot');
-  if (seventh ? !power || !rapid : power || rapid) return null;
+  if (tierFour ? !power || !rapid : power || rapid) return null;
   if (typeof steps[0] !== 'number') return null;
   for (const destination of steps) {
     if (typeof destination !== 'number' && (!isMageRevival(destination) || dungeonProgressStats(entry).battlesWon < 3)) return null;
