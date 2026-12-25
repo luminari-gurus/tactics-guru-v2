@@ -1,8 +1,11 @@
 # Portrait main menu (#153)
 
 The menu is a native HTML surface with separate background, title-image and
-ordered control layers. Its column is at most 512px on wider displays and scrolls
-at short heights. Safe-area padding, visible focus and 48px controls are retained.
+ordered control layers. Portrait layouts use one column of at most 512px. Landscape
+layouts at least 700px wide put the commands on the left and cut the background into
+steps on the right. Both scroll at short heights. Safe-area padding, visible focus and
+48px controls are retained. Frames, type and control states come from the shared theme
+in [the visual identity](visual-identity.md).
 Dawn Beyond the Ivy Ruins is the delivered composition. Midnight Strategist’s War
 Room is retained as an optimized alternative and compared in Playwright screenshots;
 there is no theme switch or randomized background. Dawn keeps the outdoor journey

@@ -655,7 +655,10 @@ test('main menu: portrait composition scrolls at narrow, short and enlarged text
  for(const [width,height] of [[320,568],[915,412],[1280,720]]){
   await page.setViewportSize({width,height});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-  const bounds=await page.locator('#main-menu').boundingBox();expect(bounds!.width).toBeLessThanOrEqual(512);
+  const menu=(await page.locator('#main-menu').boundingBox())!;expect(menu.width).toBeLessThanOrEqual(width);
+  // Landscape puts the commands beside the painting; the command column itself stays narrow.
+  const commands=(await page.getByRole('navigation',{name:'Main menu'}).boundingBox())!;
+  expect(commands.width).toBeLessThanOrEqual(512);expect(commands.x+commands.width).toBeLessThanOrEqual(width);
   const heights=await page.locator('[data-menu-action]').evaluateAll(buttons=>buttons.map(button=>button.getBoundingClientRect().height));
   expect(heights).toHaveLength(4);
   for(const height of heights)expect(height).toBeGreaterThanOrEqual(44);
