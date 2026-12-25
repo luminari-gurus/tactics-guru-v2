@@ -16,7 +16,7 @@ import { createBattle, dispatch, replayBattle } from '../../src/domain/turns';
 import type { BattleEvent, BattleState } from '../../src/domain/types';
 import { previewText } from '../../src/ui/hud';
 import { BattleSelection } from '../../src/ui/battleSelection';
-import { terrainEndTurnWarning, terrainHazardWarning, turnSpent } from '../../src/ui/battleActions';
+import { terrainEndTurnWarning, terrainHazardWarning, turnSpent, waitPrompt } from '../../src/ui/battleActions';
 
 /** Legacy Quarry Shaft spike_trap parity: 2 damage on crossing/entry at move cost 1. */
 const spikeTerrain = (triggers: readonly TerrainHazardTrigger[] = ['crossing', 'entry'], damage = 2): TerrainRecord =>
@@ -322,6 +322,7 @@ describe('hazardous move-and-ability plans', () => {
     expect(unit(step.after,1)).toMatchObject({hp:1,hasMoved:true,hasActed:true});
     session.finishPresentation(step.token);
     expect(terrainEndTurnWarning(session)).toMatch(/3 terrain hazard damage.*would defeat the unit/);
+    expect(waitPrompt(session)).toBe(`${terrainEndTurnWarning(session)} End turn anyway?`);
     // Automatic turn ending leaves this choice to the player.
     expect(turnSpent(session)).toBe(false);
     assert(session.prepare({type:'endTurn',unitId:1}).ok);
