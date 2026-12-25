@@ -485,7 +485,10 @@ test('compass keeps keyboard focus when movement disables the activated directio
   await expect(west).toBeDisabled();await expect(map).toBeFocused();
   expect(await map.evaluate(node=>node.matches(':focus-visible')&&getComputedStyle(node).outlineStyle==='solid')).toBe(true);
   await page.screenshot({path:test.info().outputPath(`compass-focus-fallback-${key}.png`)});
-  await page.keyboard.press('ArrowLeft');expect(await dungeonSnapshot(page)).toEqual(moved);await expect(map).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  // The map ignores keys until the refused step settles.
+  await expect(page.locator('.dungeon-status')).toContainText('Movement refused');
+  expect(await dungeonSnapshot(page)).toEqual(moved);await expect(map).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect.poll(async () => (await dungeonSnapshot(page)).floors[0].position).toBe(27);
   const returned=await dungeonSnapshot(page);
@@ -930,6 +933,22 @@ test('depth 8 saved floor renders and accepts a step after reload', async ({page
  }
  await page.setViewportSize({width:320,height:740});
  await assertLayout();
+ const enlargedGlyphs=await page.evaluate(()=>{
+  const root=document.documentElement,previous=root.style.fontSize;
+  root.style.fontSize='200%';
+  const buttons=[...document.querySelectorAll<HTMLElement>('.dungeon-directions button')];
+  const glyphs=buttons.flatMap(button=>{
+   const box=button.getBoundingClientRect();
+   return [...button.querySelectorAll('span')].map(span=>{
+    const glyph=span.getBoundingClientRect();
+    return {id:button.id,spill:Math.max(box.left-glyph.left,box.top-glyph.top,glyph.right-box.right,glyph.bottom-box.bottom)};
+   });
+  });
+  root.style.fontSize=previous;
+  return {count:glyphs.length,outside:glyphs.filter(glyph=>glyph.spill>.1)};
+ });
+ expect(enlargedGlyphs.count).toBe(8);
+ expect(enlargedGlyphs.outside,'Enlarged text must keep each compass arrow and letter on its button').toEqual([]);
  if(isMobile&&browserName==='chromium'){
   const beforeSwipe=await dungeonSnapshot(page),geometry=await dungeonMovementGeometry(page);
   const swipe=await map.evaluate(grid=>{

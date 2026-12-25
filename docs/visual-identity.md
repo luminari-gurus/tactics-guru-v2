@@ -85,3 +85,37 @@ round 2, three heroes and three goblins.
   suit any fantasy game.
 - **Chalk Plan.** A strategist's slate in dashed chalk. It has charm, but when every
   edge is dashed the control states blur together, and small text suffers.
+
+## Coverage
+
+Before and after images were taken from identical saves in Playwright's Chromium at
+1280×800, an emulated Pixel 7 portrait, and 915×412 landscape.
+
+| Group | Screens | Evidence |
+| --- | --- | --- |
+| Main menu | Fresh, saved game, recovery command, extra modes | [menu](qa/issue-962/menu.jpg) |
+| Saves and recovery | Replace a save, dungeon save recovery | [saves](qa/issue-962/saves.jpg) |
+| Settings | Gameplay, audio, cutscenes, combat pace, privacy | [settings](qa/issue-962/settings.jpg) |
+| Accounts | Signed-out form; signed-in alias and deletion use the same shared controls | [records](qa/issue-962/records.jpg) |
+| Records and leaderboards | Device journeys, bests, bestiary, global tables | [records](qa/issue-962/records.jpg) |
+| Results | Dungeon defeat summary | [records](qa/issue-962/records.jpg) |
+| Dungeon map | Map frame, compass, party, progress, travel guide | [dungeon](qa/issue-962/dungeon.jpg) |
+| Character sheets | Stats, progression, equipment | [dungeon](qa/issue-962/dungeon.jpg) |
+| Inventory and rewards | Reward choice, owned items, discard review, materials | [items](qa/issue-962/items.jpg) |
+| Feats | Hero choice and feat picker | [items](qa/issue-962/items.jpg) |
+| Battle HUD, rail | Turn order, actor, actions, target, tools, tips | [battle](qa/issue-962/battle.jpg) |
+| Battle HUD, radial | Closed and open menu, dock | [battle](qa/issue-962/battle.jpg) |
+| Battle dialogs | End turn, log | [dialogs](qa/issue-962/dialogs.jpg) |
+| Three-encounter run | Rewards, party, owned items | [other](qa/issue-962/other.jpg) |
+| Map inspection | Controls, invalid seed | [other](qa/issue-962/other.jpg) |
+| Narrow and enlarged | 320px with 200% text | [large](qa/issue-962/large.jpg) |
+
+Board drawing inside the canvas, unit art, map tile colours and cutscenes are game
+art, not interface, and keep their existing look. The hidden Q*bert prototype and the
+diagnostic scenes are not player-facing.
+
+To photograph every group again:
+
+```sh
+IDENTITY_OUT=tmp/identity/now npx --no-install playwright test -c playwright.identity.config.ts
+```

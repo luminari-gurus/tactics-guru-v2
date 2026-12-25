@@ -31,7 +31,7 @@ const status = document.querySelector<HTMLElement>('#fit-status')!;
 const restart = document.querySelector<HTMLButtonElement>('#fit-restart')!;
 const controls = document.querySelector<HTMLElement>('#battle-controls')!;
 const sessionNotice = document.querySelector<HTMLElement>('#battle-persistence')!;
-const screen = document.createElement('section');screen.id='run-screen';screen.setAttribute('aria-label','Authored run');document.body.append(screen);
+const screen = document.createElement('section');screen.id='run-screen';screen.className='terrain fog-ground';screen.setAttribute('aria-label','Authored run');document.body.append(screen);
 const items = document.createElement('div');
 const actions = document.createElement('div');actions.className='run-actions';
 const nav = document.createElement('a');nav.href=routeHref('battle',import.meta.env.BASE_URL);nav.textContent='Single battle';nav.className='run-entry-link';
