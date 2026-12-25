@@ -7,7 +7,7 @@ import { runCommand } from './verification-timings.mjs';
 
 const groups = [
   [['tooling', ['exec', '--no', '--', 'node', '--test', 'tests/tooling/verify-pr.test.mjs', 'tests/tooling/verify-full.test.mjs']]],
-  // Bundling copies about 460 MB of public assets. Let the CI disk absorb that write
+  // Bundling copies public runtime assets. Let the CI disk absorb that write
   // during the units, so it cannot stall the time-limited browser journeys.
   [['bundle', ['run', 'build:bundle']]],
   // The server bundle and disposable databases are independent of Vitest.

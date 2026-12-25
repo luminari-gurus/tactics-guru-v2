@@ -1,3 +1,5 @@
+import { bindFighterL4Catalog, LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
+import { bindRangerL4Catalog } from './rangerL4Scope';
 import { dungeonContent } from '../content/dungeon';
 import { projectClassFeatHero } from './classFeatHeroProjection';
 import { issuedFeatAction } from './classFeatL10PlaytestProjection';
@@ -7,6 +9,7 @@ import { acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, stepD
 import { dungeonProgressStats } from './runStats';
 import { hasShape, isPlainRecord } from './validation';
 
+export const tierFourCheckpoint = 6;
 export const reviveMage = { type: 'item', choice: { type: 'useItem', itemId: 'item:revive_kit', heroId: 'mage' } } as const;
 export type IssuedStep = number | typeof reviveMage;
 
@@ -18,7 +21,14 @@ export function isMageRevival(input: unknown): input is typeof reviveMage {
 
 export function issuedEncounterEntry(entry: DungeonState, steps: readonly IssuedStep[], candidateIds: readonly string[]) {
   const actions = candidateIds.map(issuedFeatAction);
-  if (!actions.length || !entry.stats || entry.party.some(hero => hero.level > 3)) return null;
+  if (!actions.length || !entry.stats) return null;
+  const wins = dungeonProgressStats(entry).battlesWon;
+  const seventh = wins === tierFourCheckpoint;
+  if (wins > tierFourCheckpoint || entry.party.some(hero => hero.level > (seventh ? 4 : 3))) return null;
+  if (wins >= 2 && (actions.length !== (seventh ? 5 : 3) || new Set(candidateIds).size !== actions.length)) return null;
+  const power = actions.find(profile => profile?.kind === 'powerAttack');
+  const rapid = actions.find(profile => profile?.kind === 'rapidShot');
+  if (seventh ? !power || !rapid : power || rapid) return null;
   if (typeof steps[0] !== 'number') return null;
   for (const destination of steps) {
     if (typeof destination !== 'number' && (!isMageRevival(destination) || dungeonProgressStats(entry).battlesWon < 3)) return null;
@@ -37,8 +47,8 @@ export function issuedEncounterEntry(entry: DungeonState, steps: readonly Issued
     if (!selected || !selected.hp) return null;
     const { heroId, xp, hp } = selected;
     const projected = projectClassFeatHero({ heroId, xp, hp }, heroId, dungeonContent.catalog);
-    if (!projected || projected.level !== selected.level || projected.maxHp !== selected.maxHp) return null;
-    // Level 3 saves must retain Dungeon's complete learned list. issuedDecision
+    if (!projected || projected.level < (action.requiredLevel ?? 1) || projected.level !== selected.level || projected.maxHp !== selected.maxHp) return null;
+    // Level 3 and higher saves must retain Dungeon's complete learned list. issuedDecision
     // still admits only starting actions and the party's actual selections.
     if (selected.level === 2 && action.kind !== 'frostSnare') {
       const learned = [...projected.initialAbilities, action.id].sort();
@@ -52,7 +62,16 @@ export function issuedEncounterEntry(entry: DungeonState, steps: readonly Issued
 
   // Frost Snare is level 3 in ordinary Dungeon. Only this in-memory encounter
   // and its replay use the Tier 2 profile and corresponding content identity.
-  const catalog = { ...source.catalog, abilities: { ...source.catalog.abilities, [action.id]: action } };
+  let catalog = { ...source.catalog, abilities: { ...source.catalog.abilities, [action.id]: action } };
+  if (power && rapid) {
+    // Bind the existing combat profiles only to this in-memory encounter.
+    const scoped = { ...catalog, abilities: { ...catalog.abilities, [power.id]: power, [rapid.id]: rapid },
+      classFeatBattle: Object.freeze({ version: LOCAL_CLASS_FEAT_BATTLE_PREVIEW, mode: 'local-dungeon',
+        runId: entry.id, revision: entry.revision }) };
+    bindFighterL4Catalog(scoped);
+    bindRangerL4Catalog(scoped);
+    catalog = scoped;
+  }
   const versions = { ...source.state.versions, content: contentVersion(catalog) };
   const state = { ...source.state, versions };
   const accept: typeof acceptDungeonBattle = (current, battle) => {
