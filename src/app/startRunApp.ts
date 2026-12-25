@@ -83,7 +83,7 @@ function requestNew() {
  if(!live || dialogs.open)return;
  if (playing && menuRun) {
   dialogs.showChoices('Start new run?', 'End this run and start a fresh attempt.', [
-   { id: 'run-confirm-restart', label: 'Start new run', run: restartRun },
+   { id: 'run-confirm-restart', label: 'Start new run', harm: true, run: restartRun },
    { id: 'run-cancel-restart', label: 'Cancel', run: () => {} },
   ], () => {});
   return;

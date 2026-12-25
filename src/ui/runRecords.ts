@@ -58,8 +58,8 @@ function personalBests(history: RunRecords) {
 /** Mounted only inside the main-menu records dialog. Never creates or hydrates gameplay. */
 export function mountRunRecords(container: HTMLElement, store: RunRecordsStorage = createRunRecordsStorage(), pending?: Promise<void>) {
   let live = true, busy = false, message = '';
-  function button(label: string, action: () => void) {
-    const node = element('button', label); node.type = 'button'; node.disabled = busy; node.onclick = action; return node;
+  function button(label: string, action: () => void, harm = false) {
+    const node = element('button', label); node.type = 'button'; node.disabled = busy; node.onclick = action; node.classList.toggle('tile-harm', harm); return node;
   }
   async function update(action: () => Promise<RecordsWrite>) {
     if (busy || !live) return;
@@ -107,10 +107,10 @@ export function mountRunRecords(container: HTMLElement, store: RunRecordsStorage
         if (container.querySelector('[data-records-confirm]')) return;
         const confirm = element('section'); confirm.dataset.recordsConfirm = ''; confirm.setAttribute('aria-label', 'Review history reset');
         confirm.append(element('p', 'Reset only run history? Export first if needed. Active saved journeys will be kept.'),
-          button('Confirm reset records', () => { void update(() => store.recover(review, true)); }),
+          button('Confirm reset records', () => { void update(() => store.recover(review, true)); }, true),
           button('Cancel', () => { confirm.remove(); reset.focus(); }));
         container.append(confirm); confirm.querySelector('button')?.focus();
-      });
+      }, true);
       actions.append(reset);
     }
     container.append(actions);

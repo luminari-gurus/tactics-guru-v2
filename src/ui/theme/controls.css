@@ -67,8 +67,9 @@
 :where(.terrain) :where(button, .tile):where(:active:not(:disabled))::before { inset: 0; }
 :where(.terrain) :where(button, .tile):where(:active:not(:disabled))::after { top: var(--rise); bottom: calc(-1 * var(--rise)); box-shadow: inset 0 3px 0 var(--side); }
 
-.terrain .tile-harm { --side: var(--madder); }
-.terrain .tile-harm::after { box-shadow: inset 6px 0 0 var(--madder); }
+/* Ends, discards or replaces progress for good. The words still say what is lost. */
+.terrain .tile-harm:not(:disabled) { --side: var(--madder); }
+.terrain .tile-harm:not(:disabled)::after { box-shadow: inset 6px 0 0 var(--madder); }
 
 :where(.terrain) :where(button:disabled) {
   --rise: 0px;

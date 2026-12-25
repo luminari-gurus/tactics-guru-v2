@@ -260,7 +260,6 @@ body:has(#dungeon-screen) #battle-dialog-message { margin-bottom:16px; white-spa
 
 /* Only rendered by an explicitly supplied opt-in feat entry port. */
 .dungeon-feat-entry { --side: var(--heather); }
-#dungeon-discard-confirm, #dungeon-screen [id^="dungeon-discard-"] { --side: var(--madder); }
 
 /* Keep the view controls and dismissal reachable even for a full codex on a short phone. */
 #battle-dialog[open]:has(#dungeon-materials-view) {

@@ -138,7 +138,7 @@ const mapView=new DungeonMap((command,invoker,label)=>{
   {id:'dungeon-cancel-encounter',label:'Cancel',run:cancel},
  ],cancel,{focusTitle:true,returnFocus:()=>invoker});
 },()=>!activeExploration());
-function button(label:string,run:(button: HTMLButtonElement)=>void){const n=el('button',label);n.type='button';n.onclick=()=>run(n);return n;}
+function button(label:string,run:(button: HTMLButtonElement)=>void,harm=false){const n=el('button',label);n.type='button';if(harm)n.className='tile-harm';n.onclick=()=>run(n);return n;}
 let publishedBattleRecord: unknown;
 function evidence(state:DungeonState=session.snapshot){
  container.dataset.dungeonSnapshot=JSON.stringify(state);
@@ -190,7 +190,7 @@ function requestEndRun(invoker: HTMLButtonElement){
  };
  dialogs.showChoices('End Run?', tutorial ? 'End this tutorial and discard its practice save? Your regular dungeon stays safe.' : 'Permanently end this dungeon? It will no longer be resumable. Ranked attempts are abandoned without a leaderboard score.',[
   {id:'dungeon-cancel-end',label:'Cancel',run:cancel},
-  {id:'dungeon-confirm-end',label:'End Run',keepOpen:true,run:()=>void confirm()},
+  {id:'dungeon-confirm-end',label:'End Run',harm:true,keepOpen:true,run:()=>void confirm()},
  ],cancel,{focusTitle:true,returnFocus});
 }
 
@@ -325,7 +325,7 @@ function rankedStart(client: PlayerAccount, mode: RankedStart['mode']): RankedSt
 function confirmNew(review: DungeonReview, request: StartRequest = 'new') {
  if(tutorial){
   dialogs.showChoices('Restart tutorial?', 'Only the practice save will be replaced. Your regular dungeon stays safe.',[
-   {id:'dungeon-confirm-new',label:restartLabel,run:()=>void replace(review),keepOpen:true},
+   {id:'dungeon-confirm-new',label:restartLabel,harm:true,run:()=>void replace(review),keepOpen:true},
    {id:'dungeon-cancel-new',label:'Cancel',run:cancelNew},
   ],cancelNew);
   return;
@@ -340,7 +340,7 @@ function confirmNew(review: DungeonReview, request: StartRequest = 'new') {
    : message + (local ? ' The new dungeon will count only in Local records.' : ''), [
    { id: recovering ? 'dungeon-confirm-ranked' : 'dungeon-confirm-new',
     label: recovering ? 'Recover issued attempt' : local ? 'Start local dungeon' : 'Start new dungeon',
-    run: () => void replace(review, request), keepOpen: true },
+    harm: true, run: () => void replace(review, request), keepOpen: true },
    { id: 'dungeon-cancel-new', label: 'Cancel', run: cancelNew },
   ], cancelNew);
 }
@@ -554,8 +554,8 @@ async function recovery(){
  for(const [i,value] of session.exports(review).entries())choices.push({id:`dungeon-export-${i}`,label:`Export ${value.label}`,keepOpen:startup,run:()=>{const url=URL.createObjectURL(new Blob([value.text],{type:'application/json'}));const a=el('a');a.href=url;a.download=`tactics-guru-dungeon-${i}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);if(!startup)close();}});
  for(const slot of ['primary','backup'] as const){
   if(resumableDungeonSave(review,slot))choices.push({id:`dungeon-continue-${slot}`,label:`Continue ${slot} dungeon`,run:()=>{if(!resumeDungeon(review,slot))recovery();}});
-  if(review[slot].text!==null&&!removingDungeonSaveWouldReopenRun(review,slot))choices.push({id:`dungeon-remove-${slot}`,label:`Remove ${slot} save`,run:()=>dialogs.showChoices('Remove reviewed save?','Export first if needed. Only the reviewed dungeon slot will be removed.',[
-   {id:'dungeon-remove-confirm',label:'Remove reviewed save',keepOpen:true,run:async()=>{await session.remove(slot,review);recovery();}},
+  if(review[slot].text!==null&&!removingDungeonSaveWouldReopenRun(review,slot))choices.push({id:`dungeon-remove-${slot}`,label:`Remove ${slot} save`,harm:true,run:()=>dialogs.showChoices('Remove reviewed save?','Export first if needed. Only the reviewed dungeon slot will be removed.',[
+   {id:'dungeon-remove-confirm',label:'Remove reviewed save',harm:true,keepOpen:true,run:async()=>{await session.remove(slot,review);recovery();}},
    {id:'dungeon-remove-cancel',label:'Cancel',run:recovery},
   ])});
  }
@@ -565,15 +565,15 @@ async function recovery(){
   if(!session.retryWouldReplaceSave(review))return retry();
   dialogs.showChoices('Replace the saved dungeon?',
    'This tab’s progress will become the primary save. Cancel to continue the saved dungeon or export either version.',[
-    {id:'dungeon-retry-replace',label:'Replace saved progress',run:()=>retry(true)},
+    {id:'dungeon-retry-replace',label:'Replace saved progress',harm:true,run:()=>retry(true)},
     {id:'dungeon-retry-cancel',label:'Cancel',run:recovery},
    ],recovery,{focusTitle:true});
  }});
  choices.push({id:'dungeon-close-recovery',label:'Close',run:close});
  if (!startup && session.phase !== 'defeat' && session.ownsRanked(session.snapshot))
-  choices.unshift({ id: 'dungeon-abandon-ranked', label: 'Abandon ranked attempt', keepOpen: true, run: () => {
+  choices.unshift({ id: 'dungeon-abandon-ranked', label: 'Abandon ranked attempt', harm: true, keepOpen: true, run: () => {
    dialogs.showChoices('Abandon ranked attempt?', 'This attempt closes without a leaderboard score. You can keep playing the dungeon locally.', [
-    { id: 'dungeon-confirm-abandon-ranked', label: 'Abandon and play locally', run: async () => {
+    { id: 'dungeon-confirm-abandon-ranked', label: 'Abandon and play locally', harm: true, run: async () => {
      if (await session.abandonRanked()) close(); else void recovery();
     } },
     { id: 'dungeon-cancel-abandon-ranked', label: 'Keep ranked attempt', run: recovery },
@@ -692,7 +692,7 @@ async function start(){
     const state=session.snapshot,title=`${tutorial?'Tutorial':'Dungeon'} · Floor ${state.depth} · ${dungeonBiomeLabel(state)} · ${dungeonEncounterLabel(state,state.floors[state.depth-1].exploration.active ?? state.floors[state.depth-1].completed)}`;
     document.querySelector<HTMLElement>('#battle-heading h1')!.textContent=title;
     document.querySelector<HTMLElement>('#board-caption')!.textContent='Tap to select · Drag to pan · Wheel/pinch to zoom · Arrows and Enter to select';
-    restart.textContent=restartLabel;persistence.hidden=false;persistence.replaceChildren(...(storage?[button('Save recovery',recovery),button('End Run',requestEndRun)]:[]),el('span',session.status), returnLink());
+    restart.textContent=restartLabel;persistence.hidden=false;persistence.replaceChildren(...(storage?[button('Save recovery',recovery),button('End Run',requestEndRun,true)]:[]),el('span',session.status), returnLink());
     host={catalog:battle.catalog,session:battle,dialogs,sound,showOutcomeCutscenes:true,rememberDefeat,guidance:guidanceForRun(state.id),modalTransition:()=>{},ended:exportBattleLog=>{
      if(!live||!playing||generation!==loadGeneration)return;
      // This callback follows encounter-return presentation (including #397's
