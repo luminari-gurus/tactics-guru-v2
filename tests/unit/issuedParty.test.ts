@@ -35,7 +35,7 @@ const floorTwoBoss = [
   melee, end(2), missile(4), end(3), strike(4), end(1), melee,
 ];
 
-it('replays earned party feats, Mage revivals and two floor bosses through the first Tier 4 offers', async () => {
+it('replays earned party feats, Mage revivals and two floor bosses through both earned Tier 4 selections', async () => {
   const { resume, bytes, key, state } = suite.scenario();
   const { runId, playerId } = suite.fixture;
   expect(state.party.map(hero => hero.xp)).toEqual([70, 70, 70]);
@@ -131,6 +131,12 @@ it('replays earned party feats, Mage revivals and two floor bosses through the f
     assert(replay);
     expect(replay.state).toEqual(saved);
     expect(replay.candidateIds).toEqual(ids);
+    expect(session.issuedMageOffer).toBeNull();
+    if (wins === 5) expect(replay.appendChoice(3, 'class-feat:fighter:power-attack')).toBeNull();
+    if (wins < 6) {
+      expect(session.issuedFighterOffer).toBeNull();
+      expect(session.issuedRangerOffer).toBeNull();
+    }
     for (const { heroId, xp } of replay.state.party) {
       const candidateId = replay.candidateIds.find(id => id.startsWith(`class-feat:${heroId}:`));
       const view = policy.offers({ ...freshClassFeatLedger(heroId), xp, picks: [{ earnedTier: 2, candidateId }] });
@@ -138,5 +144,47 @@ it('replays earned party feats, Mage revivals and two floor bosses through the f
       else expect(view).toEqual({ pending: 0, offer: null });
     }
   }
+  expect(openIssuedDungeonCombat(session, [512, 513, 514])).toBeNull();
+
+  const sixth = session.snapshot;
+  const fourthTier = [
+    { heroId: 'fighter', candidateId: 'class-feat:fighter:power-attack' },
+    { heroId: 'ranger', candidateId: 'class-feat:ranger:rapid-shot' },
+  ] as const;
+  expect(session.issuedRangerOffer?.earnedTier).toBe(4);
+  for (const [index, { heroId, candidateId }] of fourthTier.entries()) {
+    const offer = heroId === 'fighter' ? session.issuedFighterOffer : session.issuedRangerOffer;
+    expect(offer?.earnedTier).toBe(4);
+    expect(offer?.options).toContainEqual(expect.objectContaining({ id: candidateId, tier: 4 }));
+    const revision = session.snapshot.revision;
+    const before = new Map(bytes);
+    expect(await session.confirmIssuedFeat(runId, revision, 'class-feat:mage:scorching-ray')).toBe('refused');
+    expect(bytes).toEqual(before);
+    expect(await session.confirmIssuedFeat(runId, revision, candidateId)).toBe('saved');
+    session.dispose();
+    session = resume();
+    const expected = [...ids, ...fourthTier.slice(0, index + 1).map(pick => pick.candidateId)];
+    expect(session.snapshot).toEqual({ ...sixth, revision: sixth.revision + index + 1 });
+    expect(session.issuedCandidates).toEqual(expected);
+    expect(session.issuedFeatReview?.pick).toEqual({ earnedTier: 4, candidateId });
+    expect(session.issuedFighterOffer).toBeNull();
+    expect(session.issuedMageOffer).toBeNull();
+    const paired = new Map(bytes);
+    if (index === 0) {
+      expect(await session.confirmIssuedFeat(runId, revision + 1, 'class-feat:fighter:total-defense')).toBe('refused');
+    }
+    expect(await session.confirmIssuedFeat(runId, revision + 1, candidateId)).toBe('stale');
+    expect(bytes).toEqual(paired);
+  }
+  expect(session.issuedRangerOffer).toBeNull();
+  const journal = bytes.get(key)!;
+  expect(JSON.parse(journal).chunks.slice(-2).map((chunk: { inputs: unknown[] }) => chunk.inputs))
+    .toEqual(fourthTier.map(choice => [{ type: 'feat', earnedTier: 4, ...choice }]));
+  const replay = replayIssuedFeatJournal(journal, playerId, 3);
+  assert(replay);
+  expect(replay.state).toEqual(session.snapshot);
+  expect(replay.candidateIds).toEqual(session.issuedCandidates);
+  expect(replay.appendChoice(3, 'class-feat:fighter:total-defense')).toBeNull();
+  expect(replay.appendChoice(3, 'class-feat:mage:scorching-ray')).toBeNull();
   expect(openIssuedDungeonCombat(session, [512, 513, 514])).toBeNull();
 }, 60_000);

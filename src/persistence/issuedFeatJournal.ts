@@ -1,3 +1,4 @@
+import { freshClassFeatLedger } from '../domain/classFeatProgression';
 import { hashCanonical } from '../domain/contentIdentity';
 import type { LocalRankedFinish } from './rankedFinishOutbox';
 import type { DungeonState } from '../domain/dungeon';
@@ -13,6 +14,7 @@ import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from
 import type { PlayerAccount } from '../accounts/playerAccount';
 import { digest, issuedCommitKey, rankedOwnerPrefix } from './rankedDungeonCapture';
 
+const tierFourCheckpoint = 6;
 const secondWind = 'class-feat:fighter:second-wind';
 const choices = [
   { type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: secondWind },
@@ -21,7 +23,7 @@ const choices = [
 ] as const;
 
 /** Synthetic codec only. A committed first-victory journal may include one
- * Tier 2 pick per hero before combat. Never consume a staged local pick or a supplied party. */
+ * Tier 2 pick per hero before combat and earned Tier 4 picks after six wins. */
 export function replayIssuedFeatJournal(text: string, owner: string, now: number) {
   if (text.length > rankedInputLimits.bytes || utf8Bytes(text) > rankedInputLimits.bytes) return null;
   let journal: unknown;
@@ -58,19 +60,9 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
     selected.push(choice);
     cursor++;
   }
-  const candidateIds = selected.map(choice => choice.candidateId);
-  // Keep the original single-pick review contract for the fixture host.
-  const chosen = selected.at(-1);
+  const candidateIds: string[] = selected.map(choice => choice.candidateId);
   const continued = cursor < through;
-  function remaining(id: typeof choices[number]['heroId']) {
-    const earned = xp(id);
-    if (continued || earned === undefined || selected.some(choice => choice.heroId === id)) return null;
-    return policy[id](earned)?.offer ?? null;
-  }
-  const fighterOffer = remaining('fighter'), rangerOffer = remaining('ranger'), mageOffer = remaining('mage');
-  if (!chosen && !fighterOffer) return null;
-  const review = chosen ? { offer: null, pick: { earnedTier: chosen.earnedTier, candidateId: chosen.candidateId } }
-    : { offer: fighterOffer, pick: null };
+  let chosen: { earnedTier: 2 | 4; candidateId: string } | undefined = selected.at(-1);
   let state = { ...victory, revision: victory.revision + selected.length };
   let selectedCheckpoint: DungeonState | null = null;
   while (cursor < through) {
@@ -83,6 +75,8 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
           typeof input.destination === 'number' && Number.isSafeInteger(input.destination)) {
         if (decisions.length) break;
         steps.push(input.destination);
+      } else if (decisions.length && hasShape(input, Object.keys(choices[0])) && input.type === 'feat') {
+        break;
       } else if (!decisions.length && isMageRevival(input)) {
         steps.push(input);
       } else if (hasShape(input, ['type', 'decision']) && input.type === 'combat' && issuedDecision(input.decision, candidateIds))
@@ -94,7 +88,51 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
     const resolved = entry && replayIssuedRankedCombat(progress, entry, decisions);
     if (!resolved) return null;
     state = resolved;
+    if (progress.battles.length === tierFourCheckpoint) break;
   }
+
+  // Derive the next entitlement from each hero's replayed XP and prior choice.
+  // Keep the first-victory codec restricted to its original three actions.
+  type Hero = typeof choices[number]['heroId'];
+  const atSixWins = progress.battles.length === tierFourCheckpoint && state.phase === 'ready';
+  const spent = new Set<Hero>();
+  function remaining(heroId: Hero) {
+    if (!continued) {
+      const earned = xp(heroId);
+      if (earned === undefined || selected.some(choice => choice.heroId === heroId)) return null;
+      return policy[heroId](earned)?.offer ?? null;
+    }
+    if (!atSixWins || spent.has(heroId)) return null;
+    const hero = state.party.find(member => member.heroId === heroId);
+    const prior = selected.find(choice => choice.heroId === heroId);
+    if (!hero || !prior) return null;
+    const picks = [{ earnedTier: prior.earnedTier, candidateId: prior.candidateId }];
+    const view = policy.offers({ ...freshClassFeatLedger(heroId), xp: hero.xp, picks });
+    return view?.pending === 1 && view.offer?.earnedTier === 4 ? view.offer : null;
+  }
+  function nextChoice(candidateId: unknown) {
+    if (!continued) return choices.find(option => option.candidateId === candidateId &&
+      !selected.some(prior => prior.heroId === option.heroId));
+    for (const { heroId } of selected) {
+      const option = remaining(heroId)?.options.find(option => option.id === candidateId);
+      if (option) return { type: 'feat', heroId, earnedTier: 4, candidateId: option.id } as const;
+    }
+    return null;
+  }
+  while (cursor < through) {
+    const raw = inputs[cursor++];
+    if (!hasShape(raw, Object.keys(choices[0])) || raw.type !== 'feat') return null;
+    const choice = nextChoice(raw.candidateId);
+    if (!choice || choice.heroId !== raw.heroId || choice.earnedTier !== raw.earnedTier) return null;
+    spent.add(choice.heroId);
+    candidateIds.push(choice.candidateId);
+    chosen = choice;
+    state = { ...state, revision: state.revision + 1 };
+  }
+  const fighterOffer = remaining('fighter'), rangerOffer = remaining('ranger'), mageOffer = remaining('mage');
+  if (!chosen && !fighterOffer) return null;
+  const review = chosen ? { offer: null, pick: { earnedTier: chosen.earnedTier, candidateId: chosen.candidateId } }
+    : { offer: fighterOffer, pick: null };
   if (journal.head.digest !== digest(state)) return null;
   const { admission, chunks } = journal;
   const head = { through: through + 1, digest: digest({ ...state, revision: state.revision + 1 }) };
@@ -112,7 +150,8 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
       const proposed = JSON.stringify({ admission, head, chunks: updated });
       const verified = replayIssuedFeatJournal(proposed, owner, at);
       // One write must resolve exactly one encounter from this checkpoint.
-      if (!verified?.selectedCheckpoint || digest(verified.selectedCheckpoint) !== digest(state)) return null;
+      if (!verified?.selectedCheckpoint || verified.candidateIds.length !== candidateIds.length ||
+          digest(verified.selectedCheckpoint) !== digest(state)) return null;
       if (verified.state.phase !== 'defeat') return { text: proposed, state: verified.state };
       // Keep feat inputs in their own codec. The legacy group encoder cannot represent picks.
       const finish = { at, status: 'pending', replay: proposed };
@@ -121,12 +160,12 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
     },
     appendChoice(at: number, candidateId: string) {
       // The offer may have been left open until the issued attempt expired.
-      if (continued || selected.some(choice => choice.candidateId === candidateId) || through === rankedInputLimits.inputs || at < now) return null;
+      if (through === rankedInputLimits.inputs || at < now) return null;
       const current = issuedRankedDungeonFeats(admission, owner, at);
-      const choice = choices.find(option => option.candidateId === candidateId);
+      const choice = nextChoice(candidateId);
       if (!choice || !current) return null;
       const hero = victory.party.find(member => member.heroId === choice.heroId);
-      if (!hero || !current.policy[choice.heroId](hero.xp, candidateId)?.pick) return null;
+      if (!continued && (!hero || !current.policy[choice.heroId](hero.xp, candidateId)?.pick)) return null;
       const updated = JSON.stringify({ admission, head, chunks: [...chunks, { runId, from: through, inputs: [choice] }] });
       return utf8Bytes(updated) <= rankedInputLimits.bytes ? updated : null;
     },
