@@ -206,7 +206,7 @@ PR readiness selects the applicable rows under the change matrix.
 | Standalone content validation | `npm run validate:content` | Eight content test files from package.json. Already included in all units and standalone build; retain that fact in timing receipts. |
 | App and domain type boundaries | `npm run typecheck` | Both tsconfig scopes; also part of standalone build. |
 | Standalone production build | `npm run build` | Content validation, both typechecks and Vite; remains safe when run on its own, including prefix builds. |
-| Aggregate bundle step | `npm run build:bundle` | Internal to full verification after successful units/content and both type scopes. Creates the root, prefix or restored-root bundle without revalidating unchanged prerequisites. Use `npm run build` directly outside that guarded sequence. |
+| Aggregate bundle step | `npm run build:bundle` | Internal to full verification after successful units/content and both type scopes. Creates the root or isolated prefix bundle without revalidating unchanged prerequisites. Use `npm run build` directly outside that guarded sequence. |
 | Core E2E | `npm test` | Seven explicitly selected core journeys across desktop, Pixel touch and iPhone WebKit. |
 | Broad Chromium compatibility | `npm run test:regression` | Explicit regression files, desktop + mobile portrait/landscape; the three long progression journeys are in the extended suite below. |
 | Extended progression journeys | `npm run test:extended` and `npm run test:extended:webkit` | Complete Mage, Ranger and Fighter progression journeys. |
@@ -252,12 +252,13 @@ all fast units (including content), both type scopes, root/prefix build integrat
 the root bundle and broad Chromium, WebKit menu and Dungeon coverage,
 desktop root-dev assets, a standalone performance capture and budget evaluation,
 and prefix build
-and asset checks in preview and dev. The final stage restores the root bundle.
+and asset checks in preview and dev. The aggregate prefix preview uses a separate
+`dist-verify-prefix/` directory. The final stage removes it even after a failed
+preview. Interrupted or partial runs can use `npm run clean:verify-prefix`.
+The ordinary root bundle stays in place.
 Root preview assets run in the broad Chromium suite on all three profiles. The
 14 stages validate ordinary content and both
-type scopes once before any ordinary bundle. Prefix and restored-root bundles
-reuse those successful prerequisites; neither is executed after unit/content or
-type failure. Independent dev checks and build integrations continue.
+type scopes once before any ordinary bundle. The prefix bundle reuses those successful prerequisites and is blocked after unit/content or type failure. Independent dev checks and build integrations continue.
 `npm run verify:full -- --list` displays the stage plan without executing it.
 Aggregate filters are rejected; use the focused core or explicit regression commands instead.
 

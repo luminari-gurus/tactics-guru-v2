@@ -76,7 +76,7 @@ same order and mode. Only `typecheck` is split into two process timings, so the
 | `assets-root-dev` | Root asset behavior in development |
 | `performance` | Isolated local production collector, after the root build |
 | `build-prefix`, `assets-prefix-preview`, `assets-prefix-dev` | Prefixed bundle and asset behavior at `/prototype/` |
-| `restore-root` | Final root bundle restoration, including after a prefix consumer fails |
+| `clean-prefix` | Remove the isolated prefix output even after a prefix consumer fails |
 
 Ordinary bundles reuse successful unit/content and type prerequisites exactly as
 #206 specifies. The timing runner does not reintroduce a standalone content pass.
@@ -89,8 +89,8 @@ The configured telemetry production build remains separate and self-validating.
 
 Independent stages continue after failures; only consumers of failed prerequisites
 are blocked. A failed unit/type gate therefore cannot qualify stale build output.
-The last root restoration still runs after a failed prefixed build or browser
-consumer when its unit/type prerequisites passed. Interrupts stop the capture and
+The isolated prefix cleanup still runs after a failed prefixed build or browser
+consumer, even when a prerequisite failed. Interrupts stop the capture and
 retain partial evidence. Individual stages default to a one-hour timeout;
 `--timeout-ms` changes the capture process limit, not test timeouts.
 
@@ -174,7 +174,7 @@ is longer; keep a compact source-bound summary in `docs/qa/`. This task configur
 no uploader or retention service. Archive receipts before cleaning the checkout.
 
 `npm run test:verification-tooling` checks canonical coverage, dependencies,
-continuation/restoration after failures, mode isolation, comparison compatibility,
+continuation/cleanup after failures, mode isolation, comparison compatibility,
 subprocess failure/timeout handling and real synthetic Vitest/Playwright reporting.
 The reporter fixtures intentionally contain failures, retries and skips; they use
 no browser fixture or server and do not alter production retry configuration.

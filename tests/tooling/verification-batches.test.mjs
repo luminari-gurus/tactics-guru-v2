@@ -47,7 +47,7 @@ test('whole-file batches partition canonical Chromium and preserve every remaini
   assert.deepEqual(performance.stages[0].needs, ['build-root']);
   assert.ok(plan.requested.includes('performance'));
   const prefix = plan.jobs.find(job => job.id === 'prefix-assets');
-  assert.deepEqual(prefix.stages.map(stage => stage.id), ['build-prefix', 'assets-prefix-preview', 'assets-prefix-dev', 'restore-root']);
+  assert.deepEqual(prefix.stages.map(stage => stage.id), ['build-prefix', 'assets-prefix-preview', 'assets-prefix-dev', 'clean-prefix']);
   for (const job of plan.jobs.filter(job => !job.id.startsWith('chromium-'))) for (const row of job.stages) {
     assert.deepEqual(row.args, stages.find(stage => stage.id === row.id).args);
     assert.deepEqual(row.env, stages.find(stage => stage.id === row.id).env);
@@ -144,7 +144,7 @@ test('failed prerequisites block only consumers; prefix failure still restores r
   const executed = [];
   const results = await runRows(rows, prerequisites, async row => { executed.push(row.id); return { status: row.id === 'build-prefix' ? 'failed' : 'passed' }; });
   assert.equal(results.find(row => row.id === 'assets-prefix-preview').status, 'blocked');
-  assert.deepEqual(executed, ['build-prefix', 'assets-prefix-dev', 'restore-root']);
+  assert.deepEqual(executed, ['build-prefix', 'assets-prefix-dev', 'clean-prefix']);
   const independent = await runRows([{ id: 'preview', needs: ['build-root'] }, { id: 'dev' }], [{ id: 'build-root', status: 'failed' }], async () => ({ status: 'passed' }));
   assert.equal(independent[0].status, 'blocked'); assert.equal(independent[1].status, 'passed');
 });
@@ -349,7 +349,7 @@ test('parallel-full assigns every stage once, measures performance on the root b
   const [chromium, other] = plan.jobs;
   assert.deepEqual(chromium.stages.map(row => row.id), ['chromium']);
   assert.deepEqual(other.stages.map(row => row.id), ['webkit-acceptance', 'webkit-exploration', 'assets-root-dev',
-    'build-prefix', 'assets-prefix-preview', 'assets-prefix-dev', 'restore-root']);
+    'build-prefix', 'assets-prefix-preview', 'assets-prefix-dev', 'clean-prefix']);
   assert.deepEqual([...plan.preparationIds, ...plan.jobs.flatMap(job => job.stages.map(row => row.id))].sort(),
     stages.map(stage => stage.id).sort());
   for (const job of plan.jobs) for (const row of job.stages) {
