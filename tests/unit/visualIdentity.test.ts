@@ -1,0 +1,41 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+const read = (path: string) => readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8');
+const tokens = Object.fromEntries([...read('ui/theme/tokens.css').matchAll(/--([\w-]+):\s*(#[0-9a-f]{6});/g)].map(([, name, value]) => [name, value]));
+
+function luminance(hex: string) {
+  const [r, g, b] = [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
+    .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function contrast(first: string, second: string) {
+  for (const name of [first, second]) if (!tokens[name]) throw Error(`Unknown colour token ${name}`);
+  const [light, dark] = [luminance(tokens[first]), luminance(tokens[second])].sort((a, b) => b - a);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+describe('High Ground palette', () => {
+  it.each([
+    // Text on fog
+    ['mist', 'fog-deep'], ['mist', 'fog'], ['mist', 'fog-lift'],
+    ['mist-soft', 'fog-deep'], ['mist-soft', 'fog'], ['mist-soft', 'fog-lift'],
+    ['dawn', 'fog-deep'], ['dawn', 'fog'], ['dawn', 'ink'], ['tide-bright', 'fog-deep'], ['idle-ink', 'idle'],
+    // Text on slabs and tiles
+    ['ink', 'turf'], ['ink', 'turf-low'], ['ink', 'chalk'], ['ink', 'dawn'],
+    ['ink-soft', 'turf'], ['ink-soft', 'turf-low'], ['ink-soft', 'chalk'],
+    ['tide', 'turf'], ['tide', 'turf-low'], ['madder', 'turf'], ['madder', 'chalk'],
+  ])('keeps %s text on %s at 4.5:1 or better', (text, ground) => {
+    expect(contrast(text, ground)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each([
+    // Focus rings against their gap and against the ground outside them
+    ['chalk', 'ink'], ['chalk', 'fog-deep'], ['ink', 'turf'], ['ink', 'turf-low'],
+    // Seams and marks that name a kind of command, and the health blocks
+    ['tide', 'chalk'], ['madder', 'chalk'], ['heather', 'chalk'], ['ivy', 'chalk'], ['dawn-side', 'chalk'],
+    ['tide-bright', 'fog'], ['madder-bright', 'fog'], ['fog-line', 'fog-deep'],
+  ])('keeps the %s mark on %s at 3:1 or better', (mark, ground) => {
+    expect(contrast(mark, ground)).toBeGreaterThanOrEqual(3);
+  });
+});

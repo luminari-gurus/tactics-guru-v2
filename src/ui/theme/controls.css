@@ -1,0 +1,165 @@
+/* Controls. Height is the state:
+     ground (0)  disabled, hatched like remembered terrain
+     raised (4)  ready
+     higher (6)  hovered or focused
+     flat (0)    while pressed
+     dawn (6)    chosen, with a plotted route on its face
+   The face and cliff are pseudo-elements, so a focus outline is never clipped. */
+
+:where(.terrain) :where(button, .tile) {
+  --step: 4px;
+  --rise: 4px;
+  --face: var(--chalk);
+  --side: var(--cliff);
+  --mark: none;
+  --mark-at: center bottom 4px / 25px 5px;
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 46px;
+  max-width: 100%;
+  margin: 0;
+  padding: 9px 16px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  font: 400 1.1rem/1.15 var(--font-carved);
+  letter-spacing: .02em;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+:where(.terrain) :where(button, .tile)::before,
+:where(.terrain) :where(button, .tile)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  clip-path: polygon(0 0, calc(100% - 2 * var(--step)) 0, calc(100% - 2 * var(--step)) var(--step), calc(100% - var(--step)) var(--step),
+    calc(100% - var(--step)) calc(2 * var(--step)), 100% calc(2 * var(--step)), 100% 100%, calc(2 * var(--step)) 100%,
+    calc(2 * var(--step)) calc(100% - var(--step)), var(--step) calc(100% - var(--step)), var(--step) calc(100% - 2 * var(--step)), 0 calc(100% - 2 * var(--step)));
+}
+:where(.terrain) :where(button, .tile)::before { background: var(--side); bottom: calc(-1 * var(--rise)); }
+:where(.terrain) :where(button, .tile)::after { background: var(--mark) var(--mark-at) no-repeat, var(--face); }
+
+@media (hover: hover) {
+  :where(.terrain) :where(button, .tile):where(:hover:not(:disabled)) { --rise: 6px; --face: #fff; }
+}
+:where(.terrain) :where(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
+:where(.terrain) :where(button, .tile):where(:focus-visible) { --rise: 6px; outline-offset: 7px; box-shadow: 0 0 0 7px var(--focus-gap); }
+
+/* The route marks of a planned move. */
+:where(.terrain) :where(button[aria-pressed="true"], button[aria-selected="true"], [aria-current="step"], .tile-dawn) {
+  --rise: 6px;
+  --face: var(--dawn);
+  --side: var(--dawn-side);
+}
+:where(.terrain) :where(button[aria-pressed="true"], button[aria-selected="true"]) {
+  --mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='8'%3E%3Cpath d='M4 2 8 4 4 6 0 4zM16 2l4 2-4 2-4-2zM32 0l8 4-8 4-8-4z' fill='%23161f3b'/%3E%3C/svg%3E");
+}
+@media (hover: hover) {
+  :where(.terrain) :where(button[aria-pressed="true"], button[aria-selected="true"], .tile-dawn):where(:hover:not(:disabled)) { --face: #ffbd74; }
+}
+/* Pressing drops the face onto the ground. The cliff turns into an invisible hit area at the
+   original position, so a press on the edge still counts as a click. */
+:where(.terrain) :where(button, .tile):where(:active:not(:disabled))::before { inset: 0; }
+:where(.terrain) :where(button, .tile):where(:active:not(:disabled))::after { top: var(--rise); bottom: calc(-1 * var(--rise)); box-shadow: inset 0 3px 0 var(--side); }
+
+.terrain .tile-harm { --side: var(--madder); }
+.terrain .tile-harm::after { box-shadow: inset 6px 0 0 var(--madder); }
+
+:where(.terrain) :where(button:disabled) {
+  --rise: 0px;
+  --side: transparent;
+  color: var(--idle-ink);
+  cursor: default;
+}
+:where(.terrain) :where(button:disabled)::after {
+  background: repeating-linear-gradient(135deg, transparent 0 6px, rgb(22 31 59 / 16%) 6px 7px), var(--idle);
+  box-shadow: none;
+}
+
+/* Native choices keep their platform behaviour. Radios are board diamonds, checkboxes are blocks. */
+:where(.terrain) :where(select, input:not([type="radio"], [type="checkbox"], [type="range"])) {
+  box-sizing: border-box;
+  min-width: 44px;
+  max-width: 100%;
+  height: 46px;
+  padding: 8px 10px;
+  border: 2px solid var(--ink);
+  border-bottom-width: 5px;
+  border-radius: 0;
+  background: var(--chalk);
+  color: var(--ink);
+  color-scheme: light;
+  font: 500 1rem/1.2 var(--font-plain);
+  touch-action: manipulation;
+}
+:where(.terrain) :where(select, input):where(:disabled) { opacity: 1; color: var(--ink-soft); background: var(--turf-low); border-style: dashed; }
+:where(.terrain) :where([aria-invalid="true"]) { border-color: var(--madder); }
+:where(.terrain) :where(input[type="radio"], input[type="checkbox"]) {
+  appearance: none;
+  flex: none;
+  width: 30px;
+  height: 24px;
+  margin: 0;
+  border: 0;
+  background: center / contain no-repeat;
+  cursor: pointer;
+}
+:where(.terrain) :where(input[type="radio"]) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 24'%3E%3Cpath d='M2 11 15 4l13 7v3l-13 7-13-7z' fill='%2364763f'/%3E%3Cpath d='M2 11 15 4l13 7-13 7z' fill='%23f6f7e8' stroke='%23161f3b' stroke-width='1.6'/%3E%3C/svg%3E"); }
+:where(.terrain) :where(input[type="radio"]:checked) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 24'%3E%3Cpath d='M2 9 15 2l13 7v5l-13 7-13-7z' fill='%23ad4f16'/%3E%3Cpath d='M2 9 15 2l13 7-13 7z' fill='%23ffab4f' stroke='%23161f3b' stroke-width='1.6'/%3E%3Cpath d='M9 9l6-3.2L21 9l-6 3.2z' fill='%23161f3b'/%3E%3C/svg%3E"); }
+:where(.terrain) :where(input[type="checkbox"]) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 24'%3E%3Cpath d='M4 5h22v18H4z' fill='%2364763f'/%3E%3Cpath d='M4.8 2.8h20.4v16.4H4.8z' fill='%23f6f7e8' stroke='%23161f3b' stroke-width='1.6'/%3E%3C/svg%3E"); }
+:where(.terrain) :where(input[type="checkbox"]:checked) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 24'%3E%3Cpath d='M4 5h22v18H4z' fill='%23ad4f16'/%3E%3Cpath d='M4.8 1.8h20.4v16.4H4.8z' fill='%23ffab4f' stroke='%23161f3b' stroke-width='1.6'/%3E%3Cpath d='m9 10 4.5 4L21 6' fill='none' stroke='%23161f3b' stroke-width='3'/%3E%3C/svg%3E"); }
+:where(.terrain) :where(input[type="range"]) { accent-color: var(--dawn); min-height: 44px; }
+:where(.terrain) :where(label:has(> input[type="radio"], > input[type="checkbox"])) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+/* The row under a chosen option is lit as well, so the choice does not rest on one small mark. */
+:where(.terrain) :where(label:has(> input[type="radio"]:checked)) { font-weight: 700; }
+
+/* Disclosures: the marker is a diamond that tips over when the ground opens. */
+:where(.terrain) :where(summary) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 46px;
+  padding: 8px 0;
+  font: 400 1.1rem/1.2 var(--font-carved);
+  letter-spacing: .015em;
+  list-style: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+:where(.terrain) :where(summary)::-webkit-details-marker { display: none; }
+:where(.terrain) :where(summary)::before {
+  content: "";
+  flex: none;
+  width: 18px;
+  height: 9px;
+  background: currentColor;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+:where(.terrain) :where(details[open] > summary)::before { width: 9px; height: 18px; margin-inline: 4px 5px; background: var(--dawn-side); }
+
+:where(.terrain) :where(a) { color: var(--tide-bright); font-weight: 600; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+:where(.slab, dialog.terrain) :where(a) { color: var(--tide); }
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(.terrain) :where(button, .tile)::before,
+  :where(.terrain) :where(button, .tile)::after { transition: inset 90ms ease-out, background-color 90ms; }
+}
+@media (forced-colors: active) {
+  :where(.terrain) :where(button, .tile) { border: 1px solid ButtonBorder; }
+  :where(.terrain) :where(button[aria-pressed="true"], button[aria-selected="true"], [aria-current="step"]) { border: 4px solid Highlight; }
+  .slab, dialog.terrain { border: 2px solid CanvasText; border-image: none; }
+  :where(.terrain) :where(input[type="radio"], input[type="checkbox"]) { appearance: auto; }
+}
