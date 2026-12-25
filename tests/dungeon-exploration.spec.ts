@@ -1,4 +1,4 @@
-import { clearedLocalFloorFixture, coldDungeonHistory, guardianFirstRewardFixture, dungeonSightTransition, savedBiomeEncounter, sharedGroundPile } from './helpers/dungeonFixtures';
+import { clearedLocalFloorFixture, coldDungeonHistory, guardianFirstRewardFixture, dungeonSightTransition, savedBiomeEncounter, sharedGroundPile, besideEncounter } from './helpers/dungeonFixtures';
 import { expect,test } from './helpers/startupDiagnostics';
 import type { Locator, Page } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -28,8 +28,6 @@ import { dungeonMovementGeometry, expectDungeonMovementVisible } from './helpers
 import { explorationIdleTiming, framePercentile } from './helpers/explorationFrameTiming';
 
 const fixedSeedTest = test.extend({ pinDungeonSeed: 28 });
-// New Game advances the pinned seed to 96, a v3 Desert start with one visible encounter.
-const desertSeedTest = test.extend({ pinDungeonSeed: 95 });
 test.beforeEach(async ({ context }) => { await installRailControls(context); });
 
 async function loadGroundLootBoundary(page: Page, state: DungeonState) {
@@ -77,8 +75,12 @@ test('ground loot: legal victory saves one item at contact and a manual pickup s
  const statusNode=await lootStatus.elementHandle();if(!statusNode)throw Error('Missing acquisition status');
  await enter();await expect(lootStatus).toContainText(`Picked up ${label}`);
  await expect(lootStatus).toBeInViewport({ratio:1});
- await expect(page.locator('.dungeon-save-note')).toHaveText('Exploration saved on this device');
- await expect(page.locator('.dungeon-save-note')).toBeInViewport({ratio:1});
+ // The victory notice stays in the header until the next battle or floor, and carries the save message with it.
+ const headerStatus = page.locator('.dungeon-header .dungeon-status');
+ await expect(headerStatus).toContainText('Victory! Encounter cleared.');
+ await expect(headerStatus).toContainText('Exploration saved on this device');
+ await expect(headerStatus).toBeInViewport({ratio:1});
+ await expect(page.locator('.dungeon-save-note')).toBeHidden();
  expect(await statusNode.evaluate(node=>node.isConnected&&node===document.querySelector('.dungeon-loot-status'))).toBe(true);
  await expect(lootStatus).toHaveAttribute('role','status');
  await expect(lootStatus).toHaveAttribute('aria-atomic','true');
@@ -577,13 +579,14 @@ fixedSeedTest('map shortcuts work on entry and outside the map without taking ov
  await expect(restart).toBeFocused();
 });
 
-desertSeedTest('Desert 8-bit dungeon markers have a dark edge over sand', async ({ page }) => {
-  await page.goto('./?game=dungeon&entry=new');
+test('Desert 8-bit dungeon markers have a dark edge over sand', async ({ page }) => {
+  await openSavedDungeon(page, besideEncounter(savedBiomeEncounter('desert', 'normal')));
   const grid = page.locator('#dungeon-map');
   const player = grid.locator('[data-player]');
-  const encounter = grid.locator('[data-poi]').filter({ hasText: /^M$/ });
+  const encounter = grid.locator('[data-poi]');
   await expect(player).toHaveText('●');
-  await expect(encounter).toHaveCount(1);
+  // One match, showing the initial of its encounter kind: Normal.
+  await expect(encounter).toHaveText(['N']);
   await page.getByRole('combobox', { name: 'Map art', exact: true }).selectOption('legacy-8bit');
   await expect(grid).toHaveAttribute('data-art', 'legacy-8bit');
   for (const marker of [player, encounter]) {

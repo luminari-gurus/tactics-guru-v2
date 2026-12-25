@@ -3,7 +3,7 @@ import { BattleSession } from '../../src/app/BattleSession';
 import type { CellPosition } from '../../src/content/types';
 import { previewMovement } from '../../src/domain/grid';
 import type { BattleState, UnitState } from '../../src/domain/types';
-import { movementLeft, turnSpent } from '../../src/ui/battleActions';
+import { movementLeft, turnSpent, waitPrompt } from '../../src/ui/battleActions';
 import { abilitySession } from '../helpers/abilityCatalog';
 
 describe('auto end turn preference', () => {
@@ -76,7 +76,9 @@ describe('spent turn', () => {
     expect(reach.ok && reach.cells.map(cell => cell.cost)).toEqual([0]);
     expect(movementLeft(session({}, boxed))).toBe(false);
     expect(turnSpent(session({}, boxed))).toBe(false);
-    expect(turnSpent(session({ hasActed: true }, boxed))).toBe(true);
+    const spent = session({ hasActed: true }, boxed);
+    expect(turnSpent(spent)).toBe(true);
+    expect(waitPrompt(spent)).toBeNull();
   });
 
   it('is never spent outside the player phase', () => {

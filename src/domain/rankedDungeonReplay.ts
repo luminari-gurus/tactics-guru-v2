@@ -3,7 +3,7 @@ import { HERO_PROGRESSION } from '../content/progression';
 import { planEnemyTurn } from './ai';
 import { RNG_VERSION, RULES_VERSION } from './constants';
 import { hashJson } from './contentIdentity';
-import { tierFourCheckpoint, type issuedEncounterEntry } from './issuedDungeonEncounter';
+import { issuedBattleLimit, type issuedEncounterEntry } from './issuedDungeonEncounter';
 import { acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshRankedDungeon, stepDungeon,
   type DungeonItemCommand, type DungeonState } from './dungeon';
 import { decodeDungeon, encodeDungeon, utf8Bytes } from './dungeonSaveEnvelope';
@@ -338,8 +338,7 @@ export function replayFirstRankedVictory(...args: Parameters<typeof replayFirstR
   return replayFirstRankedProgress(...args)?.dungeon ?? null;
 }
 
-// Include one battle with the first earned Tier 4 actions.
-export const issuedBattleLimit = tierFourCheckpoint + 1;
+export { issuedBattleLimit };
 
 /** Internal synthetic continuation. Retain the first battle's stats index and command budget. */
 export function replayIssuedRankedCombat(progress: RankedDungeonReplayProgress,
