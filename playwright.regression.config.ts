@@ -48,9 +48,9 @@ export default defineConfig({
   grepInvert: redundantProfileJourneys,
   testMatch: '**/*.spec.ts',
   // Telemetry and ranked finish witnesses need their dedicated fake-service configs.
-  // Fireball targeting mounts a source fixture page, which the built app does not serve.
+  // Fireball targeting and the Haste Wait prompt mount a source fixture page, which the built app does not serve.
   testIgnore: ['**/dungeon-extended.spec.ts', '**/dungeon-smoke.spec.ts', '**/dungeon-telemetry.spec.ts', '**/ranked-finish-witness.spec.ts',
-    '**/fireball-targeting.spec.ts'],
+    '**/fireball-targeting.spec.ts', '**/haste-wait.spec.ts'],
   // Phaser renderers share the host GPU; serialize to avoid headless boot contention.
   workers: 1,
   use: {
