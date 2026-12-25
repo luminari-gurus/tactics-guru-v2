@@ -482,7 +482,7 @@ export class BoardRenderer {
     // Preferences take effect on the next action, never midway through this tween.
     const timing = combatPresentationTiming(move
       ? { kind: 'move', steps: move.path.length - 1, hasFeedback: feedback.length > 0 }
-      : { kind: signature || tileFeedback ? 'signature' : feedback.length ? 'feedback' : 'turn', hasFeedback: feedback.length > 0 || tileFeedback },
+      : { kind: signature || tileFeedback ? 'signature' : feedback.length ? 'feedback' : 'turn', signatureKind: signature?.kind, hasFeedback: feedback.length > 0 || tileFeedback },
     readCombatPacePreference(), this.reducedMotion.matches);
     this.presentation = timing;
     // Teleport snaps to the accepted location; only the two stationary marks fade.
@@ -566,7 +566,8 @@ export class BoardRenderer {
       if(this.root.scene)this.present(after,[],null);
       complete();
     };
-    tween=this.scene.tweens.add({targets:marker,progress:1,duration:timing.durationMs,onUpdate:()=>{
+    const completeDelay=timing.resultHoldMs ?? 0;
+    tween=this.scene.tweens.add({targets:marker,progress:1,duration:timing.durationMs-completeDelay,completeDelay,onUpdate:()=>{
       if(finished)return;
       if(!this.root.scene){finish();return;}
       // Reduced motion holds stationary feedback, then snaps to the accepted state.
