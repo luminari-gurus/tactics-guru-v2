@@ -485,7 +485,10 @@ test('compass keeps keyboard focus when movement disables the activated directio
   await expect(west).toBeDisabled();await expect(map).toBeFocused();
   expect(await map.evaluate(node=>node.matches(':focus-visible')&&getComputedStyle(node).outlineStyle==='solid')).toBe(true);
   await page.screenshot({path:test.info().outputPath(`compass-focus-fallback-${key}.png`)});
-  await page.keyboard.press('ArrowLeft');expect(await dungeonSnapshot(page)).toEqual(moved);await expect(map).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  // The map ignores keys until the refused step settles.
+  await expect(page.locator('.dungeon-status')).toContainText('Movement refused');
+  expect(await dungeonSnapshot(page)).toEqual(moved);await expect(map).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect.poll(async () => (await dungeonSnapshot(page)).floors[0].position).toBe(27);
   const returned=await dungeonSnapshot(page);
