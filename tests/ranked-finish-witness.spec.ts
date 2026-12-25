@@ -1,4 +1,5 @@
-import type { Locator } from '@playwright/test';
+import { withIssuedQueue } from './helpers/issuedQueue';
+import type { Locator, Page } from '@playwright/test';
 import { railTest as test, expect } from './helpers/dungeonEntropy';
 import { atEncounter } from './helpers/dungeonFixtures';
 import { openSavedDungeon, DUNGEON_OUTCOME_TIMEOUT_MS } from './helpers/dungeonTraversal';
@@ -128,7 +129,22 @@ for (const [hero, feat, result] of [
   ['Fighter', 'Second Wind', /Fighter HP \d+ → \d+ · Replay matched/],
   ['Mage', 'Frost Snare', /Target snared · Replay matched/],
   ['Ranger', 'Mark Target', /Target marked · Replay matched/],
-] as const) test(`issued ${hero} pick survives Dungeon Continue after enrollment closes`, async ({ page, isMobile }) => {
+] as const) {
+  test(`issued ${hero} pick survives Dungeon Continue after enrollment closes`, async ({ page, isMobile }) => {
+    const { journal, zero, chosen } = await useFeat(page, isMobile, hero, feat);
+    await expect(page.getByRole('button', { name: result })).toBeDisabled();
+    const continued = await journal();
+    expect(continued.admission).toEqual(zero.admission);
+    expect(continued.chunks.slice(0, -1)).toEqual(chosen.chunks);
+  });
+
+  test(`issued ${hero} settles once after the finish cutoff`, async ({ page, isMobile }, info) => {
+    test.skip(info.project.name !== 'mobile-portrait');
+    await withIssuedQueue(page, () => useFeat(page, isMobile, hero, feat));
+  });
+}
+
+async function useFeat(page: Page, isMobile: boolean, hero: string, feat: string) {
   const activate = (button: Locator) => isMobile ? button.tap() : button.click();
   await page.clock.setFixedTime(new Date(1));
   await page.goto('/tests/fixtures/issued-feat/');
@@ -144,6 +160,7 @@ for (const [hero, feat, result] of [
   const victory = await journal();
   expect(victory.admission).toEqual(zero.admission);
   expect(victory.head.through).toBeGreaterThan(0);
+  await expect(page.getByText('3 pending feat picks', { exact: true })).toBeVisible();
   await party.click();
   await page.getByRole('button', { name: `${hero}: 1 pending feat pick` }).click();
   await page.getByRole('radio', { name: new RegExp(feat) }).check();
@@ -159,15 +176,42 @@ for (const [hero, feat, result] of [
   expect(await journal()).toEqual(chosen);
   await page.locator(`#dungeon-hero-${hero.toLowerCase()}`).click();
   await expect(page.locator('.dungeon-sheet')).toContainText(`Tier 2 feat: ${feat}`);
-  await expect(party).toHaveCount(0);
+  await expect(page.locator('.dungeon-sheet')).toContainText(new RegExp('Learned: .*' + feat.toLowerCase()));
+  await page.locator('#dungeon-sheet-close').click();
+  await expect(page.getByText('2 pending feat picks', { exact: true })).toBeVisible();
+  const other = hero === 'Fighter' ? 'ranger' : 'fighter';
+  await page.locator('#dungeon-hero-' + other).click();
+  await expect(page.locator('.dungeon-sheet')).toContainText('1 pending feat pick');
+  await expect(page.locator('.dungeon-sheet')).not.toContainText(/second wind|mark target|frost snare/i);
   await page.reload();
   const enterCombat = page.getByRole('button', { name: 'Continue to combat' });
   const control = (await enterCombat.boundingBox())!, dungeon = (await page.locator('#dungeon-screen').boundingBox())!;
   expect(control.y + control.height).toBeLessThanOrEqual(dungeon.y);
   await activate(enterCombat);
   await activate(page.getByRole('button', { name: `Use ${feat}` }));
-  await expect(page.getByRole('button', { name: result })).toBeDisabled();
-  const continued = await journal();
-  expect(continued.admission).toEqual(zero.admission);
-  expect(continued.chunks.slice(0, -1)).toEqual(chosen.chunks);
+  return { journal, zero, chosen };
+}
+
+test('issued party retains earlier selections while spending remaining picks', async ({ page }, info) => {
+  test.skip(info.project.name !== 'mobile-portrait');
+  await page.clock.setFixedTime(new Date(1));
+  await page.goto('/tests/fixtures/issued-feat/');
+  await page.getByRole('button', { name: 'Play opening replay' }).tap();
+  const party = page.getByRole('button', { name: 'Choose feats' });
+  const choices = [['Fighter', 'Second Wind'], ['Ranger', 'Mark Target'], ['Mage', 'Frost Snare']];
+  for (const [hero, feat] of choices) {
+    await party.tap();
+    await page.getByRole('button', { name: hero + ': 1 pending feat pick' }).tap();
+    await page.getByRole('radio', { name: new RegExp(feat) }).check();
+    await page.locator('#feat-picker-confirm').tap();
+    await expect(page.locator('.feat-picker')).toContainText('Learned ' + feat + '.');
+    await page.reload();
+  }
+  await expect(page.getByRole('button', { name: 'Continue to combat' })).toBeVisible();
+  await expect(party).toHaveCount(0);
+  for (const [hero, feat] of choices) {
+    await page.locator('#dungeon-hero-' + hero.toLowerCase()).tap();
+    await expect(page.locator('.dungeon-sheet')).toContainText('Tier 2 feat: ' + feat);
+    await page.locator('#dungeon-sheet-close').tap();
+  }
 });
