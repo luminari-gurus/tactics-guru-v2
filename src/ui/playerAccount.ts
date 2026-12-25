@@ -1,5 +1,6 @@
 import type { AccountCallback } from '../accounts/links';
 import { AccountError, type PlayerAccount, type PlayerProfile } from '../accounts/playerAccount';
+import { setNotice } from './notice';
 
 const messages: Record<string, string> = {
   accountDeleted: 'This leaderboard profile has been deleted.',
@@ -15,6 +16,9 @@ const messages: Record<string, string> = {
   sessionEnded: 'Your session has ended. Request a new link to sign in again.',
   sessionStorageUnavailable: 'Leaderboard account storage is temporarily unavailable. Retry the connection.',
 };
+
+const aliasFaults = new Set(['aliasTaken', 'invalidAlias', 'reservedAlias']);
+const aliasFault = (error: unknown) => error instanceof AccountError && error.code !== undefined && aliasFaults.has(error.code);
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   const node = document.createElement(tag);
@@ -50,6 +54,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   status.setAttribute('role', 'status');
   status.tabIndex = -1;
   const controls = element('div');
+  controls.className = 'player-account-controls';
   section.append(status, controls);
   let live = true;
   let busy = false;
@@ -58,6 +63,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   let needsNewLink = false;
   let sharedChange = false;
   let connectionFailed = false;
+  let aliasRefused = false;
   const subscriptions = new AbortController();
 
   let reconnectPending = false;
@@ -82,11 +88,11 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
   function showCurrentSession() {
     if (client.sessionUnavailable) {
       connectionFailed = true;
-      status.textContent = messages.sessionStorageUnavailable;
+      setNotice(status, messages.sessionStorageUnavailable, true);
       render();
     } else if (client.canConnect) void update(refreshProfile, 'Connecting to your account…');
     else {
-      status.textContent = messages.sessionEnded;
+      setNotice(status, messages.sessionEnded, true);
       render();
     }
   }
@@ -108,7 +114,8 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     const focused = controls.contains(document.activeElement);
     busy = true;
     connectionFailed = false;
-    status.textContent = working;
+    aliasRefused = false;
+    setNotice(status, working);
     // A retry is not available while its replacement request is in flight.
     controls.querySelector('[data-account-retry]')?.remove();
     for (const control of controls.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) {
@@ -116,15 +123,16 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     }
     try {
       const message = await action();
-      if (live) status.textContent = message;
+      if (live) setNotice(status, message);
     } catch (error) {
       if (live) {
         const code = error instanceof AccountError ? error.code : undefined;
         connectionFailed = client.canConnect && !profile || client.sessionUnavailable;
         needsNewLink ||= code === 'invalidLink' || code === 'missingLink';
-        status.textContent = !navigator.onLine && connectionFailed
+        aliasRefused = aliasFault(error);
+        setNotice(status, !navigator.onLine && connectionFailed
           ? 'You’re offline. Account connection will retry when you reconnect.'
-          : (code ? messages[code] : undefined) ?? 'Leaderboard sign-in is temporarily unavailable. Try again.';
+          : (code ? messages[code] : undefined) ?? 'Leaderboard sign-in is temporarily unavailable. Try again.', true);
       }
     }
     if (!live) return;
@@ -163,6 +171,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     alias.required = true;
     alias.maxLength = 64;
     alias.value = value;
+    if (!modal && aliasRefused) alias.setAttribute('aria-invalid', 'true');
     const save = button('Save alias', 'submit');
     form.append(field('Public alias', alias), save);
     form.onsubmit = event => {
@@ -179,7 +188,8 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
       const cancel = modal.querySelector<HTMLButtonElement>('button[type=button]')!;
       cancel.disabled = true;
       modal.oncancel = event => event.preventDefault();
-      notice.textContent = 'Saving public alias…';
+      setNotice(notice, 'Saving public alias…');
+      alias.removeAttribute('aria-invalid');
       void client.saveAlias(alias.value, revision).then(next => {
         if (!live || revision !== client.sessionRevision) return;
         profile = next;
@@ -188,7 +198,8 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
         controls.querySelector('a')?.focus();
       }).catch(error => {
         if (!modal.isConnected) return;
-        notice.textContent = (error instanceof AccountError && messages[error.code]) || 'Could not save your alias. Try again.';
+        setNotice(notice, (error instanceof AccountError && messages[error.code]) || 'Could not save your alias. Try again.', true);
+        if (aliasFault(error)) alias.setAttribute('aria-invalid', 'true');
         save.disabled = false;
         alias.readOnly = false;
         cancel.disabled = false;
@@ -213,7 +224,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
         return client.canConnect ? refreshProfile() : '';
       }, 'Checking account storage…'); };
       controls.append(retry);
-      if (!busy) status.textContent = messages.sessionStorageUnavailable;
+      if (!busy) setNotice(status, messages.sessionStorageUnavailable, true);
       return;
     }
     if (client.canConnect) {
@@ -229,7 +240,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
               const modal = element('dialog');
               modal.className = 'menu-dialog terrain';
               modal.setAttribute('aria-labelledby', 'change-alias-title');
-              const title = element('h3', 'Change alias');
+              const title = element('h2', 'Change alias');
               title.id = 'change-alias-title';
               const notice = element('p');
               notice.setAttribute('role', 'status');
@@ -248,12 +259,14 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
         }
         controls.append(element('p', `Leaderboard player ID: ${profile.id}`));
         const deletion = button('Delete leaderboard profile');
+        deletion.className = 'tile-harm';
         deletion.onclick = () => {
           if (controls.querySelector('[data-confirm-profile-deletion]')) return;
           const confirmation = element('section');
           confirmation.dataset.confirmProfileDeletion = '';
           confirmation.setAttribute('aria-label', 'Confirm leaderboard profile deletion');
           const confirm = button('Confirm profile deletion');
+          confirm.className = 'tile-harm';
           confirm.onclick = () => { void update(async () => {
             await client.deleteProfile(revision);
             emailSent = false;

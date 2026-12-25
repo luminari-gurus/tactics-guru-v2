@@ -19,6 +19,7 @@ import type { AccountCallback } from '../accounts/links';
 import { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { createDungeonStandingsReader, createPlayerAccount, type PlayerProfile } from '../accounts/playerAccount';
 import { mountPlayerAccount } from './playerAccount';
+import { setNotice } from './notice';
 import { showRankedFinishReceipts, watchRankedFinishes } from './rankedFinishes';
 import { mountDungeonStandings } from './dungeonStandings';
 import { mountRunRecords } from './runRecords';
@@ -271,7 +272,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
           standings?.updateProfile();
           finishReceipts?.replaceChildren();
           accountHeader.hidden = !!profile;
-          accessStatus.textContent = profile ? 'Checking leaderboard access…' : '';
+          setNotice(accessStatus, profile ? 'Checking leaderboard access…' : '');
           const accessCheck = profile && earlyAccess && profile.id === restoredOwner
             && account?.sessionRevision === restoredRevision ? earlyAccess : undefined;
           earlyAccess = undefined;
@@ -288,9 +289,9 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
               || account?.sessionRevision !== profileRevision) return;
             eligible = access === 'enabled';
             accountHeader.hidden = !eligible;
-            accessStatus.textContent = eligible ? '' : access === 'disabled'
+            setNotice(accessStatus, eligible ? '' : access === 'disabled'
               ? 'Global leaderboards are unavailable for this player.'
-              : 'Could not check leaderboard access. Reopen the Hall of Records to retry.';
+              : 'Could not check leaderboard access. Reopen the Hall of Records to retry.', access === 'unavailable');
             rankings.hidden = !eligible;
             standings?.updateProfile(eligible ? currentProfile : undefined);
             standings?.setVisible(globalSelected && eligible);

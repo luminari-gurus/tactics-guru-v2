@@ -101,4 +101,4 @@ dialog.terrain::backdrop { background: rgb(12 18 38 / 78%); }
   overflow-wrap: anywhere;
 }
 .terrain :where([role="alert"]):empty { display: none; }
-.terrain :where([role="alert"]) { --notice: var(--madder); font-weight: 600; }
+.terrain :where([role="alert"]), .notice-harm { --notice: var(--madder); font-weight: 600; }
