@@ -59,7 +59,8 @@ function gamePreloads(): Plugin {
       return {define: {__BATTLE_IMAGE_URLS__: JSON.stringify(imageUrls)}};
     },
     configResolved(config) { base = config.base; nonce = config.html?.cspNonce; },
-    generateBundle(_options, bundle) {
+    // After Vite drops the empty scripts of CSS-only chunks, so the manifest lists only shipped files.
+    generateBundle: { order: 'post', handler(_options, bundle) {
       for (const image of images) this.emitFile({type: 'asset', ...image});
       const root = new URL(base, 'https://build.invalid').pathname;
       const code = Object.values(bundle).map(file => file.fileName)
@@ -69,7 +70,7 @@ function gamePreloads(): Plugin {
       // already exceed that as per-file entries, so they share one `/assets/*` prefix.
       this.emitFile({ type: 'asset', fileName: '_headers', source:
         `${root}assets/*\n  Cache-Control: public, max-age=31536000, immutable\n` });
-    },
+    }},
     transformIndexHtml: { order: 'post', handler(_html, {bundle}) {
       if (!bundle) return;
       const chunks = Object.values(bundle).filter(chunk => chunk.type === 'chunk');
