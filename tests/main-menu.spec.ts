@@ -870,15 +870,14 @@ test('main menu: independent audio choices persist without loading music before 
  page.on('request',r=>{ if(r.url().includes('/audio/'))requests.push(r.url()); });
  await page.goto('./');
  await activate(settings);
- await expect(music).not.toBeChecked();
- await expect(sfx).not.toBeChecked();
- await activate(music);
  await expect(music).toBeChecked();
- await expect(sfx).not.toBeChecked();
+ await expect(sfx).toBeChecked();
  await activate(sfx);
  await page.reload();
  await activate(settings);
  await expect(music).toBeChecked();
+ await expect(sfx).not.toBeChecked();
+ await activate(sfx);
  await expect(sfx).toBeChecked();
  await activate(page.getByRole('button',{name:'Close',exact:true}));
  if (!isMobile) await expect(settings).toBeFocused();

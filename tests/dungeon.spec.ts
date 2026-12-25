@@ -398,7 +398,7 @@ dungeonTest('mobile touch battle controls keep 44px tap targets in Auto Radial a
   };
 
   // Default Auto (Radial): Undo move and Show enemy danger stay top-level;
-  // Inspect party, Battle log, and Enable sound sit inside the More overflow.
+  // Inspect party, Battle log, and Mute sit inside the More overflow.
   const overflow = page.locator('#battle-overflow');
   await expect(overflow).not.toHaveAttribute('open', '');
   for (const selector of ['#battle-party', '#battle-log-open', '#battle-sound']) {
@@ -413,7 +413,7 @@ dungeonTest('mobile touch battle controls keep 44px tap targets in Auto Radial a
   await expect(overflow).toHaveAttribute('open', '');
   await expect(page.getByRole('button', { name: 'Inspect party', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Battle log', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Enable sound', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
   await expectTargetsFit(['#battle-party', '#battle-log-open', '#battle-sound']);
 
   // Switch to explicit Rail through the real preference control.
@@ -2600,7 +2600,7 @@ test('Dungeon tutorial: play both encounters, heal, descend and reload completio
  }
  await expect(page.locator('#dungeon-stair-descend')).toContainText('unlocked');
  if(isMobile)await expect.poll(async()=> (await snapshot(page)).floors[0].position).toBe(exit-1);
- await activate(page.getByRole('button',{name:'Enable music'}));
+ await activate(page.getByRole('button',{name:'Play music'}));
  const soundtrack=page.locator('#dungeon-music-status');
  await expect(soundtrack).toHaveText('Music playing');
  await walkDungeon(page,exit,mode);
@@ -2621,7 +2621,7 @@ test('dungeon music: one voice follows a floor through travel, pause and return'
  await openSavedDungeon(page,approach);
  const voice=page.locator('#dungeon-screen audio');
  const status=page.locator('#dungeon-music-status');
- await page.getByRole('button',{name:'Enable music'}).click();
+ await page.locator('#dungeon-title').click();
  await expect(status).toHaveText('Music playing');
  const first=await voice.getAttribute('src');
  const original=await voice.elementHandle();
@@ -2662,7 +2662,7 @@ fixedSeedTest('dungeon music: refusal, missing media and stalled play never hold
  await page.goto('./dungeon');
  const status=page.locator('#dungeon-music-status');
  const retry=page.getByRole('button',{name:'Retry music'});
- await page.getByRole('button',{name:'Enable music'}).click();
+ await page.locator('#dungeon-title').click();
  await expect(status).toHaveText('Music blocked by browser');
  await page.route('**/audio/music/*.mp3',route=>route.fulfill({status:404}));
  await retry.click();

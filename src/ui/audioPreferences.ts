@@ -1,7 +1,7 @@
 type Channel = 'sfx' | 'music';
 const pageChoice: Partial<Record<Channel, boolean>> = {};
 
-/** Audio preferences are independent of saved games and of each other. */
+/** Each channel is on until the player turns it off, independent of saved games and of the other. */
 export function audioEnabled(channel: Channel): boolean {
   if (pageChoice[channel] !== undefined) return pageChoice[channel];
   const key = 'tactics-guru:audio:' + channel;
@@ -9,8 +9,8 @@ export function audioEnabled(channel: Channel): boolean {
     const value = sessionStorage.getItem(key);
     if (value === 'on' || value === 'off') return value === 'on';
   } catch { /* The device preference may still be available. */ }
-  try { return localStorage.getItem(key) === 'on'; }
-  catch { return false; }
+  try { return localStorage.getItem(key) !== 'off'; }
+  catch { return true; }
 }
 
 export function setAudioEnabled(channel: Channel, enabled: boolean): string {

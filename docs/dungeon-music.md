@@ -3,9 +3,9 @@
 ## Policy and provenance
 
 Settings stores independent `tactics-guru:audio:music` and `tactics-guru:audio:sfx`
-keys outside saves. Only `on` enables a channel. On write failure Settings reports
-tab storage or, if that also fails, a page-only change. A restored preference
-does not unlock media. Music waits for a map gesture and SFX still uses the
+keys outside saves. Both channels are on until the player turns one off. On write failure Settings reports
+tab storage or, if that also fails, a page-only change. An enabled channel
+does not unlock media by itself. Music waits for a map gesture and SFX still uses the
 existing Phaser unlock, Retry sound and no-backlog path.
 
 On the exploration map, odd `(run seed XOR floor depth)` selects **Lantern**;
