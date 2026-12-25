@@ -260,20 +260,26 @@ body:has(#dungeon-screen) #battle-dialog-message { margin-bottom:16px; white-spa
 #battle-dialog[open]:has(#dungeon-materials-view) {
   display: flex; flex-direction: column; box-sizing: border-box;
   width: min(30rem, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px);
-  --material-panel: #192622; padding: 14px; background: var(--material-panel); border-color: #d2c193;
+  padding: 16px;
 }
 #battle-dialog:has(#dungeon-materials-view) > h2 { margin: 0 0 10px; }
 #battle-dialog-message:has(#dungeon-materials-view), #dungeon-materials-view {
   display: flex; flex-direction: column; min-height: 0;
 }
-.materials-controls { display: flex; gap: 8px; }
-#dungeon-materials-view button { flex: 1; background: #26382f; border-color: #81917d; }
-#dungeon-materials-view button[aria-pressed="true"] { background: #43533d; border-color: #f4cf70; font-weight: bold; }
-.materials-list { margin-top: 8px; overflow-y: auto; overscroll-behavior: contain; padding: 0 4px; }
-.materials-list:focus-visible { outline: 2px solid #f4cf70; }
+.materials-controls { display: flex; gap: 10px; padding-bottom: 6px; }
+#dungeon-materials-view button { flex: 1; }
+.materials-list { margin-top: 10px; overflow-y: auto; overscroll-behavior: contain; padding: 0 4px 6px; }
+.materials-list:focus-visible { outline-offset: -3px; }
 .materials-list p { margin: 6px 0; }
-.materials-list h3 { position: sticky; top: 0; margin: 0; padding: 6px 0; background: var(--material-panel); color: #d2c193; font-size: 1rem; }
+.materials-list h3 { position: sticky; top: 0; margin: 0; padding: 6px 0; background: var(--turf); font-size: 1.15rem; }
 .materials-list ul { padding: 0; margin: 0; list-style: none; }
-.materials-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid #485846; }
-.materials-list small { display: block; color: #bfcebb; }
-.materials-list strong { flex: none; font-variant-numeric: tabular-nums; }
+.materials-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 2px solid var(--turf-line); }
+.materials-list small { display: block; }
+.materials-list strong { flex: none; font: 400 1.2rem/1 var(--font-carved); font-variant-numeric: tabular-nums; }
+/* Short phones: give the list the height that the title and spacing would take. */
+@media (max-height: 380px) {
+  #battle-dialog[open]:has(#dungeon-materials-view) { max-height: calc(100dvh - 16px); padding: 8px 12px 12px; }
+  #battle-dialog:has(#dungeon-materials-view) > h2 { margin: 0 0 4px; font-size: 1.15rem; }
+  #battle-dialog:has(#dungeon-materials-view) > .fit-controls { margin-top: 6px; }
+  .materials-list { margin-top: 4px; }
+}

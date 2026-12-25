@@ -47,6 +47,7 @@ export class BattleRadial {
     this.onPreview = callbacks.preview;
     this.root = document.createElement('div');
     this.root.id = 'battle-radial';
+    this.root.className = 'terrain';
     this.root.hidden = true;
     this.root.setAttribute('role', 'group');
     this.root.setAttribute('aria-label', 'Battle actions');

@@ -5,6 +5,7 @@ import opening from '../replays/ranked-dungeon-v2-vault.json';
 import { replayIssuedFeatJournal } from '../../../src/persistence/issuedFeatJournal';
 import { openIssuedDungeonCombat } from '../../../src/app/issuedDungeonCombat';
 import type { Command } from '../../../src/domain/types';
+import '../../../src/ui/theme/theme.css';
 import '../../../src/style.css';
 import { DungeonSession } from '../../../src/app/DungeonSession';
 import { issuedDungeonFeatPicker } from '../../../src/app/issuedDungeonFeatPicker';

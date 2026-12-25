@@ -4,6 +4,7 @@ import { resolveAppEntry, routeHref } from './routes';
 import { menuReturnLink } from '../ui/menuReturn';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
 import { reportFailure } from '../telemetry/telemetry';
+import '../ui/theme/theme.css';
 import '../style.css';
 import '../ui/runFlow.css';
 import { runSaveContext as context } from './runContext';
