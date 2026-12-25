@@ -7,7 +7,7 @@ import { runCommand } from './verification-timings.mjs';
 
 const groups = [
   [['tooling', ['exec', '--no', '--', 'node', '--test', 'tests/tooling/verify-pr.test.mjs', 'tests/tooling/verify-full.test.mjs']]],
-  // Bundling copies about 460 MB of public assets. Let the CI disk absorb that write
+  // Bundling copies public runtime assets. Let the CI disk absorb that write
   // during the units, so it cannot stall the time-limited browser journeys.
   [['build-integration', ['exec', '--no', '--', 'vitest', 'run', '--config', 'vitest.pr-build.config.ts', '--reporter=json']]],
   // The server bundle and disposable databases are independent of Vitest.
@@ -19,6 +19,11 @@ const groups = [
   [['journeys', ['test', '--', '--reporter=line,json']]],
 ];
 export const stages = groups.flat();
+
+export function prStageEnvironment(id, directory, inherited) {
+  const env = id === 'build-integration' ? { NODE_ENV: 'production' } : {};
+  return stageEnvironment({ id, env }, directory, inherited);
+}
 
 export async function runGroups(execute, controller) {
   for (const group of groups) {
@@ -86,7 +91,7 @@ export async function main(args = process.argv.slice(2)) {
         console.log(`Running ${id}; log: ${log}`);
         const child = await runCommand(process.execPath, [process.env.npm_execpath, ...argv], {
           timeoutMs: remaining, logPath: log, signal: controller.signal,
-          env: stageEnvironment({ id, env: id === 'build-integration' ? { NODE_ENV: 'production' } : {} }, directory),
+          env: prStageEnvironment(id, directory),
         });
         if (child.exitCode === 0 && ['units', 'build-integration', 'journeys'].includes(id)) {
           try { validateReport(id, JSON.parse(readFileSync(join(directory, `${id}.json`), 'utf8'))); }

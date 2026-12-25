@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { cpSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
@@ -41,6 +41,30 @@ const phaserDefines = {
 const battleEntryChunk = /^assets\/startBattleApp-[\w-]{8}\.js$/;
 const dungeonEngineChunk = /(?:^|\/)(?:start|BattleScene)-[\w-]{8}\.js$/;
 
+const gameAssets = Object.values({...battleAssets,...desertAssets,...regionalTerrainAssets,...hobgoblinAssets,...goblinFamilyAssets,...forestFamilyAssets,...forestBossAssets,...wetlandsFamilyAssets,...cavernsFamilyAssets,...quarryFamilyAssets,...graveyardFamilyAssets,...emberWastesFamilyAssets,...winterTundraFamilyAssets,...sunscorchedDesertFamilyAssets,...stormCoastFamilyAssets,...shatteredCitadelFamilyAssets});
+
+// Keep the originals available in Git and Vite dev. Sprites in the same directory
+// are runtime files, as is any source shared with another asset's runtime path.
+function copyRuntimePublicFiles(): Plugin {
+  const runtime = new Set(gameAssets.map(asset => resolve('public', asset.runtimePath.slice(1))));
+  const originals = new Set(gameAssets
+    .filter(asset => asset.kind === 'portrait' && /^public\/battle\/source\/[\w-]+_portrait\.png$/.test(asset.sourcePath)
+      && asset.runtimePath.startsWith('/battle/portraits/'))
+    .map(asset => resolve(asset.sourcePath))
+    .filter(path => !runtime.has(path)));
+  return {
+    name: 'copy-runtime-public-files',
+    apply: 'build',
+    generateBundle(options, _bundle, isWrite) {
+      if (!isWrite) return;
+      const { root, publicDir, build } = this.environment.config;
+      if (publicDir) cpSync(publicDir, resolve(root, options.dir ?? build.outDir), {
+        recursive: true, filter: path => !originals.has(path),
+      });
+    },
+  };
+}
+
 /** Start only the selected game route's required requests while its entry script loads. */
 function gamePreloads(): Plugin {
   let base = '/', nonce: string | undefined;
@@ -49,7 +73,7 @@ function gamePreloads(): Plugin {
   return {
     name: 'game-startup-preloads',
     config(_config, {command}) {
-      if (command === 'build') for (const asset of Object.values({...battleAssets,...desertAssets,...regionalTerrainAssets,...hobgoblinAssets,...goblinFamilyAssets,...forestFamilyAssets,...forestBossAssets,...wetlandsFamilyAssets,...cavernsFamilyAssets,...quarryFamilyAssets,...graveyardFamilyAssets,...emberWastesFamilyAssets,...winterTundraFamilyAssets,...sunscorchedDesertFamilyAssets,...stormCoastFamilyAssets,...shatteredCitadelFamilyAssets})) {
+      if (command === 'build') for (const asset of gameAssets) {
         const source = readFileSync(resolve('public', asset.runtimePath.slice(1)));
         const hash = createHash('sha256').update(source).digest('hex').slice(0,16);
         const fileName = `assets/${hash}${asset.runtimePath}`;
@@ -113,8 +137,9 @@ function gamePreloads(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [gamePreloads()],
+  plugins: [gamePreloads(), copyRuntimePublicFiles()],
   build: {
+    copyPublicDir: false,
     sourcemap: process.env.POSTHOG_SOURCEMAPS === 'true' ? 'hidden' : false,
     modulePreload: {
       resolveDependencies: (filename, dependencies) => dependencies.filter(file => !battleEntryChunk.test(file) &&

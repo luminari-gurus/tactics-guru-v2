@@ -35,27 +35,37 @@ const floorTwoBoss = [
   melee, end(2), missile(4), end(3), strike(4), end(1), melee,
 ];
 
-it('replays earned party feats, Mage revivals and two floor bosses through both earned Tier 4 selections', async () => {
+it('replays earned party feats, Mage revivals and two floor bosses through earned Tier 4 combat', async () => {
   const { resume, bytes, key, state } = suite.scenario();
   const { runId, playerId } = suite.fixture;
   expect(state.party.map(hero => hero.xp)).toEqual([70, 70, 70]);
-  // Continue already runs the full canonical replay. Inspect that fresh result
-  // for the exact stored bytes, owner and clock instead of replaying twice.
+  // Saving reattaches the committed journal and runs canonical replay. Reuse
+  // that result only for the next identical Continue in this scenario.
+  const observe = vi.fn(replayIssuedFeatJournal);
   function reload() {
-    const observe = vi.fn(replayIssuedFeatJournal);
+    const savedArgs = observe.mock.lastCall;
+    const saved = observe.mock.results.at(-1);
+    assert(savedArgs && saved?.type === 'return' && saved.value);
+    expect(savedArgs).toEqual([bytes.get(key), playerId, 3]);
+    observe.mockClear();
+    observe.mockImplementationOnce((text, owner, now) =>
+      text === savedArgs[0] && owner === savedArgs[1] && now === savedArgs[2]
+        ? saved.value : replayIssuedFeatJournal(text, owner, now));
     const session = resume(observe);
     expect(observe.mock.lastCall).toEqual([bytes.get(key), playerId, 3]);
     const result = observe.mock.results.at(-1);
     assert(result?.type === 'return' && result.value);
+    expect(result.value).toBe(saved.value);
+    observe.mockClear();
     return { session, replay: result.value };
   }
-  let session = resume();
+  let session = resume(observe);
   for (const [index, id] of ids.entries()) {
     const offers = [session.issuedMageOffer, session.issuedFighterOffer, session.issuedRangerOffer];
     expect(offers[index]?.options.some(option => option.id === id)).toBe(true);
     expect(await session.confirmIssuedFeat(runId, session.snapshot.revision, id)).toBe('saved');
     session.dispose();
-    session = resume();
+    session = reload().session;
     expect(session.issuedCandidates).toEqual(ids.slice(0, index + 1));
     const paired = new Map(bytes);
     expect(await session.confirmIssuedFeat(runId, session.snapshot.revision, id)).toBe('stale');
@@ -156,6 +166,8 @@ it('replays earned party feats, Mage revivals and two floor bosses through both 
   }
   expect(openIssuedDungeonCombat(session, [512, 513, 514])).toBeNull();
 
+  const seventhPath = [512, 513, 489];
+  expect(openIssuedDungeonCombat(session, seventhPath)).toBeNull();
   const sixth = session.snapshot;
   const fourthTier = [
     { heroId: 'fighter', candidateId: 'class-feat:fighter:power-attack' },
@@ -182,6 +194,7 @@ it('replays earned party feats, Mage revivals and two floor bosses through both 
     expect(session.issuedMageOffer).toBeNull();
     const paired = new Map(bytes);
     if (index === 0) {
+      expect(openIssuedDungeonCombat(session, seventhPath)).toBeNull();
       expect(await session.confirmIssuedFeat(runId, revision + 1, 'class-feat:fighter:total-defense')).toBe('refused');
     }
     expect(await session.confirmIssuedFeat(runId, revision + 1, candidateId)).toBe('stale');
@@ -197,4 +210,58 @@ it('replays earned party feats, Mage revivals and two floor bosses through both 
   expect(replay.appendChoice(3, 'class-feat:fighter:total-defense')).toBeNull();
   expect(replay.appendChoice(3, 'class-feat:mage:scorching-ray')).toBeNull();
   expect(openIssuedDungeonCombat(session, [512, 513, 514])).toBeNull();
+
+  const before = new Map(bytes);
+  const seventh = openIssuedDungeonCombat(session, seventhPath);
+  assert(seventh);
+  const power = (target: number) => attack(1, 'ability:power_attack', target);
+  const rapid = (target: number) => attack(2, 'ability:rapid_shot', target);
+  const commands = [
+    end(3), move(1, 4, 6), power(4), end(1), rapid(4), end(2),
+    missile(5), end(3), move(1, 5, 8), power(5), end(1), rapid(6), end(2), missile(6),
+  ];
+  for (const command of commands) {
+    while (seventh.active.side === 'enemy') assert(seventh.act());
+    assert(seventh.act(command), JSON.stringify(command));
+  }
+  expect(seventh.state.outcome).toBe('playerWin');
+  const rolls = seventh.events.filter(event => event.type === 'attackRolled' && event.unitId <= 2);
+  const powerPenalty = { baseAccuracy: 4, modifiers: [{ kind: 'powerAttack', amount: -2 }] };
+  const rapidPenalty = { baseAccuracy: 5, modifiers: [{ kind: 'rapidShot', amount: -2 }] };
+  // First arrow kills the slinger. The next volley rolls both arrows.
+  expect(rolls).toMatchObject([
+    { unitId: 1, targetId: 4, natural: 13, bonusBreakdown: powerPenalty },
+    { unitId: 2, targetId: 4, natural: 16, bonusBreakdown: rapidPenalty },
+    { unitId: 1, targetId: 5, natural: 12, bonusBreakdown: powerPenalty },
+    { unitId: 2, targetId: 6, natural: 4, result: 'miss', bonusBreakdown: rapidPenalty },
+    { unitId: 2, targetId: 6, natural: 20, result: 'critical', bonusBreakdown: rapidPenalty },
+  ]);
+  expect(seventh.events.find(event => event.type === 'damaged')).toEqual({ type: 'damaged', unitId: 4, damage: 7, hp: 3 });
+  expect(bytes).toEqual(before);
+  expect(await seventh.finish()).toBe('saved');
+  const saved = session.snapshot;
+  expect(dungeonProgressStats(saved).battlesWon).toBe(7);
+  expect(saved.party.map(hero => hero.xp)).toEqual([420, 420, 300]);
+  const paired = new Map(bytes);
+  const recorded = JSON.parse(bytes.get(key)!);
+  const priorChunks = JSON.parse(journal).chunks.length;
+  expect(recorded.chunks.slice(priorChunks).flatMap((chunk: { inputs: unknown[] }) => chunk.inputs)).toEqual([
+    ...seventhPath.map(destination => ({ type: 'walk', destination })),
+    ...commands.map(decision => ({ type: 'combat', decision })),
+  ]);
+  // A different legal pick leaves the dungeon digest unchanged but cannot authorize Power Attack.
+  recorded.chunks[priorChunks - 2].inputs[0].candidateId = 'class-feat:fighter:total-defense';
+  expect(replayIssuedFeatJournal(JSON.stringify(recorded), playerId, 3)).toBeNull();
+  expect(await seventh.finish()).toBe('refused');
+  session.dispose();
+  ({ session, replay } = reload());
+  const allPicks = [...ids, ...fourthTier.map(choice => choice.candidateId)];
+  expect(session.snapshot).toEqual(saved);
+  expect(session.issuedCandidates).toEqual(allPicks);
+  expect(replay.state).toEqual(saved);
+  expect(replay.candidateIds).toEqual(allPicks);
+  expect(session.issuedMageOffer).toBeNull();
+  expect(session.issuedFighterOffer).toBeNull();
+  expect(session.issuedRangerOffer).toBeNull();
+  expect(bytes).toEqual(paired);
 }, 60_000);

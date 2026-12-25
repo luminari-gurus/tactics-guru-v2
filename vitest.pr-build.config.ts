@@ -7,7 +7,7 @@ declare module 'vitest' {
   }
 }
 
-// Only verify:pr opts into writing dist. Standalone integration runs stay in memory.
+// Only verify:pr opts into writing dist. Standalone and full integrations write only a temporary prefix bundle.
 export default defineConfig({
   ...integration,
   test: { ...integration.test, provide: { writeRootBundle: true } },
