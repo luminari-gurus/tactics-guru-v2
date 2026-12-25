@@ -9,7 +9,7 @@ export class BattleDialogs {
   private canCancel:(()=>boolean)|null=null;
   private focusCycle:((controls:readonly HTMLElement[])=>readonly HTMLElement[])|null=null;
   constructor(private readonly transition:()=>void, private readonly restart:()=>void, private readonly fallbackFocus?:()=>void) {
-    this.element.id='battle-dialog';this.element.setAttribute('aria-labelledby','battle-dialog-title');
+    this.element.id='battle-dialog';this.element.className='terrain';this.element.setAttribute('aria-labelledby','battle-dialog-title');
     this.element.setAttribute('aria-describedby','battle-dialog-message');
     this.element.innerHTML='<h2 id="battle-dialog-title"></h2><div id="battle-dialog-message"></div><div class="fit-controls"></div>';
     document.body.append(this.element); const signal=this.abort.signal;

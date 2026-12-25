@@ -51,6 +51,7 @@ export class BattleTurnQueue {
         item.textContent = `Round ${entry.round}`;
         return item;
       }
+      item.className = 'terrace';
       const { unit, current } = entry;
       const definition = unit.side === 'player' ? this.catalog.heroes[unit.defId] : this.catalog.enemies[unit.defId];
       const name = unit.defId.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase());

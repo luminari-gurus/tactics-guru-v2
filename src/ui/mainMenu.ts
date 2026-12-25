@@ -22,6 +22,7 @@ import { mountPlayerAccount } from './playerAccount';
 import { showRankedFinishReceipts, watchRankedFinishes } from './rankedFinishes';
 import { mountDungeonStandings } from './dungeonStandings';
 import { mountRunRecords } from './runRecords';
+import './theme/theme.css';
 import './mainMenu.css';
 export const menuDefinition = [
   { id: 'continue', label: 'Continue' }, { id: 'new', label: 'New Game' },
@@ -87,7 +88,7 @@ function retryDefeatHistory(history: RunHistory, record: RunRecord | null) {
 
 export async function startMainMenu(accountCallback: AccountCallback | null = null) {
   document.title = 'Tactics Guru';
-  document.body.classList.add('main-menu-page');
+  document.body.classList.add('main-menu-page', 'terrain', 'fog-ground');
   for (const id of ['game', 'battle-shell']) document.getElementById(id)!.hidden = true;
   const main = element('main'); main.id = 'main-menu';
   const art = element('img'); art.className = 'menu-backdrop'; art.src = `${import.meta.env.BASE_URL}menu/dawn.webp`; art.alt = '';
@@ -97,7 +98,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
   titleImage.onload = () => title.replaceChildren(titleImage);
   const nav = element('nav'); nav.setAttribute('aria-label', 'Main menu');
   const status = element('p'); status.className = 'menu-save-summary'; status.setAttribute('role', 'status');
-  const dialog = element('dialog'); dialog.className = 'menu-dialog'; dialog.setAttribute('aria-labelledby', 'menu-dialog-title');
+  const dialog = element('dialog'); dialog.className = 'menu-dialog terrain'; dialog.setAttribute('aria-labelledby', 'menu-dialog-title');
   const heading = element('h2'); heading.id = 'menu-dialog-title';
   const body = element('div'); const close = element('button', 'Close'); close.type = 'button';
   body.className = 'menu-dialog-body';

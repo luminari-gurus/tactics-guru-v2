@@ -1102,6 +1102,17 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     const saveAlias = rename.getByRole('button', { name: 'Save alias' });
     const cancelRename = rename.getByRole('button', { name: 'Cancel', exact: true });
     await expect(aliasInput).toHaveValue(alias);
+    // The nested dialog shares the records panel's frame and stays on narrow screens.
+    const frame = dialog => dialog.evaluate(node => {
+      const { backgroundColor, color, borderBottomWidth } = getComputedStyle(node);
+      return { backgroundColor, color, borderBottomWidth };
+    });
+    assert.deepEqual(await frame(rename), await frame(returning.locator('.records-dialog')));
+    const viewport = returning.viewportSize();
+    await returning.setViewportSize({ width: 320, height: viewport.height });
+    const bounds = await rename.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320, `Change alias spans ${JSON.stringify(bounds)}`);
+    await returning.setViewportSize(viewport);
     await aliasInput.focus();
     await returning.keyboard.press('Shift+Tab');
     await expect(cancelRename).toBeFocused();

@@ -1,4 +1,5 @@
 import { reportFailure } from '../telemetry/telemetry';
+import '../ui/theme/theme.css';
 import '../style.css';
 import { diagnosticsSnapshot, measurements } from '../diagnostics/browser';
 import { mountBattleLayout } from '../ui/battleLayout';
