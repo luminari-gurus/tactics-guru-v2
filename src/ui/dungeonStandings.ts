@@ -3,6 +3,7 @@ import type { RankedDungeonScore } from '../domain/rankedDungeon';
 import {
   dungeonStandingsLimit, type DungeonStandings, type PersonalDungeonRecords, type RecentRankedFinish,
 } from '../domain/rankedDungeonStandings';
+import { setNotice } from './notice';
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   const node = document.createElement(tag);
@@ -37,8 +38,12 @@ function renderBoard(container: HTMLElement, board: DungeonStandings) {
     const name = element('th', standing.aliasTag ? `${standing.alias} #${standing.aliasTag}` : standing.alias);
     name.scope = 'row';
     row.append(name);
-    row.insertCell().textContent = standing.floorsCleared.toLocaleString();
-    row.insertCell().textContent = standing.battlesWon.toLocaleString();
+    for (const [label, value] of [['Floors', standing.floorsCleared], ['Wins', standing.battlesWon]] as const) {
+      const cell = row.insertCell();
+      // Shown beside the number when the columns stack.
+      cell.dataset.label = label;
+      cell.textContent = value.toLocaleString();
+    }
   }
   container.append(table);
 }
@@ -68,6 +73,7 @@ function renderPersonal(container: HTMLElement, records: PersonalDungeonRecords)
     return;
   }
   const list = element('ul');
+  list.className = 'run-records-list';
   for (const finish of records.recent) {
     const item = element('li');
     const date = new Date(finish.receivedAt);
@@ -96,6 +102,7 @@ export function mountDungeonStandings(
   container.append(boardPicker);
   const publicStatus = addStatus();
   const publicRows = element('div');
+  publicRows.className = 'dungeon-standings';
   container.append(publicRows, element('h3', 'Your ranked records'));
   const privateStatus = addStatus();
   const privateRows = element('div');
@@ -121,7 +128,7 @@ export function mountDungeonStandings(
     }
     loading = true;
     const requested = selectedRuleset;
-    publicStatus.textContent = boardTime ? 'Refreshing standings…' : 'Loading global standings…';
+    setNotice(publicStatus, boardTime ? 'Refreshing standings…' : 'Loading global standings…');
     try {
       const board = await readBoard(requested || undefined);
       if (!connected() || requested !== selectedRuleset) return;
@@ -143,8 +150,8 @@ export function mountDungeonStandings(
         publicRows.replaceChildren();
         publicStatus.textContent = 'Public standings are currently closed.';
       } else {
-        publicStatus.textContent = boardTime ? `Standings may be stale. Last updated at ${boardTime}. Refresh to retry.`
-          : 'Global standings are unavailable. Refresh to retry.';
+        setNotice(publicStatus, boardTime ? `Standings may be stale. Last updated at ${boardTime}. Refresh to retry.`
+          : 'Global standings are unavailable. Refresh to retry.', true);
       }
     } finally {
       loading = false;
@@ -159,7 +166,7 @@ export function mountDungeonStandings(
     if (!account || !profile) return;
     const request = ++personalRequest;
     const current = () => request === personalRequest && connected();
-    privateStatus.textContent = 'Loading your ranked records…';
+    setNotice(privateStatus, 'Loading your ranked records…');
     try {
       const records = await account.personalDungeonRecords(profile.id);
       if (!current()) return;
@@ -172,8 +179,8 @@ export function mountDungeonStandings(
         updateProfile();
         return;
       }
-      privateStatus.textContent = personalTime ? `Your records may be stale. Last updated at ${personalTime}. Refresh to retry.`
-        : 'Your ranked records are unavailable. Refresh to retry.';
+      setNotice(privateStatus, personalTime ? `Your records may be stale. Last updated at ${personalTime}. Refresh to retry.`
+        : 'Your ranked records are unavailable. Refresh to retry.', true);
     }
   }
 
@@ -186,7 +193,7 @@ export function mountDungeonStandings(
       personalTime = undefined;
       privateRows.replaceChildren();
     }
-    if (!profile) privateStatus.textContent = account ? 'Sign in to see your rank and recent finishes.' : 'Leaderboard sign-in is unavailable.';
+    if (!profile) setNotice(privateStatus, account ? 'Sign in to see your rank and recent finishes.' : 'Leaderboard sign-in is unavailable.');
     if (visible && profile && (changed || aliasChanged)) void refreshPersonal();
     if (visible && aliasChanged) void refreshPublic(true);
   }
