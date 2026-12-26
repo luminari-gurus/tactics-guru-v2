@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { assert, expect, it, vi } from 'vitest';
 import { clearedDungeonSlots, currentFloor } from '../../src/domain/dungeon';
 import { CLASS_FEAT_XP_THRESHOLDS, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
@@ -13,20 +14,20 @@ import { rangerElite } from '../helpers/issuedRanger';
 import { pick, setupSecondWind } from './rankedDungeonReplayFixture';
 
 // Save validation rebuilds the same battle catalog for consecutive commands.
-// Keep one real digest for identical canonical catalog bytes in this file.
+// Compare against a detached snapshot to avoid re-encoding the entire catalog
+// on every command. Only an exact match can reuse the last real digest.
 // Every state, journal and replay still goes through the normal checks.
 vi.mock(import('../../src/domain/contentIdentity'), async importOriginal => {
   const identity = await importOriginal();
-  let last: { encoded: string; digest: string } | undefined;
+  let last: { snapshot: unknown; digest: string } | undefined;
   return {
     ...identity,
     hashJson(value: unknown) {
       if (!value || typeof value !== 'object' || !('maps' in value) || !('abilities' in value)) {
         return identity.hashJson(value);
       }
-      const encoded = identity.canonical(value);
-      if (last?.encoded === encoded) return last.digest;
-      last = { encoded, digest: identity.hashJson(value) };
+      if (last && isDeepStrictEqual(value, last.snapshot)) return last.digest;
+      last = { snapshot: structuredClone(value), digest: identity.hashJson(value) };
       return last.digest;
     },
   };
@@ -438,10 +439,13 @@ it('replays earned party feats and Mage revivals through three floor bosses', as
   const savedBoss = new Map(bytes);
   expect(await tenth.finish()).toBe('refused');
   session.dispose();
-  const fresh = replayIssuedFeatJournal(bossJournal, playerId, 3);
+  // Observe Continue's fresh canonical replay without reusing the save result.
+  const verify = vi.fn(replayIssuedFeatJournal);
+  const continued = resume(verify);
+  expect(verify).toHaveBeenCalledExactlyOnceWith(bossJournal, playerId, 3);
+  const fresh = verify.mock.results[0].value;
   expect(fresh?.state).toEqual(bossWin);
   expect(fresh?.candidateIds).toEqual([...allPicks, choice.candidateId]);
-  const continued = resume();
   expect(continued.snapshot).toEqual(bossWin);
   expect(continued.issuedCandidates).toEqual(fresh?.candidateIds);
   expect(continued.issuedMageOffer).toBeNull();
