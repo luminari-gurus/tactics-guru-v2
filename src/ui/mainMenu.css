@@ -83,7 +83,8 @@
 .run-statistics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.6rem 1rem; margin:.75rem 0; }
 .run-statistics > div { min-width:0; }
 .run-statistics dt { color:var(--ink-soft); font-size:.8rem; }
-.run-statistics dd { margin:0; font:400 1.45rem/1.15 var(--font-carved); font-variant-numeric:tabular-nums; }
+/* Carved figures stand alone, never in columns. Fixed-width spacing would leave the square zero looking like a missing glyph. */
+.run-statistics dd { margin:0; font:400 1.45rem/1.15 var(--font-carved); }
 .bestiary,.run-personal-bests { border-block:2px solid var(--cliff-lit); margin-block:-2px 0; }
 .bestiary a { flex-direction:column; align-items:flex-start; justify-content:center; padding:.5rem 0; text-decoration:none; border-top:1px solid var(--turf-line); }
 .bestiary strong { text-decoration:underline; text-underline-offset:4px; }
@@ -94,11 +95,13 @@
 .run-records-actions,[data-records-confirm] { display:flex; flex-wrap:wrap; gap:.85rem; margin-top:1rem; }
 [data-records-confirm] p { flex-basis:100%; }
 
+.player-account-controls,[data-confirm-profile-deletion] { display:flex; flex-wrap:wrap; align-items:center; gap:.85rem; }
+.player-account-controls > :is(p,section,form),[data-confirm-profile-deletion] > p { flex-basis:100%; margin-block:0; }
 .player-account h3,#records-view-device h3 { font-size:1.25rem; }
 .player-account form { display:flex; align-items:end; flex-wrap:wrap; gap:.85rem; margin:.75rem 0; }
 .player-account label { flex:1 1 12rem; min-width:0; }
 .player-account input { display:block; width:100%; margin-top:.25rem; }
-.player-account a { display:inline-flex; margin-inline-start:.5rem; }
+.player-account a { display:inline-flex; }
 
 .records-dialog[open] {
   height:calc(100svh - 2rem);
@@ -113,7 +116,8 @@
     display:flex;
     flex:1;
     flex-direction:column;
-    min-height:0;
+    /* Enlarged text scrolls the whole dialog instead of squeezing the panel to a sliver. */
+    min-height:13rem;
   }
   .records-dialog [role=tabpanel] {
     flex:1;
@@ -125,8 +129,9 @@
   }
 }
 
-.records-tabs { display:flex; flex-shrink:0; gap:10px; margin:0 0 .75rem; padding-bottom:6px; }
-.records-tabs button { flex:1; }
+.records-tabs { display:flex; flex-wrap:wrap; flex-shrink:0; gap:10px; margin:0 0 .75rem; padding-bottom:6px; }
+/* Enlarged labels take a row each instead of breaking inside a word. */
+.records-tabs button { flex:1 0 auto; }
 #records-view-global [role=status]:empty { display:none; }
 .dungeon-standings-table {
   width:100%;
@@ -135,9 +140,20 @@
   font-size:.9rem;
   font-variant-numeric:tabular-nums;
 }
-.dungeon-standings-table caption { font-size:1.15rem; text-align:start; }
+.dungeon-standings-table caption { font-size:1.15rem; font-variant-numeric:normal; text-align:start; }
 .dungeon-standings-table th, .dungeon-standings-table td { padding:.5rem .3rem; text-align:right; }
 .dungeon-standings-table thead th { border-bottom:3px solid var(--cliff); color:var(--ink-soft); font-size:.8rem; }
 .dungeon-standings-table tbody tr:nth-child(odd) { background:var(--turf-low); }
 .dungeon-standings-table :is(th,td):nth-child(2) { width:45%; text-align:left; }
 .dungeon-standings-table th[scope=row] { font-weight:500; }
+/* No room for four columns: each player becomes a short block with its own labels. */
+.dungeon-standings { position:relative; container-type:inline-size; }
+@container (max-width:12rem) {
+  .dungeon-standings-table,.dungeon-standings-table tbody { display:block; }
+  .dungeon-standings-table caption { display:block; margin-bottom:.5rem; }
+  .dungeon-standings-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .dungeon-standings-table tbody tr { display:grid; grid-template-columns:auto minmax(0,1fr); gap:.1rem .5rem; padding:.5rem; }
+  .dungeon-standings-table tbody :is(th,td):nth-child(n) { width:auto; padding:0; text-align:start; overflow-wrap:anywhere; }
+  .dungeon-standings-table tbody td:nth-child(n+3) { grid-column:2; }
+  .dungeon-standings-table td[data-label]::before { content:attr(data-label) ' '; color:var(--ink-soft); }
+}

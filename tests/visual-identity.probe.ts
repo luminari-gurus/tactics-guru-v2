@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import type { Locator, TestInfo } from '@playwright/test';
 import { BattleSession } from '../src/app/BattleSession';
 import { acceptDungeonBattle, dungeonBattle, freshDungeon, startDungeonBattle } from '../src/domain/dungeon';
+import { rankedDungeonV1 } from '../src/domain/rankedDungeonVersions';
+import type { DungeonStandings, PersonalDungeonRecords } from '../src/domain/rankedDungeonStandings';
 import { appendRunRecord, emptyRunRecords, type RunRecord } from '../src/domain/runRecords';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
 import { encodeRunRecords, RUN_RECORD_KEYS } from '../src/persistence/runRecordsStorage';
@@ -53,6 +55,48 @@ function journeys() {
   return encoded;
 }
 
+const owner = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const ruleset = { id: 'ranked-dungeon-v2', scoringVersion: rankedDungeonV1.scoringVersion };
+/** Invented players. The longest legal alias with its tag shows how the table copes. */
+const standings: DungeonStandings = { ruleset, rulesets: ['ranked-dungeon-v2', 'ranked-dungeon-v1'], rows: ([
+  [1, 'Marrowgate Cartographers', 14, 41, '3fa94c1e'], [2, 'Tansy', 13, 39], [3, 'Old Quarry', 13, 37], [3, 'Brindle_7', 13, 37],
+  [5, 'QA fixture', 11, 33], [6, 'Low Road', 9, 27], [7, 'Hob', 8, 24], [8, 'Saltmarsh', 6, 18], [9, 'Kestrel', 4, 12], [10, 'Fen-Walker', 2, 7],
+] as const).map(([rank, alias, floorsCleared, battlesWon, aliasTag]) => ({ rank, alias, floorsCleared, battlesWon, ...(aliasTag ? { aliasTag } : {}) })) };
+const personal: PersonalDungeonRecords = { ruleset, best: { rank: 5, alias: 'QA fixture', floorsCleared: 11, battlesWon: 33 },
+  recent: ([
+    { status: 'pending' }, { status: 'verified', score: { floorsCleared: 11, battlesWon: 33 } }, { status: 'rejected', reason: 'evidenceExpired' },
+  ] as const).map((finish, index) => ({ ...finish, alias: 'QA fixture', rulesetId: ruleset.id,
+    runId: `aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee${index}`, receivedAt: Date.UTC(2026, 10, 11 - index, 12) })) };
+
+/** Restores a signed-in player against intercepted services. Every address is a reserved example or a fake key. */
+async function signIn(page: Page, alias: string | null) {
+  const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type',
+    'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS' };
+  await page.route(url => url.hostname !== '127.0.0.1', async route => {
+    const request = route.request(), url = new URL(request.url());
+    const reply = (json: unknown, status = 200) => route.fulfill({ status, headers, json });
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.pathname.startsWith('/flags')) return reply({ flags: { 'global-leaderboard': { enabled: true } } });
+    if (url.pathname === '/leaderboard/account/session') return reply({ id: owner, alias });
+    if (url.pathname === '/leaderboard/account/profile') return reply({ error: 'aliasTaken' }, 409);
+    if (url.pathname === '/leaderboard/standings') return reply(standings);
+    if (url.pathname === '/leaderboard/account/records') return reply(personal);
+    return route.abort();
+  });
+  await page.addInitScript(({ key, session }) => localStorage.setItem(key, session), {
+    key: 'tactics-guru:account:https://auth.example.com:/:https://api.example.com:session',
+    session: JSON.stringify({ token: 'fixture.session.token', owner, expiresAt: Date.now() + 600_000 }),
+  });
+}
+async function openGlobal(page: Page, touch: boolean) {
+  await press(menuButton(page, 'Hall of Records'), touch);
+  await press(page.getByRole('tab', { name: 'Global', exact: true }), touch);
+}
+const fits = (target: Locator) => target.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
+
+// Fake service settings must never reach a live host.
+test.beforeEach(({ context }) => context.route(url => url.hostname !== '127.0.0.1', route => route.abort()));
+
 test('main menu', async ({ page }, info) => {
   await page.goto('./');
   await expect(menuButton(page, 'New Game')).toBeVisible();
@@ -101,6 +145,36 @@ test('records and leaderboards', async ({ page, isMobile }, info) => {
   await page.goto('./');
   await expect(page.getByRole('dialog', { name: 'Dungeon defeat' })).toBeVisible();
   await shot(page, info, 'result-defeat');
+});
+
+test('signed-in account', async ({ page, isMobile }, info) => {
+  await signIn(page, null);
+  await page.goto('./');
+  await openGlobal(page, isMobile);
+  const alias = page.getByRole('textbox', { name: 'Public alias' });
+  await alias.fill('Tansy');
+  await press(page.getByRole('button', { name: 'Save alias' }), isMobile);
+  await expect(page.locator('.player-account')).toContainText('already in use');
+  await shot(page, info, 'account-alias');
+  await page.reload();
+  await press(menuButton(page, 'Settings'), isMobile);
+  await press(page.getByRole('button', { name: 'Delete leaderboard profile' }), isMobile);
+  await page.locator('.player-account').evaluate(node => node.scrollIntoView({ block: 'start' }));
+  await shot(page, info, 'account-delete');
+});
+
+test('global leaderboards', async ({ page, isMobile }, info) => {
+  await signIn(page, 'QA fixture');
+  await page.goto('./');
+  await openGlobal(page, isMobile);
+  await expect(page.getByRole('cell', { name: '41', exact: true })).toBeAttached();
+  await shot(page, info, 'leaderboard-global');
+  await expect(page.getByText('Rejected · Replay evidence expired')).toBeAttached();
+  await page.getByRole('heading', { name: 'Your ranked records' }).evaluate(node => node.scrollIntoView({ block: 'start' }));
+  await shot(page, info, 'leaderboard-personal');
+  await press(page.getByRole('link', { name: 'Change alias' }), isMobile);
+  await expect(page.getByRole('dialog', { name: 'Change alias' })).toBeVisible();
+  await shot(page, info, 'account-change-alias');
 });
 
 test('dungeon map', async ({ page, isMobile }, info) => {
@@ -180,6 +254,29 @@ test('narrow and enlarged', async ({ page }, info) => {
   await page.locator('#dungeon-hero-fighter').tap();
   await shot(page, info, 'large-character-sheet');
   expect(await page.getByRole('dialog').evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+});
+
+test('narrow and enlarged leaderboards', async ({ page }, info) => {
+  test.skip(info.project.name !== 'portrait', 'One narrow profile covers this check');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await signIn(page, 'QA fixture');
+  await page.goto('./');
+  await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  await openGlobal(page, true);
+  const table = page.locator('.dungeon-standings-table');
+  await expect(table).toBeAttached();
+  await shot(page, info, 'large-leaderboard');
+  await table.evaluate(node => node.scrollIntoView({ block: 'start' }));
+  await shot(page, info, 'large-standings');
+  expect(await fits(page.locator('#records-view-global'))).toBe(true);
+  // Nothing hidden may stretch the dialog past its last control.
+  expect(await page.locator('.records-dialog').evaluate(dialog => {
+    const close = [...dialog.children].filter(node => node.tagName === 'BUTTON').at(-1)!;
+    dialog.scrollTop = dialog.scrollHeight;
+    return dialog.getBoundingClientRect().bottom - close.getBoundingClientRect().bottom;
+  })).toBeLessThan(80);
+  // Text that leaves its cell would sit on top of the next column.
+  expect(await table.locator('th, td').evaluateAll(cells => cells.filter(cell => cell.scrollWidth > cell.clientWidth + 1).map(cell => cell.textContent))).toEqual([]);
 });
 
 test('battle radial', async ({ page, isMobile }, info) => {
