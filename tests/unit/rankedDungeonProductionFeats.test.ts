@@ -1,19 +1,22 @@
+import { decodeProductionFeatReplay, reduceProductionFeats, replayProductionFeats } from '../../src/domain/rankedProductionFeatReplay';
+import vault from '../fixtures/replays/ranked-dungeon-v2-vault.json';
+import skip from '../fixtures/replays/ranked-dungeon-v2-skip.json';
 import { assert, expect, it } from 'vitest';
 import { CLASS_FEAT_CANDIDATE_VERSION, CLASS_FEAT_TIERS, classFeatCandidates } from '../../src/content/classFeatCandidates';
 import { HERO_IDS } from '../../src/content/constants';
 import { dungeonIdentity } from '../../src/content/dungeon';
 import { HERO_PROGRESSION } from '../../src/content/progression';
 import { CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID } from '../../src/domain/classFeatL10PlaytestProjection';
-import { chooseQualifiedL10Candidate, L10_OFFER_CEILING, qualifiedL10Ids, qualifiedL10Offers } from '../../src/domain/classFeatL10Qualification';
+import { L10_OFFER_CEILING, qualifiedL10Ids, qualifiedL10Offers } from '../../src/domain/classFeatL10Qualification';
 import { CLASS_FEAT_MAX_XP, CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS,
-  freshClassFeatLedger } from '../../src/domain/classFeatProgression';
+  freshClassFeatLedger, type ClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { RNG_VERSION, RULES_VERSION } from '../../src/domain/constants';
 import { hashJson } from '../../src/domain/contentIdentity';
 import { isRankedDungeonAdmission } from '../../src/domain/rankedDungeonAdmission';
 import { rankedDungeonFeatPolicy, rankedDungeonFeatsL10 } from '../../src/domain/rankedDungeonFeatPolicy';
 import { rankedDungeonProductionFeats as pins, readRankedDungeonProductionFeats as read,
   type RankedFeatDecision, type RankedProductionFeatReplay } from '../../src/domain/rankedDungeonProductionFeats';
-import { prepareRankedDungeonReplay } from '../../src/domain/rankedDungeonReplay';
+import { prepareRankedDungeonReplay, rankedDungeonReplayLimits } from '../../src/domain/rankedDungeonReplay';
 import { rankedDungeonRuleset, rankedDungeonV1, rankedDungeonV2, rankedDungeonV3 } from '../../src/domain/rankedDungeonVersions';
 
 const progression = hashJson({
@@ -42,23 +45,33 @@ it('pins v2 plus the qualified recipes and full XP curve independently of the pr
 });
 
 it.each(HERO_IDS)('derives five ordered %s decisions even when all choices are deferred', heroId => {
-  let ledger = { ...freshClassFeatLedger(heroId), xp: CLASS_FEAT_MAX_XP };
+  let party: readonly ClassFeatLedger[] = HERO_IDS.map(freshClassFeatLedger);
+  for (let i = 0; i < 47; i++) {
+    const next = reduceProductionFeats(party, { type: 'victory', kind: 'boss', survivors: [heroId] });
+    assert(next);
+    party = next;
+  }
+  const current = () => party.find(hero => hero.heroId === heroId)!;
+  expect(current().xp).toBe(CLASS_FEAT_MAX_XP);
+  expect(qualifiedL10Offers(current()).pending).toBe(5);
+  expect(party.filter(hero => hero.heroId !== heroId).every(hero => hero.xp === 0)).toBe(true);
   for (const earnedTier of [2, 4, 6, 8, 10] as const) {
-    const { offer } = qualifiedL10Offers(ledger);
+    const { offer } = qualifiedL10Offers(current());
     assert(offer);
     expect(offer.earnedTier).toBe(earnedTier);
     const pair = offer.options.filter(option => option.tier === earnedTier);
     expect(pair).toHaveLength(2);
-    const candidateId = qualifiedL10Ids.find(id => id === pair[1].id);
+    // Spend the second entitlement on the unselected opening option.
+    const selected = earnedTier === 4 ? offer.options.find(option => option.tier === 2) : pair[1];
+    const candidateId = qualifiedL10Ids.find(id => id === selected?.id);
     assert(candidateId);
     const decision: RankedFeatDecision = { type: 'feat', heroId, earnedTier, candidateId };
-    const { type, ...request } = decision;
-    expect(type).toBe('feat');
-    const result = chooseQualifiedL10Candidate(ledger, request);
-    assert(result.ok);
-    ledger = result.ledger;
+    const next = reduceProductionFeats(party, decision);
+    assert(next);
+    party = next;
+    expect(reduceProductionFeats(party, decision)).toBeNull();
   }
-  expect(qualifiedL10Offers(ledger)).toEqual({ pending: 0, offer: null });
+  expect(qualifiedL10Offers(current())).toEqual({ pending: 0, offer: null });
 });
 
 const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -86,3 +99,48 @@ it.each([rankedDungeonV1, rankedDungeonV2, rankedDungeonV3, rankedDungeonFeatsL1
     expect(prepare({ ...legacy, inputs: [] }).ok).toBe(ordinary);
     expect(prepare(legacy).ok).toBe(false);
   });
+
+const window = { runId: vault.runId, seed: vault.seed, createdAt: 1, opensAt: 0, closesAt: 2, finishBy: 4 };
+const record = (inputs: unknown[], fixture = vault) => JSON.stringify({
+  ...replay, runId: fixture.runId, seed: fixture.seed, inputs,
+});
+const fighter = { type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: 'class-feat:fighter:taunt' } as const;
+const play = (inputs: unknown[]) => replayProductionFeats(record(inputs), window, 3);
+
+it('counts choices alongside individual steps and accepts deferred play only until finishBy', () => {
+  const cells = Array(rankedDungeonReplayLimits.inputs - 1).fill(1);
+  const text = record([{ type: 'walk', cells }, fighter]);
+  expect(decodeProductionFeatReplay(text, window, 2)?.inputs[1]).toEqual(fighter);
+  expect(decodeProductionFeatReplay(text, window, 4)).toBeNull();
+  expect(decodeProductionFeatReplay(text, { ...window, createdAt: 2 }, 3)).toBeNull();
+  expect(decodeProductionFeatReplay(record([{ type: 'walk', cells }, fighter, ...replay.inputs]), window, 3)).toBeNull();
+});
+
+it('earns choices at the victory boundary, preserving survivor XP and the order of later items and combat', () => {
+  const [walk, combat, ...rest] = vault.inputs;
+  expect(decodeProductionFeatReplay(JSON.stringify(vault), window, 3)).toBeNull();
+  expect(play([walk, fighter, combat])).toBeNull();
+  const first = play([walk, combat]);
+  expect(first?.party.find(hero => hero.heroId === 'fighter')?.xp).toBe(70);
+  expect(play([walk, combat, { ...fighter, earnedTier: 4 }])).toBeNull();
+  // Defer through equipment and the next combat, then spend two different heroes' offers.
+  const history = [walk, combat, ...rest.slice(0, 4), fighter, ...replay.inputs, ...rest.slice(4)];
+  const result = play(history);
+  assert(result);
+  expect(result.phase).toBe('defeat');
+  expect(result.party.find(hero => hero.heroId === 'fighter')?.picks)
+    .toEqual([{ earnedTier: 2, candidateId: fighter.candidateId }]);
+  // Mage fell during the normal and boss encounters. Revive kits do not restore those awards.
+  expect(result.party.find(hero => hero.heroId === 'mage')?.xp).toBe(70 + 55);
+  expect(result.party.find(hero => hero.heroId === 'mage')?.picks)
+    .toEqual([{ earnedTier: 2, candidateId: 'class-feat:mage:shield' }]);
+  expect(play(history)).toEqual(result);
+  expect(play([...history, ...replay.inputs])).toBeNull();
+}, 30_000);
+
+it('defers a pick until a second win crosses the threshold', () => {
+  const run = { ...window, seed: skip.seed, runId: skip.runId };
+  const through = (end: number) => replayProductionFeats(record([...skip.inputs.slice(0, end), fighter], skip), run, 2);
+  expect(through(2)).toBeNull();
+  expect(through(5)?.party.find(hero => hero.heroId === 'fighter')).toMatchObject({ xp: 85, picks: [{ earnedTier: 2 }] });
+});

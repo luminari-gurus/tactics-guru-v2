@@ -136,7 +136,8 @@ function finishGroup(progress: RankedDungeonReplayProgress) {
   progress.battle = null;
 }
 
-function advanceReplayCombat(
+/** @internal Shared by the dormant feat replay. Mutates only the supplied progress. */
+export function advanceReplayCombat(
   progress: RankedDungeonReplayProgress,
   source: NonNullable<ReturnType<typeof dungeonBattle>>,
   decisions: readonly unknown[],
