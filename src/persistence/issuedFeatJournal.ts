@@ -5,7 +5,8 @@ import type { DungeonState } from '../domain/dungeon';
 import { decodeDungeon, utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import { rankedInputLimits, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { issuedRankedDungeonFeats, rankedDungeonFeatsL10 } from '../domain/rankedDungeonFeatPolicy';
-import { issuedDecision, issuedEncounterEntry, isMageRevival, type IssuedStep } from '../domain/issuedDungeonEncounter';
+import { issuedDecision, issuedEncounterEntry, isMageRevival,
+  mageTierFourCheckpoint, tierFourCheckpoint, type IssuedStep } from '../domain/issuedDungeonEncounter';
 import { issuedBattleLimit, replayFirstRankedProgress, replayIssuedRankedCombat } from '../domain/rankedDungeonReplay';
 import { hasShape, isDenseArray } from '../domain/validation';
 import type { RunStorageAccess } from './runStorage';
@@ -14,7 +15,6 @@ import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from
 import type { PlayerAccount } from '../accounts/playerAccount';
 import { digest, issuedCommitKey, rankedOwnerPrefix } from './rankedDungeonCapture';
 
-const tierFourCheckpoint = 6;
 const secondWind = 'class-feat:fighter:second-wind';
 const choices = [
   { type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: secondWind },
@@ -23,7 +23,7 @@ const choices = [
 ] as const;
 
 /** Synthetic codec only. A committed first-victory journal may include one
- * Tier 2 pick per hero before combat and earned Tier 4 picks after six wins. */
+ * Tier 2 pick per hero before combat and earned Tier 4 picks at the sixth and ninth wins. */
 export function replayIssuedFeatJournal(text: string, owner: string, now: number) {
   if (text.length > rankedInputLimits.bytes || utf8Bytes(text) > rankedInputLimits.bytes) return null;
   let journal: unknown;
@@ -46,6 +46,7 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
   const index = inputs.findIndex(input => hasShape(input, Object.keys(choices[0])) && input.type === 'feat');
   const progress = replayFirstRankedProgress(runId, seed, rankedDungeonFeatsL10, index < 0 ? inputs : inputs.slice(0, index));
   if (!progress) return null;
+  const { battles } = progress;
   const victory = progress.dungeon;
   const xp = (id: string) => victory.party.find(hero => hero.heroId === id)?.xp;
   const selected: (typeof choices[number])[] = [];
@@ -65,8 +66,37 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
   let chosen: { earnedTier: 2 | 4; candidateId: string } | undefined = selected.at(-1);
   let state = { ...victory, revision: victory.revision + selected.length };
   let selectedCheckpoint: DungeonState | null = null;
+  // Derive the next entitlement from each hero's replayed XP and prior choice.
+  // Keep the first-victory codec restricted to its original three actions.
+  type Hero = typeof choices[number]['heroId'];
+
+  const spent = new Set<Hero>();
+  function remaining(heroId: Hero) {
+    if (!continued) {
+      const earned = xp(heroId);
+      if (earned === undefined || selected.some(choice => choice.heroId === heroId)) return null;
+      return policy[heroId](earned)?.offer ?? null;
+    }
+    if (state.phase !== 'ready' || spent.has(heroId)) return null;
+    if (battles.length !== tierFourCheckpoint && !(heroId === 'mage' && battles.length === mageTierFourCheckpoint)) return null;
+    const hero = state.party.find(member => member.heroId === heroId);
+    const prior = selected.find(choice => choice.heroId === heroId);
+    if (!hero || !prior) return null;
+    const picks = [{ earnedTier: prior.earnedTier, candidateId: prior.candidateId }];
+    const view = policy.offers({ ...freshClassFeatLedger(heroId), xp: hero.xp, picks });
+    return view?.pending === 1 && view.offer?.earnedTier === 4 ? view.offer : null;
+  }
+  function nextChoice(candidateId: unknown) {
+    if (!continued) return choices.find(option => option.candidateId === candidateId &&
+      !selected.some(prior => prior.heroId === option.heroId));
+    for (const { heroId } of selected) {
+      const option = remaining(heroId)?.options.find(option => option.id === candidateId);
+      if (option) return { type: 'feat', heroId, earnedTier: 4, candidateId: option.id } as const;
+    }
+    return null;
+  }
   while (cursor < through) {
-    if (!chosen || (progress.battles.length > 1 && selected.length !== choices.length) || progress.battles.length >= issuedBattleLimit) return null;
+    if (!chosen || (battles.length > 1 && selected.length !== choices.length) || battles.length >= issuedBattleLimit) return null;
     selectedCheckpoint = state;
     const steps: IssuedStep[] = [], decisions: unknown[] = [];
     while (cursor < through) {
@@ -88,47 +118,21 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
     const resolved = entry && replayIssuedRankedCombat(progress, entry, decisions);
     if (!resolved) return null;
     state = resolved;
-    if (progress.battles.length === tierFourCheckpoint) break;
+    if (battles.length === tierFourCheckpoint || battles.length === mageTierFourCheckpoint) {
+      while (cursor < through) {
+        const raw = inputs[cursor];
+        if (!hasShape(raw, Object.keys(choices[0])) || raw.type !== 'feat') break;
+        cursor++;
+        const choice = nextChoice(raw.candidateId);
+        if (!choice || choice.heroId !== raw.heroId || choice.earnedTier !== raw.earnedTier) return null;
+        spent.add(choice.heroId);
+        candidateIds.push(choice.candidateId);
+        chosen = choice;
+        state = { ...state, revision: state.revision + 1 };
+      }
+    }
   }
 
-  // Derive the next entitlement from each hero's replayed XP and prior choice.
-  // Keep the first-victory codec restricted to its original three actions.
-  type Hero = typeof choices[number]['heroId'];
-  const atSixWins = progress.battles.length === tierFourCheckpoint && state.phase === 'ready';
-  const spent = new Set<Hero>();
-  function remaining(heroId: Hero) {
-    if (!continued) {
-      const earned = xp(heroId);
-      if (earned === undefined || selected.some(choice => choice.heroId === heroId)) return null;
-      return policy[heroId](earned)?.offer ?? null;
-    }
-    if (!atSixWins || spent.has(heroId)) return null;
-    const hero = state.party.find(member => member.heroId === heroId);
-    const prior = selected.find(choice => choice.heroId === heroId);
-    if (!hero || !prior) return null;
-    const picks = [{ earnedTier: prior.earnedTier, candidateId: prior.candidateId }];
-    const view = policy.offers({ ...freshClassFeatLedger(heroId), xp: hero.xp, picks });
-    return view?.pending === 1 && view.offer?.earnedTier === 4 ? view.offer : null;
-  }
-  function nextChoice(candidateId: unknown) {
-    if (!continued) return choices.find(option => option.candidateId === candidateId &&
-      !selected.some(prior => prior.heroId === option.heroId));
-    for (const { heroId } of selected) {
-      const option = remaining(heroId)?.options.find(option => option.id === candidateId);
-      if (option) return { type: 'feat', heroId, earnedTier: 4, candidateId: option.id } as const;
-    }
-    return null;
-  }
-  while (cursor < through) {
-    const raw = inputs[cursor++];
-    if (!hasShape(raw, Object.keys(choices[0])) || raw.type !== 'feat') return null;
-    const choice = nextChoice(raw.candidateId);
-    if (!choice || choice.heroId !== raw.heroId || choice.earnedTier !== raw.earnedTier) return null;
-    spent.add(choice.heroId);
-    candidateIds.push(choice.candidateId);
-    chosen = choice;
-    state = { ...state, revision: state.revision + 1 };
-  }
   const fighterOffer = remaining('fighter'), rangerOffer = remaining('ranger'), mageOffer = remaining('mage');
   if (!chosen && !fighterOffer) return null;
   const review = chosen ? { offer: null, pick: { earnedTier: chosen.earnedTier, candidateId: chosen.candidateId } }
@@ -140,7 +144,7 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
     state, review, candidateIds, fighterOffer, rangerOffer, mageOffer, selectedCheckpoint,
     // Return proposed bytes only. A paired primary/journal writer is separate.
     appendEncounter(at: number, suffix: readonly RankedDungeonInput[], expectedDigest: string): { text: string; state: DungeonState } | null {
-      if (!chosen || progress.battles.length >= issuedBattleLimit || state.phase !== 'ready' || at < now ||
+      if (!chosen || battles.length >= issuedBattleLimit || state.phase !== 'ready' || at < now ||
           through + suffix.length > rankedInputLimits.inputs || suffix[0]?.type !== 'walk') return null;
       const updated = [...chunks];
       for (let i = 0; i < suffix.length; i += rankedInputLimits.chunk) {

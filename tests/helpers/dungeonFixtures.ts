@@ -1,6 +1,6 @@
 import { encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { freshRunStats } from '../../src/domain/runStats';
-import { freshExploration, movableExploration, neighbors, poiCell, reveal, visit } from '../../src/domain/exploration';
+import { currentSight, freshExploration, movableExploration, neighbors, poiCell, reveal, visit } from '../../src/domain/exploration';
 import { freshDungeon, freshLocalDungeon, floorDescriptor, FloorCache, floorMap, dungeonOffer, dungeonLootReward, readDungeon, startDungeonBattle, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, travelDungeon, stepDungeon, clearedDungeonSlots, dungeonGatherNodes, DUNGEON_GATHERING, DUNGEON_GEAR_RARITY, DUNGEON_MATERIAL_LOOT, type DungeonState, type DungeonResult, type DungeonItemCommand } from '../../src/domain/dungeon';
 import { BattleSession } from '../../src/app/BattleSession';
 import { playerDecision, fighterDecision, rangerDecision, mageDecision } from './playerPolicy';
@@ -193,6 +193,17 @@ export function dungeonCapacityFixture(policy: DungeonEncounterPolicy = DUNGEON_
     if(offer.options.every(o=>dungeonContent.items[o.itemId].kind==='equipment'))return checkedDungeon(readDungeon({...atEncounter(candidate,0),offer}));
   }
   throw Error('No two-charm capacity fixture');
+}
+
+/** Stages the party next to one encounter with no other in sight, wherever placement puts it. */
+export function besideEncounter({ state, slot }: { state: DungeonState; slot: number }): DungeonState {
+  const { descriptor, exploration } = state.floors[state.depth-1], map = floorMap(descriptor);
+  const cells = exploration.pois.map(poi => poiCell(poi, map.width));
+  const beside = neighbors(cells[slot], map.width, map.height).find(cell => map.cells[cell] && !cells.includes(cell)
+    && cell !== descriptor.upstairs && cell !== descriptor.downstairs
+    && currentSight(cell, map).filter(seen => cells.includes(seen)).length === 1);
+  if (beside === undefined) throw Error('No cell shows this encounter alone');
+  return checkedDungeon(readDungeon(atCell(state, beside)));
 }
 
 /** Structural position fixture, not evidence of UI traversal. */

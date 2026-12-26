@@ -1,6 +1,8 @@
-import { expect, test } from 'vitest';
+import { expect, inject, test } from 'vitest';
 import { build } from 'vite';
-import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { battleAssets } from '../../src/content/assets';
 import { regionalTerrainAssets } from '../../src/content/regionalTerrain';
@@ -22,8 +24,14 @@ import { runInNewContext } from 'node:vm';
 import { APPLICATION_LOAD_FILES_MANIFEST, APPLICATION_LOAD_FILES_META } from '../../src/diagnostics/applicationLoadFailure';
 
 for (const base of ['/', '/tactics/']) {
-  test(`built cache rules cover only versioned code and unchanged battle images at ${base}`, async () => {
-    const result = await build({ base, logLevel: 'silent', build: { write: false } });
+  const writeRoot = inject('writeRootBundle') === true;
+  const dist = writeRoot && base === '/';
+  test(`built cache rules cover only versioned code and unchanged battle images at ${base}${dist ? ' (dist)' : ''}`, async ({ onTestFinished }) => {
+    // Exercise the public copy exactly once. Only the PR root survives for preview.
+    const temporary = !writeRoot && base === '/tactics/' ? mkdtempSync(join(tmpdir(), 'tactics-public-')) : undefined;
+    if (temporary) onTestFinished(() => rmSync(temporary, { recursive: true, force: true }));
+    const outDir = dist ? 'dist' : temporary;
+    const result = await build({ base, logLevel: 'silent', build: outDir ? { outDir, emptyOutDir: true } : { write: false } });
     if (!('output' in result)) throw new Error('Expected one production bundle');
     const headers = result.output.find(file => file.fileName === '_headers');
     if (headers?.type !== 'asset') throw new Error('Missing cache headers');
@@ -36,7 +44,20 @@ for (const base of ['/', '/tactics/']) {
     const code = result.output.filter(file => /\.(js|css)$/.test(file.fileName));
     expect(code.length).toBeGreaterThan(0);
     expect(code.every(file => file.fileName.startsWith('assets/'))).toBe(true);
-    const images = Object.values({...battleAssets,...desertAssets,...regionalTerrainAssets,...hobgoblinAssets,...goblinFamilyAssets,...forestFamilyAssets,...forestBossAssets,...wetlandsFamilyAssets,...cavernsFamilyAssets,...quarryFamilyAssets,...graveyardFamilyAssets,...emberWastesFamilyAssets,...winterTundraFamilyAssets,...sunscorchedDesertFamilyAssets,...stormCoastFamilyAssets,...shatteredCitadelFamilyAssets}).map(asset => {
+    const assets = Object.values({...battleAssets,...desertAssets,...regionalTerrainAssets,...hobgoblinAssets,...goblinFamilyAssets,...forestFamilyAssets,...forestBossAssets,...wetlandsFamilyAssets,...cavernsFamilyAssets,...quarryFamilyAssets,...graveyardFamilyAssets,...emberWastesFamilyAssets,...winterTundraFamilyAssets,...sunscorchedDesertFamilyAssets,...stormCoastFamilyAssets,...shatteredCitadelFamilyAssets});
+    if (outDir) {
+      const files = (dir: string) => readdirSync(dir, { recursive: true, encoding: 'utf8', withFileTypes: true })
+        .filter(entry => entry.isFile())
+        .map(entry => relative(dir, join(entry.parentPath, entry.name)).replaceAll('\\', '/'));
+      const output = new Set(files(outDir));
+      const runtime = new Set(assets.map(asset => asset.runtimePath.slice(1)));
+      const originals = new Set(assets.filter(asset => asset.kind === 'portrait' && asset.sourcePath.startsWith('public/battle/source/'))
+        .map(asset => asset.sourcePath.slice('public/'.length)).filter(path => !runtime.has(path)));
+      expect(originals.size).toBeGreaterThan(0);
+      expect(new Set(files('public').filter(path => !output.has(path)))).toEqual(originals);
+      for (const path of runtime) expect(output.has(path), path).toBe(true);
+    }
+    const images = assets.map(asset => {
       const bytes = readFileSync(`public${asset.runtimePath}`);
       const hash = createHash('sha256').update(bytes).digest('hex').slice(0,16);
       const path = `assets/${hash}${asset.runtimePath}`;
