@@ -151,5 +151,5 @@ export function replayProductionFeats(text: string, window: ReplayWindow, now: n
     }
     progress.inputIndex++;
   }
-  return { party, phase: progress.dungeon.phase };
+  return { party, phase: progress.dungeon.phase, dungeon: progress.dungeon };
 }

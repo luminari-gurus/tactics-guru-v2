@@ -5,7 +5,8 @@ import type { Ability, AbilityId, ContentCatalog, HeroId } from '../content/type
 import { BARKSKIN, BARKSKIN_CANDIDATE } from './barkskin';
 import { CLEAVE, CLEAVE_CANDIDATE } from './cleave';
 import { projectClassFeatHero } from './classFeatHeroProjection';
-import { readClassFeatL10PlaytestLedger, readClassFeatL10PlaytestPolicy } from './classFeatL10PlaytestPolicy';
+import { readQualifiedL10Ledger } from './classFeatL10Qualification';
+import { readClassFeatL10PlaytestPolicy } from './classFeatL10PlaytestPolicy';
 import type { ClassFeatPick } from './classFeatProgression';
 import { decodeClassFeatSave, type ClassFeatSaveContext } from './classFeatSaveEnvelope';
 import { hashJson } from './contentIdentity';
@@ -128,15 +129,20 @@ function copyAbility(profile:Ability):Ability {
 export function projectClassFeatL10PlaytestRoster(policy:unknown,context:ClassFeatSaveContext,
   featText:unknown,rows:unknown,base:ContentCatalog):readonly ProjectedHero[]|null {
   const pin=readClassFeatL10PlaytestPolicy(policy);
-  if (!pin || context?.mode!==pin.mode || Object.hasOwn(base,'classFeatBattle') ||
-      !isDenseArray(rows,HERO_IDS.length) || rows.length!==HERO_IDS.length || !hasPinnedStarterProfiles(base)) return null;
+  if (!pin || context?.mode!==pin.mode) return null;
   const decoded=decodeClassFeatSave(featText,context);
-  if (!decoded.ok) return null;
+  return decoded.ok ? projectQualifiedL10Roster(decoded.ledgers,rows,base) : null;
+}
+
+/** Shared recipes only. Callers supply earned ledgers and own encounter admission. */
+export function projectQualifiedL10Roster(ledgers:readonly unknown[],rows:unknown,base:ContentCatalog):readonly ProjectedHero[]|null {
+  if (Object.hasOwn(base,'classFeatBattle') || ledgers.length!==HERO_IDS.length ||
+      !isDenseArray(rows,HERO_IDS.length) || rows.length!==HERO_IDS.length || !hasPinnedStarterProfiles(base)) return null;
   const party:ProjectedHero[]=[];
   for (const [index,heroId] of HERO_IDS.entries()) {
-    const ledger=readClassFeatL10PlaytestLedger(pin,decoded.ledgers[index]);
+    const ledger=readQualifiedL10Ledger(ledgers[index]);
     const starterIds=starters[heroId];
-    if (!ledger || !Object.hasOwn(base.heroes,heroId)) return null;
+    if (!ledger || ledger.heroId!==heroId || !Object.hasOwn(base.heroes,heroId)) return null;
     const hero=projectClassFeatHero(rows[index],heroId,base);
     if (!hero || hero.xp!==ledger.xp || hero.initialAbilities.length!==starterIds.length ||
         hero.initialAbilities.some((id,i)=>id!==starterIds[i])) return null;
