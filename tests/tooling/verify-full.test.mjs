@@ -13,7 +13,7 @@ test('required failures do not suppress later suites and fail the aggregate', ()
   assert.equal(result.exitCode, 1);
 });
 
-test('failed build blocks stale preview but still runs development checks and restoration', () => {
+test('failed build blocks stale preview but still runs development checks and cleanup', () => {
   const visited = [];
   const result = runStages(stages, stage => {
     visited.push(stage.id); return { exitCode: stage.id.startsWith('build-') ? 1 : 0 };
@@ -22,7 +22,7 @@ test('failed build blocks stale preview but still runs development checks and re
     assert.equal(result.results.find(r => r.id === id).status, 'blocked');
     assert.ok(!visited.includes(id));
   }
-  for (const id of ['assets-prefix-dev', 'restore-root']) assert.ok(visited.includes(id));
+  for (const id of ['assets-prefix-dev', 'clean-prefix']) assert.ok(visited.includes(id));
   assert.equal(result.exitCode, 1);
 });
 
@@ -51,7 +51,7 @@ test('ordinary bundles reuse one unit/content pass and both type scopes', () => 
   assert.equal(commands('units').length, 1);
   assert.equal(commands('typecheck').length, 1);
   assert.equal(commands('build-integration').length, 1);
-  for (const id of ['build-root', 'build-prefix', 'restore-root']) {
+  for (const id of ['build-root', 'build-prefix']) {
     const stage = commands(id)[0];
     assert.deepEqual(stage.args.slice(0, 2), ['run', 'build:bundle']);
     assert.deepEqual(stage.needs, ['units', 'typecheck']);
@@ -60,6 +60,10 @@ test('ordinary bundles reuse one unit/content pass and both type scopes', () => 
     }
   }
   assert.ok(commands('build-prefix')[0].args.includes('--base=/prototype/'));
+  assert.ok(commands('build-prefix')[0].args.includes('--outDir=dist-verify-prefix'));
+  assert.equal(commands('assets-prefix-preview')[0].env.PLAYWRIGHT_VERIFY_PREFIX, '1');
+  assert.deepEqual(commands('clean-prefix')[0].args, ['run', 'clean:verify-prefix']);
+  assert.equal(commands('restore-root').length, 0);
   assert.equal(stages.some(stage => stage.args[1] === 'validate:content'), false);
 });
 
@@ -70,7 +74,7 @@ test('failed units or types block unchecked bundles while independent coverage c
       visited.push(stage.id);
       return { exitCode: stage.id === failed ? 1 : 0 };
     });
-    for (const id of ['build-root', 'build-prefix', 'restore-root', 'chromium',
+    for (const id of ['build-root', 'build-prefix', 'chromium',
       'webkit-acceptance', 'webkit-exploration', 'performance', 'assets-prefix-preview']) {
       assert.equal(result.results.find(stage => stage.id === id).status, 'blocked', `${failed}: ${id}`);
       assert.ok(!visited.includes(id));
@@ -82,11 +86,12 @@ test('failed units or types block unchecked bundles while independent coverage c
 
 test('explicit modes isolate inherited build/report flags but preserve browser selection', () => {
   const env = stageEnvironment(stages.find(s => s.id === 'assets-root-dev'), '/reports', {
-    PLAYWRIGHT_BASE_PATH: '/wrong/', PLAYWRIGHT_SERVER_MODE: 'dev',
+    PLAYWRIGHT_VERIFY_PREFIX: '1', PLAYWRIGHT_BASE_PATH: '/wrong/', PLAYWRIGHT_SERVER_MODE: 'dev',
     PLAYWRIGHT_TELEMETRY_DEV: 'false', VITE_POSTHOG_ENABLED: 'true', POSTHOG_SOURCEMAPS: 'true',
     PLAYWRIGHT_JSON_OUTPUT_DIR: '/wrong/', PLAYWRIGHT_CHROMIUM_EXECUTABLE: '/browser',
     COLD_DUNGEON_HISTORY_FILE: '/stale/save.json',
   });
+  assert.equal(env.PLAYWRIGHT_VERIFY_PREFIX, undefined);
   assert.equal(env.PLAYWRIGHT_BASE_PATH, undefined);
   assert.equal(env.PLAYWRIGHT_SERVER_MODE, 'dev');
   assert.equal(env.VITE_POSTHOG_ENABLED, undefined);

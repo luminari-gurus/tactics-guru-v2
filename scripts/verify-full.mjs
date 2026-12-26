@@ -26,13 +26,13 @@ export const stages = [
   browser('assets-root-dev', ['-c', 'playwright.regression.config.ts', 'tests/public-asset-base.spec.ts', '--project=desktop'],
     { env: { PLAYWRIGHT_SERVER_MODE: 'dev' } }),
   npm('performance', ['run', 'measure:fit'], { needs: ['build-root'] }),
-  bundle('build-prefix', ['--', '--base=/prototype/']),
+  bundle('build-prefix', ['--', '--base=/prototype/', '--outDir=dist-verify-prefix']),
   browser('assets-prefix-preview', ['-c', 'playwright.prefix-assets.config.ts'],
-    { needs: ['build-prefix'], env: { PLAYWRIGHT_BASE_PATH: '/prototype/' } }),
+    { needs: ['build-prefix'], env: { PLAYWRIGHT_BASE_PATH: '/prototype/', PLAYWRIGHT_VERIFY_PREFIX: '1' } }),
   browser('assets-prefix-dev', ['-c', 'playwright.prefix-assets.config.ts'],
     { env: { PLAYWRIGHT_BASE_PATH: '/prototype/', PLAYWRIGHT_SERVER_MODE: 'dev' } }),
-  // Restore even after prefix failures; never leave an accidentally prefixed dist.
-  bundle('restore-root'),
+  // Keep dist intact even on interruption. Remove only the dedicated output.
+  npm('clean-prefix', ['run', 'clean:verify-prefix']),
 ];
 
 export function runStages(plan, execute, record = () => {}) {
@@ -64,7 +64,7 @@ export function stageEnvironment(stage, directory, inherited = process.env) {
   // Explicit modes and local performance provenance must not inherit a prior invocation.
   for (const key of Object.keys(env)) {
     if (key.startsWith('VITE_POSTHOG_') || key.startsWith('PLAYWRIGHT_JSON_') ||
-        ['FIT_URL', 'POSTHOG_SOURCEMAPS', 'PLAYWRIGHT_BASE_PATH', 'PLAYWRIGHT_SERVER_MODE',
+        ['FIT_URL', 'PLAYWRIGHT_VERIFY_PREFIX', 'POSTHOG_SOURCEMAPS', 'PLAYWRIGHT_BASE_PATH', 'PLAYWRIGHT_SERVER_MODE',
           'PLAYWRIGHT_TELEMETRY_DEV', 'COLD_DUNGEON_HISTORY_FILE'].includes(key)) delete env[key];
   }
   return { ...env, ...stage.env,

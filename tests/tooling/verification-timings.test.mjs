@@ -83,7 +83,7 @@ test('timed coverage follows every full-verification stage and splits only the t
     ['units','typecheck-app','typecheck-domain','build-prefix','assets-prefix-preview']);
 });
 
-test('async timing scheduler preserves independent coverage and restoration after failures', async () => {
+test('async timing scheduler preserves independent coverage and cleanup after failures', async () => {
   for (const failed of ['units', 'typecheck-app', 'typecheck-domain', 'build-prefix']) {
     const visited = [], checkpoints = [];
     const results = await runTimingStages(stages, async stage => {
@@ -95,7 +95,7 @@ test('async timing scheduler preserves independent coverage and restoration afte
     assert.equal(checkpoints.at(-1), stages.length);
     for (const id of ['build-integration','assets-prefix-dev']) assert.ok(visited.includes(id));
     assert.equal(results.find(s => s.id === 'assets-prefix-preview').status, 'blocked');
-    if (failed === 'build-prefix') assert.ok(visited.includes('restore-root'));
+    if (failed === 'build-prefix') assert.ok(visited.includes('clean-prefix'));
     else {
       assert.equal(results.find(s => s.id === 'build-root').status, 'blocked');
       assert.ok(!visited.includes('chromium'));

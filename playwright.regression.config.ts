@@ -3,6 +3,8 @@ import { defineConfig, devices } from '@playwright/test';
 // Focused asset-base checks can exercise the same consumers in dev and built preview.
 const basePath = process.env.PLAYWRIGHT_BASE_PATH ?? '/';
 const serverMode = process.env.PLAYWRIGHT_SERVER_MODE === 'dev' ? 'dev' : 'preview';
+const previewOutput = serverMode === 'preview' && basePath === '/prototype/' &&
+  process.env.PLAYWRIGHT_VERIFY_PREFIX === '1' ? ' --outDir=dist-verify-prefix' : '';
 const baseURL = `http://127.0.0.1:4173${basePath}`;
 
 export const redundantProfileJourneys = [
@@ -58,7 +60,7 @@ export default defineConfig({
     launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },
   },
   webServer: {
-    command: `npm run ${serverMode} -- --base=${basePath} --port 4173 --strictPort`,
+    command: `npm run ${serverMode} -- --base=${basePath} --port 4173 --strictPort${previewOutput}`,
     url: baseURL,
     reuseExistingServer: false,
   },
