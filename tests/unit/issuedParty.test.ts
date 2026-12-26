@@ -9,8 +9,7 @@ import { dungeonProgressStats } from '../../src/domain/runStats';
 import type { Command } from '../../src/domain/types';
 import { replayIssuedFeatJournal } from '../../src/persistence/issuedFeatJournal';
 import opening from '../fixtures/replays/ranked-dungeon-v2-vault.json';
-import { mageElite } from '../helpers/issuedMage';
-import { rangerElite } from '../helpers/issuedRanger';
+import { partyElite } from '../helpers/issuedPartyElite';
 import { pick, setupSecondWind } from './rankedDungeonReplayFixture';
 
 // Save validation rebuilds the same battle catalog for consecutive commands.
@@ -100,12 +99,7 @@ it('replays earned party feats and Mage revivals through three floor bosses', as
   selected.chunks.at(-1)!.inputs[0] = picks[0];
   expect(replayIssuedFeatJournal(JSON.stringify(selected), playerId, 3)).toBeNull();
 
-  const [,, pickup,, path, elite, loot, normalPath, normal, kit,, bossPath, boss, reward,,, stairs, secondPath] = opening.inputs;
-  // Keep Second Wind, then snare and mark the turtle. Mage survives to cast a second missile.
-  const partyElite = [
-    ...(elite.decisions as Command[]).slice(0, 21), ...mageElite.slice(20, 24), rangerElite[23],
-    ...mageElite.slice(25, 34), mageElite[28],
-  ];
+  const [,, pickup,, path,, loot, normalPath, normal, kit,, bossPath, boss, reward,,, stairs, secondPath] = opening.inputs;
   const encounters = [
     { cells: [...pickup.cells!, ...path.cells!], decisions: partyElite, wins: 2, xp: [125, 125, 125] },
     { cells: [...loot.cells!, ...normalPath.cells!], decisions: normal.decisions as Command[], wins: 3, xp: [155, 155, 125] },
