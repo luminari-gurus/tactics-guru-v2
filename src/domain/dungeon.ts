@@ -699,7 +699,13 @@ export function acceptDungeonBattle(s: DungeonState, battle: BattleState): Dunge
     const after = checked.state.activeBattle!.units[index].healGoblinRemaining;
     if (before !== after && (before === undefined || after === undefined || after > before)) return fail('invalidBattle');
   }
-  if (battle.outcome === 'ongoing') return advance(s, { activeBattle: battle });
+  if (battle.outcome === 'ongoing') {
+    // In battle, revision is an independent safe counter. The complete snapshot
+    // above is already admitted. Settlement below still validates its new phase.
+    const { state } = checked;
+    if (state.revision === Number.MAX_SAFE_INTEGER) return fail('resourceLimit');
+    return { ok: true, state: { ...state, revision: state.revision + 1 } };
+  }
   const ownership = settleDraughts(s.ownership, battle.draughts);
   if (!ownership) return fail('invalidBattle');
   const party = s.party.map(h => ({ ...h, hp: battle.units.find(u => u.side === 'player' && u.defId === h.heroId)?.hp ?? 0 }));

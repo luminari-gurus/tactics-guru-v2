@@ -893,3 +893,23 @@ it('wins a legal guardian-first battle and continues with an uncleared ordinary 
   const next=startDungeonBattle(atEncounter(resumed,0));if(!next.ok)throw Error(next.reason);
   expect(next.state.floors[0].exploration.active).toBe(0);
 });
+
+it('advances only the revision of an admitted ongoing battle and preserves validation precedence', () => {
+  const entry = startDungeonBattle(atEncounter(freshDungeon('ongoing', 13)));
+  assert(entry.ok && entry.state.activeBattle);
+  const battle = entry.state.activeBattle;
+  const max = Number.MAX_SAFE_INTEGER;
+  for (const revision of [0, entry.state.revision, max - 1]) {
+    const state = { ...entry.state, revision };
+    const expected = readDungeon({ ...state, revision: revision + 1 });
+    assert(expected.ok);
+    expect(acceptDungeonBattle(state, battle)).toStrictEqual(expected);
+    expect(state.revision).toBe(revision);
+  }
+  const exhausted = { ...entry.state, revision: max };
+  expect(acceptDungeonBattle(exhausted, battle)).toEqual({ ok: false, reason: 'resourceLimit' });
+  expect(acceptDungeonBattle(exhausted, { ...battle, seed: battle.seed + 1 }))
+    .toEqual({ ok: false, reason: 'invalidBattle' });
+  expect(acceptDungeonBattle({ ...entry.state, revision: -1 }, battle))
+    .toEqual({ ok: false, reason: 'invalidState' });
+});
