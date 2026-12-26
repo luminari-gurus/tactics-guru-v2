@@ -1,7 +1,7 @@
 import { startIssued, journalKey as openingKey, enroll, secondRunId } from '../helpers/issuedDungeonStart';
 import { isRankedDungeonAdmission } from '../../src/domain/rankedDungeonAdmission';
 import { openIssuedDungeonCombat } from '../../src/app/issuedDungeonCombat';
-import { afterEach, assert, beforeAll, expect, vi } from 'vitest';
+import { afterEach, assert, beforeAll, expect, inject, vi } from 'vitest';
 import type { BattleSession } from '../../src/app/BattleSession';
 import { DungeonSession } from '../../src/app/DungeonSession';
 import { hashJson } from '../../src/domain/contentIdentity';
@@ -284,13 +284,17 @@ export async function runFixture(mode: Journey | 'v3 crafting' | 'earned Second 
   session.dispose();
 }
 
-// Each suite builds its own issued checkpoint and owns its clock and storage stubs.
+export async function prepareSecondWind() {
+  const prepared = await runFixture('earned Second Wind', clearVaultFixture);
+  assert(prepared);
+  return prepared;
+}
+
+// Only serialized data and scalars cross suites. Each owns clocks and storage.
 export function setupSecondWind() {
   let fixture: NonNullable<Awaited<ReturnType<typeof runFixture>>>;
   beforeAll(async () => {
-    const prepared = await runFixture('earned Second Wind', clearVaultFixture);
-    assert(prepared);
-    fixture = prepared;
+    fixture = Object.freeze(inject('secondWind') ?? await prepareSecondWind());
   }, 60_000);
 
   afterEach(() => {
