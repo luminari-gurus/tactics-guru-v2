@@ -95,6 +95,17 @@ async function openGlobal(page: Page, touch: boolean) {
 const fits = (target: Locator) => target.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
 
 // Fake service settings must never reach a live host.
+/** A command that ends, discards or replaces progress carries the madder edge; its Cancel does not. */
+async function expectHarm(command: Locator, safe?: Locator) {
+  const edge = (button: Locator) => button.evaluate(node => getComputedStyle(node, '::after').boxShadow);
+  const madder = await command.evaluate(node => {
+    const swatch = document.createElement('i'); swatch.style.color = 'var(--madder)'; node.parentElement!.append(swatch);
+    const value = getComputedStyle(swatch).color; swatch.remove(); return value;
+  });
+  expect(await edge(command)).toContain(madder);
+  if (safe) expect(await edge(safe)).not.toContain(madder);
+}
+
 test.beforeEach(({ context }) => context.route(url => url.hostname !== '127.0.0.1', route => route.abort()));
 
 test('main menu', async ({ page }, info) => {
@@ -115,10 +126,12 @@ test('saves and recovery', async ({ page, isMobile }, info) => {
   await page.goto('./');
   await press(menuButton(page, 'New Game'), isMobile);
   await expect(page.getByRole('dialog')).toBeVisible();
+  await expectHarm(page.getByRole('dialog').getByRole('button', { name: 'Start new dungeon' }), page.getByRole('dialog').getByRole('button', { name: 'Close' }));
   await shot(page, info, 'save-replace');
   await page.evaluate(key => localStorage.setItem(key, '{broken'), DUNGEON_KEYS.primary);
   await page.goto('./?game=dungeon&entry=recovery');
   await expect(page.getByRole('dialog')).toBeVisible({ timeout: 60_000 });
+  await expectHarm(page.locator('#dungeon-remove-primary'), page.locator('#dungeon-export-0'));
   await shot(page, info, 'save-recovery');
 });
 
@@ -136,6 +149,9 @@ test('records and leaderboards', async ({ page, isMobile }, info) => {
   await press(menuButton(page, 'Hall of Records'), isMobile);
   await expect(page.getByRole('list', { name: 'Recent journeys' })).toBeVisible();
   await shot(page, info, 'records-local');
+  await press(page.getByRole('button', { name: 'Reset records' }), isMobile);
+  await expectHarm(page.getByRole('button', { name: 'Confirm reset records' }), page.locator('[data-records-confirm]').getByRole('button', { name: 'Cancel' }));
+  await shot(page, info, 'records-reset');
   // A sign-in link that lost its code opens the account form with its error, without a request.
   await page.goto('./?account=verify');
   await expect(page.locator('.player-account input[type=email]')).toBeVisible();
@@ -198,7 +214,13 @@ test('rewards and inventory', async ({ page, isMobile }, info) => {
   await shot(page, info, 'inventory');
   await press(page.getByRole('button', { name: /^Discard / }).first(), isMobile);
   await expect(page.getByRole('dialog')).toBeVisible();
+  await expectHarm(page.locator('#dungeon-discard-confirm'), page.locator('#dungeon-discard-cancel'));
   await shot(page, info, 'item-review');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await press(page.locator('#dungeon-end-run'), isMobile);
+  await expectHarm(page.locator('#dungeon-confirm-end'), page.locator('#dungeon-cancel-end'));
+  await shot(page, info, 'end-run');
 });
 
 test('battle rail', async ({ page, isMobile }, info) => {
