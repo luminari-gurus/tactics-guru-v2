@@ -1,3 +1,5 @@
+import { partyElite } from '../../helpers/issuedPartyElite';
+import { dungeonProgressStats } from '../../../src/domain/runStats';
 import { mageElite } from '../../helpers/issuedMage';
 import { rangerElite } from '../../helpers/issuedRanger';
 import { enroll, fixtureAccount, runId, secondRunId, startIssued } from '../../helpers/issuedDungeonStart';
@@ -71,20 +73,50 @@ if (session.issuedFeatReview?.pick) {
   const button = document.createElement('button');
   button.textContent = 'Continue to combat';
   controls.append(button);
-  button.onclick = () => {
-    const [,, pickup,, path, elite] = opening.inputs;
-    const combat = openIssuedDungeonCombat(session, [...pickup.cells!, ...path.cells!]);
-    if (!combat) throw Error('Cannot enter elite encounter');
+  button.onclick = async () => {
+    const [,, pickup,, path, elite, loot, normalPath] = opening.inputs;
+    const afterElite = dungeonProgressStats(session.snapshot).battlesWon === 2;
+    const steps = afterElite ? [...loot.cells!, ...normalPath.cells!] : [...pickup.cells!, ...path.cells!];
+    const combat = openIssuedDungeonCombat(session, steps);
+    if (!combat) throw Error('Cannot enter encounter');
+    const settleDefeat = async () => {
+      button.disabled = true;
+      while (combat.state.outcome === 'ongoing' && combat.state.commandCount < 500) {
+        if (!combat.act(combat.active.side === 'enemy' ? undefined : { type: 'endTurn', unitId: combat.active.id }))
+          throw Error('Turn stalled');
+      }
+      if (combat.state.outcome !== 'playerLoss' || await combat.finish() !== 'saved') throw Error('Defeat save failed');
+      const terminal = localStorage.getItem(DUNGEON_KEYS.primary);
+      await ranked.flushFinishes();
+      button.textContent = 'Check result';
+      button.disabled = false;
+      button.onclick = async () => {
+        button.disabled = true;
+        await ranked.flushFinishes();
+        await ranked.flushFinishes();
+        if (!terminal || terminal !== localStorage.getItem(DUNGEON_KEYS.primary)) throw Error('Settlement changed rewards');
+        button.textContent = ranked.finishStatuses()[0]?.finish.status ?? 'Missing receipt';
+      };
+    };
+    if (afterElite) return settleDefeat();
+    const advance = (command: Command) => {
+      while (combat.active.side === 'enemy') if (!combat.act()) throw Error('Enemy stalled');
+      if (!combat.act(command)) throw Error('Elite decision rejected');
+    };
+    if (session.issuedCandidates.length === 3) {
+      partyElite.forEach(advance);
+      button.disabled = true;
+      if (combat.state.outcome !== 'playerWin' || await combat.finish() !== 'saved')
+        throw Error('Party victory failed');
+      button.textContent = 'Party victory saved';
+      return;
+    }
     const candidate = session.issuedFeatReview?.pick?.candidateId;
     const mage = candidate === 'class-feat:mage:frost-snare';
     const ranger = candidate === 'class-feat:ranger:mark-target';
     const decisions = mage ? mageElite : ranger ? rangerElite : elite.decisions! as Command[];
     const ability = mage ? 'ability:frost_snare' : ranger ? 'ability:mark_target' : 'ability:second_wind';
     const index = decisions.findIndex(d => d.type === 'useAbility' && d.abilityId === ability);
-    const advance = (command: Command) => {
-      while (combat.active.side === 'enemy') if (!combat.act()) throw Error('Enemy stalled');
-      if (!combat.act(command)) throw Error('Elite decision rejected');
-    };
     if (index < 0) throw Error('Missing issued action');
     decisions.slice(0, index).forEach(advance);
     const before = combat.active.hp;
@@ -99,23 +131,7 @@ if (session.issuedFeatReview?.pick) {
         if (!combat.state.units.some(unit => unit.markedBy === combat.active.id)) throw Error('Mark Target did not mark');
       } else if (after <= before || !combat.active.secondWindUsed) throw Error('Second Wind did not heal');
       if (settle) {
-        button.disabled = true;
-        while (combat.state.outcome === 'ongoing' && combat.state.commandCount < 500) {
-          if (!combat.act(combat.active.side === 'enemy' ? undefined : { type: 'endTurn', unitId: combat.active.id }))
-            throw Error('Turn stalled');
-        }
-        if (combat.state.outcome !== 'playerLoss' || await combat.finish() !== 'saved') throw Error('Defeat save failed');
-        const terminal = localStorage.getItem(DUNGEON_KEYS.primary);
-        await ranked.flushFinishes();
-        button.textContent = 'Check result';
-        button.disabled = false;
-        button.onclick = async () => {
-          button.disabled = true;
-          await ranked.flushFinishes();
-          await ranked.flushFinishes();
-          if (!terminal || terminal !== localStorage.getItem(DUNGEON_KEYS.primary)) throw Error('Settlement changed rewards');
-          button.textContent = ranked.finishStatuses()[0]?.finish.status ?? 'Missing receipt';
-        };
+        await settleDefeat();
         return;
       }
       decisions.slice(index + 1).forEach(advance);
