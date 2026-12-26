@@ -106,3 +106,33 @@ RSS budget per worker and the implemented 256 KiB signed-checkpoint ceiling
 on the deployment host. These measurements cover serial execution in one
 process. They leave upper-depth workloads, concurrent attempts and storage
 round trips for deployment qualification.
+
+## Private L2–10 journey from New Game
+
+**Blocked before the first save** on main at `2092528a54bbcad51ea42da54218c2291515d73d`.
+The two [browser witnesses](../tests/ranked-finish-witness.spec.ts) establish separate facts.
+
+- #990 starts an ordinary v2 attempt and wins through the controls. The first victory earns 70 XP per hero. The test computes Tier 2 offers in a separate read-only replay. The browser journal and verified result remain v2 throughout.
+- #989 uses the real Party picker in the [issued fixture](../tests/fixtures/issued-feat/main.ts). Its helper creates the initial journal, plays the opening replay and resumes with Continue. Fixture controls drive subsequent combat. This cannot demonstrate ordinary New Game or ordinary action selection.
+
+### Why changing the fictional response cannot join them
+
+1. [New Game](../src/app/startDungeonApp.ts) calls [PlayerAccount.startRankedDungeon](../src/accounts/playerAccount.ts) for both start and recovery. An open attempt with the correct owner and exact private pins still fails [isRankedDungeonAdmission](../src/domain/rankedDungeonAdmission.ts). The [ordinary resolver](../src/domain/rankedDungeonVersions.ts) deliberately leaves `ranked-dungeon-feats-l10-v1` unresolved. The account throws `rankedAdmissionUnavailable` before returning an admission.
+2. [DungeonSession.replaceNow](../src/app/DungeonSession.ts) and [RankedDungeonCapture.begin](../src/persistence/rankedDungeonCapture.ts) independently require ordinary admission. The fixture's `admitIssuedFeatsTestOnly` hook cannot authorize a fresh start. Relabeling a v2 journal would also change replay format from 1 to 2 and lose the original issuance guarantee.
+3. Ordinary startup passes no feat entry to `renderDungeon`. Only the fixture wires the picker, issued combat and private finish transport. A successful start alone would still leave those integrations unproved.
+
+Reproduce the admission boundary and the separate party replay with
+`npm run test:unit -- tests/unit/rankedDungeonFeatPolicy.test.ts tests/unit/issuedParty.test.ts`.
+The isolation case checks ordinary v1/v2 acceptance and private rejection, including replay preparation.
+
+### Next checkpoint requiring design approval
+
+First agree on an isolated test entry that mounts the shared New Game, Party and battle controls. Keep the production entry and its validators unchanged. The test entry would own the fictional issuer and use [issuedRankedDungeonFeats](../src/domain/rankedDungeonFeatPolicy.ts) consistently for private issuance and resume. Share save installation and journal creation after validation. Keep this entry out of the production bundle and unreachable by URL flags, storage settings or account responses in the shipped app.
+
+Prove one click creates one attempt and a matching empty journal through the app. Check owner, run ID, seed, pins and deadlines against the issuer. Reject a wrong owner, altered pins and new starts at enrollment close without replacing an active save. Preserve ordinary v1/v2 resume. Stop there if the app needs a prewritten save or a substituted validator.
+
+Then extend that same attempt through the following checkpoints.
+
+- Use ordinary movement and combat to earn Tier 2. Confirm Second Wind in Party and assert one Fighter choice in the journal. Reload, close enrollment, Continue before the finish deadline and check the retained choice and outstanding party picks.
+- Use Second Wind from the battle controls while injured. Verify healing, victory and reward collection. Finish through ordinary play and check one on-time submission, a verified receipt and one matching result after retry using the [private queue](../tests/helpers/issuedQueue.ts).
+- Repeat for Ranger and Mage and cover the other choices and tiers 4, 6, 8 and 10. Prove a complete run with retained choices and settlement. The [issued encounter guard](../src/domain/issuedDungeonEncounter.ts) currently bounds entry to ten battles and hero levels up to four with specific choice requirements. Later progression needs separate design and validation. Keep existing limits and the #992 timing investigation separate.
