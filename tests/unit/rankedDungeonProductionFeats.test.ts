@@ -1,3 +1,7 @@
+import { projectProductionEncounter } from '../../src/domain/rankedProductionEncounter';
+import { pointBlankShotBonus } from '../../src/domain/pointBlankShot';
+import { dungeonBattle } from '../../src/domain/dungeon';
+
 import { decodeProductionFeatReplay, reduceProductionFeats, replayProductionFeats } from '../../src/domain/rankedProductionFeatReplay';
 import vault from '../fixtures/replays/ranked-dungeon-v2-vault.json';
 import skip from '../fixtures/replays/ranked-dungeon-v2-skip.json';
@@ -16,7 +20,7 @@ import { isRankedDungeonAdmission } from '../../src/domain/rankedDungeonAdmissio
 import { rankedDungeonFeatPolicy, rankedDungeonFeatsL10 } from '../../src/domain/rankedDungeonFeatPolicy';
 import { rankedDungeonProductionFeats as pins, readRankedDungeonProductionFeats as read,
   type RankedFeatDecision, type RankedProductionFeatReplay } from '../../src/domain/rankedDungeonProductionFeats';
-import { prepareRankedDungeonReplay, rankedDungeonReplayLimits } from '../../src/domain/rankedDungeonReplay';
+import { advanceReplayCombat, type RankedDungeonReplayProgress, prepareRankedDungeonReplay, rankedDungeonReplayLimits } from '../../src/domain/rankedDungeonReplay';
 import { rankedDungeonRuleset, rankedDungeonV1, rankedDungeonV2, rankedDungeonV3 } from '../../src/domain/rankedDungeonVersions';
 
 const progression = hashJson({
@@ -143,4 +147,104 @@ it('defers a pick until a second win crosses the threshold', () => {
   const through = (end: number) => replayProductionFeats(record([...skip.inputs.slice(0, end), fighter], skip), run, 2);
   expect(through(2)).toBeNull();
   expect(through(5)?.party.find(hero => hero.heroId === 'fighter')).toMatchObject({ xp: 85, picks: [{ earnedTier: 2 }] });
+});
+
+const secondWind = { ...fighter, candidateId: 'class-feat:fighter:second-wind' };
+function secondContact() {
+  const prefix = play([...vault.inputs.slice(0, 2), secondWind, ...vault.inputs.slice(2, 5)]);
+  assert(prefix?.phase === 'battle');
+  return prefix;
+}
+
+it.each([
+  { scenario: 'earned vault XP', xp: 70 },
+  { scenario: 'synthetic level 5 threshold setup', xp: 785 },
+])('plays the next encounter and reconstructs Second Wind after healing with $scenario', ({ xp }) => {
+  const prefix = secondContact();
+  const party = prefix.party.map(hero => hero.heroId === 'fighter' ? { ...hero, xp } : hero);
+  const dungeon = { ...prefix.dungeon, party: prefix.dungeon.party.map(hero =>
+    hero.heroId === 'fighter' ? { ...hero, xp } : hero) };
+  const encounter = projectProductionEncounter(pins, dungeon, party);
+  assert(encounter);
+  const ordinary = dungeonBattle(prefix.dungeon)!;
+  expect(ordinary.catalog.abilities['ability:mark_target']).toBeDefined();
+  expect(encounter.catalog.abilities['ability:mark_target']).toBeUndefined();
+  expect(encounter.resume(ordinary.state)).toBeNull();
+  expect(encounter.victory(encounter.initial)).toBeNull();
+  const deferred = projectProductionEncounter(pins, dungeon, party.map(hero => ({ ...hero, picks: [] })));
+  assert(deferred);
+  expect(deferred.catalog.abilities['ability:second_wind']).toBeUndefined();
+  const decisions = vault.inputs[5].decisions!;
+  const progress: RankedDungeonReplayProgress = {
+    dungeon: { ...dungeon, activeBattle: encounter.initial }, inputIndex: 0, decisionIndex: 0,
+    commands: 0, battle: null, battles: [], reloads: [],
+  };
+  let source = encounter;
+  let reloaded = false;
+  while (progress.inputIndex === 0) {
+    const before = progress.dungeon.activeBattle!;
+    const failure = advanceReplayCombat(progress, { ...source, state: source.initial }, decisions,
+      (state, activeBattle) => ({ ok: true, state: { ...state, activeBattle } }));
+    expect(failure).toBeUndefined();
+    const after = progress.dungeon.activeBattle!;
+    const healed = after.units.find(u => u.defId === 'fighter')!;
+    if (!reloaded && healed.secondWindUsed) {
+      expect(healed.hp).toBeGreaterThan(before.units.find(u => u.defId === 'fighter')!.hp);
+      const rebuilt = projectProductionEncounter(pins, dungeon, JSON.parse(JSON.stringify(party)));
+      assert(rebuilt);
+      expect(deferred.resume(after)).toBeNull();
+      const restored = rebuilt.resume(JSON.parse(JSON.stringify(after)));
+      assert(restored);
+      expect(restored).toEqual(after);
+      progress.dungeon = { ...progress.dungeon, activeBattle: restored };
+      source = rebuilt;
+      reloaded = true;
+    }
+  }
+  expect(reloaded).toBe(true);
+  const won = source.victory(progress.dungeon.activeBattle!);
+  assert(won);
+  expect(won.party[0]).toMatchObject({ xp: xp + 55, picks: party[0].picks });
+  expect(won.heroes[2].xp).toBe(125);
+  if (xp === 785) {
+    expect(won.heroes[0].level).toBe(6);
+    expect(won.heroes[0].hp).toBe(encounter.roster[0].maxHp + HERO_PROGRESSION.hpPerLevel.fighter);
+  } else {
+    expect(won.heroes[0].hp).toBe(progress.dungeon.activeBattle!.units.find(u => u.defId === 'fighter')!.hp);
+  }
+});
+
+it('projects synthetic high XP, selected passive and deferred actions without changing ordinary rules', () => {
+  const { dungeon, party } = secondContact();
+  const xp = [840, 1800, 4200];
+  const entry = { ...dungeon, party: dungeon.party.map((hero, i) => ({ ...hero, xp: xp[i] })) };
+  const ledgers = party.map((hero, i) => ({ ...hero, xp: xp[i] }));
+  const ranger = { type: 'feat', heroId: 'ranger', earnedTier: 2, candidateId: 'class-feat:ranger:mark-target' } as const;
+  const marked = reduceProductionFeats(ledgers, ranger)!;
+  const chosen = reduceProductionFeats(marked, { ...ranger, earnedTier: 4, candidateId: 'class-feat:ranger:point-blank-shot' })!;
+  const projected = projectProductionEncounter(pins, entry, chosen);
+  assert(projected);
+  expect(projected.roster.map(h => h.level)).toEqual([6, 10, 20]);
+  for (const [i, hero] of projected.roster.entries()) {
+    const original = dungeon.party[i];
+    expect(hero.maxHp).toBe(original.maxHp + (hero.level - original.level) * HERO_PROGRESSION.hpPerLevel[hero.heroId]);
+    expect(hero.hp).toBe(original.hp);
+  }
+  expect(projected.catalog.abilities['ability:taunt']).toBeUndefined();
+  expect(projected.catalog.abilities['ability:frost_snare']).toBeUndefined();
+  const actor = projected.initial.units.find(u => u.defId === 'ranger')!;
+  const shot = 'ability:high_shot';
+  expect(pointBlankShotBonus(projected.catalog, actor, shot, projected.catalog.abilities[shot], 2)).toBe(1);
+  const unpicked = projectProductionEncounter(pins, entry, marked)!;
+  expect(pointBlankShotBonus(unpicked.catalog, actor, shot, unpicked.catalog.abilities[shot], 2)).toBe(0);
+  expect(unpicked.resume(projected.initial)).toBeNull();
+  const rebuilt = projectProductionEncounter(pins, entry, chosen)!;
+  expect(rebuilt.resume(projected.initial)).toEqual(projected.initial);
+  expect(pointBlankShotBonus(rebuilt.catalog, actor, shot, rebuilt.catalog.abilities[shot], 2)).toBe(1);
+  for (const old of [rankedDungeonV1, rankedDungeonV2, rankedDungeonV3, rankedDungeonFeatsL10])
+    expect(projectProductionEncounter(old, entry, chosen)).toBeNull();
+  expect(projectProductionEncounter(pins, entry, party)).toBeNull();
+  expect(projectProductionEncounter(pins, { ...entry, gathering: rankedDungeonV3.gathering }, chosen)).toBeNull();
+  expect(projectProductionEncounter(pins, entry, reduceProductionFeats(chosen, { ...fighter, earnedTier: 4,
+    candidateId: 'class-feat:fighter:power-attack' })!)).toBeNull();
 });

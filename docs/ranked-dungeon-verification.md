@@ -143,8 +143,12 @@ Then extend that same attempt through the following checkpoints.
 
 The decoder checks pins, byte size and group framing. Each choice costs one input alongside individual cells, decisions, reloads and items. Replay starts from fresh v2 geometry and uses the ordinary combat stepper and its command and reload limits. After a win, surviving heroes earn the encounter award on a separate 4,200 XP ledger. A later revival cannot recover missed XP. A choice during the ready phase spends the oldest remaining tier for that hero, including an earlier unchosen option. Deferral survives movement, items and battles. Picks stop at five even when XP continues.
 
-The vault and skipped-vault recordings exercise early XP and ordering. Isolated victory transitions cover the higher tiers. A successful prefix returns ledgers and phase only. Even a replay ending in defeat provides no settlement evidence.
+The vault and skipped-vault recordings exercise early XP and ordering. Isolated victory transitions cover the higher tiers. A successful prefix returns ledgers, phase and the ordinary Dungeon state for contact reconstruction. Even a replay ending in defeat provides no settlement evidence.
 
-### Remaining runtime design
+### Dormant encounter projection
 
-Ordinary combat still uses its 600 XP projection and legacy learned actions. Before New Game or persistence, design and test a shared encounter projection for the full HP curve, selected active and passive effects, replacement of automatic unlocks, victory and reload. Prove the same choices through later battles in an ordinary run. Save revisions, resumable capture, bounded settlement and production readiness require separate work. The descriptor remains unregistered.
+[Encounter v1](../src/domain/rankedProductionEncounter.ts) takes a verified contact and earned ledgers under the exact dormant descriptor. It rebuilds level, maximum HP and starter actions before applying equipment. Only selected Second Wind, Taunt, Mark Target, Pinning Shot, Frost Snare and Point Blank Shot execute. Other picks block entry. Victories preserve injuries except on level gain, when survivors heal to their new maximum. Fallen heroes earn nothing. The encounter identity covers the rules, contact, party, loadout and picks.
+
+A fictional vault recording supplies movement, a victory, a new Second Wind decision and equipment before the next contact. The unit harness runs the next fight with real commands and enemy AI, rebuilds the catalog after healing, checks a JSON round trip of the battle and finishes the fight. It substitutes in-memory battle updates for world settlement. The level 6 crossing, higher XP and passive checks use synthetic setup. No browser reload, persisted run or ordinary player journey is covered.
+
+The prefix reducer still runs ordinary 600 XP combat with automatic unlocks. Next, route supported encounters through this projection in the dormant replay, carrying the projected party through world settlement and the next contact under the existing limits. Remaining effect scopes, save revisions, resumable capture and ranked settlement require separate work. The descriptor remains unregistered.
