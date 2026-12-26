@@ -53,6 +53,7 @@ text, 3:1 for marks and focus rings.
 | Selected | 6px | Dawn face and route marks |
 | Disabled | 0 | Diagonal hatching, like remembered terrain on the dungeon map |
 | Error | unchanged | Madder border on the field, warning diamond and text in the notice |
+| Permanent loss | as the command's state | Madder left and lower edge, and words that say what is lost |
 
 The cliff turns transparent during a press but keeps its hit area, so a press on the
 lower edge still counts. Forced-colours mode restores native borders.
@@ -66,6 +67,12 @@ Import `src/ui/theme/theme.css` and put `terrain` on the root of a screen.
 - `routed`: a heading with the plotted route beneath it.
 - `fog-ground`: the page background with the faint grid.
 - `tile`: gives a link the look of a button.
+- `tile-harm`: a command that ends, discards or replaces progress for good. In a
+  battle or dungeon dialog, set `harm: true` on the choice. Put it on the step that
+  opens the review only when its own words already name the loss, such as
+  `Remove primary save`.
+- `setNotice()` in `src/ui/notice.ts`: status text that may turn into a failure. It
+  adds the warning diamond and madder edge without changing how the text is announced.
 
 The theme sits in a cascade layer, so a screen's own stylesheet always wins. Set
 `--side` to give a command its meaning. Never put `clip-path` on a focusable
@@ -96,8 +103,10 @@ Before and after images were taken from identical saves in Playwright's Chromium
 | Main menu | Fresh, saved game, recovery command, extra modes | [menu](qa/issue-962/menu.jpg) |
 | Saves and recovery | Replace a save, dungeon save recovery | [saves](qa/issue-962/saves.jpg) |
 | Settings | Gameplay, audio, cutscenes, combat pace, privacy | [settings](qa/issue-962/settings.jpg) |
-| Accounts | Signed-out form; signed-in alias and deletion use the same shared controls | [records](qa/issue-962/records.jpg) |
-| Records and leaderboards | Device journeys, bests, bestiary, global tables | [records](qa/issue-962/records.jpg) |
+| Accounts | Signed-out form | [records](qa/issue-962/records.jpg) |
+| Signed-in accounts | Alias form and its error, profile deletion, change alias | [accounts](qa/issue-962/accounts.jpg) |
+| Records | Device journeys, bests, bestiary | [records](qa/issue-962/records.jpg) |
+| Leaderboards | Top 20, your results, recent finishes | [accounts](qa/issue-962/accounts.jpg) |
 | Results | Dungeon defeat summary | [records](qa/issue-962/records.jpg) |
 | Dungeon map | Map frame, compass, party, progress, travel guide | [dungeon](qa/issue-962/dungeon.jpg) |
 | Character sheets | Stats, progression, equipment | [dungeon](qa/issue-962/dungeon.jpg) |
@@ -113,6 +122,24 @@ Before and after images were taken from identical saves in Playwright's Chromium
 Board drawing inside the canvas, unit art, map tile colours and cutscenes are game
 art, not interface, and keep their existing look. The hidden Q*bert prototype and the
 diagnostic scenes are not player-facing.
+
+The signed-in screens use a fake session and invented results served by the test. No
+request leaves the machine.
+
+## Reviewing the screens together
+
+All the screens above were compared side by side for consistency and originality. The
+slabs, plotted routes, stepped menu and diamond controls carry the identity on every
+screen with the logo out of view. The comparison found these mismatches, now fixed:
+
+- Account and leaderboard failures were plain text, without the warning notice.
+- Only discarding a charm looked like a permanent loss. Starting over, ending a run,
+  removing or replacing a save, abandoning a ranked attempt, resetting records and
+  deleting a leaderboard profile now share the same mark.
+- The invalid-seed message on the map had no warning notice.
+- The cutscene setting was the only one outside a sunken group.
+- With 200% text at 320px, the leaderboard's columns ran into each other. Each player
+  is now a short labelled block at that size.
 
 To photograph every group again:
 
