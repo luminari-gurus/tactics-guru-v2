@@ -56,7 +56,7 @@ const floorTwoBoss = [
   melee, end(2), missile(4), end(3), strike(4), end(1), melee,
 ];
 
-it('replays earned party feats, Mage revivals and two floor bosses through the Mage Tier 4 pick', async () => {
+it('replays earned party feats and Mage revivals through three floor bosses', async () => {
   const { resume, bytes, key, state } = suite.scenario();
   const { runId, playerId } = suite.fixture;
   expect(state.party.map(hero => hero.xp)).toEqual([70, 70, 70]);
@@ -399,4 +399,52 @@ it('replays earned party feats, Mage revivals and two floor bosses through the M
   const final = new Map(bytes);
   expect(await session.confirmIssuedFeat(runId, session.snapshot.revision, choice.candidateId)).toBe('stale');
   expect(bytes).toEqual(final);
+
+  // Intercept the roaming floor-three boss. Step into range of the Glass Squire.
+  const bossRoute = [565, 566, 567, 595, 623, 624, 625, 626, 627, 628, 629, 630, 631, 632, 633, 661, 662, 663];
+  const tenth = openIssuedDungeonCombat(session, bossRoute);
+  assert(tenth);
+  const ray = attack(3, 'ability:scorching_ray', 5);
+  const bossCommands = [
+    move(3, 7, 9), ray, end(3), power(4), end(1), rapid(4), end(2),
+    missile(5), end(3), move(1, 5, 8), power(4), end(1), attack(2, 'ability:basic_attack', 4), end(2),
+    missile(4), end(3), move(1, 6, 8), power(4), end(1), rapid(4), end(2), missile(4),
+  ];
+  for (const command of bossCommands) {
+    while (tenth.active.side === 'enemy') assert(tenth.act());
+    assert(tenth.act(command), JSON.stringify(command));
+    if (command === ray) {
+      expect(tenth.active.scorchingRayUsed).toBe(true);
+      expect(tenth.state.units.find(unit => unit.id === 5)).toMatchObject({ defId: 'glass_squire', hp: 1 });
+    }
+  }
+  expect(tenth.state.outcome).toBe('playerWin');
+  expect(bytes).toEqual(final);
+  expect(await tenth.finish()).toBe('saved');
+  const bossWin = session.snapshot;
+  expect(bossWin).toMatchObject({ depth: 3, phase: 'ready' });
+  expect(bossWin.party).toEqual(won.party.map((hero, index) => ({
+    ...hero, xp: hero.xp + 90, hp: [22, 3, 11][index],
+  })));
+  expect([...bytes.keys()]).toEqual([...final.keys()]);
+  expect(dungeonProgressStats(bossWin).battlesWon).toBe(10);
+  expect(clearedDungeonSlots(currentFloor(bossWin))).toEqual([0, 1, 2]);
+  const bossJournal = bytes.get(key)!;
+  expect(JSON.parse(bossJournal).chunks.at(-1).inputs).toEqual([
+    ...bossRoute.map(destination => ({ type: 'walk', destination })),
+    ...bossCommands.map(decision => ({ type: 'combat', decision })),
+  ]);
+  expect(JSON.parse(bossJournal).chunks.slice(0, -1)).toEqual(JSON.parse(final.get(key)!).chunks);
+  const savedBoss = new Map(bytes);
+  expect(await tenth.finish()).toBe('refused');
+  session.dispose();
+  const fresh = replayIssuedFeatJournal(bossJournal, playerId, 3);
+  expect(fresh?.state).toEqual(bossWin);
+  expect(fresh?.candidateIds).toEqual([...allPicks, choice.candidateId]);
+  const continued = resume();
+  expect(continued.snapshot).toEqual(bossWin);
+  expect(continued.issuedCandidates).toEqual(fresh?.candidateIds);
+  expect(continued.issuedMageOffer).toBeNull();
+  expect(bytes).toEqual(savedBoss);
+  continued.dispose();
 }, 60_000);

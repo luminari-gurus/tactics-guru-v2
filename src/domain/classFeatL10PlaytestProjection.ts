@@ -83,7 +83,7 @@ const mechanics: Readonly<Partial<Record<ClassFeatCandidate['id'],Mechanic>>> = 
 export function issuedFeatAction(candidateId: string) {
   if (candidateId !== 'class-feat:fighter:second-wind' && candidateId !== 'class-feat:ranger:mark-target' &&
       candidateId !== 'class-feat:mage:frost-snare' && candidateId !== 'class-feat:fighter:power-attack' &&
-      candidateId !== RAPID_SHOT_CANDIDATE) return null;
+      candidateId !== RAPID_SHOT_CANDIDATE && candidateId !== SCORCHING_RAY_CANDIDATE) return null;
   const mechanic = mechanics[candidateId];
   return mechanic?.kind === 'action' ? mechanic.profile : null;
 }
