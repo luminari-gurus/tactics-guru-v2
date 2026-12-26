@@ -136,3 +136,15 @@ Then extend that same attempt through the following checkpoints.
 - Use ordinary movement and combat to earn Tier 2. Confirm Second Wind in Party and assert one Fighter choice in the journal. Reload, close enrollment, Continue before the finish deadline and check the retained choice and outstanding party picks.
 - Use Second Wind from the battle controls while injured. Verify healing, victory and reward collection. Finish through ordinary play and check one on-time submission, a verified receipt and one matching result after retry using the [private queue](../tests/helpers/issuedQueue.ts).
 - Repeat for Ranger and Mage and cover the other choices and tiers 4, 6, 8 and 10. Prove a complete run with retained choices and settlement. The [issued encounter guard](../src/domain/issuedDungeonEncounter.ts) currently bounds entry to ten battles and hero levels up to four with specific choice requirements. Later progression needs separate design and validation. Keep existing limits and the #992 timing investigation separate.
+
+## Dormant L2–10 decision replay
+
+[The separate domain reducer](../src/domain/rankedProductionFeatReplay.ts) reads format 3 under the frozen production feat descriptor. Only unit fixtures call it. It accepts an independently supplied run ID, seed, enrollment window and observation time. Enrollment must precede close and replay may continue until the exclusive finish deadline. This clock comparison confers no admission or ownership.
+
+The decoder checks pins, byte size and group framing. Each choice costs one input alongside individual cells, decisions, reloads and items. Replay starts from fresh v2 geometry and uses the ordinary combat stepper and its command and reload limits. After a win, surviving heroes earn the encounter award on a separate 4,200 XP ledger. A later revival cannot recover missed XP. A choice during the ready phase spends the oldest remaining tier for that hero, including an earlier unchosen option. Deferral survives movement, items and battles. Picks stop at five even when XP continues.
+
+The vault and skipped-vault recordings exercise early XP and ordering. Isolated victory transitions cover the higher tiers. A successful prefix returns ledgers and phase only. Even a replay ending in defeat provides no settlement evidence.
+
+### Remaining runtime design
+
+Ordinary combat still uses its 600 XP projection and legacy learned actions. Before New Game or persistence, design and test a shared encounter projection for the full HP curve, selected active and passive effects, replacement of automatic unlocks, victory and reload. Prove the same choices through later battles in an ordinary run. Save revisions, resumable capture, bounded settlement and production readiness require separate work. The descriptor remains unregistered.
