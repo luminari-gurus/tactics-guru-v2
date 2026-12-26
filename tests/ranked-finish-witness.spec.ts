@@ -1,3 +1,8 @@
+import { decodeDungeon } from '../src/domain/dungeonSaveEnvelope';
+import { dungeonProgressStats } from '../src/domain/runStats';
+import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
+import { journalKey } from './helpers/issuedDungeonStart';
+import type { RankedDungeonInput } from '../src/domain/rankedDungeonAdmission';
 import { withIssuedQueue } from './helpers/issuedQueue';
 import type { Locator, Page } from '@playwright/test';
 import { railTest as test, expect } from './helpers/dungeonEntropy';
@@ -192,26 +197,60 @@ async function useFeat(page: Page, isMobile: boolean, hero: string, feat: string
   return { journal, zero, chosen };
 }
 
-test('issued party retains earlier selections while spending remaining picks', async ({ page }, info) => {
+test('issued party uses all three picks after enrollment closes and settles once after another Continue', async ({ page }, info) => {
   test.skip(info.project.name !== 'mobile-portrait');
-  await page.clock.setFixedTime(new Date(1));
-  await page.goto('/tests/fixtures/issued-feat/');
-  await page.getByRole('button', { name: 'Play opening replay' }).tap();
-  const party = page.getByRole('button', { name: 'Choose feats' });
-  const choices = [['Fighter', 'Second Wind'], ['Ranger', 'Mark Target'], ['Mage', 'Frost Snare']];
-  for (const [hero, feat] of choices) {
-    await party.tap();
-    await page.getByRole('button', { name: hero + ': 1 pending feat pick' }).tap();
-    await page.getByRole('radio', { name: new RegExp(feat) }).check();
-    await page.locator('#feat-picker-confirm').tap();
-    await expect(page.locator('.feat-picker')).toContainText('Learned ' + feat + '.');
+  const checkpoint = async () => {
+    const result = decodeDungeon(await page.evaluate(key => localStorage.getItem(key)!, DUNGEON_KEYS.primary));
+    if (!result.ok) throw Error('Invalid Dungeon save');
+    return { phase: result.state.phase, wins: dungeonProgressStats(result.state).battlesWon,
+      xp: result.state.party.map(hero => hero.xp) };
+  };
+  await withIssuedQueue(page, async () => {
+    await page.clock.setFixedTime(new Date(1));
+    await page.goto('/tests/fixtures/issued-feat/');
+    await page.getByRole('button', { name: 'Play opening replay' }).tap();
+    const party = page.getByRole('button', { name: 'Choose feats' });
+    const choices = [['Fighter', 'Second Wind'], ['Ranger', 'Mark Target'], ['Mage', 'Frost Snare']];
+    for (const [hero, feat] of choices) {
+      await party.tap();
+      await page.getByRole('button', { name: hero + ': 1 pending feat pick' }).tap();
+      await page.getByRole('radio', { name: new RegExp(feat) }).check();
+      await page.locator('#feat-picker-confirm').tap();
+      await expect(page.locator('.feat-picker')).toContainText('Learned ' + feat + '.');
+      await page.reload();
+    }
+    await expect(page.getByRole('button', { name: 'Continue to combat' })).toBeVisible();
+    await expect(party).toHaveCount(0);
+    for (const [hero, feat] of choices) {
+      await page.locator('#dungeon-hero-' + hero.toLowerCase()).tap();
+      await expect(page.locator('.dungeon-sheet')).toContainText('Tier 2 feat: ' + feat);
+      await page.locator('#dungeon-sheet-close').tap();
+    }
+    expect(await checkpoint()).toEqual({ phase: 'ready', wins: 1, xp: [70, 70, 70] });
+    await page.clock.setFixedTime(new Date(3));
     await page.reload();
-  }
-  await expect(page.getByRole('button', { name: 'Continue to combat' })).toBeVisible();
-  await expect(party).toHaveCount(0);
-  for (const [hero, feat] of choices) {
-    await page.locator('#dungeon-hero-' + hero.toLowerCase()).tap();
-    await expect(page.locator('.dungeon-sheet')).toContainText('Tier 2 feat: ' + feat);
-    await page.locator('#dungeon-sheet-close').tap();
-  }
+    await expect(page.getByRole('button', { name: 'New issued run' })).toBeDisabled();
+    const enter = page.getByRole('button', { name: 'Continue to combat' });
+    const journal = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!), journalKey);
+    const selected = await journal();
+    expect(selected.chunks.slice(-3).map((chunk: { inputs: { heroId: string }[] }) => chunk.inputs[0].heroId))
+      .toEqual(['fighter', 'ranger', 'mage']);
+    await enter.tap();
+    await expect(page.getByRole('button', { name: 'Party victory saved' })).toBeDisabled();
+    const victory = await journal();
+    expect(victory.chunks.slice(0, selected.chunks.length)).toEqual(selected.chunks);
+    const inputs: RankedDungeonInput[] = victory.chunks.slice(selected.chunks.length)
+      .flatMap((chunk: { inputs: RankedDungeonInput[] }) => chunk.inputs);
+    const feats = ['ability:second_wind', 'ability:frost_snare', 'ability:mark_target'];
+    const actions = inputs
+      .flatMap(input => input.type === 'combat' && input.decision.type === 'useAbility' ? [input.decision.abilityId] : []);
+    expect(actions.filter(action => feats.includes(action))).toEqual(feats);
+    const reward = { phase: 'ready', wins: 2, xp: [125, 125, 125] };
+    expect(await checkpoint()).toEqual(reward);
+    await page.reload();
+    await expect(enter).toBeVisible();
+    expect(await checkpoint()).toEqual(reward);
+    await enter.tap();
+  }, 2);
+  expect(await checkpoint()).toEqual({ phase: 'defeat', wins: 2, xp: [125, 125, 125] });
 });

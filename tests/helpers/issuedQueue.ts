@@ -10,7 +10,7 @@ import route from '../fixtures/replays/ranked-dungeon-v2-vault.json' with { type
 
 import { playerId as player, runId } from './issuedDungeonStart';
 
-export async function withIssuedQueue(page: Page, play: () => Promise<unknown>) {
+export async function withIssuedQueue(page: Page, play: () => Promise<unknown>, expectedWins = 1) {
   const dir = mkdtempSync(join(tmpdir(), 'issued-journey-'));
   const file = join(dir, 'fixture.sqlite');
   const store = new LeaderboardStore(file);
@@ -46,7 +46,7 @@ export async function withIssuedQueue(page: Page, play: () => Promise<unknown>) 
     expect(requests).toEqual(['POST', 'GET']);
     expect(store.getAttempt(player, runId)?.status).toBe('finished');
     expect(sql.prepare('SELECT run_id, battles_won, floors_cleared FROM ranked_results').all())
-      .toEqual([{ run_id: runId, battles_won: 1, floors_cleared: 0 }]);
+      .toEqual([{ run_id: runId, battles_won: expectedWins, floors_cleared: 0 }]);
   } finally {
     sql.close();
     store.close();

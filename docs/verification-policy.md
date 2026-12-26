@@ -4,14 +4,19 @@
 
 `npm run verify:pr` is the default automated PR check: all fast units (including
 content), both TypeScript scopes, leaderboard backend integration tests, both
-root/prefix build integrations, one ordinary production bundle, and five
-explicitly selected E2E journeys. The bundle runs before units to give CI disk writes time to settle before
-the time-limited journeys. Production copies skip registered source-only battle
-portrait masters. The originals remain in Git and available through Vite dev. `npm run test:pr -- --list` shows the browser list;
+root/prefix build integrations and five explicitly selected E2E journeys.
+The PR root integration writes and checks the production bundle in `dist/`
+for Vite preview. The `/tactics/` integration runs in memory. Standalone and
+full integration runs instead check the root in memory and write `/tactics/`
+to a fresh temporary directory, which the test removes. Each mode checks the
+physical public file inventory once. Production copies omit source-only battle
+portrait masters, which remain in Git and available through Vite dev.
+The PR build runs before units to let disk writes settle before browser journeys.
+`npm run test:pr -- --list` shows the browser list.
 `npm run test:pr -- <filters>` runs focused browser feedback after a successful build.
 The command records per-stage logs, unit/browser JSON and a source-bound summary
 under `verification-receipts/pr/`. Units and leaderboard integration run concurrently
-after tooling. Both must pass before typechecking, build checks and browser journeys.
+after tooling and build checks. Both must pass before typechecking and browser journeys.
 A failure cancels the sibling process and waits for cleanup.
 Owned-process cleanup uses the existing timing runner, including on interruption.
 
@@ -181,10 +186,23 @@ Broaden if inspection or those focused checks expose a wider regression risk.
 Use the qualification already attached to the PR and current main. A merge is not
 a new release qualification.
 Refresh the exact head/current base, reviews, required CI, branch rules and merge
-tree. Review the retained evidence and run only missing or invalidated checks for
-the affected scope. A new merge SHA, documentation edit or advance of main does
-not by itself invalidate earlier results. Compare relevant inputs and the combined
-tree first; conflicts require checking the resolved behavior and its consumers.
+tree. Apply the [evidence rules](#evidence-reuse-and-final-source-identity)
+before repeating local work. For example, after rebasing a byte-identical patch
+onto newer `main`, the independent reviewer checks the complete current diff
+and whether intervening changes affect the combined behavior. If only unrelated
+prose changed, cite the original receipts without rebuilding or retesting.
+If a shared fixture changed, rerun affected consumers. Rebuild when relevant
+build inputs change. Check conflict resolutions and their consumers too.
+
+Reused results never replace required fresh checks, independent review of the
+exact head, or the [risk and auto-merge gate](pr-risk-gate.md). Let hosted
+PR verification run. Avoid manually rerunning a qualifying success unless
+required. Title or body edits trigger verification even at the same head.
+Auto-merge requires `main`. The latest PR verification run for this PR, head
+and base must succeed with exactly one `verify` job, also successful. A newer
+pending or failed run blocks auto-merge. Retargeting back to `main` requires
+a new run created strictly after the base change. Retrying an older run
+preserves its creation time.
 
 Once applicable checks and repository merge gates are satisfied, merge, verify
 the published tree/parents and remote parity, and stop. Do not repeat passing

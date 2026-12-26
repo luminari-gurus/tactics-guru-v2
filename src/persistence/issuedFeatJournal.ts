@@ -5,7 +5,8 @@ import type { DungeonState } from '../domain/dungeon';
 import { decodeDungeon, utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import { rankedInputLimits, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { issuedRankedDungeonFeats, rankedDungeonFeatsL10 } from '../domain/rankedDungeonFeatPolicy';
-import { issuedDecision, issuedEncounterEntry, isMageRevival, tierFourCheckpoint, type IssuedStep } from '../domain/issuedDungeonEncounter';
+import { issuedDecision, issuedEncounterEntry, isMageRevival,
+  mageTierFourCheckpoint, tierFourCheckpoint, type IssuedStep } from '../domain/issuedDungeonEncounter';
 import { issuedBattleLimit, replayFirstRankedProgress, replayIssuedRankedCombat } from '../domain/rankedDungeonReplay';
 import { hasShape, isDenseArray } from '../domain/validation';
 import type { RunStorageAccess } from './runStorage';
@@ -22,7 +23,7 @@ const choices = [
 ] as const;
 
 /** Synthetic codec only. A committed first-victory journal may include one
- * Tier 2 pick per hero before combat and earned Tier 4 picks after six wins. */
+ * Tier 2 pick per hero before combat and earned Tier 4 picks at the sixth and ninth wins. */
 export function replayIssuedFeatJournal(text: string, owner: string, now: number) {
   if (text.length > rankedInputLimits.bytes || utf8Bytes(text) > rankedInputLimits.bytes) return null;
   let journal: unknown;
@@ -76,7 +77,8 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
       if (earned === undefined || selected.some(choice => choice.heroId === heroId)) return null;
       return policy[heroId](earned)?.offer ?? null;
     }
-    if (battles.length !== tierFourCheckpoint || state.phase !== 'ready' || spent.has(heroId)) return null;
+    if (state.phase !== 'ready' || spent.has(heroId)) return null;
+    if (battles.length !== tierFourCheckpoint && !(heroId === 'mage' && battles.length === mageTierFourCheckpoint)) return null;
     const hero = state.party.find(member => member.heroId === heroId);
     const prior = selected.find(choice => choice.heroId === heroId);
     if (!hero || !prior) return null;
@@ -116,7 +118,7 @@ export function replayIssuedFeatJournal(text: string, owner: string, now: number
     const resolved = entry && replayIssuedRankedCombat(progress, entry, decisions);
     if (!resolved) return null;
     state = resolved;
-    if (battles.length === tierFourCheckpoint) {
+    if (battles.length === tierFourCheckpoint || battles.length === mageTierFourCheckpoint) {
       while (cursor < through) {
         const raw = inputs[cursor];
         if (!hasShape(raw, Object.keys(choices[0])) || raw.type !== 'feat') break;

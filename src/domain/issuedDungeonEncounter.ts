@@ -1,3 +1,5 @@
+import { hashJson } from './contentIdentity';
+import { bindScorchingRayCatalog } from './scorchingRay';
 import { bindFighterL4Catalog, LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
 import { bindRangerL4Catalog } from './rangerL4Scope';
 import { dungeonContent } from '../content/dungeon';
@@ -10,6 +12,8 @@ import { dungeonProgressStats } from './runStats';
 import { hasShape, isPlainRecord } from './validation';
 
 export const tierFourCheckpoint = 6;
+export const mageTierFourCheckpoint = tierFourCheckpoint + 3;
+export const issuedBattleLimit = mageTierFourCheckpoint + 1;
 export const reviveMage = { type: 'item', choice: { type: 'useItem', itemId: 'item:revive_kit', heroId: 'mage' } } as const;
 export type IssuedStep = number | typeof reviveMage;
 
@@ -23,12 +27,15 @@ export function issuedEncounterEntry(entry: DungeonState, steps: readonly Issued
   const actions = candidateIds.map(issuedFeatAction);
   if (!actions.length || !entry.stats) return null;
   const wins = dungeonProgressStats(entry).battlesWon;
-  const seventh = wins === tierFourCheckpoint;
-  if (wins > tierFourCheckpoint || entry.party.some(hero => hero.level > (seventh ? 4 : 3))) return null;
-  if (wins >= 2 && (actions.length !== (seventh ? 5 : 3) || new Set(candidateIds).size !== actions.length)) return null;
+  const tierFour = wins >= tierFourCheckpoint;
+  if (wins >= issuedBattleLimit || entry.party.some(hero => hero.level > (tierFour ? 4 : 3))) return null;
+  const ray = actions.find(profile => profile?.kind === 'scorchingRay');
+  if (!!ray !== (wins === mageTierFourCheckpoint)) return null;
+  const expected = ray ? 6 : tierFour ? 5 : 3;
+  if (wins >= 2 && (actions.length !== expected || new Set(candidateIds).size !== actions.length)) return null;
   const power = actions.find(profile => profile?.kind === 'powerAttack');
   const rapid = actions.find(profile => profile?.kind === 'rapidShot');
-  if (seventh ? !power || !rapid : power || rapid) return null;
+  if (tierFour ? !power || !rapid : power || rapid) return null;
   if (typeof steps[0] !== 'number') return null;
   for (const destination of steps) {
     if (typeof destination !== 'number' && (!isMageRevival(destination) || dungeonProgressStats(entry).battlesWon < 3)) return null;
@@ -65,9 +72,12 @@ export function issuedEncounterEntry(entry: DungeonState, steps: readonly Issued
   let catalog = { ...source.catalog, abilities: { ...source.catalog.abilities, [action.id]: action } };
   if (power && rapid) {
     // Bind the existing combat profiles only to this in-memory encounter.
-    const scoped = { ...catalog, abilities: { ...catalog.abilities, [power.id]: power, [rapid.id]: rapid },
+    const scoped = Object.freeze({ ...catalog,
+      abilities: Object.freeze({ ...catalog.abilities, [power.id]: power, [rapid.id]: rapid, ...(ray && { [ray.id]: ray }) }),
+      ...(ray && { classFeatMageL4: Object.freeze({ abilityId: ray.id, checkpointDigest: hashJson(entry) }) }),
       classFeatBattle: Object.freeze({ version: LOCAL_CLASS_FEAT_BATTLE_PREVIEW, mode: 'local-dungeon',
-        runId: entry.id, revision: entry.revision }) };
+        runId: entry.id, revision: entry.revision }) });
+    if (ray) bindScorchingRayCatalog(scoped);
     bindFighterL4Catalog(scoped);
     bindRangerL4Catalog(scoped);
     catalog = scoped;
@@ -78,9 +88,13 @@ export function issuedEncounterEntry(entry: DungeonState, steps: readonly Issued
     const checked = readBattleState(battle, catalog);
     if (!checked.ok) return { ok: false, reason: 'invalidBattle' };
     // Run all normal Dungeon checks on the legacy representation. Only the
-    // issued battle can carry a live snare between commands.
-    const units = checked.state.units.map(unit =>
-      unit.movementBlock?.abilityId === action.id ? removeMovementBlock(unit) : unit);
+    // issued battle can carry a live snare or the one-use ray flag between commands.
+    const units = checked.state.units.map(unit => {
+      const legacy = unit.movementBlock?.abilityId === action.id ? removeMovementBlock(unit) : unit;
+      if (!legacy.scorchingRayUsed) return legacy;
+      const { scorchingRayUsed, ...ordinary } = legacy;
+      return ordinary;
+    });
     const next = acceptDungeonBattle(current, { ...checked.state, versions: source.state.versions, units });
     if (!next.ok || battle.outcome !== 'ongoing') return next;
     return { ...next, state: { ...next.state, activeBattle: checked.state } };

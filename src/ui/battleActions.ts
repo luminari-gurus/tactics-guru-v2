@@ -250,12 +250,24 @@ export function movementLeft({active,catalog,state}:BattleSession) {
   return Boolean(movement?.ok && movement.cells.some(cell=>cell.cost>0));
 }
 
+/** Null means Wait can end the player turn immediately. */
+export function waitPrompt(session:BattleSession):string|null {
+  const {hasActed}=session.active;
+  const canMove=movementLeft(session);
+  const strike=legalHasteStrike(session);
+  const hazard=terrainEndTurnWarning(session);
+
+  let remaining='';
+  if(strike)remaining=canMove ? 'can still move or make a Haste strike' : 'can still make a Haste strike';
+  else if(canMove)remaining=hasActed ? 'still has movement' : 'still has movement and has not acted';
+  else if(!hasActed)remaining='has not acted';
+  if(!remaining && !hazard)return null;
+  return [hazard,remaining ? `This unit ${remaining}. End turn anyway?` : 'End turn anyway?'].filter(Boolean).join(' ');
+}
+
 /** Nothing is left to do or review, so ending the turn costs the player nothing. */
 export function turnSpent(session:BattleSession) {
-  if(session.phase!=='player' || !session.active.hasActed || movementLeft(session))return false;
-  // A hasted unit that is boxed in can still trade its unused movement for a strike.
-  if(!session.active.hasMoved && session.active.haste==='strikeReady')return false;
-  return !terrainEndTurnWarning(session);
+  return session.phase==='player' && session.active.hasActed && waitPrompt(session)===null;
 }
 
 export const FIREBALL_WARNING='Friendly fire: the blast hits allies or the caster. ';
