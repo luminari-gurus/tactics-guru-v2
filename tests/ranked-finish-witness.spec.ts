@@ -1,13 +1,19 @@
+import opening from './fixtures/replays/ranked-dungeon-v2-vault.json' with { type: 'json' };
+import { journalKey, playerId, runId } from './helpers/issuedDungeonStart';
+import { endTurn, playCommand, readSession } from './helpers/battlePolicy';
+import { ordinaryJournalKey, withOrdinaryRankedQueue } from './helpers/ordinaryRankedQueue';
+import { rankedDungeonFeatPolicy, rankedDungeonFeatsL10 } from '../src/domain/rankedDungeonFeatPolicy';
+import { replayFirstRankedVictory } from '../src/domain/rankedDungeonReplay';
+import type { Command } from '../src/domain/types';
 import { decodeDungeon } from '../src/domain/dungeonSaveEnvelope';
 import { dungeonProgressStats } from '../src/domain/runStats';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
-import { journalKey } from './helpers/issuedDungeonStart';
 import type { RankedDungeonInput } from '../src/domain/rankedDungeonAdmission';
 import { withIssuedQueue } from './helpers/issuedQueue';
 import type { Locator, Page } from '@playwright/test';
 import { railTest as test, expect } from './helpers/dungeonEntropy';
 import { atEncounter } from './helpers/dungeonFixtures';
-import { openSavedDungeon, DUNGEON_OUTCOME_TIMEOUT_MS } from './helpers/dungeonTraversal';
+import { dungeonSnapshot, expectDungeonResumed, expectSameProgress, walkDungeon, collectDungeonEncounterLoot, openSavedDungeon, DUNGEON_OUTCOME_TIMEOUT_MS } from './helpers/dungeonTraversal';
 import { freshDungeon, startDungeonBattle, dungeonBattle } from '../src/domain/dungeon';
 import { rankedDungeonV2 } from '../src/domain/rankedDungeonVersions';
 import { BattleSession } from '../src/app/BattleSession';
@@ -253,4 +259,92 @@ test('issued party uses all three picks after enrollment closes and settles once
     await enter.tap();
   }, 2);
   expect(await checkpoint()).toEqual({ phase: 'defeat', wins: 2, xp: [125, 125, 125] });
+});
+
+test('ordinary ranked New Game earns the vault opening through combat controls', async ({ page, baseURL }, info) => {
+  test.skip(info.project.name !== 'desktop');
+  test.setTimeout(120_000);
+  await withOrdinaryRankedQueue(page, new URL(baseURL!).origin, opening.seed, async closeEnrollment => {
+    const journal = () => page.evaluate(k => JSON.parse(localStorage.getItem(k)!), ordinaryJournalKey);
+    await page.goto('/');
+    // Keep the victory checkpoint observable until the deliberate pickup below.
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('checkbox', { name: 'Auto-collect loot', exact: true }).uncheck();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'New Game', exact: true }).click();
+    await expect(page.locator('#dungeon-map')).toBeVisible();
+    const start = await journal();
+    expect(start.admission).toMatchObject({ playerId, runId, seed: opening.seed, rulesetId: rankedDungeonV2.id });
+    expect(start.head.through).toBe(0);
+    expect(await walkDungeon(page)).toEqual(opening.inputs[0].cells);
+    const entry = await dungeonSnapshot(page);
+    for (const decision of opening.inputs[1].decisions as (Command | { type: 'reload' })[]) {
+      await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+      const before = await readSession(page);
+      if (decision.type === 'reload') {
+        await page.reload();
+        await expectDungeonResumed(page);
+        await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+        expect((await readSession(page)).state).toEqual(before.state);
+        continue;
+      }
+      expect(before.state.initiative[before.state.activeIndex]).toBe(decision.unitId);
+      await playCommand(page, decision, before.state);
+      await expect.poll(async () => (await dungeonSnapshot(page)).activeBattle?.commandCount).not.toBe(before.state.commandCount);
+    }
+    await expect(page.locator('#dungeon-map')).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
+    const victory = await dungeonSnapshot(page);
+    const captured = await journal();
+    expect(captured.admission).toEqual(start.admission);
+    const inputs: RankedDungeonInput[] = captured.chunks.flatMap((chunk: { inputs: RankedDungeonInput[] }) => chunk.inputs);
+    expect(inputs).toEqual([
+      ...opening.inputs[0].cells!.map(destination => ({ type: 'walk', destination })),
+      ...opening.inputs[1].decisions!.map(decision => {
+        if (decision.type === 'reload') return { type: 'reload', atCommand: 7 };
+        // The rail records a single missile as a unit target, unlike the vault's allocation list.
+        const targets = decision.target?.missileTargets;
+        if (targets) expect(targets).toHaveLength(1);
+        return { type: 'combat', decision: targets ? { ...decision, target: { unitId: targets[0] } } : decision };
+      }),
+    ]);
+    // Read-only compatibility check. No feat admission or picks are written into the v2 run.
+    const earned = replayFirstRankedVictory(runId, opening.seed, rankedDungeonFeatsL10, inputs);
+    if (!earned) throw Error('Opening did not replay');
+    expectSameProgress(victory, earned);
+    const policy = rankedDungeonFeatPolicy(rankedDungeonFeatsL10)!;
+    const candidates = [['fighter', 'second-wind'], ['ranger', 'mark-target'], ['mage', 'frost-snare']] as const;
+    for (const [id, feat] of candidates) {
+      const xp = earned.party.find(hero => hero.heroId === id)!.xp;
+      expect(xp).toBe(70);
+      const offer = policy[id](xp)?.offer;
+      expect(offer?.earnedTier).toBe(2);
+      expect(offer?.options.map(option => option.id)).toContain('class-feat:' + id + ':' + feat);
+    }
+    const loot = { instanceId: runId + ':floor:1:reward:0:loot', itemId: 'item:warding_charm' };
+    expect(victory.floors[0].loot).toEqual([expect.objectContaining({ id: loot.instanceId, remaining: 1 })]);
+    await closeEnrollment();
+    await collectDungeonEncounterLoot(page, entry, 'keyboard');
+    const collected = await dungeonSnapshot(page);
+    expect(collected.ownership.equipment).toEqual([loot]);
+    expect(collected.floors[0].loot).toEqual([expect.objectContaining({ id: loot.instanceId, remaining: 0 })]);
+    await page.getByRole('link', { name: 'Main menu' }).click();
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(page.locator('#dungeon-map')).toBeVisible();
+    expectSameProgress(await dungeonSnapshot(page), collected);
+    expect(await walkDungeon(page)).toEqual(opening.inputs[4].cells);
+    for (let turns = 0; turns < 100; turns++) {
+      await expect.poll(async () => (await dungeonSnapshot(page)).phase === 'defeat' ||
+        await page.locator('#game').getAttribute('data-phase') === 'player').toBe(true);
+      const state = await dungeonSnapshot(page);
+      if (state.phase === 'defeat') break;
+      await endTurn(page);
+      await expect.poll(async () => (await dungeonSnapshot(page)).activeBattle?.commandCount).not.toBe(state.activeBattle!.commandCount);
+    }
+    await expect(page.getByRole('heading', { name: 'Dungeon defeat', exact: true })).toBeVisible();
+    const final = await dungeonSnapshot(page);
+    expect(final.party.map(hero => hero.xp)).toEqual([70, 70, 70]);
+    expect(final.ownership.equipment).toEqual([loot]);
+    expect(final.floors[0].loot).toEqual(collected.floors[0].loot);
+    expect(dungeonProgressStats(final).battlesWon).toBe(1);
+  });
 });
