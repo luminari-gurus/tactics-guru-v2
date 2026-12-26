@@ -13,7 +13,7 @@ const read = path => JSON.parse(readFileSync(path, 'utf8'));
 const save = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
 const invariant = (condition, message) => { if (!condition) throw Error(message); };
 export const preparationIds = ['tooling', 'units', 'typecheck-app', 'typecheck-domain', 'build-integration', 'build-root'];
-const prefixIds = ['build-prefix', 'assets-prefix-preview', 'assets-prefix-dev', 'restore-root'];
+const prefixIds = ['build-prefix', 'assets-prefix-preview', 'assets-prefix-dev', 'clean-prefix'];
 const pilotRunners = { 'pilot-chromium': 'unraid-tactics-01', 'pilot-webkit': 'unraid-tactics-02' };
 
 const pairRunners = { 'chromium-desktop-2': 'unraid-tactics-01', 'webkit-acceptance': 'unraid-tactics-02' };

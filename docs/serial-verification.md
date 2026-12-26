@@ -22,7 +22,8 @@ The manual `issue-200-baseline.yml` workflow has seven modes:
   same-attempt manifest after checking its source and tooling versions. Each
   browser job checks its own selection against the manifest and requires the
   tooling tests to pass. VM 01 then runs Chromium while VM 02 runs WebKit and the asset checks, including
-  the prefix rebuild and root restoration. Each browser uses one worker. The
+  the isolated prefix build and cleanup. The root bundle stays intact.
+  Each browser uses one worker. The
   aggregate checks the complete case list, build identity, overlap and performance
   result. A completed over-budget measurement still allows browser results to be collected.
 - `capture`: prepare once, then run all 19 serial jobs, or a deliberately selected
@@ -112,12 +113,13 @@ Nine whole-file groups partition Dungeon and shared menu and asset cases across
 the three Chromium profiles. Fresh discovery verifies their exact union with the
 current canonical selection and rejects missing, extra or duplicate test IDs.
 
-The other browser jobs cover WebKit menu and Dungeon and root-dev assets. `prefix-assets` runs the canonical prefix build,
-prefix preview/dev consumers and final root restoration in one job. Failed prefix
-builds block only their preview consumer; dev coverage and eligible root
-restoration still run. Failed preparation
-gates block their consumers; independent dev asset coverage can still run from
-the retained preparation report.
+The other browser jobs cover WebKit menu and Dungeon and root-dev assets.
+`prefix-assets` builds into `dist-verify-prefix/`, runs the prefix preview and
+dev checks, then removes that directory in the same job. The root bundle in
+`dist/` stays intact. A failed prefix build blocks only its preview check.
+The dev check and cleanup still run. Failed preparation gates block their
+consumers. Independent dev asset checks can still run from the retained
+preparation report.
 
 Each batch has its own 65-minute foreground budget and 85-minute job ceiling,
 including setup/upload allowance. The existing one-hour subprocess limit and all

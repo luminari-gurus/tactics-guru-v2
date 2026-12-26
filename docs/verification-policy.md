@@ -224,7 +224,7 @@ PR readiness selects the applicable rows under the change matrix.
 | Standalone content validation | `npm run validate:content` | Eight content test files from package.json. Already included in all units and standalone build; retain that fact in timing receipts. |
 | App and domain type boundaries | `npm run typecheck` | Both tsconfig scopes; also part of standalone build. |
 | Standalone production build | `npm run build` | Content validation, both typechecks and Vite; remains safe when run on its own, including prefix builds. |
-| Aggregate bundle step | `npm run build:bundle` | Internal to full verification after successful units/content and both type scopes. Creates the root, prefix or restored-root bundle without revalidating unchanged prerequisites. Use `npm run build` directly outside that guarded sequence. |
+| Aggregate bundle step | `npm run build:bundle` | Internal to full verification after successful units/content and both type scopes. Creates the root or isolated prefix bundle without revalidating unchanged prerequisites. Use `npm run build` directly outside that guarded sequence. |
 | Core E2E | `npm test` | Seven explicitly selected core journeys across desktop, Pixel touch and iPhone WebKit. |
 | Broad Chromium compatibility | `npm run test:regression` | Explicit regression files, desktop + mobile portrait/landscape; the three long progression journeys are in the extended suite below. |
 | Extended progression journeys | `npm run test:extended` and `npm run test:extended:webkit` | Complete Mage, Ranger and Fighter progression journeys. |
@@ -270,12 +270,13 @@ all fast units (including content), both type scopes, root/prefix build integrat
 the root bundle and broad Chromium, WebKit menu and Dungeon coverage,
 desktop root-dev assets, a standalone performance capture and budget evaluation,
 and prefix build
-and asset checks in preview and dev. The final stage restores the root bundle.
+and asset checks in preview and dev. The aggregate prefix preview uses a separate
+`dist-verify-prefix/` directory. The final stage removes it even after a failed
+preview. Interrupted or partial runs can use `npm run clean:verify-prefix`.
+The ordinary root bundle stays in place.
 Root preview assets run in the broad Chromium suite on all three profiles. The
 14 stages validate ordinary content and both
-type scopes once before any ordinary bundle. Prefix and restored-root bundles
-reuse those successful prerequisites; neither is executed after unit/content or
-type failure. Independent dev checks and build integrations continue.
+type scopes once before any ordinary bundle. The prefix bundle reuses those successful prerequisites and is blocked after unit/content or type failure. Independent dev checks and build integrations continue.
 `npm run verify:full -- --list` displays the stage plan without executing it.
 Aggregate filters are rejected; use the focused core or explicit regression commands instead.
 
@@ -295,9 +296,11 @@ use `npm run test:verification`, discovery comparisons and affected browser suit
 It is an execution command, not automatic acceptance of its reports: retain all
 skips, engine/mode limits and performance findings under the policy above.
 
-Root preview uses the ordinary build. For prefix checks:
+Direct prefix checks use the ordinary `dist/` directory. Clear the internal
+aggregate flag first so preview cannot select a stale isolated bundle.
 
 ```sh
+unset PLAYWRIGHT_VERIFY_PREFIX
 npm run build -- --base=/prototype/
 PLAYWRIGHT_BASE_PATH=/prototype/ npx --no-install playwright test -c playwright.prefix-assets.config.ts
 PLAYWRIGHT_BASE_PATH=/prototype/ PLAYWRIGHT_SERVER_MODE=dev npx --no-install playwright test -c playwright.prefix-assets.config.ts
@@ -306,7 +309,8 @@ PLAYWRIGHT_SERVER_MODE=dev npx --no-install playwright test -c playwright.regres
 npm run build
 ```
 
-These environment assignments use POSIX shell syntax. In PowerShell, set the same
+These environment assignments use POSIX shell syntax. In PowerShell, clear
+`$env:PLAYWRIGHT_VERIFY_PREFIX` with `$env:PLAYWRIGHT_VERIFY_PREFIX = $null`, then set the same
 `$env:NAME` values for that invocation and remove them afterward. Clear mode/base
 and telemetry overrides before changing suites. Preserve separate reports before
 Playwright clears its default output root; retain evidence outside `test-results/`
