@@ -55,7 +55,9 @@ Follow [docs/verification-policy.md](docs/verification-policy.md) for proportion
 iteration, PR-readiness and full-regression checks. Map all affected consumers and
 retain explicit issue acceptance gates. Reuse evidence only with unchanged relevant
 inputs and recorded source/build identity; preserve failures and incomplete runs.
-Documentation-only changes do not require app/browser reruns. Browser CI uses the
+Documentation-only changes need no local app/browser reruns. Evidence reuse
+never replaces required PR verification, independent review or the
+[risk gate](docs/pr-risk-gate.md). Browser CI uses the
 self-hosted runner with no automatic GitHub-hosted fallback.
 
 Eligible `risk:low` PRs auto-merge after `PR verification` passes for their current commit; [the workflow](.github/workflows/auto-merge-low-risk.yml) defines maintainer and safety checks.

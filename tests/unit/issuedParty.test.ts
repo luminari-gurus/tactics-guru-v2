@@ -1,5 +1,6 @@
 import { assert, expect, it, vi } from 'vitest';
-import { freshClassFeatLedger } from '../../src/domain/classFeatProgression';
+import { clearedDungeonSlots, currentFloor } from '../../src/domain/dungeon';
+import { CLASS_FEAT_XP_THRESHOLDS, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { rankedDungeonFeatPolicy, rankedDungeonFeatsL10 } from '../../src/domain/rankedDungeonFeatPolicy';
 import { openIssuedDungeonCombat } from '../../src/app/issuedDungeonCombat';
 import { reviveMage } from '../../src/domain/issuedDungeonEncounter';
@@ -10,6 +11,26 @@ import opening from '../fixtures/replays/ranked-dungeon-v2-vault.json';
 import { mageElite } from '../helpers/issuedMage';
 import { rangerElite } from '../helpers/issuedRanger';
 import { pick, setupSecondWind } from './rankedDungeonReplayFixture';
+
+// Save validation rebuilds the same battle catalog for consecutive commands.
+// Keep one real digest for identical canonical catalog bytes in this file.
+// Every state, journal and replay still goes through the normal checks.
+vi.mock(import('../../src/domain/contentIdentity'), async importOriginal => {
+  const identity = await importOriginal();
+  let last: { encoded: string; digest: string } | undefined;
+  return {
+    ...identity,
+    hashJson(value: unknown) {
+      if (!value || typeof value !== 'object' || !('maps' in value) || !('abilities' in value)) {
+        return identity.hashJson(value);
+      }
+      const encoded = identity.canonical(value);
+      if (last?.encoded === encoded) return last.digest;
+      last = { encoded, digest: identity.hashJson(value) };
+      return last.digest;
+    },
+  };
+});
 
 const suite = setupSecondWind();
 const ids = ['class-feat:mage:frost-snare', pick.candidateId, 'class-feat:ranger:mark-target'];
@@ -35,7 +56,7 @@ const floorTwoBoss = [
   melee, end(2), missile(4), end(3), strike(4), end(1), melee,
 ];
 
-it('replays earned party feats, Mage revivals and two floor bosses through earned Tier 4 combat', async () => {
+it('replays earned party feats, Mage revivals and two floor bosses through the Mage Tier 4 pick', async () => {
   const { resume, bytes, key, state } = suite.scenario();
   const { runId, playerId } = suite.fixture;
   expect(state.party.map(hero => hero.xp)).toEqual([70, 70, 70]);
@@ -264,4 +285,118 @@ it('replays earned party feats, Mage revivals and two floor bosses through earne
   expect(session.issuedFighterOffer).toBeNull();
   expect(session.issuedRangerOffer).toBeNull();
   expect(bytes).toEqual(paired);
+
+  // Descend from floor two and intercept the roaming elite. The shardling
+  // leaves the Mage at 1 HP. Retreat until the sapper falls, then snare the laborer.
+  const elitePath = [514, 515, 516, 517, 541, 97, 125, 153, 152, 151, 150, 149, 148, 147, 146, 145, 173];
+  const eighth = openIssuedDungeonCombat(session, elitePath);
+  assert(eighth);
+  const snare = attack(3, 'ability:frost_snare', 6);
+  const eliteCommands = [
+    rapid(4), end(2), missile(4), move(3, 2, 11), end(3), move(1, 5, 7), end(1),
+    rapid(5), end(2), end(3), power(6), end(1),
+    rapid(5), end(2), move(3, 4, 9), snare, end(3), move(1, 6, 7), power(6), end(1),
+    move(2, 8, 10), shot(6), end(2), snare, end(3), power(6), end(1), rapid(6), end(2), missile(6),
+  ];
+  for (const command of eliteCommands) {
+    while (eighth.active.side === 'enemy') assert(eighth.act());
+    assert(eighth.act(command), JSON.stringify(command));
+    if (command === snare) expect(eighth.state.units.find(u => u.id === 6)?.movementBlock)
+      .toEqual({ sourceId: 3, abilityId: 'ability:frost_snare' });
+  }
+  expect(eighth.state.outcome).toBe('playerWin');
+  expect(eighth.state.units.find(u => u.defId === 'mage')?.hp).toBe(1);
+  expect(bytes).toEqual(paired);
+  expect(await eighth.finish()).toBe('saved');
+  const cleared = session.snapshot;
+  expect(cleared.depth).toBe(3);
+  const floor = currentFloor(cleared);
+  expect(clearedDungeonSlots(floor)).toEqual([1]);
+  expect(floor.descriptor.encounters[1].selection.kind).toBe('elite');
+  expect(dungeonProgressStats(cleared).battlesWon).toBe(8);
+  expect(cleared.party.map(hero => hero.xp)).toEqual([475, 475, 355]);
+  expect(cleared.party.map(hero => hero.level)).toEqual([4, 4, 3]);
+  const committed = new Map(bytes);
+  const chunks = JSON.parse(bytes.get(key)!).chunks;
+  expect(chunks.slice(recorded.chunks.length).flatMap((chunk: { inputs: unknown[] }) => chunk.inputs)).toEqual([
+    ...elitePath.map(destination => ({ type: 'walk', destination })),
+    ...eliteCommands.map(decision => ({ type: 'combat', decision })),
+  ]);
+  expect(await eighth.finish()).toBe('refused');
+  session.dispose();
+  ({ session, replay } = reload());
+  expect(session.snapshot).toEqual(cleared);
+  expect(replay.state).toEqual(cleared);
+  expect(session.issuedCandidates).toEqual(allPicks);
+  expect(replay.candidateIds).toEqual(allPicks);
+  const mage = replay.state.party.find(hero => hero.heroId === 'mage');
+  assert(mage && mage.hp > 0);
+  expect(CLASS_FEAT_XP_THRESHOLDS[3] - mage.xp).toBe(5);
+  expect(policy.offers({ ...freshClassFeatLedger('mage'), xp: mage.xp,
+    picks: [{ earnedTier: 2, candidateId: replay.candidateIds[0] }] })).toEqual({ pending: 0, offer: null });
+  expect(session.issuedMageOffer).toBeNull();
+  expect(replay.appendChoice(3, 'class-feat:mage:scorching-ray')).toBeNull();
+  expect(bytes).toEqual(committed);
+
+  // Reach the roaming patrol. Finish the blast adept before it can hit the 1 HP Mage.
+  const patrolPath = [173, 201, 229, 257, 285, 313, 341, 369, 397, 425, 453, 452, 480, 508, 536, 564, 592];
+  const ninth = openIssuedDungeonCombat(session, patrolPath);
+  assert(ninth);
+  const patrolCommands = [
+    move(3, 4, 9), missile(4), end(3), move(1, 5, 5), power(4), end(1), move(2, 8, 9), shot(5), end(2),
+    missile(5), end(3), power(6), end(1), end(2), move(3, 4, 7), missile(6), end(3), power(6),
+  ];
+  for (const command of patrolCommands) {
+    while (ninth.active.side === 'enemy') assert(ninth.act());
+    assert(ninth.act(command), JSON.stringify(command));
+  }
+  expect(ninth.state.outcome).toBe('playerWin');
+  expect(ninth.state.units.find(u => u.defId === 'mage')?.hp).toBe(1);
+  expect(bytes).toEqual(committed);
+  expect(await ninth.finish()).toBe('saved');
+  const won = session.snapshot;
+  expect(won.depth).toBe(3);
+  expect(clearedDungeonSlots(currentFloor(won))).toEqual([0, 1]);
+  expect(won.party.map(hero => hero.xp)).toEqual([505, 505, 385]);
+  expect(won.party.map(hero => hero.level)).toEqual([4, 4, 4]);
+  expect(JSON.parse(bytes.get(key)!).chunks.slice(chunks.length).flatMap((chunk: { inputs: unknown[] }) => chunk.inputs)).toEqual([
+    ...patrolPath.map(destination => ({ type: 'walk', destination })),
+    ...patrolCommands.map(decision => ({ type: 'combat', decision })),
+  ]);
+  expect(dungeonProgressStats(won).battlesWon).toBe(9);
+  const settled = new Map(bytes);
+  expect(await ninth.finish()).toBe('refused');
+  session.dispose();
+  ({ session, replay } = reload());
+  expect(session.snapshot).toEqual(won);
+  expect(replay.state).toEqual(won);
+  expect(replay.candidateIds).toEqual(allPicks);
+  expect(bytes).toEqual(settled);
+
+  const choice = { heroId: 'mage', earnedTier: 4, candidateId: 'class-feat:mage:scorching-ray' } as const;
+  const promoted = replay.state.party.find(hero => hero.heroId === 'mage');
+  assert(promoted && promoted.xp >= CLASS_FEAT_XP_THRESHOLDS[3]);
+  const ledger = { ...freshClassFeatLedger('mage'), xp: promoted.xp,
+    picks: [{ earnedTier: 2, candidateId: ids[0] }] };
+  expect(policy.choose(ledger, choice).ok).toBe(true);
+  expect(session.issuedMageOffer).toEqual(policy.offers(ledger)?.offer);
+  expect(session.issuedMageOffer?.earnedTier).toBe(4);
+  expect(session.issuedMageOffer?.options.map(option => option.id)).toEqual([
+    'class-feat:mage:shield', choice.candidateId, 'class-feat:mage:false-life',
+  ]);
+  expect(session.issuedFighterOffer).toBeNull();
+  expect(session.issuedRangerOffer).toBeNull();
+  expect(await session.confirmIssuedFeat(runId, won.revision, choice.candidateId)).toBe('saved');
+  session.dispose();
+  ({ session, replay } = reload());
+  expect(session.snapshot).toEqual({ ...won, revision: won.revision + 1 });
+  expect(replay.state).toEqual(session.snapshot);
+  expect(session.issuedCandidates).toEqual([...allPicks, choice.candidateId]);
+  expect(replay.candidateIds).toEqual(session.issuedCandidates);
+  expect(JSON.parse(bytes.get(key)!).chunks.at(-1).inputs).toEqual([{ type: 'feat', ...choice }]);
+  expect(session.issuedMageOffer).toBeNull();
+  expect(replay.appendChoice(3, 'class-feat:mage:false-life')).toBeNull();
+  const final = new Map(bytes);
+  expect(await session.confirmIssuedFeat(runId, session.snapshot.revision, choice.candidateId)).toBe('stale');
+  expect(bytes).toEqual(final);
 }, 60_000);

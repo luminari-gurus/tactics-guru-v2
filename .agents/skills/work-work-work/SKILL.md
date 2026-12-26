@@ -246,11 +246,12 @@ remain required. Use test discovery to check filters and account for every
 required suite/mode, including dev fixtures, placement, WebKit and telemetry.
 Do not assume `npm test` is focused or covers full regression.
 
-Run final affected checks against the final relevant source/build inputs. Reuse
-prior evidence only under the policy's input/provenance rules, stating its original
-tested commit and remaining failures. Do not rerun the full matrix merely because
-prose or unrelated inputs changed, and do not claim focused repairs make an earlier
-failed full run green. Documentation-only work needs link/command/config checks,
+Before rebuilding or repeating a local check, compare existing receipts with
+the final relevant inputs. Run missing or invalidated checks and any explicitly
+required fresh checks. Follow the policy's provenance rules and identify the
+original tested commit and remaining failures. Do not rerun the full matrix for
+unrelated edits or claim focused repairs make an earlier failed full run green.
+Documentation-only work needs link/command/config checks,
 not application execution. Retain strict typechecks/build and browser journeys
 where the selected change scope requires them. Run `git diff --check`.
 
@@ -261,6 +262,10 @@ Compare the final implementation against every acceptance criterion and approved
 plan, including OpenSpec tasks when present.
 
 ## Open the PR
+
+Prepare the title, body and available evidence together before opening the PR.
+Each title or body edit triggers PR verification. Batch necessary corrections
+and check the latest run even when the head is unchanged.
 
 Commit only this issue's changes, push the branch, and create a PR against the
 repository default branch with `gh pr create`, honoring any repository template.

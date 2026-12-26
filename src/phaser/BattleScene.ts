@@ -27,7 +27,7 @@ import { BattleSelection, selectableSpecials } from '../ui/battleSelection';
 import { activeSolidFogCast, SOLID_FOG, solidFogSlotsRemaining, scopedSolidFogProfile } from '../domain/solidFog';
 import { activeIceStormCells, ICE_STORM, scopedIceStormProfile } from '../domain/iceStorm';
 import { FIREBALL, scopedFireballProfile } from '../domain/fireball';
-import { BATTLE_KEYS, friendlyFire, movementLeft, spikeCrossingWarning, terrainHazardWarning, terrainEndTurnWarning, turnSpent } from '../ui/battleActions';
+import { BATTLE_KEYS, friendlyFire, spikeCrossingWarning, terrainHazardWarning, turnSpent, waitPrompt } from '../ui/battleActions';
 import { readAutoEndTurnPreference } from '../ui/autoEndTurnPreference';
 import { BattleRadial, clientPointFromCanvas } from '../ui/battleRadial';
 import { resolveCombatControlsSkin, watchCombatControls, type CombatSkin } from '../ui/combatControls';
@@ -463,18 +463,16 @@ ${selection.message}`,[
       wait:()=>{
         if(!live || !ready || document.hidden || dialogs.open || session.phase!=='player')return;
         const reviewed=session.state;
-        const {id,hasActed}=session.active;
+        const {id}=session.active;
         const accept=()=>{
           releaseRadial();
           if(live && !document.hidden && session.state===reviewed && session.prepare({type:'endTurn',unitId:id}).ok)
             void present(session.confirm());
         };
-        const canMove=movementLeft(session);
-        const hazard=terrainEndTurnWarning(session);
-        if(!canMove && hasActed && !hazard){accept();return;}
-        const remaining = !canMove ? hasActed ? '' : 'has not acted' : hasActed ? 'still has movement' : 'still has movement and has not acted';
+        const prompt=waitPrompt(session);
+        if(prompt===null){accept();return;}
         keepRadialDuringDialog=radial.mode==='tap';
-        dialogs.showChoices('End Turn?', [hazard,remaining ? `This unit ${remaining}. End turn anyway?` : 'End turn anyway?'].filter(Boolean).join(' '), [
+        dialogs.showChoices('End Turn?',prompt, [
           {id:'battle-end-turn-cancel',label:'Cancel',run:releaseRadial},
           {id:'battle-end-turn-confirm',label:'End Turn',run:accept},
         ],releaseRadial);

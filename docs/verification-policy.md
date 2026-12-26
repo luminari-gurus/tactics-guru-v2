@@ -186,10 +186,23 @@ Broaden if inspection or those focused checks expose a wider regression risk.
 Use the qualification already attached to the PR and current main. A merge is not
 a new release qualification.
 Refresh the exact head/current base, reviews, required CI, branch rules and merge
-tree. Review the retained evidence and run only missing or invalidated checks for
-the affected scope. A new merge SHA, documentation edit or advance of main does
-not by itself invalidate earlier results. Compare relevant inputs and the combined
-tree first; conflicts require checking the resolved behavior and its consumers.
+tree. Apply the [evidence rules](#evidence-reuse-and-final-source-identity)
+before repeating local work. For example, after rebasing a byte-identical patch
+onto newer `main`, the independent reviewer checks the complete current diff
+and whether intervening changes affect the combined behavior. If only unrelated
+prose changed, cite the original receipts without rebuilding or retesting.
+If a shared fixture changed, rerun affected consumers. Rebuild when relevant
+build inputs change. Check conflict resolutions and their consumers too.
+
+Reused results never replace required fresh checks, independent review of the
+exact head, or the [risk and auto-merge gate](pr-risk-gate.md). Let hosted
+PR verification run. Avoid manually rerunning a qualifying success unless
+required. Title or body edits trigger verification even at the same head.
+Auto-merge requires `main`. The latest PR verification run for this PR, head
+and base must succeed with exactly one `verify` job, also successful. A newer
+pending or failed run blocks auto-merge. Retargeting back to `main` requires
+a new run created strictly after the base change. Retrying an older run
+preserves its creation time.
 
 Once applicable checks and repository merge gates are satisfied, merge, verify
 the published tree/parents and remote parity, and stop. Do not repeat passing
