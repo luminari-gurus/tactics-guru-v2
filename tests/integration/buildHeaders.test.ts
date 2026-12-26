@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, inject, test } from 'vitest';
 import { build } from 'vite';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -24,10 +24,13 @@ import { runInNewContext } from 'node:vm';
 import { APPLICATION_LOAD_FILES_MANIFEST, APPLICATION_LOAD_FILES_META } from '../../src/diagnostics/applicationLoadFailure';
 
 for (const base of ['/', '/tactics/']) {
-  test(`built cache rules cover only versioned code and unchanged battle images at ${base}`, async ({ onTestFinished }) => {
-    // Exercise the actual public copy once. In-memory builds skip it.
-    const outDir = base === '/' ? undefined : mkdtempSync(join(tmpdir(), 'tactics-public-'));
-    if (outDir) onTestFinished(() => rmSync(outDir, { recursive: true, force: true }));
+  const writeRoot = inject('writeRootBundle') === true;
+  const dist = writeRoot && base === '/';
+  test(`built cache rules cover only versioned code and unchanged battle images at ${base}${dist ? ' (dist)' : ''}`, async ({ onTestFinished }) => {
+    // Exercise the public copy exactly once. Only the PR root survives for preview.
+    const temporary = !writeRoot && base === '/tactics/' ? mkdtempSync(join(tmpdir(), 'tactics-public-')) : undefined;
+    if (temporary) onTestFinished(() => rmSync(temporary, { recursive: true, force: true }));
+    const outDir = dist ? 'dist' : temporary;
     const result = await build({ base, logLevel: 'silent', build: outDir ? { outDir, emptyOutDir: true } : { write: false } });
     if (!('output' in result)) throw new Error('Expected one production bundle');
     const headers = result.output.find(file => file.fileName === '_headers');

@@ -9,17 +9,21 @@ const groups = [
   [['tooling', ['exec', '--no', '--', 'node', '--test', 'tests/tooling/verify-pr.test.mjs', 'tests/tooling/verify-full.test.mjs']]],
   // Bundling copies public runtime assets. Let the CI disk absorb that write
   // during the units, so it cannot stall the time-limited browser journeys.
-  [['bundle', ['run', 'build:bundle']]],
+  [['build-integration', ['exec', '--no', '--', 'vitest', 'run', '--config', 'vitest.pr-build.config.ts', '--reporter=json']]],
   // The server bundle and disposable databases are independent of Vitest.
   [
     ['units', ['run', 'test:unit', '--', '--maxWorkers=4', '--reporter=json']],
     ['leaderboard', ['run', 'test:leaderboard']],
   ],
   [['typecheck', ['run', 'typecheck']]],
-  [['build-integration', ['run', 'test:build', '--', '--reporter=json']]],
   [['journeys', ['test', '--', '--reporter=line,json']]],
 ];
 export const stages = groups.flat();
+
+export function prStageEnvironment(id, directory, inherited) {
+  const env = id === 'build-integration' ? { NODE_ENV: 'production' } : {};
+  return stageEnvironment({ id, env }, directory, inherited);
+}
 
 export async function runGroups(execute, controller) {
   for (const group of groups) {
@@ -46,6 +50,13 @@ export function validateReport(id, report) {
       throw Error('Expected five passing core journeys with no failures, retries or skips');
     }
   } else if (id === 'units' || id === 'build-integration') {
+    if (id === 'build-integration') {
+      const cases = report.testResults?.flatMap(file => file.assertionResults) ?? [];
+      for (const base of ['/ (dist)', '/tactics/']) {
+        const title = 'built cache rules cover only versioned code and unchanged battle images at ' + base;
+        if (!cases.some(row => row.title === title && row.status === 'passed')) throw Error('Missing build check for ' + base);
+      }
+    }
     if (!(report.numTotalTests > 0) || report.numPassedTests !== report.numTotalTests ||
         report.numFailedTests !== 0 || report.numPendingTests !== 0 || report.numTodoTests > 0) {
       throw Error(`Incomplete ${id} results`);
@@ -80,7 +91,7 @@ export async function main(args = process.argv.slice(2)) {
         console.log(`Running ${id}; log: ${log}`);
         const child = await runCommand(process.execPath, [process.env.npm_execpath, ...argv], {
           timeoutMs: remaining, logPath: log, signal: controller.signal,
-          env: stageEnvironment({ id }, directory),
+          env: prStageEnvironment(id, directory),
         });
         if (child.exitCode === 0 && ['units', 'build-integration', 'journeys'].includes(id)) {
           try { validateReport(id, JSON.parse(readFileSync(join(directory, `${id}.json`), 'utf8'))); }
