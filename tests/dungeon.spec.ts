@@ -1986,10 +1986,23 @@ for (const mode of ['recovers the result', 'keeps a replacement save', 'rejects 
     const commitFromOtherTab = async (state: DungeonState) => {
      const encoded = encodeDungeon(state);
      if (!encoded.ok) throw Error(encoded.reason);
-     await holder.evaluate(({key,text}) => {
-      localStorage.setItem(key,text);
-      window.dispatchEvent(new Event('release-defeat-save'));
-     },{key:DUNGEON_KEYS.primary,text:encoded.text});
+     if (mode === 'accepts an identical concurrent save') {
+      await expect.poll(() => page.evaluate(async key => {
+       const {held, pending} = await navigator.locks.query();
+       const writer = held?.find(lock => lock.name === key + ':writer');
+       return !!writer && pending?.some(lock => lock.name === key && lock.clientId === writer.clientId);
+      },DUNGEON_KEYS.primary)).toBe(true);
+      await holder.evaluate(({key,text}) => localStorage.setItem(key,text),{key:DUNGEON_KEYS.primary,text:encoded.text});
+      // Lock handoff can precede cross-tab storage visibility. The queued retry must
+      // see the other tab's exact defeat before it can acknowledge it without rotating backup.
+      await expect.poll(() => page.evaluate(key => localStorage.getItem(key),DUNGEON_KEYS.primary)).toBe(encoded.text);
+      await holder.evaluate(() => window.dispatchEvent(new Event('release-defeat-save')));
+     } else {
+      await holder.evaluate(({key,text}) => {
+       localStorage.setItem(key,text);
+       window.dispatchEvent(new Event('release-defeat-save'));
+      },{key:DUNGEON_KEYS.primary,text:encoded.text});
+     }
      return encoded.text;
     };
     const result = page.locator('#dungeon-screen');
