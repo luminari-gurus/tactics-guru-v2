@@ -131,7 +131,18 @@ It is excluded from ordinary regression discovery and must not contact live serv
 The same command runs `tests/fireball-targeting.spec.ts`, which mounts the battle scene
 on a source fixture page. Run it for changes to Fireball rules, area previews or their
 confirmation. It also runs `tests/haste-wait.spec.ts` on the same page. Run that for changes
-to the Wait command, its prompt or the Haste strike.
+to the Wait command, its prompt or the Haste strike. The default Haste pair
+runs on desktop Chromium (keyboard/click) and portrait WebKit (touch), rather
+than repeating the same decision and command assertions on all six profiles.
+The exact saved-feat fixture also exercises warning, cancellation, one accepted
+end turn and the spent-strike path in `tests/unit/haste.test.ts`. The browser
+witnesses retain real modal, input, and presentation behavior. For affected
+orientation/engine behavior or broad qualification, restore the unchanged
+six-profile Haste matrix explicitly with
+`PLAYWRIGHT_HASTE_FULL_MATRIX=1 npx --no-install playwright test -c playwright.ranked-finish-witness.config.ts tests/haste-wait.spec.ts`.
+The ranked finish and Fireball projects are unchanged. When editing this
+selection, run `node --test tests/tooling/haste-witness-selection.test.mjs`
+for a browser-free exact inventory comparison of the default and full matrix.
 
 Telemetry collection is checked separately with `npx --no-install playwright test -c playwright.telemetry.config.ts`.
 It builds `tmp/telemetry-dist` with a fake public token and the automation opt-in,

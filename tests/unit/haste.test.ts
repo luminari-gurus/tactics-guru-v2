@@ -21,6 +21,7 @@ import { actionCommand, actionTargets, legalHasteStrike, movementLeft, ownedAbil
 import { BattleSelection, selectableSpecials } from '../../src/ui/battleSelection';
 import { battleUnitTargetOptions, hasteBattleStatus, previewText, unitFeedback } from '../../src/ui/hud';
 import { runContext } from '../helpers/runItemFixtures';
+import { boxedInHasteStrike } from '../helpers/hasteBattle';
 
 const scope={policy:CLASS_FEAT_PROGRESSION_VERSION,mode:'local-dungeon',runId:'haste-scope',revision:9} as const;
 const mapId='map:forest_ruins', before=runContext.catalog, map=before.maps[mapId];
@@ -198,6 +199,45 @@ it('a boxed-in unit keeps its turn while its Haste strike is ready',()=>{
   expect(struck.active).toMatchObject({id:1,hasActed:true,hasMoved:true});
   expect(turnSpent(struck)).toBe(true);
   expect(waitPrompt(struck)).toBeNull();
+});
+
+// Exercise the same saved-feat battle fixture as haste-wait.spec.ts, without a browser.
+it('the boxed-in Wait witness preserves its exact state on cancel and accepts one end turn',()=>{
+  const {catalog,state}=boxedInHasteStrike();
+  const session=new BattleSession(catalog,state,state.seed,undefined,true);
+  expect(waitPrompt(session)).toBe('This unit can still make a Haste strike. End turn anyway?');
+  expect(session.prepare(wait(1)).ok).toBe(true);
+  session.cancel();
+  expect(session.confirm()).toBeNull();
+  expect(session.state).toEqual(state);
+  expect(session.events).toEqual([]);
+  expect(session.replay?.commands).toEqual([]);
+
+  const expected=use(state,wait(1),catalog);
+  expect(session.prepare(wait(1)).ok).toBe(true);
+  const accepted=session.confirm();
+  expect(accepted?.after).toEqual(expected.state);
+  expect(accepted?.events).toEqual(expected.events);
+  expect(session.confirm()).toBeNull();
+  expect(session.replay?.commands).toEqual([wait(1)]);
+});
+
+it('the same Wait witness needs no warning after the accepted Haste strike',()=>{
+  const {catalog,state}=boxedInHasteStrike();
+  const session=new BattleSession(catalog,state,state.seed,undefined,true);
+  expect(session.prepare(strike()).ok).toBe(true);
+  const accepted=session.confirm();
+  assert(accepted);
+  session.finishPresentation(accepted.token);
+  expect(session.active).toMatchObject({id:1,hasActed:true,hasMoved:true});
+  expect(waitPrompt(session)).toBeNull();
+  expect(session.replay?.commands).toEqual([strike()]);
+
+  const expected=use(session.state,wait(1),catalog);
+  expect(session.prepare(wait(1)).ok).toBe(true);
+  expect(session.confirm()?.after).toEqual(expected.state);
+  expect(session.confirm()).toBeNull();
+  expect(session.replay?.commands).toEqual([strike(),wait(1)]);
 });
 
 it('Wait offers only movement when Cleave defeats both Haste strike targets',()=>{
