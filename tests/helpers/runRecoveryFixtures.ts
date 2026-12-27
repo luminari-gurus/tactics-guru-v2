@@ -16,7 +16,10 @@ export function legalDefeatSaves() {
     removeItem: key => { data.delete(key); },
   }));
   const initial = freshRunSnapshot('recovery-fixture', 13, runContext);
-  const controller = new RunItemSession(initial, runContext, storage);
+  // Let the session coalesce early autosaves. Once only one hero remains,
+  // commit every command so defeat rotates the exact preceding save.
+  const pending: (() => void)[] = [];
+  const controller = new RunItemSession(initial, runContext, storage, write => pending.push(write));
   try {
     const battle = controller.startEncounter();
     if (!battle) throw Error('Missing legal battle');
@@ -27,6 +30,9 @@ export function legalDefeatSaves() {
       const step = battle.phase === 'enemy' ? battle.nextEnemy() : battle.confirm();
       if (!step) throw Error('Missing accepted command');
       battle.finishPresentation(step.token);
+      if (battle.state.units.filter(unit => unit.side === 'player' && unit.hp > 0).length <= 1) {
+        for (const write of pending.splice(0)) write();
+      }
     }
     if (controller.snapshot.items.run.phase !== 'defeat') throw Error('Expected legal defeat');
     const replay = battle.replay!;
