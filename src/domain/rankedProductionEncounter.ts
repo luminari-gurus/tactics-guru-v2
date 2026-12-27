@@ -1,4 +1,6 @@
 import { dungeonContent } from '../content/dungeon';
+import { draughtHealing, matchesDraughtStock } from './draughts';
+import { encounterHpLimit } from './effects';
 import { readBattleState } from './battle';
 import { projectClassFeatHero, type ClassFeatHeroRow } from './classFeatHeroProjection';
 import { projectQualifiedL10Roster } from './classFeatL10PlaytestProjection';
@@ -10,10 +12,19 @@ import { projectOwnedCatalog } from './items';
 import { POINT_BLANK_SHOT } from './pointBlankShot';
 import { bindRangerL4Catalog } from './rangerL4Scope';
 import { readRankedDungeonProductionFeats } from './rankedDungeonProductionFeats';
-import { reduceProductionFeats } from './rankedProductionFeatReplay';
+import { reduceProductionFeats } from './rankedProductionLedger';
 import type { BattleState } from './types';
 
 export const productionEncounterVersion = 'ranked-feat-encounter-v1';
+
+export function productionRoster(entry: DungeonState, earned: readonly ClassFeatLedger[]) {
+  const rows = entry.party.map(({ heroId, hp, xp }) => ({ heroId, hp, xp }));
+  const roster = projectQualifiedL10Roster(earned, rows, dungeonContent.catalog);
+  if (!roster || roster.some(hero => hero.selected.some(pick =>
+    pick.candidateId !== POINT_BLANK_SHOT.id && !(pick.kind === 'action' &&
+      ['secondWind','taunt','pinningShot','markTarget','frostSnare'].includes(pick.profile.kind))))) return null;
+  return roster;
+}
 
 /** Internal projection from an already verified contact. Never adopt the legacy
  * battle, learned list or level. The caller owns replay provenance and limits. */
@@ -22,7 +33,7 @@ export function projectProductionEncounter(ruleset: unknown, entry: DungeonState
   if (!pins || entry.phase !== 'battle' || entry.encounterPolicy !== pins.encounterPolicy ||
       entry.materialLoot || entry.gathering || entry.victoryRecovery || entry.gearRarity) return null;
   const rows = entry.party.map(({ heroId, hp, xp }) => ({ heroId, hp, xp }));
-  const roster = projectQualifiedL10Roster(earned, rows, dungeonContent.catalog);
+  const roster = productionRoster(entry, earned);
   if (!roster) return null;
   // Keep victory tied to the same choices even if a caller reuses its input buffers.
   const ledgers = earned.map(hero => ({ ...hero, picks: hero.picks.map(pick => ({ ...pick })) }));
@@ -39,7 +50,7 @@ export function projectProductionEncounter(ruleset: unknown, entry: DungeonState
     // Only the five ordinary control/healing actions and one scoped passive.
     // Refuse other selections until their combat scopes are supported.
     if (pick.candidateId === POINT_BLANK_SHOT.id) pointBlank = true;
-    else if (pick.kind === 'action' && ['secondWind','taunt','pinningShot','markTarget','frostSnare'].includes(pick.profile.kind))
+    else if (pick.kind === 'action')
       abilities[pick.profile.id] = pick.profile;
     else return null;
   }
@@ -61,7 +72,11 @@ export function projectProductionEncounter(ruleset: unknown, entry: DungeonState
   // This is not a save reader or proof that a submitted state was reached.
   function resume(snapshot: unknown) {
     const read = readBattleState(snapshot, catalog);
-    return read.ok && read.state.seed === seed && read.state.mapId === map.id ? read.state : null;
+    return read.ok && read.state.seed === seed && read.state.mapId === map.id &&
+      matchesDraughtStock(read.state.draughts, entry.ownership, dungeonContent.items) &&
+      read.state.units.every(u => u.side !== 'player' || u.hp <= encounterHpLimit(u,
+        entry.party.find(hero => hero.heroId === u.defId)!.hp, catalog, draughtHealing(read.state.draughts, u.defId)))
+      ? read.state : null;
   }
   const victory = (result: BattleState) => {
     const won = resume(result);

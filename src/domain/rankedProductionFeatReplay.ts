@@ -1,15 +1,20 @@
 import { CLASS_FEAT_CANDIDATE_VERSION, CLASS_FEAT_TIERS, classFeatCandidates } from '../content/classFeatCandidates';
 import { HERO_IDS } from '../content/constants';
-import { dungeonIdentity } from '../content/dungeon';
+import { dungeonContent, dungeonIdentity } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
 import { CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID } from './classFeatL10PlaytestProjection';
-import { chooseQualifiedL10Candidate, L10_OFFER_CEILING, qualifiedL10Ids } from './classFeatL10Qualification';
+import { L10_OFFER_CEILING, qualifiedL10Ids } from './classFeatL10Qualification';
 import { CLASS_FEAT_MAX_XP, CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS,
-  awardClassFeatXp, freshClassFeatLedger, type ClassFeatLedger } from './classFeatProgression';
+  freshClassFeatLedger, type ClassFeatLedger } from './classFeatProgression';
 import { RNG_VERSION, RULES_VERSION } from './constants';
 import { hashJson } from './contentIdentity';
-import { dungeonBattle, dungeonBoundary, dungeonItem, freshRankedDungeon, stepDungeon, type DungeonState } from './dungeon';
-import { utf8Bytes } from './dungeonSaveEnvelope';
+import { dungeonBoundary, dungeonItem, freshRankedDungeon, preservesHealingLimits, settleLostDungeonEncounter,
+  settleWonDungeonEncounter, stepDungeon, type DungeonResult, type DungeonState } from './dungeon';
+import { settleDraughts } from './items';
+import { progressHero } from './progression';
+import { reduceProductionFeats } from './rankedProductionLedger';
+import { projectProductionEncounter, productionRoster } from './rankedProductionEncounter';
+import { decodeDungeon, encodeDungeon, DUNGEON_SAVE_MAX_BYTES, utf8Bytes } from './dungeonSaveEnvelope';
 import { rankedDungeonProductionFeats as pins, type RankedFeatDecision, type RankedProductionFeatReplay } from './rankedDungeonProductionFeats';
 import { advanceReplayCombat, rankedDungeonReplayLimits as limits, type RankedDungeonReplayProgress } from './rankedDungeonReplay';
 import { hasShape, isDenseArray, isPlainRecord } from './validation';
@@ -80,28 +85,63 @@ export function decodeProductionFeatReplay(text: string, window: ReplayWindow, n
 
 type Party = readonly ClassFeatLedger[];
 
-/** Pure ledger transitions. Victory events are internal evidence from completed combat, never replay inputs. */
-export function reduceProductionFeats(party: Party, event: RankedFeatDecision | {
-  type: 'victory'; kind: keyof typeof HERO_PROGRESSION.awards; survivors: readonly ClassFeatLedger['heroId'][];
-}): Party | null {
-  if (event.type === 'victory') {
-    const award = HERO_PROGRESSION.awards[event.kind];
-    const next: ClassFeatLedger[] = [];
-    for (const hero of party) {
-      const result = awardClassFeatXp(hero, award, event.survivors.includes(hero.heroId));
-      if (!result.ok) return null;
-      next.push(result.ledger);
-    }
-    return next;
+export { reduceProductionFeats } from './rankedProductionLedger';
+
+// Only the ordinary world adapter carries automatic learned lists. Its contact
+// snapshot supplies validated geometry and ownership, never combat actions.
+function playCombat(progress: RankedDungeonReplayProgress, ledgers: Party, decisions: readonly unknown[]) {
+  let entry = progress.dungeon;
+  const projected = projectProductionEncounter(pins, entry, ledgers);
+  if (!projected || !entry.encounterEntry) return null;
+  let source = projected;
+  progress.dungeon = { ...entry, party: source.roster, activeBattle: source.initial };
+  const invalid = { ok: false, reason: 'invalidBattle' } as const;
+  const accept = (state: DungeonState, battle: typeof source.initial): DungeonResult => {
+    const checked = source.resume(battle);
+    if (!checked || state.revision === Number.MAX_SAFE_INTEGER ||
+        !preservesHealingLimits(state.activeBattle!, checked)) return invalid;
+    if (checked.outcome === 'ongoing')
+      return { ok: true, state: { ...state, revision: state.revision + 1, activeBattle: checked } };
+    const ownership = settleDraughts(state.ownership, checked.draughts);
+    if (!ownership) return invalid;
+    if (checked.outcome === 'playerLoss')
+      return settleLostDungeonEncounter(state, entry.party.map(hero => ({ ...hero, hp: 0 })), ownership);
+    const won = source.victory(checked);
+    if (!won) return invalid;
+    // readDungeon enforces its original XP and HP bounds. Never clamp a
+    // projected victory into the world or award a second time.
+    const party = won.heroes.map(({ heroId, xp, hp }) => progressHero(heroId, xp, hp, dungeonContent.catalog));
+    const settled = settleWonDungeonEncounter(state, checked, party, ownership);
+    if (settled.ok) ledgers = won.party;
+    return settled;
+  };
+  // Reconstruct only an internally replayed prefix. The ordinary codec covers
+  // the entry. The active projected fight and picks have no disk format yet.
+  const reconstruct = (state: DungeonState) => {
+    const encoded = encodeDungeon(entry);
+    if (!encoded.ok) return null;
+    const restored = decodeDungeon(encoded.text);
+    if (!restored.ok) return null;
+    const text = JSON.stringify({ ledgers, battle: state.activeBattle, revision: state.revision, stats: state.stats });
+    const bytes = utf8Bytes(encoded.text) + utf8Bytes(text);
+    if (bytes > DUNGEON_SAVE_MAX_BYTES) return null;
+    const snapshot = JSON.parse(text);
+    const rebuilt = projectProductionEncounter(pins, restored.state, snapshot.ledgers);
+    const activeBattle = rebuilt?.resume(snapshot.battle);
+    if (!rebuilt || !activeBattle) return null;
+    entry = restored.state;
+    source = rebuilt;
+    ledgers = snapshot.ledgers;
+    return { bytes, state: { ...entry, revision: snapshot.revision, stats: snapshot.stats, party: source.roster, activeBattle } };
+  };
+  const index = progress.inputIndex;
+  while (progress.inputIndex === index) {
+    if (advanceReplayCombat(progress, { ...source, state: source.initial }, decisions, accept, reconstruct)) return null;
   }
-  const { heroId, earnedTier, candidateId } = event;
-  const hero = party.find(entry => entry.heroId === heroId);
-  if (!hero) return null;
-  const choice = chooseQualifiedL10Candidate(hero, { heroId, earnedTier, candidateId });
-  return choice.ok ? party.map(entry => entry === hero ? choice.ledger : entry) : null;
+  return ledgers;
 }
 
-/** Replay a prefix through complete combat groups. No score, save or feat effects. */
+/** Replay complete combat groups. No score, save or admission. */
 export function replayProductionFeats(text: string, window: ReplayWindow, now: number) {
   const replay = decodeProductionFeatReplay(text, window, now);
   if (!replay) return null;
@@ -110,23 +150,14 @@ export function replayProductionFeats(text: string, window: ReplayWindow, now: n
     dungeon: freshRankedDungeon(replay.runId, replay.seed, pins),
     inputIndex: 0, decisionIndex: 0, battle: null, commands: 0, battles: [], reloads: [],
   };
-  for (const [index, group] of replay.inputs.entries()) {
+  for (const group of replay.inputs) {
     const dungeon: DungeonState = progress.dungeon;
     if (dungeon.phase === 'defeat') return null;
     if (group.type === 'combat') {
       if (dungeon.phase !== 'battle' || !dungeon.activeBattle) return null;
-      const source = dungeonBattle(dungeon);
-      if (!source) return null;
-      while (progress.inputIndex === index) {
-        if (advanceReplayCombat(progress, source, group.decisions)) return null;
-      }
-      // V2 has no automatic revival. Read survivors before any subsequent item action.
-      if (progress.dungeon.phase === 'ready') {
-        const survivors = progress.dungeon.party.filter(hero => hero.hp > 0).map(hero => hero.heroId);
-        const next = reduceProductionFeats(party, { type: 'victory', kind: source.selection.kind, survivors });
-        if (!next) return null;
-        party = next;
-      }
+      const next = playCombat(progress, party, group.decisions);
+      if (!next) return null;
+      party = next;
       continue;
     }
     if (group.type === 'walk') {
@@ -146,10 +177,16 @@ export function replayProductionFeats(text: string, window: ReplayWindow, now: n
     } else {
       if (dungeon.phase !== 'ready') return null;
       const next = reduceProductionFeats(party, group);
-      if (!next) return null;
+      if (!next || !productionRoster(dungeon, next)) return null;
       party = next;
     }
     progress.inputIndex++;
   }
-  return { party, phase: progress.dungeon.phase, dungeon: progress.dungeon };
+  const world = progress.dungeon;
+  const roster = productionRoster(world, party);
+  if (!roster) return null;
+  const contact = world.phase === 'battle' ? projectProductionEncounter(pins, world, party) : null;
+  if (world.phase === 'battle' && !contact) return null;
+  return { party, phase: world.phase, reloads: progress.reloads, battles: progress.battles,
+    dungeon: { ...world, party: roster, activeBattle: contact?.initial ?? null } };
 }

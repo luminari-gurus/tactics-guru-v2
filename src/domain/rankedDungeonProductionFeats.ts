@@ -7,7 +7,7 @@ import { hasShape } from './validation';
 // until the entire run can be saved, resumed and replayed under these pins.
 // Change identity for any semantic change, including behavior outside recipe data.
 export const rankedDungeonProductionFeats = Object.freeze({
-  id: 'ranked-dungeon-production-feats-l10-v1',
+  id: 'ranked-dungeon-production-feats-l10-v2',
   encounterPolicy: 'dungeon-encounters-v7',
   replayVersion: 3,
   rulesVersion: 6,

@@ -689,16 +689,21 @@ export function startDungeonBattle(s: DungeonState, destination?: number): Dunge
   const battle = dungeonBattle(staged);
   return battle ? advance(staged, { phase: 'battle', activeBattle: battle.state, battlefield: battle.battlefield }) : fail('invalidBattle');
 }
+export function preservesHealingLimits(previous: BattleState, next: BattleState): boolean {
+  for (const [index, unit] of previous.units.entries()) {
+    const before = unit.healGoblinRemaining;
+    const after = next.units[index].healGoblinRemaining;
+    if (before !== after && (before === undefined || after === undefined || after > before)) return false;
+  }
+  return true;
+}
+
 /** Only the session owning this active battle may call this accepted-state boundary. */
 export function acceptDungeonBattle(s: DungeonState, battle: BattleState): DungeonBattleResult {
   if (s.phase !== 'battle' || !s.activeBattle) return fail('staleBoundary');
   const checked = readDungeon({ ...s, activeBattle: battle });
   if (!checked.ok) return checked;
-  for (const [index, unit] of s.activeBattle.units.entries()) {
-    const before = unit.healGoblinRemaining;
-    const after = checked.state.activeBattle!.units[index].healGoblinRemaining;
-    if (before !== after && (before === undefined || after === undefined || after > before)) return fail('invalidBattle');
-  }
+  if (!preservesHealingLimits(s.activeBattle, checked.state.activeBattle!)) return fail('invalidBattle');
   if (battle.outcome === 'ongoing') {
     // In battle, revision is an independent safe counter. The complete snapshot
     // above is already admitted. Settlement below still validates its new phase.
@@ -711,10 +716,7 @@ export function acceptDungeonBattle(s: DungeonState, battle: BattleState): Dunge
   const party = s.party.map(h => ({ ...h, hp: battle.units.find(u => u.side === 'player' && u.defId === h.heroId)?.hp ?? 0 }));
   const f = currentFloor(s), selected = activeDungeonSlot(s);
   if (battle.outcome === 'playerLoss') {
-    const floors = [...s.floors], exploration = movableExploration(f.exploration, f.descriptor.seed, f.completed, s.phase);
-    floors[s.depth-1] = {...f,exploration:{...exploration,active:null}};
-    const { encounterEntry: _, ...settled } = s;
-    return advance(settled, { floors, party, ownership, phase: 'defeat', activeBattle: null, battlefield: null });
+    return settleLostDungeonEncounter(s, party, ownership);
   }
   const awarded = party.map(h => awardHero(h, HERO_PROGRESSION.awards[f.descriptor.encounters[selected].selection.kind], dungeonContent.catalog));
   const recovery: HeroRecovery[] = [];
@@ -727,6 +729,15 @@ export function acceptDungeonBattle(s: DungeonState, battle: BattleState): Dunge
   }) : awarded;
   const result = settleWonDungeonEncounter(s, battle, recovered, ownership);
   return result.ok && recovery.length ? { ...result, recovery } : result;
+}
+
+/** Shared world cleanup after an adjudicated defeat. */
+export function settleLostDungeonEncounter(s: DungeonState, party: DungeonState['party'], ownership: ItemOwnership): DungeonResult {
+  const f = currentFloor(s);
+  const floors = [...s.floors], exploration = movableExploration(f.exploration, f.descriptor.seed, f.completed, s.phase);
+  floors[s.depth-1] = {...f,exploration:{...exploration,active:null}};
+  const { encounterEntry: _, ...settled } = s;
+  return advance(settled, { floors, party, ownership, phase: 'defeat', activeBattle: null, battlefield: null });
 }
 
 function completedDungeonFloor(floor: DungeonFloor, slot: number, mode: 'contact' | 'reward'): DungeonFloor {

@@ -142,6 +142,7 @@ export function advanceReplayCombat(
   source: NonNullable<ReturnType<typeof dungeonBattle>>,
   decisions: readonly unknown[],
   accept = acceptDungeonBattle,
+  reconstruct?: (state: DungeonState) => { state: DungeonState; bytes: number } | null,
 ): Failure | undefined {
   const { dungeon, inputIndex, decisionIndex } = progress;
   const battle = dungeon.activeBattle!;
@@ -159,16 +160,25 @@ export function advanceReplayCombat(
     // Model the browser reload using the save of the already verified prefix.
     if (battle.commandCount <= transient.lastReload) return fail('invalidTransition', inputIndex, decisionIndex);
     if (progress.reloads.length >= rankedDungeonReplayLimits.reloads) return fail('resourceLimit', inputIndex, decisionIndex);
-    const saved = encodeDungeon(dungeon);
-    if (!saved.ok) return fail('resourceLimit', inputIndex, decisionIndex);
-    const restored = decodeDungeon(saved.text);
-    if (!restored.ok || !restored.state.activeBattle) return fail('invalidTransition', inputIndex, decisionIndex);
-    progress.dungeon = restored.state;
+    let bytes: number;
+    if (reconstruct) {
+      const restored = reconstruct(dungeon);
+      if (!restored?.state.activeBattle) return fail('invalidTransition', inputIndex, decisionIndex);
+      progress.dungeon = restored.state;
+      bytes = restored.bytes;
+    } else {
+      const saved = encodeDungeon(dungeon);
+      if (!saved.ok) return fail('resourceLimit', inputIndex, decisionIndex);
+      const restored = decodeDungeon(saved.text);
+      if (!restored.ok || !restored.state.activeBattle) return fail('invalidTransition', inputIndex, decisionIndex);
+      progress.dungeon = restored.state;
+      bytes = utf8Bytes(saved.text);
+    }
     transient.lastReload = battle.commandCount;
     transient.previousMove = null;
     transient.enemyQueue = [];
     transient.undoUsed = true;
-    progress.reloads.push({ stateHash: hashJson(restored.state), bytes: utf8Bytes(saved.text) });
+    progress.reloads.push({ stateHash: hashJson(progress.dungeon), bytes });
     progress.decisionIndex++;
     return;
   }
