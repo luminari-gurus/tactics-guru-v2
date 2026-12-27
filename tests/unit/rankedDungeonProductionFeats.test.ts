@@ -8,7 +8,8 @@ import skip from '../fixtures/replays/ranked-dungeon-v2-skip.json';
 import { assert, expect, it } from 'vitest';
 import { CLASS_FEAT_CANDIDATE_VERSION, CLASS_FEAT_TIERS, classFeatCandidates } from '../../src/content/classFeatCandidates';
 import { HERO_IDS } from '../../src/content/constants';
-import { dungeonIdentity } from '../../src/content/dungeon';
+import { progressHero } from '../../src/domain/progression';
+import { dungeonContent, dungeonIdentity } from '../../src/content/dungeon';
 import { HERO_PROGRESSION } from '../../src/content/progression';
 import { CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID } from '../../src/domain/classFeatL10PlaytestProjection';
 import { L10_OFFER_CEILING, qualifiedL10Ids, qualifiedL10Offers } from '../../src/domain/classFeatL10Qualification';
@@ -34,7 +35,7 @@ const progression = hashJson({
 
 it('pins v2 plus the qualified recipes and full XP curve independently of the private issuer', () => {
   expect(pins).toEqual({
-    ...rankedDungeonV2, id: 'ranked-dungeon-production-feats-l10-v1', replayVersion: 3,
+    ...rankedDungeonV2, id: 'ranked-dungeon-production-feats-l10-v2', replayVersion: 3,
     rulesVersion: RULES_VERSION, rngVersion: RNG_VERSION,
     contentVersion: hashJson({ dungeonIdentity, progression: HERO_PROGRESSION }),
     mechanicsVersion: CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID, progressionVersion: progression,
@@ -127,17 +128,19 @@ it('earns choices at the victory boundary, preserving survivor XP and the order 
   const first = play([walk, combat]);
   expect(first?.party.find(hero => hero.heroId === 'fighter')?.xp).toBe(70);
   expect(play([walk, combat, { ...fighter, earnedTier: 4 }])).toBeNull();
-  // Defer through equipment and the next combat, then spend two different heroes' offers.
-  const history = [walk, combat, ...rest.slice(0, 4), fighter, ...replay.inputs, ...rest.slice(4)];
+  expect(play([walk, combat, ...replay.inputs])).toBeNull(); // Shield is unavailable.
+  expect(play([walk, combat, ...rest.slice(0, 4)])).toBeNull(); // Unselected Second Wind.
+  const frost = { type: 'feat', heroId: 'mage', earnedTier: 2, candidateId: 'class-feat:mage:frost-snare' };
+  const history = [walk, combat, secondWind, ...rest.slice(0, 4), frost, ...rest.slice(4)];
   const result = play(history);
   assert(result);
   expect(result.phase).toBe('defeat');
   expect(result.party.find(hero => hero.heroId === 'fighter')?.picks)
-    .toEqual([{ earnedTier: 2, candidateId: fighter.candidateId }]);
+    .toEqual([{ earnedTier: 2, candidateId: secondWind.candidateId }]);
   // Mage fell during the normal and boss encounters. Revive kits do not restore those awards.
   expect(result.party.find(hero => hero.heroId === 'mage')?.xp).toBe(70 + 55);
   expect(result.party.find(hero => hero.heroId === 'mage')?.picks)
-    .toEqual([{ earnedTier: 2, candidateId: 'class-feat:mage:shield' }]);
+    .toEqual([{ earnedTier: 2, candidateId: frost.candidateId }]);
   expect(play(history)).toEqual(result);
   expect(play([...history, ...replay.inputs])).toBeNull();
 }, 30_000);
@@ -166,7 +169,8 @@ it.each([
     hero.heroId === 'fighter' ? { ...hero, xp } : hero) };
   const encounter = projectProductionEncounter(pins, dungeon, party);
   assert(encounter);
-  const ordinary = dungeonBattle(prefix.dungeon)!;
+  const ordinary = dungeonBattle({ ...prefix.dungeon, party: prefix.dungeon.party.map(({ heroId, xp, hp }) =>
+    progressHero(heroId, xp, hp, dungeonContent.catalog)) })!;
   expect(ordinary.catalog.abilities['ability:mark_target']).toBeDefined();
   expect(encounter.catalog.abilities['ability:mark_target']).toBeUndefined();
   expect(encounter.resume(ordinary.state)).toBeNull();
@@ -247,4 +251,49 @@ it('projects synthetic high XP, selected passive and deferred actions without ch
   expect(projectProductionEncounter(pins, { ...entry, gathering: rankedDungeonV3.gathering }, chosen)).toBeNull();
   expect(projectProductionEncounter(pins, entry, reduceProductionFeats(chosen, { ...fighter, earnedTier: 4,
     candidateId: 'class-feat:fighter:power-attack' })!)).toBeNull();
+});
+
+it('continues through a projected victory and the next contact', () => {
+  const decisions = vault.inputs[5].decisions!;
+  const heal = decisions.findIndex(d => d.abilityId === 'ability:second_wind');
+  assert(heal >= 0);
+  const reload = { type: 'combat', decisions: [...decisions.slice(0, heal + 1), { type: 'reload' }, ...decisions.slice(heal + 1)] };
+  const prefix = [...vault.inputs.slice(0, 2), secondWind, ...vault.inputs.slice(2, 5)];
+  const won = play([...prefix, reload]);
+  assert(won);
+  expect(won.phase).toBe('ready');
+  expect(won.reloads).toHaveLength(2); // Vault marker plus the one immediately after Second Wind.
+  expect(won.battles.map(b => [b.kind, b.outcome])).toEqual([['vault', 'playerWin'], ['elite', 'playerWin']]);
+  expect(won.dungeon.encounterEntry).toBeUndefined();
+  expect(won.dungeon.activeBattle).toBeNull();
+  expect(won.dungeon.floors[0]).toMatchObject({ completed: 2, exploration: { active: null, cleared: [1, 3] },
+    loot: [{ itemId: 'item:warding_charm', remaining: 0 }, { itemId: 'item:revive_kit', remaining: 1 }] });
+  expect(won.dungeon.party.map(h => [h.xp, h.hp])).toEqual([[125, 24], [125, 17], [125, 2]]);
+  expect(won.party.map(h => h.xp)).toEqual([125, 125, 125]);
+  expect(won.party[0].picks).toEqual([{ earnedTier: 2, candidateId: secondWind.candidateId }]);
+
+  const walk = vault.inputs.slice(6, 8);
+  const next = play([...prefix, reload, ...walk]);
+  assert(next?.phase === 'battle');
+  expect(next.dungeon.party).toEqual(won.dungeon.party);
+  expect(next.dungeon.ownership.assignments).toEqual(won.dungeon.ownership.assignments);
+  expect(next.dungeon.ownership.assignments).toMatchObject([{ heroId: 'fighter', slot: 'charm' }]);
+  const contact = projectProductionEncounter(pins, next.dungeon, next.party);
+  assert(contact);
+  expect(contact.initial).toEqual(next.dungeon.activeBattle);
+  expect(contact.initial.units.filter(u => u.side === 'player').map(u => u.hp)).toEqual([24, 17, 2]);
+  expect(contact.catalog.heroes.fighter.stats.armorClass).toBe(dungeonContent.catalog.heroes.fighter.stats.armorClass + 1);
+  expect(contact.catalog.abilities['ability:second_wind']).toBeDefined();
+  expect(contact.catalog.abilities['ability:mark_target']).toBeUndefined();
+
+  // The normal fight uses the retained Second Wind again. Compare through
+  // settlement with the same commands and no extra reconstruction marker.
+  const continued = play([...prefix, reload, ...walk, vault.inputs[8]]);
+  const direct = play([...prefix, ...vault.inputs.slice(5, 9)]);
+  assert(continued && direct);
+  expect(continued.battles).toEqual(direct.battles);
+  expect(continued.dungeon).toEqual(direct.dungeon);
+  expect(continued.party).toEqual(direct.party);
+  expect(continued.dungeon.party.map(h => h.xp)).toEqual([155, 155, 125]);
+  expect(continued.dungeon.party[2].hp).toBe(0);
 });
