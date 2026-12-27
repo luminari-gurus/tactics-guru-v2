@@ -39,6 +39,12 @@ export const redundantProfileJourneys = [
   /^(?!desktop ).*dungeon defeat cutscene: reload with a pending save (?:keeps a replacement save|accepts an identical concurrent save)/,
   /^(?!portrait-webkit ).*dungeon defeat cutscene: reload with a pending save (?:rejects a different defeat|rechecks after writer admission is denied)/,
   /^(?!(?:desktop|acceptance-webkit-portrait) ).*main menu: routine cutscene preference persists after reload/,
+  // Preference logic is covered with real component events in Node. Keep native keyboard,
+  // Chromium portrait touch, WebKit landscape touch, and real cross-tab events in both engines.
+  ...(process.env.PLAYWRIGHT_LAYOUT_FULL_MATRIX === '1' ? [] : [
+    /^(?!(?:desktop|mobile-portrait|acceptance-webkit-landscape) ).*main menu: starting floor layout persists and applies only to new local dungeons$/,
+    /^(?!(?:desktop|acceptance-webkit-portrait) ).*main menu: starting floor layout reflects preference changes from another tab$/,
+  ]),
   // Each saved/manual, saved/automatic and unsaved journey runs once in routine CI.
   /^(?!desktop-webkit ).*saved menu dungeon keeps proof tools hidden across legal encounters .*@full-first-floor/,
   /^(?!landscape-webkit ).*testing dungeon legally clears a floor, descends and backtracks without accessing saves .*@full-first-floor/,
