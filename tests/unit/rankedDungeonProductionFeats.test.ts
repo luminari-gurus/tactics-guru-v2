@@ -1,8 +1,10 @@
-import { projectProductionEncounter } from '../../src/domain/rankedProductionEncounter';
+import { decodeProductionWorld, encodeProductionWorld, productionBattle, stepProductionWorld } from '../../src/domain/rankedProductionSave';
+import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
+import { productionRoster, projectProductionEncounter } from '../../src/domain/rankedProductionEncounter';
 import { pointBlankShotBonus } from '../../src/domain/pointBlankShot';
-import { dungeonBattle } from '../../src/domain/dungeon';
+import { dungeonBattle, freshRankedDungeon } from '../../src/domain/dungeon';
 
-import { decodeProductionFeatReplay, reduceProductionFeats, replayProductionFeats } from '../../src/domain/rankedProductionFeatReplay';
+import { playProductionCombat, decodeProductionFeatReplay, reduceProductionFeats, replayProductionFeats } from '../../src/domain/rankedProductionFeatReplay';
 import vault from '../fixtures/replays/ranked-dungeon-v2-vault.json';
 import skip from '../fixtures/replays/ranked-dungeon-v2-skip.json';
 import { assert, expect, it } from 'vitest';
@@ -16,7 +18,7 @@ import { L10_OFFER_CEILING, qualifiedL10Ids, qualifiedL10Offers } from '../../sr
 import { CLASS_FEAT_MAX_XP, CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS,
   freshClassFeatLedger, type ClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { RNG_VERSION, RULES_VERSION } from '../../src/domain/constants';
-import { hashJson } from '../../src/domain/contentIdentity';
+import { canonical, hashJson } from '../../src/domain/contentIdentity';
 import { isRankedDungeonAdmission } from '../../src/domain/rankedDungeonAdmission';
 import { rankedDungeonFeatPolicy, rankedDungeonFeatsL10 } from '../../src/domain/rankedDungeonFeatPolicy';
 import { rankedDungeonProductionFeats as pins, readRankedDungeonProductionFeats as read,
@@ -180,27 +182,32 @@ it.each([
   expect(deferred.catalog.abilities['ability:second_wind']).toBeUndefined();
   const decisions = vault.inputs[5].decisions!;
   const progress: RankedDungeonReplayProgress = {
-    dungeon: { ...dungeon, activeBattle: encounter.initial }, inputIndex: 0, decisionIndex: 0,
-    commands: 0, battle: null, battles: [], reloads: [],
+    dungeon: { ...dungeon, party: encounter.roster, activeBattle: encounter.initial }, inputIndex: 0, decisionIndex: 0,
+    commands: 0, battle: null, battles: [...prefix.battles], reloads: [],
   };
   let source = encounter;
   let reloaded = false;
   while (progress.inputIndex === 0) {
     const before = progress.dungeon.activeBattle!;
     const failure = advanceReplayCombat(progress, { ...source, state: source.initial }, decisions,
-      (state, activeBattle) => ({ ok: true, state: { ...state, activeBattle } }));
+      (state, activeBattle) => ({ ok: true, state: { ...state, activeBattle, revision: state.revision + 1 } }));
     expect(failure).toBeUndefined();
     const after = progress.dungeon.activeBattle!;
     const healed = after.units.find(u => u.defId === 'fighter')!;
     if (!reloaded && healed.secondWindUsed) {
       expect(healed.hp).toBeGreaterThan(before.units.find(u => u.defId === 'fighter')!.hp);
-      const rebuilt = projectProductionEncounter(pins, dungeon, JSON.parse(JSON.stringify(party)));
+      const saved = encodeProductionWorld(progress.dungeon, party);
+      assert(saved);
+      const restored = decodeProductionWorld(saved);
+      assert(restored?.boundary === 'active');
+      expect(restored.state).toEqual(progress.dungeon);
+      expect(restored.party).toEqual(party);
+      const rebuilt = productionBattle(restored.state, restored.party);
       assert(rebuilt);
       expect(deferred.resume(after)).toBeNull();
-      const restored = rebuilt.resume(JSON.parse(JSON.stringify(after)));
-      assert(restored);
-      expect(restored).toEqual(after);
-      progress.dungeon = { ...progress.dungeon, activeBattle: restored };
+      expect(rebuilt.resume(restored.state.activeBattle)).toEqual(after);
+      expect(encodeProductionWorld({ ...progress.dungeon, revision: progress.dungeon.revision + 1 }, party)).toBeNull();
+      progress.dungeon = restored.state;
       source = rebuilt;
       reloaded = true;
     }
@@ -296,4 +303,87 @@ it('continues through a projected victory and the next contact', () => {
   expect(continued.party).toEqual(direct.party);
   expect(continued.dungeon.party.map(h => h.xp)).toEqual([155, 155, 125]);
   expect(continued.dungeon.party[2].hp).toBe(0);
+});
+
+it.each([[785, 840, 6], [4145, 4200, 20], [4200, 4200, 20]])(
+  'settles recorded combat from synthetic fighter XP %i through active reload, ready and another contact', (xp, expected, level) => {
+    const prefix = secondContact();
+    const party = prefix.party.map(h => h.heroId === 'fighter' ? { ...h, xp } : h);
+    const entry = { ...prefix.dungeon, party: prefix.dungeon.party.map(h => h.heroId === 'fighter' ? { ...h, xp } : h) };
+    const source = productionBattle(entry, party)!;
+    const progress: RankedDungeonReplayProgress = {
+      dungeon: { ...entry, party: source.roster, activeBattle: source.initial },
+      inputIndex: 0, decisionIndex: 0, commands: 0, battle: null, battles: [...prefix.battles], reloads: [],
+    };
+    const decisions = vault.inputs[5].decisions!;
+    const afterHeal = decisions.findIndex(d => d.abilityId === 'ability:second_wind') + 1;
+    const won = playProductionCombat(progress, party, [
+      ...decisions.slice(0, afterHeal), { type: 'reload' }, ...decisions.slice(afterHeal),
+    ]);
+    assert(won);
+    expect(progress.reloads).toHaveLength(1);
+    expect(won[0]).toMatchObject({ xp: expected, picks: party[0].picks });
+    const saved = encodeProductionWorld(progress.dungeon, won)!;
+    const ready = decodeProductionWorld(saved)!;
+    expect(ready.boundary).toBe('ready');
+    expect(ready.state.party[0]).toMatchObject({ xp: expected, level });
+    if (xp !== 4200) expect(ready.state.party[0].hp).toBe(ready.state.party[0].maxHp);
+    expect(ready.state.floors[0].loot).toHaveLength(2);
+    expect(ready.state.ownership.assignments).toEqual(entry.ownership.assignments);
+    let state = ready.state;
+    for (const destination of vault.inputs.slice(6, 8).flatMap(g => g.cells!)) {
+      const result = stepProductionWorld(state, ready.party, destination);
+      assert(result.ok);
+      state = result.state;
+    }
+    const contact = decodeProductionWorld(encodeProductionWorld(state, ready.party)!)!;
+    expect(contact.boundary).toBe('contact');
+    const next = productionBattle(contact.state, contact.party)!;
+    expect(next.selection.kind).toBe('normal');
+    expect(next.initial.units.find(u => u.defId === 'fighter')!.hp).toBe(ready.state.party[0].hp);
+    expect(next.catalog.abilities['ability:second_wind']).toBeDefined();
+    expect(next.catalog.abilities['ability:taunt']).toBeUndefined();
+  });
+
+it('keeps published saves separate and enforces the original 600 XP limit', () => {
+  for (const rules of [rankedDungeonV1, rankedDungeonV2]) {
+    const initial = freshRankedDungeon('fictional', 10, rules);
+    const at = (xp: number) => encodeDungeon({ ...initial, party: initial.party.map(hero =>
+      progressHero(hero.heroId, xp, hero.hp, dungeonContent.catalog)) });
+    const old = at(600);
+    assert(old.ok);
+    expect(decodeDungeon(old.text).ok).toBe(true);
+    expect(decodeProductionWorld(old.text)).toBeNull();
+    expect(at(601).ok).toBe(false);
+  }
+  const ready = play([])!;
+  expect(decodeDungeon(encodeProductionWorld(ready.dungeon, ready.party)!).ok).toBe(false);
+});
+
+it('binds projected checkpoints to pins, contact, validated world, earned choices and initial combat', () => {
+  const { dungeon, party } = secondContact();
+  const text = encodeProductionWorld(dungeon, party)!;
+  expect(decodeProductionWorld(text)?.state).toEqual(dungeon);
+  expect(encodeProductionWorld({ ...dungeon, party: productionRoster(dungeon, party.map(h => ({ ...h, picks: [] })))! }, party)).toBeNull();
+  const { digest, ...body } = JSON.parse(text);
+  expect(decodeProductionWorld(canonical({ ...body, digest: digest + 'x' }))).toBeNull();
+  for (const edit of [
+    (d: typeof body) => d.format++,
+    (d: typeof body) => d.pins.rulesVersion++,
+    (d: typeof body) => d.boundary = 'active',
+    (d: typeof body) => d.world.revision++,
+    (d: typeof body) => d.world.encounterEntry.slot++,
+    (d: typeof body) => d.world.activeBattle.rng.cursor++,
+    (d: typeof body) => d.world.party[0].hp++,
+    (d: typeof body) => d.world.party[0].learned = [],
+    (d: typeof body) => d.party[0].xp++,
+    (d: typeof body) => d.party[0].picks = [],
+    (d: typeof body) => d.world.ownership.assignments[0].instanceId = 'missing',
+    (d: typeof body) => d.world.floors[0].loot = [],
+    (d: typeof body) => d.world.stats.boundary.battle++,
+  ]) {
+    const edited = structuredClone(body);
+    edit(edited);
+    expect(decodeProductionWorld(canonical({ ...edited, digest: hashJson(edited) }))).toBeNull();
+  }
 });
