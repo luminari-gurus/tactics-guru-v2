@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { isDungeonStandings } from '../../src/domain/rankedDungeonStandings.ts';
+import { isDungeonStandings, isPersonalDungeonRecords } from '../../src/domain/rankedDungeonStandings.ts';
 import { rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions.ts';
-import { migrate } from '../../src/server/leaderboard/migrations.ts';
-import { RankedStandings } from '../../src/server/leaderboard/standings.ts';
+import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
+import { readProfile, readRecords } from './personal.mjs';
 
 const local = createRequire(join(process.env.MF_ROOT, 'package.json'));
 const { Miniflare } = local('miniflare');
@@ -18,7 +18,7 @@ const { build } = local('esbuild');
 const origin = 'https://game.invalid';
 const path = '/leaderboard/standings';
 
-test('Worker D1 public reads match the Node HTTP API', async t => {
+test('D1 matches Node public HTTP and internal profile and personal reads', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'standings-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const api = join(dir, 'api.mjs');
@@ -28,13 +28,12 @@ test('Worker D1 public reads match the Node HTTP API', async t => {
     define: { __BATTLE_IMAGE_URLS__: '{}' }, outfile: api });
   await build({ ...bundle, entryPoints: ['worker.mjs'], platform: 'browser', outfile: worker });
   const { createLeaderboardApi } = await import(pathToFileURL(api));
-  const db = new DatabaseSync(':memory:');
-  t.after(() => db.close());
-  migrate(db);
+  const file = join(dir, 'reference.sqlite');
+  const store = new LeaderboardStore(file);
+  const db = new DatabaseSync(file);
+  t.after(() => { db.close(); store.close(); });
   const options = { origins: new Set([origin]), publicReads: false };
-  const server = createLeaderboardApi({
-    standings: new RankedStandings(db), pilot: { boardRead: { observe() {} } },
-  }, options);
+  const server = createLeaderboardApi(store, options);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -74,7 +73,8 @@ test('Worker D1 public reads match the Node HTTP API', async t => {
   await compare('', 405, 'OPTIONS');
   await compare('?ruleset=', 400);
   await compare('?ruleset=x&ruleset=y', 400);
-  for (const route of ['/leaderboard/healthz', '/leaderboard/account/records', '/internal/replay/jobs']) {
+  for (const route of ['/leaderboard/healthz', '/leaderboard/account/session',
+    '/leaderboard/account/profile', '/leaderboard/account/records', '/internal/replay/jobs']) {
     const response = await mf.dispatchFetch('https://api.invalid' + route);
     assert.equal(response.status, 404);
     assert.deepEqual(await response.json(), { error: 'notFound' });
@@ -86,9 +86,12 @@ test('Worker D1 public reads match the Node HTTP API', async t => {
   const write = await mf.dispatchFetch('https://api.invalid/leaderboard/account/attempts', { method: 'POST' });
   assert.equal(write.status, 404);
 
-  const d1 = await mf.getD1Database('DB');
-  const schema = await readFile(new URL('./0001-standings.sql', import.meta.url), 'utf8');
-  await d1.batch(schema.split(';').filter(sql => sql.trim()).map(sql => d1.prepare(sql)));
+  let d1 = await mf.getD1Database('DB');
+  async function migrateD1(name) {
+    const schema = await readFile(new URL(name, import.meta.url), 'utf8');
+    await d1.batch(schema.split(';').filter(sql => sql.trim()).map(sql => d1.prepare(sql)));
+  }
+  await migrateD1('./0001-standings.sql');
   assert.deepEqual(await compare('', 200, 'GET', null), { rulesets: [], ruleset: null, rows: [] });
 
   // Seed equivalent fictional records directly, without adding fixture routes.
@@ -98,19 +101,47 @@ test('Worker D1 public reads match the Node HTTP API', async t => {
       VALUES (?, ?, ?, ?, ?, 'fictional', 1, 1, 1, 'fictional')`).run(id, opens, scoring, opens + 10, opens + 100);
     await d1.prepare('INSERT INTO rulesets VALUES (?, ?, ?)').bind(id, opens, scoring).run();
   }
-  async function result(board, run, player, alias, floors, battles, accepted) {
+  const runId = key => key.toString(16).padStart(36, '0');
+  async function attempt(board, run, player, alias) {
     db.prepare("INSERT OR IGNORE INTO player_profiles (id, issuer, subject, created_at) VALUES (?, 'fictional', ?, 0)")
       .run(player, player);
     db.prepare(`INSERT INTO ranked_attempts (run_id, player_id, ruleset_id, run_alias, start_key, seed, status, created_at)
       VALUES (?, ?, ?, ?, ?, 1, 'finished', 0)`).run(run, player, board, alias, run);
-    db.prepare("INSERT INTO ranked_results VALUES (?, ?, ?, ?, ?, ?, 'fictional')")
-      .run(run, player, board, floors, battles, accepted);
     await d1.batch([
       d1.prepare('INSERT OR IGNORE INTO player_profiles (id) VALUES (?)').bind(player),
       d1.prepare('INSERT INTO ranked_attempts VALUES (?, ?, ?, ?)').bind(run, player, board, alias),
-      d1.prepare('INSERT INTO ranked_results VALUES (?, ?, ?, ?)').bind(run, floors, battles, accepted),
     ]);
   }
+  async function job(run, received, status, reason = null) {
+    db.prepare(`INSERT INTO ranked_finish_jobs (run_id, digest, received_at, status, reason, replay)
+      VALUES (?, 'fictional', ?, ?, ?, ?)`).run(run, received, status, reason, status === 'pending' ? '{}' : null);
+    await d1.prepare('INSERT INTO ranked_finish_jobs VALUES (?, ?, ?, ?)').bind(run, received, status, reason).run();
+  }
+  async function result(board, key, player, alias, floors, battles, accepted) {
+    const run = runId(key);
+    await attempt(board, run, player, alias);
+    db.prepare("INSERT INTO ranked_results VALUES (?, ?, ?, ?, ?, ?, 'fictional')")
+      .run(run, player, board, floors, battles, accepted);
+    await d1.prepare('INSERT INTO ranked_results VALUES (?, ?, ?, ?)').bind(run, floors, battles, accepted).run();
+    await job(run, accepted, 'verified');
+  }
+
+  // Compare after the Node handler's identity boundary. Missing/deleted profiles
+  // have no records read. HTTP error selection stays with the future caller.
+  async function personal(player, now = 200) {
+    const trusted = { trustedPlayerId: player };
+    const profile = store.getPlayer('fictional', player);
+    assert.deepEqual(await readProfile(d1, trusted), profile ? { ...profile } : null);
+    const records = await readRecords(d1, trusted, now);
+    assert.deepEqual(records, profile ? store.standings.personal(profile.id, now) : null);
+    if (profile) assert.ok(isPersonalDungeonRecords(records));
+    return records;
+  }
+  db.prepare("INSERT INTO player_profiles (id, issuer, subject, created_at) VALUES ('one', 'fictional', 'one', 0)").run();
+  await d1.prepare("INSERT INTO player_profiles (id) VALUES ('one')").run();
+  await migrateD1('./0002-personal.sql');
+  await personal('missing');
+  assert.deepEqual(await personal('one'), { ruleset: null, best: null, recent: [] });
   await board('old', 10);
   await board('future', 8e15);
   await board('unsupported', 100, 'other');
@@ -118,44 +149,76 @@ test('Worker D1 public reads match the Node HTTP API', async t => {
   await compare('?ruleset=unsupported', 404);
   await compare('?ruleset=missing', 404);
   assert.deepEqual((await compare()).rows, []);
-  await result('old', 'previous', 'one', 'First', 1, 2, 12);
+  await result('old', 1, 'one', 'First', 1, 2, 12);
   await compare();
+  const beforeOpening = await personal('one', 9);
+  assert.equal(beforeOpening.ruleset, null);
+  assert.equal(beforeOpening.recent.length, 1);
   await board('zeta', 50);
+  assert.equal((await personal('one')).best, null);
   assert.equal((await compare()).ruleset.id, 'zeta');
   await board('current', 50);
   assert.deepEqual((await compare()).rulesets, ['current', 'zeta', 'old']);
   await compare('?ruleset=old');
   await compare('?ruleset=%7Aeta');
-  await result('current', 'c', 'one', 'Later', 4, 10, 54);
-  await result('current', 'b', 'one', 'River', 4, 10, 53);
-  await result('current', 'a', 'two', 'Brook', 4, 10, 53);
-  await result('current', 'd', 'three', 'RIVER', 4, 9, 52);
-  await result('current', 'e', 'one', 'Delta', 5, 12, 55);
-  await result('current', 'f', 'four', null, 6, 14, 56);
+  await result('current', 9, 'one', 'Later', 4, 10, 54);
+  await result('current', 12, 'one', 'Tied', 4, 10, 53);
+  await result('current', 11, 'one', 'River', 4, 10, 53);
+  await result('current', 10, 'two', 'Brook', 4, 10, 53);
+  await result('current', 13, 'three', 'RIVER', 4, 9, 52);
+  await result('current', 14, 'one', 'Delta', 5, 12, 55);
+  await result('current', 15, 'four', null, 6, 14, 56);
   assert.deepEqual((await compare('?ruleset=current')).rows.map(r => r.alias), ['Delta', 'Brook', 'RIVER']);
 
   async function both(sql, ...args) {
     db.prepare(sql).run(...args);
     await d1.prepare(sql).bind(...args).run();
   }
-  await both('INSERT INTO ranked_disqualifications VALUES (?, ?)', 'e', 60);
+  db.prepare("UPDATE player_profiles SET alias = 'Now', alias_key = 'now' WHERE id = 'one'").run();
+  await d1.prepare("UPDATE player_profiles SET alias = 'Now' WHERE id = 'one'").run();
+  assert.equal((await personal('one', 49)).best.alias, 'First');
+  assert.equal((await personal('one', 50)).best.alias, 'Delta');
+  assert.equal((await personal('four')).best, null);
+  await both('INSERT INTO ranked_disqualifications VALUES (?, ?)', runId(14), 60);
   const fallback = await compare();
   assert.deepEqual(fallback.rows.map(r => r.rank), [1, 1, 3]);
   assert.ok(fallback.rows[1].aliasTag && fallback.rows[2].aliasTag);
+  const records = await personal('one');
+  assert.equal(records.best.alias, 'River');
+  assert.equal(records.recent[0].status, 'disqualified');
+  assert.equal((await personal('three')).best.rank, 3);
   await both('UPDATE player_profiles SET deleted_at = ? WHERE id = ?', 61, 'one');
   assert.equal((await compare('?ruleset=old')).rows.length, 0);
   assert.equal((await compare()).rows[1].aliasTag, undefined);
+  await personal('one');
+  assert.equal((await personal('three')).best.rank, 2);
   await both('UPDATE ranked_attempts SET run_alias = NULL WHERE player_id = ?', 'one');
 
   for (let i = 0; i < 19; i++) {
-    await result('current', 'tie-' + i, 'player-' + i, i === 18 ? 'brook' : 'Player ' + i, 3, 8, 100 + i);
+    await result('current', 100 + i, 'player-' + i, i === 18 ? 'brook' : 'Player ' + i, 3, 8, 100 + i);
   }
   const limited = await compare('?limit=1');
   assert.equal(limited.rows.length, 20);
   assert.equal(limited.rows[0].aliasTag, undefined);
   assert.equal(limited.rows.at(-1).alias, 'Player 17');
+  // Outside the public cutoff, with history spanning scoring versions.
+  await result('current', 200, 'tail', 'Tail', 1, 1, 120);
+  assert.equal((await personal('tail')).best.rank, 22);
+  for (let i = 0; i < 11; i++) {
+    const run = runId(201 + i);
+    await attempt(i % 2 ? 'old' : 'unsupported', run, 'tail', null);
+    if (i % 2) await job(run, 130, 'pending');
+    else await job(run, 130, 'rejected', 'unsupportedVersion');
+  }
+  const tail = await personal('tail');
+  assert.equal(tail.recent.length, 10);
+  assert.equal(tail.recent.at(-1).runId, runId(210));
+  await compare();
   await mf.dispose();
   mf = await runtime(true);
+  d1 = await mf.getD1Database('DB');
+  await personal('tail');
+  await personal('one');
   await compare();
   await compare('?ruleset=old');
 });
