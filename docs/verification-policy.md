@@ -105,6 +105,8 @@ Retain touch/pointer, orientation, keyboard/focus, audio unlock and engine-speci
 lifecycle checks on their actual profiles. Viewport resizing does not substitute
 for touch-device or WebKit coverage when those behaviors are affected. The three long progression journeys are excluded from routine full regression and remain available through the extended commands. Selecting other focused checks does not remove tests from the configured routine matrices. #203 owns measured matrix changes and #204/#205 own fixture/audio refactors.
 
+Starting floor preferences use browser-free component tests for stored values, remount, storage-event filtering, failure and cleanup, and the existing deterministic floor-generation/save units for layout identity. Retained complete New Game/Continue witnesses use desktop Chromium keyboard, Chromium portrait touch and WebKit landscape touch. Native cross-tab synchronization remains on Chromium desktop and WebKit portrait. For affected layout/input work, set `PLAYWRIGHT_LAYOUT_FULL_MATRIX=1` when running the regression and device-acceptance configs to restore all five profiles for both scenarios.
+
 ### Browser profile selection
 
 The dungeon browser fixture supplies the disabled routine cutscene preference

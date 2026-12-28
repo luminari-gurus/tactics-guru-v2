@@ -74,6 +74,19 @@ test('cutscene verification keeps distinct playback, input and save witnesses', 
   assert.deepEqual(cases.sort(), witnesses.sort());
 });
 
+test('starting floor layout keeps native keyboard, touch orientations and cross-tab witnesses', () => {
+  const cases = ['chromium', 'webkit-acceptance']
+    .flatMap(stage => after.selections[stage].tests)
+    .filter(row => row.title.startsWith('main menu: starting floor layout'))
+    .map(row => [row.title, row.project]);
+  const persists = 'main menu: starting floor layout persists and applies only to new local dungeons';
+  const crossTab = 'main menu: starting floor layout reflects preference changes from another tab';
+  assert.deepEqual(cases.sort(), [
+    [persists, 'desktop'], [persists, 'mobile-portrait'], [persists, 'acceptance-webkit-landscape'],
+    [crossTab, 'desktop'], [crossTab, 'acceptance-webkit-portrait'],
+  ].sort());
+});
+
 test('battle-log journey and control checks have separate case identities on the intended profiles', () => {
   for (const [stage, fullProject, shortProjects] of [
     ['chromium', 'desktop', ['mobile-landscape', 'mobile-portrait']],
