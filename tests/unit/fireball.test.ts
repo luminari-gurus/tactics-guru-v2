@@ -19,7 +19,7 @@ import { previewTacticalPlan } from '../../src/domain/tacticalPlan';
 import { abilityPresentation } from '../../src/phaser/abilityPresentation';
 import { groupCombatFeedback } from '../../src/phaser/combatFeedbackLayout';
 import { drawFireballImpact, fireballImpactAlpha, fireballImpactCells } from '../../src/phaser/fireballImpact';
-import { authored, fixture, witness } from '../helpers/fireballBattle';
+import { authored, fixture, mageFireballTurn, witness } from '../helpers/fireballBattle';
 
 const xy=(x:number,y:number)=>({x,y}), center=xy(3,3);
 const cast=(cell=center)=>({type:'useAbility',unitId:3,abilityId:FIREBALL.id,target:{cell}} as const);
@@ -310,6 +310,60 @@ it('offers only issued Fireball ground targets and shows the clipped preview bef
   expect(ownedAbilities(unissued)).not.toContain(FIREBALL);
   expect(groundSpellCenters(unissued,FIREBALL.id)).toBeNull();
   expect(actionCommand(unissued,FIREBALL.id,center)).toBeNull();
+});
+
+
+it.each(['rail','radial'] as const)('uses the exact saved browser fixture for %s review, cancel and one accepted cast', skin => {
+  const {catalog,state}=mageFireballTurn();
+  const session=new BattleSession(catalog,state,state.seed,undefined,true), controls=new BattleSelection(session);
+  const before=structuredClone(state), command=cast();
+  const area=previewFireball(before,command,catalog); assert(area.ok);
+  const resolved=dispatch(before,command,catalog); assert(resolved.ok);
+  expect(ownedAbilities(session).map(ability=>ability.id)).toContain('ability:magic_missile');
+  expect(ownedAbilities(session)).toContain(FIREBALL);
+  const aim=()=>{
+    if(skin==='rail'){
+      controls.setAction(FIREBALL.id);
+      controls.selectCell(center);
+    }else{
+      expect(selectableSpecials(session,center)).toEqual([FIREBALL]);
+      expect(controls.aimSlice(center,'special')).toMatchObject({ok:true,commit:true});
+    }
+    expect(controls.canConfirm()).toBe(true);
+    expect(session.pending).toEqual(command);
+    expect(session.state).toEqual(before);
+    expect(session.events).toEqual([]);
+    const review=controls.message;
+    expect(review).toContain('Friendly fire: the blast hits allies or the caster.');
+    expect(review).toContain('tiles '+area.cells.map(({x,y})=>`(${x}, ${y})`).join(', '));
+    for(const target of area.targets) expect(review).toContain('#'+target.unitId);
+    expect(review).toContain('Mage #3 (caster)');
+    expect(review).toContain('4d6 fire; Dexterity save DC 12 halves damage');
+    expect(controls.overlays().map(o=>o.cell)).toEqual(area.cells);
+  };
+  const untouched=()=>{
+    expect(session.pending).toBeNull();
+    expect(session.confirm()).toBeNull();
+    expect(session.events).toEqual([]);
+    expect(session.state).toEqual(before); // Includes action, health, use and RNG.
+    expect(fireballImpactCells(session.events)).toEqual([]);
+  };
+  aim();
+  controls.clear(); // Pre-review Escape/cancel, or radial dialog cancel.
+  untouched();
+  if(skin==='rail'){
+    aim();
+    controls.selectCell(null); // Rail dialog cancellation keeps the action selected.
+    untouched();
+  }
+  aim();
+  const step=session.confirm(); assert(step);
+  expect(step.events).toEqual(resolved.events);
+  expect(fireballImpactCells(step.events)).toEqual(area.cells);
+  expect(session.state).toEqual(resolved.state);
+  expect(session.confirm()).toBeNull();
+  session.finishPresentation(step.token);
+  expect(session.phase).toBe('player');
 });
 
 it('warns about the moved caster, not the vacated tile, and cancels a planned Fireball without spending either budget',()=>{
