@@ -154,3 +154,5 @@ export default defineConfig({
    unchanged bindings. Record hosted measurements separately.
 4. Remove the test binding and harness, delete the disposable Worker with
    its object namespace and the sandbox D1 database. Confirm cleanup.
+
+See the [VPS replacement and continuous deployment acceptance plan](MIGRATION.md) for the separate implementation phases.
