@@ -130,7 +130,20 @@ to ranked finish copy, receipt rendering, or upload/verification status lifecycl
 It is excluded from ordinary regression discovery and must not contact live services.
 The same command runs `tests/fireball-targeting.spec.ts`, which mounts the battle scene
 on a source fixture page. Run it for changes to Fireball rules, area previews or their
-confirmation. It also runs `tests/haste-wait.spec.ts` on the same page. Run that for changes
+confirmation. The Fireball default keeps both control skins on desktop Chromium
+and desktop WebKit for real click and Escape, rail on Chromium portrait and
+WebKit landscape touch, and radial on Chromium landscape and WebKit portrait
+touch. This retains direct input/overlay/dialog/flare checks for each skin on
+both engines and each orientation, while replacing four duplicate touch
+permutations with exact saved-fixture preview, cancellation, accepted state and
+event assertions in `tests/unit/fireball.test.ts`. It removes four default
+executions, not a measured elapsed-time or RAM saving.
+Use `PLAYWRIGHT_FIREBALL_FULL_MATRIX=1 npx --no-install playwright test -c playwright.ranked-finish-witness.config.ts tests/fireball-targeting.spec.ts`
+for cross-engine/orientation-specific changes or full qualification. This restores
+all twelve original browser executions. Run
+`node --test tests/tooling/fireball-witness-selection.test.mjs` for an exact
+browser-free inventory comparison. Ranked finish and Haste selection are unchanged.
+The same command also runs `tests/haste-wait.spec.ts` on the same page. Run that for changes
 to the Wait command, its prompt or the Haste strike. The default Haste pair
 runs on desktop Chromium (keyboard/click) and portrait WebKit (touch), rather
 than repeating the same decision and command assertions on all six profiles.
@@ -140,7 +153,7 @@ witnesses retain real modal, input, and presentation behavior. For affected
 orientation/engine behavior or broad qualification, restore the unchanged
 six-profile Haste matrix explicitly with
 `PLAYWRIGHT_HASTE_FULL_MATRIX=1 npx --no-install playwright test -c playwright.ranked-finish-witness.config.ts tests/haste-wait.spec.ts`.
-The ranked finish and Fireball projects are unchanged. When editing this
+The ranked finish projects are unchanged. When editing this
 selection, run `node --test tests/tooling/haste-witness-selection.test.mjs`
 for a browser-free exact inventory comparison of the default and full matrix.
 
