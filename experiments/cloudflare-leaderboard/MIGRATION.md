@@ -146,10 +146,15 @@ production target. Reconcile counts, checksums, IDs, revocations, tombstones,
 board windows, public and personal ranks and pending job revisions. Switch the
 API hostname with one writable owner. Resume only after read and health checks.
 
-Before new writes, a failed cutover can return to the frozen source. Afterward
-roll back compatible [Worker versions](https://developers.cloudflare.com/workers/configuration/versions-and-deployments/)
-and matching consumers against current data. Code rollback does not undo schema,
-bindings, schedules or messages. For corruption, fence all writers and deliveries,
+Before new writes, a failed cutover can return to the frozen source.
+[Worker versions](https://developers.cloudflare.com/workers/versions-and-deployments/)
+include binding configuration. A [rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)
+can restore earlier binding references without restoring the underlying resources,
+schema, data or queued messages. Before rolling back the API and matching consumers,
+verify each target binding points to the intended environment, confirm the resources
+still exist and check compatibility with current data, messages and schedules.
+
+For corruption, fence all writers and deliveries,
 preserve current state, use a tested backup or [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)
 within retention, reconcile intervening writes and deletion records, invalidate
 stale leases and rebuild pending dispatches before reopening. Never redirect

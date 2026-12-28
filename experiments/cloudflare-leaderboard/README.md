@@ -56,8 +56,9 @@ digest conflicts, pending states, ownership checks or rejected jobs are modeled.
 
 ## Local measurements
 
-Base `4c9b6f4e8cd1dca768a173ef08207136c03b8fb4`, experiment Git tree excluding
-this README `9f822b3749c861fb67db1059b176014c2ebd81b2`. Three rounds in one
+Base `4c9b6f4e8cd1dca768a173ef08207136c03b8fb4`. The measured Git tree covers only
+the five `.mjs` files in this directory, excluding both Markdown files. Its ID is
+`9f822b3749c861fb67db1059b176014c2ebd81b2`. Three rounds in one
 restarted runtime, reversing engine order in round two. Each cell is nearest-rank
 p50 / p95 wall milliseconds over 100 serial requests after 10 warmups per cell.
 Includes local dispatch through JSON decoding, excludes assertions. Every response
