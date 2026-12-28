@@ -66,6 +66,18 @@ or accepting unchecked claims cannot satisfy this gate.
    checkpoint or terminal writes on continued ownership, then acknowledge.
    Test duplicate deliveries, crash at each boundary, poison jobs, dead-letter
    recovery and expiry with no duplicate results or rewards.
+
+   **Future acceptance test (not yet run).** Use a valid fictional replay and
+   a valid verifier checkpoint for that run, each larger than the
+   [Queues message limit](https://developers.cloudflare.com/queues/platform/limits/)
+   of 128 KB (128,000 bytes including metadata). Preserve the existing 256 KiB
+   limits for both [replays](../../src/domain/rankedDungeonReplay.ts) and
+   [checkpoints](../../src/server/rankedDungeonVerification.ts). Assert that each
+   message carries only a compact job ID and fits within the limit including
+   metadata. Deliver the same message twice. Verify that the consumer loads the
+   evidence from durable storage, resumes verification from the checkpoint and
+   completes the run with exactly one terminal receipt and one reward grant.
+
 3. Benchmark real verifier code on generated replays in an authorized private
    hosted sandbox. Cover longest supported versions, CPU, memory, timeout,
    checkpoint size, throughput and queue age. Preserve isolated execution and
