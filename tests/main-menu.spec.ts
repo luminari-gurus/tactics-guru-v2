@@ -522,7 +522,8 @@ test('main menu: starting floor layout persists and applies only to new local du
  expect((await layout.boundingBox())!.height).toBeGreaterThanOrEqual(44);
  if (!isMobile) {
   await layout.focus();
-  await layout.press('End');
+  await expect(layout).toBeFocused();
+  await page.keyboard.press('a');
  } else {
   await layout.selectOption('arena-v1');
  }
