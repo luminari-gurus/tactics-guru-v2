@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, statfsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { assert, expect, it } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest';
 import { hashJson } from '../../src/domain/contentIdentity';
 import { rankedInputLimits } from '../../src/domain/rankedDungeonAdmission';
 import { rankedDungeonProductionFeats as pins } from '../../src/domain/rankedDungeonProductionFeats';
@@ -38,8 +38,21 @@ it('reaches defeat through the twelfth encounter with eleven earned victories', 
   expect(hashJson(result.dungeon)).toBe(terminalHash);
 });
 
+function temporaryDirectory() {
+  // Match leaderboard-persistence.test.mjs on CI. Keep file-backed SQLite,
+  // WAL and FULL synchronization while avoiding the VM disk's flush latency.
+  const create = (root: string) => mkdtempSync(join(root, 'production-feat-finish-'));
+  if (process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true') {
+    try {
+      const { bavail, bsize } = statfsSync('/dev/shm');
+      if (bavail * bsize >= 64 * 1024 * 1024) return create('/dev/shm');
+    } catch { /* Fall back to the normal temporary directory. */ }
+  }
+  return create(tmpdir());
+}
+
 function database() {
-  const dir = mkdtempSync(join(tmpdir(), 'production-feat-finish-'));
+  const dir = temporaryDirectory();
   const file = join(dir, 'local.sqlite');
   let store = new LeaderboardStore(file);
   const sql = new DatabaseSync(file);
@@ -59,41 +72,50 @@ function database() {
   };
 }
 
-it('reopens after cutoff, recovers a lost lease and settles the same run once', ({ onTestFinished }) => {
-  const db = database();
-  onTestFinished(db.close);
-  expect(db.store.startAttempt(playerId, 'late', () => 2)).toBeUndefined();
+describe('timely production feat finish', () => {
+  let db: ReturnType<typeof database>;
   const pending = { runId, status: 'pending' };
-  expect(db.submit(3)).toEqual(pending);
-  expect(db.store.finishes.claim(4)).toBeUndefined();
-  expect(db.process(4)).toBe(true);
-  db.restart();
-  expect(db.submit(5)).toEqual(pending);
-  expect(db.submit(5, terminal + ' ')).toEqual({ error: 'submissionConflict' });
-  const jobs = db.jobs();
-  expect(jobs).toEqual([{ received_at: 3, status: 'pending', revision: 1, checkpoint: expect.any(String), replay: terminal }]);
-  const token = String(jobs[0].checkpoint);
-  expect(Buffer.byteLength(token)).toBeLessThanOrEqual(rankedDungeonCheckpointLimits.bytes);
-  const saved = JSON.parse(Buffer.from(token.split('.')[0], 'base64url').toString());
-  expect(saved.battles).toHaveLength(10);
-  expect(saved.decisionIndex).toBe(4);
-  expect(JSON.parse(saved.world).boundary).toBe('active');
-  expect(db.results()).toEqual([]);
-  expect(() => db.process(6, 2)).toThrow('could not be authenticated');
-  db.restart();
-  expect(db.process(60_005)).toBeUndefined();
-  expect(db.process(60_006)).toBe(true);
-  db.restart();
-  expect(db.submit(60_007)).toEqual({ runId, status: 'verified' });
-  expect(db.process(60_008)).toBeUndefined();
-  expect(db.jobs()).toEqual([{ received_at: 3, status: 'verified', revision: 2, checkpoint: null, replay: null }]);
-  expect(db.results()).toEqual([{ run_id: runId, player_id: playerId, ruleset_id: pins.id, floors_cleared: 3,
-    battles_won: 11, state_hash: terminalHash, accepted_at: 60_006 }]);
-  expect(db.store.standings.personal(playerId, 60_008)).toMatchObject({
-    best: { rank: 1, floorsCleared: 3, battlesWon: 11 },
-    recent: [{ runId, rulesetId: pins.id, receivedAt: 3, status: 'verified', score: { floorsCleared: 3, battlesWon: 11 } }],
+  afterAll(() => db?.close());
+
+  // Build the real signed prefix once. Recovery replays it independently
+  // before continuing, so give each verifier invocation its own 5 s check.
+  beforeAll(() => {
+    db = database();
+    expect(db.store.startAttempt(playerId, 'late', () => 2)).toBeUndefined();
+    expect(db.submit(3)).toEqual(pending);
+    expect(db.store.finishes.claim(4)).toBeUndefined();
+    expect(db.process(4)).toBe(true);
+  }, 5000);
+
+  it('reopens after cutoff, recovers a lost lease and settles the same run once', () => {
+    db.restart();
+    expect(db.submit(5)).toEqual(pending);
+    expect(db.submit(5, terminal + ' ')).toEqual({ error: 'submissionConflict' });
+    const jobs = db.jobs();
+    expect(jobs).toEqual([{ received_at: 3, status: 'pending', revision: 1, checkpoint: expect.any(String), replay: terminal }]);
+    const token = String(jobs[0].checkpoint);
+    expect(Buffer.byteLength(token)).toBeLessThanOrEqual(rankedDungeonCheckpointLimits.bytes);
+    const saved = JSON.parse(Buffer.from(token.split('.')[0], 'base64url').toString());
+    expect(saved.battles).toHaveLength(10);
+    expect(saved.decisionIndex).toBe(4);
+    expect(JSON.parse(saved.world).boundary).toBe('active');
+    expect(db.results()).toEqual([]);
+    expect(() => db.process(6, 2)).toThrow('could not be authenticated');
+    db.restart();
+    expect(db.process(60_005)).toBeUndefined();
+    expect(db.process(60_006)).toBe(true);
+    db.restart();
+    expect(db.submit(60_007)).toEqual({ runId, status: 'verified' });
+    expect(db.process(60_008)).toBeUndefined();
+    expect(db.jobs()).toEqual([{ received_at: 3, status: 'verified', revision: 2, checkpoint: null, replay: null }]);
+    expect(db.results()).toEqual([{ run_id: runId, player_id: playerId, ruleset_id: pins.id, floors_cleared: 3,
+      battles_won: 11, state_hash: terminalHash, accepted_at: 60_006 }]);
+    expect(db.store.standings.personal(playerId, 60_008)).toMatchObject({
+      best: { rank: 1, floorsCleared: 3, battlesWon: 11 },
+      recent: [{ runId, rulesetId: pins.id, receivedAt: 3, status: 'verified', score: { floorsCleared: 3, battlesWon: 11 } }],
+    });
+    expect(db.store.getAttempt(playerId, runId)?.status).toBe('finished');
   });
-  expect(db.store.getAttempt(playerId, runId)?.status).toBe('finished');
 });
 
 it('refuses a genuinely first submission at finishBy without creating a receipt', ({ onTestFinished }) => {
