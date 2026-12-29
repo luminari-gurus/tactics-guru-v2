@@ -125,8 +125,8 @@ session checks, metrics and HTTP mapping remain unverified.
 
 [enqueue](finish.mjs) mirrors [Node storage](../../src/server/leaderboard/finishJobs.ts)
 for a resolved active player. Supply the original size-checked text and any
-preparation error. The caller still owns the 256 KiB input limit and replay
-validation. The Worker does not import this module.
+preparation error. The caller owns replay validation. Storage also enforces
+the 256 KiB UTF-8 input limit. The Worker does not import this module.
 
 One batch expires pending evidence, conditionally inserts and reads back the
 receipt. Only a new job needs a fully issued open attempt within
@@ -173,10 +173,41 @@ progress without settling a result.
 The local tests reopen both stores across lease, checkpoint and lost terminal
 acknowledgment boundaries. They compare same-revision reclaim and late writes,
 then one result on the original board after a successor opens. Replay and
-checkpoint each reach 256 KiB of synthetic UTF-8 text. The next proof needs
-valid verifier evidence, compact job-ID dispatch, repeated delivery and
-reward reconciliation as described in the migration plan. Signing, replay
-execution, scheduled recovery and hosted concurrency remain untested.
+checkpoint each reach 256 KiB of synthetic UTF-8 text.
+
+## Local dispatch and recovery
+
+[Processing](processing.mjs) builds on #1015, #1017 and #1018 at main
+`f48f1e5779d835a499e9553d8c1f6e79ce9747eb`. No extra migration is needed.
+For a prepared submission, call `submit(db, player, runId, replay, invalid, send, now)`.
+It waits for the admission batch to commit before passing the injected sender
+only canonical JSON `{"runId":"…"}` (at most 76 bytes). A pending row doubles
+as its dispatch record. The returned `receipt` survives a failed send.
+Inspect `failures` for run IDs and original causes. Keep causes private.
+
+Call `sweep(db, send, now, { after, limit })` starting at zero. Follow the
+returned `next` row ID until null, even on failed sends. Each call attempts
+up to 32 eligible sends in insertion order and expires up to the same number
+of old rows. Expired evidence awaiting cleanup cannot dispatch. Restart from
+zero on later passes to retry failures, released checkpoints and expired
+leases. The cursor is local to a pass. No scheduler is installed. The limits
+bound sends and cleanup writes, not database scans or send latency.
+
+Use `claimMessage(db, message, now)` for delivery. It never falls back to
+another job. Both claim paths return the original `receivedAt`. Supply the
+current processing time for leases, expiry and settlement. A retry after
+`finishBy` cannot change the accepted replay clock.
+
+[Dispatch tests](dispatch.test.mjs) run the current ordinary signed verifier
+through 275 slices of the #1018 recording. They reopen D1 with a 131,730-byte
+checkpoint, reclaim it and compare the single result against uninterrupted
+verification. The ordinary verifier takes no clock. A separate test uses
+fictional dormant pins to decode, reopen and advance a walk at the original
+receipt time after cutoff. It never issues a score or registers those pins.
+The next isolated PR should validate the complete dormant descriptor,
+bind each continuation to its accepted transcript and cursor, and test
+terminal verification and rejection under redelivery. Hosted queue delivery,
+concurrency and ranked grant ownership and reconciliation remain open.
 
 ## Reproduce from this directory
 
@@ -188,8 +219,9 @@ Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
   set -eu
   export MF_ROOT="$(mktemp -d)"
   trap 'rm -rf "$MF_ROOT"' EXIT
-  npm install --offline --prefix "$MF_ROOT" --no-save --no-audit --no-fund miniflare@4.20260730.0 esbuild@0.28.2
+  npm install --offline --prefix "$MF_ROOT" --no-save --no-audit --no-fund miniflare@4.20260730.0 esbuild@0.28.2 tsx@4.23.15
   node --test finish.test.mjs
+  "$MF_ROOT/node_modules/.bin/tsx" --test dispatch.test.mjs
   # Separate existing public standings and lifecycle suite
   node --test parity.test.mjs
 )
