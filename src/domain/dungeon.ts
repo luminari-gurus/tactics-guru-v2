@@ -408,7 +408,13 @@ export function initializeDungeonBattle(mapId: MapId, seed: number, catalog: Con
 export function readDungeon(input: unknown, items: ItemCatalog = dungeonContent.items): DungeonResult {
   try { return readDungeonValue(input, items); } catch { return fail("invalidState"); }
 }
-function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
+/** Internal world checks for separately versioned party and combat projections.
+ * The published reader above always uses its own hero and battle validators. */
+interface DungeonProjection {
+  party: DungeonState['party'];
+  battle(state: DungeonState): ReturnType<typeof buildDungeonBattle>;
+}
+export function readDungeonValue(input: unknown, items: ItemCatalog, projection?: DungeonProjection): DungeonResult {
   const tracked = typeof input === 'object' && input !== null && Object.hasOwn(input, 'stats');
   const entered = typeof input === 'object' && input !== null && Object.hasOwn(input, 'encounterEntry');
   const recovery = typeof input === 'object' && input !== null && Object.hasOwn(input, 'victoryRecovery');
@@ -574,7 +580,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
   const party: RunHero[] = [];
   for (let i = 0; i < 3; i++) {
     const h = input.party[i], heroId = HERO_IDS[i];
-    const checked = readProgressHero(h, heroId, dungeonContent.catalog);
+    const checked = projection ? projection.party[i] : readProgressHero(h, heroId, dungeonContent.catalog);
     if (!checked) return fail('invalidParty');
     party.push(checked);
   }
@@ -625,7 +631,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
   const admitted = entered ? { ...state, encounterEntry: { ...state.encounterEntry! } } : state;
   if (state.phase === 'battle') {
     // The snapshot is still untrusted. Resolve its catalog before reading any of its units.
-    const battle = buildDungeonBattle(state, false);
+    const battle = projection ? projection.battle(admitted) : buildDungeonBattle(state, false);
     const read = battle && readBattleState(state.activeBattle, battle.catalog);
     if (!battle || !read?.ok || !matchesDraughtStock(read.state.draughts, state.ownership, items) || !sameBattlefield(state.battlefield, battle.battlefield) ||
       read.state.seed !== battle.state.seed || read.state.mapId !== battle.state.mapId ||
@@ -636,6 +642,7 @@ function readDungeonValue(input: unknown, items: ItemCatalog): DungeonResult {
   if (state.activeBattle !== null || state.battlefield !== null) return fail('invalidBattle');
   return { ok: true, state: { ...admitted, offer: offer?.offer ?? null } };
 }
+type DungeonAdvance = (state: DungeonState, patch: Partial<DungeonState>) => DungeonResult;
 function advance(s: DungeonState, patch: Partial<DungeonState>): DungeonResult {
   if (s.revision === Number.MAX_SAFE_INTEGER) return fail('resourceLimit');
   return readDungeon({ ...s, ...patch, revision: s.revision + 1 });
@@ -733,6 +740,9 @@ export function acceptDungeonBattle(s: DungeonState, battle: BattleState): Dunge
 
 /** Shared world cleanup after an adjudicated defeat. */
 export function settleLostDungeonEncounter(s: DungeonState, party: DungeonState['party'], ownership: ItemOwnership): DungeonResult {
+  return settleLostDungeonEncounterWith(s, party, ownership, advance);
+}
+export function settleLostDungeonEncounterWith(s: DungeonState, party: DungeonState['party'], ownership: ItemOwnership, advance: DungeonAdvance): DungeonResult {
   const f = currentFloor(s);
   const floors = [...s.floors], exploration = movableExploration(f.exploration, f.descriptor.seed, f.completed, s.phase);
   floors[s.depth-1] = {...f,exploration:{...exploration,active:null}};
@@ -758,6 +768,9 @@ export function planDungeonContactVictory(s: DungeonFloorView & Pick<DungeonStat
 
 /** Settle the shared world/loot after adjudication; callers own the battle result and party rules. */
 export function settleWonDungeonEncounter(s: DungeonState, winner: BattleState, party: DungeonState['party'], ownership: ItemOwnership): DungeonResult {
+  return settleWonDungeonEncounterWith(s, winner, party, ownership, advance);
+}
+export function settleWonDungeonEncounterWith(s: DungeonState, winner: BattleState, party: DungeonState['party'], ownership: ItemOwnership, advance: DungeonAdvance): DungeonResult {
   if (s.phase !== 'battle' || !s.activeBattle || winner.outcome !== 'playerWin' ||
       winner.seed !== s.activeBattle.seed || winner.mapId !== s.activeBattle.mapId) return fail('staleBoundary');
   const selected = activeDungeonSlot(s);
@@ -776,6 +789,9 @@ export type DungeonItemCommand = ItemCommand | (ReturnType<typeof dungeonBoundar
   { readonly type: 'declineReward'; readonly offerId: string }
 ));
 export function dungeonItem(s: DungeonState, command: DungeonItemCommand): DungeonResult {
+  return dungeonItemWith(s, command, advance);
+}
+export function dungeonItemWith(s: DungeonState, command: DungeonItemCommand, advance: DungeonAdvance): DungeonResult {
   const keys = ['type','runId','revision','itemRevision','encounterId','boundaryId'];
   if (!hasShape(command, [...keys,'instanceId']) && !hasShape(command, [...keys,'offerId','itemId']) && !hasShape(command, [...keys,'offerId']) && !hasShape(command, [...keys,'itemId','heroId']) && !hasShape(command, [...keys,'instanceId','heroId','slot'])) return fail('invalidCommand');
   const b = dungeonBoundary(s);
