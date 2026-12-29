@@ -1,11 +1,13 @@
 // Internal storage counterpart of RankedFinishJobs.enqueue. The caller supplies
 // the original size-checked replay text and any preparation failure.
-const maxEvidenceAge = 7 * 24 * 60 * 60_000;
+export const maxEvidenceAge = 7 * 24 * 60 * 60_000;
 const maxPendingPerPlayer = 4;
 
-export function expiry(db, now) {
+export function expiry(db, now, limit = -1) {
+  // SQLite LIMIT -1 retains the full cleanup used by admission and settlement.
   return db.prepare(`UPDATE ranked_finish_jobs SET status = 'rejected', reason = 'evidenceExpired'
-    WHERE status = 'pending' AND received_at <= ?`).bind(now - maxEvidenceAge);
+    WHERE rowid IN (SELECT rowid FROM ranked_finish_jobs
+      WHERE status = 'pending' AND received_at <= ? ORDER BY received_at LIMIT ?)`).bind(now - maxEvidenceAge, limit);
 }
 
 export async function expire(db, now = Date.now()) {
@@ -19,6 +21,7 @@ const owned = `FROM ranked_attempts a JOIN rulesets r ON r.id = a.ruleset_id
 
 export async function enqueue(db, { trustedPlayerId }, runId, replay, invalid, now = Date.now()) {
   const bytes = new TextEncoder().encode(replay);
+  if (bytes.length > 256 * 1024) throw new RangeError('Invalid replay size');
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).toHex();
   // Read back the winner in the same batch. A retained job takes precedence
   // over every first-submission check, including a now-closed window.

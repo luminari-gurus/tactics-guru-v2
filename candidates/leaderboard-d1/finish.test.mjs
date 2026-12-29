@@ -185,7 +185,8 @@ async function take(f, now) {
     return;
   }
   assert.ok(d1.leaseId);
-  assert.deepEqual({ ...d1, leaseId: node.leaseId }, node);
+  const { received_at: receivedAt } = f.sql.prepare('SELECT received_at FROM ranked_finish_jobs WHERE run_id = ?').get(node.runId);
+  assert.deepEqual({ ...d1, leaseId: node.leaseId }, { ...node, receivedAt });
   return { node, d1 };
 }
 

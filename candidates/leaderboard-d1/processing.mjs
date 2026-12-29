@@ -1,25 +1,83 @@
 // Internal storage only. Outputs come from a trusted verifier, never a request.
 import { rankedFloorLimit } from '../../src/domain/rankedDungeonAdmission.ts';
 import { issuedFeatFixtureId, rankedDungeonV2 } from '../../src/domain/rankedDungeonVersions.ts';
-import { expiry } from './finish.mjs';
+import { enqueue, expiry, maxEvidenceAge } from './finish.mjs';
 import { issuedAttempts, stored } from './issuance.mjs';
 
 const leaseMs = 60_000;
 
-export async function claim(db, now = Date.now()) {
+// The pending receipt is the outbox. Use the same eligibility for sends and
+// claims, including a second check at delivery after any intervening changes.
+const eligible = `FROM ranked_finish_jobs j JOIN ranked_attempts a USING (run_id)
+  JOIN player_profiles p ON p.id = a.player_id JOIN rulesets r ON r.id = a.ruleset_id
+  WHERE j.status = 'pending' AND (j.lease_until IS NULL OR j.lease_until <= ?)
+    AND j.replay IS NOT NULL AND j.digest IS NOT NULL AND a.status = 'open'
+    AND a.created_at IS NOT NULL AND r.finish_by IS NOT NULL AND p.deleted_at IS NULL
+    AND a.ruleset_id <> ?
+    AND a.created_at <= j.received_at AND j.received_at < r.finish_by`;
+
+function reference(runId) {
+  if (typeof runId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(runId)) throw new TypeError('Invalid run ID');
+  return JSON.stringify({ runId });
+}
+
+async function sendRows(rows, send) {
+  const failures = [];
+  for (const { run_id: runId } of rows) {
+    try {
+      await send(reference(runId));
+    } catch (cause) {
+      failures.push({ runId, cause });
+    }
+  }
+  return failures;
+}
+
+export async function submit(db, player, runId, replay, invalid, send, now = Date.now()) {
+  reference(runId);
+  const receipt = await enqueue(db, player, runId, replay, invalid, now);
+  if (receipt.status !== 'pending') return { receipt, failures: [] };
+  const rows = await db.prepare(`SELECT j.run_id ${eligible} AND j.run_id = ?`).bind(now, issuedFeatFixtureId, runId).all();
+  return { receipt, failures: await sendRows(rows.results, send) };
+}
+
+// Follow next even on send failures. Start a fresh pass for missed sends,
+// expired leases and checkpoints that became eligible behind the cursor.
+export async function sweep(db, send, now = Date.now(), { after = 0, limit = 32 } = {}) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 32 || !Number.isSafeInteger(after) || after < 0) {
+    throw new RangeError('Invalid sweep bounds');
+  }
+  const [, page] = await db.batch([
+    expiry(db, now, limit),
+    db.prepare(`SELECT j.rowid AS cursor, j.run_id ${eligible}
+      AND j.received_at > ? AND j.rowid > ? ORDER BY j.rowid LIMIT ?`)
+      .bind(now, issuedFeatFixtureId, now - maxEvidenceAge, after, limit),
+  ]);
+  const rows = page.results;
+  return { failures: await sendRows(rows, send), next: rows.length === limit ? rows.at(-1).cursor : null };
+}
+
+export async function claimMessage(db, message, now = Date.now()) {
+  if (typeof message !== 'string' || message.length > 76) throw new TypeError('Invalid reference');
+  const { runId } = JSON.parse(message);
+  if (message !== reference(runId)) throw new TypeError('Invalid reference');
+  return take(db, now, runId);
+}
+
+export function claim(db, now = Date.now()) {
+  return take(db, now, null);
+}
+
+async function take(db, now, runId) {
   const leaseId = crypto.randomUUID();
   const [, job, attempt] = await db.batch([
     expiry(db, now),
     db.prepare(`UPDATE ranked_finish_jobs SET lease_id = ?, lease_until = ?
       WHERE run_id = (
-        SELECT j.run_id FROM ranked_finish_jobs j JOIN ranked_attempts a USING (run_id)
-        JOIN player_profiles p ON p.id = a.player_id JOIN rulesets r ON r.id = a.ruleset_id
-        WHERE j.status = 'pending' AND (j.lease_until IS NULL OR j.lease_until <= ?)
-          AND j.replay IS NOT NULL AND j.digest IS NOT NULL AND a.status = 'open'
-          AND a.created_at IS NOT NULL AND r.finish_by IS NOT NULL AND p.deleted_at IS NULL
-          AND a.ruleset_id <> ?
+        SELECT j.run_id ${eligible} AND (? IS NULL OR j.run_id = ?)
         ORDER BY j.received_at, j.run_id LIMIT 1
-      ) RETURNING run_id AS runId, revision, replay, checkpoint`).bind(leaseId, now + leaseMs, now, issuedFeatFixtureId),
+      ) RETURNING run_id AS runId, received_at AS receivedAt, revision, replay, checkpoint`)
+      .bind(leaseId, now + leaseMs, now, issuedFeatFixtureId, runId, runId),
     db.prepare(`${issuedAttempts}
       AND a.run_id = (SELECT run_id FROM ranked_finish_jobs WHERE lease_id = ?)`).bind(leaseId),
   ]);
