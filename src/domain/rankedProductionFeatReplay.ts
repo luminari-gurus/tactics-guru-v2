@@ -9,7 +9,8 @@ import { settleDraughts } from './items';
 import { advanceProductionWorld, decodeProductionWorld, encodeProductionWorld, productionBattle, stepProductionWorld } from './rankedProductionSave';
 import { reduceProductionFeats } from './rankedProductionLedger';
 import { productionRoster } from './rankedProductionEncounter';
-import { utf8Bytes } from './dungeonSaveEnvelope';
+import { canonical } from './contentIdentity';
+import { DUNGEON_SAVE_MAX_BYTES, utf8Bytes } from './dungeonSaveEnvelope';
 import { rankedDungeonProductionFeats as pins, type RankedFeatDecision, type RankedProductionFeatReplay } from './rankedDungeonProductionFeats';
 import { advanceReplayCombat, rankedDungeonReplayLimits as limits, type RankedDungeonReplayProgress } from './rankedDungeonReplay';
 import { hasShape, isDenseArray, isPlainRecord } from './validation';
@@ -71,7 +72,8 @@ function checkpoint(state: DungeonState, party: Party) {
 }
 
 /** Internal continuation of fictional combat. Callers retain the replay budget and command cursor. */
-export function playProductionCombat(progress: RankedDungeonReplayProgress, ledgers: Party, decisions: readonly unknown[]) {
+export function playProductionCombat(progress: RankedDungeonReplayProgress, ledgers: Party, decisions: readonly unknown[],
+  stopAtFinalReload = false) {
   const saved = checkpoint(progress.dungeon, ledgers);
   if (!saved) return null;
   const projected = productionBattle(saved.state, saved.party);
@@ -111,7 +113,20 @@ export function playProductionCombat(progress: RankedDungeonReplayProgress, ledg
   };
   const index = progress.inputIndex;
   while (progress.inputIndex === index) {
+    const reloads = progress.reloads.length;
     if (advanceReplayCombat(progress, { ...source, state: source.initial }, decisions, accept, reconstruct)) return null;
+    if (stopAtFinalReload && progress.reloads.length > reloads && progress.decisionIndex === decisions.length) {
+      // A positioned reload may precede a forced terminal enemy turn. Probe
+      // on a copy so a later player decision keeps the exact reload boundary.
+      const forced = { ...progress, battle: { ...progress.battle! }, battles: [...progress.battles] };
+      while (forced.inputIndex === index) {
+        const failure = advanceReplayCombat(forced, { ...source, state: source.initial }, decisions, accept);
+        if (failure?.reason === 'missingInput') break;
+        if (failure) return null;
+      }
+      if (forced.inputIndex !== index) Object.assign(progress, forced);
+      break;
+    }
   }
   const settled = checkpoint(progress.dungeon, ledgers);
   if (!settled) return null;
@@ -119,11 +134,8 @@ export function playProductionCombat(progress: RankedDungeonReplayProgress, ledg
   return settled.party;
 }
 
-/** Replay complete combat groups. No score or admission. */
-export function replayProductionFeats(text: string, window: ReplayWindow, now: number) {
-  const replay = decodeProductionFeatReplay(text, window, now);
-  if (!replay) return null;
-  let party: Party = HERO_IDS.map(freshClassFeatLedger);
+function fromStart(replay: RankedProductionFeatReplay, allowPause: boolean): Continuation | null {
+  const party: Party = HERO_IDS.map(freshClassFeatLedger);
   const progress: RankedDungeonReplayProgress = {
     dungeon: freshRankedDungeon(replay.runId, replay.seed, pins),
     inputIndex: 0, decisionIndex: 0, battle: null, commands: 0, battles: [], reloads: [],
@@ -131,14 +143,26 @@ export function replayProductionFeats(text: string, window: ReplayWindow, now: n
   const initial = productionRoster(progress.dungeon, party);
   if (!initial) return null;
   progress.dungeon = { ...progress.dungeon, party: initial };
-  for (const group of replay.inputs) {
+  return processInputs(replay, { progress, party }, allowPause);
+}
+
+interface Continuation {
+  progress: RankedDungeonReplayProgress;
+  party: Party;
+}
+
+function processInputs(replay: RankedProductionFeatReplay, { progress, party }: Continuation, allowPause: boolean) {
+  while (progress.inputIndex < replay.inputs.length) {
+    const group = replay.inputs[progress.inputIndex];
     const dungeon: DungeonState = progress.dungeon;
     if (dungeon.phase === 'defeat') return null;
     if (group.type === 'combat') {
       if (dungeon.phase !== 'battle' || !dungeon.activeBattle) return null;
-      const next = playProductionCombat(progress, party, group.decisions);
+      const next = playProductionCombat(progress, party, group.decisions,
+        allowPause && progress.inputIndex === replay.inputs.length - 1);
       if (!next) return null;
       party = next;
+      if (progress.decisionIndex) break;
       continue;
     }
     if (group.type === 'walk') {
@@ -164,8 +188,75 @@ export function replayProductionFeats(text: string, window: ReplayWindow, now: n
     }
     progress.inputIndex++;
   }
+  return { progress, party };
+}
+
+/** Replay complete combat groups. No score or admission. */
+export function replayProductionFeats(text: string, window: ReplayWindow, now: number) {
+  const replay = decodeProductionFeatReplay(text, window, now);
+  const result = replay && fromStart(replay, false);
+  if (!result) return null;
+  const { progress, party } = result;
   const saved = checkpoint(progress.dungeon, party);
   if (!saved) return null;
   return { party: saved.party, phase: saved.state.phase, reloads: progress.reloads, battles: progress.battles,
     dungeon: saved.state };
+}
+
+function encodeCheckpoint(replay: RankedProductionFeatReplay, { progress, party }: Continuation) {
+  if (utf8Bytes(canonical(replay)) > limits.bytes) return null;
+  const world = encodeProductionWorld(progress.dungeon, party);
+  if (!world) return null;
+  const { inputIndex, decisionIndex, commands, battles, reloads } = progress;
+  const text = canonical({ kind: 'tactics-guru:ranked-feat-checkpoint', format: 1, replay, world,
+    inputIndex, decisionIndex, commands, battles, reloads });
+  return utf8Bytes(text) <= DUNGEON_SAVE_MAX_BYTES ? text : null;
+}
+
+/** Verify the entire consumed prefix before trusting any saved cursor, budget or receipt.
+ * Only a consumed reload marker may interrupt a group. Its transient combat state
+ * is completely determined by the restored command count in playProductionCombat. */
+export function openProductionCheckpoint(text: string, window: ReplayWindow, now: number) {
+  if (typeof text !== 'string' || text.length > DUNGEON_SAVE_MAX_BYTES || utf8Bytes(text) > DUNGEON_SAVE_MAX_BYTES) return null;
+  try {
+    const data: unknown = JSON.parse(text);
+    if (!isPlainRecord(data) || typeof data.world !== 'string') return null;
+    const replay = decodeProductionFeatReplay(canonical(data.replay), window, now);
+    if (!replay) return null;
+    const verified = fromStart(replay, true);
+    if (!verified || encodeCheckpoint(replay, verified) !== text) return null;
+    const restored = decodeProductionWorld(data.world);
+    if (!restored) return null;
+    // Exact writer equality above validates all five persisted progress fields.
+    const { inputIndex, decisionIndex, commands, battles, reloads } = data as
+      Pick<RankedDungeonReplayProgress, 'inputIndex' | 'decisionIndex' | 'commands' | 'battles' | 'reloads'>;
+    const progress: RankedDungeonReplayProgress = { dungeon: restored.state, battle: null,
+      inputIndex, decisionIndex, commands, battles, reloads };
+    return { replay, progress, party: restored.party };
+  } catch { return null; }
+}
+
+/** Append only new input groups framed under the same run. After an active
+ * interruption the first combat group supplies the rest of the open group. */
+export function advanceProductionCheckpoint(previous: string | null, additions: string, window: ReplayWindow, now: number) {
+  try {
+    const next = decodeProductionFeatReplay(additions, window, now);
+    if (!next) return null;
+    if (previous === null) {
+      const result = fromStart(next, true);
+      return result && encodeCheckpoint(next, result);
+    }
+    const saved = openProductionCheckpoint(previous, window, now);
+    if (!saved) return null;
+    const inputs = [...saved.replay.inputs];
+    if (saved.progress.decisionIndex) {
+      const pending = inputs.pop(), [first, ...rest] = next.inputs;
+      if (pending?.type !== 'combat' || first?.type !== 'combat' || !first.decisions.length) return null;
+      inputs.push({ type: 'combat', decisions: [...pending.decisions, ...first.decisions] }, ...rest);
+    } else inputs.push(...next.inputs);
+    // Enforce limits over the complete transcript, including earlier sessions.
+    const replay = decodeProductionFeatReplay(canonical({ ...next, inputs }), window, now);
+    const result = replay && processInputs(replay, saved, true);
+    return replay && result && encodeCheckpoint(replay, result);
+  } catch { return null; }
 }
