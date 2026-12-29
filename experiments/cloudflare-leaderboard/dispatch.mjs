@@ -30,10 +30,20 @@ export async function enqueue(db, attempt, replay) {
 
 export async function dispatch(db, now, send) {
   const { results } = await db.prepare(`SELECT runId FROM jobs
-    WHERE status = 'pending' AND leaseUntil <= ?`).bind(now).all();
-  for (const row of results) await send(JSON.stringify({ runId: row.runId }));
+    WHERE status = 'pending' AND leaseUntil <= ? ORDER BY rowid`).bind(now).all();
+  const failures = [];
+  for (const { runId } of results) {
+    try {
+      await send(JSON.stringify({ runId }));
+    } catch (cause) {
+      failures.push(new Error(`Dispatch failed for ${runId}`, { cause }));
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, 'Incomplete dispatch sweep');
 }
 
+// A reference selects only its run. A stale delivery cannot claim another
+// pending job as a global oldest-first poller could.
 export function claim(db, message, now) {
   const { runId } = JSON.parse(message);
   return db.prepare(`UPDATE jobs SET leaseId = ?, leaseUntil = ?

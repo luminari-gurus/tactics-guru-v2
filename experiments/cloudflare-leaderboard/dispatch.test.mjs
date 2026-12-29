@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { rankedDungeonFixture, rankedDungeonFixtureAttempt } from '../../tests/fixtures/replays/rankedDungeonFixture.ts';
 import { rankedDungeonLongFixture } from '../../tests/fixtures/replays/rankedDungeonLongFixture.ts';
 import { verifyRankedDungeonReplay, rankedDungeonReplayLimits } from '../../src/domain/rankedDungeonReplay.ts';
 import { createRankedDungeonVerificationWorker, rankedDungeonCheckpointLimits } from '../../src/server/rankedDungeonVerification.ts';
@@ -137,4 +138,55 @@ test('recover missed dispatch, resume and commit once despite duplicate deliveri
   });
   t.diagnostic(JSON.stringify({ replayBytes: Buffer.byteLength(text), peakCheckpointBytes: peak,
     messageBytes: Buffer.byteLength(message), slices }));
+});
+
+test('a failed send leaves its job retryable while a later reference settles first', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'fictional-pair-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await runtime(dir, async db => {
+    await db.prepare(schema).run();
+    const ids = ['first', 'second'];
+    const [first, second] = ids.map(runId => JSON.stringify({ runId }));
+    for (const runId of ids) {
+      const attempt = { ...rankedDungeonFixtureAttempt, runId };
+      const replay = JSON.stringify(rankedDungeonFixture).replaceAll(rankedDungeonFixture.runId, runId);
+      assert.deepEqual(await enqueue(db, attempt, replay), { runId, status: 'pending' });
+    }
+
+    // Hold both references and deliver them in reverse order, then let both
+    // leases expire to exercise dispatch recovery without another enqueue.
+    const held = [];
+    await dispatch(db, 0, body => held.push(body));
+    assert.deepEqual(held, [first, second]);
+    assert.equal((await claim(db, held[1], 0)).runId, 'second');
+    assert.equal((await claim(db, held[0], 0)).runId, 'first');
+
+    let now = 60_000;
+    const sent = [];
+    const failure = Error('fictional send failure');
+    await assert.rejects(dispatch(db, now, async body => {
+      if (body === first) throw failure;
+      sent.push(body);
+    }), error => error instanceof AggregateError && error.errors.length === 1 &&
+      error.errors[0].cause === failure && error.errors[0].message.includes('first'));
+    assert.deepEqual(sent, [second]);
+
+    async function settle(message, runId) {
+      const lease = await claim(db, message, now);
+      assert.equal(lease.runId, runId);
+      const attempt = { ...rankedDungeonFixtureAttempt, runId };
+      const result = verifyRankedDungeonReplay(lease.replay, attempt, attempt.playerId);
+      assert.equal(result.ok, true);
+      assert.equal(await commit(db, lease, { status: 'complete', result }, ++now), true);
+      assert.equal(await claim(db, message, now), null);
+    }
+
+    // Deliver in reverse admission order. The older job is still eligible.
+    await settle(sent[0], 'second');
+    await dispatch(db, now, body => sent.push(body));
+    assert.deepEqual(sent, [second, first]);
+    await settle(sent[1], 'first');
+    assert.deepEqual((await db.prepare('SELECT runId, status, revision FROM jobs ORDER BY runId').all()).results,
+      ids.map(runId => ({ runId, status: 'verified', revision: 1 })));
+  });
 });
