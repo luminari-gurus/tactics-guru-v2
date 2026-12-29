@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { isDungeonStandings, isPersonalDungeonRecords } from '../../src/domain/rankedDungeonStandings.ts';
 import { rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions.ts';
 import { normalizeAlias } from '../../src/server/leaderboard/alias.ts';
-import { ensureProfile, profileState, setAlias } from './lifecycle.mjs';
+import { deleteProfile, ensureProfile, profileState, setAlias } from './lifecycle.mjs';
 import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
 import { readProfile, readRecords } from './personal.mjs';
 
@@ -232,7 +232,40 @@ test('D1 matches Node public HTTP and internal profile lifecycle and personal re
   assert.equal(records.best.alias, 'River');
   assert.equal(records.recent[0].status, 'disqualified');
   assert.equal((await personal('three')).best.rank, 3);
-  await both('UPDATE player_profiles SET deleted_at = ? WHERE id = ?', 61, 'one');
+  assert.equal(store.deletePlayer('missing'), undefined);
+  assert.equal(await deleteProfile(d1, trusted('missing')), undefined);
+  assert.equal(await profileState(d1, trusted('missing')), 'missing');
+
+  await attempt('unsupported', runId(16), 'one', 'Waiting');
+  await job(runId(16), 57, 'pending');
+  await attempt('old', runId(17), 'one', 'Rejected');
+  await job(runId(17), 58, 'rejected', 'unsupportedVersion');
+  await attempt('current', runId(18), 'two', 'Waiting Too');
+  await job(runId(18), 59, 'pending');
+  const otherRecords = await personal('two');
+  const { deletedAt } = store.deletePlayer('one');
+  assert.deepEqual(await deleteProfile(d1, trusted('one'), deletedAt), { deletedAt });
+
+  async function checkDeletion() {
+    // Hidden rows still need to match Node, including on archived boards.
+    const sql = `SELECT p.alias, p.deleted_at, a.run_id, a.ruleset_id, a.run_alias,
+        j.received_at, j.status, j.reason, r.floors_cleared, r.battles_won,
+        r.accepted_at, d.disqualified_at
+      FROM player_profiles p JOIN ranked_attempts a ON a.player_id = p.id
+      LEFT JOIN ranked_finish_jobs j ON j.run_id = a.run_id
+      LEFT JOIN ranked_results r ON r.run_id = a.run_id
+      LEFT JOIN ranked_disqualifications d ON d.run_id = a.run_id
+      WHERE p.id = 'one' ORDER BY a.run_id`;
+    const rows = (await d1.prepare(sql).all()).results;
+    assert.deepEqual(rows, db.prepare(sql).all().map(row => ({ ...row })));
+    assert.equal(rows.length, 7);
+    assert.ok(rows.every(row => row.alias === null && row.run_alias === null));
+    assert.equal(rows.find(row => row.run_id === runId(16)).reason, 'attemptClosed');
+    assert.deepEqual((await personal('two')).recent, otherRecords.recent);
+    assert.equal(store.deletePlayer('one').deletedAt, deletedAt);
+    assert.deepEqual(await deleteProfile(d1, trusted('one'), deletedAt + 1), { deletedAt });
+  }
+  await checkDeletion();
   assert.equal(await profileState(d1, trusted('one')), 'deleted');
   assert.equal(await ensureProfile(d1, trusted('one')), 'deleted');
   await rename('one', 'Marsh', null);
@@ -241,7 +274,7 @@ test('D1 matches Node public HTTP and internal profile lifecycle and personal re
   assert.equal((await compare()).rows[1].aliasTag, undefined);
   await personal('one');
   assert.equal((await personal('three')).best.rank, 2);
-  await both('UPDATE ranked_attempts SET run_alias = NULL WHERE player_id = ?', 'one');
+  await rename(id, 'NOW', { id, alias: 'NOW' }); // released profile claim
 
   for (let i = 0; i < 19; i++) {
     await result('current', 100 + i, 'player-' + i, i === 18 ? 'brook' : 'Player ' + i, 3, 8, 100 + i);
@@ -271,6 +304,7 @@ test('D1 matches Node public HTTP and internal profile lifecycle and personal re
   d1 = await mf.getD1Database('DB');
   await repeatFirstUse();
   await rename('two', 'TAIL', null);
+  await checkDeletion();
   assert.equal(await ensureProfile(d1, trusted('one')), 'deleted');
   assert.deepEqual(await personal('tail'), tail);
   await personal('one');
