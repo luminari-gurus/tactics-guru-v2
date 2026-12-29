@@ -14,7 +14,7 @@ import { deleteProfile, ensureProfile, retireAttempt, setAlias } from './lifecyc
 const { Miniflare } = createRequire(join(process.env.MF_ROOT, 'package.json'))('miniflare');
 const week = 7 * 24 * 60 * 60_000;
 
-async function fixture(t) {
+async function fixture(t, { deferFinish = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'finish-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, 'reference.sqlite');
@@ -37,10 +37,14 @@ async function fixture(t) {
   }
   await restart();
   t.after(close);
-  for (const name of ['0001-standings', '0002-personal', '0003-alias', '0004-attempts', '0005-issuance', '0006-finish']) {
+  async function migrate(name) {
     const schema = await readFile(new URL('./' + name + '.sql', import.meta.url), 'utf8');
     await db.batch(schema.split(/;(?=\s*$)/m).filter(s => s.trim()).map(s => db.prepare(s)));
   }
+  for (const name of ['0001-standings', '0002-personal', '0003-alias', '0004-attempts', '0005-issuance']) {
+    await migrate(name);
+  }
+  if (!deferFinish) await migrate('0006-finish');
   store.publishRuleset({ ...pins, opensAt: 0, closesAt: 6000, finishBy: 6500 });
   await db.prepare(`INSERT INTO rulesets (id, opens_at, closes_at, finish_by, encounter_policy,
     replay_version, rules_version, rng_version, content_version, scoring_version)
@@ -72,7 +76,7 @@ async function fixture(t) {
     assert.equal(sql.prepare('SELECT count(*) AS n FROM ranked_results').get().n, 0);
     return rows;
   }
-  return { restart, issue, submit, jobs, player, id, get db() { return db; }, get store() { return store; } };
+  return { migrate, restart, issue, submit, jobs, player, id, get db() { return db; }, get store() { return store; } };
 }
 
 test('lost response before finishBy survives restart, cutoff and separate evidence expiry', async t => {
@@ -133,4 +137,34 @@ test('first submission checks, full-sized UTF-8 evidence, queue cap and retireme
   const { deletedAt } = f.store.deletePlayer(f.id);
   await deleteProfile(f.db, f.player, deletedAt);
   assert.ok((await f.jobs()).every(row => row.replay === null));
+});
+
+test('0006 preserves populated receipts and result without inventing retry evidence', async t => {
+  const f = await fixture(t, { deferFinish: true });
+  const jobs = [];
+  for (const status of ['pending', 'rejected', 'verified']) {
+    const { runId } = await f.issue(status);
+    const reason = status === 'rejected' ? 'invalidReplay' : null;
+    const received = 2000 + jobs.length;
+    await f.db.prepare('INSERT INTO ranked_finish_jobs (run_id, received_at, status, reason) VALUES (?, ?, ?, ?)')
+      .bind(runId, received, status, reason).run();
+    if (status !== 'pending') {
+      await f.db.prepare("UPDATE ranked_attempts SET status = 'finished' WHERE run_id = ?").bind(runId).run();
+    }
+    if (status === 'verified') {
+      await f.db.prepare('INSERT INTO ranked_results VALUES (?, 1, 3, 3000)').bind(runId).run();
+    }
+    jobs.push({ run_id: runId, received_at: received, status, reason, digest: null, replay: null });
+  }
+  const results = async () => (await f.db.prepare('SELECT * FROM ranked_results').all()).results;
+  const before = await results();
+  assert.equal(before.length, 1);
+  await f.migrate('0006-finish');
+  await f.restart();
+  for (const { run_id: runId, status, reason } of jobs) {
+    assert.deepEqual(await receipt(f.db, f.player, runId), reason ? { runId, status, reason } : { runId, status });
+    assert.deepEqual(await enqueue(f.db, f.player, runId, '{}', undefined, 4000), { error: 'submissionConflict' });
+  }
+  assert.deepEqual((await f.db.prepare('SELECT * FROM ranked_finish_jobs ORDER BY received_at').all()).results, jobs);
+  assert.deepEqual(await results(), before);
 });
