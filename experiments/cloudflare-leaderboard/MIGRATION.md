@@ -67,17 +67,29 @@ or accepting unchecked claims cannot satisfy this gate.
    Test duplicate deliveries, crash at each boundary, poison jobs, dead-letter
    recovery and expiry with no duplicate results or rewards.
 
-   **Remaining acceptance test.** The [local dispatch witness](README.md#separate-local-d1-dispatch-witness)
-   covers a 140,725-byte replay and duplicate delivery. Its largest signed
-   checkpoint is only 33,875 bytes. Extend the legal journey with enough
-   retained gameplay state to produce a genuine signed checkpoint over
-   131,072 bytes. Restart at that slice and reload it from D1. Compare the
-   final score and state hash to uninterrupted verification. Define the
-   authoritative reward operation and reconcile its ledger by run ID after
-   terminal redelivery. Node finish jobs currently store a ranked result,
-   which does not prove a reward grant.
+   **Local milestone.** The [D1 restart test](README.md#large-signed-checkpoint)
+   reclaims a 131,730-byte signed checkpoint from a 204,845-byte legal
+   replay. Duplicate delivery leaves one pinned result matching uninterrupted
+   verification. Keep the original 140,725-byte replay, 34-byte reference,
+   33,875-byte peak and separate two-job failed-send case as regression checks.
 
-   Require both the valid fictional replay and
+   **Grant ownership remains open for ranked play.** For local material
+   pickups, [DungeonSession](../../src/app/DungeonSession.ts) excludes active
+   ranked runs and calls [claimMaterialPickup](../../src/domain/accountInventory.ts)
+   under [AccountStorage.mutate](../../src/persistence/accountStorage.ts).
+   The account inventory stores the accepted quantities and pickup receipt
+   together. Its key uses the source ID and remaining quantity.
+   [Ranked finish jobs](../../src/server/leaderboard/finishJobs.ts) store a
+   result only. Neither score nor in-run XP is a durable account grant.
+   Define a separate authoritative ranked grant owner and operation before
+   claiming reward parity. Reconcile its ledger by run ID after redelivery.
+
+   **Future candidate integration.** Use immutable `job.receivedAt` for
+   decode, open and every advance, including resumes after `finishBy`.
+   Use the current worker clock for leases and retention. The local witness
+   does not integrate that candidate.
+
+   **Hosted acceptance.** Require both the valid fictional replay and
    its signed checkpoint to exceed 131,072 UTF-8 bytes each, above the
    [Queues message limit](https://developers.cloudflare.com/queues/platform/limits/)
    of 128 KB (128,000 bytes including metadata). Preserve the existing 256 KiB
