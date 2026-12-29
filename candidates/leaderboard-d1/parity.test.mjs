@@ -8,7 +8,9 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { isDungeonStandings, isPersonalDungeonRecords } from '../../src/domain/rankedDungeonStandings.ts';
-import { rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions.ts';
+import { getAttempt, getAttemptByStartKey, receipt, startAttempt } from './issuance.mjs';
+import { isRankedDungeonAdmission } from '../../src/domain/rankedDungeonAdmission.ts';
+import { rankedDungeonV1, rankedDungeonV2, rankedDungeonV3 } from '../../src/domain/rankedDungeonVersions.ts';
 import { normalizeAlias } from '../../src/server/leaderboard/alias.ts';
 import { deleteProfile, ensureProfile, profileState, retireAttempt, setAlias } from './lifecycle.mjs';
 import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
@@ -91,7 +93,8 @@ test('D1 matches Node public HTTP and internal profile and attempt lifecycles an
   let d1 = await mf.getD1Database('DB');
   async function migrateD1(name) {
     const schema = await readFile(new URL(name, import.meta.url), 'utf8');
-    await d1.batch(schema.split(';').filter(sql => sql.trim()).map(sql => d1.prepare(sql)));
+    // Split at line endings, preserving the inline semicolon in each trigger body.
+    await d1.batch(schema.split(/;(?=\s*$)/m).filter(sql => sql.trim()).map(sql => d1.prepare(sql)));
   }
   await migrateD1('./0001-standings.sql');
   assert.deepEqual(await compare('', 200, 'GET', null), { rulesets: [], ruleset: null, rows: [] });
@@ -101,7 +104,7 @@ test('D1 matches Node public HTTP and internal profile and attempt lifecycles an
     db.prepare(`INSERT INTO rulesets (id, opens_at, scoring_version, closes_at, finish_by,
       encounter_policy, replay_version, rules_version, rng_version, content_version)
       VALUES (?, ?, ?, ?, ?, 'fictional', 1, 1, 1, 'fictional')`).run(id, opens, scoring, opens + 10, opens + 100);
-    await d1.prepare('INSERT INTO rulesets VALUES (?, ?, ?)').bind(id, opens, scoring).run();
+    await d1.prepare('INSERT INTO rulesets (id, opens_at, scoring_version) VALUES (?, ?, ?)').bind(id, opens, scoring).run();
   }
   const runId = key => key.toString(16).padStart(36, '0');
   async function attempt(board, run, player, alias, status = 'open') {
@@ -150,6 +153,8 @@ test('D1 matches Node public HTTP and internal profile and attempt lifecycles an
   // A legacy read row alone cannot establish whether retirement is allowed.
   await d1.prepare("INSERT INTO ranked_attempts VALUES (?, 'one', 'old', 'Legacy')").bind(runId(0)).run();
   await migrateD1('./0004-attempts.sql');
+  await migrateD1('./0005-issuance.sql');
+  assert.equal(await getAttempt(d1, { trustedPlayerId: 'one' }, runId(0)), undefined);
   assert.equal(await retireAttempt(d1, { trustedPlayerId: 'one' }, runId(0), 'abandoned'), undefined);
   assert.deepEqual(await d1.prepare('SELECT status, run_alias FROM ranked_attempts').first(),
     { status: null, run_alias: 'Legacy' });
@@ -264,9 +269,7 @@ test('D1 matches Node public HTTP and internal profile and attempt lifecycles an
       FROM ranked_attempts a LEFT JOIN ranked_finish_jobs j USING (run_id) WHERE run_id = ?`;
     const row = await d1.prepare(sql).bind(run).first();
     assert.deepEqual(row, { ...db.prepare(sql).get(run) });
-    const receipt = row.job_status && { runId: run, status: row.job_status,
-      ...(row.reason ? { reason: row.reason } : {}) };
-    assert.deepEqual(receipt ?? undefined, store.finishes.receipt(player, run));
+    assert.deepEqual(await receipt(d1, trusted(player), run), store.finishes.receipt(player, run));
   }
   await attempt('current', runId(19), 'two', 'Earlier');
   await attempt('old', runId(20), 'two', 'Archived');
@@ -343,9 +346,11 @@ test('D1 matches Node public HTTP and internal profile and attempt lifecycles an
   await rename(id, 'Player 17', null);
   assert.deepEqual(await personal('tail'), tail);
   await compare();
+  const checkIssued = await issuanceParity({ d1, db, store, trusted, rename, job });
   await mf.dispose();
   mf = await runtime(true);
   d1 = await mf.getD1Database('DB');
+  await checkIssued(d1);
   await repeatFirstUse();
   // Check persisted state before retries could repair a lost transition.
   const persisted = 'SELECT run_id, status FROM ranked_attempts WHERE player_id = ? ORDER BY run_id';
@@ -361,3 +366,95 @@ test('D1 matches Node public HTTP and internal profile and attempt lifecycles an
   await compare();
   await compare('?ruleset=old');
 });
+
+async function issuanceParity({ d1, db, store, trusted, rename, job }) {
+  async function publish(pins, opensAt, closesAt, finishBy, predecessor) {
+    store.publishRuleset({ ...pins, opensAt, closesAt, finishBy }, predecessor);
+    await d1.prepare(`INSERT INTO rulesets (id, opens_at, closes_at, finish_by, encounter_policy,
+      replay_version, rules_version, rng_version, content_version, scoring_version, material_loot, gathering)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(pins.id, opensAt, closesAt, finishBy,
+        pins.encounterPolicy, pins.replayVersion, pins.rulesVersion, pins.rngVersion, pins.contentVersion,
+        pins.scoringVersion, pins.materialLoot ?? null, pins.gathering ?? null).run();
+    if (predecessor) await d1.prepare('INSERT INTO ranked_admission_rollovers VALUES (?, ?)')
+      .bind(predecessor, pins.id).run();
+  }
+  await publish(rankedDungeonV2, 1000, 2000, 3000);
+  await publish(rankedDungeonV3, 1500, 2500, 3500, rankedDungeonV2.id);
+
+  const player = trusted('runner');
+  const key = 'A-_0'.repeat(32);
+  const options = { admit: true, now: 1500, generate: () => ({ runId: 'f'.repeat(36), seed: 0 }) };
+  for (const id of ['runner', 'second']) {
+    db.prepare("INSERT INTO player_profiles (id, issuer, subject, created_at) VALUES (?, 'fictional', ?, 0)").run(id, id);
+    await ensureProfile(d1, trusted(id));
+  }
+  for (const id of ['missing', 'one', 'runner']) {
+    const before = await profileState(d1, trusted(id));
+    assert.equal(await startAttempt(d1, trusted(id), key, options), undefined);
+    assert.deepEqual(await profileState(d1, trusted(id)), before);
+  }
+  await rename('runner', 'Robin', { id: 'runner', alias: 'Robin' });
+  await rename('second', 'Swift', { id: 'second', alias: 'Swift' });
+  for (const invalid of ['', 'two words', key + 'x']) {
+    assert.throws(() => store.startAttempt('runner', invalid), /Invalid start request key/);
+    await assert.rejects(startAttempt(d1, player, invalid, options), /Invalid start request key/);
+  }
+  for (const [now, admit] of [[999, true], [2500, true], [1500, false]]) {
+    assert.equal(store.startAttempt('runner', key, () => now, admit), undefined);
+    assert.equal(await startAttempt(d1, player, key, { ...options, now, admit }), undefined);
+  }
+
+  async function issue(id, request, now) {
+    const expected = store.startAttempt(id, request, () => now);
+    // Share only Node's random draws. All persisted fields are read back independently.
+    const actual = await startAttempt(d1, trusted(id), request, {
+      admit: true, now, generate: () => ({ runId: expected.runId, seed: expected.seed }),
+    });
+    assert.ok(isRankedDungeonAdmission(actual, id));
+    assert.deepEqual(actual, expected);
+    return actual;
+  }
+  const earlier = await issue('runner', 'early', 1000);
+  assert.equal(earlier.rulesetId, rankedDungeonV2.id);
+  assert.equal(earlier.ruleset.closesAt, 2000);
+  assert.deepEqual(await startAttempt(d1, player, 'early', options), earlier);
+  const issued = await issue('runner', key, 1500);
+  assert.equal(issued.rulesetId, rankedDungeonV3.id);
+  await issue('second', key, 2499);
+  await rename('runner', 'Wren', { id: 'runner', alias: 'Wren' });
+  assert.deepEqual(await startAttempt(d1, player, key, options), issued);
+  assert.deepEqual(await startAttempt(d1, player, key, { admit: false }), issued);
+  const run = issued.runId;
+  assert.equal(await receipt(d1, player, run), undefined);
+  for (const [sql, target] of [
+    ['UPDATE ranked_attempts SET seed = 0 WHERE run_id = ?', run],
+    ['UPDATE rulesets SET finish_by = 4000 WHERE id = ?', issued.rulesetId],
+  ]) {
+    assert.throws(() => db.prepare(sql).run(target), /immutable/);
+    await assert.rejects(d1.prepare(sql).bind(target).run(), /immutable/);
+  }
+  for (const seed of [0, 2 ** 32 - 1]) {
+    const boundary = await startAttempt(d1, trusted('second'), 'seed-' + seed, {
+      ...options, generate: () => ({ runId: seed.toString(16).padStart(36, 'a'), seed }),
+    });
+    assert.equal(boundary.seed, seed);
+    assert.ok(isRankedDungeonAdmission(boundary, 'second'));
+  }
+  await job(run, 1501, 'pending');
+  assert.deepEqual(await receipt(d1, player, run), store.finishes.receipt('runner', run));
+  const retired = store.retireAttempt('runner', run, 'replaced');
+  assert.equal((await retireAttempt(d1, player, run, 'replaced')).status, retired.status);
+
+  async function checkIssued(binding) {
+    assert.deepEqual(await getAttempt(binding, player, earlier.runId), earlier);
+    assert.deepEqual(await getAttempt(binding, player, run), store.getAttempt('runner', run));
+    assert.deepEqual(await getAttemptByStartKey(binding, player, key), store.getAttemptByStartKey('runner', key));
+    assert.deepEqual(await startAttempt(binding, player, key, { ...options, now: 4000 }), retired);
+    assert.deepEqual(await receipt(binding, player, run), store.finishes.receipt('runner', run));
+    const sql = 'SELECT start_key, run_alias, seed, created_at FROM ranked_attempts WHERE player_id = ? ORDER BY start_key';
+    assert.deepEqual((await binding.prepare(sql).bind('runner').all()).results,
+      db.prepare(sql).all('runner').map(row => ({ ...row })));
+  }
+  await checkIssued(d1);
+  return checkIssued;
+}
