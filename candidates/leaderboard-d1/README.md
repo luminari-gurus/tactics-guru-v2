@@ -1,6 +1,6 @@
 # Local D1 standings candidate
 
-Internal profile writes build on #1006 at main `0edb501489596f8e413f053ae1ab39a85ee681c9`.
+Local deletion tests build on #1007 at main `bac9445d76f622445f4347cc16bc53bddafcc241`.
 The [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md)
 describes the larger acceptance gates.
 The Node API remains authoritative. No app imports, release configuration or remote bindings.
@@ -48,9 +48,18 @@ statement. Keeping the same key permits case changes even if an old result
 is now visible. Historical run names and eligibility remain unchanged.
 The check can rank every opened board. Hosted scale and races are untested.
 
-Deletion writes, marker recovery, attempt and evidence scrubbing, creation
-timestamps, identity mapping and session handling remain deferred. The test
-uses a pre-marked deleted row and does not exercise deletion itself.
+`deleteProfile` projects [Node deletion](../../src/server/leaderboard/store.ts)
+onto these local tables. Missing IDs return `undefined`. For an active ID,
+one batch clears run and profile aliases, rejects pending jobs with
+`attemptClosed` and marks the profile deleted. Attempts, scores, completed job
+outcomes and disqualifications remain stored. The profile and its history
+disappear from reads and old alias claims are released. Repeats return the
+original `{ deletedAt }` without changing rows, including after restart.
+
+This is partial deletion parity for fictional records only. The schema lacks
+identity markers and recovery, open attempt status for abandonment, replay
+evidence, checkpoints and leases. Those effects, profile creation timestamps,
+identity mapping and session handling remain deferred.
 
 ## Reproduce from this directory
 

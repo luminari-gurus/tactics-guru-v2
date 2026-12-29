@@ -39,3 +39,22 @@ export async function setAlias(db, { trustedPlayerId }, input, now = Date.now())
     RETURNING id, alias`).bind(alias, trustedPlayerId, key, trustedPlayerId, key,
       now, rankedDungeonV1.scoringVersion, dungeonStandingsLimit, key, trustedPlayerId).first();
 }
+
+// Project only the deletion effects represented in the local read tables.
+// Guard dependent writes before marking the profile so repeats are read-only.
+export async function deleteProfile(db, { trustedPlayerId }, now = Date.now()) {
+  const active = 'SELECT id FROM player_profiles WHERE id = ? AND deleted_at IS NULL';
+  const [, , , profile] = await db.batch([
+    db.prepare(`UPDATE ranked_attempts SET run_alias = NULL
+      WHERE player_id IN (${active})`).bind(trustedPlayerId),
+    db.prepare(`UPDATE ranked_finish_jobs SET status = 'rejected', reason = 'attemptClosed'
+      WHERE status = 'pending' AND run_id IN (
+        SELECT run_id FROM ranked_attempts WHERE player_id IN (${active})
+      )`).bind(trustedPlayerId),
+    db.prepare(`UPDATE player_profiles SET alias = NULL, deleted_at = ?
+      WHERE id = ? AND deleted_at IS NULL`).bind(now, trustedPlayerId),
+    lookup(db, trustedPlayerId),
+  ]);
+  const row = profile.results[0];
+  return row ? { deletedAt: row.deleted_at } : undefined;
+}
