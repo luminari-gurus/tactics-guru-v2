@@ -1,5 +1,5 @@
 // Internal storage only. The caller resolves the player and admission decision.
-const selectAttempt = `SELECT a.run_id AS runId, a.player_id AS playerId, a.seed,
+export const issuedAttempts = `SELECT a.run_id AS runId, a.player_id AS playerId, a.seed,
     a.ruleset_id AS rulesetId, a.status, a.created_at AS createdAt,
     r.id, r.encounter_policy AS encounterPolicy, r.replay_version AS replayVersion,
     r.rules_version AS rulesVersion, r.rng_version AS rngVersion, r.content_version AS contentVersion,
@@ -7,9 +7,11 @@ const selectAttempt = `SELECT a.run_id AS runId, a.player_id AS playerId, a.seed
     r.opens_at AS opensAt, r.closes_at AS closesAt, r.finish_by AS finishBy
   FROM ranked_attempts a JOIN rulesets r ON r.id = a.ruleset_id
   JOIN player_profiles p ON p.id = a.player_id
-  WHERE p.id = ? AND p.deleted_at IS NULL AND a.created_at IS NOT NULL AND r.finish_by IS NOT NULL`;
+  WHERE p.deleted_at IS NULL AND a.created_at IS NOT NULL AND r.finish_by IS NOT NULL`;
 
-function stored(row) {
+const selectAttempt = issuedAttempts + ' AND p.id = ?';
+
+export function stored(row) {
   if (!row) return undefined;
   const { runId, playerId, seed, rulesetId, status, createdAt, ...ruleset } = row;
   if (ruleset.materialLoot === null) delete ruleset.materialLoot;
