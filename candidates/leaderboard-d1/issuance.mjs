@@ -31,8 +31,12 @@ function identity() {
   return { runId: crypto.randomUUID(), seed: crypto.getRandomValues(new Uint32Array(1))[0] };
 }
 
+export function validStartKey(key) {
+  return typeof key === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(key);
+}
+
 export async function startAttempt(db, player, key, { admit, now = Date.now(), generate = identity }) {
-  if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(key)) throw new TypeError('Invalid start request key');
+  if (!validStartKey(key)) throw new TypeError('Invalid start request key');
   if (admit !== true) return getAttemptByStartKey(db, player, key);
   const { trustedPlayerId } = player;
   const { runId, seed } = generate();
