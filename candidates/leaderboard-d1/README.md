@@ -1,15 +1,32 @@
-# Local D1 public standings candidate
+# Local D1 standings candidate
 
-First API increment from main `4c9b6f4e8cd1dca768a173ef08207136c03b8fb4`.
-The [migration plan in draft #1004](https://github.com/luminari-gurus/tactics-guru-v2/blob/1cacec308556e3c4535110bd0f94b919ca66f389/experiments/cloudflare-leaderboard/MIGRATION.md)
-describes the larger acceptance gates. This directory runs independently of that draft.
+Personal reads build on #1005 at main `aac97c3fe61477dadf2d0c2220c90bd0baf17c03`.
+The [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md)
+describes the larger acceptance gates.
 The Node API remains authoritative. No app imports, release configuration or remote bindings.
 
-Only `GET /leaderboard/standings` with optional `?ruleset=id` is implemented.
+Only the HTTP route `GET /leaderboard/standings` with optional `?ruleset=id` is implemented.
 The local harness supplies a D1 binding named DB, an ORIGINS array of exact
 origins and a boolean PUBLIC_READS flag that must be true to serve reads.
 Other methods on this path return 405. All other paths including health,
 accounts, attempts, finishes and replay operations return 404.
+
+## Internal reads
+
+[readProfile and readRecords](personal.mjs) take a local D1 binding and
+`{ trustedPlayerId }` from an already authorized caller. Only the test supplies
+that caller. The Worker does not import this module. Never derive this ID
+from request input. Missing and deleted players return null. Provider lookup,
+revocation, deletion markers and HTTP error selection remain outside this
+interface. The Node session path can create a player, so it is deferred.
+
+The profile returns the current ID and alias. Records use one batch for the
+active profile, newest opened supported board, best and history. [Shared SQL](ranking.mjs)
+ranks eligible bests before filtering by player, without the public cutoff
+or alias tags. History follows the ten latest finish jobs across boards,
+including pending, rejected and disqualified runs, with each attempt’s alias.
+The [additive migration](0002-personal.sql) stores only the extra read fields.
+It cannot process jobs or backfill history from public results alone.
 
 ## Reproduce from this directory
 
@@ -28,16 +45,18 @@ Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
 
 The test bundles the actual [Node handler](../../src/server/leaderboard/api.ts)
 and Worker, uses ephemeral loopback with Worker egress denied, and seeds
-fictional records directly in migrated in-memory Node SQLite and temporary
-local D1. It uses the real RankedStandings reader and stubs only the timing
-observer on the read path. It compares status, JSON and contract headers,
-checks the client validator, and restarts workerd against the same storage.
+fictional records directly in migrated temporary Node SQLite and temporary
+local D1. It compares public HTTP status, JSON and contract headers,
+then calls the internal module from Node using Miniflare’s local D1 binding.
+It compares private results directly with [getPlayer](../../src/server/leaderboard/store.ts)
+and [personal](../../src/server/leaderboard/standings.ts) after the identity boundary,
+checks both client validators, and restarts workerd against the same storage.
 There is no fixture endpoint. The test does not run the production launcher,
 browser, hosted D1, provider, or verifier.
 
 ## Storage and compatibility
 
-The [schema](0001-standings.sql) covers only read dependencies. Each result
+The [public schema](0001-standings.sql) covers only read dependencies. Each result
 references its attempt for player, ruleset and historical alias. Profiles and
 disqualifications determine eligibility at query time. The catalog and ranking
 use the same timestamp and [bound statements](https://developers.cloudflare.com/d1/worker-api/prepared-statements/)
