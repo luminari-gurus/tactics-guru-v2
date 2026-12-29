@@ -1,6 +1,6 @@
 # Local D1 standings candidate
 
-Local admission tests build on #1012 at main `6ee97855d38e588b99b260f409586cf65383a084`.
+Local finish tests build on #1013 at main `c2902babba9bc1a822127bad19540445cfe34aa6`.
 The [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md)
 describes the larger acceptance gates.
 The Node API remains authoritative. No app imports, release configuration or remote bindings.
@@ -57,8 +57,8 @@ disappear from reads and old alias claims are released. Repeats return the
 original `{ deletedAt }` without changing rows, including after restart.
 
 This is partial deletion parity for fictional records only. The schema lacks
-identity markers and recovery, replay
-evidence, checkpoints and leases. Those effects, profile creation timestamps,
+identity markers and recovery, checkpoints and leases. Migration 0006 clears
+pending replay evidence on deletion. Those effects, profile creation timestamps,
 identity mapping and session handling remain deferred.
 
 ## Internal attempt retirement
@@ -96,7 +96,7 @@ the original pins or deadlines.
 `getAttempt` and `getAttemptByStartKey` return the [Node stored shape](../../src/server/leaderboard/store.ts),
 including optional crafting pins. `receipt` reads an existing job independently
 of issuance metadata. No match returns `undefined`. Retirement still returns
-its smaller projection. No operation here creates a finish job.
+its smaller projection. Issuance alone creates no finish job.
 
 Tests share the Node store’s random ID and seed for exact response comparison
 and inject fixed boundary seeds. They exercise the game admission validator
@@ -121,6 +121,34 @@ not call private HTTP routes. The Worker imports none of these operations.
 Profile reads and issuance are separate. Concurrent changes, publication,
 session checks, metrics, HTTP mapping and finish processing remain unverified.
 
+## Internal finish submission
+
+[enqueue](finish.mjs) mirrors [Node storage](../../src/server/leaderboard/finishJobs.ts)
+for a resolved active player. Supply the original size-checked text and any
+preparation error. The caller still owns the 256 KiB input limit and replay
+validation. The Worker does not import this module.
+
+One batch expires pending evidence, conditionally inserts and reads back the
+receipt. Only a new job needs a fully issued open attempt within
+`[createdAt, finishBy)`, successful preparation and fewer than four pending
+jobs for that player. Identical UTF-8 bytes recover the retained status even
+after cutoff. Changed bytes return `submissionConflict`. [Migration 0006](0006-finish.sql)
+leaves old projections without digests readable but unable to match a retry.
+Reconcile those records before import.
+
+Seven days from original receipt, explicit expiry or the next enqueue rejects
+pending jobs with `evidenceExpired`. Expiry, retirement and deletion clear
+pending replay text while retaining the digest and receipt time. Receipt reads
+alone do not run expiry. No scheduler runs here.
+
+[Finish tests](finish.test.mjs) use only local bindings and Node SQLite.
+They discard the 6499 response, restart both stores and compare retries at
+6500 and later with an unseen submission at cutoff. They check one job and
+zero results, unchanged issuance, rejected receipts and full-sized synthetic
+UTF-8 storage. The payload is not a verifier fixture. Terminal verification,
+leases, 256 KiB checkpoints, exactly-once result and reward evidence, and
+hosted concurrency remain future checkpoints.
+
 ## Reproduce from this directory
 
 Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
@@ -132,11 +160,13 @@ Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
   export MF_ROOT="$(mktemp -d)"
   trap 'rm -rf "$MF_ROOT"' EXIT
   npm install --offline --prefix "$MF_ROOT" --no-save --no-audit --no-fund miniflare@4.20260730.0 esbuild@0.28.2
+  node --test finish.test.mjs
+  # Separate existing public standings and lifecycle suite
   node --test parity.test.mjs
 )
 ```
 
-The test bundles the actual [Node handler](../../src/server/leaderboard/api.ts)
+The standings suite bundles the actual [Node handler](../../src/server/leaderboard/api.ts)
 and Worker, uses ephemeral loopback with Worker egress denied, and seeds
 fictional records directly in migrated temporary Node SQLite and temporary
 local D1. It compares public HTTP status, JSON and contract headers,
