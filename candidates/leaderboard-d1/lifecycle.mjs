@@ -40,12 +40,33 @@ export async function setAlias(db, { trustedPlayerId }, input, now = Date.now())
       now, rankedDungeonV1.scoringVersion, dungeonStandingsLimit, key, trustedPlayerId).first();
 }
 
+// Internal projection of LeaderboardStore.retireAttempt. The last read also
+// handles retries where the attempt was already retired with the same status.
+export async function retireAttempt(db, { trustedPlayerId }, runId, status) {
+  if (status !== 'abandoned' && status !== 'replaced') throw new TypeError('Invalid retirement status');
+  const owned = `player_id = ? AND run_id = ?
+    AND EXISTS (SELECT 1 FROM player_profiles WHERE id = player_id AND deleted_at IS NULL)`;
+  const retired = `SELECT run_id AS runId, player_id AS playerId, ruleset_id AS rulesetId, status
+    FROM ranked_attempts WHERE ${owned} AND status = ?`;
+  const [, , attempt] = await db.batch([
+    db.prepare(`UPDATE ranked_attempts SET status = ? WHERE ${owned} AND status = 'open'`)
+      .bind(status, trustedPlayerId, runId),
+    db.prepare(`UPDATE ranked_finish_jobs SET status = 'rejected', reason = 'attemptClosed'
+      WHERE status = 'pending' AND run_id IN (
+        SELECT run_id FROM ranked_attempts WHERE ${owned} AND status = ?
+      )`).bind(trustedPlayerId, runId, status),
+    db.prepare(retired).bind(trustedPlayerId, runId, status),
+  ]);
+  return attempt.results[0];
+}
+
 // Project only the deletion effects represented in the local read tables.
 // Guard dependent writes before marking the profile so repeats are read-only.
 export async function deleteProfile(db, { trustedPlayerId }, now = Date.now()) {
   const active = 'SELECT id FROM player_profiles WHERE id = ? AND deleted_at IS NULL';
   const [, , , profile] = await db.batch([
-    db.prepare(`UPDATE ranked_attempts SET run_alias = NULL
+    db.prepare(`UPDATE ranked_attempts SET run_alias = NULL,
+        status = CASE WHEN status = 'open' THEN 'abandoned' ELSE status END
       WHERE player_id IN (${active})`).bind(trustedPlayerId),
     db.prepare(`UPDATE ranked_finish_jobs SET status = 'rejected', reason = 'attemptClosed'
       WHERE status = 'pending' AND run_id IN (

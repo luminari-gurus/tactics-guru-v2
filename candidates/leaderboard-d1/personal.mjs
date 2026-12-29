@@ -5,7 +5,7 @@ import { current, personalBest } from './ranking.mjs';
 const profile = 'SELECT id, alias FROM player_profiles WHERE id = ? AND deleted_at IS NULL';
 const history = `SELECT run_id AS runId, ruleset_id AS rulesetId, run_alias AS alias,
     received_at AS receivedAt, reason, floors_cleared AS floorsCleared, battles_won AS battlesWon,
-    CASE WHEN disqualified_at IS NULL THEN status ELSE 'disqualified' END AS status
+    CASE WHEN disqualified_at IS NULL THEN ranked_finish_jobs.status ELSE 'disqualified' END AS status
   FROM ranked_attempts
   JOIN ranked_finish_jobs USING (run_id)
   JOIN player_profiles ON player_profiles.id = player_id

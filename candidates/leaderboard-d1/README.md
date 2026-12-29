@@ -1,6 +1,6 @@
 # Local D1 standings candidate
 
-Local deletion tests build on #1007 at main `bac9445d76f622445f4347cc16bc53bddafcc241`.
+Local retirement tests build on #1008 and #998 at main `ed341653f541ddd71759e5a749340fcffe0c8225`.
 The [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md)
 describes the larger acceptance gates.
 The Node API remains authoritative. No app imports, release configuration or remote bindings.
@@ -50,16 +50,35 @@ The check can rank every opened board. Hosted scale and races are untested.
 
 `deleteProfile` projects [Node deletion](../../src/server/leaderboard/store.ts)
 onto these local tables. Missing IDs return `undefined`. For an active ID,
-one batch clears run and profile aliases, rejects pending jobs with
+one batch clears run and profile aliases, abandons open attempts, rejects pending jobs with
 `attemptClosed` and marks the profile deleted. Attempts, scores, completed job
 outcomes and disqualifications remain stored. The profile and its history
 disappear from reads and old alias claims are released. Repeats return the
 original `{ deletedAt }` without changing rows, including after restart.
 
 This is partial deletion parity for fictional records only. The schema lacks
-identity markers and recovery, open attempt status for abandonment, replay
+identity markers and recovery, replay
 evidence, checkpoints and leases. Those effects, profile creation timestamps,
 identity mapping and session handling remain deferred.
+
+## Internal attempt retirement
+
+[Migration 0004](0004-attempts.sql) adds Node’s attempt states. Earlier read
+rows retain NULL until reconciled with the source. Neither retirement nor
+profile deletion infers an open state from a missing result or receipt.
+
+For an active trusted player, `retireAttempt(db, { trustedPlayerId }, runId, status)`
+accepts `abandoned` or `replaced`. One batch changes only an open attempt,
+rejects its pending receipt with `attemptClosed` and returns the retained
+`{ runId, playerId, rulesetId, status }` projection. The same retirement
+returns the same projection again. A missing or conflicting state returns
+`undefined`. Retirement preserves historical aliases, receipt times, terminal
+outcomes and scores. It creates no receipt. Compare [Node retirement](../../src/server/leaderboard/store.ts)
+and [finish jobs](../../src/server/leaderboard/finishJobs.ts).
+
+The fixtures supply existing attempts. Admission, seed and ruleset pin storage,
+full attempt responses, replay cleanup and lease handling remain separate work.
+The Worker exposes no retirement route.
 
 ## Reproduce from this directory
 
@@ -113,7 +132,7 @@ data changes or make stale SQLite safe.
 1. Preserve existing verified sessions, ownership, revocation, profile and
    alias history, deletion, personal records and moderation. Prove identity
    hosting and recovery independent of the VPS. Then port attempt admission,
-   rollover, retirement and finish retries/conflicts with atomic race tests.
+   rollover, full retirement and finish retries/conflicts with atomic race tests.
 2. Port replay verification and durable dispatch with managed queues and
    scheduled recovery, expiry and backlog checks. Prove checkpoint compatibility,
    lease fencing and exactly-once results and rewards under repeated delivery.
