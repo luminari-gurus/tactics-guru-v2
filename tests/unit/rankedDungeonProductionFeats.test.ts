@@ -7,7 +7,7 @@ import { dungeonBattle, freshRankedDungeon } from '../../src/domain/dungeon';
 import { playProductionCombat, decodeProductionFeatReplay, reduceProductionFeats, replayProductionFeats } from '../../src/domain/rankedProductionFeatReplay';
 import vault from '../fixtures/replays/ranked-dungeon-v2-vault.json';
 import skip from '../fixtures/replays/ranked-dungeon-v2-skip.json';
-import { assert, expect, it } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import { CLASS_FEAT_CANDIDATE_VERSION, CLASS_FEAT_TIERS, classFeatCandidates } from '../../src/content/classFeatCandidates';
 import { HERO_IDS } from '../../src/content/constants';
 import { progressHero } from '../../src/domain/progression';
@@ -35,9 +35,9 @@ const progression = hashJson({
     .map(({ id, heroId, tier }) => ({ id, heroId, tier })),
 });
 
-it('pins v2 plus the qualified recipes and full XP curve independently of the private issuer', () => {
+it('pins the dormant v3 successor to published v2 plus the qualified recipes and full XP curve independently of the private issuer', () => {
   expect(pins).toEqual({
-    ...rankedDungeonV2, id: 'ranked-dungeon-production-feats-l10-v2', replayVersion: 3,
+    ...rankedDungeonV2, id: 'ranked-dungeon-production-feats-l10-v3', replayVersion: 3,
     rulesVersion: RULES_VERSION, rngVersion: RNG_VERSION,
     contentVersion: hashJson({ dungeonIdentity, progression: HERO_PROGRESSION }),
     mechanicsVersion: CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID, progressionVersion: progression,
@@ -113,6 +113,38 @@ const record = (inputs: unknown[], fixture = vault) => JSON.stringify({
 });
 const fighter = { type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: 'class-feat:fighter:taunt' } as const;
 const play = (inputs: unknown[]) => replayProductionFeats(record(inputs), window, 3);
+
+it('rejects the earlier dormant 600 XP identity in both formats', () => {
+  const previousId = 'ranked-dungeon-production-feats-l10-v2';
+  const previous = { ...JSON.parse(record([])), rulesetId: previousId };
+  expect(decodeProductionFeatReplay(JSON.stringify(previous), window, 3)).toBeNull();
+
+  const ready = play([])!;
+  const body = JSON.parse(encodeProductionWorld(ready.dungeon, ready.party)!);
+  delete body.digest;
+  body.pins.id = previousId;
+  expect(decodeProductionWorld(canonical({ ...body, digest: hashJson(body) }))).toBeNull();
+});
+
+it('rejects matching recordings and checkpoints when the running mechanics change', async () => {
+  const ready = play([])!;
+  const text = encodeProductionWorld(ready.dungeon, ready.party)!;
+  expect(decodeProductionWorld(text)?.boundary).toBe('ready');
+  vi.resetModules();
+  vi.doMock(import('../../src/domain/classFeatL10PlaytestProjection'), async original => ({
+    ...await original(), CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID: 'changed',
+  }));
+  try {
+    const replayReader = await import('../../src/domain/rankedProductionFeatReplay');
+    const codec = await import('../../src/domain/rankedProductionSave');
+    expect(replayReader.decodeProductionFeatReplay(record([]), window, 3)).toBeNull();
+    expect(codec.decodeProductionWorld(text)).toBeNull();
+    expect(codec.encodeProductionWorld(ready.dungeon, ready.party)).toBeNull();
+  } finally {
+    vi.doUnmock(import('../../src/domain/classFeatL10PlaytestProjection'));
+    vi.resetModules();
+  }
+});
 
 it('counts choices alongside individual steps and accepts deferred play only until finishBy', () => {
   const cells = Array(rankedDungeonReplayLimits.inputs - 1).fill(1);

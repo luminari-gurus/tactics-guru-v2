@@ -1,13 +1,8 @@
-import { CLASS_FEAT_CANDIDATE_VERSION, CLASS_FEAT_TIERS, classFeatCandidates } from '../content/classFeatCandidates';
+import { CLASS_FEAT_TIERS } from '../content/classFeatCandidates';
 import { HERO_IDS } from '../content/constants';
-import { dungeonIdentity } from '../content/dungeon';
-import { HERO_PROGRESSION } from '../content/progression';
-import { CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID } from './classFeatL10PlaytestProjection';
-import { L10_OFFER_CEILING, qualifiedL10Ids } from './classFeatL10Qualification';
-import { CLASS_FEAT_MAX_XP, CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS,
-  freshClassFeatLedger, type ClassFeatLedger } from './classFeatProgression';
-import { RNG_VERSION, RULES_VERSION } from './constants';
-import { hashJson } from './contentIdentity';
+import { qualifiedL10Ids } from './classFeatL10Qualification';
+import { freshClassFeatLedger, type ClassFeatLedger } from './classFeatProgression';
+import { productionBuildMatches, productionFeatVersions as expected } from './rankedProductionBuild';
 import { dungeonBoundary, dungeonItemWith, freshRankedDungeon, preservesHealingLimits, settleLostDungeonEncounterWith,
   settleWonDungeonEncounterWith, type DungeonResult, type DungeonState } from './dungeon';
 import { settleDraughts } from './items';
@@ -18,24 +13,6 @@ import { utf8Bytes } from './dungeonSaveEnvelope';
 import { rankedDungeonProductionFeats as pins, type RankedFeatDecision, type RankedProductionFeatReplay } from './rankedDungeonProductionFeats';
 import { advanceReplayCombat, rankedDungeonReplayLimits as limits, type RankedDungeonReplayProgress } from './rankedDungeonReplay';
 import { hasShape, isDenseArray, isPlainRecord } from './validation';
-
-const progression = hashJson({
-  version: CLASS_FEAT_PROGRESSION_VERSION, thresholds: CLASS_FEAT_XP_THRESHOLDS, maxXp: CLASS_FEAT_MAX_XP,
-  awards: HERO_PROGRESSION.awards, hpPerLevel: HERO_PROGRESSION.hpPerLevel, heroes: HERO_IDS,
-  candidates: CLASS_FEAT_CANDIDATE_VERSION, ceiling: L10_OFFER_CEILING,
-  tiers: CLASS_FEAT_TIERS.filter(tier => tier <= L10_OFFER_CEILING),
-  options: classFeatCandidates.filter(candidate => qualifiedL10Ids.some(id => id === candidate.id))
-    .map(({ id, heroId, tier }) => ({ id, heroId, tier })),
-});
-
-const built = {
-  rules: RULES_VERSION, rng: RNG_VERSION, content: hashJson({ dungeonIdentity, progression: HERO_PROGRESSION }),
-  mechanics: CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID, progression,
-};
-const expected = {
-  rules: pins.rulesVersion, rng: pins.rngVersion, content: pins.contentVersion,
-  mechanics: pins.mechanicsVersion, progression: pins.progressionVersion,
-};
 
 interface ReplayWindow {
   readonly runId: string;
@@ -65,8 +42,8 @@ export function decodeProductionFeatReplay(text: string, window: ReplayWindow, n
       data.version !== pins.replayVersion || data.rulesetId !== pins.id || data.encounterPolicy !== pins.encounterPolicy ||
       data.runId !== runId || data.seed !== seed || !isDenseArray(data.inputs, limits.inputs)) return null;
   const versions = data.versions;
-  if (!hasShape(versions, Object.keys(expected)) || Object.entries(expected).some(([key, pin]) =>
-      versions[key] !== pin || built[key as keyof typeof built] !== pin)) return null;
+  if (!productionBuildMatches || !hasShape(versions, Object.keys(expected)) ||
+      Object.entries(expected).some(([key, pin]) => versions[key] !== pin)) return null;
 
   let count = 0;
   for (const group of data.inputs) {

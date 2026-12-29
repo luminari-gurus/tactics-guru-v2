@@ -7,6 +7,7 @@ import { DUNGEON_SAVE_MAX_BYTES, utf8Bytes } from './dungeonSaveEnvelope';
 import { movableExploration } from './exploration';
 import { rankedFloorLimit } from './rankedDungeonAdmission';
 import { rankedDungeonProductionFeats as pins, readRankedDungeonProductionFeats } from './rankedDungeonProductionFeats';
+import { productionBuildMatches } from './rankedProductionBuild';
 import { productionEncounterVersion, productionRoster, projectProductionEncounter } from './rankedProductionEncounter';
 import { dungeonProgressStats } from './runStats';
 import { hasShape, isDenseArray, isPlainRecord } from './validation';
@@ -78,6 +79,7 @@ function boundary(state: DungeonState) {
 // A reconstruction checkpoint, never evidence of earned XP or a ranked submission.
 // Persist only hero rows and ledgers. Rebuild all grants and profiles on read.
 function encodeChecked(state: DungeonState, party: Party) {
+  if (!productionBuildMatches) return null;
   try {
     const checked = readWorld(state, party);
     if (!checked.ok) return null;
@@ -102,7 +104,7 @@ export function encodeProductionWorld(state: DungeonState, party: Party): string
 }
 
 export function decodeProductionWorld(text: string) {
-  if (typeof text !== 'string' || text.length > DUNGEON_SAVE_MAX_BYTES || utf8Bytes(text) > DUNGEON_SAVE_MAX_BYTES) return null;
+  if (!productionBuildMatches || typeof text !== 'string' || text.length > DUNGEON_SAVE_MAX_BYTES || utf8Bytes(text) > DUNGEON_SAVE_MAX_BYTES) return null;
   try {
     const data: unknown = JSON.parse(text);
     if (!hasShape(data, ['kind','format','pins','encounter','boundary','party','world','digest']) ||
