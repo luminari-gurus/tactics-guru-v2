@@ -9,6 +9,7 @@ import { rankedDungeonFixture, rankedDungeonFixtureAttempt } from '../../tests/f
 import { rankedDungeonLongFixture } from '../../tests/fixtures/replays/rankedDungeonLongFixture.ts';
 import { verifyRankedDungeonReplay, rankedDungeonReplayLimits } from '../../src/domain/rankedDungeonReplay.ts';
 import { createRankedDungeonVerificationWorker, rankedDungeonCheckpointLimits } from '../../src/server/rankedDungeonVerification.ts';
+import { surveyReplay } from './survey.ts';
 import { schema, enqueue, dispatch, claim, commit } from './dispatch.mjs';
 
 const { Miniflare } = createRequire(join(process.env.MF_ROOT, 'package.json'))('miniflare');
@@ -28,6 +29,21 @@ async function runtime(dir, run) {
 
 test('recover missed dispatch, resume and commit once despite duplicate deliveries', async t => {
   const { replay } = rankedDungeonLongFixture(2000);
+  await restartWitness(t, replay, {
+    score: { battlesWon: 9, floorsCleared: 3 },
+    replayBytes: 140725, messageBytes: 34, peakBytes: 33875, restart: 1, sliceLimit: 250,
+  });
+});
+
+test('reopen and reclaim a signed checkpoint larger than 128 KiB', async t => {
+  await restartWitness(t, surveyReplay(), {
+    score: { battlesWon: 31, floorsCleared: 9 },
+    replayBytes: 204845, messageBytes: 31, peakBytes: 152848, restart: 259, restartBytes: 131730, sliceLimit: 275,
+    stateHash: 'sha256:aa333991b9e91536c8a70a02c80a1ba7041f125716059cdb29b1d2cf01d5f87e',
+  });
+});
+
+async function restartWitness(t, replay, fixture) {
   // Preserve every recorded step, including legal backtracking, in its own group.
   const text = JSON.stringify({ ...replay, inputs: replay.inputs.flatMap(group =>
     group.type === 'walk' ? group.cells.map(cell => ({ type: 'walk', cells: [cell] })) : [group]) });
@@ -35,7 +51,9 @@ test('recover missed dispatch, resume and commit once despite duplicate deliveri
   const attempt = { runId, seed, rulesetId, playerId: 'fixture', status: 'open' };
   const expected = verifyRankedDungeonReplay(text, attempt, attempt.playerId);
   assert.equal(expected.ok, true);
-  assert.deepEqual(expected.score, { battlesWon: 9, floorsCleared: 3 });
+  assert.deepEqual(expected.score, fixture.score);
+  if (fixture.stateHash) assert.equal(expected.stateHash, fixture.stateHash);
+  assert.equal(Buffer.byteLength(text), fixture.replayBytes);
   assert.equal(rankedDungeonReplayLimits.bytes, 262144);
   assert.equal(rankedDungeonCheckpointLimits.bytes, 262144);
   assert.ok(Buffer.byteLength(text) > 131072 && Buffer.byteLength(text) <= 262144);
@@ -47,6 +65,7 @@ test('recover missed dispatch, resume and commit once despite duplicate deliveri
   const verified = { runId, status: 'verified' };
   const message = JSON.stringify({ runId });
   assert.ok(Buffer.byteLength(message) <= 76);
+  assert.equal(Buffer.byteLength(message), fixture.messageBytes);
   let now = 1, peak = 0, slices = 0;
   async function delivery(db) {
     const sent = [];
@@ -82,14 +101,28 @@ test('recover missed dispatch, resume and commit once despite duplicate deliveri
     const duplicate = await delivery(db);
     const [a, b] = await Promise.all([claim(db, first, now), claim(db, duplicate, now)]);
     assert.equal([a, b].filter(Boolean).length, 1);
-    const lease = a ?? b;
+    let lease = a ?? b;
     await assert.rejects(commit(db, lease, { status: 'pending', checkpoint: tooLarge }, now), /Evidence too large/);
-    const output = processSlice(createRankedDungeonVerificationWorker(key), lease);
+    const verify = createRankedDungeonVerificationWorker(key);
+    while (slices < fixture.restart - 1) {
+      const step = processSlice(verify, lease);
+      assert.equal(step.status, 'pending');
+      assert.equal(await commit(db, lease, step, now), true);
+      lease = await claim(db, await delivery(db), now);
+    }
+    assert.ok(peak <= 131072);
+    const output = processSlice(verify, lease);
     assert.equal(output.status, 'pending');
     assert.equal(await commit(db, lease, output, now), true);
     assert.equal(await commit(db, lease, output, now), false);
     abandoned = await claim(db, await delivery(db), now);
     assert.ok(abandoned.checkpoint === output.checkpoint);
+    assert.equal(abandoned.revision, fixture.restart);
+    if (fixture.restartBytes) {
+      assert.equal(Buffer.byteLength(abandoned.checkpoint), fixture.restartBytes);
+      assert.ok(Buffer.byteLength(abandoned.checkpoint) > 131072);
+      assert.ok(Buffer.byteLength(abandoned.checkpoint) <= rankedDungeonCheckpointLimits.bytes);
+    }
   });
 
   await runtime(dir, async db => {
@@ -103,12 +136,13 @@ test('recover missed dispatch, resume and commit once despite duplicate deliveri
     const reclaimed = await claim(db, await delivery(db), now);
     assert.notEqual(reclaimed.leaseId, abandoned.leaseId);
     assert.equal(reclaimed.revision, abandoned.revision);
+    assert.ok(reclaimed.checkpoint === abandoned.checkpoint);
     const resumed = processSlice(verify, reclaimed);
     assert.ok(stale.checkpoint === resumed.checkpoint);
     assert.equal(await commit(db, abandoned, stale, now), false);
     assert.equal(await commit(db, reclaimed, resumed, now), true);
     for (;;) {
-      assert.ok(slices < 250);
+      assert.ok(slices < fixture.sliceLimit);
       const lease = await claim(db, await delivery(db), now);
       const output = processSlice(verify, lease);
       if (output.status === 'complete') {
@@ -136,9 +170,11 @@ test('recover missed dispatch, resume and commit once despite duplicate deliveri
     assert.deepEqual(results, [{ ...verified, rulesetId, revision: slices, replay: null, checkpoint: null,
       result: JSON.stringify({ score: expected.score, stateHash: expected.stateHash }) }]);
   });
-  t.diagnostic(JSON.stringify({ replayBytes: Buffer.byteLength(text), peakCheckpointBytes: peak,
+  assert.equal(peak, fixture.peakBytes);
+  t.diagnostic(JSON.stringify({ restart: fixture.restart, restartBytes: Buffer.byteLength(abandoned.checkpoint),
+    replayBytes: Buffer.byteLength(text), peakCheckpointBytes: peak,
     messageBytes: Buffer.byteLength(message), slices }));
-});
+}
 
 test('a failed send leaves its job retryable while a later reference settles first', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'fictional-pair-'));

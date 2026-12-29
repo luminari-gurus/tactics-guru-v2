@@ -85,8 +85,32 @@ resumed from D1 with an ephemeral in-memory test key. Across 194 committed
 slices the largest signed checkpoint measured 33,875 bytes. Reclaim at the
 last slice, stale commits and post-restart redelivery left one verified row
 on the original ruleset matching uninterrupted verification (three floors,
-nine battles and identical state hash). This leaves the [large checkpoint and
-reward acceptance test](MIGRATION.md) open.
+nine battles and identical state hash).
+
+### Large signed checkpoint
+
+The [survey fixture](survey.ts) uses the existing ranked v3 rules with
+fictional seed 1761. It records legal movement, combat, reloads and item
+choices. Opening waits let enemies approach. After clearing floors 4–7,
+the party walks alternating rows of each arena, adding distinct visited
+and revealed cells to the retained floor history. The same single-step
+walk grouping produced a 204,845-byte replay and a 31-byte run ID message.
+
+The first signed checkpoint above 131,072 bytes measured 131,730 bytes
+at revision 259. The test commits it, claims the next slice and disposes
+Miniflare. After reopening the same D1 directory, it checks that only an
+expired lease can be reclaimed and the returned checkpoint matches byte
+for byte. A fresh Node verifier uses the same ephemeral key. The peak was
+152,848 bytes across 275 committed slices. Uninterrupted and resumed
+verification agreed on the complete result, including nine cleared floors,
+31 wins and the terminal state hash. A final restart and duplicate delivery
+left one verified row with the pinned ruleset, score and hash, and cleared
+both evidence fields.
+
+These measurements use the existing replay verifier on base
+`c3049d6a075518bf09b0e326a8fe49344bbd2575`. They establish a reachable
+size, not a maximum. The [migration plan](MIGRATION.md) tracks the remaining
+hosted transport, candidate verifier and reward checks.
 
 ## Local measurements
 
