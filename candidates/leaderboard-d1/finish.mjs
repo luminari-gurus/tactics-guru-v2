@@ -3,7 +3,7 @@
 const maxEvidenceAge = 7 * 24 * 60 * 60_000;
 const maxPendingPerPlayer = 4;
 
-function expiry(db, now) {
+export function expiry(db, now) {
   return db.prepare(`UPDATE ranked_finish_jobs SET status = 'rejected', reason = 'evidenceExpired'
     WHERE status = 'pending' AND received_at <= ?`).bind(now - maxEvidenceAge);
 }

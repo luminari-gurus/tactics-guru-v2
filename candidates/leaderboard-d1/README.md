@@ -1,6 +1,6 @@
 # Local D1 standings candidate
 
-Local finish tests build on #1013 at main `c2902babba9bc1a822127bad19540445cfe34aa6`.
+Local finish tests build on #1014 at main `1fe43179b7aa713200aa59d5c943e0769befea91`.
 The [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md)
 describes the larger acceptance gates.
 The Node API remains authoritative. No app imports, release configuration or remote bindings.
@@ -57,8 +57,8 @@ disappear from reads and old alias claims are released. Repeats return the
 original `{ deletedAt }` without changing rows, including after restart.
 
 This is partial deletion parity for fictional records only. The schema lacks
-identity markers and recovery, checkpoints and leases. Migration 0006 clears
-pending replay evidence on deletion. Those effects, profile creation timestamps,
+identity markers and recovery. Migrations 0006 and 0007 clear pending replay,
+checkpoint and lease on deletion. Profile creation timestamps,
 identity mapping and session handling remain deferred.
 
 ## Internal attempt retirement
@@ -119,7 +119,7 @@ The tests use fixed clocks, compare directly with Node SQLite for storage and
 eligibility, and assert handler error names from explicit examples. They do
 not call private HTTP routes. The Worker imports none of these operations.
 Profile reads and issuance are separate. Concurrent changes, publication,
-session checks, metrics, HTTP mapping and finish processing remain unverified.
+session checks, metrics and HTTP mapping remain unverified.
 
 ## Internal finish submission
 
@@ -145,9 +145,38 @@ alone do not run expiry. No scheduler runs here.
 They discard the 6499 response, restart both stores and compare retries at
 6500 and later with an unseen submission at cutoff. They check one job and
 zero results, unchanged issuance, rejected receipts and full-sized synthetic
-UTF-8 storage. The payload is not a verifier fixture. Terminal verification,
-leases, 256 KiB checkpoints, exactly-once result and reward evidence, and
-hosted concurrency remain future checkpoints.
+UTF-8 storage. The payload is not a verifier fixture.
+
+## Internal ordinary job processing
+
+[Migration 0007](0007-processing.sql) starts existing submissions at revision
+zero. Historical receipts without replay bytes and digest remain unclaimable.
+Older results retain a null state hash. [Processing](processing.mjs) has no
+HTTP or queue caller. It accepts trusted fictional verifier outputs.
+
+`claim` selects the oldest eligible submission by receipt time then run ID,
+excluding the separate feat fixture. The same batch reads the original
+issued attempt and immutable board pins. At 60 seconds another claim can
+replace the lease ID without advancing the revision. Candidate-only `renew`
+extends a live matching lease to 60 seconds from the supplied clock. The Node
+reference has no renewal method. Neither operation resets evidence age.
+
+`complete` requires an open attempt, pending job, matching revision and live
+lease ID. A checkpoint increments the revision and releases the lease.
+A terminal output also finishes the attempt and clears evidence. Each
+terminal call generates a fresh settlement ID. Only a winning update stores
+it, and both dependent writes require that exact ID in the same batch.
+Verified results reference the original attempt for player and board.
+Rejection produces no score. Expiry, retirement and deletion discard leased
+progress without settling a result.
+
+The local tests reopen both stores across lease, checkpoint and lost terminal
+acknowledgment boundaries. They compare same-revision reclaim and late writes,
+then one result on the original board after a successor opens. Replay and
+checkpoint each reach 256 KiB of synthetic UTF-8 text. The next proof needs
+valid verifier evidence, compact job-ID dispatch, repeated delivery and
+reward reconciliation as described in the migration plan. Signing, replay
+execution, scheduled recovery and hosted concurrency remain untested.
 
 ## Reproduce from this directory
 
