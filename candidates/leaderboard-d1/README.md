@@ -1,6 +1,6 @@
 # Local D1 standings candidate
 
-Personal reads build on #1005 at main `aac97c3fe61477dadf2d0c2220c90bd0baf17c03`.
+Internal profile writes build on #1006 at main `0edb501489596f8e413f053ae1ab39a85ee681c9`.
 The [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md)
 describes the larger acceptance gates.
 The Node API remains authoritative. No app imports, release configuration or remote bindings.
@@ -18,7 +18,7 @@ accounts, attempts, finishes and replay operations return 404.
 that caller. The Worker does not import this module. Never derive this ID
 from request input. Missing and deleted players return null. Provider lookup,
 revocation, deletion markers and HTTP error selection remain outside this
-interface. The Node session path can create a player, so it is deferred.
+interface.
 
 The profile returns the current ID and alias. Records use one batch for the
 active profile, newest opened supported board, best and history. [Shared SQL](ranking.mjs)
@@ -27,6 +27,30 @@ or alias tags. History follows the ten latest finish jobs across boards,
 including pending, rejected and disqualified runs, with each attempt’s alias.
 The [additive migration](0002-personal.sql) stores only the extra read fields.
 It cannot process jobs or backfill history from public results alone.
+
+## Internal profile lifecycle
+
+[Lifecycle operations](lifecycle.mjs) use the same trusted ID boundary and
+have no HTTP caller. `profileState` reads an active profile or returns
+`missing` or `deleted`. Only `ensureProfile` creates a missing row. Its batch
+preserves existing aliases and returns `deleted` for a retained tombstone.
+The caller must supply the same stable ID on every use. Node generates that
+ID in the fictional reference store. This projection cannot detect a deleted
+identity with no retained row or a remapped ID.
+
+After checking active state, call `setAlias` with the proposed display name.
+It uses [Node normalization](../../src/server/leaderboard/alias.ts), returns
+validation errors unchanged, and returns the updated profile or null if the
+conditional update matched no row. The [unique index](0003-alias.sql) uses
+ASCII case folding for normalized names. A new claim checks other profiles
+and other players’ public bests across opened supported boards in the same
+statement. Keeping the same key permits case changes even if an old result
+is now visible. Historical run names and eligibility remain unchanged.
+The check can rank every opened board. Hosted scale and races are untested.
+
+Deletion writes, marker recovery, attempt and evidence scrubbing, creation
+timestamps, identity mapping and session handling remain deferred. The test
+uses a pre-marked deleted row and does not exercise deletion itself.
 
 ## Reproduce from this directory
 

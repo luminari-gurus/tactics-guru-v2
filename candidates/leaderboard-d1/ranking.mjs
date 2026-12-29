@@ -22,5 +22,12 @@ const ranked = board => `WITH eligible AS (
 const fields = `run_alias AS alias, rank,
   floors_cleared AS floorsCleared, battles_won AS battlesWon`;
 const selected = `${available} AND (? IS NULL OR id = ?) ${order} LIMIT 1`;
-export const standings = `${ranked(selected)} SELECT player_id, ${fields} FROM ranked ORDER BY ${displayOrder} LIMIT ?`;
+const publicRows = board => `${ranked(board)} SELECT player_id, ${fields} FROM ranked ORDER BY ${displayOrder} LIMIT ?`;
+export const standings = publicRows(selected);
+
+// Check ownership after the public cutoff, including previously opened boards.
+export const otherPublicAlias = `SELECT 1 FROM rulesets board
+  WHERE board.opens_at <= ? AND board.scoring_version = ?
+    AND EXISTS (SELECT 1 FROM (${publicRows('board.id')})
+      WHERE alias = ? COLLATE NOCASE AND player_id <> ?)`;
 export const personalBest = `${ranked(current)} SELECT ${fields} FROM ranked WHERE player_id = ?`;

@@ -9,6 +9,8 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { isDungeonStandings, isPersonalDungeonRecords } from '../../src/domain/rankedDungeonStandings.ts';
 import { rankedDungeonV1 } from '../../src/domain/rankedDungeonVersions.ts';
+import { normalizeAlias } from '../../src/server/leaderboard/alias.ts';
+import { ensureProfile, profileState, setAlias } from './lifecycle.mjs';
 import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
 import { readProfile, readRecords } from './personal.mjs';
 
@@ -18,7 +20,7 @@ const { build } = local('esbuild');
 const origin = 'https://game.invalid';
 const path = '/leaderboard/standings';
 
-test('D1 matches Node public HTTP and internal profile and personal reads', async t => {
+test('D1 matches Node public HTTP and internal profile lifecycle and personal reads', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'standings-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const api = join(dir, 'api.mjs');
@@ -176,10 +178,53 @@ test('D1 matches Node public HTTP and internal profile and personal reads', asyn
   }
   db.prepare("UPDATE player_profiles SET alias = 'Now', alias_key = 'now' WHERE id = 'one'").run();
   await d1.prepare("UPDATE player_profiles SET alias = 'Now' WHERE id = 'one'").run();
+  await migrateD1('./0003-alias.sql');
+  const trusted = trustedPlayerId => ({ trustedPlayerId });
+  async function rename(id, input, expected, now = 200) {
+    const value = normalizeAlias(input);
+    const reference = typeof value === 'string' ? value : store.setAlias(id, value.alias, value.key, now);
+    const actual = await setAlias(d1, trusted(id), input, now);
+    assert.deepEqual(actual, typeof reference === 'object' ? { ...reference } : reference ?? null);
+    assert.deepEqual(actual, expected);
+  }
+  await rename('missing', 'Sun Bird', null);
+  assert.equal(await profileState(d1, trusted('missing')), 'missing');
+  // Use the reference's generated fictional ID as the already resolved D1 ID.
+  assert.equal(store.getPlayer('fictional', 'new'), undefined);
+  const id = store.ensurePlayer('fictional', 'new');
+  const fresh = trusted(id);
+  assert.equal(await profileState(d1, fresh), 'missing');
+  async function repeatFirstUse() {
+    assert.equal(store.ensurePlayer('fictional', 'new'), id);
+    const expected = { ...store.getPlayer('fictional', 'new') };
+    assert.deepEqual(await ensureProfile(d1, fresh), expected);
+    assert.deepEqual(await profileState(d1, fresh), expected);
+    assert.deepEqual(await readProfile(d1, fresh), expected);
+  }
+  await repeatFirstUse();
+  await rename(id, '  Ｓun   Bird ', { id, alias: 'Sun Bird' });
+  await rename(id, 'Sun Bird', { id, alias: 'Sun Bird' });
+  await rename(id, 'SUN BIRD', { id, alias: 'SUN BIRD' });
+  await rename(id, 'x', 'invalidAlias');
+  await rename(id, 'Guest', 'reservedAlias');
+  await rename(id, 'NOW', null);
+  await rename(id, 'FIRST', null); // archived board
+  await rename(id, 'dELTa', null);
+  await repeatFirstUse();
+  await rename('two', 'sun bird', null);
+  await rename(id, 'Delta', { id, alias: 'Delta' }, 49);
+  // The board opens with another player's Delta. The current owner can still recase it.
+  await rename(id, 'DELTA', { id, alias: 'DELTA' });
+  await rename(id, 'Later', { id, alias: 'Later' }); // not a public best
+  await rename('one', 'Delta', { id: 'one', alias: 'Delta' });
+  await rename('one', 'Now', { id: 'one', alias: 'Now' });
   assert.equal((await personal('one', 49)).best.alias, 'First');
   assert.equal((await personal('one', 50)).best.alias, 'Delta');
   assert.equal((await personal('four')).best, null);
   await both('INSERT INTO ranked_disqualifications VALUES (?, ?)', runId(14), 60);
+  await rename(id, 'Delta', { id, alias: 'Delta' }); // disqualified
+  assert.deepEqual(await ensureProfile(d1, trusted('one')), { id: 'one', alias: 'Now' });
+  await rename('two', 'Sun Bird', { id: 'two', alias: 'Sun Bird' });
   const fallback = await compare();
   assert.deepEqual(fallback.rows.map(r => r.rank), [1, 1, 3]);
   assert.ok(fallback.rows[1].aliasTag && fallback.rows[2].aliasTag);
@@ -188,6 +233,10 @@ test('D1 matches Node public HTTP and internal profile and personal reads', asyn
   assert.equal(records.recent[0].status, 'disqualified');
   assert.equal((await personal('three')).best.rank, 3);
   await both('UPDATE player_profiles SET deleted_at = ? WHERE id = ?', 61, 'one');
+  assert.equal(await profileState(d1, trusted('one')), 'deleted');
+  assert.equal(await ensureProfile(d1, trusted('one')), 'deleted');
+  await rename('one', 'Marsh', null);
+  await rename(id, 'First', { id, alias: 'First' });
   assert.equal((await compare('?ruleset=old')).rows.length, 0);
   assert.equal((await compare()).rows[1].aliasTag, undefined);
   await personal('one');
@@ -213,11 +262,17 @@ test('D1 matches Node public HTTP and internal profile and personal reads', asyn
   const tail = await personal('tail');
   assert.equal(tail.recent.length, 10);
   assert.equal(tail.recent.at(-1).runId, runId(210));
+  await rename(id, 'Tail', { id, alias: 'Tail' }); // outside public cutoff
+  await rename(id, 'Player 17', null);
+  assert.deepEqual(await personal('tail'), tail);
   await compare();
   await mf.dispose();
   mf = await runtime(true);
   d1 = await mf.getD1Database('DB');
-  await personal('tail');
+  await repeatFirstUse();
+  await rename('two', 'TAIL', null);
+  assert.equal(await ensureProfile(d1, trusted('one')), 'deleted');
+  assert.deepEqual(await personal('tail'), tail);
   await personal('one');
   await compare();
   await compare('?ruleset=old');
