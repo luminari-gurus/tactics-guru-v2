@@ -10,7 +10,7 @@ import { dungeonBattle, freshRankedDungeon } from '../../src/domain/dungeon';
 import { advanceProductionCheckpoint, openProductionCheckpoint, playProductionCombat, decodeProductionFeatReplay, reduceProductionFeats, replayProductionFeats } from '../../src/domain/rankedProductionFeatReplay';
 import vault from '../fixtures/replays/ranked-dungeon-v2-vault.json';
 import skip from '../fixtures/replays/ranked-dungeon-v2-skip.json';
-import { assert, expect, it, vi } from 'vitest';
+import { assert, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CLASS_FEAT_CANDIDATE_VERSION, CLASS_FEAT_TIERS, classFeatCandidates } from '../../src/content/classFeatCandidates';
 import { HERO_IDS } from '../../src/content/constants';
 import { progressHero } from '../../src/domain/progression';
@@ -436,29 +436,47 @@ function interruptedElite() {
   return { prefix, suffix, full, consumed };
 }
 
-it('reopens a single stored checkpoint after Second Wind and after settlement, then matches uninterrupted play', async () => {
+describe('persisted Second Wind checkpoint', () => {
   const { prefix, suffix, full, consumed } = interruptedElite();
-  const directory = mkdtempSync(join(tmpdir(), 'ranked-feat-'));
-  const slot = join(directory, 'checkpoint.json');
-  async function reopen() {
-    vi.resetModules();
-    const engine = await import('../../src/domain/rankedProductionFeatReplay');
-    return { engine, bytes: readFileSync(slot, 'utf8') };
-  }
-  try {
-    writeFileSync(slot, advanceProductionCheckpoint(null, record(prefix), window, 2)!);
-    const active = await reopen();
-    const paused = active.engine.openProductionCheckpoint(active.bytes, window, 3);
+  let active: string, ready: string, final: string;
+
+  // Share only immutable bytes. Each append verifies the prefix from disk
+  // in a fresh module graph, with no cursor or combat state passed separately.
+  beforeAll(async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ranked-feat-'));
+    const slot = join(directory, 'checkpoint.json');
+    async function persistAndReopen(bytes: string | null) {
+      assert(bytes);
+      writeFileSync(slot, bytes);
+      vi.resetModules();
+      const engine = await import('../../src/domain/rankedProductionFeatReplay');
+      return { engine, bytes: readFileSync(slot, 'utf8') };
+    }
+    try {
+      const first = await persistAndReopen(advanceProductionCheckpoint(null, record(prefix), window, 2));
+      active = first.bytes;
+      const second = await persistAndReopen(first.engine.advanceProductionCheckpoint(active, record(suffix), window, 3));
+      ready = second.bytes;
+      const result = second.engine.advanceProductionCheckpoint(ready, record(vault.inputs.slice(6, 9)), window, 3);
+      assert(result);
+      final = result;
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }, 5000);
+
+  it('retains the earned pick and exact cursor after healing', () => {
+    const paused = openProductionCheckpoint(active, window, 3);
     assert(paused);
     expect(paused.replay.inputs).toEqual(prefix);
     expect(paused.progress).toMatchObject({ inputIndex: prefix.length - 1, decisionIndex: consumed.length,
       dungeon: { phase: 'battle' }, battles: [{ kind: 'vault' }] });
     expect(paused.progress.reloads).toHaveLength(2);
     expect(paused.party[0]).toMatchObject({ xp: 70, picks: [{ earnedTier: 2, candidateId: secondWind.candidateId }] });
+  });
 
-    writeFileSync(slot, active.engine.advanceProductionCheckpoint(active.bytes, record(suffix), window, 3)!);
-    const ready = await reopen();
-    const settled = ready.engine.openProductionCheckpoint(ready.bytes, window, 3);
+  it('settles the elite once and rejects a repeated combat suffix', () => {
+    const settled = openProductionCheckpoint(ready, window, 3);
     assert(settled);
     expect(settled.progress).toMatchObject({ inputIndex: prefix.length, decisionIndex: 0,
       battles: [{ kind: 'vault' }, { kind: 'elite' }], dungeon: { phase: 'ready' } });
@@ -466,9 +484,10 @@ it('reopens a single stored checkpoint after Second Wind and after settlement, t
     expect(settled.progress.dungeon.floors[0].loot).toMatchObject([
       { itemId: 'item:warding_charm', remaining: 0 }, { itemId: 'item:revive_kit', remaining: 1 },
     ]);
-    expect(ready.engine.advanceProductionCheckpoint(ready.bytes, record(suffix), window, 3)).toBeNull();
-    const final = ready.engine.advanceProductionCheckpoint(ready.bytes, record(vault.inputs.slice(6, 9)), window, 3);
-    assert(final);
+    expect(advanceProductionCheckpoint(ready, record(suffix), window, 3)).toBeNull();
+  });
+
+  it('matches uninterrupted checkpoint bytes and complete replay after both reopens', () => {
     expect(final).toBe(advanceProductionCheckpoint(null, record(full), window, 3));
     const resumed = openProductionCheckpoint(final, window, 3)!;
     const direct = play(full)!;
@@ -476,28 +495,30 @@ it('reopens a single stored checkpoint after Second Wind and after settlement, t
     expect(resumed.progress).toMatchObject({ dungeon: direct.dungeon, battles: direct.battles, reloads: direct.reloads });
     expect(resumed.party).toEqual(direct.party);
     expect(resumed.party.map(h => h.xp)).toEqual([155, 155, 125]);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
+  });
 
-it('rejects incomplete combat, mixed checkpoints, expired reopens and invalid continuations', () => {
-  const { prefix, consumed } = interruptedElite();
-  const bytes = advanceProductionCheckpoint(null, record(prefix), window, 3);
-  assert(bytes);
-  const data = JSON.parse(bytes);
-  expect(openProductionCheckpoint(bytes, window, 4)).toBeNull();
-  expect(openProductionCheckpoint(bytes, { ...window, seed: window.seed + 1 }, 3)).toBeNull();
-  expect(openProductionCheckpoint(data.world, window, 3)).toBeNull();
-  expect(decodeProductionWorld(bytes)).toBeNull();
-  expect(play(prefix)).toBeNull();
-  expect(advanceProductionCheckpoint(null, record([...prefix.slice(0, -1),
-    { type: 'combat', decisions: consumed.slice(0, -1) }]), window, 3)).toBeNull();
-  for (const patch of [{ commands: 0 }, { inputIndex: 0 }, { decisionIndex: 0 }, { battles: [] }, { reloads: [] },
-    { world: JSON.parse(advanceProductionCheckpoint(null, record([]), window, 3)!).world },
-    { replay: { ...data.replay, inputs: prefix.filter(group => group !== secondWind) } }]) {
-    expect(openProductionCheckpoint(canonical({ ...data, ...patch }), window, 3)).toBeNull();
-  }
-  expect(advanceProductionCheckpoint(bytes, record([fighter]), window, 3)).toBeNull();
-  expect(advanceProductionCheckpoint(bytes, record([{ type: 'combat', decisions: [{ type: 'reload' }] }]), window, 3)).toBeNull();
+  it('rejects incomplete combat, expired reopens and invalid continuations', () => {
+    const bytes = active;
+    const data = JSON.parse(bytes);
+    expect(openProductionCheckpoint(bytes, window, 4)).toBeNull();
+    expect(openProductionCheckpoint(bytes, { ...window, seed: window.seed + 1 }, 3)).toBeNull();
+    expect(openProductionCheckpoint(data.world, window, 3)).toBeNull();
+    expect(decodeProductionWorld(bytes)).toBeNull();
+    expect(play(prefix)).toBeNull();
+    expect(advanceProductionCheckpoint(null, record([...prefix.slice(0, -1),
+      { type: 'combat', decisions: consumed.slice(0, -1) }]), window, 3)).toBeNull();
+    expect(advanceProductionCheckpoint(bytes, record([fighter]), window, 3)).toBeNull();
+    expect(advanceProductionCheckpoint(bytes, record([{ type: 'combat', decisions: [{ type: 'reload' }] }]), window, 3)).toBeNull();
+  });
+
+  it.each(['commands', 'inputIndex', 'decisionIndex', 'battles', 'reloads', 'world', 'replay'] as const)(
+    'rejects mismatched checkpoint field %s', field => {
+      const data = JSON.parse(active);
+      const replacement = {
+        commands: 0, inputIndex: 0, decisionIndex: 0, battles: [], reloads: [],
+        get world() { return JSON.parse(advanceProductionCheckpoint(null, record([]), window, 3)!).world; },
+        replay: { ...data.replay, inputs: prefix.filter(group => group !== secondWind) },
+      };
+      expect(openProductionCheckpoint(canonical({ ...data, [field]: replacement[field] }), window, 3)).toBeNull();
+    });
 });
