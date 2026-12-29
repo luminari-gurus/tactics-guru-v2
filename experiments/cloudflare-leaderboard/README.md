@@ -20,7 +20,8 @@ node --test unit.mjs
   set -eu
   export MF_ROOT="$(mktemp -d)"
   trap 'rm -rf "$MF_ROOT"' EXIT
-  npm install --prefix "$MF_ROOT" --no-save --no-audit --no-fund miniflare@4.20260730.0
+  npm install --prefix "$MF_ROOT" --no-save --no-audit --no-fund miniflare@4.20260730.0 tsx@4.23.15
+  "$MF_ROOT/node_modules/.bin/tsx" --test dispatch.test.mjs
   node witness.mjs
 )
 ```
@@ -53,6 +54,39 @@ Inserting once and reading the stored run returns the same verified receipt on
 ordinary retries. This only models the terminal response shape of
 [finishJobs](../../src/server/leaderboard/finishJobs.ts). No alternative payloads,
 digest conflicts, pending states, ownership checks or rejected jobs are modeled.
+
+## Separate local D1 dispatch witness
+
+Run the tsx test above independently of the standings benchmark. The temporary
+install supplies a TypeScript loader and Miniflare only. The test calls a local
+D1 binding directly and uses a callback to capture serialized messages. There
+is no Queue binding, scheduled trigger, HTTP handler or remote service.
+
+[Dispatch](dispatch.mjs) models one already admitted fictional attempt. Its
+pending row doubles as the durable dispatch record. Enqueue returns a stored
+receipt before the caller runs a sweep. A sweep may send the same run ID until
+a consumer claims it. Each claim reads the pinned player, board, seed and
+evidence from D1. A revision, unique lease ID and 60-second expiry fence each
+write as in [Node finish jobs](../../src/server/leaderboard/finishJobs.ts).
+One conditional update stores the terminal score and state hash with the
+receipt and clears both evidence fields. This isolated table does not feed
+standings, implement rejection or expiry policy, or grant rewards.
+
+[The test](dispatch.test.mjs) records 2,000 legal backtrack pairs with the
+[long gameplay fixture](../../tests/fixtures/replays/rankedDungeonLongFixture.ts)
+and groups each walk step separately. The replay measured 140,725 UTF-8 bytes.
+A 34-byte JSON body carried only the run ID. The test checks the exact body,
+without measuring provider metadata. Both evidence limits remain 262,144
+bytes. Multibyte over-limit strings exercise rejection only.
+
+After restart before send, competing deliveries produced one claim. Restart
+with a leased checkpoint allowed reclaim at expiry. The real Node verifier
+resumed from D1 with an ephemeral in-memory test key. Across 194 committed
+slices the largest signed checkpoint measured 33,875 bytes. Reclaim at the
+last slice, stale commits and post-restart redelivery left one verified row
+on the original ruleset matching uninterrupted verification (three floors,
+nine battles and identical state hash). This leaves the [large checkpoint and
+reward acceptance test](MIGRATION.md) open.
 
 ## Local measurements
 

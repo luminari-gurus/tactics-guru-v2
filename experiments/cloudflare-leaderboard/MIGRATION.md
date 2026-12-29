@@ -1,7 +1,7 @@
 # Acceptance plan for replacing the VPS leaderboard
 
 This is a proposed destination and test plan. The [prototype](README.md) proves
-only fictional standings and terminal receipts locally. It contains no release
+fictional standings and a local D1 dispatch and verifier restart path. It contains no release
 automation. Each phase below needs its own reviewed change and evidence.
 
 ## Definition of done
@@ -67,8 +67,18 @@ or accepting unchecked claims cannot satisfy this gate.
    Test duplicate deliveries, crash at each boundary, poison jobs, dead-letter
    recovery and expiry with no duplicate results or rewards.
 
-   **Future acceptance test (not yet run).** Use a valid fictional replay and
-   a valid verifier checkpoint for that run, each larger than the
+   **Remaining acceptance test.** The [local dispatch witness](README.md#separate-local-d1-dispatch-witness)
+   covers a 140,725-byte replay and duplicate delivery. Its largest signed
+   checkpoint is only 33,875 bytes. Extend the legal journey with enough
+   retained gameplay state to produce a genuine signed checkpoint over
+   131,072 bytes. Restart at that slice and reload it from D1. Compare the
+   final score and state hash to uninterrupted verification. Define the
+   authoritative reward operation and reconcile its ledger by run ID after
+   terminal redelivery. Node finish jobs currently store a ranked result,
+   which does not prove a reward grant.
+
+   Require both the valid fictional replay and
+   its signed checkpoint to exceed 131,072 UTF-8 bytes each, above the
    [Queues message limit](https://developers.cloudflare.com/queues/platform/limits/)
    of 128 KB (128,000 bytes including metadata). Preserve the existing 256 KiB
    limits for both [replays](../../src/domain/rankedDungeonReplay.ts) and
