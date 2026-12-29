@@ -1,6 +1,6 @@
 # Local D1 standings candidate
 
-Local issuance tests build on #1010 at main `ef29717dc11ac4bed388381b1967dbd1d1e2f086`.
+Local admission tests build on #1012 at main `6ee97855d38e588b99b260f409586cf65383a084`.
 The [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md)
 describes the larger acceptance gates.
 The Node API remains authoritative. No app imports, release configuration or remote bindings.
@@ -100,9 +100,26 @@ its smaller projection. No operation here creates a finish job.
 
 Tests share the Node store’s random ID and seed for exact response comparison
 and inject fixed boundary seeds. They exercise the game admission validator
-and check persistence after restart. Catalog publication, caller policy,
-HTTP errors including expiry, races, replay cleanup and leases remain separate.
-The Worker imports none of these internal operations.
+and check persistence after restart.
+
+## Internal admission decisions
+
+[resolveStart](admission.mjs) takes a trusted player, start key and optional
+settings. It returns a stored attempt or `{ error }` using the [Node handler's
+decisions](../../src/server/leaderboard/api.ts). Ordinary starts require an
+active profile and alias. Enrollment defaults to closed and accepts `'open'`,
+`'closed'` or a set of player IDs. A retained key still works when enrollment
+closes. With `recover: true`, lookup skips the alias and enrollment checks and
+never issues. Both paths report `attemptExpired` only for open attempts at or
+after the original finish deadline. Expiry leaves the stored row intact.
+
+`canFinish` compares the open attempt's creation time (inclusive) and original
+finish deadline (exclusive) with the first receipt time. It does no job writes.
+The tests use fixed clocks, compare directly with Node SQLite for storage and
+eligibility, and assert handler error names from explicit examples. They do
+not call private HTTP routes. The Worker imports none of these operations.
+Profile reads and issuance are separate. Concurrent changes, publication,
+session checks, metrics, HTTP mapping and finish processing remain unverified.
 
 ## Reproduce from this directory
 
