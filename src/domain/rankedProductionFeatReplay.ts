@@ -115,7 +115,18 @@ export function playProductionCombat(progress: RankedDungeonReplayProgress, ledg
   while (progress.inputIndex === index) {
     const reloads = progress.reloads.length;
     if (advanceReplayCombat(progress, { ...source, state: source.initial }, decisions, accept, reconstruct)) return null;
-    if (stopAtFinalReload && progress.reloads.length > reloads && progress.decisionIndex === decisions.length) break;
+    if (stopAtFinalReload && progress.reloads.length > reloads && progress.decisionIndex === decisions.length) {
+      // A positioned reload may precede a forced terminal enemy turn. Probe
+      // on a copy so a later player decision keeps the exact reload boundary.
+      const forced = { ...progress, battle: { ...progress.battle! }, battles: [...progress.battles] };
+      while (forced.inputIndex === index) {
+        const failure = advanceReplayCombat(forced, { ...source, state: source.initial }, decisions, accept);
+        if (failure?.reason === 'missingInput') break;
+        if (failure) return null;
+      }
+      if (forced.inputIndex !== index) Object.assign(progress, forced);
+      break;
+    }
   }
   const settled = checkpoint(progress.dungeon, ledgers);
   if (!settled) return null;

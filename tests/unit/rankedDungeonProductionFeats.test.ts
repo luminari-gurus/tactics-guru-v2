@@ -158,6 +158,32 @@ it('counts choices alongside individual steps and accepts deferred play only unt
   expect(decodeProductionFeatReplay(record([{ type: 'walk', cells }, fighter, ...replay.inputs]), window, 3)).toBeNull();
 });
 
+function vaultDefeat() {
+  const [walk, combat, ...rest] = vault.inputs;
+  const frost = { type: 'feat', heroId: 'mage', earnedTier: 2, candidateId: 'class-feat:mage:frost-snare' };
+  const history = [walk, combat, secondWind, ...rest.slice(0, 4), frost, ...rest.slice(4)];
+  return { frost, history };
+}
+
+it('settles the forced enemy defeat after a final reload at command 43 without another player decision', () => {
+  const decisions = vault.inputs.at(-1)!.decisions!;
+  const inputs = [...vaultDefeat().history.slice(0, -1),
+    { type: 'combat', decisions: [...decisions, { type: 'reload', atCommand: 43 }] }];
+  const direct = play(inputs);
+  assert(direct);
+  expect(direct.phase).toBe('defeat');
+  expect(direct.dungeon.stats?.boundary).toEqual({ battle: 4, command: 44 });
+  const bytes = advanceProductionCheckpoint(null, record(inputs), window, 3);
+  assert(bytes);
+  const reopened = openProductionCheckpoint(bytes, window, 3);
+  assert(reopened);
+  expect(reopened.progress.dungeon.phase).toBe('defeat');
+  expect(reopened.replay.inputs).toEqual(inputs);
+  expect(reopened.progress).toMatchObject({ inputIndex: inputs.length, decisionIndex: 0,
+    battles: direct.battles, reloads: direct.reloads, dungeon: direct.dungeon });
+  expect(reopened.party).toEqual(direct.party);
+});
+
 it('earns choices at the victory boundary, preserving survivor XP and the order of later items and combat', () => {
   const [walk, combat, ...rest] = vault.inputs;
   expect(decodeProductionFeatReplay(JSON.stringify(vault), window, 3)).toBeNull();
@@ -167,8 +193,7 @@ it('earns choices at the victory boundary, preserving survivor XP and the order 
   expect(play([walk, combat, { ...fighter, earnedTier: 4 }])).toBeNull();
   expect(play([walk, combat, ...replay.inputs])).toBeNull(); // Shield is unavailable.
   expect(play([walk, combat, ...rest.slice(0, 4)])).toBeNull(); // Unselected Second Wind.
-  const frost = { type: 'feat', heroId: 'mage', earnedTier: 2, candidateId: 'class-feat:mage:frost-snare' };
-  const history = [walk, combat, secondWind, ...rest.slice(0, 4), frost, ...rest.slice(4)];
+  const { frost, history } = vaultDefeat();
   const result = play(history);
   assert(result);
   expect(result.phase).toBe('defeat');
@@ -521,4 +546,21 @@ describe('persisted Second Wind checkpoint', () => {
       };
       expect(openProductionCheckpoint(canonical({ ...data, [field]: replacement[field] }), window, 3)).toBeNull();
     });
+});
+
+it('keeps a nonterminal enemy reload at its recorded command until more decisions arrive', () => {
+  const [walk, combat] = vault.inputs;
+  const decisions = combat.decisions!;
+  const prefix = [...decisions.slice(0, 3), { type: 'reload', atCommand: 3 }];
+  const group = (decisions: unknown[]) => ({ type: 'combat', decisions });
+  const bytes = advanceProductionCheckpoint(null, record([walk, group(prefix)]), window, 3);
+  assert(bytes);
+  const paused = openProductionCheckpoint(bytes, window, 3)!;
+  const battle = paused.progress.dungeon.activeBattle!;
+  expect(battle.commandCount).toBe(3);
+  expect(battle.units.find(unit => unit.id === battle.initiative[battle.activeIndex])?.side).toBe('enemy');
+  const suffix = decisions.slice(3);
+  const resumed = advanceProductionCheckpoint(bytes, record([group(suffix)]), window, 3);
+  assert(resumed);
+  expect(resumed).toBe(advanceProductionCheckpoint(null, record([walk, group([...prefix, ...suffix])]), window, 3));
 });
