@@ -1,3 +1,4 @@
+import { productionFeatFixtureId } from './rankedDungeonVersions';
 import type { HeroId } from '../content/types';
 import type { qualifiedL10Ids } from './classFeatL10Qualification';
 import type { RankedDungeonReplayInput } from './rankedDungeonReplay';
@@ -7,7 +8,7 @@ import { hasShape } from './validation';
 // until the entire run can be saved, resumed and replayed under these pins.
 // Change identity for any semantic change, including behavior outside recipe data.
 export const rankedDungeonProductionFeats = Object.freeze({
-  id: 'ranked-dungeon-production-feats-l10-v3',
+  id: productionFeatFixtureId,
   encounterPolicy: 'dungeon-encounters-v7',
   replayVersion: 3,
   rulesVersion: 6,
