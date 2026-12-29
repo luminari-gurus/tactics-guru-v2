@@ -1,6 +1,6 @@
 # Local D1 standings candidate
 
-Local retirement tests build on #1008 and #998 at main `ed341653f541ddd71759e5a749340fcffe0c8225`.
+Local issuance tests build on #1010 at main `ef29717dc11ac4bed388381b1967dbd1d1e2f086`.
 The [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md)
 describes the larger acceptance gates.
 The Node API remains authoritative. No app imports, release configuration or remote bindings.
@@ -76,9 +76,33 @@ returns the same projection again. A missing or conflicting state returns
 outcomes and scores. It creates no receipt. Compare [Node retirement](../../src/server/leaderboard/store.ts)
 and [finish jobs](../../src/server/leaderboard/finishJobs.ts).
 
-The fixtures supply existing attempts. Admission, seed and ruleset pin storage,
-full attempt responses, replay cleanup and lease handling remain separate work.
-The Worker exposes no retirement route.
+## Internal stored issuance and receipts
+
+[Migration 0005](0005-issuance.sql) leaves earlier status and issuance fields
+nullable. Only complete ruleset windows can issue. Only attempts with stored
+issuance metadata and complete pins produce a full response. Reconciliation
+of historical projections needs a separate migration before import.
+
+[Local issuance](issuance.mjs) takes a trusted player, a start key and an
+explicit caller decision. Only `admit: true` allows a new start for an active
+profile with an alias. Missing, deleted and unnamed profiles cannot create
+attempts. A batch snapshots the alias, ID, unsigned 32-bit seed, time and
+ruleset and reads back the winner for that player and key. Retries retain the
+original fields and current status across alias changes, rollover, admission
+closure and retirement. The fixture supplies a valid published catalog with
+nonoverlapping effective windows. A successor ends admission without changing
+the original pins or deadlines.
+
+`getAttempt` and `getAttemptByStartKey` return the [Node stored shape](../../src/server/leaderboard/store.ts),
+including optional crafting pins. `receipt` reads an existing job independently
+of issuance metadata. No match returns `undefined`. Retirement still returns
+its smaller projection. No operation here creates a finish job.
+
+Tests share the Node store’s random ID and seed for exact response comparison
+and inject fixed boundary seeds. They exercise the game admission validator
+and check persistence after restart. Catalog publication, caller policy,
+HTTP errors including expiry, races, replay cleanup and leases remain separate.
+The Worker imports none of these internal operations.
 
 ## Reproduce from this directory
 
@@ -131,8 +155,8 @@ data changes or make stale SQLite safe.
 
 1. Preserve existing verified sessions, ownership, revocation, profile and
    alias history, deletion, personal records and moderation. Prove identity
-   hosting and recovery independent of the VPS. Then port attempt admission,
-   rollover, full retirement and finish retries/conflicts with atomic race tests.
+   hosting and recovery independent of the VPS. Then complete admission,
+   ruleset publication, full retirement and finish retries/conflicts with atomic race tests.
 2. Port replay verification and durable dispatch with managed queues and
    scheduled recovery, expiry and backlog checks. Prove checkpoint compatibility,
    lease fencing and exactly-once results and rewards under repeated delivery.
