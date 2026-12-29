@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { isDungeonStandings, isPersonalDungeonRecords } from '../../src/domain/rankedDungeonStandings.ts';
+import { canFinish, resolveStart } from './admission.mjs';
 import { getAttempt, getAttemptByStartKey, receipt, startAttempt } from './issuance.mjs';
 import { isRankedDungeonAdmission } from '../../src/domain/rankedDungeonAdmission.ts';
 import { rankedDungeonV1, rankedDungeonV2, rankedDungeonV3 } from '../../src/domain/rankedDungeonVersions.ts';
@@ -155,6 +156,7 @@ test('D1 matches Node public HTTP and internal profile and attempt lifecycles an
   await migrateD1('./0004-attempts.sql');
   await migrateD1('./0005-issuance.sql');
   assert.equal(await getAttempt(d1, { trustedPlayerId: 'one' }, runId(0)), undefined);
+  assert.equal(await canFinish(d1, { trustedPlayerId: 'one' }, runId(0), 1000), false);
   assert.equal(await retireAttempt(d1, { trustedPlayerId: 'one' }, runId(0), 'abandoned'), undefined);
   assert.deepEqual(await d1.prepare('SELECT status, run_alias FROM ranked_attempts').first(),
     { status: null, run_alias: 'Legacy' });
@@ -393,9 +395,14 @@ async function issuanceParity({ d1, db, store, trusted, rename, job }) {
     assert.equal(await startAttempt(d1, trusted(id), key, options), undefined);
     assert.deepEqual(await profileState(d1, trusted(id)), before);
   }
+  for (const [id, error] of [['missing', 'notFound'], ['one', 'accountDeleted'], ['runner', 'aliasRequired']]) {
+    assert.deepEqual(await resolveStart(d1, trusted(id), key, { clock: () => 1500 }), { error });
+  }
+  assert.deepEqual(await resolveStart(d1, player, key, { recover: true }), { error: 'rankedStartNotFound' });
   await rename('runner', 'Robin', { id: 'runner', alias: 'Robin' });
   await rename('second', 'Swift', { id: 'second', alias: 'Swift' });
   for (const invalid of ['', 'two words', key + 'x']) {
+    assert.deepEqual(await resolveStart(d1, player, invalid), { error: 'invalidStartKey' });
     assert.throws(() => store.startAttempt('runner', invalid), /Invalid start request key/);
     await assert.rejects(startAttempt(d1, player, invalid, options), /Invalid start request key/);
   }
@@ -404,26 +411,58 @@ async function issuanceParity({ d1, db, store, trusted, rename, job }) {
     assert.equal(await startAttempt(d1, player, key, { ...options, now, admit }), undefined);
   }
 
-  async function issue(id, request, now) {
+  // Explicit error expectations follow the Node handler after profile resolution.
+  // Use the actual SQLite store for selection, retention and finish eligibility.
+  const members = new Set(['runner']);
+  for (const [now, admissions, error] of [
+    [1000, undefined, 'admissionsClosed'], [1500, 'closed', 'admissionsClosed'],
+    [1500, new Set(['second']), 'admissionsClosed'],
+    [999, 'open', 'noOpenRuleset'], [2500, members, 'noOpenRuleset'],
+  ]) {
+    assert.deepEqual(await resolveStart(d1, player, key, { admissions, clock: () => now }), { error });
+    assert.equal(await getAttemptByStartKey(d1, player, key), undefined);
+  }
+  assert.deepEqual(await resolveStart(d1, player, key, {
+    recover: true, admissions: 'open', clock: () => 1500,
+  }), { error: 'rankedStartNotFound' });
+
+  async function issue(id, request, now, admissions = 'open') {
     const expected = store.startAttempt(id, request, () => now);
     // Share only Node's random draws. All persisted fields are read back independently.
-    const actual = await startAttempt(d1, trusted(id), request, {
-      admit: true, now, generate: () => ({ runId: expected.runId, seed: expected.seed }),
+    const actual = await resolveStart(d1, trusted(id), request, {
+      admissions, clock: () => now, generate: () => ({ runId: expected.runId, seed: expected.seed }),
     });
     assert.ok(isRankedDungeonAdmission(actual, id));
     assert.deepEqual(actual, expected);
     return actual;
   }
-  const earlier = await issue('runner', 'early', 1000);
+  const earlier = await issue('runner', 'early', 1000, members);
   assert.equal(earlier.rulesetId, rankedDungeonV2.id);
   assert.equal(earlier.ruleset.closesAt, 2000);
   assert.deepEqual(await startAttempt(d1, player, 'early', options), earlier);
+  assert.equal((await issue('runner', 'last-before-rollover', 1499)).rulesetId, rankedDungeonV2.id);
   const issued = await issue('runner', key, 1500);
   assert.equal(issued.rulesetId, rankedDungeonV3.id);
   await issue('second', key, 2499);
   await rename('runner', 'Wren', { id: 'runner', alias: 'Wren' });
   assert.deepEqual(await startAttempt(d1, player, key, options), issued);
   assert.deepEqual(await startAttempt(d1, player, key, { admit: false }), issued);
+  assert.deepEqual(await resolveStart(d1, player, 'early', { admissions: 'open', clock: () => 1500 }), earlier);
+  // Rollover shortens enrollment only. A retry keeps the old alias snapshot,
+  // pins and deadline even when the player leaves the enrollment set.
+  for (const now of [999, 1000, 1499, 1500, 2000, 2500, 2999, 3000, 3001]) {
+    const expected = store.canFinish('runner', earlier.runId, now);
+    assert.equal(expected, now >= 1000 && now < 3000);
+    assert.equal(await canFinish(d1, player, earlier.runId, now), expected);
+  }
+  for (const recover of [false, true]) {
+    for (const now of [1500, 2999, 3000, 3001]) {
+      const retained = store.startAttempt('runner', 'early', () => now, false);
+      assert.deepEqual(await resolveStart(d1, player, 'early', {
+        recover, admissions: new Set(['second']), clock: () => now,
+      }), now < 3000 ? retained : { error: 'attemptExpired' });
+    }
+  }
   const run = issued.runId;
   assert.equal(await receipt(d1, player, run), undefined);
   for (const [sql, target] of [
@@ -447,6 +486,10 @@ async function issuanceParity({ d1, db, store, trusted, rename, job }) {
 
   async function checkIssued(binding) {
     assert.deepEqual(await getAttempt(binding, player, earlier.runId), earlier);
+    assert.equal(await canFinish(binding, player, run, 1600), store.canFinish('runner', run, 1600));
+    assert.equal(await canFinish(binding, player, earlier.runId, 2999), true);
+    assert.deepEqual(await resolveStart(binding, player, 'early', { clock: () => 3000 }), { error: 'attemptExpired' });
+    assert.deepEqual(await resolveStart(binding, player, key, { clock: () => 4000 }), retired);
     assert.deepEqual(await getAttempt(binding, player, run), store.getAttempt('runner', run));
     assert.deepEqual(await getAttemptByStartKey(binding, player, key), store.getAttemptByStartKey('runner', key));
     assert.deepEqual(await startAttempt(binding, player, key, { ...options, now: 4000 }), retired);
