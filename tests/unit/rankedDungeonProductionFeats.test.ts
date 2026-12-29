@@ -1,10 +1,13 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { decodeProductionWorld, encodeProductionWorld, productionBattle, stepProductionWorld } from '../../src/domain/rankedProductionSave';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { productionRoster, projectProductionEncounter } from '../../src/domain/rankedProductionEncounter';
 import { pointBlankShotBonus } from '../../src/domain/pointBlankShot';
 import { dungeonBattle, freshRankedDungeon } from '../../src/domain/dungeon';
 
-import { playProductionCombat, decodeProductionFeatReplay, reduceProductionFeats, replayProductionFeats } from '../../src/domain/rankedProductionFeatReplay';
+import { advanceProductionCheckpoint, openProductionCheckpoint, playProductionCombat, decodeProductionFeatReplay, reduceProductionFeats, replayProductionFeats } from '../../src/domain/rankedProductionFeatReplay';
 import vault from '../fixtures/replays/ranked-dungeon-v2-vault.json';
 import skip from '../fixtures/replays/ranked-dungeon-v2-skip.json';
 import { assert, expect, it, vi } from 'vitest';
@@ -418,4 +421,83 @@ it('binds projected checkpoints to pins, contact, validated world, earned choice
     edit(edited);
     expect(decodeProductionWorld(canonical({ ...edited, digest: hashJson(edited) }))).toBeNull();
   }
+});
+
+function interruptedElite() {
+  const decisions = vault.inputs[5].decisions!;
+  const cut = decisions.findIndex(d => d.abilityId === 'ability:second_wind') + 1;
+  assert(cut > 0);
+  const before = [...vault.inputs.slice(0, 2), secondWind, ...vault.inputs.slice(2, 5)];
+  const consumed = [...decisions.slice(0, cut), { type: 'reload' }];
+  const remaining = decisions.slice(cut);
+  const prefix = [...before, { type: 'combat', decisions: consumed }];
+  const suffix = [{ type: 'combat', decisions: remaining }];
+  const full = [...before, { type: 'combat', decisions: [...consumed, ...remaining] }, ...vault.inputs.slice(6, 9)];
+  return { prefix, suffix, full, consumed };
+}
+
+it('reopens a single stored checkpoint after Second Wind and after settlement, then matches uninterrupted play', async () => {
+  const { prefix, suffix, full, consumed } = interruptedElite();
+  const directory = mkdtempSync(join(tmpdir(), 'ranked-feat-'));
+  const slot = join(directory, 'checkpoint.json');
+  async function reopen() {
+    vi.resetModules();
+    const engine = await import('../../src/domain/rankedProductionFeatReplay');
+    return { engine, bytes: readFileSync(slot, 'utf8') };
+  }
+  try {
+    writeFileSync(slot, advanceProductionCheckpoint(null, record(prefix), window, 2)!);
+    const active = await reopen();
+    const paused = active.engine.openProductionCheckpoint(active.bytes, window, 3);
+    assert(paused);
+    expect(paused.replay.inputs).toEqual(prefix);
+    expect(paused.progress).toMatchObject({ inputIndex: prefix.length - 1, decisionIndex: consumed.length,
+      dungeon: { phase: 'battle' }, battles: [{ kind: 'vault' }] });
+    expect(paused.progress.reloads).toHaveLength(2);
+    expect(paused.party[0]).toMatchObject({ xp: 70, picks: [{ earnedTier: 2, candidateId: secondWind.candidateId }] });
+
+    writeFileSync(slot, active.engine.advanceProductionCheckpoint(active.bytes, record(suffix), window, 3)!);
+    const ready = await reopen();
+    const settled = ready.engine.openProductionCheckpoint(ready.bytes, window, 3);
+    assert(settled);
+    expect(settled.progress).toMatchObject({ inputIndex: prefix.length, decisionIndex: 0,
+      battles: [{ kind: 'vault' }, { kind: 'elite' }], dungeon: { phase: 'ready' } });
+    expect(settled.party.map(h => h.xp)).toEqual([125, 125, 125]);
+    expect(settled.progress.dungeon.floors[0].loot).toMatchObject([
+      { itemId: 'item:warding_charm', remaining: 0 }, { itemId: 'item:revive_kit', remaining: 1 },
+    ]);
+    expect(ready.engine.advanceProductionCheckpoint(ready.bytes, record(suffix), window, 3)).toBeNull();
+    const final = ready.engine.advanceProductionCheckpoint(ready.bytes, record(vault.inputs.slice(6, 9)), window, 3);
+    assert(final);
+    expect(final).toBe(advanceProductionCheckpoint(null, record(full), window, 3));
+    const resumed = openProductionCheckpoint(final, window, 3)!;
+    const direct = play(full)!;
+    expect(resumed.replay.inputs).toEqual(full);
+    expect(resumed.progress).toMatchObject({ dungeon: direct.dungeon, battles: direct.battles, reloads: direct.reloads });
+    expect(resumed.party).toEqual(direct.party);
+    expect(resumed.party.map(h => h.xp)).toEqual([155, 155, 125]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('rejects incomplete combat, mixed checkpoints, expired reopens and invalid continuations', () => {
+  const { prefix, consumed } = interruptedElite();
+  const bytes = advanceProductionCheckpoint(null, record(prefix), window, 3);
+  assert(bytes);
+  const data = JSON.parse(bytes);
+  expect(openProductionCheckpoint(bytes, window, 4)).toBeNull();
+  expect(openProductionCheckpoint(bytes, { ...window, seed: window.seed + 1 }, 3)).toBeNull();
+  expect(openProductionCheckpoint(data.world, window, 3)).toBeNull();
+  expect(decodeProductionWorld(bytes)).toBeNull();
+  expect(play(prefix)).toBeNull();
+  expect(advanceProductionCheckpoint(null, record([...prefix.slice(0, -1),
+    { type: 'combat', decisions: consumed.slice(0, -1) }]), window, 3)).toBeNull();
+  for (const patch of [{ commands: 0 }, { inputIndex: 0 }, { decisionIndex: 0 }, { battles: [] }, { reloads: [] },
+    { world: JSON.parse(advanceProductionCheckpoint(null, record([]), window, 3)!).world },
+    { replay: { ...data.replay, inputs: prefix.filter(group => group !== secondWind) } }]) {
+    expect(openProductionCheckpoint(canonical({ ...data, ...patch }), window, 3)).toBeNull();
+  }
+  expect(advanceProductionCheckpoint(bytes, record([fighter]), window, 3)).toBeNull();
+  expect(advanceProductionCheckpoint(bytes, record([{ type: 'combat', decisions: [{ type: 'reload' }] }]), window, 3)).toBeNull();
 });
