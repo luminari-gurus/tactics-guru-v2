@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-641-enemy-lessons`
 
-Status: in progress, as three stacked PRs.
+Status: implemented, as three stacked PRs.
 
 **Simplified while building.** The saved field is `lessons`, in `src/content/lessons.ts` and `src/domain/lessons.ts`, not a shared `boons` list: lessons belong to a hero and #174's blessings to a floor, so one list would need two row shapes. All of these local-only rules share save format 24, whose identity names the rules a dungeon uses, so later rules need no further format. The reader admits them only with the current victory recovery, which ranked and feat dungeons never have, so those four readers need no change.
 

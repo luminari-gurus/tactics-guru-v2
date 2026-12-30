@@ -18,7 +18,7 @@ import { endTurn, battleTool, readSession,playCommand } from './helpers/battlePo
 import { installRailControls } from './helpers/forceRailControls';
 import { playerDecision } from './helpers/playerPolicy';
 import { dungeonBattle } from '../src/domain/dungeon';
-import { adjacentDungeonContacts, atCell, atEncounter, atStairApproach, dungeonCapacityFixture, dungeonContactApproach, dungeonVictoryBoundary, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
+import { adjacentDungeonContacts, atCell, atEncounter, atStairApproach, clearedCompositionDungeon, dungeonCapacityFixture, dungeonContactApproach, dungeonVictoryBoundary, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
 import { freshExploration } from '../src/domain/exploration';
 import { decodeDungeon, encodeDungeon, utf8Bytes } from '../src/domain/dungeonSaveEnvelope';
 import { holdFinalRecordsWrite } from './helpers/recordsWriteGate';
@@ -1153,6 +1153,33 @@ test('optional vault contact can be declined and resumes the selected battle aft
  await expectDungeonResumed(page);
  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
  expect((await dungeonSnapshot(page)).encounterEntry).toEqual({ origin, contact: target, slot: VAULT_DUNGEON_SLOT });
+});
+
+test('a hero learns an earned lesson once and keeps it after reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }) => {
+ await openSavedDungeon(page, clearedCompositionDungeon('forest_ruins_shaman_v1', 1));
+ const press = (name: string) => {
+  const target = page.getByRole('button', { name, exact: true });
+  return isMobile ? target.tap() : target.click();
+ };
+ const learn = page.getByRole('button', { name: 'Learn Exploit Opening', exact: true });
+ const dialog = page.getByRole('dialog', { name: 'Learn Exploit Opening?' });
+ await press('Learn Exploit Opening');
+ await expect(dialog).toContainText('Taunted, Pinned or Snared');
+ await expect(dialog.getByRole('button')).toHaveText(['Teach Fighter', 'Teach Ranger', 'Later']);
+ await press('Later');
+ await expect(dialog).toBeHidden();
+ expect((await dungeonSnapshot(page)).lessons).toEqual([]);
+ await press('Learn Exploit Opening');
+ await press('Teach Ranger');
+ await expect(learn).toHaveCount(0);
+ const lessons = [{ id: 'lesson:exploit_opening', heroId: 'ranger' }];
+ expect((await dungeonSnapshot(page)).lessons).toEqual(lessons);
+ await page.reload();
+ await expectDungeonResumed(page);
+ expect((await dungeonSnapshot(page)).lessons).toEqual(lessons);
+ await expect(learn).toHaveCount(0);
+ await press('Ranger');
+ await expect(page.getByRole('dialog', { name: 'Ranger character sheet' })).toContainText('Lesson: Exploit Opening');
 });
 
 test('closing on the guardian first holds contact and resumes its battle', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile})=>{

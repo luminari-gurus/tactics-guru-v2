@@ -4,7 +4,8 @@ import { DungeonMap, dungeonBiomeLabel } from './dungeonMap';
 import { poiCell } from '../domain/exploration';
 import { HEALING_DRAUGHT_ID } from '../content/items';
 import { dungeonContent } from '../content/dungeon';
-import { dungeonBoundary, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
+import { lessonCatalog } from '../content/lessons';
+import { availableLessons, dungeonBoundary, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
 import type { DungeonSession } from '../app/DungeonSession';
 import { otherModeHref } from '../app/routes';
 import { EQUIPMENT_SLOTS, ITEM_BOUNDS } from '../content/itemTypes';
@@ -164,7 +165,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   };
   // Session snapshots are cloned, so compare the values used by cards and sheet handlers.
   // Keep unchanged portraits mounted during movement; revision-bound actions below stay fresh.
-  const partyKey=JSON.stringify([s.id,s.phase,s.encounterPolicy,s.party,s.ownership,
+  const partyKey=JSON.stringify([s.id,s.phase,s.encounterPolicy,s.party,s.ownership,s.lessons,
     s.activeBattle?.units.filter(unit=>unit.side==='player').map(unit=>[unit.defId,unit.hp]),
     feats?.offers.map(({heroId,remaining})=>[heroId,remaining])]);
   const previousParty=partyPresentations.get(sidebar);
@@ -227,6 +228,10 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     sheet.append(portrait(name, sheetPortraits[heroId], 96), details, el('p', session.describeProgression?.(hero) ?? progressionLabel(hero)));
     const learned = featEntry?.learnedLabel?.(heroId);
     if (learned) sheet.append(el('p', learned));
+    for (const lesson of s.lessons ?? []) if (lesson.heroId === heroId) {
+      const { label, effect } = lessonCatalog[lesson.id];
+      sheet.append(el('p', `Lesson: ${label}. ${effect}`));
+    }
     const passives = session.passiveFeats?.(heroId);
     if (passives?.length) sheet.append(el('p', `Passive feats: ${passives.join(', ')}`));
     const equipment = el('section');
@@ -282,6 +287,22 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   }
   sidebar.append(party);
   partyPresentations.set(sidebar,{key:partyKey,node:party,featEntry});
+  }
+  if (!actions.inspectOnly) for (const lesson of availableLessons(s)) {
+    const { id, label, effect, sourceLabel, heroes } = lesson;
+    const launch = button(`Learn ${label}`, () => {
+      const focus = () => root.querySelector<HTMLElement>('h1')?.focus();
+      const learners = s.party.filter(hero => hero.hp > 0 && heroes.some(heroId => heroId === hero.heroId));
+      dialogs.showChoices(`Learn ${label}?`, `Learned from ${sourceLabel}. ${effect} ` + (learners.length
+        ? 'One hero can learn this for the rest of the run.' : 'Revive a hero who can learn this first.'), [
+        ...learners.map(({ heroId }) => ({ id: `dungeon-learn-${heroId}`, label: `Teach ${heroId[0].toUpperCase()}${heroId.slice(1)}`,
+          run: async () => { await session.dispatch({ ...dungeonBoundary(s), type: 'learnLesson', lessonId: id, heroId }); focus(); } })),
+        { id: 'dungeon-learn-later', label: 'Later', run: focus },
+      ], focus);
+    }, false, `dungeon-${id.replace(':', '-')}`);
+    launch.className = 'dungeon-lesson-entry';
+    launch.setAttribute('aria-haspopup', 'dialog');
+    sidebar.append(launch);
   }
   const emptyInventory = !s.ownership.consumables.length && !s.ownership.equipment.length;
   // Empty inventory has no commands bound to a revision. Keep its disclosure and focus.
