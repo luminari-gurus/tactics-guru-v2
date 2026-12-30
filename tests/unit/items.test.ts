@@ -41,8 +41,8 @@ describe('invalid catalog data is rejected with located errors', () => {
     ['invalid revive percent', c => { c['item:revive_kit'].effect.percent = 101; }],
     ['unknown effect', c => { c[draught].effect.kind = 'revive'; }],
     ['extra effect', c => { c[draught].effect.extra = 1; }],
-    ['wrong slot', c => { c['item:warding_charm'].slot = 'weapon'; }],
-    ['unknown stat', c => { c['item:warding_charm'].effect.stat = 'maxHp'; }],
+    ['wrong slot', c => { c['item:warding_charm'].slot = 'ring'; }],
+    ['unknown stat', c => { c['item:warding_charm'].effect.stat = 'dexterity'; }],
     ...[0, 19, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1].map(n =>
       [`heal ${n}`, (c: Record<string, any>) => { c[draught].effect.amount = n; }] as [string, (c: Record<string, any>) => void]),
     ...[0, 3, 1.5].map(n => [`bonus ${n}`, (c: Record<string, any>) => { c['item:warding_charm'].effect.amount = n; }] as [string, (c: Record<string, any>) => void]),

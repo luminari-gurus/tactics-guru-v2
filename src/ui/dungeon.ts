@@ -241,11 +241,12 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     equipment.setAttribute('aria-label', 'Equipment');
     const slots = el('dl');
     for (const [slot, label] of Object.entries(EQUIPMENT_SLOTS)) {
+      if (!Object.values(items).some(item => item.kind === 'equipment' && item.slot === slot)) continue;
       const assignment = s.ownership.assignments.find(entry => entry.heroId === heroId && entry.slot === slot);
       const instance = s.ownership.equipment.find(entry => entry.instanceId === assignment?.instanceId);
       const item = instance && items[instance.itemId];
       const value = item?.kind === 'equipment'
-        ? `${item.label} · +${item.effect.amount} ${item.effect.stat === 'armorClass' ? 'armor class' : 'accuracy'}`
+        ? `${item.label} · ${itemEffectText(item)}`
         : 'Empty';
       slots.append(el('dt', label), el('dd', value));
     }
@@ -313,7 +314,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     const worn = new Set(s.ownership.assignments.map(({ instanceId }) => instanceId));
     const payments = [
       ...s.ownership.consumables.map(({ itemId, quantity }) => ({ payment: itemId as string, label: `${items[itemId].label} ×${quantity}` })),
-      // Identical spare charms need only one button.
+      // Identical spare equipment needs only one button.
       ...s.ownership.equipment.filter(({ instanceId }) => !worn.has(instanceId))
         .filter(({ itemId }, index, spare) => spare.findIndex(item => item.itemId === itemId) === index)
         .map(({ itemId, instanceId }) => ({ payment: instanceId, label: items[itemId].label })),
@@ -328,7 +329,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
       for (const { label, effect } of blessings) list.append(el('dt', label), el('dd', effect));
       const message = el('div');
       message.append(el('p', payments.length ? 'The guardian is beaten. Trade one item for one blessing.'
-        : 'The guardian is beaten. You need a consumable, or a charm nobody is wearing, to trade for a blessing.'), list);
+        : 'The guardian is beaten. You need a consumable, or equipment nobody is wearing, to trade for a blessing.'), list);
       dialogs.showChoices('Guardian’s blessing', message, [
         ...(payments.length ? blessings.map(blessing => ({ id: blessing.id.replace(':', '-'), label: blessing.label, keepOpen: true, run: () => pay(blessing) })) : []),
         later,
@@ -371,12 +372,12 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
         inventory.querySelector('summary')?.focus();
       });
       manage.setAttribute('aria-controls', inventory.id);
-      rewards.append(el('p', 'Charm inventory is full. Discard a charm to make room.'), manage);
+      rewards.append(el('p', 'Equipment inventory is full. Discard an item to make room.'), manage);
     }
     header.append(rewards);
   }
   if (!reuseInventory) {
-    inventory.append(el('p',`Charms ${s.ownership.equipment.length}/${ITEM_BOUNDS.equipmentInstances.max} · Discard a charm with confirmation to free space.`));
+    inventory.append(el('p',`Equipment ${s.ownership.equipment.length}/${ITEM_BOUNDS.equipmentInstances.max} · Discard an item with confirmation to free space.`));
     if(!s.ownership.consumables.length&&!s.ownership.equipment.length)inventory.append(el('p','No owned items yet.'));
     for(const entry of [...s.ownership.consumables,...s.ownership.equipment]){
       const def=dungeonContent.items[entry.itemId],row=el('div'),select=el('select');row.className='dungeon-item hollow';select.setAttribute('aria-label',`${def.label} target`);
@@ -391,6 +392,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
       select.value = (enabledOptions.find(option => option.value === itemTargets.get(select.id)) ?? enabledOptions[0])?.value ?? '';
       row.append(el('p',`${def.label}${'quantity'in entry?` ×${entry.quantity}`:''}`));
       if (def.effect.kind === 'revive') row.append(el('p', itemEffectText(def)));
+      if (def.kind === 'equipment') row.append(el('p', `${EQUIPMENT_SLOTS[def.slot]} · ${itemEffectText(def)}`));
       row.append(select);
       if('quantity'in entry){
         row.append(button(`Use ${def.label}`,()=>{
@@ -403,14 +405,16 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
         },actions.inspectOnly||!select.value||!['ready','reward'].includes(s.phase),`dungeon-use-${itemKey}`));
       }
       else if(def.kind==='equipment'){row.dataset.instanceId=entry.instanceId;const instanceId=entry.instanceId,assignment=s.ownership.assignments.find(a=>a.instanceId===instanceId);
-        row.append(button(assignment?`Unequip ${def.label}`:`Equip ${def.label}`,()=>review(`${assignment?'Unequip':'Equip'} ${def.label}?`,{...dungeonBoundary(s),type:assignment?'unequipItem':'equipItem',instanceId,heroId:assignment?.heroId??select.value as HeroId,slot:def.slot}),actions.inspectOnly||(!assignment&&!select.value)||!['ready','reward'].includes(s.phase),`dungeon-equip-${itemKey}`));}
+        const replaced=()=>{const worn=!assignment&&s.ownership.assignments.find(a=>a.heroId===select.value&&a.slot===def.slot);
+          const old=worn&&s.ownership.equipment.find(item=>item.instanceId===worn.instanceId);return old?` It replaces ${items[old.itemId].label}.`:'';};
+        row.append(button(assignment?`Unequip ${def.label}`:`Equip ${def.label}`,()=>review(`${assignment?'Unequip':'Equip'} ${def.label}?${replaced()}`,{...dungeonBoundary(s),type:assignment?'unequipItem':'equipItem',instanceId,heroId:assignment?.heroId??select.value as HeroId,slot:def.slot}),actions.inspectOnly||(!assignment&&!select.value)||!['ready','reward'].includes(s.phase),`dungeon-equip-${itemKey}`));}
       if('instanceId'in entry){
         const command:DungeonItemCommand={...dungeonBoundary(s),type:'discardEquipment',instanceId:entry.instanceId};
         const assignment=s.ownership.assignments.find(a=>a.instanceId===entry.instanceId);
         const focus=()=>root.querySelector<HTMLElement>('h1')?.focus();
-        row.append(button(`Discard ${def.label}`,()=>dialogs.showChoices('Discard charm?',`Permanently discard ${def.label}${assignment?` and unequip it from ${assignment.heroId}`:''}? No item or currency is received.`,[
+        row.append(button(`Discard ${def.label}`,()=>dialogs.showChoices('Discard equipment?',`Permanently discard ${def.label}${assignment?` and unequip it from ${assignment.heroId}`:''}? No item or currency is received.`,[
           {id:'dungeon-discard-cancel',label:'Cancel',run:focus},
-          {id:'dungeon-discard-confirm',label:'Discard charm',harm:true,run:async()=>{await session.dispatch(command);focus();}},
+          {id:'dungeon-discard-confirm',label:'Discard',harm:true,run:async()=>{await session.dispatch(command);focus();}},
         ],focus),actions.inspectOnly||!['ready','reward'].includes(s.phase),`dungeon-discard-${itemKey}`,true));
       }
       inventory.append(row);

@@ -2221,7 +2221,7 @@ test('confirmed charm discard frees full capacity without cancelling or duplicat
  const manage=rewards.getByRole('button',{name:'Manage owned items',exact:true});
  const inventory=page.locator('#dungeon-inventory');
  const saved=await page.evaluate(key=>localStorage.getItem(key),DUNGEON_KEYS.primary);
- await expect(rewards).toContainText('Charm inventory is full');
+ await expect(rewards).toContainText('Equipment inventory is full');
  await expect(inventory).toHaveJSProperty('open',false);
  await rewards.getByRole('button',{name:/^Claim /}).first().click();
  await page.locator('#dungeon-item-confirm').click();

@@ -19,7 +19,7 @@ import { DUNGEON_LOOT_TIERS, lootTierItem } from '../content/dungeonLootTiers';
 import type { EncounterKind } from '../content/encounterKinds';
 import type { BlessingId } from '../content/blessings';
 import { blessingsOnOffer, payWithItem, projectBlessings, readBlessings } from './blessings';
-import { emptyItemOwnership, readItemOwnership, changePreparation, projectOwnedCatalog, grantOwnedItem, settleDraughts, type ItemCommand } from './items';
+import { emptyItemOwnership, readItemOwnership, changePreparation, projectOwnedCatalog, grantOwnedItem, refitParty, settleDraughts, wornMaxHp, type ItemCommand } from './items';
 import { readRewardOffer, rewardOffer, type RewardOffer } from './rewards';
 import type { RunHero } from './run';
 import { resolveBattlefield, sameBattlefield, layoutSeed, type BattlefieldDescriptor } from './battlefield';
@@ -625,13 +625,6 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
   if (lessons === null) return fail('invalidLessons');
   const blessings = rules?.blessings ? readBlessings(input.blessings, guardiansBeaten(floors)) : undefined;
   if (blessings === null) return fail('invalidBlessings');
-  const party: RunHero[] = [];
-  for (let i = 0; i < 3; i++) {
-    const h = input.party[i], heroId = HERO_IDS[i];
-    const checked = projection ? projection.party[i] : readProgressHero(h, heroId, dungeonContent.catalog);
-    if (!checked) return fail('invalidParty');
-    party.push(checked);
-  }
   const owned = readItemOwnership(input.ownership, input.id, items, id => {
     const ground = new RegExp(`^${input.id}:floor:([1-9][0-9]*):reward:[0-3]:loot$`).exec(id);
     if (ground) {
@@ -651,6 +644,14 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
     const source = new RegExp(`^${input.id}:floor:([1-9][0-9]*):reward:[0-3]:loot$`).exec(equipment.instanceId);
     const ground = source && floors[Number(source[1]) - 1]?.loot?.find(loot => loot.id === equipment.instanceId);
     if (ground && ground.itemId !== equipment.itemId) return fail('invalidOwnership');
+  }
+  const party: RunHero[] = [];
+  for (let i = 0; i < 3; i++) {
+    const h = input.party[i], heroId = HERO_IDS[i];
+    const checked = projection ? projection.party[i] : readProgressHero(h, heroId, dungeonContent.catalog,
+      wornMaxHp(heroId, owned.ownership, items));
+    if (!checked) return fail('invalidParty');
+    party.push(checked);
   }
   if (!['ready','battle','reward','defeat'].includes(input.phase as string)) return fail('invalidPhase');
   const state = { ...input, ...(stats ? { stats } : {}), ...(lessons ? { lessons } : {}), ...(blessings ? { blessings } : {}), encounterPolicy: policy, floors, party, ownership: owned.ownership } as unknown as DungeonState;
@@ -867,10 +868,11 @@ export function dungeonItemWith(s: DungeonState, command: DungeonItemCommand, ad
   if (command.type === 'discardEquipment') {
     if (!hasShape(command, [...keys,'instanceId'])) return fail('invalidCommand');
     if (!s.ownership.equipment.some(item => item.instanceId === command.instanceId)) return fail('notOwned');
-    return advance(pickupDungeonLoot({ ...s, ownership: { ...s.ownership,
+    const ownership = { ...s.ownership,
       equipment: s.ownership.equipment.filter(item => item.instanceId !== command.instanceId),
       assignments: s.ownership.assignments.filter(assignment => assignment.instanceId !== command.instanceId),
-    } }), {});
+    };
+    return advance(pickupDungeonLoot({ ...s, ownership, party: refitParty(s.party, s.ownership, ownership, dungeonContent.items) }), {});
   }
   if (command.type === 'claimReward' || command.type === 'declineReward') {
     if (!hasShape(command, command.type === 'claimReward' ? [...keys,'offerId','itemId'] : [...keys,'offerId'])) return fail('invalidCommand');
