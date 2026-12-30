@@ -90,6 +90,18 @@ In new local dungeons, each victory drops one item with odds set by the encounte
 
 Dungeons started before this change, feat dungeons and ranked dungeons give all four items equal odds. The save reader recalculates each drop, so changing a number in `src/content/dungeonLootTiers.ts` needs a new table version.
 
+### Guardian blessings
+
+Each guardian beaten in a new local dungeon lets the party take one blessing (#174). It costs one consumable, or one piece of equipment nobody is wearing. The offer stays open between fights until it is used.
+
+| Blessing | Effect |
+| --- | --- |
+| Field Medicine | Restore every hero to full HP now, including defeated heroes. Offered only when someone is hurt. |
+| Blessing of Aim | +1 accuracy for every hero |
+| Blessing of Warding | +1 armor class for every hero |
+
+Each blessing can be taken once per run. Dungeons started before this feature, feat dungeons, ranked dungeons and the tutorial have no blessings.
+
 ### Enemy lessons
 
 New local dungeons let a hero learn a tactic from an enemy group the party has beaten (#641). The lesson button appears beside the party between fights. One Fighter or Ranger can learn each lesson, and keeps it for the rest of that dungeon only.
