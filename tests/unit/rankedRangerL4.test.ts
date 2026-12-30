@@ -5,14 +5,7 @@ import { replayProductionFeats, decodeProductionFeatReplay } from '../../src/dom
 import { ownsScopedPointBlankShot, POINT_BLANK_SHOT, pointBlankShotBonus } from '../../src/domain/pointBlankShot';
 import { RAPID_SHOT, RAPID_SHOT_CANDIDATE, ownsScopedRapidShot } from '../../src/domain/rapidShot';
 import { productionBattle, stepProductionWorld, encodeProductionWorld, decodeProductionWorld } from '../../src/domain/rankedProductionSave';
-import { isPlayableDungeonAdmission } from '../../src/domain/rankedDungeonAdmission';
-import { rangerL4Board } from '../../src/domain/rankedDungeonVersions';
-import { verifyProductionFeatFinish } from '../../src/server/leaderboard/productionFeatFinish';
-import { LeaderboardStore } from '../../src/server/leaderboard/store';
-import { rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { temporaryLeaderboardDirectory } from '../helpers/temporaryLeaderboardDirectory';
+import { settleLevelFour } from '../helpers/settleLevelFour';
 import { combat, record, route, window } from '../helpers/rankedEarned';
 import { attack, end, move, strike } from '../helpers/partyFloorTwo';
 
@@ -82,45 +75,15 @@ it('adds only Rapid Shot at tier four and keeps the issued seven-choice board is
     .replace(pins.progressionVersion, playerFeatPins.progressionVersion), live, 3)).toBeNull();
 });
 
-it('fires Rapid Shot, restores the active encounter and settles a fictional successor once', ({ onTestFinished }) => {
-  const dir = temporaryLeaderboardDirectory('ranger-l4-');
-  const file = join(dir, 'fixture.sqlite');
-  const store = new LeaderboardStore(file);
-  const sql = new DatabaseSync(file);
-  onTestFinished(() => { sql.close(); store.close(); rmSync(dir, { recursive: true }); });
-  const { opensAt, closesAt, finishBy, seed } = window;
-  store.publishRuleset({ ...rangerL4Board, opensAt, closesAt, finishBy });
-  const owner = 'aaabaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
-  sql.prepare("INSERT INTO player_profiles (id, issuer, subject, created_at) VALUES (?, 'fixture', 'robin', 0)").run(owner);
-  sql.prepare(`INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at, run_alias)
-    VALUES (?, ?, 'start', ?, ?, 'open', 1, 'Robin')`).run(runId, owner, pins.id, seed);
-  expect(isPlayableDungeonAdmission(store.getAttempt(owner, runId), owner)).toBe(false);
-
+it('fires Rapid Shot, restores the active encounter and settles a fictional successor once', () => {
   // Pass after the shot until the enemies win. Use only internal, board-specific claims.
   const passes = [2,3,1, 2,3,1, 2,3,1, 2,3,1, 2,3,1, 2,3,1, 2,3,1, 2,3, 2,3].map(end);
   const replay = recording([...prefix, choice, route[24], combat([...actions, ...passes])]);
-  const enqueue = (now: number) => store.finishes.enqueue(owner, runId, replay, undefined, now);
-  expect(enqueue(3)).toEqual({ runId, status: 'pending' });
-  const key = Buffer.alloc(32, 1);
-  expect(store.finishes.claimForWorker(4)).toBeUndefined();
-  expect(store.finishes.claim(4)).toBeUndefined();
-  const start = store.finishes.claimRuleset(pins.id, 4)!;
-  const pending = verifyProductionFeatFinish(start, key);
-  assert(pending.status === 'pending');
-  const body = JSON.parse(Buffer.from(pending.checkpoint.split('.')[0], 'base64url').toString());
-  const restored = decodeProductionWorld(body.world, pins);
-  assert(restored?.state.activeBattle);
+  const restored = settleLevelFour(pins, runId, replay);
+  assert(restored.state.activeBattle);
   const source = productionBattle(restored.state, restored.party, pins);
   assert(source);
   expect(ownsScopedRapidShot(source.catalog)).toBe(true);
   expect(source.roster.find(hero => hero.heroId === 'ranger')?.learned).toContain(RAPID_SHOT.id);
   expect(restored.state.activeBattle.units.find(unit => unit.id === 2)).toMatchObject({ hasMoved: true, hasActed: true });
-  expect(store.finishes.complete(start, pending, 5)).toBe(true);
-  const next = store.finishes.claimRuleset(pins.id, 6)!;
-  const result = verifyProductionFeatFinish(next, key);
-  expect(result).toMatchObject({ status: 'verified', score: { floorsCleared: 1, battlesWon: 6 } });
-  expect(store.finishes.complete(next, result, 7)).toBe(true);
-  expect(store.finishes.complete(next, result, 8)).toBe(false);
-  expect(enqueue(9)).toEqual({ runId, status: 'verified' });
-  expect(sql.prepare('SELECT run_id, ruleset_id FROM ranked_results').all()).toEqual([{ run_id: runId, ruleset_id: pins.id }]);
 });
