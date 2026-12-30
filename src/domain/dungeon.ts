@@ -281,8 +281,9 @@ export function freshRankedDungeon(id: string, seed: number, ruleset: { readonly
 export function freshLocalDungeon(id: string, seed: number, startingLayout?: FloorDescriptor['generator'],
   policy: typeof CURRENT_DUNGEON_ENCOUNTER_POLICY | typeof OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY = CURRENT_DUNGEON_ENCOUNTER_POLICY): DungeonState {
   // Feat dungeons start here with the older policy. Their saves do not know these rules.
-  return { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY,
-    ...(policy === CURRENT_DUNGEON_ENCOUNTER_POLICY ? { lessons: [], lootTiers: DUNGEON_LOOT_TIERS, blessings: [], classGear: DUNGEON_CLASS_GEAR } : {}) };
+  const local = { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY } as const;
+  return policy !== CURRENT_DUNGEON_ENCOUNTER_POLICY ? local
+    : withExplorationSites({ ...local, lessons: [], lootTiers: DUNGEON_LOOT_TIERS, blessings: [], classGear: DUNGEON_CLASS_GEAR });
 }
 export function dungeonBoundary(s: DungeonState) {
   const slot = dungeonSlot(s), encounterId = `${s.id}:floor:${s.depth}:encounter:${slot}`;
@@ -315,7 +316,7 @@ function placementGround(descriptor: FloorDescriptor) {
 const freshSites = (id: string, seed: number, descriptor: FloorDescriptor) => ({ scouted: false,
   sites: planExplorationSites({ id, seed, depth: descriptor.depth, ...placementGround(descriptor) }) });
 /** Hide exploration sites on the first floor of a new dungeon. Later floors get theirs on arrival. */
-export const withExplorationSites = (s: DungeonState): DungeonState => ({ ...s, explorationSites: EXPLORATION_SITES,
+const withExplorationSites = (s: DungeonState): DungeonState => ({ ...s, explorationSites: EXPLORATION_SITES,
   floors: s.floors.map(floor => ({ ...floor, ...freshSites(s.id, s.seed, floor.descriptor) })) });
 /** Sites the party knows about: all of them after scouting, otherwise those it has stood on or next to. */
 export function discoveredSites(floor: DungeonFloor): readonly ExplorationSite[] {

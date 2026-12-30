@@ -645,7 +645,8 @@ export function hobgoblinDungeonBoundary() {
 /** The same dungeon without the rules added since save format 20. The unreleased crafting formats build on this one. */
 export function withoutLocalRules(state: DungeonState): DungeonState {
   const rules = localDungeonRules(state) ?? {};
-  return Object.fromEntries(Object.entries(state).filter(([field]) => !Object.hasOwn(rules, field))) as unknown as DungeonState;
+  const kept = Object.fromEntries(Object.entries(state).filter(([field]) => !Object.hasOwn(rules, field))) as unknown as DungeonState;
+  return { ...kept, floors: state.floors.map(({ sites: _, scouted: _scouted, ...floor }) => floor) };
 }
 export const format20Dungeon = (id: string, seed: number): DungeonState => withoutLocalRules(freshLocalDungeon(id, seed));
 /**

@@ -8,6 +8,7 @@ import { DUNGEON_OUTCOME_TIMEOUT_MS, confirmDungeonContact, openSavedDungeon, op
 import { currentSight, neighbors, poiCell } from '../src/domain/exploration';
 import { generateMap } from '../src/map/generate';
 import { currentFloor, freshDungeon, freshLocalDungeon, floorDescriptor, floorMap, dungeonSeed, type DungeonState } from '../src/domain/dungeon';
+import { DISARM_ROLL, disarmRoll } from '../src/domain/explorationSites';
 import { VAULT_DUNGEON_SLOT } from '../src/domain/dungeonEncounters';
 import { classGearCatalog } from '../src/content/items';
 import { canonical } from '../src/domain/contentIdentity';
@@ -18,7 +19,7 @@ import { endTurn, battleTool, readSession,playCommand } from './helpers/battlePo
 import { installRailControls } from './helpers/forceRailControls';
 import { playerDecision } from './helpers/playerPolicy';
 import { dungeonBattle, dungeonLootReward } from '../src/domain/dungeon';
-import { adjacentDungeonContacts, atCell, atEncounter, atStairApproach, clearedCompositionDungeon, clearedLocalDungeon, dungeonCapacityFixture, dungeonContactApproach, dungeonVictoryBoundary, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
+import { adjacentDungeonContacts, atCell, atEncounter, atStairApproach, besideCell, clearedCompositionDungeon, clearedLocalDungeon, dungeonCapacityFixture, dungeonContactApproach, dungeonVictoryBoundary, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
 import { freshExploration } from '../src/domain/exploration';
 import { decodeDungeon, encodeDungeon, utf8Bytes } from '../src/domain/dungeonSaveEnvelope';
 import { holdFinalRecordsWrite } from './helpers/recordsWriteGate';
@@ -1242,6 +1243,59 @@ test('a hero wears a weapon and armor together, replaces one and keeps both afte
  await press('Fighter');
  await expect(page.getByRole('dialog', { name: 'Fighter character sheet' }).getByRole('region', { name: 'Equipment' }).locator('dd'))
   .toHaveText(['Iron Sword · +2 power', 'Padded Cuirass · +1 armor class', 'Empty']);
+});
+
+test('scouting marks a cache and traps, and the player chooses how to deal with each', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }) => {
+ const fresh = Array.from({ length: 64 }, (_, seed) => freshLocalDungeon(`sites-${seed}`, seed)).find(state => {
+  const { sites } = currentFloor(state), traps = sites!.filter(site => site.kind === 'trap');
+  return sites!.length === 3 && disarmRoll(state.seed, 1, traps[0]) >= DISARM_ROLL;
+ })!;
+ const [cache, first, second] = currentFloor(fresh).sites!;
+ const press = (name: string) => {
+  const target = page.getByRole('button', { name, exact: true });
+  return isMobile ? target.tap() : target.click();
+ };
+ const map = page.locator('#dungeon-map'), notes = page.locator('.dungeon-scouting-notes'), status = page.locator('.dungeon-loot-status');
+ const hps = async () => (await dungeonSnapshot(page)).party.map(hero => hero.hp);
+ /** Step onto the tile the party was staged beside. */
+ const step = async (cell: number) => {
+  const { position, descriptor } = currentFloor(await dungeonSnapshot(page)), width = floorMap(descriptor).width;
+  await press({ [-width]: 'North', 1: 'East', [width]: 'South', [-1]: 'West' }[cell - position]!);
+ };
+
+ await openSavedDungeon(page, besideCell(fresh, first.cell));
+ await press('Scout floor');
+ await expect(notes).toHaveText('Scouting notes: ■ Item cache · ▲ Armed trap ×2');
+ await expect(page.getByRole('button', { name: 'Scout floor' })).toHaveCount(0);
+ // Marked even where the party has not been.
+ await expect(map.locator('[data-site]')).toHaveCount(3);
+ const before = await hps();
+ await page.getByRole('button', { name: /^Disarm trap/ }).first().click();
+ await expect(page.getByRole('dialog', { name: 'Disarm the trap?' })).toContainText('needs 7 or more');
+ await press('Disarm');
+ await expect(status).toContainText('Trap disarmed.');
+ expect(await hps()).toEqual(before);
+
+ await openSavedDungeon(page, besideCell(await dungeonSnapshot(page), second.cell));
+ const { revision } = await dungeonSnapshot(page);
+ await step(second.cell);
+ const warning = page.getByRole('dialog', { name: 'Step on the trap?' });
+ await expect(warning).toContainText('Each living hero loses 2 HP but keeps at least 1.');
+ await press('Cancel');
+ await expect(warning).toHaveCount(0);
+ expect((await dungeonSnapshot(page)).revision).toBe(revision);
+ await step(second.cell);
+ await press('Confirm');
+ await expect(status).toContainText('The trap went off.');
+ expect(await hps()).toEqual(before.map(hp => hp - 2));
+
+ await openSavedDungeon(page, besideCell(await dungeonSnapshot(page), cache.cell));
+ await step(cache.cell);
+ await expect(status).toContainText('Picked up');
+ await page.reload();
+ await expectDungeonResumed(page);
+ await expect(notes).toHaveText('Scouting notes: ✓ Empty cache · ✓ Disarmed trap · ✓ Sprung trap');
+ expect(currentFloor(await dungeonSnapshot(page)).sites!.map(site => site.status)).toEqual(['taken', 'disarmed', 'sprung']);
 });
 
 test('closing on the guardian first holds contact and resumes its battle', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile})=>{

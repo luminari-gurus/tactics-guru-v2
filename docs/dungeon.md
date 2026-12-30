@@ -114,6 +114,18 @@ Each guardian beaten in a new local dungeon lets the party take one blessing (#1
 
 Each blessing can be taken once per run. Dungeons started before this feature, feat dungeons, ranked dungeons and the tutorial have no blessings.
 
+### Scouting, caches and traps
+
+Each floor of a new local dungeon hides up to one item cache and up to two traps (#175). They sit on open tiles away from stairs and starting encounters. Their random stream is separate from maps, battles and loot.
+
+- **Finding them:** the party notices a site when it stands next to it. **Scout floor** shows every site on the current floor. It is free, works once per floor and does not move enemies.
+- **Markers:** `■` is a cache, `▲` is an armed trap and `✓` is a finished site. The scouting notes beside the party list what is known on this floor.
+- **Caches:** stepping on one collects its item: a Healing Draught, a Revive Kit, a Warding Charm or an Aiming Charm. An item that does not fit stays until there is room.
+- **Disarming:** a living Ranger can try to disarm a trap directly next to the party. A d20 roll of 7 or more succeeds. The roll is fixed for each trap, so reloading cannot change it.
+- **Setting one off:** a failed try, or stepping on an armed trap, costs each living hero 2 HP but leaves at least 1. The game asks before stepping onto a known trap, and automatic loot pickup never does.
+
+A trap is finished after one try. Changing where sites appear, what caches hold or how rolls work needs a new `exploration-sites` version. Dungeons started before this feature, feat dungeons, ranked dungeons and the tutorial have no sites.
+
 ### Enemy lessons
 
 New local dungeons let a hero learn a tactic from an enemy group the party has beaten (#641). The lesson button appears beside the party between fights. One Fighter or Ranger can learn each lesson, and keeps it for the rest of that dungeon only.
@@ -164,7 +176,7 @@ and pursuit rules. Older builds cannot admit v7 journeys. A ranked rollout
 requires a separate ranked ruleset that pins v7, with replay support for both
 boards during the transition.
 
-Simple/Legacy 8-bit art is view-local. Art changes, delayed/failed image loading and rotation preserve authoritative state and RNG; unavailable artwork uses Simple fallback. `/map` retains its independent generator/biome/art inspection controls. Dungeon discovery never grants scouting, trap or cache rewards (#175).
+Simple/Legacy 8-bit art is view-local. Art changes, delayed/failed image loading and rotation preserve authoritative state and RNG; unavailable artwork uses Simple fallback. `/map` retains its independent generator/biome/art inspection controls.
 
 `dungeon-seeds-v1` hashes the run seed, positive safe-integer depth, purpose and encounter slot. Floor, battle and reward purposes are separate. No mutable battle RNG is consumed by floor generation, rendering, travel or previews. Floor descriptors retain template/generator/biome versions and the map hash. Battle descriptors retain their own source identity/hash. Changes to rules, RNG, catalog or templates invalidate compatibility rather than silently rerolling saved progress.
 

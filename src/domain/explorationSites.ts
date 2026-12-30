@@ -17,6 +17,10 @@ export const TRAP_DAMAGE = 2;
 /** Lowest d20 roll that disarms a trap. */
 export const DISARM_ROLL = 7;
 
+export const SITE_LABELS: Record<ExplorationSite['status'], string> = { open: 'Item cache', taken: 'Empty cache',
+  armed: 'Armed trap', disarmed: 'Disarmed trap', sprung: 'Sprung trap' };
+export const TRAP_HARM = `Each living hero loses ${TRAP_DAMAGE} HP but keeps at least 1.`;
+
 export interface SiteFloor {
   readonly id: string;
   readonly seed: number;
