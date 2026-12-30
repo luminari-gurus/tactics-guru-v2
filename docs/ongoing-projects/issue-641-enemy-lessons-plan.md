@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-641-enemy-lessons`
 
-Status: planned. No code has been written.
+Status: in progress, as three stacked PRs.
 
 ## Outcome
 

@@ -1,12 +1,15 @@
 import { assert, describe, expect, it } from 'vitest';
 import { recklessCharge } from '../../src/content/abilities';
 import { generatedBattlefieldSources } from '../../src/content/battlefieldTypes';
+import { lessonCatalog } from '../../src/content/boons';
 import { battleCatalog } from '../../src/content/catalog';
+import { dungeonEncounterCatalog, hobgoblinDungeonEncounterCatalog } from '../../src/content/dungeonEncounters';
 import { berserkerBattleContent } from '../../src/content/quarryFamily';
 import { regionalTerrainContent } from '../../src/content/regionalTerrain';
-import type { ContentCatalog, MapRecord, TerrainId } from '../../src/content/types';
+import type { ContentCatalog, HeroTactic, MapRecord, TerrainId } from '../../src/content/types';
 import { previewAttack } from '../../src/domain/combat';
 import { CURRENT_DUNGEON_ENCOUNTER_POLICY, encounterBattleCatalog, selectDungeonEncounter } from '../../src/domain/dungeonEncounters';
+import { openingAccuracy } from '../../src/domain/effects';
 import { previewMove } from '../../src/domain/grid';
 import { decodeBattleSave, encodeBattleSave } from '../../src/domain/saveEnvelope';
 import { createBattle, dispatch, replayCommandSequence } from '../../src/domain/turns';
@@ -111,5 +114,57 @@ describe('combat effects contract', () => {
     expect(unit(fell.state, 2)).not.toHaveProperty('recklessExposure');
     expect(fell.state.rng).toEqual(ready.rng);
     expect(fell.state.initiative[fell.state.activeIndex]).not.toBe(2);
+  });
+});
+
+describe('learned lessons (#641)', () => {
+  const spawns: Spawns = [
+    { id: 1, side: 'heroes', unitId: 'fighter', x: 2, y: 0 }, { id: 2, side: 'heroes', unitId: 'ranger', x: 1, y: 0 },
+    { id: 3, side: 'heroes', unitId: 'mage', x: 0, y: 0 }, { id: 4, side: 'enemies', unitId: 'goblin_grunt', x: 3, y: 0 },
+  ];
+  const strike: Command = { type: 'useAbility', unitId: 1, abilityId: 'ability:basic_attack', target: { unitId: 4 } };
+  function setup(...tactics: HeroTactic[]) {
+    return battle({ ...battleCatalog, heroes: { ...battleCatalog.heroes,
+      fighter: { ...battleCatalog.heroes.fighter, ...(tactics.length ? { tactics } : {}) } } }, spawns, {});
+  }
+  const accuracy = (state: BattleState, catalog: ContentCatalog) => {
+    const preview = previewAttack(state, strike, catalog);
+    assert(preview.ok);
+    const rolled = accept(state, strike, catalog).events.find(event => event.type === 'attackRolled');
+    expect(rolled).toMatchObject({ bonus: preview.bonus, ...(preview.bonusBreakdown ? { bonusBreakdown: preview.bonusBreakdown } : {}) });
+    return preview.bonus - catalog.heroes.fighter.stats.accuracy;
+  };
+
+  it('grants formation accuracy only to the hero who learned it, beside a living ally', () => {
+    const learned = setup('formationFighting'), untaught = setup();
+    expect(accuracy(at(learned.state, 1), learned.catalog)).toBe(1);
+    expect(accuracy(at(untaught.state, 1), untaught.catalog)).toBe(0);
+    expect(accuracy(at(learned.state, 1, { 2: { hp: 0 } }), learned.catalog)).toBe(0);
+    // Grunts never form up, even beside each other.
+    expect(learned.catalog.enemies.goblin_grunt).not.toHaveProperty('tactics');
+  });
+
+  it.each([
+    ['Taunted', { tauntedBy: 1 }], ['Pinned', { movementBlock: { sourceId: 2, abilityId: 'ability:pinning_shot' } }],
+    ['Snared', { movementBlock: { sourceId: 3, abilityId: 'ability:frost_snare' } }],
+  ] as [string, Partial<UnitState>][])('exploits a %s enemy until its source falls', (_, control) => {
+    const { state } = setup();
+    const target = { ...unit(state, 4), ...control } as UnitState;
+    const units = state.units.map(candidate => candidate.id === 4 ? target : candidate);
+    const { catalog } = setup('exploitOpening');
+    const actor = unit(state, 1);
+    expect(openingAccuracy(actor, target, units, catalog)).toBe(1);
+    expect(openingAccuracy(actor, unit(state, 4), units, catalog)).toBe(0);
+    expect(openingAccuracy(actor, target, units, setup().catalog)).toBe(0);
+    expect(openingAccuracy(unit(state, 2), target, units, catalog)).toBe(0);
+    expect(openingAccuracy(actor, target, units.map(candidate => ({ ...candidate, ...(candidate.id === 4 ? {} : { hp: 0 }) }) as UnitState), catalog)).toBe(0);
+  });
+
+  it('names real encounters', () => {
+    const compositions = [...dungeonEncounterCatalog.compositions, ...hobgoblinDungeonEncounterCatalog.compositions].map(({ id }) => id);
+    for (const [id, lesson] of Object.entries(lessonCatalog)) {
+      expect(lesson.id).toBe(id);
+      expect(compositions).toContain(lesson.source);
+    }
   });
 });
