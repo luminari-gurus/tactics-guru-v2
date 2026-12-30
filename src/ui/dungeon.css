@@ -259,7 +259,7 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
 body:has(#dungeon-screen) #battle-dialog-message { margin-bottom:16px; white-space:pre-line; overflow-wrap:anywhere; }
 
 /* Only rendered by an explicitly supplied opt-in feat entry port. */
-.dungeon-feat-entry { --side: var(--heather); }
+.dungeon-feat-entry, .dungeon-lesson-entry { --side: var(--heather); }
 
 /* Keep the view controls and dismissal reachable even for a full codex on a short phone. */
 #battle-dialog[open]:has(#dungeon-materials-view) {

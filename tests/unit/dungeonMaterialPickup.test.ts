@@ -9,7 +9,7 @@ import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from
 import { ACCOUNT_INVENTORY_KEYS, createIsolatedAccountStorage, createLocalAccountStorage, type AccountStorage } from '../../src/persistence/accountStorage';
 import { decodeDungeon, encodeDungeon, GATHERING_SAVE_FORMAT } from '../../src/domain/dungeonSaveEnvelope';
 import { neighbors, poiCell } from '../../src/domain/exploration';
-import { atCell, dungeonContactApproach } from '../helpers/dungeonFixtures';
+import { format20Dungeon, atCell, dungeonContactApproach } from '../helpers/dungeonFixtures';
 import type { MaterialId } from '../../src/content/craftingMaterials';
 
 const good = (result: DungeonResult) => { assert(result.ok, result.ok ? '' : result.reason); return result.state; };
@@ -29,7 +29,7 @@ function stagedPile() {
 }
 function stagedNode() {
   for (let seed = 0; seed < 40; seed++) {
-    const local = freshLocalDungeon(`gathering-pickup-${seed}`, seed), floor = currentFloor(local);
+    const local = format20Dungeon(`gathering-pickup-${seed}`, seed), floor = currentFloor(local);
     const nodes = dungeonGatherNodes(local.id, seed, floor.descriptor);
     const source = nodes.find(node => node.materials[0].quantity >= 2);
     if (source) return { source, state: good(readDungeon(atCell({ ...local, materialLoot: DUNGEON_MATERIAL_LOOT,
@@ -129,7 +129,7 @@ describe('dungeon material pickup', () => {
 
 it('never defaults a new ordinary run to the material or gathering format', () => {
   const ordinary = encodeDungeon(freshLocalDungeon('ordinary-no-materials', 73)); assert(ordinary.ok);
-  expect(JSON.parse(ordinary.text).format).toBe(20);
+  expect(JSON.parse(ordinary.text).format).toBe(24);
 });
 
 describe.each(sourceCases)('durable %s pickup', (_label, staged) => {

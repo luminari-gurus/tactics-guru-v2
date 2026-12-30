@@ -158,7 +158,7 @@ export function planEnemyTurn(input: unknown, unitId: number, catalog: ContentCa
       { type: 'useAbility', unitId, abilityId: ability.id, target: { unitId: target.id } }, target) <= 0) continue;
     goals.push({cell, targetId: target.id, abilityId: ability.id});
   }
-  const formationAt = (p: Position) => formationAccuracy(p.state.units.find(u => u.id === unitId)!, p.state.units);
+  const formationAt = (p: Position) => formationAccuracy(p.state.units.find(u => u.id === unitId)!, p.state.units, catalog);
   const pursue = (costOfEntry: typeof entryCost, safeOnly = false) => {
     const fromOrigin = routeDistances(map, catalog, stats, actor.cell, occupied, false, costOfEntry);
     const goal = goals.flatMap(g => {

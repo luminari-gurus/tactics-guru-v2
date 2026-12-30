@@ -5,7 +5,7 @@ import { freshArrivalExploration, freshExploration, readExploration, movableExpl
 import { freshSafeExploration, safeEncounterPois, vaultFloorGeometry } from './dungeonSpawn';
 import { HERO_IDS } from '../content/constants';
 import { dungeonContent, DUNGEON_TEMPLATE } from '../content/dungeon';
-import type { ContentCatalog, MapId, MapRecord } from '../content/types';
+import type { ContentCatalog, HeroId, MapId, MapRecord } from '../content/types';
 import type { ItemCatalog, ItemDef, ItemId, ItemOwnership } from '../content/itemTypes';
 import { GEAR_RARITY_VERSION, type GearRarity } from '../content/gearRarity';
 import { generateFrozenMap, type GeneratedMap } from '../map/generate';
@@ -13,6 +13,12 @@ import { applyBiome, BIOMES } from '../map/biomes';
 import { DEFAULT_BEHAVIORS, stepMovement } from '../map/movement';
 import { canonical, hashJson, rememberCanonicalEncoding } from './contentIdentity';
 import { hasShape, isDenseArray } from './validation';
+import { canLearnLesson, lessonsOnOffer, projectLessons, readLessons, type DungeonLesson } from './lessons';
+import type { LessonId } from '../content/lessons';
+import { DUNGEON_LOOT_TIERS, lootTierItem } from '../content/dungeonLootTiers';
+import type { EncounterKind } from '../content/encounterKinds';
+import type { BlessingId } from '../content/blessings';
+import { blessingsOnOffer, payWithItem, projectBlessings, readBlessings } from './blessings';
 import { emptyItemOwnership, readItemOwnership, changePreparation, projectOwnedCatalog, grantOwnedItem, settleDraughts, type ItemCommand } from './items';
 import { readRewardOffer, rewardOffer, type RewardOffer } from './rewards';
 import type { RunHero } from './run';
@@ -65,6 +71,8 @@ export interface DungeonFloor {
 export interface DungeonEncounterEntry { readonly origin: number; readonly contact: number; readonly slot: number }
 export const SURVIVOR_VICTORY_RECOVERY = 'quarter-missing-hp-v1';
 export const DUNGEON_VICTORY_RECOVERY = 'quarter-missing-hp-revive-at-one-v2';
+export const DUNGEON_LESSONS = 'enemy-lessons-v1';
+export const DUNGEON_BLESSINGS = 'guardian-blessings-v1';
 export interface DungeonState {
   readonly stats?: RunStats;
   readonly victoryRecovery?: typeof SURVIVOR_VICTORY_RECOVERY | typeof DUNGEON_VICTORY_RECOVERY;
@@ -72,6 +80,12 @@ export interface DungeonState {
   readonly gathering?: typeof DUNGEON_GATHERING;
   /** Requires `gathering`. Every owned equipment instance then carries a rarity. */
   readonly gearRarity?: typeof DUNGEON_GEAR_RARITY;
+  /** Tactics learned from cleared encounters (#641). Absent when the dungeon has no lessons. */
+  readonly lessons?: readonly DungeonLesson[];
+  /** Drops depend on the kind of encounter beaten (#174). Absent when every kind shares the same odds. */
+  readonly lootTiers?: typeof DUNGEON_LOOT_TIERS;
+  /** Blessings taken after beating guardians (#174). Absent when the dungeon offers none. */
+  readonly blessings?: readonly BlessingId[];
   readonly encounterPolicy: DungeonEncounterPolicy;
   readonly id: string; readonly seed: number; readonly revision: number; readonly depth: number;
   readonly floors: readonly DungeonFloor[]; readonly party: readonly RunHero[]; readonly ownership: ItemOwnership;
@@ -84,6 +98,13 @@ export type DungeonResult = { readonly ok: true; readonly state: DungeonState } 
 type HeroRecovery = { heroId: RunHero['heroId']; hp: number; revived: boolean };
 type DungeonBattleResult = DungeonResult & { readonly recovery?: readonly HeroRecovery[] };
 const fail = (reason: string): DungeonResult => ({ ok: false, reason });
+/** Versions of the rules only ordinary local dungeons use, or null. They need the current victory
+ * recovery and no crafting, so ranked and feat dungeons, which have neither, never read them. */
+const LOCAL_RULES = { lessons: DUNGEON_LESSONS, lootTiers: DUNGEON_LOOT_TIERS, blessings: DUNGEON_BLESSINGS } as const;
+export function localDungeonRules(s: Pick<DungeonState, keyof typeof LOCAL_RULES>): Partial<typeof LOCAL_RULES> | null {
+  const rules = Object.entries(LOCAL_RULES).filter(([field]) => s[field as keyof typeof LOCAL_RULES]);
+  return rules.length ? Object.fromEntries(rules) : null;
+}
 export const safeCount = (v: unknown, min = 0): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
 const seedOk = (v: unknown): v is number => safeCount(v) && v <= 0xffffffff;
 type DungeonFloorView = Pick<DungeonState, 'depth' | 'floors'>;
@@ -107,6 +128,21 @@ function worldStairStatus(s: DungeonFloorView & Pick<DungeonState,'phase'>, dire
 }
 export const clearedDungeonSlots = (f: DungeonFloor): readonly number[] =>
   f.exploration.version === 'exploration-v2' ? f.exploration.cleared! : Array.from({length:f.completed},(_,i)=>i);
+const clearedCompositions = (floors: readonly DungeonFloor[]): ReadonlySet<string> => new Set(floors.flatMap(floor =>
+  clearedDungeonSlots(floor).flatMap(slot => {
+    const { selection } = floor.descriptor.encounters[slot];
+    return 'compositionId' in selection ? [selection.compositionId] : [];
+  })));
+/** Lessons the party has earned and nobody has learned. */
+export const availableLessons = (s: DungeonState) => s.lessons && s.phase === 'ready' ? lessonsOnOffer(s.lessons, clearedCompositions(s.floors)) : [];
+const guardiansBeaten = (floors: readonly DungeonFloor[]): number => floors.filter(floor =>
+  clearedDungeonSlots(floor).some(slot => floor.descriptor.encounters[slot].selection.kind === 'boss')).length;
+/** Blessings the party may take now, one for each guardian beaten. */
+export const availableBlessings = (s: DungeonState) => s.blessings && s.phase === 'ready'
+  ? blessingsOnOffer(s.blessings, guardiansBeaten(s.floors), s.party.some(hero => hero.hp < hero.maxHp)) : [];
+/** Heroes with their level, equipment, lessons and blessings applied to a baseline catalog. */
+export const projectDungeonHeroes = (s: Pick<DungeonState, 'ownership' | 'party' | 'lessons' | 'blessings'>, baseline: ContentCatalog): ContentCatalog =>
+  projectBlessings(projectLessons(projectOwnedCatalog(s.ownership, s.party, baseline, dungeonContent.items), s.lessons), s.blessings);
 export function dungeonContactAt(floor: DungeonFloor, destination: number, width: number) {
   const cleared = clearedDungeonSlots(floor);
   return floor.exploration.pois.find(poi => !cleared.includes(poi.encounterSlot) && poiCell(poi, width) === destination);
@@ -128,7 +164,7 @@ function admissionKey(seed: number, selection: EncounterSelection, battlefield: 
 // Only normalized descriptors enter this cache. Historical encounters must still
 // resolve their battlefield geometry the first time their floor becomes current.
 const checkedDescriptors = new WeakMap<FloorDescriptor, { seed: number; policy: DungeonEncounterPolicy; current: boolean }>();
-const checkedFloors = new WeakMap<DungeonFloor, { id: string; seed: number; policy: DungeonEncounterPolicy; current: boolean; materials: boolean; gathering: boolean }>();
+const checkedFloors = new WeakMap<DungeonFloor, { id: string; seed: number; policy: DungeonEncounterPolicy; current: boolean; materials: boolean; gathering: boolean; tiers: boolean }>();
 function freezeDungeonParts(value: object): void {
   if (checkedDescriptors.has(value as FloorDescriptor)) return;
   for (const part of Object.values(value)) {
@@ -232,7 +268,9 @@ export function freshRankedDungeon(id: string, seed: number, ruleset: { readonly
 
 export function freshLocalDungeon(id: string, seed: number, startingLayout?: FloorDescriptor['generator'],
   policy: typeof CURRENT_DUNGEON_ENCOUNTER_POLICY | typeof OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY = CURRENT_DUNGEON_ENCOUNTER_POLICY): DungeonState {
-  return { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY };
+  // Feat dungeons start here with the older policy. Their saves do not know these rules.
+  return { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY,
+    ...(policy === CURRENT_DUNGEON_ENCOUNTER_POLICY ? { lessons: [], lootTiers: DUNGEON_LOOT_TIERS } : {}) };
 }
 export function dungeonBoundary(s: DungeonState) {
   const slot = dungeonSlot(s), encounterId = `${s.id}:floor:${s.depth}:encounter:${slot}`;
@@ -246,11 +284,11 @@ export function dungeonOffer(s: DungeonState) {
   return rewardOffer(dungeonRewardBoundary(s), dungeonContent.items)!;
 }
 /** One independent seeded draw from the existing catalog; never reads battle RNG. */
-export function dungeonLootReward(s: Pick<DungeonState, 'id' | 'seed' | 'depth'>, rewardIndex: number, slot: number, cell: number): DungeonLoot {
+export function dungeonLootReward(s: Pick<DungeonState, 'id' | 'seed' | 'depth'>, rewardIndex: number, slot: number, cell: number, tier?: EncounterKind): DungeonLoot {
   const items = Object.keys(dungeonContent.items).sort() as ItemId[];
   const draw = nextUint32(seedRng(dungeonSeed(s.seed, s.depth, 'reward', rewardIndex)));
   return { id: `${s.id}:floor:${s.depth}:reward:${rewardIndex}:loot`, slot, rewardIndex, cell,
-    itemId: items[Math.floor(draw.value * items.length / UINT32_RANGE)], quantity: 1, remaining: 1 };
+    itemId: tier ? lootTierItem(tier, Math.floor(draw.value * 100 / UINT32_RANGE)) : items[Math.floor(draw.value * items.length / UINT32_RANGE)], quantity: 1, remaining: 1 };
 }
 /**
  * Deterministic gathering nodes for a floor, all unharvested. Never on either stair or an initial encounter cell.
@@ -385,7 +423,7 @@ function buildDungeonBattle(s: DungeonState, cappedHealing: boolean) {
   const geometry = resolveDungeonEncounterGeometry({seed:s.seed,depth:s.depth,slot,plan,party:s.party});
   if (!geometry) return null;
   const { map, baseline, battlefield, selection } = geometry;
-  const projected = projectOwnedCatalog(s.ownership, s.party, baseline, dungeonContent.items);
+  const projected = projectDungeonHeroes(s, baseline);
   const catalog: ContentCatalog = { ...projected, maps: { ...projected.maps, [map.id]: map } };
   const state = initializeDungeonBattle(map.id, geometry.seed, catalog, s.party, s.ownership, cappedHealing);
   return state ? { state, catalog, battlefield, selection } : null;
@@ -421,9 +459,13 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
   const materialLoot = typeof input === 'object' && input !== null && Object.hasOwn(input, 'materialLoot');
   const gathering = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gathering');
   const gearRarity = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gearRarity');
+  // Presence only. Each rule's own value is checked below.
+  const rules = typeof input === 'object' && input !== null ? localDungeonRules(input as DungeonState) : null;
   if (!hasShape(input, ['id','seed','revision','depth','floors','party','ownership','phase','offer','activeBattle','battlefield', 'encounterPolicy',
     ...(tracked ? ['stats'] : []), ...(entered ? ['encounterEntry'] : []), ...(recovery ? ['victoryRecovery'] : []), ...(materialLoot ? ['materialLoot'] : []),
-    ...(gathering ? ['gathering'] : []), ...(gearRarity ? ['gearRarity'] : [])]) ||
+    ...(gathering ? ['gathering'] : []), ...(gearRarity ? ['gearRarity'] : []), ...Object.keys(rules ?? {})]) ||
+    rules?.lootTiers && input.lootTiers !== DUNGEON_LOOT_TIERS ||
+    rules && (input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY || materialLoot || !isSeededEncounterPolicy(input.encounterPolicy)) ||
     gearRarity && (input.gearRarity !== DUNGEON_GEAR_RARITY || !gathering || !recovery) ||
     gathering && (input.gathering !== DUNGEON_GATHERING || !materialLoot || !isSeededEncounterPolicy(input.encounterPolicy) ||
       !supportsOptionalVault(input.encounterPolicy)) ||
@@ -436,13 +478,14 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
   if (tracked && !stats) return fail('invalidState');
   const policy = input.encounterPolicy;
   if (policy !== LEGACY_ENCOUNTER_POLICY && !isSeededEncounterPolicy(policy)) return fail('invalidPolicy');
+  const tiers = !!rules?.lootTiers;
   const floors: DungeonFloor[] = [];
   for (let i = 0; i < input.floors.length; i++) {
     const f = input.floors[i];
     const current = i + 1 === input.depth;
     const floorContext = items === dungeonContent.items ? checkedFloors.get(f as DungeonFloor) : undefined;
     if (floorContext?.id === input.id && floorContext.seed === input.seed && floorContext.policy === policy &&
-        floorContext.current === current && floorContext.materials === materialLoot && floorContext.gathering === gathering) {
+        floorContext.current === current && floorContext.materials === materialLoot && floorContext.gathering === gathering && floorContext.tiers === tiers) {
       const floor = f as DungeonFloor;
       if (floor.descriptor.depth !== i + 1 || i < input.floors.length - 1 && dungeonEncountersRemaining(floor) > 0) return fail('invalidFloor');
       if (policy !== LEGACY_ENCOUNTER_POLICY && i > 0 && floor.descriptor.biome === floors[i - 1].descriptor.biome) return fail('invalidBiomeProgression');
@@ -530,7 +573,8 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
             loot.some(previous => previous.slot === record.slot || previous.rewardIndex >= (record.rewardIndex as number)) ||
             !safeCount(record.cell) || !map.cells[record.cell] || record.cell !== poiCell(exploration.pois[record.slot], map.width) ||
             (record.remaining !== 0 && record.remaining !== 1)) return fail('invalidLoot');
-        const expected = dungeonLootReward({ id: input.id, seed: input.seed, depth: i + 1 }, record.rewardIndex, record.slot, record.cell);
+        const expected = dungeonLootReward({ id: input.id, seed: input.seed, depth: i + 1 }, record.rewardIndex, record.slot, record.cell,
+          tiers ? descriptor.encounters[record.slot].selection.kind : undefined);
         if (record.id !== expected.id || record.itemId !== expected.itemId || record.quantity !== 1 || !Object.hasOwn(items, expected.itemId)) return fail('invalidLoot');
         if (!materialLoot) { loot.push({ ...expected, remaining: record.remaining }); continue; }
         const rolled = dungeonMaterialLoot({ seed: input.seed, depth: i + 1 }, descriptor, record.rewardIndex);
@@ -573,10 +617,14 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
     if (items === dungeonContent.items) {
       freezeDungeonParts(floor);
       rememberCanonicalEncoding(floor);
-      checkedFloors.set(floor, { id: input.id, seed: input.seed, policy, current, materials: materialLoot, gathering });
+      checkedFloors.set(floor, { id: input.id, seed: input.seed, policy, current, materials: materialLoot, gathering, tiers });
     }
     floors.push(floor);
   }
+  const lessons = rules?.lessons ? readLessons(input.lessons, clearedCompositions(floors)) : undefined;
+  if (lessons === null) return fail('invalidLessons');
+  const blessings = rules?.blessings ? readBlessings(input.blessings, guardiansBeaten(floors)) : undefined;
+  if (blessings === null) return fail('invalidBlessings');
   const party: RunHero[] = [];
   for (let i = 0; i < 3; i++) {
     const h = input.party[i], heroId = HERO_IDS[i];
@@ -605,7 +653,7 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
     if (ground && ground.itemId !== equipment.itemId) return fail('invalidOwnership');
   }
   if (!['ready','battle','reward','defeat'].includes(input.phase as string)) return fail('invalidPhase');
-  const state = { ...input, ...(stats ? { stats } : {}), encounterPolicy: policy, floors, party, ownership: owned.ownership } as unknown as DungeonState;
+  const state = { ...input, ...(stats ? { stats } : {}), ...(lessons ? { lessons } : {}), ...(blessings ? { blessings } : {}), encounterPolicy: policy, floors, party, ownership: owned.ownership } as unknown as DungeonState;
   const slot = dungeonSlot(state), alive = party.some(h => h.hp > 0);
   if ((state.phase === 'defeat') === alive || state.phase === 'battle' && slot === currentFloor(state).descriptor.encounters.length ||
     materialLoot && (state.phase === 'reward' || state.phase === 'battle' && !entered) ||
@@ -756,11 +804,12 @@ function completedDungeonFloor(floor: DungeonFloor, slot: number, mode: 'contact
     exploration: { ...exploration, cleared: [...exploration.cleared!, slot].sort((a, b) => a - b), active: mode === 'reward' ? slot : null } };
 }
 /** Project world effects of an already adjudicated contact victory. The caller verifies the contact and outcome. */
-export function planDungeonContactVictory(s: DungeonFloorView & Pick<DungeonState, 'id' | 'seed' | 'materialLoot'>,
+export function planDungeonContactVictory(s: DungeonFloorView & Pick<DungeonState, 'id' | 'seed' | 'materialLoot' | 'lootTiers'>,
   entry: Pick<DungeonEncounterEntry, 'contact' | 'slot'>): Pick<DungeonFloorView, 'floors'> {
   const floors = [...s.floors], floor = floorAtDepth(s);
   const completed = completedDungeonFloor(floor, entry.slot, 'contact');
-  const item = dungeonLootReward(s, floor.completed, entry.slot, entry.contact);
+  const item = dungeonLootReward(s, floor.completed, entry.slot, entry.contact,
+    s.lootTiers && floor.descriptor.encounters[entry.slot].selection.kind);
   const loot = s.materialLoot ? { ...item, materials: dungeonMaterialLoot(s, floor.descriptor, floor.completed) } : item;
   floors[s.depth - 1] = { ...completed, loot: [...(floor.loot ?? []), loot] };
   return { floors };
@@ -786,17 +835,35 @@ export function settleWonDungeonEncounterWith(s: DungeonState, winner: BattleSta
 }
 export type DungeonItemCommand = ItemCommand | (ReturnType<typeof dungeonBoundary> & (
   { readonly type: 'discardEquipment'; readonly instanceId: string } |
-  { readonly type: 'declineReward'; readonly offerId: string }
+  { readonly type: 'declineReward'; readonly offerId: string } |
+  { readonly type: 'learnLesson'; readonly lessonId: LessonId; readonly heroId: HeroId } |
+  /** `payment` is a consumable's item ID or an unworn equipment instance ID. */
+  { readonly type: 'takeBlessing'; readonly blessingId: BlessingId; readonly payment: string }
 ));
 export function dungeonItem(s: DungeonState, command: DungeonItemCommand): DungeonResult {
   return dungeonItemWith(s, command, advance);
 }
 export function dungeonItemWith(s: DungeonState, command: DungeonItemCommand, advance: DungeonAdvance): DungeonResult {
   const keys = ['type','runId','revision','itemRevision','encounterId','boundaryId'];
-  if (!hasShape(command, [...keys,'instanceId']) && !hasShape(command, [...keys,'offerId','itemId']) && !hasShape(command, [...keys,'offerId']) && !hasShape(command, [...keys,'itemId','heroId']) && !hasShape(command, [...keys,'instanceId','heroId','slot'])) return fail('invalidCommand');
+  if (!hasShape(command, [...keys,'instanceId']) && !hasShape(command, [...keys,'offerId','itemId']) && !hasShape(command, [...keys,'offerId']) && !hasShape(command, [...keys,'itemId','heroId']) && !hasShape(command, [...keys,'lessonId','heroId']) && !hasShape(command, [...keys,'blessingId','payment']) && !hasShape(command, [...keys,'instanceId','heroId','slot'])) return fail('invalidCommand');
   const b = dungeonBoundary(s);
   if (Object.entries(b).some(([key, value]) => command[key as keyof typeof b] !== value)) return fail('staleBoundary');
   if (s.phase !== 'ready' && s.phase !== 'reward') return fail('wrongContext');
+  if (command.type === 'learnLesson') {
+    if (!hasShape(command, [...keys,'lessonId','heroId'])) return fail('invalidCommand');
+    if (!s.lessons || s.phase !== 'ready' || !s.party.some(hero => hero.heroId === command.heroId && hero.hp > 0) ||
+        !canLearnLesson(command.lessonId, command.heroId, s.lessons, clearedCompositions(s.floors))) return fail('unavailableLesson');
+    return advance(s, { lessons: [...s.lessons, { id: command.lessonId, heroId: command.heroId }] });
+  }
+  if (command.type === 'takeBlessing') {
+    if (!hasShape(command, [...keys,'blessingId','payment'])) return fail('invalidCommand');
+    const blessing = availableBlessings(s).find(({ id }) => id === command.blessingId);
+    if (!blessing) return fail('unavailableBlessing');
+    const ownership = payWithItem(s.ownership, command.payment);
+    if (!ownership) return fail('notOwned');
+    const party = blessing.stat ? s.party : s.party.map(hero => ({ ...hero, hp: hero.maxHp }));
+    return advance(pickupDungeonLoot({ ...s, ownership, party, blessings: [...s.blessings!, blessing.id] }), {});
+  }
   if (command.type === 'discardEquipment') {
     if (!hasShape(command, [...keys,'instanceId'])) return fail('invalidCommand');
     if (!s.ownership.equipment.some(item => item.instanceId === command.instanceId)) return fail('notOwned');

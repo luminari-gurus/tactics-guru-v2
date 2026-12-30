@@ -75,7 +75,31 @@ Ascend is unavailable on floor 1. Travel is unavailable during a battle or an ol
 
 New ordinary local dungeons use `dungeon-encounters-v11`. The Mage starts with **13 armor class** instead of 11 and still has 11 HP. A Warding Charm brings the Mage to 14 armor class. The scoped feat mode and ranked v2 and v3 use v7; ranked v1 uses v6. The tutorial keeps its fixed v1 encounters. Existing saves keep the policy they were created with.
 
-The unpublished ranked v3 ruleset adds seeded material drops and gathering nodes to v2, without victory recovery. Materials stay on the ground. Ordinary new local journeys still use format 20 without crafting.
+The unpublished ranked v3 ruleset adds seeded material drops and gathering nodes to v2, without victory recovery. Materials stay on the ground. Ordinary new local journeys have no crafting.
+
+### Loot by encounter
+
+In new local dungeons, each victory drops one item with odds set by the encounter kind (#174):
+
+| Encounter | Healing Draught | Revive Kit | Warding Charm | Aiming Charm |
+| --- | --- | --- | --- | --- |
+| Normal | 50% | 10% | 20% | 20% |
+| Elite | 30% | 20% | 25% | 25% |
+| Vault | 0% | 30% | 35% | 35% |
+| Guardian | 20% | 40% | 20% | 20% |
+
+Dungeons started before this change, feat dungeons and ranked dungeons give all four items equal odds. The save reader recalculates each drop, so changing a number in `src/content/dungeonLootTiers.ts` needs a new table version.
+
+### Enemy lessons
+
+New local dungeons let a hero learn a tactic from an enemy group the party has beaten (#641). The lesson button appears beside the party between fights. One Fighter or Ranger can learn each lesson, and keeps it for the rest of that dungeon only.
+
+| Lesson | Beat first | Effect |
+| --- | --- | --- |
+| Formation Fighting | Hobgoblin formation | +1 accuracy while a living ally is on an adjacent tile |
+| Exploit Opening | Goblin Shaman ruins | +1 accuracy against a Taunted, Pinned or Snared enemy |
+
+Dungeons started before this feature, feat dungeons, ranked dungeons and the tutorial have no lessons.
 
 Quarry spike beds and Ember Wastes lava fords remain available from v10 onward. To roll back, in `src/domain/dungeonEncounters.ts`, set `CURRENT_DUNGEON_ENCOUNTER_POLICY` to `HAZARD_ENCOUNTER_POLICY` (v10) to undo only the armor change. The v9 policy also removes hazards, and v8 removes the alternate Quarry patrol. Keep the newer readers and battle rules. An older build cannot resume saves created under a newer policy.
 
@@ -162,7 +186,9 @@ The UI retains at most three resolved floor geometries. A separate bounded 256-e
 
 Saves with [wall-aware exploration](dungeon-exploration-visibility.md) use envelope format 14, or 15 with an active Healing Draught ledger. Saves containing only legacy exploration use format 10 or 11 respectively. These formats bind the current encounter, item, scaling, exploration and progression identities with a canonical checksum. Formats 11 and 15 require that active ledger. The reader also accepts format 9 with its previous catalog identity, preserving its pending reward and active battle under the legacy rules; it rejects a version-2 reward or draught ledger in that legacy envelope. Formats 1–8 remain incompatible. Inspection/Continue preserve raw bytes for recovery/export and do not reconstruct XP, reset heroes or write a replacement. The next accepted save uses the current writer format. Current-format legacy exploration remains readable and gains movement state only on an accepted step. Existing `rooms-v1` floors retain their saved 20×20 geometry at every depth; newly visited floors follow the growing-size policy. Older builds cannot be assumed to read newly generated descriptors or current item/battle state. Incompatible saves remain available for export and continuation in their originating build; explicit replacement retains the existing confirmation safeguards.
 
-Local dungeons with victory recovery use envelope format 20. Its identity binds the saved party to either the original survivor-only policy (`quarter-missing-hp-v1`) or the policy with revival (`quarter-missing-hp-revive-at-one-v2`) for primary and backup Continue. A build that predates the saved policy reports that save as incompatible. Use Save recovery to export it and reopen it in a build that supports the policy.
+New local dungeons use envelope format 24. It is format 20 plus the rules only these dungeons use, and its identity names each of those rules, so a new rule needs no new format. The reader accepts those rules only with the current victory recovery policy and without crafting. Format 23, the unreleased gear rarity format, stays rejected. Older builds report format 24 as incompatible.
+
+Older local dungeons with victory recovery keep envelope format 20. Its identity binds the saved party to either the original survivor-only policy (`quarter-missing-hp-v1`) or the policy with revival (`quarter-missing-hp-revive-at-one-v2`) for primary and backup Continue. A build that predates the saved policy reports that save as incompatible. Use Save recovery to export it and reopen it in a build that supports the policy.
 
 A pending third reward or a charm earned from it uses a new save identity. The reader accepts existing saves and earlier preview saves, and writes the new identity only while the state requires third-reward support. An older build reports those saves as incompatible. The storage adapter retains an available compatible backup from the same dungeon while a third-reward save would replace it. After rolling back, export the newer primary before removing it through Save recovery, then continue the compatible backup. That backup reflects an earlier point in the run. Return to the updated build to use the newer save.
 

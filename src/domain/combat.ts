@@ -14,7 +14,7 @@ import { advanceBattleTurn } from './turnTransition';
 import { absorbDamage, appendDamage, releaseTerminalScopedEffects } from './battleDamage';
 import { scopedSpikeGrowthProfile, spikeGrowthCells } from './spikeGrowth';
 import { scopedBarkskinProfile } from './barkskin';
-import { afterBerserkerStrike, frenzyAccuracy, attackAccuracyModifiers, clearDefeatedDefenses, clearDefeatedTaunts, clearDefeatedControlEffects, combatStats, formationAccuracy, grantGuard, markSource, removeMark, tauntSource, weakenedImmune } from './effects';
+import { afterBerserkerStrike, frenzyAccuracy, attackAccuracyModifiers, clearDefeatedDefenses, clearDefeatedTaunts, clearDefeatedControlEffects, combatStats, formationAccuracy, grantGuard, markSource, openingAccuracy, removeMark, tauntSource, weakenedImmune } from './effects';
 import type { CellPosition, ContentCatalog } from '../content/types';
 import { HEAL_GOBLIN_IDS, MAGIC_MISSILE } from '../content/constants';
 import { previewCommand, readBattleState } from './battle';
@@ -122,7 +122,7 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
   const marker = actor.side === 'player' ? markSource(target, snapshot.units) : undefined;
   const markProfile = marker && Object.values(catalog.abilities).find(a => a.kind === 'markTarget' && a.owners.includes(marker.defId));
   const markBonus = markProfile?.kind === 'markTarget' ? markProfile.accuracyBonus : 0;
-  const formationBonus = formationAccuracy(actor, snapshot.units);
+  const formationBonus = formationAccuracy(actor, snapshot.units, catalog);
   const { guardedStrike, weakened } = attackAccuracyModifiers(actor, profile.kind === 'guardedAttack');
   const adjustments: AttackModifier[] = [
     { kind: 'guardedStrike', amount: guardedStrike },
@@ -130,6 +130,7 @@ function previewValidatedAttack(snapshot: BattleState, command: AttackPreview['c
     { kind: 'elevation', amount: height },
     { kind: 'mark', amount: markBonus },
     { kind: 'formation', amount: formationBonus },
+    { kind: 'opening', amount: openingAccuracy(actor, target, snapshot.units, catalog) },
     { kind: 'bloodFrenzy', amount: frenzyAccuracy(actor) },
     { kind: 'powerAttack', amount: -trade },
     { kind: 'pointBlankShot', amount: closeShot },

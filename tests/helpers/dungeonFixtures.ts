@@ -637,14 +637,43 @@ export function hobgoblinDungeonBoundary() {
   throw Error('No deterministic Hobgoblin boundary');
 }
 
+/** A local dungeon without the rules added since save format 20. The unreleased crafting formats build on this one. */
+export function format20Dungeon(id: string, seed: number): DungeonState {
+  const { lessons: _lessons, lootTiers: _tiers, ...local } = freshLocalDungeon(id, seed);
+  return local;
+}
 /**
  * Synthetic rarity-tracking local dungeon (format 23): materials, gathering and gear rarity switched on together.
  * Ordinary production starts set none of these flags until crafting rolls out (#890, #892).
  */
 export function ratedLocalDungeon(id: string, seed: number): DungeonState {
-  const local = freshLocalDungeon(id, seed), [floor] = local.floors;
+  const local = format20Dungeon(id, seed), [floor] = local.floors;
   const rated = readDungeon({ ...local, materialLoot: DUNGEON_MATERIAL_LOOT, gathering: DUNGEON_GATHERING, gearRarity: DUNGEON_GEAR_RARITY,
     floors: [{ ...floor, nodes: dungeonGatherNodes(id, seed, floor.descriptor) }] });
   if (!rated.ok) throw Error(rated.reason);
   return rated.state;
+}
+
+/** Structural local dungeon with chosen encounters already cleared; it does not claim the fights were played. */
+export function clearedLocalDungeon(seed: number, cleared: readonly (readonly number[])[], initial = freshLocalDungeon(`cleared-${seed}`, seed)): DungeonState {
+  let state = initial;
+  for (const [index, slots] of cleared.entries()) {
+    const floors = [...state.floors], floor = floors[index];
+    floors[index] = { ...floor, completed: slots.length, exploration: {
+      ...movableExploration(floor.exploration, floor.descriptor.seed, slots.length, 'ready'), cleared: [...slots], active: null } };
+    state = checkedDungeon(readDungeon({ ...state, floors }));
+    if (index < cleared.length - 1) state = checkedDungeon(travelDungeon(atDownstairs(state), 'descend', state.revision));
+  }
+  return state;
+}
+/** The first seed whose floor `depth` holds this composition, with everything up to and including it cleared. */
+export function clearedCompositionDungeon(compositionId: string, depth: number): DungeonState {
+  for (let seed = 0; seed < 512; seed++) {
+    const local = freshLocalDungeon(`cleared-${seed}`, seed);
+    const plans = Array.from({ length: depth }, (_, index) => floorDescriptor(seed, index + 1, undefined, local.encounterPolicy).encounters);
+    const slot = plans[depth - 1].findIndex(({ selection }) => 'compositionId' in selection && selection.compositionId === compositionId);
+    if (slot < 0) continue;
+    return clearedLocalDungeon(seed, plans.map((encounters, index) => index === depth - 1 ? [slot] : encounters.map((_, i) => i)), local);
+  }
+  throw Error(`No seed offers ${compositionId} at depth ${depth}`);
 }

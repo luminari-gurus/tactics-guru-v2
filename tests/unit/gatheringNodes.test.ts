@@ -9,10 +9,10 @@ import { dungeonSeed } from '../../src/domain/dungeon';
 import { GATHERING_MAX_NODES, gatheringSeed, planGatheringNodes } from '../../src/domain/gatheringNodes';
 import { materialLootSeed } from '../../src/domain/materialLoot';
 import { neighbors, poiCell } from '../../src/domain/exploration';
-import { atCell } from '../helpers/dungeonFixtures';
+import { format20Dungeon, atCell } from '../helpers/dungeonFixtures';
 
 const good = (result: DungeonResult) => { assert(result.ok, result.ok ? '' : result.reason); return result.state; };
-const materialOnly = (seed:number,id:string) => good(readDungeon({...freshLocalDungeon(id,seed),materialLoot:DUNGEON_MATERIAL_LOOT}));
+const materialOnly = (seed:number,id:string) => good(readDungeon({...format20Dungeon(id,seed),materialLoot:DUNGEON_MATERIAL_LOOT}));
 const gathered = (seed = 13, id = `gather-${seed}`) => {
   // Explicit synthetic fixture. Ordinary production starts do not set gathering.
   const state=materialOnly(seed,id), [floor]=state.floors;
@@ -161,7 +161,7 @@ describe('dungeon gathering nodes', () => {
 
 describe('dungeon save format 22', () => {
   it('round-trips genuine formats 20, 21 and 22 byte-for-byte, without promotion', () => {
-    exactRoundtrip(freshLocalDungeon('no-materials',5),20);
+    exactRoundtrip(format20Dungeon('no-materials',5),20);
     exactRoundtrip(materialOnly(5,'materials-only'),MATERIAL_LOOT_SAVE_FORMAT);
     exactRoundtrip(gathered(5),GATHERING_SAVE_FORMAT);
   });
