@@ -1,4 +1,4 @@
-import { atEncounter, atDownstairs, atStairApproach, atCell, dungeonContactApproach, withLegacySight } from '../helpers/dungeonFixtures';
+import { format20Dungeon, atEncounter, atDownstairs, atStairApproach, atCell, dungeonContactApproach, withLegacySight } from '../helpers/dungeonFixtures';
 import { freshExploration, movableExploration, neighbors, poiCell } from '../../src/domain/exploration';
 import { generateMap } from '../../src/map/generate';
 import { applyBiome } from '../../src/map/biomes';
@@ -163,7 +163,7 @@ it('roundtrips versioned stats and rejects malformed, downgraded and future dung
 });
 
 it('binds the local recovery rule to its save format in both directions', () => {
-  const local = freshLocalDungeon('new-local-envelope', 13);
+  const local = format20Dungeon('new-local-envelope', 13);
   const { victoryRecovery: _, ...prior } = local;
   const survivorOnly = { ...prior, victoryRecovery: 'quarter-missing-hp-v1' } as const;
   const encoded = encodeDungeon(local), legacy = encodeDungeon(prior), oldLocal = encodeDungeon(survivorOnly);
@@ -687,7 +687,7 @@ describe('dungeon run history boundaries', () => {
     expect(history.bests.dungeon.movesTaken?.id).toBe(old.id);
     expect(history.bests.dungeon.activeMs).toBeUndefined();
     const next = JSON.parse(f.m.getItem(DUNGEON_KEYS.primary)!);
-    expect(next).toMatchObject({ format: 20, payload: {
+    expect(next).toMatchObject({ format: 24, payload: {
       id: 'timed-new-dungeon', victoryRecovery: DUNGEON_VICTORY_RECOVERY,
       stats: { version: 2, coverage: 'whole-run', timeCoverage: 'whole-run' },
     } });

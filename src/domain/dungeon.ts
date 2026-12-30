@@ -249,7 +249,9 @@ export function freshRankedDungeon(id: string, seed: number, ruleset: { readonly
 
 export function freshLocalDungeon(id: string, seed: number, startingLayout?: FloorDescriptor['generator'],
   policy: typeof CURRENT_DUNGEON_ENCOUNTER_POLICY | typeof OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY = CURRENT_DUNGEON_ENCOUNTER_POLICY): DungeonState {
-  return { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY };
+  // Feat dungeons start here with the older policy and have no controls for lessons.
+  return { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY,
+    ...(policy === CURRENT_DUNGEON_ENCOUNTER_POLICY ? { lessons: [] } : {}) };
 }
 export function dungeonBoundary(s: DungeonState) {
   const slot = dungeonSlot(s), encounterId = `${s.id}:floor:${s.depth}:encounter:${slot}`;

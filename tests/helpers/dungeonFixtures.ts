@@ -637,12 +637,17 @@ export function hobgoblinDungeonBoundary() {
   throw Error('No deterministic Hobgoblin boundary');
 }
 
+/** A local dungeon without the rules added since save format 20. The unreleased crafting formats build on this one. */
+export function format20Dungeon(id: string, seed: number): DungeonState {
+  const { lessons: _, ...local } = freshLocalDungeon(id, seed);
+  return local;
+}
 /**
  * Synthetic rarity-tracking local dungeon (format 23): materials, gathering and gear rarity switched on together.
  * Ordinary production starts set none of these flags until crafting rolls out (#890, #892).
  */
 export function ratedLocalDungeon(id: string, seed: number): DungeonState {
-  const local = freshLocalDungeon(id, seed), [floor] = local.floors;
+  const local = format20Dungeon(id, seed), [floor] = local.floors;
   const rated = readDungeon({ ...local, materialLoot: DUNGEON_MATERIAL_LOOT, gathering: DUNGEON_GATHERING, gearRarity: DUNGEON_GEAR_RARITY,
     floors: [{ ...floor, nodes: dungeonGatherNodes(id, seed, floor.descriptor) }] });
   if (!rated.ok) throw Error(rated.reason);
