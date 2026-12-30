@@ -141,7 +141,7 @@ export async function runFixture(mode: Journey | 'v3 crafting' | 'earned Second 
         if (blockWrites) unavailable(true);
         else write();
       }, new RankedDungeonCapture(account, () => storage as Storage));
-    session.admitMaterialPickupTestOnly(() => materials.storage);
+    session.setMaterialAccount(() => materials.storage);
     return session;
   };
   let session = owner();

@@ -1775,6 +1775,7 @@ test('overworld materials: inventory and codex are read-only and return focus to
  expect(Math.min(launchBox.width, launchBox.height)).toBeGreaterThanOrEqual(44);
  await expectDungeonMovementVisible(page);
  const before = await dungeonSnapshot(page);
+ expect([before.materialLoot, before.gathering]).toEqual(['material-loot-v1', 'gathering-v1']);
  const dialog = page.getByRole('dialog', { name: 'Materials' });
  const close = dialog.getByRole('button', { name: 'Close' });
  const codex = dialog.getByRole('button', { name: 'Codex' });

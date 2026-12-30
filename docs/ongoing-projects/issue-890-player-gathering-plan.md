@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `114a063d` · Development branch: `work/issue-890-player-gathering`
 
-Status: PRs 1–3 (ledger and closing, saves and placement, markers and recovery) are implemented. PR 4 remains.
+Status: all four PRs are implemented. PR 4 is ready for review and waits for the decision below.
 
 **Crafting is listed as paused** in the 29 December checkpoint on #721. PRs 1–3 change nothing for players. **PR 4 turns gathering on and must wait until the pause is confirmed lifted.**
 
@@ -125,7 +125,7 @@ npx vitest run tests/unit/dungeonCellMarker.test.ts tests/unit/dungeonMaterials.
 ### PR 4 — Turn it on (`Closes #890`, after the pause is lifted)
 
 - `src/app/DungeonSession.ts`, `src/app/startDungeonApp.ts`: remove the development-only gates and supply the account on the ordinary route.
-- `freshLocalDungeon` adds materials and nodes only when the player is signed out, so nobody is shown materials they cannot collect. If they sign in later, the remaining materials stay on the ground with the existing message.
+- `DungeonSession` adds materials and nodes to a new ordinary dungeon only when the player is signed out, so nobody is shown materials they cannot collect. If they sign in later, the remaining materials stay on the ground with the existing message.
 - One browser journey: win, collect, harvest a node, reload, and check the Materials dialog. A second check opens the testing routes and confirms that the account keys are never written.
 
 ```bash
