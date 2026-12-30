@@ -92,6 +92,26 @@ test('Sky Below keeps a raised destination playable across zoom and lost artwork
   expect(moved.anchorError).toBeLessThan(.01);
 });
 
+test('Sky Below weather can be stilled independently and honours live reduced motion', async ({page}) => {
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
+  await openSavedDungeon(page,entry,'./?game=dungeon&sky=1');
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const control = page.locator('#battle-weather');
+  await page.locator('#battle-overflow > summary').click();
+  await expect(control).toHaveAttribute('aria-pressed','true');
+  await control.click();
+  await expect(control).toHaveAttribute('aria-pressed','false');
+  await control.click();
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(control).toBeDisabled();
+  await expect(control).toHaveAttribute('aria-pressed','false');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await expect(control).toBeEnabled();
+  await expect(control).toHaveAttribute('aria-pressed','true');
+  expect((await boardReport(page)).commandCount).toBe(0);
+});
+
 test('Sky Below previews High Shot, withdraws and moves before a legal attack', async ({page,hasTouch}) => {
   const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
   await openSavedDungeon(page,entry,'./?game=dungeon&sky=1');

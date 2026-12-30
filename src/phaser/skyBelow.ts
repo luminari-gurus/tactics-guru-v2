@@ -1,6 +1,7 @@
 import type Phaser from 'phaser';
 import { BASE_THICKNESS, TILE_HEIGHT, TILE_WIDTH, projectTile, type Tile, type Point } from '../geometry/iso';
 import type { MapRecord } from '../content/types';
+import { forestShower } from './skyWeather';
 
 type Image = Phaser.GameObjects.Image;
 type Picture = {tile: Tile; image: Image};
@@ -74,14 +75,15 @@ function paintGround(texture: Phaser.Textures.Texture, surfaces: Picture[]) {
 }
 
 export function mountLandscape(root: Phaser.GameObjects.Container, map: MapRecord, region: 'valley' | 'desert',
-  surfaces: Picture[], trees: Picture[]) {
+  surfaces: Picture[], trees: Picture[], reduced: MediaQueryList) {
   const scene = root.scene;
   const base = scene.add.graphics().setDepth(-3);
   const distance = scene.add.image(0, 0, '__WHITE').setVisible(false).setDepth(-2);
   const fit = () => {
     const {width, height} = scene.scale;
     base.clear().fillStyle(region === 'valley' ? 0xa5a69d : 0xc6a886).fillRect(0, 0, width, height);
-    distance.setPosition(width / 2, height / 2).setScale(Math.max(width / distance.width, height / distance.height));
+    const bleed = region === 'valley' ? 1.11 : 1;
+    distance.setPosition(width / 2, height / 2).setScale(bleed * Math.max(width / distance.width, height / distance.height));
   };
   // Never put discretionary art on the critical content-loader path. A lost
   // request leaves the ordinary playable surface and all picking intact.
@@ -111,7 +113,8 @@ export function mountLandscape(root: Phaser.GameObjects.Container, map: MapRecor
     });
   }
   fit();
-  return fit;
+  const weather = region === 'valley' ? forestShower(root, map, distance, surfaces, reduced) : undefined;
+  return {fit, weather};
 }
 
 export function shadeLedge(graphics: Phaser.GameObjects.Graphics, face: readonly Point[], levels: number) {

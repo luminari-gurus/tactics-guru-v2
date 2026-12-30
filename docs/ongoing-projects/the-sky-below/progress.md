@@ -45,4 +45,14 @@ The URL option now also applies a scoped skin, semantic paint and a shape legend
 
 The first local `npm run verify:pr` passed in 184 seconds before the last queue and target adjustments. [#1051](https://github.com/luminari-gurus/tactics-guru-v2/pull/1051) review caught colliding danger and availability marks. [Isolated Phaser check](evidence/danger.png) renders `drawStudyMark` at 3× with danger + selected + valid and invalid target flags. Danger is now on the left, availability on the right, each on its own dark ground. Both typechecks and 43 palette tests passed after this fix. The combined flags are a rendering fixture, not a claim of playing a particular healing build.
 
-Next, stage weather separately from action poses. Check reduced motion, both paces and interruption. Preserve the still route for comparison.
+## 3 · The shower
+
+Use `/battle?sky=1` for motion, `/battle?sky=still` for the quiet version and `/battle` for the control. Append `&sky=1` to a Dungeon link for the same treatment. In Forest Ruins the weather button under Battle tools or More changes this encounter only. The system reduced-motion setting takes priority. Desert stays dry.
+
+[Rain](evidence/shower-forest-desktop.jpg) · [Updraft](evidence/shower-forest-desktop-gust.jpg) · [Afterlight](evidence/shower-forest-desktop-sun.jpg)
+
+The camera moves relative to the distant valley. Air and ripples use a single presentation clock sampled during idle. Foreground accents withdraw during planning. A 36-second cycle lets the rain die away and the pool catch light before the stone. The visual study uses fixed timing for comparison. No change to legal actions or saved data.
+
+The first live reduced-motion switch left the button enabled in Chromium. The existing preference change handler and frame update now synchronize button and effect, including a live switch back. Both typechecks, 44 focused unit checks and 12 cases per browser engine passed in the focused matrix. These images were captured with the same Ranger fixture before the independent danger-symbol correction in #1051, with no danger overlay active.
+
+Next, test the Ranger strip, actual impact timing, interrupted presentations and measured browser costs. Maintain the player review hold before expanding the study.

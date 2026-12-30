@@ -57,7 +57,7 @@ type FeedbackLabel = {
 export class BoardRenderer {
   private readonly root: Phaser.GameObjects.Container;
   readonly study;
-  private readonly fitLandscape?: () => void;
+  readonly landscape?: ReturnType<typeof mountLandscape>;
   private readonly board;
   /** Drawn, pickable tiles: `void` cells exist for the rules but are open air. */
   private readonly solidTiles;
@@ -115,7 +115,9 @@ export class BoardRenderer {
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   /** Absolute offsets from the authoritative tile anchor never accumulate across refreshes. */
-  private readonly updateBob = (_time: number, delta: number): void => {
+  private readonly updateIdle = (_time: number, delta: number): void => {
+    this.landscape?.weather?.update(_time, this.view, this.idle && !this.animatedSnapshot,
+      this.targets.length > 0 || !!this.hoverPreview || !!this.selected);
     if (this.bobId === null) return;
     this.bobElapsed = (this.bobElapsed + delta) % BOB_CYCLE_MS;
     this.bobOffset = -BOB_HEIGHT * (1 - Math.cos(2 * Math.PI * this.bobElapsed / BOB_CYCLE_MS)) / 2;
@@ -137,6 +139,7 @@ export class BoardRenderer {
     game.dataset.battleReport = JSON.stringify(report);
   };
   private readonly motionChanged = (): void => {
+    this.landscape?.weather?.reset();
     this.syncBob();
     this.publish();
   };
@@ -150,7 +153,7 @@ export class BoardRenderer {
     const snapshot = this.snapshot;
     const activeId = snapshot?.initiative[snapshot.activeIndex];
     const active = snapshot?.units.find(unit => unit.id === activeId);
-    const next = this.idle && !this.animatedSnapshot && !this.reducedMotion.matches
+    const next = !this.study && this.idle && !this.animatedSnapshot && !this.reducedMotion.matches
       && snapshot?.outcome === 'ongoing' && active && active.hp > 0 ? active.id : null;
     if (next !== this.bobId) {
       if (this.bobId !== null) {
@@ -257,7 +260,7 @@ export class BoardRenderer {
         this.canopies.push({ tile, image: foliage });
       }
     }
-    if (this.study) this.fitLandscape = mountLandscape(this.root, catalog.maps[mapId], this.study, this.surfaces, this.canopies);
+    if (this.study) this.landscape = mountLandscape(this.root, catalog.maps[mapId], this.study, this.surfaces, this.canopies, this.reducedMotion);
     const raised = this.raisedTerrain.map(({ tile }) => tile);
     for (const tile of this.board.tiles) {
       const hiding = terrainHidingTile(tile, raised);
@@ -305,13 +308,13 @@ export class BoardRenderer {
           unitArtSize(asset));
       }))];
     this.reducedMotion.addEventListener('change', this.motionChanged);
-    scene.events.on(Phaser.Scenes.Events.UPDATE, this.updateBob);
+    scene.events.on(Phaser.Scenes.Events.UPDATE, this.updateIdle);
     scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.idle = false;
       this.presentation = null;
       this.bobId = null;
       this.bobOffset = 0;
-      scene.events.off(Phaser.Scenes.Events.UPDATE, this.updateBob);
+      scene.events.off(Phaser.Scenes.Events.UPDATE, this.updateIdle);
       this.reducedMotion.removeEventListener('change', this.motionChanged);
     });
     this.bounds = {
@@ -722,7 +725,7 @@ export class BoardRenderer {
     // Saved intent can exceed a temporary layout's cap; center using the bounded zoom.
     const zoom = Math.max(1, Math.min(MAX_ZOOM, this.navigationView.scale / this.fitScale));
     this.viewport = { width, height };
-    this.fitLandscape?.();
+    this.landscape?.fit();
     this.region = region;
     this.fitScale = layout.scale;
     // A temporary HUD expansion must not become a permanent zoom or pan.
