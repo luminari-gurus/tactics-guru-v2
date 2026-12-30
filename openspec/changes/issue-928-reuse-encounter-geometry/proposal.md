@@ -15,4 +15,4 @@ No product behavior changes, so `skip_specs: true` applies. The resolved battlef
 
 ## Impact
 
-`src/domain/dungeon.ts` and `tests/unit/dungeonEncounterGeometry.test.ts`. Live battles, save admission and the replay worker share this path. No change to the gate, its budgets, existing assertions, save formats, ranked rulesets or dependencies. See [the plan](../../../docs/ongoing-projects/plan.md) for evidence and status.
+`src/domain/dungeon.ts` and `tests/unit/dungeonEncounterGeometry.test.ts`. Live battles, save admission and the replay worker share this path. No change to the gate, its budgets, existing assertions, save formats, ranked rulesets or dependencies. See [the plan](../../../docs/ongoing-projects/issue-928-reuse-encounter-geometry-plan.md) for evidence and status.
