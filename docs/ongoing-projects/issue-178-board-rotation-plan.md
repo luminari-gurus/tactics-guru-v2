@@ -1,6 +1,6 @@
 # Issue #178 — Review isometric board rotation
 
-[Issue #178](https://github.com/luminari-gurus/tactics-guru-v2/issues/178) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/178#issuecomment-8219636089) · [Overlap picking plan (#146)](issue-146-occluded-map-picking/plan.md) · [Previous handoff (#928)](plan.md)
+[Issue #178](https://github.com/luminari-gurus/tactics-guru-v2/issues/178) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/178#issuecomment-8219636089) · [Overlap picking plan (#146)](issue-146-occluded-map-picking/plan.md) · [Previous handoff (#928)](issue-928-reuse-encounter-geometry-plan.md)
 
 Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-178-board-rotation`
 

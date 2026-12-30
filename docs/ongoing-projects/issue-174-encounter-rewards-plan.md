@@ -1,6 +1,6 @@
 # Issue #174 — Encounter rewards and run upgrades
 
-[Issue #174](https://github.com/luminari-gurus/tactics-guru-v2/issues/174) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/174#issuecomment-8219632066) · [Previous handoff (#928)](plan.md)
+[Issue #174](https://github.com/luminari-gurus/tactics-guru-v2/issues/174) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/174#issuecomment-8219632066) · [Previous handoff (#928)](issue-928-reuse-encounter-geometry-plan.md)
 
 Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-174-encounter-rewards`
 
