@@ -1,12 +1,13 @@
 import { dungeonStairLabel } from './dungeonStairLabel';
 import { progressionLabel, type ProgressHero } from '../domain/progression';
-import { DungeonMap, dungeonBiomeLabel } from './dungeonMap';
+import { dungeonCellMarker, DungeonMap, dungeonBiomeLabel } from './dungeonMap';
 import { poiCell } from '../domain/exploration';
+import { DISARM_ROLL, SITE_LABELS, TRAP_HARM, type ExplorationSite } from '../domain/explorationSites';
 import { classGearCatalog, HEALING_DRAUGHT_ID } from '../content/items';
 import { dungeonContent } from '../content/dungeon';
 import { lessonCatalog } from '../content/lessons';
 import { blessingCatalog, type BlessingDef } from '../content/blessings';
-import { availableBlessings, availableLessons, dungeonBoundary, projectDungeonHeroes, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
+import { canDisarmTraps, discoveredSites, trapsInReach, availableBlessings, availableLessons, dungeonBoundary, projectDungeonHeroes, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
 import type { DungeonSession } from '../app/DungeonSession';
 import { otherModeHref } from '../app/routes';
 import { EQUIPMENT_SLOTS, ITEM_BOUNDS } from '../content/itemTypes';
@@ -290,6 +291,33 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   }
   sidebar.append(party);
   partyPresentations.set(sidebar,{key:partyKey,node:party,featEntry});
+  }
+  if (floor.sites && !actions.inspectOnly && s.phase === 'ready') {
+    const known = new Map<ExplorationSite['status'], number>();
+    for (const { status } of discoveredSites(floor)) known.set(status, (known.get(status) ?? 0) + 1);
+    const notes = [...known].map(([status, count]) => `${dungeonCellMarker('', undefined, false, status)} ${SITE_LABELS[status]}${count > 1 ? ` ×${count}` : ''}`);
+    if (notes.length || floor.scouted) {
+      const line = el('p', `Scouting notes: ${notes.join(' · ') || 'nothing hidden on this floor.'}`);
+      line.className = 'dungeon-scouting-notes';
+      sidebar.append(line);
+    }
+    const focus = () => root.querySelector<HTMLElement>('h1')?.focus();
+    if (!floor.scouted) sidebar.append(button('Scout floor', async () => {
+      await session.dispatch({ ...dungeonBoundary(s), type: 'scoutFloor' }); focus();
+    }, false, 'dungeon-scout'));
+    const width = floorMap(floor.descriptor, cache).width;
+    const directions = new Map([[-width, 'north'], [1, 'east'], [width, 'south'], [-1, 'west']]);
+    for (const { id, cell } of trapsInReach(s)) {
+      const direction = directions.get(cell - floor.position)!;
+      if (!canDisarmTraps(s)) { sidebar.append(el('p', `Trap to the ${direction}. Only a living Ranger can disarm it.`)); continue; }
+      const launch = button(`Disarm trap ${direction}`, () => dialogs.showChoices('Disarm the trap?',
+        `The Ranger rolls a d20 and needs ${DISARM_ROLL} or more. On a lower roll the trap goes off. ${TRAP_HARM} You get one try.`, [
+          { id: 'dungeon-disarm-confirm', label: 'Disarm', run: async () => { await session.dispatch({ ...dungeonBoundary(s), type: 'disarmTrap', siteId: id }); focus(); } },
+          { id: 'dungeon-disarm-cancel', label: 'Cancel', run: focus },
+        ], focus), false, `dungeon-disarm-${direction}`);
+      launch.setAttribute('aria-haspopup', 'dialog');
+      sidebar.append(launch);
+    }
   }
   if (!actions.inspectOnly) for (const lesson of availableLessons(s)) {
     const { id, label, effect, sourceLabel, heroes } = lesson;

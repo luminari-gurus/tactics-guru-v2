@@ -3,12 +3,12 @@ import { itemCatalog } from '../../src/content/items';
 import type { ItemOwnership } from '../../src/content/itemTypes';
 import { canonical } from '../../src/domain/contentIdentity';
 import { currentFloor, canDisarmTraps, discoveredSites, dungeonBoundary, dungeonItem, floorMap, freshLocalDungeon, readDungeon, stepDungeon, trapsInReach, travelDungeon,
-  withExplorationSites, type DungeonFloor, type DungeonState } from '../../src/domain/dungeon';
+  type DungeonFloor, type DungeonState } from '../../src/domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { DISARM_ROLL, disarmRoll, planExplorationSites, type CacheSite, type TrapSite } from '../../src/domain/explorationSites';
-import { atCell, atDownstairs, besideCell, checkedDungeon, clearedLocalDungeon } from '../helpers/dungeonFixtures';
+import { atCell, atDownstairs, besideCell, checkedDungeon, clearedLocalDungeon, format20Dungeon } from '../helpers/dungeonFixtures';
 
-const local = (seed: number) => checkedDungeon(readDungeon(withExplorationSites(freshLocalDungeon(`sites-${seed}`, seed))));
+const local = (seed: number) => freshLocalDungeon(`sites-${seed}`, seed);
 const cacheOf = (state: DungeonState) => currentFloor(state).sites!.find((site): site is CacheSite => site.kind === 'cache');
 const trapOf = (state: DungeonState) => currentFloor(state).sites!.find((site): site is TrapSite => site.kind === 'trap');
 /** The first dungeon that starts beside nothing and passes `accept`. */
@@ -59,7 +59,7 @@ describe('exploration sites (#175)', () => {
     for (let seed = 0; seed < 16; seed++) {
       const { sites, scouted, ...floor } = currentFloor(local(seed));
       expect(scouted).toBe(false);
-      expect(floor).toEqual(currentFloor(freshLocalDungeon(`sites-${seed}`, seed)));
+      expect(floor).toEqual(currentFloor(format20Dungeon(`sites-${seed}`, seed)));
       const map = floorMap(floor.descriptor);
       const taken = [floor.descriptor.upstairs, floor.descriptor.downstairs, ...floor.exploration.pois.map(poi => poi.y * map.width + poi.x)];
       for (const { cell } of sites!) { expect(map.cells[cell]).toBe(1); expect(taken).not.toContain(cell); }
@@ -83,7 +83,7 @@ describe('exploration sites (#175)', () => {
   it('leaves a cache in place until its item fits', () => {
     const start = hiding(itemId => itemId.endsWith('_charm')), cache = cacheOf(start)!;
     // Six charms from the first two floors fill the equipment space.
-    const world = withExplorationSites(clearedLocalDungeon(start.seed, [[0, 1, 2], [0, 1, 2]], freshLocalDungeon(start.id, start.seed)));
+    const world = clearedLocalDungeon(start.seed, [[0, 1, 2], [0, 1, 2]], start);
     const equipment = [1, 2].flatMap(floor => [0, 1, 2].map(reward =>
       ({ itemId: 'item:aiming_charm' as const, instanceId: `${start.id}:floor:${floor}:reward:${reward}:option:0` })));
     const above = checkedDungeon(readDungeon({ ...world, depth: 1, ownership: { ...world.ownership, equipment } }));
@@ -101,9 +101,9 @@ describe('exploration sites (#175)', () => {
     expect(discoveredSites(currentFloor(scouted))).toEqual(currentFloor(start).sites);
     expect(canonical({ ...scouted, revision: start.revision, floors: [{ ...currentFloor(scouted), scouted: false }] })).toBe(canonical(start));
     expect(scout(scouted)).toEqual({ ok: false, reason: 'alreadyScouted' });
-    expect(scout(freshLocalDungeon('plain', 4)).ok).toBe(false);
+    expect(scout(format20Dungeon('plain', 4)).ok).toBe(false);
 
-    const cleared = withExplorationSites(clearedLocalDungeon(4, [[0, 1, 2]]));
+    const cleared = clearedLocalDungeon(4, [[0, 1, 2]]);
     const known = checkedDungeon(scout(cleared));
     const below = checkedDungeon(travelDungeon(atDownstairs(known), 'descend', known.revision));
     expect(currentFloor(below).scouted).toBe(false);

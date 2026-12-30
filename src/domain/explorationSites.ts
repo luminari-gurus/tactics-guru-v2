@@ -18,6 +18,10 @@ export const TRAP_DAMAGE = 2;
 export const DISARM_ROLL = 7;
 export const SITE_STATUSES: Record<ExplorationSite['kind'], readonly ExplorationSite['status'][]> = { cache: ['open', 'taken'], trap: ['armed', 'disarmed', 'sprung'] };
 
+export const SITE_LABELS: Record<ExplorationSite['status'], string> = { open: 'Item cache', taken: 'Empty cache',
+  armed: 'Armed trap', disarmed: 'Disarmed trap', sprung: 'Sprung trap' };
+export const TRAP_HARM = `Each living hero loses ${TRAP_DAMAGE} HP but keeps at least 1.`;
+
 export interface SiteFloor {
   readonly id: string;
   readonly seed: number;

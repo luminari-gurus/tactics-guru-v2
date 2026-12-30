@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-175-exploration-pois`
 
-Status: in progress, as three stacked PRs.
+Status: implemented, as three stacked PRs.
 
 **Simplified while building.**
 

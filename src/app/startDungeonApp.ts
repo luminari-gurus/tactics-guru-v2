@@ -130,12 +130,12 @@ async function submitMapStep(command: ExplorationCommand) {
   submittingStep=false;
  }
 }
-const mapView=new DungeonMap((command,invoker,label)=>{
+const mapView=new DungeonMap((command,invoker,warning)=>{
  cancelAutomaticStep();
  if(!activeExploration())return;
- if(!label){void submitMapStep(command);return;}
+ if(!warning){void submitMapStep(command);return;}
  const cancel=()=>{};
- dialogs.showChoices('Enter encounter?',label,[
+ dialogs.showChoices(warning.title,warning.message,[
   {id:'dungeon-confirm-encounter',label:'Confirm',run:()=>void submitMapStep(command)},
   {id:'dungeon-cancel-encounter',label:'Cancel',run:cancel},
  ],cancel,{focusTitle:true,returnFocus:()=>invoker});

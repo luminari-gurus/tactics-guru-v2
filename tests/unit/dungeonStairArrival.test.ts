@@ -4,7 +4,7 @@ import { currentFloor, dungeonSeed, floorDescriptor, floorMap, freshDungeon, fre
 import { LEGACY_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { freshSafeExploration } from '../../src/domain/dungeonSpawn';
 import { freshArrivalExploration, movableExploration } from '../../src/domain/exploration';
-import { atDownstairs, checkedDungeon, dungeonGroundPileFixture } from '../helpers/dungeonFixtures';
+import { atDownstairs, checkedDungeon, dungeonGroundPileFixture, format20Dungeon } from '../helpers/dungeonFixtures';
 
 const worldOnly = ({ seed, depth, encounterPolicy, phase, revision, floors }: DungeonState): Parameters<typeof planDungeonStairArrival>[0] =>
   ({ seed, depth, encounterPolicy, phase, revision, floors });
@@ -19,7 +19,7 @@ function stairReady(base: DungeonState) {
 it.each(['legacy', 'current'] as const)('plans first %s descent with the existing seeded arrival, without advancing the revision', policy => {
   const legacy = policy === 'legacy';
   const base = legacy ? freshDungeon('legacy-stair-arrival', 73, LEGACY_ENCOUNTER_POLICY)
-    : freshLocalDungeon('current-stair-arrival', 73);
+    : format20Dungeon('current-stair-arrival', 73);
   const state = stairReady(base), world = worldOnly(state), before = structuredClone(world);
   const arrival = planDungeonStairArrival(world, 'descend', state.revision);
   assert(arrival.ok);
