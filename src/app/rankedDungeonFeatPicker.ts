@@ -1,5 +1,5 @@
 import { classFeatCandidates } from '../content/classFeatCandidates';
-import { allowsPick, playerFeatPins, type rangerL4Pins } from '../domain/rankedDungeonProductionFeats';
+import { allowsPick, playerFeatPins, type OfferPins } from '../domain/rankedDungeonProductionFeats';
 import { chooseQualifiedL10Candidate, qualifiedL10Ids, qualifiedL10Offers } from '../domain/classFeatL10Qualification';
 import type { ClassFeatLedger } from '../domain/classFeatProgression';
 import { productionLedgers } from '../domain/rankedProductionSave';
@@ -9,8 +9,6 @@ import type { FeatEntryPort } from '../ui/featPickerEntry';
 import type { FeatPickerOffer } from '../ui/featPickerState';
 import { rankedFeatCards } from '../ui/rankedFeatCards';
 import type { DungeonSession } from './DungeonSession';
-
-type OfferPins = typeof playerFeatPins | typeof rangerL4Pins;
 
 // Earlier options stay eligible, so any legal pick consumes exactly one
 // distinct option from every later tier. Walk one path, at most five picks.

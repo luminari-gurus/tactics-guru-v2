@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Sky Below • Tactics Guru visual studies</title>
+<style>
+* { box-sizing:border-box }
+:root { --ink:#271f22; --bone:#f5efdf; --silver:#c3cbc2; --oxide:#8b3726; --mist:#d6d0c5;
+  --book: Georgia,"Times New Roman",serif; --body:"Segoe UI",system-ui,sans-serif }
+body { margin:0; background:#efede6; color:var(--ink); font:16px/1.45 var(--body) }
+main { width:min(96%,1672px); margin:0 auto; padding:1.25rem 0 2rem }
+header,nav,.tools,footer { display:flex; align-items:center; gap:1.35rem; flex-wrap:wrap }
+header { justify-content:space-between; margin-bottom:1.15rem; gap:1rem }
+h1 { font:normal clamp(24px,2.4vw,42px)/1 var(--book); margin:0 }
+small, .cap { font:600 .69rem/1.5 var(--body); letter-spacing:.16em; text-transform:uppercase }
+header small { display:block; color:var(--oxide); margin-bottom:.22rem }
+nav { gap:1rem }
+nav label { cursor:pointer; position:relative; padding:.6rem .35rem; border-bottom:2px solid transparent }
+nav label:hover { border-color:#ac9a8e }
+nav label:has(:checked) { border-color:var(--oxide); color:var(--oxide); font-weight:600 }
+nav input { position:absolute; width:1px; height:1px; opacity:0 }
+label:has(:focus-visible) { outline:2px solid var(--ink); outline-offset:3px }
+.tools { gap:.95rem; font-size:.875rem }
+.tools label { display:flex; align-items:center; gap:.4rem; cursor:pointer; padding:.45rem 0 }
+.tools .schematic, .structure, main:has(#grid:checked) .engraving { display:none }
+main:has(#passage:checked) .schematic { display:flex }
+main:has(#grid:checked) .structure { display:block }
+input { accent-color:var(--oxide); width:1em; height:1em; margin:0 }
+figure { display:none; margin:0 }
+main:has(#threshold:checked) .threshold, main:has(#passage:checked) .passage,
+main:has(#field:checked) .field { display:block }
+.scroll { overflow:auto; background:var(--ink); scrollbar-color:#968176 var(--ink) }
+.frame { position:relative; width:100%; aspect-ratio:1672/941; container-type:inline-size; overflow:hidden;
+  color:var(--bone); background:var(--ink); font-variant-numeric:tabular-nums }
+main:has(#mono:checked) .frame { filter:grayscale(1) }
+main:has(#quiet:checked) .hud { visibility:hidden }
+main:has(#enlarge:checked) .frame { width:max(100%, 1440px) }
+.paint { position:absolute; width:100%; height:100%; inset:0 }
+figcaption { display:flex; gap:1.6rem; padding:1.25rem 0; align-items:baseline }
+figcaption strong { font:normal 1.55rem var(--book); white-space:nowrap }
+figcaption span { max-width:73ch; color:#514447 }
+footer { font-size:.875rem; color:#605655; border-top:1px solid #c6bdb1; padding-top:1rem; justify-content:space-between }
+footer a { color:var(--oxide); text-underline-offset:.2em }
+@media(max-width:880px) {
+  main { width:94% } header { gap:.55rem } nav { gap:.65rem }
+  figcaption { display:grid; gap:.5rem } figcaption strong { white-space:normal }
+}
+.leaf { width:1.65em; height:1em; color:var(--bone); vertical-align:middle; overflow:visible }
+.frame .cap { font-size:.84cqw; letter-spacing:.18em }
+.threshold .hud { position:absolute; inset:0; background:linear-gradient(90deg,#17121080 0%, transparent 43%) }
+.title-mark { position:absolute; width:33%; left:4%; top:14.8% }
+.choices { position:absolute; left:10.5%; top:40%; width:23%; font:normal 2cqw/1.76 var(--book);
+  text-shadow:0 1px 6px #100e0d; color:var(--mist) }
+.chosen { position:relative; color:var(--bone) }
+.chosen .leaf { position:absolute; width:1.22em; top:.42em; right:103% }
+.chosen::after { content:""; position:absolute; height:1px; left:0; bottom:0; width:100%;
+  background:linear-gradient(90deg,currentColor,transparent 93%) }
+.choices p { margin:1.6cqw 0 0; font:1.04cqw var(--body); color:var(--silver) }
+.also { position:absolute; bottom:5.4%; left:5.15%; display:grid; grid-template-columns:auto auto; justify-items:start; width:28%;
+  column-gap:1.5cqw; row-gap:.65cqw; font:1.02cqw var(--body); text-shadow:0 1px 4px black }
+.also span { border-bottom:1px solid #f5efdf60 }
+</style>
+<style>
+.field .hud { position:absolute; inset:0; font:1cqw var(--body);
+  background:linear-gradient(90deg, #1e191aec, #221d1fb0 6%,transparent 19%) }
+.actor { position:absolute; top:3.8%; left:0; padding:1.3cqw 2.8cqw 1.3cqw 2cqw; min-width:20%;
+  background:linear-gradient(98deg,#221d1f 68%,#221d1ff2); border-top:1px solid #c3cbc277;
+  clip-path:polygon(0 0,100% 0,93% 100%,0 100%) }
+.identity { display:flex; gap:1.1cqw; align-items:center }
+.identity img { width:5.4cqw; border-radius:50%; box-shadow:0 0 0 .16cqw var(--ink),0 0 0 .23cqw var(--silver) }
+.who { font:2.2cqw/1.25 var(--book) }
+p { margin:0 }
+.actor .cap, .rail .cap { color:var(--silver) }
+.life { height:.28cqw; background:#5d5653; margin:.55cqw 0 .25cqw }
+.life::before { content:""; display:block; width:75%; height:100%; background:#d4dbb3 }
+.stats { font-size:.94cqw; line-height:1.5; margin-top:.78cqw; color:var(--mist) }
+.ribbon { position:absolute; left:0; top:30.4%; width:14%; padding:1cqw 0 1cqw 1.65cqw;
+  background:linear-gradient(90deg,#231e20f5 31%,#231e20db 50%,transparent 100%) }
+.ribbon ol { list-style:none; padding:0; margin:.65cqw 0 }
+.ribbon li { margin:.48cqw 0; display:flex; align-items:center; gap:.72cqw; font:1.2cqw var(--book) }
+.ribbon li img { width:2.9cqw; border:1px solid var(--mist) }
+.ribbon img.friend { border-radius:50% }
+.ribbon .enemy { border-bottom:.3cqw solid #f4a58b }
+.ribbon .round { color:var(--silver); font:600 .84cqw var(--body); letter-spacing:.08em; margin:.75cqw 0 }
+.rail { position:absolute; width:18.7%; bottom:5%; right:2.1%; padding:1.5cqw 1.75cqw 1.2cqw 2.7cqw;
+  background:#271f22f7; clip-path:polygon(7% 0,100% 0,100% 98%,0 100%,5% 30%);
+  border-top:1px solid var(--silver) }
+.rail .cap { margin-bottom:.7cqw }
+.rail .chosen { background:linear-gradient(90deg, #f5efdf12, transparent); padding-left:.64cqw }
+.rail .chosen .leaf { right:97%; top:.58em; width:1em }
+.orders { font:1.58cqw/2.05 var(--book) }
+.rail p { border-top:1px solid #c3cbc277; padding-top:.85cqw; font-size:1cqw; color:var(--mist) }
+.rail .tools-label { font-weight:600; margin-top:.85cqw }
+.bank { position:absolute; left:2.1%; bottom:4.5%; text-shadow:0 1px 5px #100b0b; font:1.6cqw/1.4 var(--book) }
+.sights { position:absolute; inset:0; width:100%; height:100%; overflow:visible }
+</style>
+<style>
+.passage .frame { background:#242121 }
+.passage .paint { background:radial-gradient(ellipse at 55% 33%, #57514c 0%,#393636 47%,#201d1f 87%) }
+.passage .wash { opacity:.14; width:100%; height:100%; object-fit:cover; mask-image:linear-gradient(to right,#000,transparent 24%,transparent 74%,#000) }
+.passage .hud { position:absolute; inset:0 }
+.place { position:absolute; top:6%; left:4% }
+.place h2 { font:3.6cqw/1.2 var(--book); margin:.25cqw 0 }
+.place p, .notes p, .party, .legend { font-size:1.16cqw }
+.place p, .notes p { color:var(--mist) }
+.notes { position:absolute; bottom:7%; left:4%; width:23% }
+.notes h3 { font:normal 2cqw var(--book); margin:.6cqw 0 }
+.party { position:absolute; right:4%; top:6%; min-width:14% }
+.party div { display:flex; align-items:center; gap:.75cqw; border-bottom:1px solid #c3cbc25c; padding:.7cqw 0 }
+.party img { border-radius:50%; width:3.25cqw; border:1px solid var(--mist) }
+.party b { margin-left:auto; font-weight:500 }
+.legend { position:absolute; right:4%; bottom:7%; text-align:right; line-height:1.8; color:var(--mist) }
+.key { display:inline-block; width:.82em; height:.82em; margin-left:.7em; background:#ddcfa6; border:1px solid #c3cbc2 }
+.key.memory { background:repeating-linear-gradient(135deg, #a09885 0 1px,transparent 1px 3px) }
+.key.blank { background:transparent }
+</style>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <defs>
+    <symbol id="leaf" viewBox="0 0 48 26">
+      <path d="M1 23C13 20 7 0 45 3Q24 8 18 17L10 19Z" fill="currentColor"/>
+      <path d="M5 23C17 21 24 8 44 5Q29 28 16 22L8 24Z" fill="currentColor" opacity=".63"/>
+    </symbol>
+  </defs>
+</svg>
+<main>
+<header>
+  <div><small>Tactics Guru &nbsp; / &nbsp; Art direction</small><h1>The Sky Below</h1></div>
+  <nav aria-label="Visual studies">
+    <label><input type="radio" name="scene" id="threshold">Title</label>
+    <label><input type="radio" name="scene" id="passage">Exploration</label>
+    <label><input type="radio" name="scene" id="field" checked>Battle</label>
+  </nav>
+  <div class="tools">
+    <label class="schematic"><input type="checkbox" id="grid">Grid study</label>
+    <label><input type="checkbox" id="quiet">Hide interface</label>
+    <label><input type="checkbox" id="mono">Grayscale</label>
+    <label><input type="checkbox" id="enlarge">Enlarge</label>
+  </div>
+</header>
+
+<figure class="threshold">
+<div class="scroll" tabindex="0" aria-label="Title study">
+  <div class="frame">
+    <img class="paint" src="doorway.png" alt="Dawn pours past an ivy-covered arch. A bridge leads over the mist to a sunlit castle.">
+    <div class="hud">
+      <img class="title-mark" src="../../../public/menu/title.webp" alt="Tactics Guru">
+      <div class="choices">
+        <div class="chosen"><svg class="leaf" aria-hidden="true"><use href="#leaf"/></svg>Continue</div>
+        <div>New Game</div>
+        <div>Hall of Records</div>
+        <div>Settings</div>
+        <p>Saved progress is available on this device.</p>
+      </div>
+      <div class="also"><span>Dungeon tutorial</span><span>Standalone battle</span><span>Three-encounter run</span><span>Map inspection</span></div>
+    </div>
+  </div>
+</div>
+<figcaption><strong>Stand in the doorway</strong><span>Look through the arch to the bridge beyond the ivy. That thin line of stone is wide enough for a battle. The original wordmark sits in the shadow. A leaf turns toward the current choice.</span></figcaption>
+</figure>
+
+<figure class="field">
+<div class="scroll" tabindex="0" aria-label="Battle study">
+  <div class="frame">
+    <img class="paint" src="aqueduct.png" alt="An archer, a fighter and a mage face three goblins atop a vast broken aqueduct after rain. Spray blows up into the light.">
+    <div class="hud">
+      <svg class="sights" viewBox="0 0 1672 941" aria-label="The Ranger holds the turn. An open ellipse marks an ally. A pointed base marks an enemy." role="img">
+        <defs>
+          <g id="ally"><path d="M-32 0Q0 19 32 0" fill="none" stroke="#271f22" stroke-width="7"/><path d="M-32 0Q0 19 32 0" fill="none" stroke="#f5efdf" stroke-width="3"/></g>
+          <g id="foe"><path d="M-31 0L0 12 31 0" fill="none" stroke="#271f22" stroke-width="8"/><path d="M-31 0L0 12 31 0" fill="none" stroke="#f4a58b" stroke-width="4"/></g>
+        </defs>
+        <use href="#ally" x="523" y="357"/><use href="#ally" x="538" y="547"/>
+        <use href="#foe" x="1110" y="349"/><use href="#foe" x="1218" y="392"/><use href="#foe" x="1171" y="481"/>
+        <path d="M392 432l55 25 56-25m-111-6 25-11m86 11-22-10" stroke="#271f22" fill="none" stroke-width="8"/>
+        <path d="M392 432l55 25 56-25m-111-6 25-11m86 11-22-10" stroke="#fff8de" fill="none" stroke-width="4"/>
+      </svg>
+      <div class="actor">
+        <div class="identity"><img src="../../../public/battle/portraits/ranger.png" alt="">
+          <div><div class="cap">1 &nbsp; Your turn</div><div class="who">Ranger</div><div class="life"></div>HP &nbsp;9 / 12</div>
+        </div>
+        <div class="stats">AC 12 &nbsp; · &nbsp; Accuracy +5<br>Move ready &nbsp; · &nbsp; Action ready</div>
+      </div>
+      <div class="ribbon">
+        <div class="cap">Round 2</div>
+        <ol>
+          <li>2 <img src="../../../public/battle/portraits/goblin_shaman.png" class="enemy" alt="Enemy Goblin Shaman"></li>
+          <li>3 <img src="../../../public/battle/portraits/fighter.png" class="friend" alt="Ally Fighter"></li>
+          <li>4 <img src="../../../public/battle/portraits/goblin_archer.png" class="enemy" alt="Enemy Goblin Archer"></li>
+          <li class="round">Round 3</li>
+          <li>5 <img src="../../../public/battle/portraits/mage.png" class="friend" alt="Ally Mage"></li>
+          <li>6 <img src="../../../public/battle/portraits/goblin_grunt.png" class="enemy" alt="Enemy Goblin Grunt"></li>
+        </ol>
+      </div>
+      <div class="bank"><div class="cap">Dungeon &nbsp; / &nbsp; Forest</div>Forest Ruins</div>
+      <div class="rail">
+        <div class="cap">Orders</div>
+        <div class="orders">
+          <div>Move</div><div>Basic attack</div>
+          <div class="chosen"><svg class="leaf" aria-hidden="true"><use href="#leaf"/></svg>High Shot</div>
+          <div>Wait / End turn</div>
+        </div>
+        <p>Range 2–5 &nbsp; · &nbsp; +2 damage from higher ground</p>
+        <div class="tools-label">Battle tools &nbsp; ›</div>
+      </div>
+    </div>
+  </div>
+</div>
+<figcaption><strong>Look through the floor</strong><span>The distant bridge is under your boots. The arch frames a second forest below. Try grayscale and follow the Ranger from the first portrait to the broken outline, then to the order in focus. This is the moment before targeting.</span></figcaption>
+</figure>
+
+<figure class="passage">
+<div class="scroll" tabindex="0" aria-label="Exploration study">
+  <div class="frame">
+    <div class="paint structure"><img class="wash" src="aqueduct.png" alt=""></div>
+    <img class="paint engraving" src="silverpoint.png" alt="Silver lines pick out the bridge, the ravine and trees on the remembered map. Local colour returns around the party.">
+    <svg class="sights" viewBox="0 0 1672 941" role="img" aria-label="An illustrative fragment of a forest floor. Dark hatching records earlier exploration. A lit patch reveals a meeting with a goblin to the east.">
+      <defs>
+        <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse">
+          <rect width="8" height="8" fill="#716959"/>
+          <path d="M-1 7L7 -1M1 9L9 1" stroke="#aba496" stroke-width="1.2"/>
+        </pattern>
+        <pattern id="cells" width="62" height="62" patternUnits="userSpaceOnUse">
+          <path d="M0 62V0H62" fill="none" stroke="#332d29" stroke-width="2"/>
+        </pattern>
+        <pattern id="needles" width="62" height="62" patternUnits="userSpaceOnUse">
+          <rect width="62" height="62" fill="#474b40"/>
+          <path d="M9 46l10-19h-5l12-23 9 23h-4l9 19H31m5 6h21L45 22l-6 12M26 48v10m19-6v5" stroke="#a8ab8b" stroke-width="2" fill="none"/>
+        </pattern>
+        <radialGradient id="lantern">
+          <stop stop-color="#fff6d2"/><stop offset=".64" stop-color="#ddcfa6"/><stop offset="1" stop-color="#bdb493"/>
+        </radialGradient>
+        <path id="known" d="M62 62h248v62h62v62h62v62h186v124h-62v62H434v124H310v62H124v-62H62V434h124v-62h124V248H186v62H62Z"/>
+        <path id="seen" d="M434 124h62v62h62v62h62v62h-62v62h-62v62h-62v-62h-62v-62h-62v-62h62v-62h62Z"/>
+      </defs>
+      <g transform="translate(454 121)">
+        <g class="structure">
+        <use href="#known" y="12" fill="#211e1c"/>
+        <use href="#known" fill="url(#hatch)" stroke="#c3cbc2" stroke-width="3"/>
+        <use href="#known" fill="url(#cells)"/>
+        <path d="M124 186h124v-62h62v124h62v124h-62v124H186v62h-62" fill="none" stroke="#443d37" stroke-width="6"/>
+        <path d="M124 186h124v-62h62v124h62v124h-62v124H186v62h-62" fill="none" stroke="#f5efdf" stroke-width="2" stroke-dasharray="8 6"/>
+        <use href="#seen" fill="url(#lantern)" stroke="#f5efdf" stroke-width="3"/>
+        <path d="M434 124h62v62h-62ZM372 186h62v62h-62ZM496 310h62v62h-62ZM434 372h62v62h-62Z" fill="url(#needles)"/>
+        <use href="#seen" fill="url(#cells)"/>
+        </g>
+        <g class="hud">
+          <path d="M465 249l30 30-30 30-30-30Z" fill="#271f22"/>
+          <use href="#leaf" x="444" y="267" width="42" height="24" color="#f5efdf"/>
+          <circle cx="527" cy="279" r="21" fill="#8b3726"/>
+          <text x="527" y="288" text-anchor="middle" font-family="Georgia,serif" font-size="26" fill="#f5efdf">N</text>
+          <path d="M555 279h100l24-24h130" fill="none" stroke="#e3dbc8" stroke-width="1.5"/>
+          <g font-family="Georgia,serif" fill="#f5efdf">
+            <text x="678" y="241" font-size="32">Goblin Grunt</text>
+            <text x="92" y="105" font-size="40" text-anchor="middle" stroke="#271f22" stroke-width="5" paint-order="stroke">↑</text>
+            <text x="218" y="535" font-size="32" text-anchor="middle" stroke="#271f22" stroke-width="5" paint-order="stroke">✓</text>
+          </g>
+          <text x="681" y="285" font-size="19" fill="#d6d0c5">Normal · 1 step east</text>
+        </g>
+      </g>
+    </svg>
+    <div class="hud">
+      <div class="place"><div class="cap">Dungeon &nbsp; / &nbsp; Floor 2</div><h2>Forest</h2><p>1 of 3 encounters cleared</p></div>
+      <div class="party"><div class="cap">Party &nbsp; / &nbsp; HP</div>
+        <div><img src="../../../public/battle/portraits/fighter.png" alt="">Fighter <b>18 / 18</b></div>
+        <div><img src="../../../public/battle/portraits/ranger.png" alt="">Ranger <b>9 / 12</b></div>
+        <div><img src="../../../public/battle/portraits/mage.png" alt="">Mage <b>11 / 11</b></div>
+      </div>
+      <div class="notes"><div class="cap">Field notes</div><h3>East to the ruins</h3><p>Confirm before entering the encounter. The stairs down are still locked.</p></div>
+      <div class="legend">In sight <i class="key"></i><br>Remembered <i class="key memory"></i><br>Unexplored <i class="key blank"></i></div>
+    </div>
+  </div>
+</div>
+<figcaption><strong>Draw the ground you know</strong><span>Toggle Grid study to see the drawing beneath this close-up. Hatching holds the places you remember. Only ground in sight takes colour. The full floor, movement controls and party tools would remain available in play.</span></figcaption>
+</figure>
+<footer><span>Desktop concept studies &nbsp; / &nbsp; Sample data. Game controls are inactive. Enlarge to inspect detail on a small screen.</span>
+  <div><a href="README.md">Read the plan</a> &nbsp; · &nbsp; <a href="../../qa/issue-962/overview.jpg">Previous design</a></div>
+</footer>
+</main>
+</html>
