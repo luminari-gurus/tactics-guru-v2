@@ -639,7 +639,7 @@ export function hobgoblinDungeonBoundary() {
 
 /** A local dungeon without the rules added since save format 20. The unreleased crafting formats build on this one. */
 export function format20Dungeon(id: string, seed: number): DungeonState {
-  const { lessons: _, ...local } = freshLocalDungeon(id, seed);
+  const { lessons: _lessons, lootTiers: _tiers, ...local } = freshLocalDungeon(id, seed);
   return local;
 }
 /**

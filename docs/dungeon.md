@@ -77,6 +77,19 @@ New ordinary local dungeons use `dungeon-encounters-v11`. The Mage starts with *
 
 The unpublished ranked v3 ruleset adds seeded material drops and gathering nodes to v2, without victory recovery. Materials stay on the ground. Ordinary new local journeys have no crafting.
 
+### Loot by encounter
+
+In new local dungeons, each victory drops one item with odds set by the encounter kind (#174):
+
+| Encounter | Healing Draught | Revive Kit | Warding Charm | Aiming Charm |
+| --- | --- | --- | --- | --- |
+| Normal | 50% | 10% | 20% | 20% |
+| Elite | 30% | 20% | 25% | 25% |
+| Vault | 0% | 30% | 35% | 35% |
+| Guardian | 20% | 40% | 20% | 20% |
+
+Dungeons started before this change, feat dungeons and ranked dungeons give all four items equal odds. The save reader recalculates each drop, so changing a number in `src/content/dungeonLootTiers.ts` needs a new table version.
+
 ### Enemy lessons
 
 New local dungeons let a hero learn a tactic from an enemy group the party has beaten (#641). The lesson button appears beside the party between fights. One Fighter or Ranger can learn each lesson, and keeps it for the rest of that dungeon only.
