@@ -336,8 +336,8 @@ canvas { display: block; }
   .battle-mode #battle-actor, .battle-mode.battle-skin-radial #battle-actor { display:flex; flex-wrap:wrap; align-content:start; justify-content:space-between; column-gap:8px; width:min(340px,100%); max-height:min(60%,190px); padding:6px 16px 8px 8px; color:var(--mist); background:linear-gradient(90deg,var(--card-glass) calc(100% - 14px),transparent); box-shadow:none; }
   /* Keep budgets beside the turn, ahead of potentially long status text. */
   .battle-mode #battle-active, .battle-mode #battle-budgets { order:-1; margin:0 0 4px; font-size:.75rem; }
-  /* The longer resolving message takes the whole line, so the card and queue hold still. */
-  .battle-mode #battle-actor[data-resolving] #battle-budgets { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  /* Longer turn messages take the whole line, so the card and queue hold still. */
+  .battle-mode #battle-actor[data-long-turn] #battle-budgets, .battle-mode .battle-turn-detail { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
   .battle-mode .battle-identity { width:100%; grid-template-columns:72px minmax(0,1fr); gap:10px; align-items:start; }
   .battle-mode #battle-portraits { position:relative; }
   .battle-mode .battle-portrait { display:block; width:72px; height:72px; }
@@ -370,6 +370,8 @@ canvas { display: block; }
 @media (min-width:760px) and (max-width:1039px) and (max-height:799px) and (min-height:501px) and (orientation:landscape) and (pointer:fine) and (prefers-reduced-transparency:reduce) {
   .battle-mode.battle-skin-radial #battle-shell { --queue-width:250px; }
   .battle-mode.battle-skin-radial #battle-actor { width:232px; max-height:65%; }
+  /* The turn and budgets fill two lines here; a longer turn message keeps both. */
+  .battle-mode.battle-skin-radial #battle-actor[data-long-turn] #battle-active { min-height:calc(2lh + 4px); }
   .battle-mode.battle-skin-radial .battle-identity { grid-template-columns:48px minmax(0,1fr); }
   .battle-mode.battle-skin-radial .battle-portrait { width:48px; height:48px; }
 }

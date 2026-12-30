@@ -684,16 +684,21 @@ export class BattleHud {
     if (enabled || s.state.outcome !== 'ongoing') this.openingEnemyTurn = false;
     const opening = this.openingEnemyTurn && displayActor.side === 'enemy';
     const turn = opening ? 'Enemy opening turn (initiative)' : actor.side === 'player' ? 'Your turn' : 'Enemy turn';
-    this.actorRoot.querySelector('#battle-active')!.textContent=presenting
+    const activeLine=this.actorRoot.querySelector('#battle-active')!;
+    activeLine.textContent=presenting
       ? `Round ${presentationStart?.round ?? s.state.round} · ${opening ? turn + ' · ' : ''}Resolving action (Animating)`
       : `${outcome}Round ${s.state.round} · ${turn}${s.phase==='error'?' · Battle stopped':''}`;
+    // Desktop shows the opening turn on one line: these details stay for assistive technology only.
+    if(opening) activeLine.replaceChildren(...activeLine.textContent.split(/( \(initiative\)| action \(Animating\))/).map((text,i)=>{
+      const part=document.createElement('span');part.textContent=text;part.className=i%2?'battle-turn-detail':'';return part;
+    }));
     this.actorRoot.querySelector('#battle-actor-name')!.textContent=displayInfo.name;
     this.actorRoot.querySelector('#battle-hp')!.textContent=`HP ${displayActor.hp}/${displayInfo.def.stats.maxHp}`;
     this.actorRoot.querySelectorAll<HTMLImageElement>('.battle-portrait').forEach(img=>{img.hidden=img.dataset.unitType!==displayActor.defId;});
     (this.actorRoot.querySelector('.battle-health span') as HTMLElement).style.width=`${100*displayActor.hp/displayInfo.def.stats.maxHp}%`;
     this.stats.textContent=`AC ${displayInfo.armorClass} · Accuracy ${displayInfo.accuracy>=0?'+':''}${displayInfo.accuracy}`;
     this.actorRoot.querySelector('#battle-status')!.textContent=displayInfo.status;
-    this.actorRoot.toggleAttribute('data-resolving',presenting);
+    this.actorRoot.toggleAttribute('data-long-turn',presenting || opening);
     this.actorRoot.querySelector('#battle-budgets')!.textContent=presenting
       ? 'Move locked / Action locked'
       : `Move ${actor.hasMoved?'spent':'ready'} / Action ${actor.hasActed?'spent':'ready'}`;

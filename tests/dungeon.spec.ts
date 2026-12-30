@@ -2,8 +2,8 @@ import { HEAL_GOBLIN_CAST_LIMIT } from '../src/domain/constants';
 import { CURRENT_DUNGEON_ENCOUNTER_POLICY, dungeonBiome } from '../src/domain/dungeonEncounters';
 import { dungeonContent } from '../src/content/dungeon';
 import { classGearCatalog } from '../src/content/items';
-import { DUNGEON_OUTCOME_TIMEOUT_MS, openDungeonWithStorage, openSavedDungeon, walkDungeon, acceptedDungeonSnapshot, settledDungeonSnapshot, expectSameProgress, reenterDungeonStair, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
-import { atEncounter, atStairApproach, checkedDungeon, dungeonDefeatBoundary, dungeonGroundVictoryBoundary, hobgoblinDungeonBoundary, stagedMageAbility, snaredDefeatBoundary } from './helpers/dungeonFixtures';
+import { DUNGEON_OUTCOME_TIMEOUT_MS, openDungeonWithStorage, openSavedDungeon, walkDungeon, confirmDungeonContact, acceptedDungeonSnapshot, settledDungeonSnapshot, expectSameProgress, reenterDungeonStair, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
+import { atEncounter, atStairApproach, checkedDungeon, dungeonContactApproach, dungeonDefeatBoundary, dungeonGroundVictoryBoundary, hobgoblinDungeonBoundary, stagedMageAbility, snaredDefeatBoundary } from './helpers/dungeonFixtures';
 import { expect, railTest as test, test as dungeonTest, type Page } from './helpers/dungeonEntropy';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Locator } from '@playwright/test';
@@ -234,9 +234,9 @@ for (const skin of ['rail','radial'] as const) {
     const settled = (await actor.boundingBox())!.height;
     const cardWith = (active: string, budgets: string, resolving: boolean) => actor.evaluate((node,[turn,left,busy]) => {
       const texts = ['#battle-active','#battle-budgets'].map(id => node.querySelector(id)!), before = texts.map(text => text.textContent);
-      texts[0].textContent = turn; texts[1].textContent = left; node.toggleAttribute('data-resolving',busy);
+      texts[0].textContent = turn; texts[1].textContent = left; node.toggleAttribute('data-long-turn',busy);
       const {height} = node.getBoundingClientRect();
-      texts.forEach((text,i) => { text.textContent = before[i]; }); node.removeAttribute('data-resolving');
+      texts.forEach((text,i) => { text.textContent = before[i]; }); node.removeAttribute('data-long-turn');
       return height;
     }, [active,budgets,resolving] as const);
     expect(await cardWith('Round 10 · Resolving action (Animating)','Move locked / Action locked',true)).toBe(settled);
@@ -315,6 +315,55 @@ dungeonTest('reduced transparency never leaves clickable tiles hidden behind the
   // Zooming can still bring tiles under the card, so it takes the pointer itself.
   const card = (await actor.boundingBox())!;
   expect(await page.evaluate(([x,y]) => Boolean(document.elementFromPoint(x,y)?.closest('#battle-actor')), [card.x+card.width/2,card.y+card.height/2])).toBe(true);
+});
+
+/** A fresh encounter two steps away in which an enemy wins initiative. */
+function enemyOpeningContact() {
+  for (let seed=1;seed<=60;seed++) for (const slot of [0,1,2]) {
+    const contact = dungeonContactApproach(slot,seed);
+    const battle = startDungeonBattle(atEncounter(contact.state,slot));
+    if (!battle.ok) continue;
+    const {units,initiative,activeIndex} = battle.state.activeBattle!;
+    if (units.find(unit => unit.id===initiative[activeIndex])!.side==='enemy') return contact;
+  }
+  throw Error('No enemy-first encounter');
+}
+
+for (const reduced of [false,true]) dungeonTest(`desktop card holds its height through an enemy opening turn${reduced?' in the reduced-transparency column':''}`, async ({page,isMobile,browserName}) => {
+  test.skip(isMobile || (reduced && browserName!=='chromium'), 'Desktop layout; only Chromium can emulate reduced transparency');
+  await page.addInitScript(key => localStorage.setItem(key,'radial'), COMBAT_CONTROLS_KEY);
+  if (reduced) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+  }
+  await page.setViewportSize(reduced ? {width:800,height:620} : {width:1280,height:800});
+  // Record every frame in which the card is shown.
+  await page.addInitScript(() => {
+    const seen: Record<string,true> = {};
+    Object.assign(window,{cardFrames:seen});
+    const sample = () => {
+      const card = document.querySelector('#battle-actor'), line = document.querySelector('#battle-active');
+      const height = card?.getBoundingClientRect().height;
+      if (height && line?.textContent && document.fonts.status==='loaded') seen[`${line.textContent}|${document.querySelector('#battle-actor-name')!.textContent}|${height.toFixed(1)}`] = true;
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  const {state,approach,target} = enemyOpeningContact();
+  await openSavedDungeon(page,state);
+  await walkDungeon(page,approach,'keyboard');
+  const delta = target-approach;
+  await page.locator('#dungeon-map').focus();
+  await page.keyboard.press(delta===-1 ? 'a' : delta===1 ? 'd' : delta<0 ? 'w' : 's');
+  await confirmDungeonContact(page,false);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player',{timeout:30_000});
+  const frames = Object.keys(await page.evaluate(() => (window as unknown as {cardFrames:Record<string,true>}).cardFrames));
+  expect(frames.some(frame => frame.startsWith('Round 1 · Enemy opening turn (initiative)|'))).toBe(true);
+  expect(frames.some(frame => frame.startsWith('Round 1 · Enemy opening turn (initiative) · Resolving action (Animating)|'))).toBe(true);
+  // A long unit name may wrap in the narrow column, so there compare each unit with itself.
+  const heights = new Set(frames.map(frame => frame.split('|').slice(reduced ? 1 : 2).join('|')));
+  const units = new Set(frames.map(frame => frame.split('|')[1]));
+  expect(heights.size, frames.join('\n')).toBe(reduced ? units.size : 1);
 });
 
 dungeonTest('desktop Radial keeps budgets visible and preserves aim through Battle tools', async ({page,isMobile}) => {
