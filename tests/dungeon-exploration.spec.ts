@@ -18,7 +18,7 @@ import { encodeAccountInventory } from '../src/domain/accountInventory';
 import { endTurn, battleTool, readSession,playCommand } from './helpers/battlePolicy';
 import { installRailControls } from './helpers/forceRailControls';
 import { playerDecision } from './helpers/playerPolicy';
-import { dungeonBattle } from '../src/domain/dungeon';
+import { dungeonBattle, dungeonLootReward } from '../src/domain/dungeon';
 import { adjacentDungeonContacts, atCell, atEncounter, atStairApproach, besideCell, clearedCompositionDungeon, clearedLocalDungeon, dungeonCapacityFixture, dungeonContactApproach, dungeonVictoryBoundary, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
 import { freshExploration } from '../src/domain/exploration';
 import { decodeDungeon, encodeDungeon, utf8Bytes } from '../src/domain/dungeonSaveEnvelope';
@@ -1214,10 +1214,13 @@ test('a beaten guardian trades one item for a blessing that survives reload', { 
 });
 
 test('a hero wears a weapon and armor together, replaces one and keeps both after reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }) => {
- const cleared = clearedLocalDungeon(4, [[0, 1, 2]]);
- const equipment = (['item:training_blade', 'item:padded_cuirass', 'item:iron_sword'] as const).map((itemId, reward) =>
-  ({ itemId, instanceId: `${cleared.id}:floor:1:reward:${reward}:option:0` }));
- await openSavedDungeon(page, { ...cleared, ownership: { ...cleared.ownership, equipment } });
+ // This seed drops the cuirass and both swords in its three required fights.
+ const cleared = clearedLocalDungeon(2350, [[0, 1, 2]]);
+ const floor = currentFloor(cleared), map = floorMap(floor.descriptor);
+ const loot = [0, 1, 2].map(slot => ({ ...dungeonLootReward(cleared, slot, slot,
+   poiCell(floor.exploration.pois[slot], map.width), floor.descriptor.encounters[slot].selection.kind), remaining: 0 as const }));
+ const equipment = loot.map(({ itemId, id }) => ({ itemId, instanceId: id }));
+ await openSavedDungeon(page, { ...cleared, floors: [{ ...floor, loot }], ownership: { ...cleared.ownership, equipment } });
  const press = (name: string) => {
   const target = page.getByRole('button', { name, exact: true });
   return isMobile ? target.tap() : target.click();

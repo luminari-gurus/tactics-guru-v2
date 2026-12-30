@@ -10,7 +10,7 @@ import { dungeonBattle, dungeonBoundary, dungeonItem, dungeonLootReward, freshLo
   acceptDungeonBattle, currentFloor, type DungeonState } from '../../src/domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { ENCOUNTER_KINDS } from '../../src/content/encounterKinds';
-import { atEncounter, checkedDungeon, contactBattle } from '../helpers/dungeonFixtures';
+import { atEncounter, checkedDungeon, clearedLocalDungeon, contactBattle } from '../helpers/dungeonFixtures';
 import { itemEffectText } from '../../src/ui/itemEffectText';
 
 const items = classGearCatalog, base = dungeonContent.catalog;
@@ -169,6 +169,12 @@ describe('class gear drops in new local dungeons (#173)', () => {
     expect(readDungeon({ ...healed, ownership: { ...unworn, assignments: [] } })).toEqual({ ok: false, reason: 'invalidParty' });
     const bare = checkedDungeon(dungeonItem(healed, { ...dungeonBoundary(healed), type: 'discardEquipment', instanceId: healed.ownership.equipment[0].instanceId }));
     expect(bare.party[2]).toMatchObject({ maxHp: mageRow.maxHp - 2, hp: mageRow.maxHp - 2 });
+  });
+
+  it('rejects class gear attributed to a legacy reward choice', () => {
+    const state = clearedLocalDungeon(4, [[0]]);
+    const equipment = [{ instanceId: `${state.id}:floor:1:reward:0:option:0`, itemId: 'item:training_blade' }];
+    expect(readDungeon({ ...state, ownership: { ...state.ownership, equipment } })).toEqual({ ok: false, reason: 'invalidOwnership' });
   });
 
   it('rejects class gear in a dungeon without it', () => {
