@@ -123,11 +123,16 @@ describe('exploration sites (#175)', () => {
     const { explorationSites: _, ...plain } = start;
     expect(readDungeon(plain).ok).toBe(false);
 
-    const holding = (itemId: string, status: string) => readDungeon({ ...patched(start, { sites: [{ ...cache, status }] }) as DungeonState,
-      ownership: { ...start.ownership, equipment: [{ itemId, instanceId: cache.id }] } });
-    expect(holding(cache.itemId, 'taken').ok).toBe(true);
-    expect(holding(cache.itemId, 'open').ok).toBe(false);
-    expect(holding(cache.itemId === 'item:aiming_charm' ? 'item:warding_charm' : 'item:aiming_charm', 'taken').ok).toBe(false);
+    const holding = (state: DungeonState, itemId: string, status: string) =>
+      readDungeon({ ...patched(state, { sites: [{ ...cache, status }] }) as DungeonState,
+        ownership: { ...state.ownership, equipment: [{ itemId, instanceId: cache.id }] } });
+    expect(holding(start, cache.itemId, 'taken')).toEqual(refused);
+    expect(holding(checkedDungeon(scout(start)), cache.itemId, 'taken')).toEqual(refused);
+    expect(holding(start, cache.itemId, 'open').ok).toBe(false);
+
+    const collected = checkedDungeon(step(besideCell(start, cache.cell), cache.cell));
+    expect(reload(collected).ownership.equipment).toEqual([{ itemId: cache.itemId, instanceId: cache.id }]);
+    expect(holding(collected, cache.itemId === 'item:aiming_charm' ? 'item:warding_charm' : 'item:aiming_charm', 'taken').ok).toBe(false);
   });
 });
 

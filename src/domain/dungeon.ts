@@ -668,6 +668,7 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
       if (typeof f.scouted !== 'boolean' || !isDenseArray(rows, planned.length) || rows.length !== planned.length || !planned.every((site, n) => {
         const row = rows[n];
         return hasShape(row, Object.keys(site)) && SITE_STATUSES[site.kind].some(status => status === row.status) &&
+          (row.status !== 'taken' || exploration.visited.includes(site.cell)) &&
           canonical({ ...row, status: site.status }) === canonical(site);
       })) return fail('invalidSites');
       sites = { scouted: f.scouted, sites: rows.map(row => ({ ...row as ExplorationSite })) };
