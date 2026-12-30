@@ -4,7 +4,12 @@
 
 Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-175-exploration-pois`
 
-Status: planned. No code has been written.
+Status: in progress, as three stacked PRs.
+
+**Simplified while building.**
+
+- **PRs:** placement, saves, scouting and caches are PR 1, because caches are little more than placement plus the existing pickup. Traps are PR 2. The map, controls and release are PR 3.
+- **Saves:** sites share save format 24, whose identity names the rules a dungeon uses. Ranked and feat readers need no change.
 
 ## Outcome
 

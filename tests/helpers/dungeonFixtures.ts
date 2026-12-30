@@ -686,3 +686,12 @@ export function contactBattle(state: DungeonState, slot: number): DungeonState {
   if (origin === undefined) throw Error('No free approach');
   return checkedDungeon(startDungeonBattle(atCell(state, origin), contacts[slot]));
 }
+/** Put the party beside a cell without having visited it. */
+export function besideCell(state: DungeonState, cell: number): DungeonState {
+  const floor = state.floors[state.depth - 1], map = floorMap(floor.descriptor);
+  const pois = floor.exploration.pois.map(poi => poiCell(poi, map.width));
+  const beside = neighbors(cell, map.width, map.height).find(next => map.cells[next] && !pois.includes(next) &&
+    next !== floor.descriptor.upstairs && next !== floor.descriptor.downstairs);
+  if (beside === undefined) throw Error('No free neighbor');
+  return checkedDungeon(readDungeon(atCell(state, beside)));
+}
