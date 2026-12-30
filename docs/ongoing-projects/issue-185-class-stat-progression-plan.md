@@ -4,7 +4,14 @@
 
 Assignee: `moshehbenavraham` · Planning base: `114a063d` · Development branch: `work/issue-185-class-stat-progression`
 
-Status: planned, not implemented. **The issue requires reviewed formulas before implementation, so PRs 2 and 3 wait for approval of PR 1.** PR 1 renames this file to `issue-185-class-stat-progression-plan.md`.
+Status: the proposal and the rule are on this branch, switched off. A follow-up on `work/issue-185-2-enable-class-stats` turns it on. **[Class stat progression](../class-stat-progression.md) has the current rules and results. Where this plan differs, that page is right.**
+
+Changes from the plan below:
+
+- PRs 1 and 2 became one pull request, so the formulas can be reviewed next to the code that uses them.
+- Reflex was dropped. No hero rolls Reflex in an ordinary dungeon, so a gain would have done nothing.
+- Will gains go straight into `will`, which only the Will save reads. No separate bonus or shared helper was needed.
+- The class rates were checked against two SRD copies that allow automated reads.
 
 ## Outcome
 

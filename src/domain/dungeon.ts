@@ -1,5 +1,5 @@
 import { generatedBattlefieldMapId } from '../content/battlefieldTypes';
-import { awardHero, progressHero, readProgressHero } from './progression';
+import { awardHero, progressHero, projectClassStats, readProgressHero } from './progression';
 import { HERO_PROGRESSION } from '../content/progression';
 import { freshArrivalExploration, freshExploration, readExploration, movableExploration, visit, poiCell, neighbors, type Exploration } from './exploration';
 import { freshSafeExploration, safeEncounterPois, vaultFloorGeometry } from './dungeonSpawn';
@@ -80,6 +80,8 @@ export const DUNGEON_LESSONS = 'enemy-lessons-v1';
 export const DUNGEON_BLESSINGS = 'guardian-blessings-v1';
 /** Changing `classGearCatalog` needs a new version, because saved drops are checked against it. */
 export const DUNGEON_CLASS_GEAR = 'class-gear-v1';
+/** Changing `CLASS_STAT_GAINS` needs a new version, because saved battles are rebuilt from it. */
+export const DUNGEON_CLASS_STATS = 'class-stats-v1';
 export interface DungeonState {
   readonly stats?: RunStats;
   readonly victoryRecovery?: typeof SURVIVOR_VICTORY_RECOVERY | typeof DUNGEON_VICTORY_RECOVERY;
@@ -97,6 +99,8 @@ export interface DungeonState {
   readonly classGear?: typeof DUNGEON_CLASS_GEAR;
   /** Floors hide exploration sites (#175). */
   readonly explorationSites?: typeof EXPLORATION_SITES;
+  /** Heroes gain accuracy and Will with their class level (#185). Absent when only HP grows. */
+  readonly classStats?: typeof DUNGEON_CLASS_STATS;
   readonly encounterPolicy: DungeonEncounterPolicy;
   readonly id: string; readonly seed: number; readonly revision: number; readonly depth: number;
   readonly floors: readonly DungeonFloor[]; readonly party: readonly RunHero[]; readonly ownership: ItemOwnership;
@@ -112,7 +116,7 @@ const fail = (reason: string): DungeonResult => ({ ok: false, reason });
 /** Versions of the rules only ordinary local dungeons use, or null. They need the current victory
  * recovery and no crafting, so ranked and feat dungeons, which have neither, never read them. */
 const LOCAL_RULES = { lessons: DUNGEON_LESSONS, lootTiers: DUNGEON_LOOT_TIERS, blessings: DUNGEON_BLESSINGS, classGear: DUNGEON_CLASS_GEAR,
-  explorationSites: EXPLORATION_SITES } as const;
+  explorationSites: EXPLORATION_SITES, classStats: DUNGEON_CLASS_STATS } as const;
 export function localDungeonRules(s: Pick<DungeonState, keyof typeof LOCAL_RULES>): Partial<typeof LOCAL_RULES> | null {
   const rules = Object.entries(LOCAL_RULES).filter(([field]) => s[field as keyof typeof LOCAL_RULES]);
   return rules.length ? Object.fromEntries(rules) : null;
@@ -153,8 +157,9 @@ const guardiansBeaten = (floors: readonly DungeonFloor[]): number => floors.filt
 export const availableBlessings = (s: DungeonState) => s.blessings && s.phase === 'ready'
   ? blessingsOnOffer(s.blessings, guardiansBeaten(s.floors), s.party.some(hero => hero.hp < hero.maxHp)) : [];
 /** Heroes with their level, equipment, lessons and blessings applied to a baseline catalog. */
-export const projectDungeonHeroes = (s: Pick<DungeonState, 'ownership' | 'party' | 'lessons' | 'blessings'>, baseline: ContentCatalog): ContentCatalog =>
-  projectBlessings(projectLessons(projectOwnedCatalog(s.ownership, s.party, baseline, classGearCatalog), s.lessons), s.blessings);
+export const projectDungeonHeroes = (s: Pick<DungeonState, 'ownership' | 'party' | 'lessons' | 'blessings' | 'classStats'>, baseline: ContentCatalog): ContentCatalog =>
+  projectBlessings(projectLessons(projectOwnedCatalog(s.ownership, s.party,
+    s.classStats ? projectClassStats(s.party, baseline) : baseline, classGearCatalog), s.lessons), s.blessings);
 export function dungeonContactAt(floor: DungeonFloor, destination: number, width: number) {
   const cleared = clearedDungeonSlots(floor);
   return floor.exploration.pois.find(poi => !cleared.includes(poi.encounterSlot) && poiCell(poi, width) === destination);
@@ -515,6 +520,7 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
     ...(tracked ? ['stats'] : []), ...(entered ? ['encounterEntry'] : []), ...(recovery ? ['victoryRecovery'] : []), ...(materialLoot ? ['materialLoot'] : []),
     ...(gathering ? ['gathering'] : []), ...(gearRarity ? ['gearRarity'] : []), ...Object.keys(rules ?? {})]) ||
     rules?.lootTiers && input.lootTiers !== DUNGEON_LOOT_TIERS || rules?.classGear && input.classGear !== DUNGEON_CLASS_GEAR ||
+    rules?.classStats && input.classStats !== DUNGEON_CLASS_STATS ||
     rules?.explorationSites && (input.explorationSites !== EXPLORATION_SITES || !supportsOptionalVault(input.encounterPolicy as DungeonEncounterPolicy)) ||
     rules && (input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY || materialLoot || !isSeededEncounterPolicy(input.encounterPolicy)) ||
     gearRarity && (input.gearRarity !== DUNGEON_GEAR_RARITY || !gathering || !recovery) ||
