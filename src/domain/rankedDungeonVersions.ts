@@ -29,6 +29,11 @@ export const rangerL4Board = Object.freeze({
   ...productionFeatBoard, id: 'ranked-dungeon-feats-ranger-l4-v1',
 } as const);
 
+// Internal successor only. Neither level-four board accepts public enrollment.
+export const fighterL4Board = Object.freeze({
+  ...productionFeatBoard, id: 'ranked-dungeon-feats-fighter-l4-v1',
+} as const);
+
 export function playableDungeonRuleset(id: unknown) {
   return id === productionFeatBoard.id ? productionFeatBoard : rankedDungeonRuleset(id);
 }
