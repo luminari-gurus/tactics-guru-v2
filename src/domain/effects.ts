@@ -2,7 +2,7 @@ import { activeHaste, removeHasteBonus } from './haste.ts';
 import { clearSpikeSlow } from './spikeGrowth.ts';
 import { barkskinArmor, removeBarkskinBonus } from './barkskin.ts';
 import { GUARDED_STRIKE_TRADEOFF } from '../content/constants.ts';
-import type { ContentCatalog, HeroId } from '../content/types.ts';
+import type { ContentCatalog, HeroId, HeroTactic } from '../content/types.ts';
 import { manhattanDistance } from './targeting.ts';
 import { activeTotalDefense } from './totalDefense.ts';
 import { entangleSource, removeEntangled } from './entangle.ts';
@@ -14,11 +14,19 @@ import type { BattleEvent, UnitState } from './types.ts';
 export function guardedEffect(unit: UnitState): { readonly kind: 'guarded'; readonly sourceId: number; readonly targetId: number } | null {
   return unit.hp > 0 && unit.guarded ? { kind: 'guarded', sourceId: unit.id, targetId: unit.id } : null;
 }
-/** Formation is derived at the point of use, including hypothetical AI movement. */
-export function formationAccuracy(unit: UnitState, units: readonly UnitState[]): 0 | 1 {
-  return unit.hp > 0 && unit.defId === 'hobgoblin_warrior' && units.some(ally =>
-    ally.id !== unit.id && ally.hp > 0 && ally.side === unit.side && ally.defId === 'hobgoblin_warrior' &&
-    manhattanDistance(unit.cell, ally.cell) === 1) ? 1 : 0;
+const knowsTactic = (unit: UnitState, tactic: HeroTactic, catalog: ContentCatalog) =>
+  unit.side === 'player' && (catalog.heroes[unit.defId].tactics?.includes(tactic) ?? false);
+/** Formation is derived at the point of use, including hypothetical AI movement.
+ * Hobgoblins need another Hobgoblin; a hero who learned it can use any ally. */
+export function formationAccuracy(unit: UnitState, units: readonly UnitState[], catalog: ContentCatalog): 0 | 1 {
+  const hobgoblin = unit.defId === 'hobgoblin_warrior';
+  if (unit.hp === 0 || !hobgoblin && !knowsTactic(unit, 'formationFighting', catalog)) return 0;
+  return units.some(ally => ally.id !== unit.id && ally.hp > 0 && ally.side === unit.side &&
+    (!hobgoblin || ally.defId === 'hobgoblin_warrior') && manhattanDistance(unit.cell, ally.cell) === 1) ? 1 : 0;
+}
+/** Learned by a hero: attack an enemy that is Taunted, Pinned or Snared. */
+export function openingAccuracy(unit: UnitState, target: UnitState, units: readonly UnitState[], catalog: ContentCatalog): 0 | 1 {
+  return knowsTactic(unit, 'exploitOpening', catalog) && (tauntSource(target, units) || movementBlockSource(target, units)) ? 1 : 0;
 }
 
 /** Prospective Guarded Strike and active guard apply the same penalty once. */

@@ -88,7 +88,7 @@ it('evaluates formation from living, cardinal allies without stacking', () => {
   const { state, catalog } = setup({ natural: 8 });
   const actor = state.units.find(u => u.id === 3)!;
   const ally = state.units.find(u => u.id === 4)!;
-  expect(formationAccuracy(actor, [...state.units, { ...ally, id: 9, cell: { x: 0, y: 1 } }])).toBe(1);
+  expect(formationAccuracy(actor, [...state.units, { ...ally, id: 9, cell: { x: 0, y: 1 } }], catalog)).toBe(1);
   const preview = previewAttack(state, bash, catalog);
   expect(preview).toMatchObject({ ok: true, formationBonus: 1, bonus: 6,
     bonusBreakdown: { baseAccuracy:5,modifiers:[{kind:'formation',amount:1}] } });

@@ -56,6 +56,13 @@ The check uses the current battle cells at attack preview and roll time, includi
 hypothetical AI moves. Separation or defeat removes the bonus immediately. Nothing
 is stored for the passive.
 
+A hero can learn two run-only tactics (#641). `HeroRecord.tactics` on the
+projected battle catalog holds them; nothing is stored on the unit.
+Formation Fighting gives that hero the same +1 beside any living ally.
+Exploit Opening gives +1 accuracy against an enemy that is Taunted, Pinned or
+Snared by a living source. Both are ordinary entries in the attack preview,
+roll and accuracy breakdown.
+
 Shield Bash uses one action and the ordinary melee d20, height, damage and
 critical rules. After damage, a surviving target moves one cardinal cell directly
 away from the attacker on a hit. The edge of the board, unwalkable terrain, a

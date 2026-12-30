@@ -11,6 +11,7 @@ import { activeSolidFogCast, solidFogCells } from '../domain/solidFog';
 import { activeIceStormCells } from '../domain/iceStorm';
 import { activeSpikeGrowthCells, SPIKE_GROWTH, spikeGrowthActive } from '../domain/spikeGrowth';
 import type { Threat } from '../domain/threat';
+import { lessonCatalog } from '../content/lessons';
 import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
 import { saveFaceCounts } from '../domain/combat';
 import type { Ability, AbilityId, CellPosition, ContentCatalog } from '../content/types';
@@ -65,6 +66,7 @@ const attackModifierLabels: Record<AttackModifier['kind'], string> = {
   elevation: 'High ground',
   mark: 'Mark',
   formation: 'Formation',
+  opening: 'Exploit Opening',
   bloodFrenzy: 'Blood Frenzy',
   powerAttack: 'Power Attack',
   pointBlankShot: 'Point-Blank Shot',
@@ -267,7 +269,7 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
   const source=tauntSource(unit,session.state.units);
   const marker=markSource(unit,session.state.units), pinner=movementBlockSource(unit,session.state.units);
   const weakener=weakenedSource(unit,session.state.units);
-  const formation=formationAccuracy(unit,session.state.units);
+  const formation=formationAccuracy(unit,session.state.units,session.catalog);
   const barkskin=barkskinArmor(unit,session.catalog);
   const haste=activeHaste(unit,session.catalog);
   const shield=session.state.outcome==='ongoing'?activeMageShield(unit,session.catalog):null;
@@ -302,6 +304,8 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
     response === 'resistant' ? `Takes half ${type} damage.` : `Takes double ${type} damage.`);
   if (def.immunities?.includes('weakened')) traits.push('Immune to Weakened.');
   if (def.immunities?.includes('debuff')) traits.push('Immune to debuff-tagged statuses.');
+  if (unit.side==='player') for (const lesson of Object.values(lessonCatalog))
+    if (session.catalog.heroes[unit.defId].tactics?.includes(lesson.tactic)) traits.push(`${lesson.label}: ${lesson.effect}`);
   const weapon = Object.values(session.catalog.abilities).find(a => a.kind === 'attack' && a.damageType && a.owners.includes(unit.defId));
   if (weapon?.kind === 'attack') traits.unshift(`${displayName(weapon.id)} deals ${weapon.damageType} damage at range ${weapon.rangeMin}–${weapon.rangeMax} with clear line of sight.`);
   const stats=combatStats(unit,session.catalog);
