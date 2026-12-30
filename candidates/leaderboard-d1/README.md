@@ -244,7 +244,7 @@ verification remains separate.
 ## Seven-feat checkpoint migration witness
 
 See the [local work and renewal measurements](seven-budget.md) for replay
-costs and the proposed bounded reducer test.
+costs and the opt-in in-memory reducer test.
 
 The local candidate selects the [Node feat verifier](../../src/server/leaderboard/productionFeatFinish.ts)
 only for `ranked-dungeon-feats-seven-v1` after playable admission checks.
