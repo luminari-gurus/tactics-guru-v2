@@ -4,7 +4,9 @@
 
 *The bridge you can barely see from the title screen is the ground beneath your boots in battle.*
 
-**Start with [the three visual studies](plates.html)**. Open the file locally, switch between Title, Exploration and Battle, then try Hide interface or Grayscale. In Exploration, Grid study reveals the structure under the drawing.
+**[Play the Forest Ruins study](https://9119454e.tactics-guru-v2.pages.dev/?scene=battle&sky=1)** · [Compare and review](review.md)
+
+For the original concepts, open [the three visual studies](plates.html) locally, switch between Title, Exploration and Battle, then try Hide interface or Grayscale. In Exploration, Grid study reveals the structure under the drawing.
 
 [Depth](#give-the-battlefield-a-world-underneath-it) · [Weather](#make-the-weather-touch-something) · [Animation](#motion-direction) · [Interface](#a-quieter-interface-with-a-signature-of-its-own) · [Colour](#colour-comes-from-material-and-purpose) · [Screens](#carry-the-idea-through-a-run) · [First playable study](#build-one-encounter-before-commissioning-a-world) · [Review](#decide-whether-it-is-better)
 
