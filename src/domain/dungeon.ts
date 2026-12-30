@@ -270,7 +270,7 @@ export function freshLocalDungeon(id: string, seed: number, startingLayout?: Flo
   policy: typeof CURRENT_DUNGEON_ENCOUNTER_POLICY | typeof OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY = CURRENT_DUNGEON_ENCOUNTER_POLICY): DungeonState {
   // Feat dungeons start here with the older policy. Their saves do not know these rules.
   return { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY,
-    ...(policy === CURRENT_DUNGEON_ENCOUNTER_POLICY ? { lessons: [], lootTiers: DUNGEON_LOOT_TIERS } : {}) };
+    ...(policy === CURRENT_DUNGEON_ENCOUNTER_POLICY ? { lessons: [], lootTiers: DUNGEON_LOOT_TIERS, blessings: [] } : {}) };
 }
 export function dungeonBoundary(s: DungeonState) {
   const slot = dungeonSlot(s), encounterId = `${s.id}:floor:${s.depth}:encounter:${slot}`;

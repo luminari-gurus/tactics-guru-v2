@@ -18,7 +18,7 @@ import { endTurn, battleTool, readSession,playCommand } from './helpers/battlePo
 import { installRailControls } from './helpers/forceRailControls';
 import { playerDecision } from './helpers/playerPolicy';
 import { dungeonBattle } from '../src/domain/dungeon';
-import { adjacentDungeonContacts, atCell, atEncounter, atStairApproach, clearedCompositionDungeon, dungeonCapacityFixture, dungeonContactApproach, dungeonVictoryBoundary, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
+import { adjacentDungeonContacts, atCell, atEncounter, atStairApproach, clearedCompositionDungeon, clearedLocalDungeon, dungeonCapacityFixture, dungeonContactApproach, dungeonVictoryBoundary, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
 import { freshExploration } from '../src/domain/exploration';
 import { decodeDungeon, encodeDungeon, utf8Bytes } from '../src/domain/dungeonSaveEnvelope';
 import { holdFinalRecordsWrite } from './helpers/recordsWriteGate';
@@ -1180,6 +1180,36 @@ test('a hero learns an earned lesson once and keeps it after reload', { tag: '@d
  await expect(learn).toHaveCount(0);
  await press('Ranger');
  await expect(page.getByRole('dialog', { name: 'Ranger character sheet' })).toContainText('Lesson: Exploit Opening');
+});
+
+test('a beaten guardian trades one item for a blessing that survives reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }) => {
+ const cleared = clearedLocalDungeon(4, [[2]]);
+ await openSavedDungeon(page, { ...cleared, ownership: { ...cleared.ownership, consumables: [{ itemId: 'item:healing_draught', quantity: 2 }] } });
+ const press = (name: string) => {
+  const target = page.getByRole('button', { name, exact: true });
+  return isMobile ? target.tap() : target.click();
+ };
+ const offer = page.getByRole('button', { name: 'Take a blessing', exact: true });
+ await press('Take a blessing');
+ const dialog = page.getByRole('dialog', { name: 'Guardian’s blessing' });
+ // Nobody is hurt, so Field Medicine is not offered.
+ await expect(dialog.getByRole('button')).toHaveText(['Blessing of Aim', 'Blessing of Warding', 'Not now']);
+ await press('Not now');
+ await expect(dialog).toBeHidden();
+ expect((await dungeonSnapshot(page)).blessings).toEqual([]);
+ await press('Take a blessing');
+ await press('Blessing of Aim');
+ await expect(page.getByRole('dialog', { name: 'Trade for Blessing of Aim?' })).toContainText('+1 accuracy');
+ await press('Trade Healing Draught ×2');
+ await expect(offer).toHaveCount(0);
+ await page.reload();
+ await expectDungeonResumed(page);
+ const saved = await dungeonSnapshot(page);
+ expect(saved.blessings).toEqual(['blessing:aim']);
+ expect(saved.ownership.consumables).toEqual([{ itemId: 'item:healing_draught', quantity: 1 }]);
+ await expect(offer).toHaveCount(0);
+ await press('Mage');
+ await expect(page.getByRole('dialog', { name: 'Mage character sheet' })).toContainText('Blessing of Aim');
 });
 
 test('closing on the guardian first holds contact and resumes its battle', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile})=>{

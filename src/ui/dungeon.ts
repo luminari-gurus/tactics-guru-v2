@@ -5,7 +5,8 @@ import { poiCell } from '../domain/exploration';
 import { HEALING_DRAUGHT_ID } from '../content/items';
 import { dungeonContent } from '../content/dungeon';
 import { lessonCatalog } from '../content/lessons';
-import { availableLessons, dungeonBoundary, projectDungeonHeroes, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
+import { blessingCatalog, type BlessingDef } from '../content/blessings';
+import { availableBlessings, availableLessons, dungeonBoundary, projectDungeonHeroes, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
 import type { DungeonSession } from '../app/DungeonSession';
 import { otherModeHref } from '../app/routes';
 import { EQUIPMENT_SLOTS, ITEM_BOUNDS } from '../content/itemTypes';
@@ -165,7 +166,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   };
   // Session snapshots are cloned, so compare the values used by cards and sheet handlers.
   // Keep unchanged portraits mounted during movement; revision-bound actions below stay fresh.
-  const partyKey=JSON.stringify([s.id,s.phase,s.encounterPolicy,s.party,s.ownership,s.lessons,
+  const partyKey=JSON.stringify([s.id,s.phase,s.encounterPolicy,s.party,s.ownership,s.lessons,s.blessings,
     s.activeBattle?.units.filter(unit=>unit.side==='player').map(unit=>[unit.defId,unit.hp]),
     feats?.offers.map(({heroId,remaining})=>[heroId,remaining])]);
   const previousParty=partyPresentations.get(sidebar);
@@ -232,6 +233,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
       const { label, effect } = lessonCatalog[lesson.id];
       sheet.append(el('p', `Lesson: ${label}. ${effect}`));
     }
+    for (const id of s.blessings ?? []) if (blessingCatalog[id].stat) sheet.append(el('p', `${blessingCatalog[id].label}: ${blessingCatalog[id].effect}`));
     const passives = session.passiveFeats?.(heroId);
     if (passives?.length) sheet.append(el('p', `Passive feats: ${passives.join(', ')}`));
     const equipment = el('section');
@@ -300,6 +302,38 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
         { id: 'dungeon-learn-later', label: 'Later', run: focus },
       ], focus);
     }, false, `dungeon-${id.replace(':', '-')}`);
+    launch.className = 'dungeon-lesson-entry';
+    launch.setAttribute('aria-haspopup', 'dialog');
+    sidebar.append(launch);
+  }
+  const blessings = actions.inspectOnly ? [] : availableBlessings(s);
+  if (blessings.length) {
+    const focus = () => root.querySelector<HTMLElement>('h1')?.focus();
+    const later = { id: 'dungeon-blessing-later', label: 'Not now', run: focus };
+    const worn = new Set(s.ownership.assignments.map(({ instanceId }) => instanceId));
+    const payments = [
+      ...s.ownership.consumables.map(({ itemId, quantity }) => ({ payment: itemId as string, label: `${items[itemId].label} ×${quantity}` })),
+      // Identical spare charms need only one button.
+      ...s.ownership.equipment.filter(({ instanceId }) => !worn.has(instanceId))
+        .filter(({ itemId }, index, spare) => spare.findIndex(item => item.itemId === itemId) === index)
+        .map(({ itemId, instanceId }) => ({ payment: instanceId, label: items[itemId].label })),
+    ];
+    const pay = ({ id, label, effect }: BlessingDef) => dialogs.showChoices(`Trade for ${label}?`, `${effect} Choose one item to give up.`, [
+      ...payments.map((item, index) => ({ id: `dungeon-blessing-pay-${index}`, label: `Trade ${item.label}`, run: async () => {
+        await session.dispatch({ ...dungeonBoundary(s), type: 'takeBlessing', blessingId: id, payment: item.payment }); focus();
+      } })), later,
+    ], focus);
+    const launch = button('Take a blessing', () => {
+      const list = el('dl');
+      for (const { label, effect } of blessings) list.append(el('dt', label), el('dd', effect));
+      const message = el('div');
+      message.append(el('p', payments.length ? 'The guardian is beaten. Trade one item for one blessing.'
+        : 'The guardian is beaten. You need a consumable, or a charm nobody is wearing, to trade for a blessing.'), list);
+      dialogs.showChoices('Guardian’s blessing', message, [
+        ...(payments.length ? blessings.map(blessing => ({ id: blessing.id.replace(':', '-'), label: blessing.label, keepOpen: true, run: () => pay(blessing) })) : []),
+        later,
+      ], focus);
+    }, false, 'dungeon-blessing');
     launch.className = 'dungeon-lesson-entry';
     launch.setAttribute('aria-haspopup', 'dialog');
     sidebar.append(launch);
