@@ -139,8 +139,13 @@ test('Sky Below previews High Shot, withdraws and moves before a legal attack', 
   await picker.selectOption('8,5');
   await expect(page.locator('#battle-preview')).toContainText(/Hit .*%/);
   await expect(confirm).toBeEnabled();
+  const ranger = async () => (await boardReport(page)).units.find((u:{unitId:string}) => u.unitId === 'ranger');
+  const idle = await ranger();
   await press(confirm);
   await expect.poll(async () => (await boardReport(page)).commandCount).toBeGreaterThanOrEqual(2);
+  await expect(game).toHaveAttribute('data-phase','player');
+  expect(await ranger()).toMatchObject({assetId:idle.assetId, tile:idle.tile, origin:idle.origin, display:idle.display});
+  expect((await ranger()).anchorError).toBeLessThan(.01);
 });
 
 dungeonTest('Sky Below lets the player inspect and dismiss a radial order', async ({page,hasTouch}) => {
