@@ -10,7 +10,7 @@ import { generateMap } from '../src/map/generate';
 import { currentFloor, freshDungeon, freshLocalDungeon, floorDescriptor, floorMap, dungeonSeed, type DungeonState } from '../src/domain/dungeon';
 import { DISARM_ROLL, disarmRoll } from '../src/domain/explorationSites';
 import { VAULT_DUNGEON_SLOT } from '../src/domain/dungeonEncounters';
-import { dungeonContent } from '../src/content/dungeon';
+import { classGearCatalog } from '../src/content/items';
 import { canonical } from '../src/domain/contentIdentity';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
 import { ACCOUNT_INVENTORY_KEYS } from '../src/persistence/accountStorage';
@@ -55,7 +55,7 @@ test('ground loot: legal victory saves one item at contact and a manual pickup s
  expect(won.ownership).toEqual(before.ownership);
  await expect(page.getByRole('region',{name:'Rewards',exact:true})).toHaveCount(0);
  await expect(page.getByRole('button',{name:/^(Claim|Collect|Open loot)/})).toHaveCount(0);
- const tile=page.locator(`#dungeon-map [data-cell="${entry.contact}"]`),label=dungeonContent.items[loot[0].itemId].label;
+ const tile=page.locator(`#dungeon-map [data-cell="${entry.contact}"]`),label=classGearCatalog[loot[0].itemId].label;
  await expect(tile).toHaveAttribute('data-loot','1');await expect(tile).toHaveText('◆');
  await expect(page.locator('.dungeon-loot-guide')).toBeVisible();
  await expect(page.locator('#dungeon-map')).toHaveAccessibleDescription(new RegExp(`Loot at row .*${label}`));
@@ -115,7 +115,7 @@ test('ground loot: full capacity keeps same-cell rewards and retries on discard 
   const discard=page.locator(`[data-instance-id="${state.ownership.equipment[index].instanceId}"]`).getByRole('button',{name:'Discard Warding Charm',exact:true});
   if(isMobile)await discard.tap();else await discard.click();
   await page.locator('#dungeon-discard-confirm').click();
-  await expect(page.locator('.dungeon-loot-status')).toContainText(`Picked up ${dungeonContent.items[pending.itemId].label}`);
+  await expect(page.locator('.dungeon-loot-status')).toContainText(`Picked up ${classGearCatalog[pending.itemId].label}`);
   if(index===0){
    await expect(tile).toHaveAttribute('data-loot','1');
    await expect(tile).toHaveAttribute('data-loot-overlay','true');
