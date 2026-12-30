@@ -11,7 +11,7 @@ export class BattleTurnQueue {
   private readonly abort = new AbortController();
   private key = '';
 
-  constructor(before: HTMLElement, private readonly catalog: ContentCatalog) {
+  constructor(private readonly actor: HTMLElement, private readonly catalog: ContentCatalog) {
     this.root.id = 'battle-turn-order';
     this.root.setAttribute('aria-label', 'Turn order');
     this.root.hidden = true;
@@ -35,7 +35,14 @@ export class BattleTurnQueue {
       this.list.scrollTo({ [column ? 'top' : 'left']: to, behavior: 'instant' });
     }, { signal: this.abort.signal });
     this.root.append(this.heading, this.list);
-    before.before(this.root);
+    this.actor.before(this.root);
+  }
+
+  /** Match reading and Tab order to the layout: desktop shows the queue below the acting unit. */
+  place(belowActor: boolean) {
+    const focused = document.activeElement === this.list;
+    this.actor[belowActor ? 'after' : 'before'](this.root);
+    if (focused) this.list.focus({ preventScroll: true });
   }
 
   render(state: BattleState) {

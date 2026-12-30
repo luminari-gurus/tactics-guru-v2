@@ -509,6 +509,7 @@ export class BattleHud {
       if (focused) inspectTarget.focus({preventScroll:true});
       this.classGuidance.place(this.root, this.desktop.matches ? dangerResults : actions);
       this.placeSecondaryControls();
+      this.turnQueue.place(this.desktop.matches);
     };
     this.desktop.addEventListener('change', layout, {signal});
     if (this.desktop.matches) layout();
@@ -692,6 +693,7 @@ export class BattleHud {
     (this.actorRoot.querySelector('.battle-health span') as HTMLElement).style.width=`${100*displayActor.hp/displayInfo.def.stats.maxHp}%`;
     this.stats.textContent=`AC ${displayInfo.armorClass} · Accuracy ${displayInfo.accuracy>=0?'+':''}${displayInfo.accuracy}`;
     this.actorRoot.querySelector('#battle-status')!.textContent=displayInfo.status;
+    this.actorRoot.toggleAttribute('data-resolving',presenting);
     this.actorRoot.querySelector('#battle-budgets')!.textContent=presenting
       ? 'Move locked / Action locked'
       : `Move ${actor.hasMoved?'spent':'ready'} / Action ${actor.hasActed?'spent':'ready'}`;

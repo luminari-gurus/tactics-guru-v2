@@ -190,7 +190,7 @@ test('desktop Rail keeps Frost Snare controls visible and its target picker clic
 });
 
 for (const skin of ['rail','radial'] as const) {
-  dungeonTest(`desktop ${skin} stacks the turn queue under the acting unit at the top left`, async ({page,isMobile}) => {
+  dungeonTest(`desktop ${skin} stacks the turn queue under the acting unit at the top left`, async ({page,isMobile,browserName}) => {
     test.skip(isMobile, 'Desktop fine-pointer layout');
     await page.addInitScript(([key,value]) => localStorage.setItem(key,value), [COMBAT_CONTROLS_KEY,skin] as const);
     await page.setViewportSize({width:1280,height:800});
@@ -230,6 +230,26 @@ for (const skin of ['rail','radial'] as const) {
       expect(covered, `${skin} at 1280x${height}`).toEqual([]);
     }
 
+    // The card holds its height, and so the queue its place, while an action resolves.
+    const settled = (await actor.boundingBox())!.height;
+    const cardWith = (active: string, budgets: string, resolving: boolean) => actor.evaluate((node,[turn,left,busy]) => {
+      const texts = ['#battle-active','#battle-budgets'].map(id => node.querySelector(id)!), before = texts.map(text => text.textContent);
+      texts[0].textContent = turn; texts[1].textContent = left; node.toggleAttribute('data-resolving',busy);
+      const {height} = node.getBoundingClientRect();
+      texts.forEach((text,i) => { text.textContent = before[i]; }); node.removeAttribute('data-resolving');
+      return height;
+    }, [active,budgets,resolving] as const);
+    expect(await cardWith('Round 10 · Resolving action (Animating)','Move locked / Action locked',true)).toBe(settled);
+    expect(await cardWith('Round 10 · Enemy turn','Move spent / Action ready',false)).toBe(settled);
+
+    // The pointer reaches the board through the card.
+    const glass = (await actor.boundingBox())!;
+    await page.mouse.move(glass.x+200,glass.y+glass.height/2);
+    const scale = async () => (await boardReport(page)).transform.scale;
+    const fitted = await scale();
+    await page.mouse.wheel(0,-300);
+    await expect.poll(scale).toBeGreaterThan(fitted);
+
     // Long status text scrolls inside the card without pushing the budgets away.
     await page.locator('#battle-status').evaluate(node => { node.textContent = 'Taunted by Fighter #1 (only offensive target) · '.repeat(8); });
     expect((await actor.boundingBox())!.height).toBeLessThanOrEqual(190);
@@ -244,7 +264,20 @@ for (const skin of ['rail','radial'] as const) {
     expect(await width()).toBeGreaterThan(40);
     await page.mouse.move(1000,300);
     expect(await width()).toBeLessThanOrEqual(1);
-    await queue.focus();
+    // A mouse click leaves no names open over the board.
+    await upcoming.first().click();
+    await page.mouse.move(1000,300);
+    expect(await width()).toBeLessThanOrEqual(1);
+
+    // Tab follows the visual order, from the card to the queue, with a light ring on the dark field for each.
+    // Safari's default reaches these only with Option+Tab.
+    const tab = browserName==='webkit' ? 'Alt+Tab' : 'Tab';
+    await actor.focus();
+    for (const part of [actor,queue]) {
+      expect(await part.evaluate(node => getComputedStyle(node).getPropertyValue('--focus').trim())).toBe('#f6f7e8');
+    }
+    await page.keyboard.press(tab);
+    await expect(queue).toBeFocused();
     expect(await width()).toBeGreaterThan(40);
 
     // A queue taller than its space scrolls by keyboard and leaves the page alone.
