@@ -11,7 +11,7 @@ import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
 import { combat, full, record, window } from '../../tests/helpers/rankedEarned.ts';
 import { end } from '../../tests/helpers/partyFloorTwo.ts';
 
-export function source(t, key, runId, received) {
+export function source(t, key, runId, received, beforeResume) {
   const dir = mkdtempSync(join(tmpdir(), 'seven-'));
   t.after(() => rmSync(dir, { recursive: true }));
   const file = join(dir, 'fictional.sqlite');
@@ -44,6 +44,7 @@ export function source(t, key, runId, received) {
   assert.equal(row.revision, 1);
   assert.equal(row.lease_id, lease.leaseId);
   assert.equal(row.status, 'pending');
+  beforeResume?.(store, sql);
   const output = verifyProductionFeatFinish(lease, key);
   assert.equal(output.status, 'verified');
   assert.equal(store.finishes.complete(lease, output, received + 5), true);

@@ -308,6 +308,43 @@ The pagination test substitutes a recording producer with a failed send and
 seeds excess fictional rows directly. No hosted proof of cron cadence, retry
 timing, dead letters, concurrency, resource budgets or production recovery.
 
+## Local clean-target restore of pending evidence
+
+[Cloudflare's limits](https://developers.cloudflare.com/d1/platform/limits/)
+allow 2,000,000 bytes per string, BLOB or row but only 100,000 bytes per SQL
+statement. [Splitting a dump into smaller statements](https://developers.cloudflare.com/d1/best-practices/import-export-data/#resolve-statement-too-long-error)
+cannot fit even one literal for the survey replay or checkpoint. A SQL export
+alone therefore gives no assurance that these rows can be reimported.
+
+[Pending copy](pendingCopy.mjs) is a test-only projection of one active
+fictional profile, two immutable boards, three open attempts and their leased
+jobs. Read these columns in a single SQLite read transaction or local D1
+batch. Check the replay digests and existing 256 KiB evidence limits. Bind
+each value to a fixed-column insert. The write batch deliberately conflicts
+with the migration 0008 singleton if any projected table already has data.
+No upsert, overwrite or partial merge is supported.
+
+[Restore test](restore.test.mjs) aborts the second job insert, checks rollback
+after restart and retries into the empty target. It captures the first local
+D1 copy in memory and restores through the same path to a separately migrated
+directory. Both targets stay disconnected from job handlers until readback.
+Discard a failed target. The ephemeral signing key stays outside both copies.
+The source clock is synthetic and the source is quiescent during capture.
+
+The original survey's short fictional ID fails issued-ID admission. Its
+204,845-byte replay and 131,730-byte revision 259 checkpoint resume through
+the existing signed Node verifier with D1 claims and settlement. A separate
+survey uses a UUID throughout before signing. It and the seven-feat checkpoint
+resume via the scheduled Worker and local queue after cutoff and lease expiry.
+The test compares all three hashes and scores to Node, repeats delivery and
+checks that rerunning the copy cannot replace advanced progress.
+
+This is an offline three-job exercise. It excludes identity, full history,
+moderation, rollover links, key recovery, hosted limits and concurrent writers.
+It uses neither SQL dump reimport nor in-place Time Travel. Drain pending jobs
+before cutover until complete transfer, reconciliation and rollback have been
+proven with the actual writer stopped.
+
 ## Reproduce from this directory
 
 Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
@@ -321,6 +358,7 @@ Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
   npm install --offline --prefix "$MF_ROOT" --no-save --no-audit --no-fund miniflare@4.20260730.0 esbuild@0.28.2 tsx@4.23.15
   node --test finish.test.mjs
   "$MF_ROOT/node_modules/.bin/tsx" --test jobs.test.mjs
+  "$MF_ROOT/node_modules/.bin/tsx" --test restore.test.mjs
   # Separate longer recording and restart suites
   "$MF_ROOT/node_modules/.bin/tsx" --test dispatch.test.mjs verifier.test.mjs
   # Separate existing public standings and lifecycle suite

@@ -3,8 +3,8 @@ export const issuedAttempts = `SELECT a.run_id AS runId, a.player_id AS playerId
     a.ruleset_id AS rulesetId, a.status, a.created_at AS createdAt,
     r.id, r.encounter_policy AS encounterPolicy, r.replay_version AS replayVersion,
     r.rules_version AS rulesVersion, r.rng_version AS rngVersion, r.content_version AS contentVersion,
-    r.scoring_version AS scoringVersion, r.material_loot AS materialLoot, r.gathering,
-    r.opens_at AS opensAt, r.closes_at AS closesAt, r.finish_by AS finishBy
+    r.scoring_version AS scoringVersion, r.opens_at AS opensAt, r.closes_at AS closesAt,
+    r.finish_by AS finishBy, r.material_loot AS materialLoot, r.gathering
   FROM ranked_attempts a JOIN rulesets r ON r.id = a.ruleset_id
   JOIN player_profiles p ON p.id = a.player_id
   WHERE p.deleted_at IS NULL AND a.created_at IS NOT NULL AND r.finish_by IS NOT NULL`;
