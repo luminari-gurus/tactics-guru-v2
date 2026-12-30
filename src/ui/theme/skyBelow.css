@@ -128,7 +128,7 @@ body.sky-battle #battle-radial .battle-radial-disk::after { content:none }
   body.sky-battle #battle-actor-name { font-size:1.4rem }
   body.sky-battle #battle-hp { font: .95rem var(--font-plain) }
 }
-@media (orientation:landscape) and (max-height:500px) {
+@media (orientation:landscape) and (min-height:280px) and (max-height:500px) {
   body.sky-battle #battle-radial { height:218px }
   body.sky-battle .battle-radial-plan { height:44px }
 }
