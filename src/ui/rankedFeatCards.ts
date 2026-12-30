@@ -5,6 +5,14 @@ import { fighterFirstFeatCards } from './fighterFirstFeatCards';
 // Only choices supported by productionRoster have a card here.
 export const rankedFeatCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' | 'tier'>>> = Object.freeze({
   ...fighterFirstFeatCards,
+  'class-feat:fighter:power-attack': {
+    effect:'Trade 2 accuracy for 2 extra damage on this strike.',
+    kind:'Active', timing:'One action.', targeting:'One adjacent living enemy in line of sight.', limits:'Melee only.',
+  },
+  'class-feat:fighter:total-defense': {
+    effect:'Gain +4 dodge AC until your next turn.',
+    kind:'Active', timing:'One action.', targeting:'Fighter only.', limits:'Uses your action instead of attacking.',
+  },
   'class-feat:mage:shield': {
     effect:'Gain +4 shield armor class and block Magic Missile until the start of your second subsequent turn.',
     kind:'Active', timing:'One action.', targeting:'Mage only.', limits:'Once per battle; does not stack.',
