@@ -41,6 +41,8 @@ canvas { display: block; }
 .battle-mode #battle-board-caption { flex:0 1 auto; min-height:0; max-height:24%; overflow:auto; margin:0; padding:9px 16px; font-size:.75rem; color:var(--mist); background:var(--fog-lift); pointer-events:auto; }
 .battle-mode #fit-panel { position:static; max-width:none; max-height:none; min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden; padding:0; pointer-events:auto; }
 /* Turn order is a route through the fog: one tile per turn, read left to right. */
+/* Only the desktop layout gives the acting unit and queue a box of their own. */
+.battle-mode #battle-overview { display:contents; }
 .battle-mode #battle-turn-order { flex:0 1 auto; grid-column:1 / -1; min-width:0; min-height:0; max-height:25%; padding:7px 10px 5px; background:var(--fog); color:var(--mist); box-sizing:border-box; overflow:auto; --focus:var(--chalk); }
 .battle-mode .battle-turn-heading { margin:0 0 4px; color:var(--mist-soft); font-size:.7rem; }
 .battle-mode #battle-turn-queue { display:flex; gap:14px; margin:0; padding:2px 2px 4px; list-style:none; overflow-x:auto; overscroll-behavior-x:contain; overscroll-behavior-y:auto; touch-action:pan-x pan-y; scrollbar-width:thin; scrollbar-color:var(--fog-line) var(--fog); }
@@ -246,13 +248,7 @@ canvas { display: block; }
   .battle-mode #battle-heading h1 { font-size:1.2rem; margin:0; }
   .battle-mode #battle-board-caption { padding:5px 12px; }
   .battle-mode #battle-class-guidance { margin:6px 0 4px; }
-  .battle-mode #battle-actor { padding:5px 12px 7px; }
   .battle-mode #battle-scroll { padding:6px 12px 8px; }
-  .battle-mode .battle-identity { grid-template-columns:40px minmax(0,1fr); gap:8px; }
-  .battle-mode .battle-portrait { display:block; width:40px; height:40px; }
-  .battle-mode #battle-active { margin:0 0 2px; }
-  .battle-mode #battle-actor-name { font-size:1.2rem; }
-  .battle-mode #battle-budgets { margin-top:2px; }
   .battle-mode .battle-health { margin:3px 0; }
   .battle-mode .battle-section-label { display:none; }
   .battle-mode .battle-actions { gap:7px 8px; }
@@ -302,14 +298,6 @@ canvas { display: block; }
   .battle-mode #battle-selection:not([data-selected=true]),
   .battle-mode #battle-target-info:empty { display:none; }
   .battle-mode #battle-controls:not([data-action-kind=ability]) #battle-ability-info { display:none; }
-  .battle-mode.battle-skin-radial #battle-shell { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) min(28%,220px); }
-  .battle-mode.battle-skin-radial #battle-turn-order { grid-column:1; }
-  /* Keep budgets beside the turn, ahead of potentially long status text. */
-  .battle-skin-radial #battle-actor { display:flex; flex-wrap:wrap; align-content:start; justify-content:space-between; column-gap:8px; }
-  .battle-skin-radial #battle-active, .battle-skin-radial #battle-budgets { order:-1; margin:0 0 4px; }
-  .battle-skin-radial .battle-identity { width:100%; }
-  .battle-mode.battle-skin-radial #fit-panel:has(#battle-turn-order:not([hidden])) #battle-dock { grid-area:1 / 2 / span 2; }
-
   .battle-mode .battle-tools { margin-top:8px; padding-top:6px; }
   .battle-mode #battle-overflow { flex:1 0 100%; }
   .battle-mode .battle-secondary-controls {
@@ -322,4 +310,50 @@ canvas { display: block; }
   .battle-mode .battle-secondary-controls p { flex-basis:100%; margin:0; }
   .battle-mode .battle-secondary-controls #battle-shortcuts p { margin:0 0 8px; }
   .battle-mode #battle-danger-results:empty { display:none; }
+}
+
+/* Desktop: the acting unit stands at the top left of the battlefield with the turn
+   queue running down below it. The panel's own box dissolves so that group can leave
+   it, and the dock takes over the panel's frame. */
+@media (min-width:760px) and (min-height:501px) and (orientation:landscape) and (pointer:fine) {
+  .battle-mode #battle-shell { --queue-width:76px; grid-template-rows:auto minmax(0,1fr) auto; row-gap:0; }
+  .battle-mode.battle-skin-radial #battle-shell { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto min(28%,220px); }
+  .battle-mode #battlefield { grid-area:1 / 1 / span 3; display:grid; grid-template-rows:subgrid; }
+  .battle-mode #battle-heading { max-height:30dvh; }
+  .battle-mode #battle-board-caption { max-height:24dvh; }
+  /* The queue has its own gutter, so it never hides a tile. */
+  .battle-mode #battle-board-region { margin-left:var(--queue-width); box-shadow:calc(-1 * var(--queue-width)) 0 0 #172033; }
+
+  .battle-mode #fit-panel, .battle-mode.battle-skin-radial #fit-panel { display:contents; }
+  .battle-mode #battle-dock { grid-area:1 / 2 / span 3; box-sizing:border-box; background:inherit; border:inherit; border-image:inherit; clip-path:inherit; }
+  .battle-mode.battle-skin-radial #battle-dock { grid-area:4 / 1; margin-top:12px; }
+  .battle-mode.battle-skin-radial #battle-next { max-width:320px; }
+
+  .battle-mode #battle-overview { grid-area:2 / 1; z-index:1; display:flex; flex-direction:column; align-items:flex-start; gap:8px; min-width:0; min-height:0; padding:8px 0 8px 11px; pointer-events:none; }
+  .battle-mode #battle-overview > * { pointer-events:auto; }
+  .battle-mode #battle-actor, .battle-mode.battle-skin-radial #battle-actor { order:-1; display:flex; flex-wrap:wrap; align-content:start; justify-content:space-between; column-gap:8px; width:min(340px,100%); max-height:min(60%,190px); padding:6px 12px 9px 8px; background:var(--turf); box-shadow:inset 0 -3px 0 var(--cliff-lit); }
+  /* Keep budgets beside the turn, ahead of potentially long status text. */
+  .battle-mode #battle-active, .battle-mode #battle-budgets { order:-1; margin:0 0 4px; font-size:.78rem; }
+  .battle-mode .battle-identity { width:100%; grid-template-columns:72px minmax(0,1fr); gap:10px; align-items:start; }
+  .battle-mode #battle-portraits { position:relative; }
+  .battle-mode .battle-portrait { display:block; width:72px; height:72px; }
+  .battle-mode #battle-actor-name { font-size:1.35rem; }
+
+  .battle-mode #battle-turn-order, .battle-mode.battle-skin-radial #battle-turn-order { display:flex; flex:0 1 auto; max-height:none; padding:0; background:none; overflow:visible; }
+  .battle-mode .battle-turn-heading { display:none; }
+  .battle-mode #battle-turn-queue { counter-reset:turn 1; flex-direction:column; gap:6px; box-sizing:border-box; min-width:calc(var(--queue-width) - 14px); padding:3px; overflow:hidden auto; overscroll-behavior:contain; }
+  .battle-mode #battle-turn-queue li { gap:5px; padding:0; border:0; background:none; clip-path:none; color:var(--mist); }
+  /* The status card above already shows the acting unit as number 1. */
+  .battle-mode #battle-turn-queue li[aria-current=step] { display:none; }
+  .battle-mode #battle-turn-queue li[data-unit-id]::before { counter-increment:turn; content:counter(turn); position:static; width:1.1em; height:auto; background:none; clip-path:none; color:var(--tide-bright); font:400 1.05rem/1 var(--font-carved); text-align:right; }
+  .battle-mode #battle-turn-queue li[data-side=enemy]::before { color:var(--madder-bright); }
+  .battle-mode #battle-turn-queue .battle-turn-boundary::before { content:none; }
+  .battle-mode #battle-turn-queue .battle-turn-boundary { padding:0 0 0 4px; color:var(--dawn); }
+  /* Allies stand on a solid bar and enemies on a broken one, so side never relies on colour. */
+  .battle-mode #battle-turn-queue img { box-sizing:border-box; width:38px; height:42px; padding-bottom:5px; background:linear-gradient(var(--tide-bright) 0 0) bottom / 100% 5px no-repeat; }
+  .battle-mode #battle-turn-queue li[data-side=enemy] img { background-image:repeating-linear-gradient(90deg,var(--madder-bright) 0 10px,transparent 10px 14px); }
+  /* Names stay in the accessibility tree and open beside the portraits on demand. */
+  .battle-mode #battle-turn-queue li span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .battle-mode #battle-turn-order:is(:hover,:focus-within) li span { position:static; width:auto; height:auto; clip-path:none; padding:3px 10px 4px 8px; background:var(--chalk); color:var(--ink); }
+  .battle-mode #battle-turn-order:not([hidden]) + #battle-actor #battle-portraits::before { content:'1'; position:absolute; z-index:1; top:0; left:0; min-width:1.3em; padding:2px 0; background:var(--ink); color:var(--dawn); font:400 1.05rem/1 var(--font-carved); text-align:center; }
 }

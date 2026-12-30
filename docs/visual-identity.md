@@ -18,6 +18,7 @@ thing you have chosen stands highest.
 | The radial menu as one 2:1 diamond lifted out of the field | A single board tile |
 | Diamond radio buttons, disclosure marks and background grid | The isometric grid |
 | Turn order as tiles linked by waypoints | A route read left to right |
+| Desktop turn order as a numbered column of portraits | Ranks standing below the acting unit's card. Allies stand on a solid bar, enemies on a broken one |
 | Health laid in blocks | Lost health reads as missing ground, not only as a colour change |
 
 Type is **Jaro** for titles, commands and headline numbers, and **Kufam** for

@@ -570,7 +570,6 @@ export class BattleHud {
     const summary = overflow.querySelector('summary')!;
     const group = overflow.querySelector('.battle-secondary-controls')!;
     const tools = this.root.querySelector('.battle-tools')!;
-    const status = this.actorRoot.querySelector('#battle-status')!;
     const help = this.root.querySelector('#battle-shortcuts')!;
     const focused = document.activeElement;
     const title = desktop ? 'Battle tools' : 'More';
@@ -591,12 +590,10 @@ export class BattleHud {
     }
     if (desktop) {
       if (tools.firstElementChild !== overflow) tools.prepend(overflow);
-      move(this.stats, group, group.firstElementChild);
       move(help, group);
       move(this.root.querySelector('#battle-danger-info')!, group);
       move(this.root.querySelector('#battle-sound-status')!, group);
     } else {
-      move(this.stats, status.parentElement!, status);
       move(help, tools);
       if (overflow.nextElementSibling !== help) tools.insertBefore(overflow, help);
       const results = this.root.querySelector('#battle-danger-results')!;

@@ -32,6 +32,7 @@ import { movementBlockSource } from '../src/domain/effects';
 import { expectDungeonMovementVisible } from './helpers/dungeonLayout';
 import { BattleSession } from '../src/app/BattleSession';
 import { CANOPY_ART, stackedLayerAlpha } from '../src/geometry/canopy';
+import { tileFaces, type Tile } from '../src/geometry/iso';
 import { expectLivingUnitsDrawn } from './helpers/spriteWitness';
 
 const fixedSeedTest = test.extend({ pinDungeonSeed: 28 });
@@ -188,6 +189,76 @@ test('desktop Rail keeps Frost Snare controls visible and its target picker clic
   expect((await readSession(page)).state).toEqual(fixture.state.activeBattle);
 });
 
+for (const skin of ['rail','radial'] as const) {
+  dungeonTest(`desktop ${skin} stacks the turn queue under the acting unit at the top left`, async ({page,isMobile}) => {
+    test.skip(isMobile, 'Desktop fine-pointer layout');
+    await page.addInitScript(([key,value]) => localStorage.setItem(key,value), [COMBAT_CONTROLS_KEY,skin] as const);
+    await page.setViewportSize({width:1280,height:800});
+    const fixture = stagedMageAbility('ability:frost_snare');
+    await openSavedDungeon(page,fixture.state);
+    await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+    const battle = fixture.state.activeBattle!;
+    const actor = page.locator('#battle-actor'), queue = page.locator('#battle-turn-queue');
+    const upcoming = queue.locator('li[data-unit-id]:not([aria-current])');
+
+    // The acting unit is number 1 in the card and is not repeated in the list below it.
+    await expect(queue.locator('[aria-current=step]')).toBeHidden();
+    await expect(page.locator('#battle-actor-name')).toHaveText('Mage');
+    const order = battle.initiative.map((_,i) => battle.initiative[(battle.activeIndex+i) % battle.initiative.length])
+      .filter(id => battle.units.find(unit => unit.id===id)!.hp>0);
+    expect(await upcoming.evaluateAll(items => items.map(item => Number((item as HTMLElement).dataset.unitId)))).toEqual(order.slice(1));
+
+    for (const height of [800,720,580]) {
+      await page.setViewportSize({width:1280,height});
+      await expect.poll(async () => (await boardReport(page)).viewport.height).toBe(height);
+      const field = (await page.locator('#battlefield').boundingBox())!;
+      const card = (await actor.boundingBox())!, list = (await queue.boundingBox())!;
+      expect(card.x - field.x).toBeLessThan(20);
+      expect(list.x - field.x).toBeLessThan(20);
+      expect(list.y).toBeGreaterThanOrEqual(card.y + card.height);
+      const tops = await upcoming.evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
+      expect(tops).toEqual([...tops].sort((a,b) => a-b));
+
+      // Neither piece hides a tile at the default fit.
+      const {tiles,transform} = await boardReport(page);
+      const covers = (box: typeof card, p: {x:number;y:number}) =>
+        p.x>box.x && p.x<box.x+box.width && p.y>box.y && p.y<box.y+box.height;
+      const covered = (tiles as Tile[]).filter(tile => tileFaces(tile).top.some(point => {
+        const p = {x:transform.x+point.x*transform.scale,y:transform.y+point.y*transform.scale};
+        return covers(card,p) || covers(list,p);
+      }));
+      expect(covered, `${skin} at 1280x${height}`).toEqual([]);
+    }
+
+    // Long status text scrolls inside the card without pushing the budgets away.
+    await page.locator('#battle-status').evaluate(node => { node.textContent = 'Taunted by Fighter #1 (only offensive target) · '.repeat(8); });
+    expect((await actor.boundingBox())!.height).toBeLessThanOrEqual(190);
+    expect(await actor.evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true);
+    await expect(page.locator('#battle-budgets')).toBeInViewport({ratio:1});
+
+    // Names open on hover and on keyboard focus.
+    const name = upcoming.first().locator('strong');
+    const width = () => name.evaluate(node => node.parentElement!.getBoundingClientRect().width);
+    expect(await width()).toBeLessThanOrEqual(1);
+    await upcoming.first().hover();
+    expect(await width()).toBeGreaterThan(40);
+    await page.mouse.move(1000,300);
+    expect(await width()).toBeLessThanOrEqual(1);
+    await queue.focus();
+    expect(await width()).toBeGreaterThan(40);
+
+    // A queue taller than its space scrolls by keyboard and leaves the page alone.
+    await page.locator('#battle-overview').evaluate(node => { node.style.maxHeight='300px'; });
+    await expect.poll(() => queue.evaluate(node => node.scrollHeight-node.clientHeight)).toBeGreaterThan(0);
+    await queue.press('End');
+    await expect(queue.locator('li').last()).toBeInViewport({ratio:.9});
+    expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
+    await queue.press('Home');
+    expect(await queue.evaluate(node => node.scrollTop)).toBe(0);
+    expect((await readSession(page)).state).toEqual(battle);
+  });
+}
+
 dungeonTest('desktop Radial keeps budgets visible and preserves aim through Battle tools', async ({page,isMobile}) => {
   test.skip(isMobile, 'Desktop fine-pointer Radial dock');
   await page.addInitScript(key => localStorage.setItem(key,'radial'), COMBAT_CONTROLS_KEY);
@@ -307,8 +378,8 @@ test('desktop Rail keeps #battle-scroll anchored when confirming a legal move or
   if (browserName === 'chromium') await expect(page.locator('#battle-move')).toBeFocused();
 
   // Deliberate scrolling still works after confirming.
-  await scroll.evaluate(rail => { rail.scrollTop = 180; });
-  expect(await scroll.evaluate(rail => Math.round(rail.scrollTop))).toBe(180);
+  await scroll.evaluate(rail => { rail.scrollTop = 120; });
+  expect(await scroll.evaluate(rail => Math.round(rail.scrollTop))).toBe(120);
 });
 
 test('desktop Rail preserves a nonzero scroll offset through confirmation', async ({page,isMobile}) => {
