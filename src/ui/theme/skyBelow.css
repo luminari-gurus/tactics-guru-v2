@@ -1,0 +1,137 @@
+/* The Sky Below. The reading surface is dark cloth, the current order a
+   pale folded leaf. All layout, scrolling and input stay in the battle shell. */
+body.sky-battle {
+  --font-carved: Georgia, 'Times New Roman', serif;
+  --font-plain: 'Segoe UI', system-ui, sans-serif;
+  --fog-deep: var(--sky-ink);
+  --fog: var(--sky-ink);
+  --fog-lift: var(--sky-ink);
+  --fog-line: var(--sky-ash);
+  --mist: var(--sky-oyster);
+  --mist-soft: var(--sky-silver);
+  --dawn: var(--sky-oyster);
+  --dawn-side: var(--sky-silver);
+  --tide-bright: var(--sky-silver);
+  --madder-bright: var(--sky-clay);
+  --chalk: var(--sky-oyster);
+  --ink: var(--sky-ink);
+  --ink-soft: #594f49;
+  --madder: var(--sky-oxide);
+  --turf: var(--sky-oyster);
+  --turf-low: #e6dfcf;
+  --cliff: var(--sky-ash);
+  --cliff-lit: #786f68;
+  --tide: var(--sky-ink);
+  --heather: var(--sky-ink);
+  --ivy: var(--sky-lichen);
+  font-variant-numeric: tabular-nums;
+}
+
+body.sky-battle #battlefield { border:0 }
+body.sky-battle #battle-shell { --card-glass:var(--sky-ink) }
+body.sky-battle #battle-board-region { box-shadow:none }
+body.sky-battle #battle-heading,
+body.sky-battle #battle-board-caption { background:var(--sky-ink); color:var(--sky-oyster) }
+body.sky-battle :is(#fit-panel, #battle-dock, #battle-actor, #battle-turn-order, #battle-radial) {
+  --ink: var(--sky-oyster);
+  --ink-soft: var(--sky-silver);
+  --chalk: var(--sky-ink);
+  --turf: var(--sky-ink);
+  --turf-low: #393133;
+  --madder: var(--sky-clay);
+  --focus: var(--sky-oyster);
+  --focus-gap: var(--sky-ink);
+  color: var(--sky-oyster);
+  color-scheme: dark;
+}
+body.sky-battle :is(.slab, .terrace, dialog.terrain) { clip-path:none; border:0 }
+body.sky-battle #battle-dock { background:var(--sky-ink) }
+body.sky-battle #battle-actor { box-shadow:inset 0 -1px #c3cbc259; background:var(--sky-ink) }
+body.sky-battle #battle-actor-name { font-weight:400 }
+body.sky-battle .battle-portrait,
+body.sky-battle #battle-turn-queue [data-side=player] img {
+  border-radius:50%;
+  border:1px solid var(--sky-silver);
+  padding:0;
+  background:none;
+}
+body.sky-battle #battle-turn-queue li {
+  border:0;
+  color:var(--sky-oyster);
+  background:none;
+  clip-path:none;
+}
+body.sky-battle #battle-turn-queue li[data-side=enemy] img {
+  padding:0;
+  background:none;
+  border-bottom:3px solid var(--sky-clay);
+}
+body.sky-battle #battle-turn-queue li[aria-current=step] { background:transparent; box-shadow:inset 0 -1px var(--sky-oyster) }
+body.sky-battle #battle-turn-queue li::before { background:none }
+body.sky-battle #battle-turn-order:is(:hover,:focus-within) li span { background:var(--sky-ink); color:var(--sky-oyster) }
+body.sky-battle #battle-portraits { --ink:var(--sky-oyster); --dawn:var(--sky-ink) }
+body.sky-battle #battle-portraits::before { border-radius:50% }
+body.sky-battle .battle-health { height:5px; border:0; background:#625d56 }
+body.sky-battle .battle-health span { background:var(--sky-lichen) }
+body.sky-battle #battle-class-guidance { box-shadow:none; border-left:2px solid var(--sky-silver) }
+body.sky-battle :is(.battle-decision,.battle-tools) { border-top:1px solid #c3cbc24d }
+body.sky-battle .terrain :is(button,.tile) {
+  --rise:0px;
+  border:1px solid #c3cbc25c;
+  background:var(--turf-low);
+  color:var(--ink);
+  letter-spacing:0;
+  box-shadow:none;
+}
+body.sky-battle .terrain :is(button,.tile)::before,
+body.sky-battle .terrain :is(button,.tile)::after { content:none }
+body.sky-battle .terrain button:disabled { color:var(--sky-ash); background:var(--sky-ink); border-style:dashed }
+body.sky-battle .terrain select { border:1px solid var(--sky-ash); color:var(--ink); background:var(--turf-low) }
+body.sky-battle .terrain .battle-actions button { border:0; border-bottom:1px solid #c3cbc254; background:none }
+body.sky-battle .terrain button:is([aria-pressed=true],:enabled:hover),
+body.sky-battle #battle-review:enabled { color:var(--sky-ink); background:var(--sky-oyster) }
+body.sky-battle .terrain .battle-actions button[aria-pressed=true] {
+  background:linear-gradient(90deg,#f5efdf1a,transparent);
+  border-color:var(--sky-oyster);
+  color:var(--sky-oyster);
+  padding-inline-start:26px;
+}
+body.sky-battle .terrain .battle-actions button[aria-pressed=true]::before {
+  content:"";
+  inset:calc(50% - 6px) auto auto 4px;
+  width:19px;
+  height:12px;
+  clip-path:none;
+  background:center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 26'%3E%3Cpath fill='%23f5efdf' d='M1 23C13 20 7 0 45 3Q24 8 18 17L10 19Z'/%3E%3Cpath fill='%23c3cbc2' d='M5 23C17 21 24 8 44 5Q29 28 16 22L8 24Z'/%3E%3C/svg%3E");
+}
+body.sky-battle .terrain :focus-visible { outline:2px solid var(--sky-oyster); outline-offset:1px; box-shadow:0 0 0 4px var(--sky-ink) }
+body.sky-battle .terrain button:active:enabled { box-shadow:inset 0 -3px var(--sky-ash) }
+@media (prefers-reduced-motion:no-preference) {
+  body.sky-battle .battle-actions button[aria-pressed=true]::before { animation:turn-leaf .11s ease-out }
+}
+@keyframes turn-leaf { from { transform:scaleY(.18) rotate(14deg) } }
+body.sky-battle .terrain .tile-harm:enabled { border-inline-start:5px solid var(--sky-oxide) }
+body.sky-battle dialog.terrain > h2 { background:none; border-bottom:1px solid var(--sky-ash) }
+body.sky-battle dialog.terrain button:disabled { color:var(--sky-ink); background:var(--turf-low); border-color:var(--sky-ash) }
+body.sky-battle #battle-radial-hub { clip-path:none; border-radius:50%; background:var(--sky-ink); color:var(--sky-oyster) }
+body.sky-battle #battle-radial .battle-radial-disk { border:1px solid var(--sky-silver); background:#271f22e8 }
+body.sky-battle #battle-radial .battle-radial-disk::before,
+body.sky-battle #battle-radial .battle-radial-disk::after { content:none }
+@media (min-width:760px) and (min-height:501px) and (orientation:landscape) and (pointer:fine) {
+  body.sky-battle #battle-turn-order { background:var(--sky-ink) }
+  body.sky-battle #battle-overview #battle-actor { background:linear-gradient(90deg,var(--sky-ink) 90%,transparent) }
+  body.sky-battle #battle-overview #battle-turn-order { background:none }
+  body.sky-battle #battle-turn-queue { background:var(--sky-ink) }
+  body.sky-battle #battle-actor { padding-inline:12px }
+  body.sky-battle .battle-actions button { font-size:1.05rem }
+  body.sky-battle.battle-skin-rail #battle-dock { border-inline-start:1px solid #c3cbc249 }
+  body.sky-battle #battle-actor-name { font-size:1.4rem }
+  body.sky-battle #battle-hp { font: .95rem var(--font-plain) }
+}
+@media (orientation:landscape) and (max-height:500px) {
+  body.sky-battle #battle-radial { height:218px }
+  body.sky-battle .battle-radial-plan { height:44px }
+}
+@media (forced-colors:active) {
+  body.sky-battle .terrain button[aria-pressed=true] { outline:2px solid Highlight; outline-offset:-4px }
+}

@@ -4,7 +4,7 @@
 
 ## Current checkpoint
 
-The design and three studies are in [#1048](https://github.com/luminari-gurus/tactics-guru-v2/pull/1048). The first playable change is `feat/sky-valley`, based on that review branch. See the [OpenSpec tasks](../../../openspec/changes/sky-below-battle-study/tasks.md).
+The design and three studies merged in [#1048](https://github.com/luminari-gurus/tactics-guru-v2/pull/1048). [#1050](https://github.com/luminari-gurus/tactics-guru-v2/pull/1050) is now based on main. `feat/sky-orders` builds on its static landscape. See the [OpenSpec tasks](../../../openspec/changes/sky-below-battle-study/tasks.md).
 
 - **Outcome** — prove depth, a quieter decision interface and responsive weather on playable Forest Ruins. Use Desert as a dry control.
 - **Non-goals** — keep the existing isometric projection and authoritative preview, input, save, combat and replay paths. Avoid a renderer migration or a second combat HUD. Coordinate the left queue with [#1045](https://github.com/luminari-gurus/tactics-guru-v2/pull/1045).
@@ -32,4 +32,15 @@ Commands in the Linux validation checkout with matching app and test inputs, Nod
 - `npx playwright test -c playwright.regression.config.ts dungeon.spec.ts -g "Sky Below"` and the same command with `playwright.exploration.config.ts` passed 3 Chromium and 3 WebKit profiles. They compare the real default and study, pick a raised destination, cancel, reload with decorative requests blocked and complete a legal move. Desktop also zooms before picking. Touch evidence is emulated.
 - `openspec validate sky-below-battle-study --strict` passed. Early type errors, timeouts using the unavailable rectangle factory, a port collision and misplaced supports were corrected before these captures. The vertical drop now starts at the near face of the last cell. The dry board still has the existing sand and rock treatments.
 
-Next, replace the remaining HUD and decision colours together. Keep the layout compatible with #1045, and test the combined result separately if that PR is still in flight.
+Local `npm run verify:pr` passed all stages in 156 seconds for this increment, including five core journeys.
+
+## 2 · Orders and intent
+
+The URL option now also applies a scoped skin, semantic paint and a shape legend. Its active lifetime belongs to BattleScene. Orders still use the same selection and confirmation code. The original initiative structure stays in place pending #1045.
+
+- [Desktop Rail](evidence/rail-forest-desktop.jpg) · [Legal shot in grayscale](evidence/rail-forest-desktop-grey.jpg) · [Touch landscape Radial](evidence/radial-forest-mobile-landscape-aim.jpg)
+- Separate compatibility run with the source diff of #1045 at `fbc1330e` applied temporarily to the test checkout only — [Desktop with vertical queue](evidence/queue-forest-desktop.jpg) · [Radial](evidence/wheel-forest-desktop-aim.jpg). The left queue belongs to that PR.
+- Screenshots exposed a low-contrast current turn, an order overlapping the caption on short screens and validity marks colliding with HP. The fixes separate the current portrait from its name, shorten the landscape wheel and move checks and crosses beside the unit. The combined view needed a separate contrast correction to make the actor number legible.
+- `npm run test:unit -- tests/unit/visualIdentity.test.ts` passed 43 checks. The same focused Chromium and WebKit commands as step 1 now exercise three journeys on each profile. The real Ranger previews an unavailable target, cancels, moves to (5,7) and shoots at (8,5). The other journey opens and cancels Radial. These fixtures enter at an active encounter.
+
+Next, stage weather separately from action poses. Check reduced motion, both paces and interruption. Preserve the still route for comparison.

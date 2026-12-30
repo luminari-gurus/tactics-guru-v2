@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { paint, studyHealth } from '../../src/phaser/skySignals';
 
 const read = (path: string) => readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8');
 const tokens = Object.fromEntries([...read('ui/theme/tokens.css').matchAll(/--([\w-]+):\s*(#[0-9a-f]{6});/g)].map(([, name, value]) => [name, value]));
@@ -14,6 +15,13 @@ function contrast(first: string, second: string) {
   const [light, dark] = [luminance(tokens[first]), luminance(tokens[second])].sort((a, b) => b - a);
   return (light + 0.05) / (dark + 0.05);
 }
+
+it('keeps study names, warnings and health readable on the matching cloth and slip', () => {
+  const luma = (value: number) => luminance('#' + value.toString(16).padStart(6,'0')) + .05;
+  for (const light of [paint.oyster, paint.silver, paint.ash, paint.clay, studyHealth(1), studyHealth(.5), studyHealth(.25)])
+    expect(luma(light) / luma(paint.ink)).toBeGreaterThanOrEqual(4.5);
+  expect(luma(paint.oyster) / luma(paint.oxide)).toBeGreaterThanOrEqual(4.5);
+});
 
 describe('High Ground palette', () => {
   it.each([
