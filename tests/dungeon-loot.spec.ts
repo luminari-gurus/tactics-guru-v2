@@ -1,9 +1,11 @@
 import type { Page } from '@playwright/test';
 import { expect, railTest as test } from './helpers/startupDiagnostics';
 import { battleTool, playCommand, readSession } from './helpers/battlePolicy';
-import { checkedDungeon, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
+import { checkedDungeon, dungeonGroundVictoryBoundary, dungeonVictoryBoundary } from './helpers/dungeonFixtures';
 import { DUNGEON_OUTCOME_TIMEOUT_MS, expectDungeonResumed, dungeonSnapshot, openDungeonInventory, walkDungeon } from './helpers/dungeonTraversal';
-import { currentFloor, floorMap, readDungeon, stepDungeon, type DungeonState } from '../src/domain/dungeon';
+import { currentFloor, floorMap, freshLocalDungeon, readDungeon, stepDungeon, withMaterials, type DungeonState } from '../src/domain/dungeon';
+import { MATERIAL_CATALOG } from '../src/content/craftingMaterials';
+import { ACCOUNT_INVENTORY_KEYS } from '../src/persistence/accountStorage';
 import { neighbors, poiCell } from '../src/domain/exploration';
 import { encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
 import { freshRunStats } from '../src/domain/runStats';
@@ -72,8 +74,8 @@ async function expectSavedProgress(page: Page, expected: DungeonState) {
   expect(progress(stored)).toEqual(progress(expected));
 }
 
-async function loadBoundary(page: Page, seed = 28, reviveStock?: number) {
-  const witness = dungeonGroundVictoryBoundary(seed);
+async function loadBoundary(page: Page, seed = 28, reviveStock?: number, initial?: DungeonState) {
+  const witness = initial ? dungeonVictoryBoundary(seed, 0, true, initial) : dungeonGroundVictoryBoundary(seed);
   if (!witness) throw Error(`Missing real contact/victory boundary for seed ${seed}`);
   // The optional starting stock is structural capacity/preparation evidence. The
   // spatial entry and terminal attack are still the actual legal domain witness.
@@ -238,4 +240,35 @@ test('reload before the pending step restores the ground pile without surprise m
   await expectProgress(page, won); await expectSavedProgress(page, won);
   expect(await heldCount(page)).toBe(0);
   expect(currentFloor(await dungeonSnapshot(page)).loot![0].remaining).toBe(1);
+});
+
+test('crafting materials: a win and a gathering node reach the account once, across a reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }, info) => {
+  const mode = isMobile ? 'touch' : 'keyboard';
+  const witness = await loadBoundary(page, 13, undefined, withMaterials(freshLocalDungeon('material-journey', 13)));
+  const won = await finishVictory(page, witness), [node] = currentFloor(won).nodes!, [pile] = currentFloor(won).loot!;
+  await releaseAutomaticStep(page);
+  await expect(page.locator('.dungeon-loot-status')).toContainText('Gathered');
+  const taken = (ground: 'loot' | 'nodes') => expect.poll(async () => currentFloor(await dungeonSnapshot(page))[ground]![0].materials!
+    .every(stack => stack.remaining === 0)).toBe(true);
+  await taken('loot');
+
+  await walkDungeon(page, node.cell, mode);
+  await taken('nodes');
+  await expect(page.locator('#dungeon-map-markers')).toContainText('Emptied gathering node at');
+  await page.locator('#dungeon-screen').screenshot({ path: info.outputPath('gathered-node.png') });
+
+  const owned = new Map<string, number>();
+  for (const { materialId, quantity } of [...pile.materials!, ...node.materials]) owned.set(materialId, (owned.get(materialId) ?? 0) + quantity);
+  const account = () => page.evaluate(key => localStorage.getItem(key), ACCOUNT_INVENTORY_KEYS.primary);
+  const saved = await account();
+  expect(JSON.parse(saved!).inventory.dungeons.map(({ id }: { id: string }) => id)).toEqual([won.id]);
+  await page.reload(); await expectDungeonResumed(page); await settleBrowser(page);
+  expect(await account()).toBe(saved);
+
+  await openDungeonInventory(page);
+  await page.getByRole('button', { name: 'Materials', exact: true }).click();
+  const rows = page.getByRole('dialog', { name: 'Materials' }).getByRole('listitem');
+  await expect(rows).toHaveCount(owned.size);
+  for (const [id, quantity] of owned)
+    await expect(rows.filter({ hasText: MATERIAL_CATALOG[id as keyof typeof MATERIAL_CATALOG].label })).toContainText(`${quantity} / 99`);
 });

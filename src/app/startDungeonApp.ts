@@ -56,6 +56,10 @@ const session = tutorial ? DungeonSession.tutorial(crypto.randomUUID(), serializ
  : new DungeonSession((ordinary ? freshLocalDungeon : freshDungeon)(crypto.randomUUID(), newSeed()),
    ordinary ? createDungeonStorage() : null, ordinary ? new RunHistory('dungeon') : null, undefined, serializeBrowserDungeonWrite, ranked);
 const storage = session.storage;
+const signedIn = () => account?.canConnect === true || account?.sessionUnavailable === true;
+const localMaterials = createLocalAccountStorage();
+const materialAccount = () => accountStorageForEntry(appEntry, { signedIn: signedIn() }, { local: () => localMaterials });
+if (ordinary) session.setMaterialAccount(materialAccount);
 const restartLabel = tutorial ? 'Restart tutorial' : 'Start new dungeon';
 const cache = new FloorCache();
 let guidanceScope: { id: string; run: ClassGuidanceRun; persistent: boolean } | null = null;
@@ -222,9 +226,7 @@ function refreshDefeatRankedStatus() {
 const retryRankedFinishes = ranked && watchRankedFinishes(ranked, refreshDefeatRankedStatus, automaticStepEvents.signal);
 function openMaterials(launcher: HTMLButtonElement) {
  if (dialogs.open || submittingStep) return;
- const signedIn = account?.canConnect === true || account?.sessionUnavailable === true;
- const provider = accountStorageForEntry(appEntry, { signedIn }, { local: createLocalAccountStorage });
- void showMaterials(dialogs, launcher, provider);
+ void showMaterials(dialogs, launcher, materialAccount());
 }
 const unwatchAccount = account?.onSessionChanged(() => {
  if (dialogs.element.querySelector('#dungeon-materials-view')) dialogs.dismiss();
@@ -773,8 +775,7 @@ if(!storage){
    if(text)approved=JSON.parse(text);
   } catch { /* Inspect the current saves when the menu handoff is unavailable. */ }
   const action=newDungeonEntryAction(review,approved);
-  const signedIn = account?.canConnect === true || account?.sessionUnavailable === true;
-  if(action==='unsaved'&&!signedIn)playUnsavedDungeon();
+  if(action==='unsaved'&&!signedIn())playUnsavedDungeon();
   else if(action==='replace')void replace(review);
   else void requestNew();
  }else if(entryIntent==='recovery')void recovery();

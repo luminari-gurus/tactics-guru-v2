@@ -1,6 +1,6 @@
 import { assert, describe, expect, it, vi } from 'vitest';
 import type { MaterialId } from '../../src/content/craftingMaterials';
-import { claimMaterialPickup, emptyAccountInventory, encodeAccountInventory, grantMaterials, materialQuantity, spendMaterials, type AccountInventory } from '../../src/domain/accountInventory';
+import { ACCOUNT_INVENTORY_FORMAT, claimMaterialPickup, emptyAccountInventory, encodeAccountInventory, grantMaterials, materialQuantity, spendMaterials, type AccountInventory } from '../../src/domain/accountInventory';
 import { hashJson } from '../../src/domain/contentIdentity';
 import { resolveAppEntry } from '../../src/app/routes';
 import { ACCOUNT_INVENTORY_KEYS, accountStorageForEntry, createIsolatedAccountStorage, createLocalAccountStorage,
@@ -41,7 +41,7 @@ describe('local account storage', () => {
     const m = memory(), store = createLocalAccountStorage(() => m, direct);
     await store.mutate(grant(2));
     const before = new Map(m.data);
-    expect(await store.mutate(inventory => ({ pickups: [], materials: [{ materialId: ore, quantity: materialQuantity(inventory, ore) + 98 }] })))
+    expect(await store.mutate(inventory => ({ dungeons: [], materials: [{ materialId: ore, quantity: materialQuantity(inventory, ore) + 98 }] })))
       .toEqual({ ok: false, reason: 'invalid' });
     expect(await store.mutate(inventory => { const r = spendMaterials(inventory, [{ materialId: ore, quantity: 3 }]); if (!r.ok) throw Error(r.reason); return r.inventory; }))
       .toEqual({ ok: false, reason: 'invalid' });
@@ -49,7 +49,7 @@ describe('local account storage', () => {
   });
 
   it('fails closed on corrupt, foreign or future-format bytes and never rewrites them or other saves', async () => {
-    const body = { kind: 'tactics-guru/account-inventory', format: 3, inventory: emptyAccountInventory() };
+    const body = { kind: 'tactics-guru/account-inventory', format: ACCOUNT_INVENTORY_FORMAT + 1, inventory: emptyAccountInventory() };
     for (const bad of ['broken', JSON.stringify({ ...body, digest: hashJson(body) }), 'x'.repeat(40_000)]) {
       const m = memory();
       m.data.set(ACCOUNT_INVENTORY_KEYS.primary, bad); m.data.set('tactics-guru:phaser:dungeon:primary:v1', 'keep');
@@ -137,107 +137,61 @@ describe('local account storage', () => {
   });
 
   const pickup = (inventory:AccountInventory) => {
-    const result=claimMaterialPickup(inventory,'contact:1',[{materialId:ore,quantity:2}]);
+    const result=claimMaterialPickup(inventory,'run-1',{key:'floor:1:node:0',materials:[{materialId:ore,quantity:2,remaining:2}]});
     if(!result.ok) throw Error(result.reason);
     return result.inventory;
   };
 
-  it('fences the first v1→v2 grant before writing the pre-grant backup and never falls back if primary is lost',async()=>{
-    const {primary,backup,receiptFence}=ACCOUNT_INVENTORY_KEYS;
-    const m=memory(), store=createLocalAccountStorage(()=>m,direct);
-    const v1=encodeAccountInventory(grant(4)(emptyAccountInventory()))!;
-    m.data.set(primary,v1);
-    expect(await store.mutate(pickup)).toEqual({ok:true});
-    expect(m.writes).toEqual([receiptFence,backup,primary]);
-    expect(m.data.get(backup)).toBe(v1);
-    const committed=m.data.get(primary)!;
-    expect(JSON.parse(committed).format).toBe(2);
-    expect(await store.mutate(pickup)).toEqual({ok:true});
-    expect(m.writes).toHaveLength(3);
-    expect(await store.mutate(inventory=>({...inventory,pickups:[]}))).toEqual({ok:false,reason:'invalid'});
-    for(const replacement of [null,v1]){
-      if(replacement===null) m.data.delete(primary); else m.data.set(primary,replacement);
-      const before=new Map(m.data);
-      const reload=createLocalAccountStorage(()=>m,direct);
-      expect(await reload.load()).toEqual({ok:false,reason:'recoveryRequired'});
-      expect(await reload.mutate(pickup)).toEqual({ok:false,reason:'recoveryRequired'});
-      expect(m.data).toEqual(before);
-    }
-    m.data.delete(primary);m.data.delete(backup);
-    expect(await createLocalAccountStorage(()=>m,direct).load()).toEqual({ok:false,reason:'recoveryRequired'});
-    expect(m.writes).toHaveLength(3);
-  });
-
-  it('uses neither a backup nor an empty account after an interrupted first receipt write',async()=>{
-    const {primary,backup,receiptFence}=ACCOUNT_INVENTORY_KEYS;
-    for(const failed of [receiptFence,primary]){
-      const m=memory();
-      const access={...m,setItem(key:string,value:string){
-        if(key===failed) throw Error('write Failed');
-        m.setItem(key,value);
-      }};
-      const store=createLocalAccountStorage(()=>access,direct);
-      expect(await store.mutate(pickup)).toEqual({ok:false,reason:'uncertain'});
-      expect(m.data.has(primary)).toBe(false);
-      if(failed===receiptFence) {
-        expect(m.writes).toEqual([]);
-        expect(await store.load()).toMatchObject({ok:true,from:'empty'});
-      } else {
-        expect(m.writes).toEqual([receiptFence,backup]);
-        expect(await store.load()).toEqual({ok:false,reason:'recoveryRequired'});
-      }
-    }
-  });
-
-  it('does not recover a receipt-capable backup or ignore an unreadable fence',async()=>{
-    const {primary,backup,receiptFence}=ACCOUNT_INVENTORY_KEYS;
-    const m=memory(), store=createLocalAccountStorage(()=>m,direct);
-    const v2=encodeAccountInventory(pickup(emptyAccountInventory()))!;
-    m.data.set(backup,v2);
-    expect(await store.load()).toEqual({ok:false,reason:'recoveryRequired'});
-    m.data.set(primary,v2);
-    expect(await store.load()).toEqual({ok:false,reason:'recoveryRequired'});
-    m.data.set(receiptFence,'unknown');
-    expect(await store.load()).toEqual({ok:false,reason:'recoveryRequired'});
-    const denied=createLocalAccountStorage(()=>({...m,getItem(key:string){
-      if(key===receiptFence) throw Error('read failed');
-      return m.getItem(key);
-    }}),direct);
-    expect(await denied.load()).toEqual({ok:false,reason:'unavailable'});
-    expect(m.writes).toEqual([]);
-  });
-
-  it('admits an exact receipt prefix but never rotates newer or conflicting backup evidence away',async()=>{
+  it('falls back to a whole earlier copy, so a pickup lost with the main one can be collected again but never twice',async()=>{
     const {primary,backup}=ACCOUNT_INVENTORY_KEYS;
     const m=memory(), store=createLocalAccountStorage(()=>m,direct);
+    expect(await store.mutate(grant(4))).toEqual({ok:true});
     expect(await store.mutate(pickup)).toEqual({ok:true});
-    const first=m.data.get(primary)!;
-    expect(await store.mutate(inventory=>{
-      const next=claimMaterialPickup(inventory,'contact:2',[{materialId:ore,quantity:3}]);assert(next.ok);
-      return next.inventory;
-    })).toEqual({ok:true});
-    const second=m.data.get(primary)!;
-    expect(m.data.get(backup)).toBe(first);
-    expect(await store.load()).toMatchObject({ok:true,from:'primary'});
     const writes=m.writes.length;
-    expect(await store.mutate(inventory=>inventory)).toEqual({ok:true});
+    expect(await store.mutate(pickup)).toEqual({ok:true});
     expect(m.writes).toHaveLength(writes);
+    m.data.delete(primary);
+    const loaded=await store.load();assert(loaded.ok);
+    expect(loaded).toMatchObject({from:'backup',inventory:{materials:[{materialId:ore,quantity:4}],dungeons:[]}});
+    expect(await store.mutate(pickup)).toEqual({ok:true});
+    expect(await store.mutate(pickup)).toEqual({ok:true});
+    const again=await store.load();assert(again.ok);
+    expect(materialQuantity(again.inventory,ore)).toBe(6);
+    // An unreadable backup holds nothing the main copy needs.
+    m.data.set(backup,'broken');
+    expect(await store.load()).toEqual(again);
+    m.data.set(primary,'broken');
+    expect(await store.load()).toEqual({ok:false,reason:'recoveryRequired'});
+  });
 
-    const one=pickup(emptyAccountInventory());
-    for(const [current,previous] of [[first,second],
-      [second,encodeAccountInventory({...one,pickups:[{key:'foreign:1',accepted:one.pickups[0].accepted}]})!],
-      [second,encodeAccountInventory({...one,pickups:[{...one.pickups[0],accepted:[{materialId:ore,quantity:1}]}]})!]]){
-      m.data.set(primary,current);m.data.set(backup,previous);
-      const before=new Map(m.data);
-      expect(await store.load()).toEqual({ok:false,reason:'recoveryRequired'});
-      expect(await store.mutate(grant(1))).toEqual({ok:false,reason:'recoveryRequired'});
-      expect(m.data).toEqual(before);
-      expect(m.writes).toHaveLength(writes);
-    }
+  it('recovers only the copy that was reviewed, and never replaces a save from another version', async () => {
+    const { primary, backup } = ACCOUNT_INVENTORY_KEYS;
+    const m = memory(), store = createLocalAccountStorage(() => m, direct), good = encodeAccountInventory(grant(4)(emptyAccountInventory()))!;
+    expect(await store.review()).toBeNull();
+    m.data.set(primary, good);
+    expect(await store.review()).toBeNull();
+    m.data.set(primary, 'broken'); m.data.set(backup, good);
+    const reviewed = await store.review(); assert(reviewed);
+    expect(reviewed).toEqual({ primary: 'broken', backup: good, replacement: 'backup' });
+    m.data.set(primary, 'broken again');
+    expect(await store.recover(reviewed)).toEqual({ ok: false, reason: 'changed' });
+    expect(m.writes).toEqual([]);
+    m.data.set(primary, 'broken');
+    expect(await store.recover(reviewed)).toEqual({ ok: true });
+    expect(await store.load()).toMatchObject({ ok: true, from: 'primary', inventory: { materials: [{ materialId: ore, quantity: 4 }] } });
+    expect(await store.recover(reviewed)).toEqual({ ok: false, reason: 'changed' });
+
+    const body = { kind: 'tactics-guru/account-inventory', format: ACCOUNT_INVENTORY_FORMAT + 1, inventory: {} };
+    const newer = JSON.stringify({ ...body, digest: hashJson(body) });
+    m.data.set(primary, newer);
+    const foreign = await store.review(); assert(foreign);
+    expect(foreign.replacement).toBe('none');
+    expect(await store.recover(foreign)).toEqual({ ok: false, reason: 'invalid' });
+    expect(m.data.get(primary)).toBe(newer);
   });
 
   it('resolves one provider handle inside each lock and never mixes slot reads or writes',async()=>{
-    const {primary,receiptFence}=ACCOUNT_INVENTORY_KEYS;
+    const {primary}=ACCOUNT_INVENTORY_KEYS;
     const first=memory(), second=memory();
     second.data.set(primary,encodeAccountInventory(grant(13)(emptyAccountInventory()))!);
     const untouched=new Map(second.data);
@@ -249,13 +203,13 @@ describe('local account storage', () => {
     },lock);
     expect(await store.mutate(pickup)).toEqual({ok:true});
     expect(calls).toBe(1);
-    expect(first.data.has(receiptFence)).toBe(true);
+    expect(first.data.has(primary)).toBe(true);
     expect(second.reads).toEqual([]);
     expect(second.data).toEqual(untouched);
     const loaded=await store.load();assert(loaded.ok);
     expect(calls).toBe(2);
     expect(materialQuantity(loaded.inventory,ore)).toBe(13);
-    expect(loaded.inventory.pickups).toEqual([]);
+    expect(loaded.inventory.dungeons).toEqual([]);
     expect(second.writes).toEqual([]);
   });
 
@@ -298,7 +252,7 @@ describe('isolated account storage', () => {
   });
 
   it('rejects an invalid seed', () => {
-    expect(() => createIsolatedAccountStorage({ pickups: [], materials: [{ materialId: ore, quantity: 100 }] })).toThrow(RangeError);
+    expect(() => createIsolatedAccountStorage({ dungeons: [], materials: [{ materialId: ore, quantity: 100 }] })).toThrow(RangeError);
   });
 });
 

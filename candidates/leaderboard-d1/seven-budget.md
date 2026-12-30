@@ -44,19 +44,47 @@ separate attempt discards the output. The duplicate leaves one matching result.
 The measured calls did not exhaust 60 seconds. Workerd CPU, maximum-size
 runs, contention and hosted capacity remain unmeasured.
 
-## Next independent slice
+## Opt-in in-memory reducer
 
-Add a shared, opt-in in-memory seven-board stepper alongside
-`processInputs`, with no live caller. Stop after 24 accepted transitions,
-including inside a walk or combat group. Retain the exact input and decision
-cursor, party ledgers, progress and transient battle state including undo,
-queued enemy commands and the last reload. Test both recordings against the
-existing uninterrupted reducer, including pauses during enemy turns. Require
-the same final score and state hash and no prefix replay between steps.
+[Seven slices](sevenSlices.mjs) uses the shared replay decoder, ledger,
+world, encounter and single-command combat operations. Only the local
+[parity test](sevenSlices.test.mjs) calls it. Run
+`"$MF_ROOT/node_modules/.bin/tsx" --test sevenSlices.test.mjs` after the same
+offline setup. The delivery measurements above still describe the jobs Worker.
 
-The existing combat loop consumes the group and reconstructs transient state
-at reloads. Artificial reloads would change undo and enemy behavior. A queue
-wrapper cannot safely pause that loop. Keep the existing signed format and
-[#1039 restore path](restore.test.mjs) intact while testing the stepper.
-Durable encoding and legacy checkpoint handling require separate verification
-before routing any jobs to it.
+Call `startSevenSlices({ attempt, receivedAt, replay })` on a fresh fictional
+seven-board recording. The decoder checks the original receipt against the
+issued window and validates the descriptor and input limits once. Invalid
+framing or an existing checkpoint returns null. The returned function owns
+one mutable replay. Call it with no arguments for 24 units or a smaller
+positive integer for testing. Each accepted cell, item, feat, combat command
+(including enemy actions) or recorded reload costs one unit. Preparation,
+world validation and final serialization still have separate costs.
+
+A pending result reports the next group and cell or player decision, cumulative
+command and reload counts, queued enemy count and previous-move presence.
+An enemy command can advance the command count without consuming a player
+decision. The returned cursor is a detached observation. Resume by calling
+the same function again. Its private state keeps the projected encounter,
+party, dungeon, receipts, pending commands, undo history and reload boundary.
+A pause neither reconstructs the prefix nor injects a reload. Completion or
+invalid input ends the session. Completion returns unsigned format-1 bytes
+for comparison only. The experiment cannot authenticate a stored token,
+authorize a result or replace the existing verifier.
+
+On the #1041 run, the 24-unit budget takes 31 calls with eight pauses
+during queued enemy work. The test checks every cursor against cumulative
+work and compares complete checkpoint bytes, state hash and score with
+uninterrupted replay and Node finish. It also exercises one-unit pauses,
+the no-reload recording, and a move, undo and repeated move across pauses.
+
+## Next checkpoint
+
+Test a versioned round trip of verifier-owned state at arbitrary pauses,
+including a queued enemy turn and undo. Rebuild the encounter from its
+original contact revision and require byte-identical completion after
+restart. Measure encoded size against the existing signed 256 KiB cap.
+Do not route jobs until authentication, legacy token compatibility,
+[#1039 restore](restore.test.mjs), lease loss, duplicate settlement and
+hosted budgets are separately verified. Losing this in-memory function
+currently requires starting over.
