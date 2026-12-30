@@ -1,9 +1,10 @@
 // Internal storage only. Outputs come from a trusted verifier, never a request.
 import { rankedFloorLimit } from '../../src/domain/rankedDungeonAdmission.ts';
-import { issuedFeatFixtureId, rankedDungeonV2 } from '../../src/domain/rankedDungeonVersions.ts';
+import { productionFeatBoard, rankedDungeonV1, rankedDungeonV2, rankedDungeonV3 } from '../../src/domain/rankedDungeonVersions.ts';
 import { enqueue, expiry, maxEvidenceAge } from './finish.mjs';
 import { issuedAttempts, stored } from './issuance.mjs';
 
+const supported = [rankedDungeonV1.id, rankedDungeonV2.id, rankedDungeonV3.id, productionFeatBoard.id];
 const leaseMs = 60_000;
 
 // The pending receipt is the outbox. Use the same eligibility for sends and
@@ -13,7 +14,7 @@ const eligible = `FROM ranked_finish_jobs j JOIN ranked_attempts a USING (run_id
   WHERE j.status = 'pending' AND (j.lease_until IS NULL OR j.lease_until <= ?)
     AND j.replay IS NOT NULL AND j.digest IS NOT NULL AND a.status = 'open'
     AND a.created_at IS NOT NULL AND r.finish_by IS NOT NULL AND p.deleted_at IS NULL
-    AND a.ruleset_id <> ?
+    AND a.ruleset_id IN (?, ?, ?, ?)
     AND a.created_at <= j.received_at AND j.received_at < r.finish_by`;
 
 function reference(runId) {
@@ -37,7 +38,7 @@ export async function submit(db, player, runId, replay, invalid, send, now = Dat
   reference(runId);
   const receipt = await enqueue(db, player, runId, replay, invalid, now);
   if (receipt.status !== 'pending') return { receipt, failures: [] };
-  const rows = await db.prepare(`SELECT j.run_id ${eligible} AND j.run_id = ?`).bind(now, issuedFeatFixtureId, runId).all();
+  const rows = await db.prepare(`SELECT j.run_id ${eligible} AND j.run_id = ?`).bind(now, ...supported, runId).all();
   return { receipt, failures: await sendRows(rows.results, send) };
 }
 
@@ -51,7 +52,7 @@ export async function sweep(db, send, now = Date.now(), { after = 0, limit = 32 
     expiry(db, now, limit),
     db.prepare(`SELECT j.rowid AS cursor, j.run_id ${eligible}
       AND j.received_at > ? AND j.rowid > ? ORDER BY j.rowid LIMIT ?`)
-      .bind(now, issuedFeatFixtureId, now - maxEvidenceAge, after, limit),
+      .bind(now, ...supported, now - maxEvidenceAge, after, limit),
   ]);
   const rows = page.results;
   return { failures: await sendRows(rows, send), next: rows.length === limit ? rows.at(-1).cursor : null };
@@ -88,7 +89,7 @@ async function take(db, now, runId) {
         SELECT j.run_id ${eligible} AND (? IS NULL OR j.run_id = ?)
         ORDER BY j.received_at, j.run_id LIMIT 1
       ) RETURNING run_id AS runId, received_at AS receivedAt, revision, replay, checkpoint`)
-      .bind(leaseId, now + leaseMs, now, issuedFeatFixtureId, runId, runId),
+      .bind(leaseId, now + leaseMs, now, ...supported, runId, runId),
     db.prepare(`${issuedAttempts}
       AND a.run_id = (SELECT run_id FROM ranked_finish_jobs WHERE lease_id = ?)`).bind(leaseId),
   ]);

@@ -7,7 +7,7 @@ import { L10_OFFER_CEILING, qualifiedL10Ids } from './classFeatL10Qualification'
 import { CLASS_FEAT_MAX_XP, CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS } from './classFeatProgression';
 import { RNG_VERSION, RULES_VERSION } from './constants';
 import { hashJson } from './contentIdentity';
-import { rankedDungeonProductionFeats as pins, playerFeatPins, rankedOfferIds, type Pins } from './rankedDungeonProductionFeats';
+import { rankedDungeonProductionFeats as pins, playerFeatPins, rankedOfferIds, rangerL4Pins, rangerL4OfferIds, type Pins } from './rankedDungeonProductionFeats';
 
 const progressionFor = (ids: readonly string[], ceiling: number) => hashJson({
   version: CLASS_FEAT_PROGRESSION_VERSION, thresholds: CLASS_FEAT_XP_THRESHOLDS, maxXp: CLASS_FEAT_MAX_XP,
@@ -35,8 +35,13 @@ export const productionBuildMatches = Object.entries(productionFeatVersions).eve
 
 const playerMechanics = selectedMechanicsVersion(rankedOfferIds);
 const playerProgression = progressionFor(rankedOfferIds, playerFeatPins.offerThrough);
+const rangerMechanics = selectedMechanicsVersion(rangerL4OfferIds);
+const rangerProgression = progressionFor(rangerL4OfferIds, rangerL4Pins.offerThrough);
 export function matchesFeatBuild(policy: Pins) {
-  return policy === pins ? productionBuildMatches :
-    policy === playerFeatPins && policy.mechanicsVersion === playerMechanics && policy.progressionVersion === playerProgression &&
+  if (policy === pins) return productionBuildMatches;
+  const matches = policy === rangerL4Pins
+    ? policy.mechanicsVersion === rangerMechanics && policy.progressionVersion === rangerProgression
+    : policy === playerFeatPins && policy.mechanicsVersion === playerMechanics && policy.progressionVersion === playerProgression;
+  return matches &&
     policy.rulesVersion === built.rules && policy.rngVersion === built.rng && policy.contentVersion === built.content;
 }

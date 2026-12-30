@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { rankedDungeonV1, rankedDungeonV2, rankedDungeonV3 } from '../../src/domain/rankedDungeonVersions.ts';
+import { productionFeatBoard, dormantFeatBoard, rangerL4Board, rankedDungeonV1, rankedDungeonV2, rankedDungeonV3 } from '../../src/domain/rankedDungeonVersions.ts';
 import { fixture, player } from './dispatchFixture.mjs';
 import { enqueue, maxEvidenceAge } from './finish.mjs';
 import { claimMessage, complete, submit } from './processing.mjs';
+import { getAttempt } from './issuance.mjs';
+import { source } from './sevenFixture.mjs';
 import jobs from './jobs.mjs';
 
 const { buildSync } = createRequire(join(process.env.MF_ROOT, 'package.json'))('esbuild');
@@ -135,3 +137,83 @@ test('one sweep page per tick survives restart, failed sends and expiry backlog'
   await tick();
   assert.deepEqual(sent.slice(5), ids.slice(0, 4).map(ref));
 });
+
+test('resume a leased SQLite seven-feat checkpoint through workerd after cutoff', async t => {
+  const options = runtime();
+  const id = randomUUID();
+  const received = Date.now() - 180000;
+  const { row, lease, result, output } = source(t, Buffer.from(options.bindings.CHECKPOINT_KEY, 'hex'), id, received);
+  const fields = 'run_id, digest, received_at, status, reason, replay, checkpoint, revision, lease_id, lease_until';
+  async function migrate(context, snapshot, finishBy = received + 1) {
+    const copy = await fixture(context, productionFeatBoard, options, finishBy);
+    await copy.issue(id, lease.attempt.seed);
+    await copy.db.prepare(`INSERT INTO ranked_finish_jobs (${fields}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(...fields.split(', ').map(name => snapshot[name])).run();
+    return copy;
+  }
+
+  // Each edit remains individually decodable and inside the finish window.
+  // A different finishBy changes only the signed attempt's window.
+  for (const [name, snapshot, cutoff] of [
+    ['attempt', row, received + 2],
+    ['receipt', { ...row, received_at: received - 1 }],
+    ['replay', { ...row, replay: row.replay + ' ' }],
+    ['token', { ...row, checkpoint: (row.checkpoint[0] === 'A' ? 'B' : 'A') + row.checkpoint.slice(1) }],
+  ]) {
+    await t.test('retry without settling a changed ' + name, async context => {
+      const copy = await migrate(context, snapshot, cutoff);
+      await deliver(copy, [ref(id)], [], [0]);
+      assert.equal((await progress(copy.db, id)).revision, 1);
+      assert.deepEqual(await copy.results(), []);
+    });
+  }
+
+  await t.test('fresh workerd delivery signs the same prefix before a failed continuation send', async context => {
+    const fresh = await fixture(context, productionFeatBoard, options, received + 1);
+    await fresh.issue(id, lease.attempt.seed);
+    await enqueue(fresh.db, player, id, row.replay, null, received);
+    await deliver(fresh, [ref(id)], [], [0]);
+    assert.equal(await fresh.db.prepare('SELECT checkpoint FROM ranked_finish_jobs').first('checkpoint'), row.checkpoint);
+  });
+
+  const f = await migrate(t, row);
+  assert.equal(JSON.stringify(await getAttempt(f.db, player, id)), JSON.stringify(lease.attempt));
+  await f.restart();
+  assert.deepEqual(await f.db.prepare(`SELECT ${fields} FROM ranked_finish_jobs`).first(), row);
+  assert.equal(await claimMessage(f.db, ref(id), row.lease_until - 1), undefined);
+  assert.ok(row.lease_until < Date.now());
+  assert.equal(await complete(f.db, lease, output), false);
+  Object.assign(options, localQueue);
+  await f.restart();
+  assert.equal((await (await f.worker()).scheduled({ cron: '* * * * *' })).outcome, 'ok');
+  const deadline = Date.now() + 10000;
+  while ((await progress(f.db, id)).status === 'pending' && Date.now() < deadline) await pause(30);
+  assert.deepEqual(await progress(f.db, id), { status: 'verified', reason: null, revision: 2,
+    received_at: received, bytes: null, cleared: 1 });
+  await f.restart();
+  await deliver(f, [ref(id), ref(id)], [0, 1]);
+  assert.equal(await complete(f.db, lease, output), false);
+  const results = await f.results();
+  assert.equal(results.length, 1);
+  const [{ accepted_at, ...actual }] = results;
+  assert.ok(accepted_at > row.lease_until);
+  assert.deepEqual(actual, result);
+  assert.equal(actual.battles_won, 11);
+  assert.equal(actual.floors_cleared, 3);
+  t.diagnostic(`migrated ${Buffer.byteLength(row.replay)} replay bytes and ${row.checkpoint.length} signed checkpoint bytes`);
+});
+
+for (const board of [dormantFeatBoard, rangerL4Board]) {
+  test('no dispatch or claim for ' + board.id, async t => {
+    const now = Date.now();
+    const f = await fixture(t, board, runtime(), now + 1);
+    const id = randomUUID();
+    await f.issue(id);
+    const { receipt, failures } = await submit(f.db, player, id, '{}', null, assert.fail, now);
+    assert.equal(receipt.status, 'pending');
+    assert.deepEqual(failures, []);
+    assert.equal(await claimMessage(f.db, ref(id)), undefined);
+    await deliver(f, [ref(id)], [0]);
+    assert.equal((await progress(f.db, id)).revision, 0);
+  });
+}

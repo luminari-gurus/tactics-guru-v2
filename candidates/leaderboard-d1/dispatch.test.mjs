@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { verifyRankedDungeonReplay } from '../../src/domain/rankedDungeonReplay.ts';
 import { createRankedDungeonVerificationWorker } from '../../src/server/rankedDungeonVerification.ts';
-import { rankedDungeonProductionFeats as feats } from '../../src/domain/rankedDungeonProductionFeats.ts';
+import { playerFeatPins as feats } from '../../src/domain/rankedDungeonProductionFeats.ts';
 import { decodeProductionFeatReplay, openProductionCheckpoint, advanceProductionCheckpoint } from '../../src/domain/rankedProductionFeatReplay.ts';
 import { surveyReplay } from '../../experiments/cloudflare-leaderboard/survey.ts';
 import { enqueue } from './finish.mjs';
@@ -138,7 +138,7 @@ test('recover missed send, reclaim large signed checkpoint and settle once after
     battles_won: 31, state_hash: expected.stateHash }]);
 });
 
-// Dormant format, test-only pins. No registration, new issuance policy or score.
+// Decoder-only walk on the seven-feat board. No score.
 test('decode, open and advance use the first receipt across cutoff and restart', async t => {
   const f = await fixture(t, feats);
   const { runId, seed, inputs } = JSON.parse(await readFile(
@@ -165,7 +165,7 @@ test('decode, open and advance use the first receipt across cutoff and restart',
   assert.deepEqual(sent, [ref(runId), ref(runId)]);
   const first = await claimMessage(f.db, sent[0], 7001);
   const { createdAt, ruleset } = first.attempt;
-  const window = { runId, seed, createdAt, ...ruleset };
+  const window = { runId, seed, createdAt, rulesetId: feats.id, ...ruleset };
   assert.equal(first.receivedAt, 6499);
   assert.equal(decodeProductionFeatReplay(first.replay, window, 7001), null);
   const decoded = decodeProductionFeatReplay(first.replay, window, first.receivedAt);

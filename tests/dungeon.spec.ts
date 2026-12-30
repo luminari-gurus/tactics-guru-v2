@@ -1024,6 +1024,38 @@ test('Forest Elite keeps the round-seven Shaman visible behind overlapping terra
  }
 });
 
+test('Forest Elite shows a reachable tile that raised terrain hides', async ({ page }, info) => {
+ const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility', 41), 1)));
+ const { catalog, battlefield, state } = dungeonBattle(entry)!;
+ const hidden = { x: 3, y: 4 }, rock = { x: 4, y: 5 };
+ const reaches = (battle: BattleSession) => {
+  const movement = previewMovement(battle.state, battle.active.id, catalog);
+  return movement.ok && movement.cells.some(({ cell }) => cell.x === hidden.x && cell.y === hidden.y);
+ };
+ const battle = new BattleSession(catalog, state, state.seed, undefined, true, battlefield);
+ while (battle.phase !== 'player' || !reaches(battle)) {
+  if (battle.state.round > 3) throw Error('Hidden tile fixture never came into reach');
+  if (battle.phase === 'player') {
+   const step = battle.active.defId === 'ranger' && !battle.active.hasMoved
+    ? { type: 'move' as const, unitId: battle.active.id, to: { x: 2, y: 5 } }
+    : { type: 'endTurn' as const, unitId: battle.active.id };
+   expect(battle.prepare(step).ok).toBe(true);
+  }
+  const step = battle.phase === 'player' ? battle.confirm() : battle.nextEnemy();
+  if (!step) throw Error('Hidden tile fixture did not advance');
+  battle.finishPresentation(step.token);
+ }
+ await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(entry, battle.state)));
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ const board = await boardReport(page);
+ await page.screenshot({ path: info.outputPath('forest-elite-hidden-tile.png') });
+ expect(board.reachable).toContainEqual(hidden);
+ expect(board.fadedTerrain).toContainEqual(expect.objectContaining(rock));
+ // Ending the turn clears the highlight, so the foreground becomes solid again.
+ await endTurn(page);
+ await expect.poll(async () => (await boardReport(page)).fadedTerrain).not.toContainEqual(expect.objectContaining(rock));
+});
+
 test('Forest Elite keeps a living Grunt visible behind overlapping trees', async ({ page, isMobile }, info) => {
  if (!isMobile) await page.setViewportSize({ width: 1280, height: 800 });
  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility', 41), 1)));

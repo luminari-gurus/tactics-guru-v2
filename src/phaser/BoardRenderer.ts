@@ -9,7 +9,7 @@ import Phaser from 'phaser';
 import type { CellPosition, ContentCatalog, MapId } from '../content/types';
 import type { BattleEvent, BattleState } from '../domain/types';
 import { guardedEffect } from '../domain/effects';
-import { buildBoardPresentation, landmarkOccludes, OCCUPANT_LAYER, type DesertLandmark } from '../geometry/boardPresentation';
+import { buildBoardPresentation, landmarkOccludes, OCCUPANT_LAYER, terrainHidingTile, type DesertLandmark } from '../geometry/boardPresentation';
 import { CANOPY_ART, canopyAlphas, canopyBounds, stackedLayerAlpha, unitArtSize, unitBounds, unitOverlayOffsets } from '../geometry/canopy';
 import { boardBounds, fitBoard, orderTiles, projectTile, tileFaces, BASE_THICKNESS, ELEVATION_STEP, MAX_BOARD_SCALE, TILE_HEIGHT, TILE_WIDTH, type BoardRegion, type Bounds, type Point, type Tile } from '../geometry/iso';
 import { constrainView, DRAG_THRESHOLD, faceContainsPoint, MAX_ZOOM, pickTileCandidates, screenToBoard, type View } from '../geometry/picking';
@@ -75,6 +75,8 @@ export class BoardRenderer {
     column: Phaser.GameObjects.Image;
     surface: Phaser.GameObjects.Container;
   }[] = [];
+  /** Raised tiles to fade while a fully hidden tile is highlighted. */
+  private readonly hidingTerrain = new Map<string, readonly Tile[]>();
   private view: View = { x: 0, y: 0, scale: 1 };
   // Layout constraints may temporarily clamp the camera; retain the last navigation intent.
   private navigationView: View = { x: 0, y: 0, scale: 1 };
@@ -241,6 +243,11 @@ export class BoardRenderer {
         this.root.add([trunk, foliage]);
         this.canopies.push({ tile, image: foliage });
       }
+    }
+    const raised = this.raisedTerrain.map(({ tile }) => tile);
+    for (const tile of this.board.tiles) {
+      const hiding = terrainHidingTile(tile, raised);
+      if (hiding.length) this.hidingTerrain.set(cellKey(tile), hiding);
     }
     for (const occupant of this.board.occupants) {
       const asset = catalog.assets[occupant.assetId];
@@ -457,8 +464,12 @@ export class BoardRenderer {
     }
     // Keep the painter order and tile hit testing intact. An elevated foreground
     // face can cover a unit's body even though its cell and target are still live.
+    // A hidden tile the player can act on also needs its highlight shown.
+    const highlighted = this.hidingTerrain.size
+      ? [...this.reachable, ...this.targets.map(target => target.cell), ...(this.selected ? [this.selected] : [])] : [];
+    const revealing = new Set(highlighted.flatMap(cell => this.hidingTerrain.get(cellKey(cell)) ?? []));
     for (const { tile, faces, column, surface } of this.raisedTerrain) {
-      const occludes = living.some(({ depth, center }) => tile.depth > depth
+      const occludes = revealing.has(tile) || living.some(({ depth, center }) => tile.depth > depth
         && center.x >= column.x && center.x <= column.x + column.displayWidth
         && center.y >= column.y && center.y <= column.y + column.displayHeight
         && faces.some(face => faceContainsPoint(face, center)));
