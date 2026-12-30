@@ -6,7 +6,7 @@ Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch:
 
 Status: in progress, as three stacked PRs.
 
-**Simplified while building.** Blessings are saved in their own `blessings` list, because their rows differ from #641's `lessons`. Loot tiers, lessons and blessings share save format 24, whose identity names the rules a dungeon uses, so none needs a new format. Ranked and feat readers need no change: they never have the victory recovery policy that these rules require.
+**Simplified while building.** Blessings are saved as their own `blessings` list of IDs. Every guardian offers the same three, so the list cannot be longer than the number of guardians beaten, and no depth is saved or sent. Loot tiers, lessons and blessings share save format 24, whose identity names the rules a dungeon uses, so none needs a new format. Ranked and feat readers need no change: they never have the victory recovery policy that these rules require.
 
 ## Outcome
 
