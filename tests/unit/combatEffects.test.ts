@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from 'vitest';
 import { recklessCharge } from '../../src/content/abilities';
 import { generatedBattlefieldSources } from '../../src/content/battlefieldTypes';
-import { lessonCatalog } from '../../src/content/boons';
+import { lessonCatalog } from '../../src/content/lessons';
 import { battleCatalog } from '../../src/content/catalog';
 import { dungeonEncounterCatalog, hobgoblinDungeonEncounterCatalog } from '../../src/content/dungeonEncounters';
 import { berserkerBattleContent } from '../../src/content/quarryFamily';

@@ -11,7 +11,7 @@ import { activeSolidFogCast, solidFogCells } from '../domain/solidFog';
 import { activeIceStormCells } from '../domain/iceStorm';
 import { activeSpikeGrowthCells, SPIKE_GROWTH, spikeGrowthActive } from '../domain/spikeGrowth';
 import type { Threat } from '../domain/threat';
-import { lessonCatalog } from '../content/boons';
+import { lessonCatalog } from '../content/lessons';
 import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
 import { saveFaceCounts } from '../domain/combat';
 import type { Ability, AbilityId, CellPosition, ContentCatalog } from '../content/types';

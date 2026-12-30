@@ -6,6 +6,8 @@ Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch:
 
 Status: in progress, as three stacked PRs.
 
+**Simplified while building.** The saved field is `lessons`, in `src/content/lessons.ts` and `src/domain/lessons.ts`, not a shared `boons` list: lessons belong to a hero and #174's blessings to a floor, so one list would need two row shapes. All of these local-only rules share save format 24, whose identity names the rules a dungeon uses, so later rules need no further format. The reader admits them only with the current victory recovery, which ranked and feat dungeons never have, so those four readers need no change.
+
 ## Outcome
 
 After beating the Hobgoblin formation or the Shaman ruins fight in a new local dungeon, the player can teach one hero a lesson from that enemy. The lesson lasts for the rest of the run, shows its exact effect before it is confirmed, and can be ignored without blocking anything.
