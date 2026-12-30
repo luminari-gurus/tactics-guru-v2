@@ -155,7 +155,7 @@ Older results retain a null state hash. [Processing](processing.mjs) has no
 HTTP caller. The jobs Worker claims individual deliveries. Only trusted internal code supplies verifier outputs.
 
 `claim` selects the oldest eligible submission by receipt time then run ID,
-excluding the separate feat fixture. The same batch reads the original
+for v1, v2, v3 crafting and the seven-feat board only. The same batch reads the original
 issued attempt and immutable board pins. At 60 seconds another claim can
 replace the lease ID without advancing the revision. Candidate-only `renew`
 extends a live matching lease to 60 seconds from the supplied clock. The Node
@@ -202,10 +202,8 @@ current processing time for leases, expiry and settlement. A retry after
 through 275 slices of the #1018 recording. They reopen D1 with a 131,730-byte
 checkpoint, reclaim it and compare the single result against uninterrupted
 verification. The ordinary verifier takes no clock. A separate test uses
-fictional dormant pins to decode, reopen and advance a walk at the original
-receipt time after cutoff. It never issues a score or registers those pins.
-The ordinary adapter remains a local candidate, and D1 compatibility with
-the live `ranked-dungeon-feats-seven-v1` board is separate future work. Hosted queue delivery,
+the seven-feat pins to decode, reopen and advance a fictional walk at the
+original receipt time after cutoff. Hosted queue delivery,
 concurrency and ranked grant ownership and reconciliation remain open.
 
 ## Ordinary verifier in local workerd
@@ -243,6 +241,37 @@ measurement or deployment. Local simulation does not establish CPU budgets,
 clock behavior under load or concurrent hosted delivery. Dormant feat
 verification remains separate.
 
+## Seven-feat checkpoint migration witness
+
+The local candidate selects the [Node feat verifier](../../src/server/leaderboard/productionFeatFinish.ts)
+only for `ranked-dungeon-feats-seven-v1` after playable admission checks.
+The immutable ID selects the extra mechanics and progression pins. Dispatch,
+sweep and claim exclude both the dormant 30-option and Ranger successor boards.
+The ordinary 24-unit budget does not apply to feat work. Node splits at the
+last eligible mid-combat reload and revalidates the prefix on resume. Without
+a split it verifies the whole transcript in one call.
+
+[SQLite fixture](sevenFixture.mjs) uses the ordinary Node submission,
+worker claim and completion methods on a fictional earned-pick run. It copies
+the pending row after the next lease starts, then finishes the Node reference
+without interruption. [Queue tests](jobs.test.mjs) reconstruct the same
+fictional issuance in disposable D1, check serialized attempt equality and
+import the row including digest, replay, signed checkpoint, receipt, revision
+and lease. The original fixture key is shared across engines. A fresh workerd
+delivery also produces the same token. Changing the issued deadline, receipt,
+replay whitespace or token separately prevents settlement.
+
+After cutoff and lease expiry, a manually triggered scheduled event sends the
+reference through Miniflare's local queue. Compare the score and state hash
+with SQLite, then check stale completion and duplicate delivery after restart.
+The local result timestamp comes from settlement, never the original receipt.
+
+This proves one compatible snapshot, not a bulk importer or an online handoff.
+Before cutover, drain pending jobs unless the exact key, serialized attempts,
+evidence, revisions and leases can be preserved and reconciled with one writer.
+Hosted CPU and memory limits, maximum feat transcripts, key rotation, identity
+and grants remain unverified.
+
 ## Local queue and scheduled recovery
 
 [Jobs Worker](jobs.mjs) combines #1020 and #1021 on main
@@ -253,7 +282,7 @@ Use local D1 `DB` through [migration 0008](0008-sweep.sql), a text producer
 harness supplies these bindings. The public standings Worker stays separate.
 
 * A delivery carries only the canonical run reference. The first four batch
-  positions can each run one 24-unit slice, sequentially. A pending commit
+  positions can each run one verifier call, sequentially. A pending commit
   sends a fresh reference before acknowledgment so progress does not spend
   the transport retry budget. The same run may advance again on a duplicate.
   Lease and revision checks fence writes. Only the referenced job can expire
