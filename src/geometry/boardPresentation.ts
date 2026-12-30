@@ -1,5 +1,6 @@
 import type { AssetId, ContentCatalog, MapId } from '../content/types';
-import { projectTile, tileDepth, type Bounds, type Tile } from './iso';
+import { projectTile, tileDepth, tileFaces, TILE_HEIGHT, TILE_WIDTH, type Bounds, type Tile } from './iso';
+import { faceContainsPoint } from './picking';
 
 export const OCCUPANT_LAYER = 2.5;
 export type DesertLandmark = 'sandstone' | 'cactus';
@@ -63,4 +64,15 @@ export function landmarkOccludes(
     const cornerY = dx > 0 ? unit.art.bottom : unit.art.top;
     return dx * (cornerY - point.y - y) - dy * (cornerX - point.x - x) > 0;
   });
+}
+
+/** Raised terrain to fade so a fully hidden tile's highlight can be seen. A tile
+ * with any part of its middle still in view keeps its foreground solid. */
+export function terrainHidingTile<T extends Tile & { readonly depth: number }>(tile: Tile & { readonly depth: number }, raised: readonly T[]): T[] {
+  const center = projectTile(tile);
+  const covers = (front: T, dx: number, dy: number) => front.depth > tile.depth
+    && Object.values(tileFaces(front)).some(face => faceContainsPoint(face, { x: center.x + dx, y: center.y + dy }));
+  const dx = TILE_WIDTH / 4, dy = TILE_HEIGHT / 4;
+  const hidden = [[0, 0], [dx, 0], [-dx, 0], [0, dy], [0, -dy]].every(([x, y]) => raised.some(front => covers(front, x, y)));
+  return hidden ? raised.filter(front => covers(front, 0, 0)) : [];
 }

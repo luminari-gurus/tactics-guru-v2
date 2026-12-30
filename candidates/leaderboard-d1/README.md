@@ -155,7 +155,7 @@ Older results retain a null state hash. [Processing](processing.mjs) has no
 HTTP caller. The jobs Worker claims individual deliveries. Only trusted internal code supplies verifier outputs.
 
 `claim` selects the oldest eligible submission by receipt time then run ID,
-excluding the separate feat fixture. The same batch reads the original
+for v1, v2, v3 crafting and the seven-feat board only. The same batch reads the original
 issued attempt and immutable board pins. At 60 seconds another claim can
 replace the lease ID without advancing the revision. Candidate-only `renew`
 extends a live matching lease to 60 seconds from the supplied clock. The Node
@@ -202,10 +202,8 @@ current processing time for leases, expiry and settlement. A retry after
 through 275 slices of the #1018 recording. They reopen D1 with a 131,730-byte
 checkpoint, reclaim it and compare the single result against uninterrupted
 verification. The ordinary verifier takes no clock. A separate test uses
-fictional dormant pins to decode, reopen and advance a walk at the original
-receipt time after cutoff. It never issues a score or registers those pins.
-The ordinary adapter remains a local candidate, and D1 compatibility with
-the live `ranked-dungeon-feats-seven-v1` board is separate future work. Hosted queue delivery,
+the seven-feat pins to decode, reopen and advance a fictional walk at the
+original receipt time after cutoff. Hosted queue delivery,
 concurrency and ranked grant ownership and reconciliation remain open.
 
 ## Ordinary verifier in local workerd
@@ -243,6 +241,37 @@ measurement or deployment. Local simulation does not establish CPU budgets,
 clock behavior under load or concurrent hosted delivery. Dormant feat
 verification remains separate.
 
+## Seven-feat checkpoint migration witness
+
+The local candidate selects the [Node feat verifier](../../src/server/leaderboard/productionFeatFinish.ts)
+only for `ranked-dungeon-feats-seven-v1` after playable admission checks.
+The immutable ID selects the extra mechanics and progression pins. Dispatch,
+sweep and claim exclude both the dormant 30-option and Ranger successor boards.
+The ordinary 24-unit budget does not apply to feat work. Node splits at the
+last eligible mid-combat reload and revalidates the prefix on resume. Without
+a split it verifies the whole transcript in one call.
+
+[SQLite fixture](sevenFixture.mjs) uses the ordinary Node submission,
+worker claim and completion methods on a fictional earned-pick run. It copies
+the pending row after the next lease starts, then finishes the Node reference
+without interruption. [Queue tests](jobs.test.mjs) reconstruct the same
+fictional issuance in disposable D1, check serialized attempt equality and
+import the row including digest, replay, signed checkpoint, receipt, revision
+and lease. The original fixture key is shared across engines. A fresh workerd
+delivery also produces the same token. Changing the issued deadline, receipt,
+replay whitespace or token separately prevents settlement.
+
+After cutoff and lease expiry, a manually triggered scheduled event sends the
+reference through Miniflare's local queue. Compare the score and state hash
+with SQLite, then check stale completion and duplicate delivery after restart.
+The local result timestamp comes from settlement, never the original receipt.
+
+This proves one compatible snapshot, not a bulk importer or an online handoff.
+Before cutover, drain pending jobs unless the exact key, serialized attempts,
+evidence, revisions and leases can be preserved and reconciled with one writer.
+Hosted CPU and memory limits, maximum feat transcripts, key rotation, identity
+and grants remain unverified.
+
 ## Local queue and scheduled recovery
 
 [Jobs Worker](jobs.mjs) combines #1020 and #1021 on main
@@ -253,7 +282,7 @@ Use local D1 `DB` through [migration 0008](0008-sweep.sql), a text producer
 harness supplies these bindings. The public standings Worker stays separate.
 
 * A delivery carries only the canonical run reference. The first four batch
-  positions can each run one 24-unit slice, sequentially. A pending commit
+  positions can each run one verifier call, sequentially. A pending commit
   sends a fresh reference before acknowledgment so progress does not spend
   the transport retry budget. The same run may advance again on a duplicate.
   Lease and revision checks fence writes. Only the referenced job can expire
@@ -279,6 +308,43 @@ The pagination test substitutes a recording producer with a failed send and
 seeds excess fictional rows directly. No hosted proof of cron cadence, retry
 timing, dead letters, concurrency, resource budgets or production recovery.
 
+## Local clean-target restore of pending evidence
+
+[Cloudflare's limits](https://developers.cloudflare.com/d1/platform/limits/)
+allow 2,000,000 bytes per string, BLOB or row but only 100,000 bytes per SQL
+statement. [Splitting a dump into smaller statements](https://developers.cloudflare.com/d1/best-practices/import-export-data/#resolve-statement-too-long-error)
+cannot fit even one literal for the survey replay or checkpoint. A SQL export
+alone therefore gives no assurance that these rows can be reimported.
+
+[Pending copy](pendingCopy.mjs) is a test-only projection of one active
+fictional profile, two immutable boards, three open attempts and their leased
+jobs. Read these columns in a single SQLite read transaction or local D1
+batch. Check the replay digests and existing 256 KiB evidence limits. Bind
+each value to a fixed-column insert. The write batch deliberately conflicts
+with the migration 0008 singleton if any projected table already has data.
+No upsert, overwrite or partial merge is supported.
+
+[Restore test](restore.test.mjs) aborts the second job insert, checks rollback
+after restart and retries into the empty target. It captures the first local
+D1 copy in memory and restores through the same path to a separately migrated
+directory. Both targets stay disconnected from job handlers until readback.
+Discard a failed target. The ephemeral signing key stays outside both copies.
+The source clock is synthetic and the source is quiescent during capture.
+
+The original survey's short fictional ID fails issued-ID admission. Its
+204,845-byte replay and 131,730-byte revision 259 checkpoint resume through
+the existing signed Node verifier with D1 claims and settlement. A separate
+survey uses a UUID throughout before signing. It and the seven-feat checkpoint
+resume via the scheduled Worker and local queue after cutoff and lease expiry.
+The test compares all three hashes and scores to Node, repeats delivery and
+checks that rerunning the copy cannot replace advanced progress.
+
+This is an offline three-job exercise. It excludes identity, full history,
+moderation, rollover links, key recovery, hosted limits and concurrent writers.
+It uses neither SQL dump reimport nor in-place Time Travel. Drain pending jobs
+before cutover until complete transfer, reconciliation and rollback have been
+proven with the actual writer stopped.
+
 ## Reproduce from this directory
 
 Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
@@ -292,6 +358,7 @@ Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
   npm install --offline --prefix "$MF_ROOT" --no-save --no-audit --no-fund miniflare@4.20260730.0 esbuild@0.28.2 tsx@4.23.15
   node --test finish.test.mjs
   "$MF_ROOT/node_modules/.bin/tsx" --test jobs.test.mjs
+  "$MF_ROOT/node_modules/.bin/tsx" --test restore.test.mjs
   # Separate longer recording and restart suites
   "$MF_ROOT/node_modules/.bin/tsx" --test dispatch.test.mjs verifier.test.mjs
   # Separate existing public standings and lifecycle suite

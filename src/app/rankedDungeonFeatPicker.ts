@@ -1,5 +1,5 @@
 import { classFeatCandidates } from '../content/classFeatCandidates';
-import { rankedOfferIds, playerFeatPins } from '../domain/rankedDungeonProductionFeats';
+import { allowsPick, playerFeatPins, type rangerL4Pins } from '../domain/rankedDungeonProductionFeats';
 import { chooseQualifiedL10Candidate, qualifiedL10Ids, qualifiedL10Offers } from '../domain/classFeatL10Qualification';
 import type { ClassFeatLedger } from '../domain/classFeatProgression';
 import { productionLedgers } from '../domain/rankedProductionSave';
@@ -10,14 +10,16 @@ import type { FeatPickerOffer } from '../ui/featPickerState';
 import { rankedFeatCards } from '../ui/rankedFeatCards';
 import type { DungeonSession } from './DungeonSession';
 
+type OfferPins = typeof playerFeatPins | typeof rangerL4Pins;
+
 // Earlier options stay eligible, so any legal pick consumes exactly one
 // distinct option from every later tier. Walk one path, at most five picks.
-function spendablePicks(hero: ClassFeatLedger) {
+function spendablePicks(hero: ClassFeatLedger, pins: OfferPins) {
   let count = 0;
-  while (count < playerFeatPins.offerThrough / 2) {
+  while (count < pins.offerThrough / 2) {
     const { offer } = qualifiedL10Offers(hero);
-    if (!offer || offer.earnedTier > playerFeatPins.offerThrough) break;
-    const option = offer.options.find(row => rankedOfferIds.some(id => id === row.id));
+    if (!offer || offer.earnedTier > pins.offerThrough) break;
+    const option = offer.options.find(row => allowsPick(pins, row.id, offer.earnedTier));
     if (!option) break;
     const choice = chooseQualifiedL10Candidate(hero, {
       heroId: hero.heroId, earnedTier: offer.earnedTier, candidateId: option.id,
@@ -29,16 +31,16 @@ function spendablePicks(hero: ClassFeatLedger) {
   return count;
 }
 
-export function rankedOffers(party: readonly ClassFeatLedger[], runId: string, revision: number): FeatPickerOffer[] {
+export function rankedOffers(party: readonly ClassFeatLedger[], runId: string, revision: number, pins: OfferPins = playerFeatPins): FeatPickerOffer[] {
   return party.flatMap(hero => {
     const { offer } = qualifiedL10Offers(hero);
-    if (!offer || offer.earnedTier > playerFeatPins.offerThrough) return [];
-    const cards = offer.options.filter(option => rankedOfferIds.some(id => id === option.id))
+    if (!offer || offer.earnedTier > pins.offerThrough) return [];
+    const cards = offer.options.filter(option => allowsPick(pins, option.id, offer.earnedTier))
       .map(({ id, name, tier }) => ({ id, label: name, tier, ...rankedFeatCards[id] }));
     const { heroId } = hero;
     return cards.length ? [{ mode: 'issued-dungeon', runId, revision, heroId,
       heroLabel: heroId[0].toUpperCase() + heroId.slice(1), tier: offer.earnedTier,
-      remaining: spendablePicks(hero), cards }] : [];
+      remaining: spendablePicks(hero, pins), cards }] : [];
   });
 }
 

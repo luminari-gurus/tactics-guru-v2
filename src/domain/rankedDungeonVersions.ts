@@ -24,6 +24,11 @@ export const productionFeatBoard = Object.freeze({
   ...rankedDungeonV2, id: 'ranked-dungeon-feats-seven-v1', replayVersion: 3,
 } as const);
 
+// Internal replay only. Deliberately absent from playableDungeonRuleset.
+export const rangerL4Board = Object.freeze({
+  ...productionFeatBoard, id: 'ranked-dungeon-feats-ranger-l4-v1',
+} as const);
+
 export function playableDungeonRuleset(id: unknown) {
   return id === productionFeatBoard.id ? productionFeatBoard : rankedDungeonRuleset(id);
 }

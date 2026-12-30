@@ -48,3 +48,13 @@ The battle HUD can show potential danger to living heroes. It checks current ene
 Choose **Plan move + ability**, select a reachable destination, then choose an ability and target. Review shows the combined plan; confirmation rechecks both parts before the move, then presents the ability after the move finishes. Cancellation accepts neither command. If the page is hidden during the movement presentation, the accepted move remains and the queued ability is cancelled. **Undo move** reverses the latest eligible player move before an action; it is unavailable after an action, turn transition, reload, or any movement with additional consequences. The battle log identifies the reversal.
 
 A player can undo at most one eligible move per turn. After reloading, undo remains unavailable for the resumed turn and becomes available again on a later turn.
+
+### Board rotation stays deferred (#178)
+
+The battle board has one fixed view. The legacy game turned it in quarter steps (Q, E or a mobile button) and changed only the view.
+
+Rotation would not solve hidden tiles. In a planning probe of 832 boards, 346 tiles had their centre covered from the current view, and choosing the best of four angles separately for every board still left 175.
+
+Fully hidden tiles are few: 6 tiles on 2 of 456 distinct dungeon boards from 300 seeds. Both boards are authored forest maps that many runs use, Forest Ruins and Ruined Approach. When one of those tiles is reachable, targeted or selected, the raised terrain in front of it fades. Repeated clicks or taps and the arrow keys can already select it (#146).
+
+Reconsider rotation if a map ships with a starting position that is fully hidden, or if players still report tiles they cannot find or read.

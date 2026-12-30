@@ -3,8 +3,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { hashJson } from '../../domain/contentIdentity';
 import { scoreRankedDungeon } from '../../domain/rankedDungeon';
 import { matchesIssuedDungeon, rankedInputLimits } from '../../domain/rankedDungeonAdmission';
-import { productionFeatBoard, dormantFeatBoard } from '../../domain/rankedDungeonVersions';
-import { rankedDungeonProductionFeats as dormant, playerFeatPins, type RankedProductionFeatReplay } from '../../domain/rankedDungeonProductionFeats';
+import { productionFeatBoard, dormantFeatBoard, rangerL4Board } from '../../domain/rankedDungeonVersions';
+import { rankedDungeonProductionFeats as dormant, featPins, type RankedProductionFeatReplay } from '../../domain/rankedDungeonProductionFeats';
 import { advanceProductionCheckpoint, decodeProductionFeatReplay } from '../../domain/rankedProductionFeatReplay';
 import { decodeProductionWorld } from '../../domain/rankedProductionSave';
 import { rankedDungeonCheckpointLimits } from '../rankedDungeonVerification';
@@ -51,8 +51,8 @@ function signature(key: Uint8Array, job: Job, body: string) {
 export function verifyProductionFeatFinish(job: Job, key: Uint8Array): FinishOutput {
   const { attempt, replay, receivedAt, checkpoint } = job;
   const { playerId, runId, seed, createdAt, ruleset } = attempt;
-  const board = attempt.rulesetId === productionFeatBoard.id ? productionFeatBoard : dormantFeatBoard;
-  const pins = board === productionFeatBoard ? playerFeatPins : dormant;
+  const pins = featPins(attempt.rulesetId);
+  const board = pins.id === rangerL4Board.id ? rangerL4Board : pins.id === productionFeatBoard.id ? productionFeatBoard : dormantFeatBoard;
   if (!matchesIssuedDungeon(attempt, playerId, board)) return { status: 'rejected', reason: 'unsupportedVersion' };
   const window = { ...ruleset, rulesetId: board.id, runId, seed, createdAt };
   const decoded = decodeProductionFeatReplay(replay, window, receivedAt);

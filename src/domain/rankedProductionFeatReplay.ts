@@ -9,7 +9,7 @@ import { reduceProductionFeats } from './rankedProductionLedger';
 import { productionRoster } from './rankedProductionEncounter';
 import { canonical } from './contentIdentity';
 import { DUNGEON_SAVE_MAX_BYTES, utf8Bytes } from './dungeonSaveEnvelope';
-import { allowsPick, featPins, playerFeatPins, rankedDungeonProductionFeats as dormant, type Pins, type RankedFeatDecision, type RankedProductionFeatReplay } from './rankedDungeonProductionFeats';
+import { allowsPick, featPins, rankedDungeonProductionFeats as dormant, type Pins, type RankedFeatDecision, type RankedProductionFeatReplay } from './rankedDungeonProductionFeats';
 import { advanceReplayCombat, rankedDungeonReplayLimits as limits, type RankedDungeonReplayProgress } from './rankedDungeonReplay';
 import { hasShape, isDenseArray, isPlainRecord } from './validation';
 
@@ -32,7 +32,7 @@ function isDecision(value: unknown, pins: Pins): value is RankedFeatDecision {
 
 /** Group framing only. The caller supplies the issued run, policy and clock independently of the recording. */
 export function decodeProductionFeatReplay(text: string, window: ReplayWindow, now: number): RankedProductionFeatReplay | null {
-  const pins = window.rulesetId === playerFeatPins.id ? playerFeatPins : dormant;
+  const pins = featPins(window.rulesetId);
   if (window.rulesetId !== undefined && pins.id !== window.rulesetId) return null;
   const { runId, seed, createdAt, opensAt, closesAt, finishBy } = window;
   if (![createdAt, opensAt, closesAt, finishBy, now].every(Number.isSafeInteger) ||

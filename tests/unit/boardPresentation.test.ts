@@ -3,7 +3,7 @@ import { battleCatalog } from '../../src/content/catalog';
 import { desertRunCatalog } from '../../src/content/desertCatalog';
 import { battlefieldEncounters } from '../../src/content/encounters';
 import { resolveBattlefield } from '../../src/domain/battlefield';
-import { buildBoardPresentation, landmarkOccludes } from '../../src/geometry/boardPresentation';
+import { buildBoardPresentation, landmarkOccludes, terrainHidingTile } from '../../src/geometry/boardPresentation';
 import { UNIT_SPRITE_CANVAS, unitBounds } from '../../src/geometry/canopy';
 import { orderTiles, projectTile, tileDepth } from '../../src/geometry/iso';
 import { pickTile, screenToBoard } from '../../src/geometry/picking';
@@ -73,6 +73,16 @@ it('draws both desert landmarks on existing rock cells with stable, seed-depende
   });
   expect(layouts[0]).toEqual(layouts[2]);
   expect(layouts[0]).not.toEqual(layouts[1]);
+});
+
+it('names the raised terrain that fully hides a tile, but not terrain that leaves part of it in view', () => {
+  const tile = (x: number, y: number, elevation = 0) => ({ x, y, elevation, depth: tileDepth({ x, y }, 7) });
+  const behind = tile(2, 2), front = tile(3, 3, 2);
+  expect(terrainHidingTile(behind, [front])).toEqual([front]);
+  expect(terrainHidingTile(behind, [tile(3, 3, 1)])).toEqual([]);
+  expect(terrainHidingTile(behind, [tile(3, 2, 2)])).toEqual([]);
+  expect(terrainHidingTile(tile(3, 3), [tile(2, 2, 2)])).toEqual([]);
+  expect(terrainHidingTile(tile(2, 2, 2), [front])).toEqual([]);
 });
 
 describe('landmark occlusion', () => {
