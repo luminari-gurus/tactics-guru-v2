@@ -1,4 +1,4 @@
-import { dungeonContent } from '../content/dungeon';
+import { classGearCatalog } from '../content/items';
 import { dungeonEncountersRemaining } from '../domain/runStats';
 import { activeDungeonSlot, currentFloor, type DungeonState } from '../domain/dungeon';
 import { BIOMES } from '../map/biomes';
@@ -95,7 +95,7 @@ export function trackDungeonProgress(previous: DungeonState, next: DungeonState,
   if (before && after) {
     const known = new Map((before.loot ?? []).map(loot => [loot.id, loot]));
     for (const loot of after.loot ?? []) {
-      const itemKind = dungeonContent.items[loot.itemId]?.kind;
+      const itemKind = classGearCatalog[loot.itemId]?.kind;
       const item = itemKind === 'consumable' || itemKind === 'equipment' ? { item_kind: itemKind } : {};
       const earlier = known.get(loot.id);
       if (!earlier) track('dungeon_loot_dropped', { ...base, phase: dungeonTelemetryPhase(next.phase), floor_band: floorBand(index + 1),

@@ -1,6 +1,7 @@
 import { HEAL_GOBLIN_CAST_LIMIT } from '../src/domain/constants';
 import { CURRENT_DUNGEON_ENCOUNTER_POLICY, dungeonBiome } from '../src/domain/dungeonEncounters';
 import { dungeonContent } from '../src/content/dungeon';
+import { classGearCatalog } from '../src/content/items';
 import { DUNGEON_OUTCOME_TIMEOUT_MS, openDungeonWithStorage, openSavedDungeon, walkDungeon, acceptedDungeonSnapshot, settledDungeonSnapshot, expectSameProgress, reenterDungeonStair, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
 import { atEncounter, atStairApproach, checkedDungeon, dungeonDefeatBoundary, dungeonGroundVictoryBoundary, hobgoblinDungeonBoundary, stagedMageAbility, snaredDefeatBoundary } from './helpers/dungeonFixtures';
 import { expect, railTest as test, test as dungeonTest, type Page } from './helpers/dungeonEntropy';
@@ -732,7 +733,7 @@ for(const {saved,autoCollect,title} of [
    const s=await snapshot(page),command=journeyPreparation(s);if(!command)break;
    if(command.type==='claimReward')await page.getByRole('button',{name:`Claim ${dungeonContent.items[command.itemId].label}`,exact:true}).click();
    else if(command.type==='useItem'){await openDungeonInventory(page);const label=dungeonContent.items[command.itemId].label;await page.getByRole('combobox',{name:`${label} target`,exact:true}).selectOption(command.heroId);await page.getByRole('button',{name:`Use ${label}`,exact:true}).click();}
-   else if(command.type==='equipItem'){await openDungeonInventory(page);const row=page.locator(`[data-instance-id="${command.instanceId}"]`);await row.locator('select').selectOption(command.heroId);const item=s.ownership.equipment.find(e=>e.instanceId===command.instanceId)!;await row.getByRole('button',{name:`Equip ${dungeonContent.items[item.itemId].label}`,exact:true}).click();}
+   else if(command.type==='equipItem'){await openDungeonInventory(page);const row=page.locator(`[data-instance-id="${command.instanceId}"]`);await row.locator('select').selectOption(command.heroId);const item=s.ownership.equipment.find(e=>e.instanceId===command.instanceId)!;await row.getByRole('button',{name:`Equip ${classGearCatalog[item.itemId].label}`,exact:true}).click();}
    else throw Error('Unexpected preparation command');await page.locator('#dungeon-item-confirm').click();
    await acceptedDungeonSnapshot(page,s);
   }
@@ -2221,7 +2222,7 @@ test('confirmed charm discard frees full capacity without cancelling or duplicat
  const manage=rewards.getByRole('button',{name:'Manage owned items',exact:true});
  const inventory=page.locator('#dungeon-inventory');
  const saved=await page.evaluate(key=>localStorage.getItem(key),DUNGEON_KEYS.primary);
- await expect(rewards).toContainText('Charm inventory is full');
+ await expect(rewards).toContainText('Equipment inventory is full');
  await expect(inventory).toHaveJSProperty('open',false);
  await rewards.getByRole('button',{name:/^Claim /}).first().click();
  await page.locator('#dungeon-item-confirm').click();

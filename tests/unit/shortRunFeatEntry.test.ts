@@ -1,3 +1,4 @@
+import { classGearCatalog } from '../../src/content/items';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { RunItemSession } from '../../src/app/RunItemSession';
 import { transitionRun } from '../../src/domain/run';
@@ -120,4 +121,25 @@ it('keeps loot independent and reopens the current hero from Party before the th
   expect(launch()).toBeNull();
   expect(refocus()).toBe(root.querySelector('h1'));
   unmount();
+});
+
+it('labels worn items by slot when the run catalog supports more than charms', () => {
+  vi.stubGlobal('document',Object.assign(new EventTarget(),{createElement:(tag:string)=>new NodeStub(tag)}));
+  const root = new NodeStub('div'), snapshot = rewardSnapshot();
+  const blade = 'item:training_blade', charm = 'item:warding_charm';
+  const items = { [blade]: classGearCatalog[blade], [charm]: classGearCatalog[charm] };
+  const offer = createRewardOffer(snapshot.items.run, items)!;
+  const session = new RunItemSession({ ...snapshot, items: { ...snapshot.items, offer } }, { ...runContext, items }, null);
+  const dialogs = { element:new NodeStub('dialog'), showChoices:vi.fn<BattleDialogs['showChoices']>(), close:vi.fn() };
+  const unmount = mountRunItems(root as unknown as HTMLElement, session, dialogs as unknown as BattleDialogs);
+  for (const label of ['Claim Training Blade', 'Equip Training Blade']) {
+    const button = [...root.tree()].find(n => n.tag === 'button' && n.textContent === label)!;
+    expect(button.disabled).toBe(false);
+    button.dispatchEvent(new Event('click'));
+    dialogs.showChoices.mock.lastCall![2].find(c => c.id === 'item-confirm')!.run();
+  }
+  const fighter = [...root.tree()].find(n => n.textContent.startsWith('Fighter:'))!;
+  expect(fighter.textContent).toContain('Weapon: Training Blade · Charm: none');
+  unmount();
+  session.dispose();
 });

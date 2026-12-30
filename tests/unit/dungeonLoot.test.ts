@@ -9,10 +9,10 @@ import {
   dungeonOffer, floorMap, readDungeon, settleWonDungeonEncounter, startDungeonBattle, stepDungeon, type DungeonLoot, type DungeonState,
 } from '../../src/domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
-import { neighbors, poiCell } from '../../src/domain/exploration';
+import { neighbors } from '../../src/domain/exploration';
 import { freshRunStats } from '../../src/domain/runStats';
 import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
-import { atCell, atStairApproach, checkedDungeon, dungeonContactApproach, dungeonGroundPileFixture, dungeonGroundVictoryBoundary } from '../helpers/dungeonFixtures';
+import { atCell, atStairApproach, checkedDungeon, contactBattle, dungeonContactApproach, dungeonGroundPileFixture, dungeonGroundVictoryBoundary } from '../helpers/dungeonFixtures';
 
 const step = (state: DungeonState, destination: number) => checkedDungeon(stepDungeon(state, {
   id: state.id, depth: state.depth, revision: state.revision, destination,
@@ -282,10 +282,7 @@ describe('loot by encounter kind (#174)', () => {
     for (let seed = 0; seed < 12; seed++) {
       const { lootTiers: _, ...evenOdds } = freshLocalDungeon(`tiers-${seed}`, seed);
       const [tiered, even] = [freshLocalDungeon(`tiers-${seed}`, seed), evenOdds].map(state => {
-        const floor = currentFloor(state), target = poiCell(floor.exploration.pois[2], floorMap(floor.descriptor).width);
-        const map = floorMap(floor.descriptor), contacts = floor.exploration.pois.map(poi => poiCell(poi, map.width));
-        const origin = neighbors(target, map.width, map.height).find(cell => map.cells[cell] && !contacts.includes(cell))!;
-        const battle = checkedDungeon(startDungeonBattle(atCell(state, origin), target));
+        const battle = contactBattle(state, 2);
         return { battle, won: win(battle) };
       });
       const [drop, old] = [tiered, even].map(({ won }) => currentFloor(won).loot![0]);

@@ -81,14 +81,50 @@ The unpublished ranked v3 ruleset adds seeded material drops and gathering nodes
 
 In new local dungeons, each victory drops one item with odds set by the encounter kind (#174):
 
-| Encounter | Healing Draught | Revive Kit | Warding Charm | Aiming Charm |
-| --- | --- | --- | --- | --- |
-| Normal | 50% | 10% | 20% | 20% |
-| Elite | 30% | 20% | 25% | 25% |
-| Vault | 0% | 30% | 35% | 35% |
-| Guardian | 20% | 40% | 20% | 20% |
+| Encounter | Healing Draught | Revive Kit | Equipment |
+| --- | --- | --- | --- |
+| Normal | 50% | 10% | 40% |
+| Elite | 30% | 20% | 50% |
+| Vault | 0% | 30% | 70% |
+| Guardian | 20% | 40% | 40% |
 
 Dungeons started before this change, feat dungeons and ranked dungeons give all four items equal odds. The save reader recalculates each drop, so changing a number in `src/content/dungeonLootTiers.ts` needs a new table version.
+
+### Class gear
+
+Each hero can wear one weapon, one armor and one charm (#173). An equipment drop is one of the two charms any hero can wear or one of these nine class items, all equally likely:
+
+| Hero | Weapon | Armor | Charm |
+| --- | --- | --- | --- |
+| Fighter | Training Blade (+1 power), Iron Sword (+2 power) | Padded Cuirass (+1 armor class) | Whetstone (+1 power) |
+| Ranger | Practice Bow (+1 accuracy) | Leather Jerkin (+1 armor class) | Trail Kit (+1 movement) |
+| Mage | Apprentice Focus (+1 power) | Traveling Garb (+2 max HP) | – |
+
+Putting on Traveling Garb does not heal. Taking it off can lower current HP. A hero's saved `maxHp` includes the bonus, and the save reader checks it against the worn equipment. Changing `classGearCatalog` needs a new class gear version. Dungeons started before class gear, feat dungeons and ranked dungeons drop only the original items.
+
+### Guardian blessings
+
+Each guardian beaten in a new local dungeon lets the party take one blessing (#174). It costs one consumable, or one piece of equipment nobody is wearing. The offer stays open between fights until it is used.
+
+| Blessing | Effect |
+| --- | --- |
+| Field Medicine | Restore every hero to full HP now, including defeated heroes. Offered only when someone is hurt. |
+| Blessing of Aim | +1 accuracy for every hero |
+| Blessing of Warding | +1 armor class for every hero |
+
+Each blessing can be taken once per run. Dungeons started before this feature, feat dungeons, ranked dungeons and the tutorial have no blessings.
+
+### Scouting, caches and traps
+
+Each floor of a new local dungeon hides up to one item cache and up to two traps (#175). They sit on open tiles away from stairs and starting encounters. Their random stream is separate from maps, battles and loot.
+
+- **Finding them:** the party notices a site when it stands next to it. **Scout floor** shows every site on the current floor. It is free, works once per floor and does not move enemies.
+- **Markers:** `■` is a cache, `▲` is an armed trap and `✓` is a finished site. The scouting notes beside the party list what is known on this floor.
+- **Caches:** stepping on one collects its item: a Healing Draught, a Revive Kit, a Warding Charm or an Aiming Charm. An item that does not fit stays until there is room.
+- **Disarming:** a living Ranger can try to disarm a trap directly next to the party. A d20 roll of 7 or more succeeds. The roll is fixed for each trap, so reloading cannot change it.
+- **Setting one off:** a failed try, or stepping on an armed trap, costs each living hero 2 HP but leaves at least 1. The game asks before stepping onto a known trap, and automatic loot pickup never does.
+
+A trap is finished after one try. Changing where sites appear, what caches hold or how rolls work needs a new `exploration-sites` version. Dungeons started before this feature, feat dungeons, ranked dungeons and the tutorial have no sites.
 
 ### Enemy lessons
 
@@ -140,7 +176,7 @@ and pursuit rules. Older builds cannot admit v7 journeys. A ranked rollout
 requires a separate ranked ruleset that pins v7, with replay support for both
 boards during the transition.
 
-Simple/Legacy 8-bit art is view-local. Art changes, delayed/failed image loading and rotation preserve authoritative state and RNG; unavailable artwork uses Simple fallback. `/map` retains its independent generator/biome/art inspection controls. Dungeon discovery never grants scouting, trap or cache rewards (#175).
+Simple/Legacy 8-bit art is view-local. Art changes, delayed/failed image loading and rotation preserve authoritative state and RNG; unavailable artwork uses Simple fallback. `/map` retains its independent generator/biome/art inspection controls.
 
 `dungeon-seeds-v1` hashes the run seed, positive safe-integer depth, purpose and encounter slot. Floor, battle and reward purposes are separate. No mutable battle RNG is consumed by floor generation, rendering, travel or previews. Floor descriptors retain template/generator/biome versions and the map hash. Battle descriptors retain their own source identity/hash. Changes to rules, RNG, catalog or templates invalidate compatibility rather than silently rerolling saved progress.
 

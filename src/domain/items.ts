@@ -1,6 +1,6 @@
 import { projectProgression } from './progression';
 import { HERO_IDS } from '../content/constants';
-import { ITEM_BOUNDS, isEquipmentSlot, type ItemCatalog, type ItemId, type ItemOwnership, type EquipmentSlot, type ItemDef } from '../content/itemTypes';
+import { EQUIPMENT_SLOTS, ITEM_BOUNDS, isEquipmentSlot, type ItemCatalog, type ItemId, type ItemOwnership, type EquipmentSlot, type ItemDef } from '../content/itemTypes';
 import type { ContentCatalog, HeroId } from '../content/types';
 import { isIntegerIn } from './rng';
 import { HEALING_DRAUGHT_ID, itemCatalog, previousItemCatalog } from '../content/items';
@@ -55,7 +55,7 @@ export function readItemOwnership(input: unknown, runId: string, catalog: ItemCa
   if (typeof runId !== 'string' || runId.length < 1 || runId.length > 64 || /[^A-Za-z0-9-]/.test(runId) ||
     !hasShape(input, ['consumables', 'equipment', 'assignments']) ||
     !isDenseArray(input.consumables, ITEM_BOUNDS.definitions.max) ||
-    !isDenseArray(input.equipment, ITEM_BOUNDS.equipmentInstances.max) || !isDenseArray(input.assignments, HERO_IDS.length)) return invalid;
+    !isDenseArray(input.equipment, ITEM_BOUNDS.equipmentInstances.max) || !isDenseArray(input.assignments, HERO_IDS.length * Object.keys(EQUIPMENT_SLOTS).length)) return invalid;
   const consumables: ItemOwnership['consumables'][number][] = [];
   const equipment: ItemOwnership['equipment'][number][] = [];
   const assignments: ItemOwnership['assignments'][number][] = [];
@@ -75,7 +75,7 @@ export function readItemOwnership(input: unknown, runId: string, catalog: ItemCa
   }
   for (const assignment of input.assignments) {
     if (!hasShape(assignment, ['heroId', 'slot', 'instanceId']) || !heroId(assignment.heroId) || !isEquipmentSlot(assignment.slot) ||
-      typeof assignment.instanceId !== 'string' || assignments.some(a => a.heroId === assignment.heroId || a.instanceId === assignment.instanceId)) return invalid;
+      typeof assignment.instanceId !== 'string' || assignments.some(a => a.heroId === assignment.heroId && a.slot === assignment.slot || a.instanceId === assignment.instanceId)) return invalid;
     const owned = equipment.find(e => e.instanceId === assignment.instanceId), def = owned && catalog[owned.itemId];
     if (!def || def.kind !== 'equipment' || def.slot !== assignment.slot || !def.eligibleHeroes.includes(assignment.heroId)) return invalid;
     assignments.push({ heroId: assignment.heroId, slot: assignment.slot, instanceId: assignment.instanceId });
@@ -83,7 +83,7 @@ export function readItemOwnership(input: unknown, runId: string, catalog: ItemCa
   return { ok: true, ownership: {
     consumables: consumables.sort((a, b) => compare(a.itemId, b.itemId)),
     equipment: equipment.sort((a, b) => compare(a.instanceId, b.instanceId)),
-    assignments: assignments.sort((a, b) => compare(a.heroId, b.heroId)),
+    assignments: assignments.sort((a, b) => compare(a.heroId, b.heroId) || compare(a.slot, b.slot)),
   } };
 }
 
@@ -194,6 +194,25 @@ export function settleDraughts(ownership: ItemOwnership, ledger: DraughtLedger |
   return spent ? spendConsumable(ownership, HEALING_DRAUGHT_ID, spent) : ownership;
 }
 
+function wornEffects(heroId: HeroId, ownership: ItemOwnership, items: ItemCatalog) {
+  return ownership.assignments.filter(a => a.heroId === heroId).flatMap(({ instanceId }) => {
+    const def = items[ownership.equipment.find(e => e.instanceId === instanceId)!.itemId];
+    return def.kind === 'equipment' ? [def.effect] : [];
+  });
+}
+/** Max HP a hero's worn equipment adds. `hero.maxHp` includes it. */
+export const wornMaxHp = (heroId: HeroId, ownership: ItemOwnership, items: ItemCatalog): number =>
+  wornEffects(heroId, ownership, items).reduce((sum, { stat, amount }) => sum + (stat === 'maxHp' ? amount : 0), 0);
+/** Move each hero's max HP with their equipment. Putting gear on never heals; taking it off can lower current HP. */
+export function refitParty(party: RunState['party'], before: ItemOwnership, after: ItemOwnership, items: ItemCatalog): RunState['party'] {
+  return party.map(hero => {
+    const change = wornMaxHp(hero.heroId, after, items) - wornMaxHp(hero.heroId, before, items);
+    if (!change) return hero;
+    const maxHp = hero.maxHp + change;
+    return { ...hero, maxHp, hp: Math.min(hero.hp, maxHp) };
+  });
+}
+
 export function changePreparation(ownership: ItemOwnership, party: RunState['party'], command: Record<string, unknown>,
   _base: ContentCatalog, items: ItemCatalog): { readonly ok: true; readonly party: RunState['party']; readonly ownership: ItemOwnership; readonly events: readonly ItemEvent[] } | ItemFailure {
   const common = ['type', 'runId', 'revision', 'encounterId', 'boundaryId', 'itemRevision'];
@@ -217,9 +236,10 @@ export function changePreparation(ownership: ItemOwnership, party: RunState['par
     if (def.kind !== 'equipment' || def.slot !== command.slot || !preparationItemTarget(def, target, party).ok) return failure('invalidTarget');
     const existing = ownership.assignments.find(a => a.instanceId === instance.instanceId);
     if ((command.type === 'equipItem' && existing) || (command.type === 'unequipItem' && existing?.heroId !== target.heroId)) return failure('invalidTarget');
-    const assignments = ownership.assignments.filter(a => a.heroId !== target.heroId);
+    const assignments = ownership.assignments.filter(a => a.heroId !== target.heroId || a.slot !== def.slot);
     if (command.type === 'equipItem') assignments.push({ heroId: target.heroId, slot: def.slot, instanceId: instance.instanceId });
-    return finish(party, { ...ownership, assignments },
+    const worn = { ...ownership, assignments };
+    return finish(refitParty(party, ownership, worn, items), worn,
       [{ type: command.type === 'equipItem' ? 'itemEquipped' : 'itemUnequipped', instanceId: instance.instanceId, heroId: target.heroId }]);
   }
   return failure('invalidCommand');
@@ -239,12 +259,9 @@ export function projectOwnedCatalog(ownership: ItemOwnership, party: RunState['p
   const heroes = { ...base.heroes };
   for (const id of HERO_IDS) {
     const stats = { ...base.heroes[id].stats };
-    const assignment = ownership.assignments.find(a => a.heroId === id);
-    if (assignment && party.find(h => h.heroId === id)!.hp > 0) {
-      const instance = ownership.equipment.find(e => e.instanceId === assignment.instanceId)!;
-      const def = items[instance.itemId];
-      if (def.kind === 'equipment') stats[def.effect.stat] += def.effect.amount;
-    }
+    // Progression already projected max HP, worn equipment included.
+    if (party.find(h => h.heroId === id)!.hp > 0) for (const { stat, amount } of wornEffects(id, ownership, items))
+      if (stat !== 'maxHp') stats[stat] += amount;
     heroes[id] = { ...base.heroes[id], stats };
   }
   return { ...base, heroes };

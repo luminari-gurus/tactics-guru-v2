@@ -5,7 +5,7 @@ import { availableLessons, dungeonBattle, dungeonBoundary, dungeonItem, freshLoc
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import type { HeroId } from '../../src/content/types';
 import type { LessonId } from '../../src/content/lessons';
-import { atEncounter, checkedDungeon, clearedCompositionDungeon } from '../helpers/dungeonFixtures';
+import { atEncounter, checkedDungeon, clearedCompositionDungeon, withoutLocalRules } from '../helpers/dungeonFixtures';
 
 const FORMATION = 'lesson:formation_fighting', OPENING = 'lesson:exploit_opening';
 const withLessons = (state: DungeonState): DungeonState => ({ ...state, lessons: [] });
@@ -58,7 +58,7 @@ describe('enemy lessons (#641)', () => {
       expect(JSON.parse(saved.text).format).toBe(24);
       expect(decodeDungeon(saved.text)).toEqual({ ok: true, state });
     }
-    const { lessons: _lessons, lootTiers: _tiers, ...plain } = shaman;
+    const plain = withoutLocalRules(shaman);
     const signed = (state: unknown, patch: object = {}) => {
       const saved = encodeDungeon(shaman);
       assert(saved.ok);

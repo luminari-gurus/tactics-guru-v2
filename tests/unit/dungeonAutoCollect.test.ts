@@ -39,6 +39,15 @@ it('completes exactly the ordinary interrupted step, including the same single e
   expect(autoCollectDungeon(automatic, intent)).toEqual({ ok: false, reason: 'staleBoundary' });
 });
 
+it('never walks the party into an armed trap', () => {
+  const { won, intent } = victory();
+  const trapped = (status: 'armed' | 'disarmed'): DungeonState => ({ ...won, floors: won.floors.map(floor =>
+    ({ ...floor, sites: [{ id: 'trap', kind: 'trap', cell: intent.destination, status }] })) });
+  expect(autoCollectDungeon(trapped('armed'), intent)).toEqual({ ok: false, reason: 'trappedLoot' });
+  const stepped = autoCollectDungeon(trapped('disarmed'), intent, 'standard', state => ({ ok: true, state }));
+  expect(stepped.ok).toBe(true);
+});
+
 it('counts one move and awards the unassigned Aiming Charm after the seed 28 victory', () => {
   const { won: victoryState, intent } = victory(28);
   const won = { ...victoryState, stats: freshRunStats('since-upgrade') };

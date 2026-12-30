@@ -1,5 +1,5 @@
 import { HERO_IDS } from './constants.ts';
-import { ITEM_BOUNDS, isEquipmentSlot, type ItemCatalog, type ItemDef, type ItemId } from './itemTypes.ts';
+import { EQUIPMENT_STATS, ITEM_BOUNDS, isEquipmentSlot, type ItemCatalog, type ItemDef, type ItemId } from './itemTypes.ts';
 import { isIntegerIn } from '../domain/rng.ts';
 import { hasShape, isDenseArray, isPlainRecord } from '../domain/validation.ts';
 
@@ -45,8 +45,8 @@ export function validateItems(input: unknown): ItemValidation {
     } else if (value.kind === 'equipment') {
       if (!isEquipmentSlot(value.slot)) fail(`${path}.slot`, 'Expected a supported equipment slot.');
       if (!hasShape(effect, ['kind', 'stat', 'amount']) || effect.kind !== 'statBonus' ||
-        (effect.stat !== 'accuracy' && effect.stat !== 'armorClass') || !isIntegerIn(effect.amount, ITEM_BOUNDS.bonus))
-        fail(`${path}.effect`, 'Expected accuracy/armorClass statBonus amount 1–2.');
+        typeof effect.stat !== 'string' || !Object.hasOwn(EQUIPMENT_STATS, effect.stat) || !isIntegerIn(effect.amount, ITEM_BOUNDS.bonus))
+        fail(`${path}.effect`, 'Expected statBonus of 1–2 to accuracy, armorClass, power, move or maxHp.');
     } else fail(`${path}.kind`, 'Expected consumable or equipment.');
     if (errors.length === before) {
       const item = value as unknown as ItemDef;

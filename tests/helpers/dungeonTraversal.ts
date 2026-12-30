@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import type { DungeonState } from '../../src/domain/dungeon';
 import { encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { neighbors, poiCell } from '../../src/domain/exploration';
-import { clearedDungeonSlots, floorMap } from '../../src/domain/dungeon';
+import { armedTrapAt, clearedDungeonSlots, floorMap } from '../../src/domain/dungeon';
 import { dungeonContactDetour } from './dungeonFixtures';
 import { DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
 // The outcome clip can take up to seven seconds after the final combat animation.
@@ -62,8 +62,8 @@ export async function openDungeonInventory(page: Page) {
   await expect(summary).toBeVisible();
   if (await page.locator('#dungeon-inventory').getAttribute('open') === null) await summary.click();
 }
-export async function confirmDungeonContact(page: Page, touch = false) {
-  const confirm = page.getByRole('dialog', { name: 'Enter encounter?' }).getByRole('button', { name: 'Confirm', exact: true });
+export async function confirmDungeonContact(page: Page, touch = false, title = 'Enter encounter?') {
+  const confirm = page.getByRole('dialog', { name: title }).getByRole('button', { name: 'Confirm', exact: true });
   if (touch) await confirm.tap();
   else await confirm.click();
 }
@@ -112,6 +112,7 @@ export async function walkDungeon(page: Page, target?: number, mode: 'keyboard'|
     else await page.locator(`#dungeon-map [data-cell="${n}"]`).click();
     const contact = live.find(poi => poiCell(poi, width) === n);
     if (contact) await confirmDungeonContact(page, mode === 'touch');
+    else if (armedTrapAt(f, n)) await confirmDungeonContact(page, mode === 'touch', 'Step on the trap?');
     // Encounter contact interrupts the attempted step. Wait for the accepted
     // boundary without treating the destination as a completed exploration move.
     await expect.poll(async () => {

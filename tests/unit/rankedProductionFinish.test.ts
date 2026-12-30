@@ -1,5 +1,4 @@
-import { mkdtempSync, rmSync, statfsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest';
@@ -10,6 +9,7 @@ import { replayProductionFeats } from '../../src/domain/rankedProductionFeatRepl
 import { rankedDungeonCheckpointLimits } from '../../src/server/rankedDungeonVerification';
 import { processProductionFeatFinish, submitProductionFeatFinish } from '../../src/server/leaderboard/productionFeatFinish';
 import { LeaderboardStore } from '../../src/server/leaderboard/store';
+import { temporaryLeaderboardDirectory } from '../helpers/temporaryLeaderboardDirectory';
 import { combat, full, record, window } from '../helpers/rankedEarned';
 import { end } from '../helpers/partyFloorTwo';
 
@@ -38,21 +38,8 @@ it('reaches defeat through the twelfth encounter with eleven earned victories', 
   expect(hashJson(result.dungeon)).toBe(terminalHash);
 });
 
-function temporaryDirectory() {
-  // Match leaderboard-persistence.test.mjs on CI. Keep file-backed SQLite,
-  // WAL and FULL synchronization while avoiding the VM disk's flush latency.
-  const create = (root: string) => mkdtempSync(join(root, 'production-feat-finish-'));
-  if (process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true') {
-    try {
-      const { bavail, bsize } = statfsSync('/dev/shm');
-      if (bavail * bsize >= 64 * 1024 * 1024) return create('/dev/shm');
-    } catch { /* Fall back to the normal temporary directory. */ }
-  }
-  return create(tmpdir());
-}
-
 function database() {
-  const dir = temporaryDirectory();
+  const dir = temporaryLeaderboardDirectory('production-feat-finish-');
   const file = join(dir, 'local.sqlite');
   let store = new LeaderboardStore(file);
   const sql = new DatabaseSync(file);

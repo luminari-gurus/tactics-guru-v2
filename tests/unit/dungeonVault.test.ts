@@ -45,8 +45,8 @@ function win(state: DungeonState, slot: number) {
     ...battle.activeBattle, outcome: 'playerWin',
     units: battle.activeBattle.units.map(unit => unit.side === 'enemy' ? { ...unit, hp: 0 } : unit),
   }));
-  const { id, seed, depth, floors, lootTiers } = adjacent;
-  const world = { id, seed, depth, floors, lootTiers };
+  const { id, seed, depth, floors, lootTiers, classGear } = adjacent;
+  const world = { id, seed, depth, floors, lootTiers, classGear };
   const before = structuredClone(world);
   // An already accepted result projects the same effects without marking the source world active.
   const plan = planDungeonContactVictory(world, { contact, slot });

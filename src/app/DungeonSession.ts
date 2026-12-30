@@ -1,7 +1,9 @@
+import { classGearCatalog } from '../content/items';
+import { SITE_LABELS, TRAP_HARM } from '../domain/explorationSites';
 import { freshDungeonTutorial, tutorialStorage } from './dungeonTutorial';
 import { levelUpFeedback, progressionLabel, type ProgressHero } from '../domain/progression';
 import { BattleSession } from './BattleSession';
-import { stepDungeon, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItemWith, dungeonItem, freshDungeon, freshLocalDungeon, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
+import { currentFloor, discoveredSites, stepDungeon, type DungeonFloor, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItemWith, dungeonItem, freshDungeon, freshLocalDungeon, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeonWithState as encodeDungeon } from '../persistence/playableDungeonSave';
 import { freshClassFeatLedger, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
 import { productionRoster } from '../domain/rankedProductionEncounter';
@@ -15,7 +17,6 @@ import type { RunHistory } from './RunHistory';
 import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, type AcceptedBattle } from '../domain/runStats';
 import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
-import { dungeonContent } from '../content/dungeon';
 import { isPlayableDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { playableDungeonRuleset } from '../domain/rankedDungeonVersions';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
@@ -33,16 +34,30 @@ const playableStep: typeof stepDungeon = (state, command, mode) => {
   return party ? stepProductionWorld(state, party, command, pins) : stepDungeon(state, command, mode);
 };
 
+/** Victory loot and caches in one shape. */
+const groundItems = (floor: DungeonFloor) => [...floor.loot ?? [], ...(floor.sites ?? []).flatMap(site =>
+  site.kind === 'cache' ? [{ id: site.id, cell: site.cell, itemId: site.itemId, remaining: site.status === 'open' ? 1 : 0 }] : [])];
+/** Name sites the party just found, scouted or finished on the floor it acted on. */
+function siteFeedback(before: DungeonState, after: DungeonState) {
+  const old = currentFloor(before), floor = after.floors[before.depth - 1];
+  if (!floor.sites) return '';
+  const known = new Set(discoveredSites(old).map(site => site.id));
+  const found = discoveredSites(floor).filter(site => !known.has(site.id)).map(site => SITE_LABELS[site.status].toLowerCase());
+  const trap = floor.sites.find((site, i) => site.kind === 'trap' && site.status !== old.sites![i].status);
+  return [floor.scouted && !old.scouted && !found.length ? 'Nothing new to find on this floor.' : '',
+    found.length ? `Found: ${found.join(', ')}.` : '',
+    trap ? trap.status === 'disarmed' ? 'Trap disarmed.' : `The trap went off. ${TRAP_HARM}` : ''].filter(Boolean).join(' ');
+}
 /** Describe the accepted transfer, including pickups that accompany a stair step. */
 function pickupFeedback(before: DungeonState, after: DungeonState, cell: number) {
-  const oldLoot = before.floors[before.depth - 1].loot ?? [];
-  const newLoot = after.floors[before.depth - 1].loot ?? [];
+  const oldLoot = groundItems(before.floors[before.depth - 1]);
+  const newLoot = groundItems(after.floors[before.depth - 1]);
   const collected = oldLoot.filter(item => item.cell === cell && item.remaining > 0 &&
     newLoot.some(next => next.id === item.id && next.remaining === 0));
   const left = newLoot.filter(item => item.cell === cell && item.remaining > 0);
   const labels = new Map<string, number>();
   for (const item of collected) {
-    const label = dungeonContent.items[item.itemId].label;
+    const label = classGearCatalog[item.itemId].label;
     labels.set(label, (labels.get(label) ?? 0) + 1);
   }
   const acquired = labels.size ? `Picked up ${[...labels].map(([label, count]) => `${label}${count > 1 ? ` ×${count}` : ''}`).join(', ')}.` : '';
@@ -458,8 +473,8 @@ export class DungeonSession {
       const saved = this.write(candidate.state);
       if (!saved.ok) { if (input) this.ranked?.rewindPending(); this.report(`${preparation ? 'Item choice' : traveling ? 'Travel' : 'Movement'} not published: ${saved.reason}. Current ${preparation ? 'progress' : 'floor'} retained; open Save recovery to retry or export.`); return false; }
     }
-    const feedback = candidate.state.phase === 'battle' ? '' : pickupFeedback(this.current, candidate.state,
-      candidate.state.floors[this.current.depth - 1].position);
+    const feedback = candidate.state.phase === 'battle' ? '' : [siteFeedback(this.current, candidate.state), pickupFeedback(this.current, candidate.state,
+      candidate.state.floors[this.current.depth - 1].position)].filter(Boolean).join(' ');
     const previous = this.current;
     this.battle?.dispose(); this.battle = null; this.current = candidate.state; this.started = true; this.review = null;
     this.progressSaved = this.storage !== null && !this.unsaved;
@@ -586,6 +601,7 @@ export class DungeonSession {
       if (!candidate.ok) {
         this.report('', candidate.reason === 'capacity'
           ? 'Inventory full. Loot remains on the ground; the party has not moved.'
+          : candidate.reason === 'trappedLoot' ? 'Loot remains on the ground, on top of an armed trap.'
           : 'Loot remains on the ground. Automatic movement was canceled.');
         return false;
       }
