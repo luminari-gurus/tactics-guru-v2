@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `114a063d` · Development branch: `work/issue-185-class-stat-progression`
 
-Status: the proposal and the rule are on this branch, switched off. A follow-up on `work/issue-185-2-enable-class-stats` turns it on. **[Class stat progression](../class-stat-progression.md) has the current rules and results. Where this plan differs, that page is right.**
+Status: implemented. **[Class stat progression](../class-stat-progression.md) has the current rules and results. Where this plan differs, that page is right.**
 
 Changes from the plan below:
 

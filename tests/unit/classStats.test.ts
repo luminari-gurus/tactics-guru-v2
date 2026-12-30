@@ -96,6 +96,10 @@ describe('class stats (#185)', () => {
     expect(unitFeedback(session, session.state.units.find(unit => unit.id === shaman.id)!).support).toContain(`Mage #${mage.id} ${preview.savedFaces * 5}%`);
   });
 
+  it('applies to new ordinary dungeons', () => {
+    expect(freshLocalDungeon('class-stats', 4).classStats).toBe(RULE);
+  });
+
   it('leaves dungeons without the rule alone and rejects a wrong or misplaced one', () => {
     const { classStats: _, ...before } = leveled(600), saved = encodeDungeon(before); assert(saved.ok);
     expect(decodeDungeon(saved.text)).toEqual({ ok: true, state: before });

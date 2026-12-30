@@ -288,7 +288,7 @@ export function freshLocalDungeon(id: string, seed: number, startingLayout?: Flo
   // Feat dungeons start here with the older policy. Their saves do not know these rules.
   const local = { ...createDungeon(id, seed, policy, true, startingLayout), victoryRecovery: DUNGEON_VICTORY_RECOVERY } as const;
   return policy !== CURRENT_DUNGEON_ENCOUNTER_POLICY ? local
-    : withExplorationSites({ ...local, lessons: [], lootTiers: DUNGEON_LOOT_TIERS, blessings: [], classGear: DUNGEON_CLASS_GEAR });
+    : withExplorationSites({ ...local, lessons: [], lootTiers: DUNGEON_LOOT_TIERS, blessings: [], classGear: DUNGEON_CLASS_GEAR, classStats: DUNGEON_CLASS_STATS });
 }
 export function dungeonBoundary(s: DungeonState) {
   const slot = dungeonSlot(s), encounterId = `${s.id}:floor:${s.depth}:encounter:${slot}`;

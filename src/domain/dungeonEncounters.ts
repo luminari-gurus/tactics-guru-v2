@@ -280,7 +280,7 @@ export function projectDungeonEnemies(depth: number, kind: EncounterKind, catalo
   for (const id of Object.keys(enemies) as EnemyId[]) {
     const enemy = catalog.enemies[id], stats = { ...enemy.stats };
     for (const field of ['maxHp', 'power', 'accuracy', 'armorClass'] as const) {
-      // Hero leveling adds HP and abilities, but no accuracy or armor class.
+      // These stay fixed as heroes level. Class stat gains (#185) were balanced against fixed enemies.
       if (partyScaled && (field === 'accuracy' || field === 'armorClass')) continue;
       stats[field] = scaleEnemyStat(enemy.stats[field], partyScaled ? expectedLevel : depth, kind, field);
     }

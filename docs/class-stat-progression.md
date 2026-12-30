@@ -1,8 +1,6 @@
 # Class stat progression
 
-Heroes gain attack and Will as they level, at the rates in their D&D 3.5 class tables ([#185](https://github.com/luminari-gurus/tactics-guru-v2/issues/185)). The rule is `class-stats-v1`. Only dungeons saved with it use it, and no dungeon starts with it yet.
-
-**These formulas are a proposal.** Merging the pull request that adds this page approves them.
+Heroes gain attack and Will as they level, at the rates in their D&D 3.5 class tables ([#185](https://github.com/luminari-gurus/tactics-guru-v2/issues/185)). The rule is `class-stats-v1`, and every new ordinary local dungeon uses it. A level-up message names the gains, and the character sheet shows accuracy and Will.
 
 ## The table
 
@@ -75,6 +73,6 @@ A script then played the same dungeons with no gains, half the attack gains, and
 | Mean floor of defeat | 2.8 | 2.9 | 3.4 |
 | Battles won | 6.5 | 6.8 | 8.2 |
 
-Rested parties already win nearly every battle from level 3, with or without the gains. The full table makes heroes hit more often and carries a wounded party a little further. It does not remove the difficulty of a descent, so this proposal uses it unchanged and leaves enemies alone. The script plays worse than a person and finds no equipment, so it compares the options but does not predict real win rates.
+Rested parties already win nearly every battle from level 3, with or without the gains. The full table makes heroes hit more often and carries a wounded party a little further. It does not remove the difficulty of a descent, so the game uses it unchanged and leaves enemies alone. The script plays worse than a person and finds no equipment, so it compares the options but does not predict real win rates.
 
 **The alternative** is half the attack gain (+2 at level 5 for Fighters and Rangers, +1 for the Mage). It feels closer to the current game, but it no longer matches the class tables and barely changed the results above. Choosing it changes only the `accuracy` rows of the table.

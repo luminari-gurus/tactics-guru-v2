@@ -642,7 +642,7 @@ export class DungeonSession {
         this.report(this.message);
         return;
       }
-      const feedback = levelUpFeedback(this.current.party, next.state.party);
+      const feedback = levelUpFeedback(this.current.party, next.state.party, next.state.classStats !== undefined);
       if (session.state.outcome === 'playerWin') {
         const recovery = next.recovery?.map(({ heroId, hp, revived }) => {
           const name = heroId[0].toUpperCase() + heroId.slice(1);
