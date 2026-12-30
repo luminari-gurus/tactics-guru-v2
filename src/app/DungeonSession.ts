@@ -1,8 +1,13 @@
 import { freshDungeonTutorial, tutorialStorage } from './dungeonTutorial';
-import { levelUpFeedback } from '../domain/progression';
+import { levelUpFeedback, progressionLabel, type ProgressHero } from '../domain/progression';
 import { BattleSession } from './BattleSession';
-import { stepDungeon, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
-import { decodeDungeon, encodeDungeon } from '../domain/dungeonSaveEnvelope';
+import { stepDungeon, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItemWith, dungeonItem, freshDungeon, freshLocalDungeon, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
+import { decodeDungeon, encodeDungeonWithState as encodeDungeon } from '../persistence/playableDungeonSave';
+import { freshClassFeatLedger, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
+import { productionRoster } from '../domain/rankedProductionEncounter';
+import { reduceProductionFeats } from '../domain/rankedProductionLedger';
+import { playerFeatPins as pins, type RankedFeatDecision } from '../domain/rankedDungeonProductionFeats';
+import { acceptProductionBattle, advanceProductionWorld, productionBattle, productionLedgers, stepProductionWorld } from '../domain/rankedProductionSave';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
 import { createDungeonStorage, hasSavedDungeonDefeat, sameDungeonSlot, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, type DungeonInspection, type DungeonSlot, type PairedJournalGuard, type serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
 import { dungeonRunRecord, type RunRecord } from '../domain/runRecords';
@@ -11,8 +16,8 @@ import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, ty
 import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
 import { dungeonContent } from '../content/dungeon';
-import { isRankedDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
-import { rankedDungeonRuleset } from '../domain/rankedDungeonVersions';
+import { isPlayableDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
+import { playableDungeonRuleset } from '../domain/rankedDungeonVersions';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
@@ -22,6 +27,11 @@ import { MATERIAL_CATALOG } from '../content/craftingMaterials';
 import type { AccountStorage } from '../persistence/accountStorage';
 import { autoCollectDungeon, victoryAutoCollectIntent, type DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
 import { dungeonEncounterKey, trackDungeonContinued, trackDungeonEncounterResumed, trackDungeonEnded, trackDungeonProgress, trackDungeonStarted, type PickupMode } from './dungeonProgressTelemetry';
+
+const playableStep: typeof stepDungeon = (state, command, mode) => {
+  const party = productionLedgers(state);
+  return party ? stepProductionWorld(state, party, command, pins) : stepDungeon(state, command, mode);
+};
 
 /** Describe the accepted transfer, including pickups that accompany a stair step. */
 function pickupFeedback(before: DungeonState, after: DungeonState, cell: number) {
@@ -137,6 +147,33 @@ export class DungeonSession {
       matches: access => typeof primary === 'string' && !!storage?.matchesRankedPrimary(primary, access),
       clockSaved: () => { primary = storage?.lastSavedText(); },
     });
+  }
+  get hasRankedFeats() { return productionLedgers(this.current) !== null; }
+  describeProgression(hero: ProgressHero) {
+    return progressionLabel(hero, this.hasRankedFeats ? CLASS_FEAT_XP_THRESHOLDS : undefined);
+  }
+  get rankedFeatParty() {
+    if (this.disposed || !this.started || !this.savesProgress || this.hasUnsavedProgress || this.expectedBackup ||
+        this.phase !== 'ready' || !this.ranked?.canChooseFeat(this.current) ||
+        !this.storage?.matchesRankedPrimary(this.expectedPrimary)) return null;
+    return productionLedgers(this.current);
+  }
+  chooseRankedFeat(id: string, revision: number, decision: RankedFeatDecision) {
+    return this.mutate(() => {
+      const party = this.rankedFeatParty;
+      if (!party || id !== this.current.id || revision !== this.current.revision) return 'stale';
+      const next = reduceProductionFeats(party, decision);
+      const roster = next && productionRoster(this.current, next, pins);
+      if (!roster) return 'stale';
+      // Replay decisions update the roster without moving the spatial cursor.
+      const state = { ...this.current, party: roster };
+      this.ranked!.record(decision);
+      if (!this.write(state).ok) { this.ranked!.rewindPending(); return 'uncertain'; }
+      this.current = state;
+      this.review = null;
+      this.report('Dungeon saved on this device');
+      return 'saved';
+    }, 'refused' as const);
   }
   get issuedFeatPolicy() {
     if (this.disposed || !this.started || !this.savesProgress || this.hasUnsavedProgress || this.expectedBackup ||
@@ -529,7 +566,7 @@ export class DungeonSession {
   private stepNow(command: ExplorationCommand) {
     if (this.disposed || this.tutorialComplete || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
     const source = this.storage && !this.current.stats ? { ...this.current, stats: freshRunStats('since-upgrade') } : this.current;
-    const candidate = stepDungeon(source, command, this.mode);
+    const candidate = playableStep(source, command, this.mode);
     const input = { type: 'walk', destination: command.destination } as const;
     if (candidate.ok && this.capturePlaytime()) return this.publishSpatial({ ...candidate,
       state: { ...candidate.state, stats: { ...candidate.state.stats!, activeMs: this.current.stats!.activeMs } } }, input);
@@ -545,7 +582,7 @@ export class DungeonSession {
         return false;
       }
       const source = this.storage && !this.current.stats ? { ...this.current, stats: freshRunStats('since-upgrade') } : this.current;
-      const candidate = autoCollectDungeon(source, intent, this.mode);
+      const candidate = autoCollectDungeon(source, intent, this.mode, playableStep);
       if (!candidate.ok) {
         this.report('', candidate.reason === 'capacity'
           ? 'Inventory full. Loot remains on the ground; the party has not moved.'
@@ -570,13 +607,18 @@ export class DungeonSession {
       if (!this.publishSpatial(startDungeonBattle(this.current))) return null;
     }
     if (this.current.phase !== 'battle' || !this.current.activeBattle) return null;
-    const entry = this.snapshot, source = dungeonBattle(entry); if (!source) { reportDungeonFailure('encounter_start', this.current.phase); return null; }
+    const entry = this.snapshot, party = productionLedgers(entry);
+    const projected = party && productionBattle(entry, party, pins);
+    const source = party ? projected : dungeonBattle(entry);
+    if (!source) { reportDungeonFailure('encounter_start', this.current.phase); return null; }
     this.victoryNotice = '';
     let session: BattleSession;
     const accepted = (_state?: BattleState, batch?: AcceptedBattle, decision?: ReplayCommand) => {
       if (this.disposed || this.battle !== session || this.current.phase !== 'battle') return;
       this.capturePlaytime(session.state.outcome === 'ongoing' ? undefined : false);
-      const next = acceptDungeonBattle(this.current, session.state);
+      const next: ReturnType<typeof acceptDungeonBattle> = projected && party
+        ? acceptProductionBattle(this.current, session.state, projected, party, pins)
+        : acceptDungeonBattle(this.current, session.state);
       if (!next.ok) {
         reportDungeonFailure('run_boundary', this.current.phase);
         session.dispose();
@@ -624,7 +666,8 @@ export class DungeonSession {
   }
   private dispatchNow(command: DungeonItemCommand) {
     if (this.disposed || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
-    const next = dungeonItem(this.current, command);
+    const party = productionLedgers(this.current);
+    const next = party ? dungeonItemWith(this.current, command, advanceProductionWorld(party, pins)) : dungeonItem(this.current, command);
     if (!next.ok) { this.report(`Choice refused: ${next.reason}. Nothing changed.`); return false; }
     // Replay supplies fresh boundary identifiers before dispatching the same item choice.
     const { runId, revision, itemRevision, encounterId, boundaryId, ...choice } = { ...command, ...dungeonBoundary(this.current) };
@@ -840,12 +883,17 @@ export class DungeonSession {
     startingLayout?: FloorDescriptor['generator']) {
     if (!this.storage || this.disposed || review !== this.review || id === this.current.id) return false;
     if (this.mode === 'tutorial' ? !!admission : !admission && seed === this.current.seed) return false;
-    if (admission && !isRankedDungeonAdmission(admission, admission.playerId)) {
+    if (admission && !isPlayableDungeonAdmission(admission, admission.playerId)) {
       this.report('The ranked admission has an unsupported ruleset.');
       return false;
     }
-    const next = this.mode === 'tutorial' ? freshDungeonTutorial(id)
-      : admission ? freshRankedDungeon(id, seed, rankedDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
+    let next = this.mode === 'tutorial' ? freshDungeonTutorial(id)
+      : admission ? freshRankedDungeon(id, seed, playableDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
+    if (admission?.rulesetId === pins.id) {
+      const party = productionRoster(next, next.party.map(hero => freshClassFeatLedger(hero.heroId)), pins);
+      if (!party) return false;
+      next = { ...next, party };
+    }
     if (admission && !this.ranked?.begin(admission, next)) {
       reportDungeonFailure('save_reset', this.current.phase, 'unavailable');
       this.report('Ranked replay storage is unavailable.');

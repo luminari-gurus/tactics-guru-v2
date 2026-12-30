@@ -1,5 +1,5 @@
 import type { RankedDungeonAttempt } from './rankedDungeon';
-import { rankedDungeonRuleset, type rankedDungeonV3 } from './rankedDungeonVersions.ts';
+import { playableDungeonRuleset, rankedDungeonRuleset, type rankedDungeonV3 } from './rankedDungeonVersions.ts';
 import type { RankedDungeonReplayInput } from './rankedDungeonReplay';
 import { isPlainRecord } from './validation.ts';
 
@@ -35,6 +35,13 @@ export const rankedIdPattern = /^[a-f0-9-]{36}$/;
 
 export function isRankedDungeonAdmission(data: unknown, owner: string): data is RankedDungeonAdmission {
   return isPlainRecord(data) && matchesIssuedDungeon(data, owner, rankedDungeonRuleset(data.rulesetId));
+}
+
+export function isPlayableDungeonAdmission(data: unknown, owner: string): data is RankedDungeonAdmission {
+  if (!isPlainRecord(data) || !matchesIssuedDungeon(data, owner, playableDungeonRuleset(data.rulesetId))) return false;
+  if (rankedDungeonRuleset(data.rulesetId)) return true;
+  const { opensAt, closesAt, finishBy } = data.ruleset;
+  return opensAt <= data.createdAt && data.createdAt < closesAt && closesAt <= finishBy;
 }
 
 type IssuedPins = Omit<RankedDungeonAdmission['ruleset'], 'opensAt' | 'closesAt' | 'finishBy'>;

@@ -2,22 +2,23 @@ import { CLASS_FEAT_CANDIDATE_VERSION, CLASS_FEAT_TIERS, classFeatCandidates } f
 import { HERO_IDS } from '../content/constants';
 import { dungeonIdentity } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
-import { CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID } from './classFeatL10PlaytestProjection';
+import { selectedMechanicsVersion, CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID } from './classFeatL10PlaytestProjection';
 import { L10_OFFER_CEILING, qualifiedL10Ids } from './classFeatL10Qualification';
 import { CLASS_FEAT_MAX_XP, CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS } from './classFeatProgression';
 import { RNG_VERSION, RULES_VERSION } from './constants';
 import { hashJson } from './contentIdentity';
-import { rankedDungeonProductionFeats as pins } from './rankedDungeonProductionFeats';
+import { rankedDungeonProductionFeats as pins, playerFeatPins, rankedOfferIds, type Pins } from './rankedDungeonProductionFeats';
 
-const progression = hashJson({
+const progressionFor = (ids: readonly string[], ceiling: number) => hashJson({
   version: CLASS_FEAT_PROGRESSION_VERSION, thresholds: CLASS_FEAT_XP_THRESHOLDS, maxXp: CLASS_FEAT_MAX_XP,
   awards: HERO_PROGRESSION.awards, hpPerLevel: HERO_PROGRESSION.hpPerLevel, heroes: HERO_IDS,
-  candidates: CLASS_FEAT_CANDIDATE_VERSION, ceiling: L10_OFFER_CEILING,
-  tiers: CLASS_FEAT_TIERS.filter(tier => tier <= L10_OFFER_CEILING),
-  options: classFeatCandidates.filter(candidate => qualifiedL10Ids.some(id => id === candidate.id))
+  candidates: CLASS_FEAT_CANDIDATE_VERSION, ceiling,
+  tiers: CLASS_FEAT_TIERS.filter(tier => tier <= ceiling),
+  options: classFeatCandidates.filter(candidate => ids.includes(candidate.id))
     .map(({ id, heroId, tier }) => ({ id, heroId, tier })),
 });
 
+const progression = progressionFor(qualifiedL10Ids, L10_OFFER_CEILING);
 const built = {
   rules: RULES_VERSION, rng: RNG_VERSION, content: hashJson({ dungeonIdentity, progression: HERO_PROGRESSION }),
   mechanics: CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID, progression,
@@ -31,3 +32,11 @@ export const productionFeatVersions = Object.freeze({
 export const productionBuildMatches = Object.entries(productionFeatVersions).every(
   ([key, pin]) => built[key as keyof typeof built] === pin,
 );
+
+const playerMechanics = selectedMechanicsVersion(rankedOfferIds);
+const playerProgression = progressionFor(rankedOfferIds, playerFeatPins.offerThrough);
+export function matchesFeatBuild(policy: Pins) {
+  return policy === pins ? productionBuildMatches :
+    policy === playerFeatPins && policy.mechanicsVersion === playerMechanics && policy.progressionVersion === playerProgression &&
+    policy.rulesVersion === built.rules && policy.rngVersion === built.rng && policy.contentVersion === built.content;
+}

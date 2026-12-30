@@ -40,6 +40,7 @@ import { mountBattleLayout } from '../ui/battleLayout';
 import { diagnosticsSnapshot } from '../diagnostics/browser';
 import { observeActivePlaytime } from './ActivePlaytime';
 import { readAutoCollectLootPreference } from '../ui/autoCollectLootPreference';
+import { rankedDungeonFeatPicker } from './rankedDungeonFeatPicker';
 import { readDungeonStartingLayout } from '../ui/dungeonStartingLayoutPreference';
 import { dismissClassGuidanceTip, watchClassGuidancePreferences } from '../ui/classGuidancePreferences';
 import type { ClassGuidanceRun } from '../ui/classGuidance';
@@ -97,6 +98,7 @@ const dialogs=new BattleDialogs(()=>{
  if(!playing||reviewing)cancelAutomaticStep();
  playtime?.pause();host?.modalTransition();queueMicrotask(()=>{syncMusic();playtime?.sync();deferredStart?.();});
 },()=>requestNew(),()=>screen.querySelector<HTMLElement>('h1')?.focus());
+const featPicker = ranked ? rankedDungeonFeatPicker(session, dialogs) : undefined;
 const playtime=storage?observeActivePlaytime(active=>session.setPlaytimeActive(active),()=>live&&!session.tutorialComplete&&!reviewing&&!startup&&!loading&&!loadError&&!replacing&&!dialogs.open&&(playing?container.dataset.ready==='true'&&host?.session.state.outcome==='ongoing':session.phase==='ready'),async()=>await pauseForReview() && confirmMenuDeparture(()=>!startup&&session.hasUnsavedProgress,recovery)):null;
 async function pauseForReview() {
  cancelAutomaticStep();
@@ -283,7 +285,7 @@ function render(){
   renderDungeon(screen,state,session,dialogs,{
    start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined,
    materials:ordinary?openMaterials:undefined,
-  },cache,mapView,explorationTools);
+  },cache,mapView,explorationTools,session.hasRankedFeats ? featPicker : undefined);
   if(loadError){
    const error=el('p',storage?'Could not load the encounter. Reload the page to try again, or open Save recovery.':'Could not load the encounter. Reload the page to try again, or start a new dungeon.');
    error.id='dungeon-load-error';error.tabIndex=-1;error.setAttribute('role','alert');

@@ -24,7 +24,9 @@ export default defineConfig({
     { name: 'landscape-webkit', grepInvert: omitRadial, testIgnore: redundantHasteProfiles, use: { ...devices['iPhone 13'], viewport: { width: 844, height: 390 } } },
   ],
   webServer: {
-    command: 'npm run dev -- --port 4179 --strictPort',
+    command: process.env.RANKED_PRODUCTION_WITNESS === '1'
+      ? 'npx vite build && npx vite preview --host 127.0.0.1 --port 4179 --strictPort'
+      : 'npm run dev -- --port 4179 --strictPort',
     url: 'http://127.0.0.1:4179', reuseExistingServer: false,
     env: {
       VITE_LEADERBOARD_API_ORIGIN: 'https://api.example.com',

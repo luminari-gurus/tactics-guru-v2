@@ -44,7 +44,7 @@ if (settle) ranked.connectIssuedFinishTestOnly(issuedFinishOutbox,
   PlayerAccount.prototype.rankedDungeonFinish.bind({ request: fixtureRequest }));
 ranked.admitIssuedFeatsTestOnly(issuedRankedDungeonFeats, replayIssuedFeatJournal);
 class IssuedSession extends DungeonSession {
-  describeProgression(hero: ProgressHero) {
+  override describeProgression(hero: ProgressHero) {
     const learned = [...progressHero(hero.heroId, 0, hero.hp, dungeonContent.catalog).learned];
     for (const id of this.issuedCandidates) {
       const action = issuedFeatAction(id);
