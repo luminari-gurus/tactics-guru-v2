@@ -1,113 +1,129 @@
-# Issue #928 — Restore reliable PR verification within the existing time budget
+# Issue #892 — Keep rare gear between runs
 
-[Issue #928](https://github.com/luminari-gurus/tactics-guru-v2/issues/928) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/928#issuecomment-8011359884) · [Build-time background](build-times.md) · [Previous handoff (#758)](issue-758-dungeon-revive-kit-copy-plan.md)
+[Issue #892](https://github.com/luminari-gurus/tactics-guru-v2/issues/892) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/892#issuecomment-8232166522) · [Receipt rules](../crafting-pickup-receipts.md) · [Previous handoff (#928)](issue-928-reuse-encounter-geometry-plan.md)
 
-Assignee: `moshehbenavraham` · Planning base: `17f6fd93c72e7a28ea65291aa607c7f8e3adf4ee` · Development branch: `work/issue-928-reuse-encounter-geometry`
+Assignee: `moshehbenavraham` · Planning base: `114a063d` · Development branch: `work/issue-892-kept-gear-stash`
 
-Status: two causes found, both fixed.
+Status: planned, not implemented. The first PR renames this file to `issue-892-kept-gear-stash-plan.md`.
 
-- **Slow browser start:** merged in [PR #949](https://github.com/luminari-gurus/tactics-guru-v2/pull/949) on Dec 23.
-- **Slow units:** in [PR #948](https://github.com/luminari-gurus/tactics-guru-v2/pull/948), with #949 merged into it. Its description records the check on its final commit.
+**Crafting is listed as paused** in the 29 December checkpoint on #721. PRs 1 and 2 change nothing for players. **PR 3 turns the stash on and must wait until the pause is confirmed lifted.**
 
-Remaining: review and merge #948, which completes #928. Nothing else is planned here.
-
-Working checkout: `~/projects/tactics-guru-928` in WSL (a native clone, much faster than the OneDrive mount). Specs: [`issue-928-reuse-encounter-geometry`](../../openspec/changes/issue-928-reuse-encounter-geometry/proposal.md) and [`issue-928-bundle-before-units`](../../openspec/changes/issue-928-bundle-before-units/proposal.md).
+**Depends on #890, PRs 1 and 2** (branch `work/issue-890-player-gathering`), for closing a dungeon and for storing crafting rules in current dungeon saves.
 
 ## Outcome
 
-`npm run verify:pr` finishes well inside its existing eight-minute budget again, with every current assertion, isolation boundary, required check and time limit unchanged.
+Rare, Epic and Legendary gear survives the end of a local dungeon in an account stash. A later dungeon can borrow it, within the usual limit of six items. No crash, retry or old tab can lose a piece or produce a second one.
 
-## Cause of the slow units
+## Non-goals
 
-The `units` stage grew. The other stages did not, apart from run-to-run variation.
+- New sources of Rare+ gear. Found gear stays Common, so until #893 adds crafting only test fixtures have any.
+- Equipping borrowed gear automatically.
+- Signed-in and ranked stashes. #899 owns those.
+- Consumables, which always end with the run.
 
-| Passing run | Units | Leaderboard | Journeys | Gate total (limit 480s) |
-| --- | --- | --- | --- | --- |
-| [51050741213](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51050741213), Dec 22 11:54 UTC | 229s | 56s | 40s | 282s |
-| [51329811526](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51329811526), Dec 23 12:16 UTC | 398s | 56s | 40s | 451s |
-| [51453153711](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51453153711), #922, now on main | 393s | 81s | 55s | 461s |
+## What the code allows today
 
-- Between the first two runs, summed test-file time rose from 781s to 1,340s across four workers. Essentially all of it is in the ranked Dungeon replay tests; other files moved by about a second or less.
-- CPU profiles of three slow cases (replacement, victory, v1 replay) spend 62–64% of their time in `resolveDungeonEncounterGeometry`. Every accepted battle command calls `readDungeon`, which rebuilds the battle, which generates and fully validates the same battlefield again.
-- For a given battle seed and encounter selection the result never changes, and the returned map and descriptor are already frozen. The new tests replay many more commands, so they exposed the repeated work. Live battles and the replay worker use the same path.
+- `src/content/gearRarity.ts` has the five tiers and `keepsAcrossRuns`. Owned equipment can carry a rarity.
+- A dungeon can track rarity (`gearRarity`), but `encodeDungeonWithState` refuses to save one, and the reader accepts only Common gear with a reward, loot or cache ID.
+- The stash itself is a test fixture, `tests/helpers/accountGearStashFixture.ts`. It can deposit but cannot lend, and keeps every deposit record forever.
+- A run can end in three ways: End Run, defeat, and New Game replacing it. `endRun` runs synchronously, while account writes are asynchronous.
+- End Run already solves a similar problem for run history. Its permanent marker carries the run record until history has stored it.
 
-## Implementation in #948
+## Design
 
-Two files.
+### 1. A run leaves its gear in the closed key
 
-1. [`src/domain/dungeon.ts`](../../src/domain/dungeon.ts): in `resolveDungeonEncounterGeometry`, remember the last successful `resolveBattlefield` result, keyed by `canonical({ seed: battleSeed, selection })` (with one entry, hashing the key adds work and saves nothing). The content catalog is derived from the selection, so the key covers every input. Keep everything after it running on each call: the `sameBattlefield` comparison with the saved descriptor, the enemy projection and the living-hero spawn filter. Do not remember failures.
-2. [`tests/unit/dungeonEncounterGeometry.test.ts`](../../tests/unit/dungeonEncounterGeometry.test.ts): extend the existing cases. Repeated queries for one encounter resolve once; a different seed or slot resolves again. With the result already remembered, a tampered `mapHash` still returns null and a changed party still changes the hero spawns.
+#890 adds a permanent "account closed" key for each finished dungeon. Here that key also lists the Rare+ gear the party held.
 
-## Ablation
+It is written just before the write that ends the run: the End Run marker, the defeat save, or the replacement save. By then every check that could refuse the ending has passed. One key write both closes the dungeon and records its gear, so there is no gap between the two and `endRun` stays synchronous.
 
-- **Kept:** one remembered result. Only one battle is active at a time, and a prototype with a single entry performed like one with a 16-entry cache, so there is no eviction policy, capacity setting or new module.
-- **Dropped:** caching at the other two `resolveBattlefield` calls. Floor creation runs once per floor, and save admission already skips repeats through `admittedEncounters`.
-- **Dropped:** rewriting `routeDistances`. It is the hottest function, but enemy AI depends on its ordering and the repeated calls are the actual problem.
-- **Dropped:** sharing prepared fixtures between test files, or cutting replays from the tests. Both weaken isolation or assertions and leave the repeated work in the app and replay worker.
-- **Rejected by the issue:** more workers, a longer budget, retries, or moving tests out of the gate.
+If the final write then fails, the dungeon can still be played, but it can no longer add to the account. Its gear is already safe.
 
-**Non-goals:** the draft diagnostic in #930, the mobile fixture layout in #945, runner checkout and network delays, save formats, ranked rulesets, and any gameplay change.
+### 2. The account collects it
+
+When an account is available (on load, and after a run ends), for each closed key with gear:
+
+1. In one account write, add the gear to the stash and note the dungeon's ID.
+2. Clear the gear from the key.
+3. On a later write, forget the ID once its key is clear.
+
+A retry after step 1 sees the ID and adds nothing. If the account cannot be written, for any reason including size, the gear waits in the key.
+
+### 3. Borrowing
+
+Each stash item has a short ID that is never reused, and is either at home or lent to one dungeon.
+
+1. The account marks the item as lent to this dungeon.
+2. The dungeon save gains it as `stash:<id>`, with its rarity.
+
+After a crash between these steps, the item is still lent to this dungeon and can be taken again.
+
+**When the dungeon closes, everything lent to it is home again.** The run cannot lose borrowed gear, so discarding it is shown as "Return to stash". Only gear that did not come from the stash is deposited, so nothing is counted twice, and a hand-edited save cannot invent a stash item.
+
+### 4. Saves
+
+- Format 24 accepts `gearRarity` beside the local rules, in the way #890 adds materials. Existing saves keep their exact identity.
+- The reader accepts `stash:<id>` only in a dungeon that tracks rarity, and only for Rare or better. Reward, loot and cache gear must still be Common.
+- The account takes the next free format. Its size limit rises to the fixture's 400,000 characters. The game sets no stash limit.
+
+## Ablation decisions
+
+| Part | Decision | Reason |
+| --- | --- | --- |
+| Gear carried by the closed key | Keep | One write closes the run and saves the gear |
+| Deposit before ending the run (the earlier plan on this issue) | Drop | It makes End Run asynchronous, and a crash in between leaves a live run whose gear is already deposited |
+| Permanent deposit records | Simplify | An ID is kept only until its key is clear |
+| Borrowed gear always comes home | Keep | Removes the need to tell a crash from a discard |
+| Stash-full handling | Drop | Decided on the issue: the stash is unbounded |
+| Sorting, filters, a stash screen | Drop | A short list in the existing inventory view is enough until there is gear to sort |
+| The fixture stash | Drop in PR 1 | Real code and tests replace it |
+
+## Incremental PRs
+
+### PR 1 — Stash and delivery (`Refs #892`)
+
+- `src/domain/accountInventory.ts`, `src/persistence/accountStorage.ts`: stash items, lending, and delivery.
+- `src/persistence/dungeonStorage.ts`: write the gear list at the three endings.
+- `docs/crafting-pickup-receipts.md`: replace the section on the disposable stash.
+
+```bash
+npx vitest run tests/unit/accountGearStash.test.ts tests/unit/accountInventory.test.ts tests/unit/accountStorage.test.ts tests/unit/accountPickupReceipts.test.ts tests/unit/dungeonMaterialPickup.test.ts && npm run typecheck
+```
+
+### PR 2 — Rarity in saves, and borrowing
+
+- `src/domain/dungeon.ts`, `src/domain/dungeonSaveEnvelope.ts`: save and read rarity and stash items.
+- `src/app/DungeonSession.ts`: borrow, using the same lock order as material pickup.
+
+```bash
+npx vitest run tests/unit/dungeon.test.ts tests/unit/dungeonLoot.test.ts tests/unit/accountGearStash.test.ts tests/unit/rankedDungeonReplay.test.ts tests/unit/rankedDungeonReplayV2.test.ts tests/unit/rankedDungeonV3.test.ts && npm run typecheck
+```
+
+### PR 3 — Show it and turn it on (`Closes #892`, after the pause is lifted)
+
+- `src/ui/dungeon.ts`: rarity on gear, "Take from stash" with the reason when six items are held, and "Return to stash".
+- `freshLocalDungeon` tracks rarity for signed-out players. The stash section stays hidden while the stash is empty.
+- One browser journey with a stash seeded in storage: borrow, reload, end the run, and borrow again in a new dungeon.
+
+```bash
+npm run build && npm run test:regression -- tests/dungeon-loot.spec.ts tests/dungeon-end-run.spec.ts
+```
 
 ## Proof
 
-A throwaway prototype on the planning base, not committed, passed its 43 selected tests and the domain typecheck. Local file times, with the baseline and prototype measured in separate runs:
-
-| Test file | Baseline | Prototype |
-| --- | --- | --- |
-| `rankedDungeonChoices` | 57.5s | 19.1s |
-| `rankedDungeonVictory` | 51.6s | 16.5s |
-| `rankedDungeonV3` | 46.5s | 17.0s |
-
-### Result
-
-[Run 51457125559](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51457125559) passed for PR head `55c7a61f` (tested as GitHub's merge commit `12537279`) on the same runner in **283s**, against 461s for run 51453153711. The next hosted run, [51458463303](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51458463303), had the same unit time (228s) but failed in the browser journeys. The next section covers that failure and its fix.
-
-| Stage or file | Before | After |
-| --- | --- | --- |
-| Units | 394s | 225s |
-| Leaderboard | 81s | 39s |
-| Journeys | 55s | 46s |
-| `rankedDungeonReplacement` | 132s | 39s |
-| `rankedDungeonDefeat` | 108s | 31s |
-| `rankedDungeonRecovery` | 97s | 29s |
-| `rankedDungeonReplay` | 75s | 20s |
-| `rankedDungeonChoices` | 72s | 20s |
-
-Summed test-file time fell from 1353s to 789s. All 2,731 baseline tests still ran and passed, plus one new case. The local gate passed at the same commit in 166s on a different machine.
-
-### Checks
-
-1. Focused: `npx vitest run tests/unit/dungeonEncounterGeometry.test.ts tests/unit/dungeon.test.ts tests/unit/dungeonBattle.test.ts tests/unit/rankedDungeon`. The pinned replay state hashes must not change.
-   Done: 344 tests in 17 files passed (this list plus `dungeonEncounters.test.ts`), with both typecheck scopes and lint. The new reuse case failed before the change.
-2. Aggregate: `npm run verify:pr`, which covers all units, the leaderboard and replay worker, both TypeScript scopes, builds and the five core journeys.
-3. Hosted: one complete exact-head `PR verification` run under the ordinary gate. Compare its stages and per-file times with run 51453153711, confirm that no existing test was removed or skipped, and post the comparison on #928.
-
-| Acceptance criterion | Covered by |
+| Criterion | Evidence |
 | --- | --- |
-| Identify avoidable overhead using comparable timings | Cause and Result above |
-| Preserve assertions, isolation, checks and budgets | #948 leaves the gate alone. #949 only moves one stage earlier; its order test was updated to match |
-| Complete exact-head verification before merging #906 | Already met: [run 50350017113](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/50350017113) passed at `235f7350`, and #906 merged on Dec 18. The PR adds a fresh run. |
+| Explicit rarity; unknown tiers rejected | PR 2 reader tests |
+| Rare+ reaches a new dungeon; Common does not | PR 1 and 2, through each of the three endings |
+| Consumables never reach the account | PR 1 ends a run holding both |
+| Refusals are explicit and nothing is deleted | PR 2 borrows with six items held; PR 1 makes the account write fail and delivers later |
+| Never lost or duplicated | PR 1 and 2 interrupt after every write, then retry from the same tab, an old tab and the backup slot |
+| Old saves load; ranked v1 and v2 unchanged | Existing save and replay tests, unedited |
+| Testing routes never touch the stash | PR 3 browser check of the account keys |
+| Ranked stash captured for replay | Moves to #899, which owns the signed-in stash. PR 3 records this on both issues before closing |
 
-## The browser journey timeouts (fixed in #949)
+## Decisions for the owner
 
-The first browser journey sometimes ran out of time: `Core graphics setup exceeded 15000ms` in [51458463303](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51458463303) and [50142089065](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/50142089065), and the 30s test limit in [51450376821](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51450376821).
-
-**Cause.** `bundle` copies `public/` into `dist/`, about 460 MB, in roughly a second. The runner's disk then takes about 16s to finish that write, and anything that needs the disk waits. The journeys started inside that window.
-
-- [51460249422](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51460249422) sampled the runner every 250ms and failed this way. Chromium's first WebGL context waited 15.1s, 14.6s of it with everything blocked on disk. Nothing was read, memory was free and the graphics process used no CPU.
-- Across 50 earlier gate runs, the first WebGL start took under 3s (18 runs) or at least 9s (32 runs), never in between. In 17 of the 18 fast runs the same delay had already hit `bundle` or the start of the journeys stage.
-
-**Fix.** `bundle` runs directly after `tooling`, so the write drains during the units. No stage, assertion, time limit, budget or retry setting changed.
-
-| | Before, [51460249422](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51460249422) | #949 on main, [51462438975](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51462438975) | Both fixes, [51462442873](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51462442873) |
-| --- | --- | --- | --- |
-| Result | failed | passed | passed |
-| First desktop WebGL start | over 15s | 1.5s | 1.2s |
-| Desktop resume journey (limit 30s) | failed | 13.8s | 13.5s |
-| Journeys stage | 44s | 33s | 32s |
-| Time blocked on disk during journeys | 25s | not sampled | 5s |
-| Gate total (limit 480s) | failed | 438s | 270s |
-
-**Considered and dropped:** a separate step that waits for the disk (adds about 16s to every run), linking instead of copying `public/` (changes the build under test), a browser warm-up step, and longer limits or retries.
-
-**If it comes back:** the runner's disk is still slow to finish large writes, so look for a new stage that writes a lot shortly before the journeys. `graphics-setup.json` in the run artifacts shows the WebGL start time.
+1. **Is crafting still paused,** and does that cover PRs 1 and 2?
+2. **When can gear be borrowed?** The plan allows it whenever the party is exploring. The stricter choice is only before the first step.
+3. **Discarding borrowed gear** returns it to the stash. The alternative is to destroy it, as with other gear.
