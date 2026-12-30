@@ -719,7 +719,8 @@ for(const {saved,autoCollect,title} of [
   }
   const collected=await snapshot(page),collectedFloor=collected.floors[0];
   expect(collectedFloor.position).toBe(entry.contact);
-  expect(collectedFloor.loot!.find(item=>item.id===reward.id)).toEqual({...reward,remaining:0});
+  expect(collectedFloor.loot!.find(item=>item.id===reward.id)).toEqual({...reward,remaining:0,
+   ...(reward.materials&&{materials:reward.materials.map(material=>({...material,remaining:0}))})});
   // Cleared floors have no enemy update; earlier pickups advance the ordinary enemy tick once.
   expect(collectedFloor.exploration.movement!.step).toBe(entryFloor.exploration.movement!.step+(slot<2?1:0));
   expect(collected.party).toEqual(finished.party);expect(collected.ownership.assignments).toEqual(finished.ownership.assignments);
