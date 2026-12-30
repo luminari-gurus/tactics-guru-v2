@@ -4,7 +4,9 @@
 
 Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-178-board-rotation`
 
-Status: review done from code and measurements; not yet checked in a browser. No code has been written.
+Status: implemented. The browser confirmed the gap on Forest Ruins, and the terrain fade closes it. The decision is recorded in [Battle foundation](../battle-foundation.md#board-rotation-stays-deferred-178).
+
+**Correction made while building.** The probe below counts a tile as hidden when its centre is covered. Most of those tiles are still more than half visible, so fading terrain for all of them would be distracting. The shipped rule fades terrain only for a tile whose middle is fully covered: 6 tiles on 2 of 456 distinct boards, both authored forest maps that many runs use.
 
 ## Recommendation
 

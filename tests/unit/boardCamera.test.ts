@@ -82,6 +82,7 @@ it('fades raised sandstone over a living unit and restores opacity when it moves
   const setAlpha = vi.fn();
   Object.assign(renderer, {
     raisedTerrain: [],
+    hidingTerrain: new Map(),
     landmarks: [{ tile: { ...tile(3, 3, 1), desertLandmark: 'sandstone' }, image: { setAlpha } }],
     byCell: new Map([['1,2', tile(1, 2)], ['2,2', tile(2, 2)]]),
     images: new Map([[unit.id, {
