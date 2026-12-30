@@ -207,6 +207,21 @@ describe('traps (#175)', () => {
     expect(hps(checkedDungeon(step(besideCell(healthy, trap.cell), trap.cell)))).toEqual(hps(healthy));
   });
 
+  it('refuses trap outcomes that could not have happened on this floor', () => {
+    const edited = (state: DungeonState, trap: TrapSite, status: TrapSite['status']) =>
+      readDungeon(patched(state, { sites: currentFloor(state).sites!.map(site => site.id === trap.id ? { ...trap, status } : site) }));
+    const safe = besideTrap(true), hurt = besideTrap(false);
+    const refused = { ok: false, reason: 'invalidSites' };
+    expect(edited(safe.start, safe.trap, 'disarmed')).toEqual(refused);
+    expect(edited(hurt.near, hurt.trap, 'disarmed')).toEqual(refused);
+    expect(edited(safe.near, safe.trap, 'sprung')).toEqual(refused);
+    expect(edited(hurt.start, hurt.trap, 'sprung')).toEqual(refused);
+    const failed = checkedDungeon(disarm(hurt.near, hurt.trap.id));
+    expect(reload(failed)).toEqual(failed);
+    const stepped = checkedDungeon(step(safe.near, safe.trap.cell));
+    expect(edited(stepped, safe.trap, 'armed')).toEqual(refused);
+  });
+
   it('rejects a cache status on a trap', () => {
     const { start, trap } = besideTrap(true);
     const sites = currentFloor(start).sites!.map(site => site.id === trap.id ? { ...trap, status: 'taken' } : site);
