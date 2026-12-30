@@ -1212,6 +1212,35 @@ test('a beaten guardian trades one item for a blessing that survives reload', { 
  await expect(page.getByRole('dialog', { name: 'Mage character sheet' })).toContainText('Blessing of Aim');
 });
 
+test('a hero wears a weapon and armor together, replaces one and keeps both after reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }) => {
+ const cleared = clearedLocalDungeon(4, [[0, 1, 2]]);
+ const equipment = (['item:training_blade', 'item:padded_cuirass', 'item:iron_sword'] as const).map((itemId, reward) =>
+  ({ itemId, instanceId: `${cleared.id}:floor:1:reward:${reward}:option:0` }));
+ await openSavedDungeon(page, { ...cleared, ownership: { ...cleared.ownership, equipment } });
+ const press = (name: string) => {
+  const target = page.getByRole('button', { name, exact: true });
+  return isMobile ? target.tap() : target.click();
+ };
+ const review = page.getByRole('dialog', { name: 'Review item choice' });
+ const equip = async (label: string, message: string) => {
+  const { revision } = await dungeonSnapshot(page);
+  await press(`Equip ${label}`);
+  await expect(review.locator('#battle-dialog-message')).toHaveText(message);
+  await press('Confirm');
+  await expect.poll(async () => (await dungeonSnapshot(page)).revision).toBe(revision + 1);
+ };
+ await openDungeonInventory(page);
+ await expect(page.locator('#dungeon-inventory')).toContainText('Weapon · +2 power');
+ await equip('Training Blade', 'Equip Training Blade?');
+ await equip('Padded Cuirass', 'Equip Padded Cuirass?');
+ await equip('Iron Sword', 'Equip Iron Sword? It replaces Training Blade.');
+ await page.reload();
+ await expectDungeonResumed(page);
+ await press('Fighter');
+ await expect(page.getByRole('dialog', { name: 'Fighter character sheet' }).getByRole('region', { name: 'Equipment' }).locator('dd'))
+  .toHaveText(['Iron Sword · +2 power', 'Padded Cuirass · +1 armor class', 'Empty']);
+});
+
 test('closing on the guardian first holds contact and resumes its battle', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile})=>{
  const slot=2;
  const {state,approach,target}=dungeonContactApproach(slot);

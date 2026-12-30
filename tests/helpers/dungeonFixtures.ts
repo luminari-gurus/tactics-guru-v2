@@ -1,7 +1,7 @@
 import { encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { freshRunStats } from '../../src/domain/runStats';
 import { currentSight, freshExploration, movableExploration, neighbors, poiCell, reveal, visit } from '../../src/domain/exploration';
-import { freshDungeon, freshLocalDungeon, floorDescriptor, FloorCache, floorMap, dungeonOffer, dungeonLootReward, readDungeon, startDungeonBattle, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, travelDungeon, stepDungeon, clearedDungeonSlots, dungeonGatherNodes, DUNGEON_GATHERING, DUNGEON_GEAR_RARITY, DUNGEON_MATERIAL_LOOT, type DungeonState, type DungeonResult, type DungeonItemCommand } from '../../src/domain/dungeon';
+import { freshDungeon, freshLocalDungeon, localDungeonRules, floorDescriptor, FloorCache, floorMap, dungeonOffer, dungeonLootReward, readDungeon, startDungeonBattle, dungeonBattle, acceptDungeonBattle, dungeonItem, dungeonBoundary, travelDungeon, stepDungeon, clearedDungeonSlots, dungeonGatherNodes, DUNGEON_GATHERING, DUNGEON_GEAR_RARITY, DUNGEON_MATERIAL_LOOT, type DungeonState, type DungeonResult, type DungeonItemCommand } from '../../src/domain/dungeon';
 import { BattleSession } from '../../src/app/BattleSession';
 import { playerDecision, fighterDecision, rangerDecision, mageDecision } from './playerPolicy';
 import type { Command, ReplayCommand } from '../../src/domain/types';
@@ -637,11 +637,12 @@ export function hobgoblinDungeonBoundary() {
   throw Error('No deterministic Hobgoblin boundary');
 }
 
-/** A local dungeon without the rules added since save format 20. The unreleased crafting formats build on this one. */
-export function format20Dungeon(id: string, seed: number): DungeonState {
-  const { lessons: _lessons, lootTiers: _tiers, blessings: _blessings, ...local } = freshLocalDungeon(id, seed);
-  return local;
+/** The same dungeon without the rules added since save format 20. The unreleased crafting formats build on this one. */
+export function withoutLocalRules(state: DungeonState): DungeonState {
+  const rules = localDungeonRules(state) ?? {};
+  return Object.fromEntries(Object.entries(state).filter(([field]) => !Object.hasOwn(rules, field))) as unknown as DungeonState;
 }
+export const format20Dungeon = (id: string, seed: number): DungeonState => withoutLocalRules(freshLocalDungeon(id, seed));
 /**
  * Synthetic rarity-tracking local dungeon (format 23): materials, gathering and gear rarity switched on together.
  * Ordinary production starts set none of these flags until crafting rolls out (#890, #892).
@@ -676,4 +677,12 @@ export function clearedCompositionDungeon(compositionId: string, depth: number):
     return clearedLocalDungeon(seed, plans.map((encounters, index) => index === depth - 1 ? [slot] : encounters.map((_, i) => i)), local);
   }
   throw Error(`No seed offers ${compositionId} at depth ${depth}`);
+}
+/** Start one encounter by stepping onto it from a free neighboring cell. */
+export function contactBattle(state: DungeonState, slot: number): DungeonState {
+  const floor = state.floors[state.depth - 1], map = floorMap(floor.descriptor);
+  const contacts = floor.exploration.pois.map(poi => poiCell(poi, map.width));
+  const origin = neighbors(contacts[slot], map.width, map.height).find(cell => map.cells[cell] && !contacts.includes(cell));
+  if (origin === undefined) throw Error('No free approach');
+  return checkedDungeon(startDungeonBattle(atCell(state, origin), contacts[slot]));
 }

@@ -2,7 +2,7 @@ import { dungeonStairLabel } from './dungeonStairLabel';
 import { progressionLabel, type ProgressHero } from '../domain/progression';
 import { DungeonMap, dungeonBiomeLabel } from './dungeonMap';
 import { poiCell } from '../domain/exploration';
-import { HEALING_DRAUGHT_ID } from '../content/items';
+import { classGearCatalog, HEALING_DRAUGHT_ID } from '../content/items';
 import { dungeonContent } from '../content/dungeon';
 import { lessonCatalog } from '../content/lessons';
 import { blessingCatalog, type BlessingDef } from '../content/blessings';
@@ -194,7 +194,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   mapView.render(s,floorMap(floor.descriptor, cache),session.lootStatus);
   const canEnter=s.phase==='ready'&&floor.exploration.pois.some(p=>!clearedDungeonSlots(floor).includes(p.encounterSlot)&&floor.position===poiCell(p, floor.descriptor.size ?? 20));
   if(canEnter&&actions.start)sidebar.prepend(button('Enter encounter',actions.start,false,'dungeon-start-encounter'));
-  const { catalog, items } = dungeonContent;
+  const { catalog } = dungeonContent, items = classGearCatalog;
   if(!keepParty){
   const party = el('section');
   party.className = 'dungeon-party slab';
@@ -241,7 +241,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     equipment.setAttribute('aria-label', 'Equipment');
     const slots = el('dl');
     for (const [slot, label] of Object.entries(EQUIPMENT_SLOTS)) {
-      if (!Object.values(items).some(item => item.kind === 'equipment' && item.slot === slot)) continue;
+      if (slot !== 'charm' && !s.classGear) continue;
       const assignment = s.ownership.assignments.find(entry => entry.heroId === heroId && entry.slot === slot);
       const instance = s.ownership.equipment.find(entry => entry.instanceId === assignment?.instanceId);
       const item = instance && items[instance.itemId];
@@ -347,7 +347,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     const heading=el('h2','Saved reward choice');heading.className='routed';rewards.append(heading);
     const nextStep = remaining === 0 ? 'unlock descent' : 'prepare the next encounter';
     for (const option of s.offer.options) {
-      const def = dungeonContent.items[option.itemId];
+      const def = items[option.itemId];
       const command: DungeonItemCommand = { ...dungeonBoundary(s), type: 'claimReward', offerId: s.offer.id, itemId: def.id };
       const claim = button(`Claim ${def.label}`, () => review(`Claim ${def.label} and ${nextStep}?`, command), actions.inspectOnly);
       if (def.effect.kind === 'revive') {
@@ -366,7 +366,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
       rewards.append(launch);
     }
     if (s.ownership.equipment.length === ITEM_BOUNDS.equipmentInstances.max &&
-        s.offer.options.some(option => dungeonContent.items[option.itemId].kind === 'equipment')) {
+        s.offer.options.some(option => items[option.itemId].kind === 'equipment')) {
       const manage = button('Manage owned items', () => {
         inventory.open = true;
         inventory.querySelector('summary')?.focus();
@@ -380,7 +380,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     inventory.append(el('p',`Equipment ${s.ownership.equipment.length}/${ITEM_BOUNDS.equipmentInstances.max} · Discard an item with confirmation to free space.`));
     if(!s.ownership.consumables.length&&!s.ownership.equipment.length)inventory.append(el('p','No owned items yet.'));
     for(const entry of [...s.ownership.consumables,...s.ownership.equipment]){
-      const def=dungeonContent.items[entry.itemId],row=el('div'),select=el('select');row.className='dungeon-item hollow';select.setAttribute('aria-label',`${def.label} target`);
+      const def=items[entry.itemId],row=el('div'),select=el('select');row.className='dungeon-item hollow';select.setAttribute('aria-label',`${def.label} target`);
       const itemKey = 'quantity' in entry ? entry.itemId : entry.instanceId;
       for(const h of s.party){
         const preview=preparationItemTarget(def,h,s.party);

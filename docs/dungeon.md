@@ -81,14 +81,26 @@ The unpublished ranked v3 ruleset adds seeded material drops and gathering nodes
 
 In new local dungeons, each victory drops one item with odds set by the encounter kind (#174):
 
-| Encounter | Healing Draught | Revive Kit | Warding Charm | Aiming Charm |
-| --- | --- | --- | --- | --- |
-| Normal | 50% | 10% | 20% | 20% |
-| Elite | 30% | 20% | 25% | 25% |
-| Vault | 0% | 30% | 35% | 35% |
-| Guardian | 20% | 40% | 20% | 20% |
+| Encounter | Healing Draught | Revive Kit | Equipment |
+| --- | --- | --- | --- |
+| Normal | 50% | 10% | 40% |
+| Elite | 30% | 20% | 50% |
+| Vault | 0% | 30% | 70% |
+| Guardian | 20% | 40% | 40% |
 
 Dungeons started before this change, feat dungeons and ranked dungeons give all four items equal odds. The save reader recalculates each drop, so changing a number in `src/content/dungeonLootTiers.ts` needs a new table version.
+
+### Class gear
+
+Each hero can wear one weapon, one armor and one charm (#173). An equipment drop is one of the two charms any hero can wear or one of these nine class items, all equally likely:
+
+| Hero | Weapon | Armor | Charm |
+| --- | --- | --- | --- |
+| Fighter | Training Blade (+1 power), Iron Sword (+2 power) | Padded Cuirass (+1 armor class) | Whetstone (+1 power) |
+| Ranger | Practice Bow (+1 accuracy) | Leather Jerkin (+1 armor class) | Trail Kit (+1 movement) |
+| Mage | Apprentice Focus (+1 power) | Traveling Garb (+2 max HP) | – |
+
+Putting on Traveling Garb does not heal. Taking it off can lower current HP. A hero's saved `maxHp` includes the bonus, and the save reader checks it against the worn equipment. Changing `classGearCatalog` needs a new class gear version. Dungeons started before class gear, feat dungeons and ranked dungeons drop only the original items.
 
 ### Guardian blessings
 

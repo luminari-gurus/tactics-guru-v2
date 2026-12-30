@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-173-equipment-slots`
 
-Status: in progress, as two stacked PRs.
+Status: implemented, as two stacked PRs.
 
 **Simplified while building.**
 
