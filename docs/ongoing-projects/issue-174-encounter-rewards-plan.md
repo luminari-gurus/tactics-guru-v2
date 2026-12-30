@@ -4,7 +4,9 @@
 
 Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-174-encounter-rewards`
 
-Status: planned. No code has been written.
+Status: in progress, as three stacked PRs.
+
+**Simplified while building.** Blessings are saved in their own `blessings` list, because their rows differ from #641's `lessons`. Loot tiers, lessons and blessings share save format 24, whose identity names the rules a dungeon uses, so none needs a new format. Ranked and feat readers need no change: they never have the victory recovery policy that these rules require.
 
 ## Outcome
 

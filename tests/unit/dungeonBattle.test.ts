@@ -90,7 +90,8 @@ it.each([
 });
 
 it('keeps a local Mage standing for XP without changing a saved v10 fight on the same seed', () => {
-  const local = freshLocalDungeon('mage-armor', 2);
+  // Even loot odds give this seed the Warding Charm the Mage equips below.
+  const { lootTiers: _, ...local } = freshLocalDungeon('mage-armor', 2);
   const prior: DungeonState = { ...freshDungeon(local.id, local.seed, HAZARD_ENCOUNTER_POLICY, true), victoryRecovery: DUNGEON_VICTORY_RECOVERY };
   expect(local.encounterPolicy).toBe(MAGE_ARMOR_ENCOUNTER_POLICY);
   const finish = (start: DungeonState, armor: number) => {

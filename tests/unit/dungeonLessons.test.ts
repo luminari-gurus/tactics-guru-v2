@@ -58,7 +58,7 @@ describe('enemy lessons (#641)', () => {
       expect(JSON.parse(saved.text).format).toBe(24);
       expect(decodeDungeon(saved.text)).toEqual({ ok: true, state });
     }
-    const { lessons: _, ...plain } = shaman;
+    const { lessons: _lessons, lootTiers: _tiers, ...plain } = shaman;
     const signed = (state: unknown, patch: object = {}) => {
       const saved = encodeDungeon(shaman);
       assert(saved.ok);
