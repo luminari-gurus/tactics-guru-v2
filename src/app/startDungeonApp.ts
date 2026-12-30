@@ -39,6 +39,8 @@ import type { RunBattleHost } from '../phaser/BattleScene';
 import { mountBattleLayout } from '../ui/battleLayout';
 import { diagnosticsSnapshot } from '../diagnostics/browser';
 import { observeActivePlaytime } from './ActivePlaytime';
+import { deliverDungeonGear } from '../persistence/dungeonEndReceipt';
+import type { KeptGear } from '../domain/keptGear';
 import { readAutoCollectLootPreference } from '../ui/autoCollectLootPreference';
 import { rankedDungeonFeatPicker } from './rankedDungeonFeatPicker';
 import { readDungeonStartingLayout } from '../ui/dungeonStartingLayoutPreference';
@@ -224,11 +226,22 @@ function refreshDefeatRankedStatus() {
  if (defeatRankedStatus.textContent !== text) defeatRankedStatus.textContent = text;
 }
 const retryRankedFinishes = ranked && watchRankedFinishes(ranked, refreshDefeatRankedStatus, automaticStepEvents.signal);
+let stash: readonly KeptGear[] = [], stashReadFor = '';
+/** Bring in gear from dungeons that have ended, then list what the stash holds. */
+async function loadStash() {
+ const store = materialAccount(), before = stash;
+ try { if (store) await deliverDungeonGear(localStorage, store); } catch { /* It waits for the next dungeon. */ }
+ const loaded = await store?.load();
+ if (materialAccount() !== store) return;
+ stash = loaded?.ok ? loaded.inventory.gear ?? [] : [];
+ if (live && (stash.length || before.length)) render();
+}
 function openMaterials(launcher: HTMLButtonElement) {
  if (dialogs.open || submittingStep) return;
  void showMaterials(dialogs, launcher, materialAccount());
 }
 const unwatchAccount = account?.onSessionChanged(() => {
+ stashReadFor = '';
  if (dialogs.element.querySelector('#dungeon-materials-view')) dialogs.dismiss();
  ranked?.accountChanged();
  retryRetirements();
@@ -253,7 +266,9 @@ function syncMusic(state = session.snapshot) {
 explorationTools.append(returnLink());
 mountTelemetryPreferences(explorationTools);
 function render(){
- if(!live)return;const state=session.snapshot;guidanceForRun(state.id);evidence(state);syncMusic(state);
+ if(!live)return;const state=session.snapshot;guidanceForRun(state.id);
+ if(ordinary&&stashReadFor!==state.id){stashReadFor=state.id;void loadStash();}
+ evidence(state);syncMusic(state);
  if(playing){persistence.querySelector('span')!.textContent=session.status;playtime?.sync();return;}
  if(!shell.hidden)shell.hidden=true;
  if(!panel.hidden)panel.hidden=true;
@@ -286,7 +301,7 @@ function render(){
  }else {
   renderDungeon(screen,state,session,dialogs,{
    start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined,
-   materials:ordinary?openMaterials:undefined,
+   materials:ordinary?openMaterials:undefined,stash,
   },cache,mapView,explorationTools,session.hasRankedFeats ? featPicker : undefined);
   if(loadError){
    const error=el('p',storage?'Could not load the encounter. Reload the page to try again, or open Save recovery.':'Could not load the encounter. Reload the page to try again, or start a new dungeon.');
