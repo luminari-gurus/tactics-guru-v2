@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { rankedFloorLimit } from '../../domain/rankedDungeonAdmission.ts';
-import { issuedFeatFixtureId, rankedDungeonV2 } from '../../domain/rankedDungeonVersions.ts';
+import { issuedFeatFixtureId, productionFeatFixtureId, rankedDungeonV2 } from '../../domain/rankedDungeonVersions.ts';
 import type { RankedDungeonScore } from '../../domain/rankedDungeon';
 import type { RankedFinishReceipt, RankedFinishRejection } from '../../domain/rankedDungeonFinish';
 import { transaction } from './migrations.ts';
@@ -99,11 +99,12 @@ export class RankedFinishJobs {
   private claimNext(now: number, rulesetId?: string) {
     return transaction(this.db, () => {
       this.expire(now);
+      const boards = rulesetId === undefined ? [issuedFeatFixtureId, productionFeatFixtureId] : [rulesetId];
       const row = this.db.prepare(`SELECT j.run_id AS runId, a.player_id AS playerId, j.replay, j.checkpoint, j.revision, j.received_at AS receivedAt
         FROM ranked_finish_jobs j JOIN ranked_attempts a USING (run_id)
         WHERE a.status = 'open' AND j.status = 'pending' AND (j.lease_until IS NULL OR j.lease_until <= ?)
-        AND a.ruleset_id ${rulesetId === undefined ? '<>' : '='} ?
-        ORDER BY j.received_at, j.run_id LIMIT 1`).get(now, rulesetId ?? issuedFeatFixtureId) as {
+        AND a.ruleset_id ${rulesetId === undefined ? 'NOT IN (?, ?)' : '= ?'}
+        ORDER BY j.received_at, j.run_id LIMIT 1`).get(now, ...boards) as {
         runId: string; playerId: string; replay: string; checkpoint: string | null; revision: number; receivedAt: number;
       } | undefined;
       if (!row) return;
