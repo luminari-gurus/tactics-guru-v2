@@ -1,6 +1,6 @@
 # Issue #175 — Scouting, traps and exploration caches
 
-[Issue #175](https://github.com/luminari-gurus/tactics-guru-v2/issues/175) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/175#issuecomment-8219634048) · [Previous handoff (#928)](plan.md)
+[Issue #175](https://github.com/luminari-gurus/tactics-guru-v2/issues/175) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/175#issuecomment-8219634048) · [Previous handoff (#928)](issue-928-reuse-encounter-geometry-plan.md)
 
 Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-175-exploration-pois`
 
