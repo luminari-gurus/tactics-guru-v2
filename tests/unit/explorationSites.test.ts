@@ -123,11 +123,16 @@ describe('exploration sites (#175)', () => {
     const { explorationSites: _, ...plain } = start;
     expect(readDungeon(plain).ok).toBe(false);
 
-    const holding = (itemId: string, status: string) => readDungeon({ ...patched(start, { sites: [{ ...cache, status }] }) as DungeonState,
-      ownership: { ...start.ownership, equipment: [{ itemId, instanceId: cache.id }] } });
-    expect(holding(cache.itemId, 'taken').ok).toBe(true);
-    expect(holding(cache.itemId, 'open').ok).toBe(false);
-    expect(holding(cache.itemId === 'item:aiming_charm' ? 'item:warding_charm' : 'item:aiming_charm', 'taken').ok).toBe(false);
+    const holding = (state: DungeonState, itemId: string, status: string) =>
+      readDungeon({ ...patched(state, { sites: [{ ...cache, status }] }) as DungeonState,
+        ownership: { ...state.ownership, equipment: [{ itemId, instanceId: cache.id }] } });
+    expect(holding(start, cache.itemId, 'taken')).toEqual(refused);
+    expect(holding(checkedDungeon(scout(start)), cache.itemId, 'taken')).toEqual(refused);
+    expect(holding(start, cache.itemId, 'open').ok).toBe(false);
+
+    const collected = checkedDungeon(step(besideCell(start, cache.cell), cache.cell));
+    expect(reload(collected).ownership.equipment).toEqual([{ itemId: cache.itemId, instanceId: cache.id }]);
+    expect(holding(collected, cache.itemId === 'item:aiming_charm' ? 'item:warding_charm' : 'item:aiming_charm', 'taken').ok).toBe(false);
   });
 });
 
@@ -200,6 +205,21 @@ describe('traps (#175)', () => {
     const healthy = checkedDungeon(step(near, trap.cell));
     expect(hps(healthy)).toEqual(hps(near).map(hp => hp - 2));
     expect(hps(checkedDungeon(step(besideCell(healthy, trap.cell), trap.cell)))).toEqual(hps(healthy));
+  });
+
+  it('refuses trap outcomes that could not have happened on this floor', () => {
+    const edited = (state: DungeonState, trap: TrapSite, status: TrapSite['status']) =>
+      readDungeon(patched(state, { sites: currentFloor(state).sites!.map(site => site.id === trap.id ? { ...trap, status } : site) }));
+    const safe = besideTrap(true), hurt = besideTrap(false);
+    const refused = { ok: false, reason: 'invalidSites' };
+    expect(edited(safe.start, safe.trap, 'disarmed')).toEqual(refused);
+    expect(edited(hurt.near, hurt.trap, 'disarmed')).toEqual(refused);
+    expect(edited(safe.near, safe.trap, 'sprung')).toEqual(refused);
+    expect(edited(hurt.start, hurt.trap, 'sprung')).toEqual(refused);
+    const failed = checkedDungeon(disarm(hurt.near, hurt.trap.id));
+    expect(reload(failed)).toEqual(failed);
+    const stepped = checkedDungeon(step(safe.near, safe.trap.cell));
+    expect(edited(stepped, safe.trap, 'armed')).toEqual(refused);
   });
 
   it('rejects a cache status on a trap', () => {

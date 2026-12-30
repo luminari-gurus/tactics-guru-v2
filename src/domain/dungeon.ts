@@ -36,7 +36,7 @@ import { boundedStat, dungeonEncountersRemaining, freshRunStats, readRunStats, t
 import { nextUint32, seedRng } from './rng';
 import { MATERIAL_LOOT_TABLE_VERSION, rollMaterialLoot } from './materialLoot';
 import { GATHERING_VERSION, planGatheringNodes } from './gatheringNodes';
-import { DISARM_ROLL, disarmRoll, EXPLORATION_SITES, planExplorationSites, SITE_STATUSES, TRAP_DAMAGE, type CacheSite, type ExplorationSite, type TrapSite } from './explorationSites';
+import { DISARM_ROLL, disarmRoll, EXPLORATION_SITES, planExplorationSites, TRAP_DAMAGE, type CacheSite, type ExplorationSite, type TrapSite } from './explorationSites';
 import type { MaterialId } from '../content/craftingMaterials';
 import { HEAL_GOBLIN_CAST_LIMIT, UINT32_RANGE } from './constants';
 
@@ -665,11 +665,17 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
     }
     let sites: Pick<DungeonFloor, 'sites' | 'scouted'> | undefined;
     if (rules?.explorationSites) {
-      const planned = freshSites(input.id, input.seed, descriptor).sites, rows = f.sites;
+      const seed = input.seed, planned = freshSites(input.id, seed, descriptor).sites, rows = f.sites;
       if (typeof f.scouted !== 'boolean' || !isDenseArray(rows, planned.length) || rows.length !== planned.length || !planned.every((site, n) => {
         const row = rows[n];
-        return hasShape(row, Object.keys(site)) && SITE_STATUSES[site.kind].some(status => status === row.status) &&
-          canonical({ ...row, status: site.status }) === canonical(site);
+        if (!hasShape(row, Object.keys(site)) || canonical({ ...row, status: site.status }) !== canonical(site)) return false;
+        const entered = exploration.visited.includes(site.cell);
+        if (site.kind === 'cache') return row.status === 'open' || row.status === 'taken' && entered;
+        if (row.status === 'armed') return !entered;
+        if (row.status === 'sprung' && entered) return true;
+        // Otherwise only a Ranger beside the trap could have resolved it, with the fixed roll.
+        if (!neighbors(site.cell, map.width, map.height).some(cell => exploration.visited.includes(cell))) return false;
+        return row.status === (disarmRoll(seed, descriptor.depth, site) >= DISARM_ROLL ? 'disarmed' : 'sprung');
       })) return fail('invalidSites');
       sites = { scouted: f.scouted, sites: rows.map(row => ({ ...row as ExplorationSite })) };
     }
