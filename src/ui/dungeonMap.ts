@@ -1,8 +1,8 @@
+import { classGearCatalog } from '../content/items';
 import { rosterName } from './rosterName';
 import { DUNGEON_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY, VAULT_DUNGEON_SLOT, type EncounterSelection } from '../domain/dungeonEncounters';
 import type { DungeonFloor, DungeonState, ExplorationCommand } from '../domain/dungeon';
 import { currentFloor, clearedDungeonSlots, dungeonContactAt, dungeonStairStatus } from '../domain/dungeon';
-import { dungeonContent } from '../content/dungeon';
 import type { ItemId } from '../content/itemTypes';
 import { MATERIAL_CATALOG, type MaterialId } from '../content/craftingMaterials';
 import { currentSight, neighbors, poiCell } from '../domain/exploration';
@@ -66,7 +66,7 @@ export function dungeonLootContents(contents: readonly LootContent[]): string {
     if (loot.remaining) quantities.set(loot.itemId, (quantities.get(loot.itemId) ?? 0) + loot.remaining);
     for (const pile of loot.materials ?? []) if (pile.remaining) materials.set(pile.materialId, (materials.get(pile.materialId) ?? 0) + pile.remaining);
   }
-  return [...[...quantities].sort(([a], [b]) => a.localeCompare(b)).map(([itemId, quantity]) => `${dungeonContent.items[itemId].label} ×${quantity}`),
+  return [...[...quantities].sort(([a], [b]) => a.localeCompare(b)).map(([itemId, quantity]) => `${classGearCatalog[itemId].label} ×${quantity}`),
     ...[...materials].sort(([a], [b]) => a.localeCompare(b)).map(([id, quantity]) => `${MATERIAL_CATALOG[id].label} ×${quantity}`)].join(', ');
 }
 

@@ -1,3 +1,4 @@
+import { classGearCatalog } from '../content/items';
 import { freshDungeonTutorial, tutorialStorage } from './dungeonTutorial';
 import { levelUpFeedback, progressionLabel, type ProgressHero } from '../domain/progression';
 import { BattleSession } from './BattleSession';
@@ -15,7 +16,6 @@ import type { RunHistory } from './RunHistory';
 import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, type AcceptedBattle } from '../domain/runStats';
 import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
-import { dungeonContent } from '../content/dungeon';
 import { isPlayableDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { playableDungeonRuleset } from '../domain/rankedDungeonVersions';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
@@ -42,7 +42,7 @@ function pickupFeedback(before: DungeonState, after: DungeonState, cell: number)
   const left = newLoot.filter(item => item.cell === cell && item.remaining > 0);
   const labels = new Map<string, number>();
   for (const item of collected) {
-    const label = dungeonContent.items[item.itemId].label;
+    const label = classGearCatalog[item.itemId].label;
     labels.set(label, (labels.get(label) ?? 0) + 1);
   }
   const acquired = labels.size ? `Picked up ${[...labels].map(([label, count]) => `${label}${count > 1 ? ` ×${count}` : ''}`).join(', ')}.` : '';

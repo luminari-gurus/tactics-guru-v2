@@ -9,7 +9,7 @@ import { currentSight, neighbors, poiCell } from '../src/domain/exploration';
 import { generateMap } from '../src/map/generate';
 import { currentFloor, freshDungeon, freshLocalDungeon, floorDescriptor, floorMap, dungeonSeed, type DungeonState } from '../src/domain/dungeon';
 import { VAULT_DUNGEON_SLOT } from '../src/domain/dungeonEncounters';
-import { dungeonContent } from '../src/content/dungeon';
+import { classGearCatalog } from '../src/content/items';
 import { canonical } from '../src/domain/contentIdentity';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
 import { ACCOUNT_INVENTORY_KEYS } from '../src/persistence/accountStorage';
@@ -17,7 +17,7 @@ import { encodeAccountInventory } from '../src/domain/accountInventory';
 import { endTurn, battleTool, readSession,playCommand } from './helpers/battlePolicy';
 import { installRailControls } from './helpers/forceRailControls';
 import { playerDecision } from './helpers/playerPolicy';
-import { dungeonBattle } from '../src/domain/dungeon';
+import { dungeonBattle, dungeonLootReward } from '../src/domain/dungeon';
 import { adjacentDungeonContacts, atCell, atEncounter, atStairApproach, clearedCompositionDungeon, clearedLocalDungeon, dungeonCapacityFixture, dungeonContactApproach, dungeonVictoryBoundary, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
 import { freshExploration } from '../src/domain/exploration';
 import { decodeDungeon, encodeDungeon, utf8Bytes } from '../src/domain/dungeonSaveEnvelope';
@@ -54,7 +54,7 @@ test('ground loot: legal victory saves one item at contact and a manual pickup s
  expect(won.ownership).toEqual(before.ownership);
  await expect(page.getByRole('region',{name:'Rewards',exact:true})).toHaveCount(0);
  await expect(page.getByRole('button',{name:/^(Claim|Collect|Open loot)/})).toHaveCount(0);
- const tile=page.locator(`#dungeon-map [data-cell="${entry.contact}"]`),label=dungeonContent.items[loot[0].itemId].label;
+ const tile=page.locator(`#dungeon-map [data-cell="${entry.contact}"]`),label=classGearCatalog[loot[0].itemId].label;
  await expect(tile).toHaveAttribute('data-loot','1');await expect(tile).toHaveText('◆');
  await expect(page.locator('.dungeon-loot-guide')).toBeVisible();
  await expect(page.locator('#dungeon-map')).toHaveAccessibleDescription(new RegExp(`Loot at row .*${label}`));
@@ -114,7 +114,7 @@ test('ground loot: full capacity keeps same-cell rewards and retries on discard 
   const discard=page.locator(`[data-instance-id="${state.ownership.equipment[index].instanceId}"]`).getByRole('button',{name:'Discard Warding Charm',exact:true});
   if(isMobile)await discard.tap();else await discard.click();
   await page.locator('#dungeon-discard-confirm').click();
-  await expect(page.locator('.dungeon-loot-status')).toContainText(`Picked up ${dungeonContent.items[pending.itemId].label}`);
+  await expect(page.locator('.dungeon-loot-status')).toContainText(`Picked up ${classGearCatalog[pending.itemId].label}`);
   if(index===0){
    await expect(tile).toHaveAttribute('data-loot','1');
    await expect(tile).toHaveAttribute('data-loot-overlay','true');
@@ -1210,6 +1210,38 @@ test('a beaten guardian trades one item for a blessing that survives reload', { 
  await expect(offer).toHaveCount(0);
  await press('Mage');
  await expect(page.getByRole('dialog', { name: 'Mage character sheet' })).toContainText('Blessing of Aim');
+});
+
+test('a hero wears a weapon and armor together, replaces one and keeps both after reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }) => {
+ // This seed drops the cuirass and both swords in its three required fights.
+ const cleared = clearedLocalDungeon(2350, [[0, 1, 2]]);
+ const floor = currentFloor(cleared), map = floorMap(floor.descriptor);
+ const loot = [0, 1, 2].map(slot => ({ ...dungeonLootReward(cleared, slot, slot,
+   poiCell(floor.exploration.pois[slot], map.width), floor.descriptor.encounters[slot].selection.kind), remaining: 0 as const }));
+ const equipment = loot.map(({ itemId, id }) => ({ itemId, instanceId: id }));
+ await openSavedDungeon(page, { ...cleared, floors: [{ ...floor, loot }], ownership: { ...cleared.ownership, equipment } });
+ const press = (name: string) => {
+  const target = page.getByRole('button', { name, exact: true });
+  return isMobile ? target.tap() : target.click();
+ };
+ const review = page.getByRole('dialog', { name: 'Review item choice' });
+ const equip = async (label: string, message: string) => {
+  const { revision } = await dungeonSnapshot(page);
+  await press(`Equip ${label}`);
+  await expect(review.locator('#battle-dialog-message')).toHaveText(message);
+  await press('Confirm');
+  await expect.poll(async () => (await dungeonSnapshot(page)).revision).toBe(revision + 1);
+ };
+ await openDungeonInventory(page);
+ await expect(page.locator('#dungeon-inventory')).toContainText('Weapon · +2 power');
+ await equip('Training Blade', 'Equip Training Blade?');
+ await equip('Padded Cuirass', 'Equip Padded Cuirass?');
+ await equip('Iron Sword', 'Equip Iron Sword? It replaces Training Blade.');
+ await page.reload();
+ await expectDungeonResumed(page);
+ await press('Fighter');
+ await expect(page.getByRole('dialog', { name: 'Fighter character sheet' }).getByRole('region', { name: 'Equipment' }).locator('dd'))
+  .toHaveText(['Iron Sword · +2 power', 'Padded Cuirass · +1 armor class', 'Empty']);
 });
 
 test('closing on the guardian first holds contact and resumes its battle', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile})=>{
