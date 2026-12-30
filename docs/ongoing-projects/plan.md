@@ -1,113 +1,156 @@
-# Issue #928 — Restore reliable PR verification within the existing time budget
+# Issue #890 — Material pickup and gathering for players
 
-[Issue #928](https://github.com/luminari-gurus/tactics-guru-v2/issues/928) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/928#issuecomment-8011359884) · [Build-time background](build-times.md) · [Previous handoff (#758)](issue-758-dungeon-revive-kit-copy-plan.md)
+[Issue #890](https://github.com/luminari-gurus/tactics-guru-v2/issues/890) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/890#issuecomment-8232159298) · [Receipt rules](../crafting-pickup-receipts.md) · [Previous handoff (#928)](issue-928-reuse-encounter-geometry-plan.md)
 
-Assignee: `moshehbenavraham` · Planning base: `17f6fd93c72e7a28ea65291aa607c7f8e3adf4ee` · Development branch: `work/issue-928-reuse-encounter-geometry`
+Assignee: `moshehbenavraham` · Planning base: `114a063d` · Development branch: `work/issue-890-player-gathering`
 
-Status: two causes found, both fixed.
+Status: planned, not implemented. The first PR renames this file to `issue-890-player-gathering-plan.md`.
 
-- **Slow browser start:** merged in [PR #949](https://github.com/luminari-gurus/tactics-guru-v2/pull/949) on Dec 23.
-- **Slow units:** in [PR #948](https://github.com/luminari-gurus/tactics-guru-v2/pull/948), with #949 merged into it. Its description records the check on its final commit.
-
-Remaining: review and merge #948, which completes #928. Nothing else is planned here.
-
-Working checkout: `~/projects/tactics-guru-928` in WSL (a native clone, much faster than the OneDrive mount). Specs: [`issue-928-reuse-encounter-geometry`](../../openspec/changes/issue-928-reuse-encounter-geometry/proposal.md) and [`issue-928-bundle-before-units`](../../openspec/changes/issue-928-bundle-before-units/proposal.md).
+**Crafting is listed as paused** in the 29 December checkpoint on #721. PRs 1–3 change nothing for players. **PR 4 turns gathering on and must wait until the pause is confirmed lifted.**
 
 ## Outcome
 
-`npm run verify:pr` finishes well inside its existing eight-minute budget again, with every current assertion, isolation boundary, required check and time limit unchanged.
+In a new ordinary dungeon, a signed-out player finds crafting materials after victories and at gathering nodes. Stepping on them adds them to the account once, whatever happens to the save or the tab.
 
-## Cause of the slow units
+## Non-goals
 
-The `units` stage grew. The other stages did not, apart from run-to-run variation.
+- Spending materials (#891, #893, #894), shops, or the three-battle run.
+- Signed-in players. They have no account storage until #899.
+- Publishing ranked v3, or changing v1 and v2.
+- Adding materials to dungeons already in progress.
+- New drop odds. `material-loot-v1` and `gathering-v1` stay as they are.
 
-| Passing run | Units | Leaderboard | Journeys | Gate total (limit 480s) |
-| --- | --- | --- | --- | --- |
-| [51050741213](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51050741213), Dec 22 11:54 UTC | 229s | 56s | 40s | 282s |
-| [51329811526](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51329811526), Dec 23 12:16 UTC | 398s | 56s | 40s | 451s |
-| [51453153711](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51453153711), #922, now on main | 393s | 81s | 55s | 461s |
+## What already works
 
-- Between the first two runs, summed test-file time rose from 781s to 1,340s across four workers. Essentially all of it is in the ranked Dungeon replay tests; other files moved by about a second or less.
-- CPU profiles of three slow cases (replacement, victory, v1 replay) spend 62–64% of their time in `resolveDungeonEncounterGeometry`. Every accepted battle command calls `readDungeon`, which rebuilds the battle, which generates and fully validates the same battlefield again.
-- For a given battle seed and encounter selection the result never changes, and the returned map and descriptor are already frozen. The new tests replay many more commands, so they exposed the repeated work. Live battles and the replay worker use the same path.
+- Drop tables, node placement, overflow above 99, and once-only nodes are built and tested.
+- `DungeonSession.collectMaterials` takes the Dungeon lock, then the primary lock, then the account lock. It writes the account before the dungeon, and refuses ranked runs and signed-in accounts.
+- The Materials dialog lists what the account owns.
 
-## Implementation in #948
+## What stops players using it
 
-Two files.
+1. **The pickup record fills up.** The account keeps one receipt per pickup so that a retry cannot grant twice. It holds 32 and can never drop one. A floor gives up to six pickups, so a single run can fill it.
+2. **Materials and the newer dungeon rules cannot be combined.** The reader rejects a dungeon that has both local rules (lessons, class gear, caches and traps) and `materialLoot`.
+3. **Two sites could share a tile.** Nodes and caches or traps are placed independently.
+4. **It is off.** Pickup runs only in development builds, no route supplies the account, and nodes have no map marker.
+5. **A damaged account has no way out.** The dialog says recovery is needed and offers nothing.
 
-1. [`src/domain/dungeon.ts`](../../src/domain/dungeon.ts): in `resolveDungeonEncounterGeometry`, remember the last successful `resolveBattlefield` result, keyed by `canonical({ seed: battleSeed, selection })` (with one entry, hashing the key adds work and saves nothing). The content catalog is derived from the selection, so the key covers every input. Keep everything after it running on each call: the `sameBattlefield` comparison with the saved descriptor, the enemy projection and the living-hero spawn filter. Do not remember failures.
-2. [`tests/unit/dungeonEncounterGeometry.test.ts`](../../tests/unit/dungeonEncounterGeometry.test.ts): extend the existing cases. Repeated queries for one encounter resolve once; a different seed or slot resolves again. With the result already remembered, a tampered `mapHash` still returns null and a changed party still changes the hero spawns.
+## Design
 
-## Ablation
+### 1. Record what each dungeon has given, instead of each pickup
 
-- **Kept:** one remembered result. Only one battle is active at a time, and a prototype with a single entry performed like one with a 16-entry cache, so there is no eviction policy, capacity setting or new module.
-- **Dropped:** caching at the other two `resolveBattlefield` calls. Floor creation runs once per floor, and save admission already skips repeats through `admittedEncounters`.
-- **Dropped:** rewriting `routeDistances`. It is the hottest function, but enemy AI depends on its ordering and the repeated calls are the actual problem.
-- **Dropped:** sharing prepared fixtures between test files, or cutting replays from the tests. Both weaken isolation or assertions and leave the repeated work in the app and replay worker.
-- **Rejected by the issue:** more workers, a longer budget, retries, or moving tests out of the gate.
+Account format 3 replaces the receipt list with a small ledger per dungeon: for each pile or node, how much has reached the account.
 
-**Non-goals:** the draft diagnostic in #930, the mobile fixture layout in #945, runner checkout and network delays, save formats, ranked rulesets, and any gameplay change.
+For one source, `original` is its seeded amount, `left` is what the dungeon save shows, and `taken` is the ledger's figure.
+
+1. Raise `taken` to at least `original − left`. The dungeon save proves that much was removed.
+2. Grant `original − taken`, up to the space under 99. Add the grant to `taken`.
+3. Set the dungeon's `left` to `original − taken`.
+
+A retry, a stale tab or an old save repeats these steps and gets nothing extra. Steps 1 and 2 are a single account write, as now.
+
+An emptied source is one bit. Six per floor fit in two characters, so even a very deep run stays small. Only partly taken sources need full amounts.
+
+### 2. Close a dungeon before dropping its ledger
+
+End Run already leaves a permanent marker that blocks the dungeon from being saved again. Defeat and New Game do not: an old tab can still bring a replaced dungeon back. So a ledger cannot be dropped just because its dungeon is out of the save slots.
+
+During a pickup, while the locks are held, for each other dungeon in the ledger that is in neither save slot:
+
+1. Write a permanent "account closed" key for it and read it back. An End Run marker also counts.
+2. Only then drop its ledger.
+
+Pickup refuses a closed dungeon. If an old tab brings one back, it still plays, but its remaining materials stay on the ground with a message. A crash between the steps leaves the ledger in place for next time.
+
+### 3. Recovery
+
+Each account copy holds the materials and the ledger from the same moment, so either one is consistent alone. When the main copy cannot be read, the Materials dialog offers:
+
+- **Save a copy** of the unreadable data.
+- **Restore the previous copy**, when it is valid. At worst the latest pickup is lost.
+- **Start empty**, after a confirmation, when neither copy is valid.
+
+Nothing happens automatically. The existing fence, which stops older clients from overwriting newer data, stays.
+
+This is safe while materials can only be gained. #893 lets them be spent, so it must review restoring a copy from before a spend.
+
+### 4. Saves and placement
+
+- Allow `materialLoot` and `gathering` beside the local rules. Save format 24 adds them to its identity only when present, so existing format 24 saves keep their exact identity and older builds refuse the new ones.
+- When a dungeon has exploration sites, their tiles are reserved before nodes are placed. That combination has never existed, so no saved floor changes.
+
+## Ablation decisions
+
+| Part | Decision | Reason |
+| --- | --- | --- |
+| Ledger per dungeon | Keep | Removes the 32 limit and makes retries simple arithmetic |
+| Raise the limit of 32 | Drop | Delays the same failure |
+| Drop receipts by age or count | Drop | The receipt rules show why this can grant twice |
+| Closed marker | Keep | The only thing that makes dropping a ledger safe |
+| Closing at defeat and New Game | Simplify | One place, during pickup, instead of a change to every way a run can end |
+| Reading format 2 | Investigate | Only development builds wrote it. If confirmed, treat it as unreadable rather than convert it |
+| Automatic restore | Drop | The player should choose |
+| New setting for material auto-pickup | Drop | Stepping on a source collects it, as the issue asks |
+
+## Incremental PRs
+
+### PR 1 — Ledger and closing (`Refs #890`)
+
+- `src/domain/accountInventory.ts`, `src/persistence/accountStorage.ts`: format 3 and its checks.
+- `src/domain/dungeon.ts`, `src/app/DungeonSession.ts`: the pickup steps and closing.
+- `docs/crafting-pickup-receipts.md`: replace the receipt rules.
+
+```bash
+npx vitest run tests/unit/accountInventory.test.ts tests/unit/accountPickupReceipts.test.ts tests/unit/accountStorage.test.ts tests/unit/accountGearStash.test.ts tests/unit/dungeonMaterialPickup.test.ts tests/unit/rankedDungeonV3.test.ts && npm run typecheck
+```
+
+### PR 2 — Saves and placement
+
+- `src/domain/dungeon.ts`, `src/domain/dungeonSaveEnvelope.ts`, `src/domain/gatheringNodes.ts`.
+
+```bash
+npx vitest run tests/unit/dungeon.test.ts tests/unit/gatheringNodes.test.ts tests/unit/dungeonMaterialLoot.test.ts tests/unit/rankedDungeonReplay.test.ts tests/unit/rankedDungeonReplayV2.test.ts && npm run typecheck
+```
+
+### PR 3 — Markers and recovery
+
+- `src/ui/dungeonMap.ts`: a marker and text label for a node, and for an emptied one.
+- `src/ui/dungeonMaterials.ts`: the three recovery actions.
+
+```bash
+npx vitest run tests/unit/dungeonCellMarker.test.ts tests/unit/dungeonMaterials.test.ts tests/unit/accountStorage.test.ts && npm run typecheck
+```
+
+### PR 4 — Turn it on (`Closes #890`, after the pause is lifted)
+
+- `src/app/DungeonSession.ts`, `src/app/startDungeonApp.ts`: remove the development-only gates and supply the account on the ordinary route.
+- `freshLocalDungeon` adds materials and nodes only when the player is signed out, so nobody is shown materials they cannot collect. If they sign in later, the remaining materials stay on the ground with the existing message.
+- One browser journey: win, collect, harvest a node, reload, and check the Materials dialog. A second check opens the testing routes and confirms that the account keys are never written.
+
+```bash
+npm run build && npm run test:regression -- tests/dungeon-loot.spec.ts
+```
 
 ## Proof
 
-A throwaway prototype on the planning base, not committed, passed its 43 selected tests and the domain typecheck. Local file times, with the baseline and prototype measured in separate runs:
-
-| Test file | Baseline | Prototype |
-| --- | --- | --- |
-| `rankedDungeonChoices` | 57.5s | 19.1s |
-| `rankedDungeonVictory` | 51.6s | 16.5s |
-| `rankedDungeonV3` | 46.5s | 17.0s |
-
-### Result
-
-[Run 51457125559](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51457125559) passed for PR head `55c7a61f` (tested as GitHub's merge commit `12537279`) on the same runner in **283s**, against 461s for run 51453153711. The next hosted run, [51458463303](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51458463303), had the same unit time (228s) but failed in the browser journeys. The next section covers that failure and its fix.
-
-| Stage or file | Before | After |
-| --- | --- | --- |
-| Units | 394s | 225s |
-| Leaderboard | 81s | 39s |
-| Journeys | 55s | 46s |
-| `rankedDungeonReplacement` | 132s | 39s |
-| `rankedDungeonDefeat` | 108s | 31s |
-| `rankedDungeonRecovery` | 97s | 29s |
-| `rankedDungeonReplay` | 75s | 20s |
-| `rankedDungeonChoices` | 72s | 20s |
-
-Summed test-file time fell from 1353s to 789s. All 2,731 baseline tests still ran and passed, plus one new case. The local gate passed at the same commit in 166s on a different machine.
-
-### Checks
-
-1. Focused: `npx vitest run tests/unit/dungeonEncounterGeometry.test.ts tests/unit/dungeon.test.ts tests/unit/dungeonBattle.test.ts tests/unit/rankedDungeon`. The pinned replay state hashes must not change.
-   Done: 344 tests in 17 files passed (this list plus `dungeonEncounters.test.ts`), with both typecheck scopes and lint. The new reuse case failed before the change.
-2. Aggregate: `npm run verify:pr`, which covers all units, the leaderboard and replay worker, both TypeScript scopes, builds and the five core journeys.
-3. Hosted: one complete exact-head `PR verification` run under the ordinary gate. Compare its stages and per-file times with run 51453153711, confirm that no existing test was removed or skipped, and post the comparison on #928.
-
-| Acceptance criterion | Covered by |
+| Criterion | Evidence |
 | --- | --- |
-| Identify avoidable overhead using comparable timings | Cause and Result above |
-| Preserve assertions, isolation, checks and budgets | #948 leaves the gate alone. #949 only moves one stage earlier; its order test was updated to match |
-| Complete exact-head verification before merging #906 | Already met: [run 50350017113](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/50350017113) passed at `235f7350`, and #906 merged on Dec 18. The PR adds a fresh run. |
+| Biome drops, same seed gives same drops | Existing drop-table tests, unedited |
+| Defeat gives nothing; pickup, capacity and reload match item loot | Existing pickup tests, updated for the ledger, and the PR 4 journey |
+| Nodes optional, off stairs and encounters, once only | Existing node tests; PR 2 adds caches and traps across many seeds |
+| Overflow stays; stacks never exceed 99 | PR 1 fills a stack, collects part, makes room, and collects the rest |
+| Never granted twice | PR 1 interrupts after each write, then retries from the same tab, a stale tab, and the backup slot |
+| Dropping a ledger is safe | PR 1 replaces a dungeon, brings the old save back, and confirms that it cannot collect |
+| Long runs work | PR 1 collects well past 32 sources |
+| Testing routes never write the account | PR 4 browser check |
+| Old saves load; ranked v1 and v2 unchanged | PR 2: existing save and replay tests, unedited |
+| Ranked v3 deterministic | Existing v3 tests |
 
-## The browser journey timeouts (fixed in #949)
+## Coordination
 
-The first browser journey sometimes ran out of time: `Core graphics setup exceeded 15000ms` in [51458463303](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51458463303) and [50142089065](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/50142089065), and the 30s test limit in [51450376821](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51450376821).
+- **#892** also needs a new account format; whichever lands second takes the next number. It delivers kept gear through the closed key defined here, so land PRs 1 and 2 first.
+- **#893** must review recovery, as described above.
 
-**Cause.** `bundle` copies `public/` into `dist/`, about 460 MB, in roughly a second. The runner's disk then takes about 16s to finish that write, and anything that needs the disk waits. The journeys started inside that window.
+## Decisions for the owner
 
-- [51460249422](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51460249422) sampled the runner every 250ms and failed this way. Chromium's first WebGL context waited 15.1s, 14.6s of it with everything blocked on disk. Nothing was read, memory was free and the graphics process used no CPU.
-- Across 50 earlier gate runs, the first WebGL start took under 3s (18 runs) or at least 9s (32 runs), never in between. In 17 of the 18 fast runs the same delay had already hit `bundle` or the start of the journeys stage.
-
-**Fix.** `bundle` runs directly after `tooling`, so the write drains during the units. No stage, assertion, time limit, budget or retry setting changed.
-
-| | Before, [51460249422](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51460249422) | #949 on main, [51462438975](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51462438975) | Both fixes, [51462442873](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51462442873) |
-| --- | --- | --- | --- |
-| Result | failed | passed | passed |
-| First desktop WebGL start | over 15s | 1.5s | 1.2s |
-| Desktop resume journey (limit 30s) | failed | 13.8s | 13.5s |
-| Journeys stage | 44s | 33s | 32s |
-| Time blocked on disk during journeys | 25s | not sampled | 5s |
-| Gate total (limit 480s) | failed | 438s | 270s |
-
-**Considered and dropped:** a separate step that waits for the disk (adds about 16s to every run), linking instead of copying `public/` (changes the build under test), a browser warm-up step, and longer limits or retries.
-
-**If it comes back:** the runner's disk is still slow to finish large writes, so look for a new stage that writes a lot shortly before the journeys. `graphics-setup.json` in the run artifacts shows the WebGL start time.
+1. **Is crafting still paused,** and does that cover PRs 1–3?
+2. **Signed-out only at first.** The plan accepts this because #899 is not built.
