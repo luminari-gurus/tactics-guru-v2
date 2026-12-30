@@ -226,7 +226,10 @@ describe('materials beside the local rules', () => {
   });
 
   it('keeps the identity of saves without materials, and gives saves with them another', () => {
-    const plain = JSON.parse(exactRoundtrip(freshLocalDungeon('local-13', 13), LOCAL_RULES_SAVE_FORMAT));
+    // Leave out rules added later: this pins a save that already exists.
+    const existing: DungeonState & { classStats?: unknown } = freshLocalDungeon('local-13', 13);
+    delete existing.classStats;
+    const plain = JSON.parse(exactRoundtrip(existing, LOCAL_RULES_SAVE_FORMAT));
     const { digest: _, ...body } = JSON.parse(exactRoundtrip(local(13), LOCAL_RULES_SAVE_FORMAT));
     expect(plain.identity).toBe('sha256:c05a35edc55d74f0ba09ccc16069e84f99b963265da911bdcdf32791b903f709');
     expect(body.identity).not.toBe(plain.identity);
