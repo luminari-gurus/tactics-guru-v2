@@ -885,6 +885,26 @@ describe('dungeon floors', () => {
     expect(dungeonItem(next,decline)).toEqual({ok:false,reason:'staleBoundary'});
     expect(startDungeonBattle(atEncounter(next)).ok).toBe(true);
   });
+  it('accepts either equipment option from one legacy reward but not both', () => {
+    const won = win(freshDungeon('legacy', 28)), offer = won.offer; assert(offer);
+    const claims = offer.options.map(({ itemId }) => good(dungeonItem(won, {
+      ...dungeonBoundary(won), type: 'claimReward', offerId: offer.id, itemId,
+    })));
+    const pieces = claims.map(state => state.ownership.equipment[0]);
+    expect(pieces.map(piece => piece.instanceId)).toEqual([0, 1].map(option => `legacy:floor:1:reward:0:option:${option}`));
+    for (const state of claims) {
+      const saved = encodeDungeon(state); assert(saved.ok);
+      expect(decodeDungeon(saved.text)).toEqual({ ok: true, state });
+    }
+
+    const pair = { ...claims[0], ownership: { ...claims[0].ownership, equipment: pieces } };
+    expect(readDungeon(pair)).toEqual({ ok: false, reason: 'invalidOwnership' });
+    expect(encodeDungeon(pair)).toEqual({ ok: false, reason: 'invalidOwnership' });
+    // The encoder refuses the pair, so an imported file has to be signed by hand.
+    const single = encodeDungeon(claims[0]); assert(single.ok);
+    const { kind, format, identity } = JSON.parse(single.text), body = { kind, format, identity, payload: pair };
+    expect(decodeDungeon(canonical({ ...body, digest: hashJson(body) }))).toEqual({ ok: false, reason: 'invalidOwnership' });
+  });
   it('owns saved reward data instead of retaining caller mutation aliases', () => {
     const original=win(fresh()),input=JSON.parse(JSON.stringify(original)),checked=good(readDungeon(input));
     input.offer.options[0].quantity=9;
