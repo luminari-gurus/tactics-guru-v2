@@ -66,11 +66,17 @@ export function drawStudyMark(g: Brush, flags: number) {
       diamond(39);
       if (flags & 64) diamond(29);
       // Keep the glyph outside the HP arc at the front of the tile.
+      if (!outer) g.fillStyle(ink).fillCircle(21,0,8);
       line(valid ? oyster : clay, 2.5);
       if (valid) g.beginPath().moveTo(16,0).lineTo(20,4).lineTo(27,-5).strokePath();
       else g.lineBetween(17,-5,26,4).lineBetween(17,4,26,-5);
     } else if (flags & 512) line().lineBetween(-5,12,5,12).lineBetween(0,7,0,17);
     else if (flags & 128) g.fillStyle(outer ? ink : oyster).fillCircle(-4,12,outer?3:1.7).fillCircle(4,12,outer?3:1.7);
-    if (flags & 1024) line(clay).strokeTriangle(16,5,26,5,21,-5);
+    // A threatened ally can also be a healing target. Reserve the left
+    // shoulder for danger and the right for availability, even in grayscale.
+    if (flags & 1024) {
+      if (!outer) g.fillStyle(ink).fillCircle(-21,0,8);
+      line(clay).strokeTriangle(-26,5,-16,5,-21,-5);
+    }
   }
 }
