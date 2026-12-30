@@ -4,7 +4,14 @@
 
 Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-173-equipment-slots`
 
-Status: planned. No code has been written.
+Status: in progress, as two stacked PRs.
+
+**Simplified while building.**
+
+- **Max HP:** `hero.maxHp` includes the bonus from worn equipment, and the save reader checks it against that equipment. Every place that heals or shows HP already uses that field, so `effectiveMaxHp` is not needed.
+- **PRs:** slots, stats, max HP and the interface are PR 1. Class gear drops are PR 2. The gear catalog is complete before anything drops from it, so it needs only one version.
+- **Saves:** class gear shares save format 24, whose identity names the rules a dungeon uses. Ranked and feat readers need no change.
+- **Odds:** #174's table sets the odds of consumables and equipment for each encounter kind. The 50/50 split is not used.
 
 ## Outcome
 

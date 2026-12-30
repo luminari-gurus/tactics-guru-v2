@@ -1,5 +1,6 @@
 import { HERO_IDS } from './constants.ts';
-import type { ItemCatalog } from './itemTypes.ts';
+import type { EquipmentDef, EquipmentSlot, EquipmentStat, ItemCatalog, ItemId } from './itemTypes.ts';
+import type { HeroId } from './types.ts';
 import { validateItems } from './validateItems.ts';
 
 export const HEALING_DRAUGHT_ID = 'item:healing_draught';
@@ -36,4 +37,20 @@ export const itemCatalog = checked({
     id: 'item:revive_kit', label: 'Revive Kit', kind: 'consumable', eligibleHeroes: HERO_IDS,
     context: 'betweenEncounters', effect: { kind: 'revive', percent: 35 },
   },
+});
+
+const gear = (id: ItemId, label: string, hero: HeroId, slot: EquipmentSlot, stat: EquipmentStat, amount: number): Record<ItemId, EquipmentDef> =>
+  ({ [id]: { id, label, kind: 'equipment', slot, eligibleHeroes: [hero], context: 'betweenEncounters', effect: { kind: 'statBonus', stat, amount } } });
+/** Items for one hero each (#173). Kept out of `itemCatalog`, whose contents identify existing saves and their drops. */
+export const classGearCatalog = checked({
+  ...itemCatalog,
+  ...gear('item:training_blade', 'Training Blade', 'fighter', 'weapon', 'power', 1),
+  ...gear('item:iron_sword', 'Iron Sword', 'fighter', 'weapon', 'power', 2),
+  ...gear('item:padded_cuirass', 'Padded Cuirass', 'fighter', 'armor', 'armorClass', 1),
+  ...gear('item:whetstone', 'Whetstone', 'fighter', 'charm', 'power', 1),
+  ...gear('item:practice_bow', 'Practice Bow', 'ranger', 'weapon', 'accuracy', 1),
+  ...gear('item:leather_jerkin', 'Leather Jerkin', 'ranger', 'armor', 'armorClass', 1),
+  ...gear('item:trail_kit', 'Trail Kit', 'ranger', 'charm', 'move', 1),
+  ...gear('item:apprentice_focus', 'Apprentice Focus', 'mage', 'weapon', 'power', 1),
+  ...gear('item:traveling_garb', 'Traveling Garb', 'mage', 'armor', 'maxHp', 2),
 });

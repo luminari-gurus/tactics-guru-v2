@@ -6,6 +6,7 @@ import { isIntegerIn } from './rng.ts';
 
 export interface ProgressHero {
   readonly heroId: HeroId; readonly hp: number; readonly xp: number;
+  /** `maxHp` is the level's HP plus any from worn equipment. */
   readonly level: number; readonly maxHp: number; readonly learned: readonly AbilityId[];
 }
 export function progressHero(heroId: HeroId, xp: number, hp: number, catalog: ContentCatalog): ProgressHero {
@@ -14,10 +15,10 @@ export function progressHero(heroId: HeroId, xp: number, hp: number, catalog: Co
   const learned = Object.values(catalog.abilities).filter(a => a.owners.includes(heroId) && (a.requiredLevel ?? 1) <= level).map(a => a.id).sort();
   return { heroId, hp, xp, level, maxHp, learned };
 }
-export function readProgressHero(input: unknown, heroId: HeroId, catalog: ContentCatalog): ProgressHero | null {
+export function readProgressHero(input: unknown, heroId: HeroId, catalog: ContentCatalog, wornHp = 0): ProgressHero | null {
   if (!hasShape(input, ['heroId','hp','xp','level','maxHp','learned']) || input.heroId !== heroId ||
       !isIntegerIn(input.xp,{min:0,max:600}) || !isDenseArray(input.learned,64)) return null;
-  const expected = progressHero(heroId,input.xp,0,catalog);
+  const base = progressHero(heroId,input.xp,0,catalog), expected = { ...base, maxHp: base.maxHp + wornHp };
   if (!isIntegerIn(input.hp,{min:0,max:expected.maxHp}) || input.level !== expected.level || input.maxHp !== expected.maxHp ||
       input.learned.length !== expected.learned.length || input.learned.some((id,i) => id !== expected.learned[i])) return null;
   return { ...expected, hp: input.hp };
@@ -25,7 +26,9 @@ export function readProgressHero(input: unknown, heroId: HeroId, catalog: Conten
 export function awardHero(hero: ProgressHero, amount: number, catalog: ContentCatalog): ProgressHero {
   if (!Number.isSafeInteger(amount) || amount < 0) throw new RangeError('Invalid XP award');
   if (hero.hp === 0) return { ...hero, learned: [...hero.learned] };
-  const next = progressHero(hero.heroId, Math.min(600, hero.xp + Math.min(amount,600)), hero.hp, catalog);
+  const base = progressHero(hero.heroId, Math.min(600, hero.xp + Math.min(amount,600)), hero.hp, catalog);
+  const wornHp = hero.maxHp - progressHero(hero.heroId, hero.xp, 0, catalog).maxHp;
+  const next = { ...base, maxHp: base.maxHp + wornHp };
   return next.level > hero.level ? { ...next, hp: next.maxHp } : next;
 }
 /** Always project from the immutable baseline, before equipment. */
