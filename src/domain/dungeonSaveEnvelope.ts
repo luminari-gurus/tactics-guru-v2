@@ -2,7 +2,7 @@ import { HERO_PROGRESSION } from '../content/progression';
 import { dungeonIdentity, previousDungeonIdentity } from '../content/dungeon';
 import { previousItemCatalog } from '../content/items';
 import { canonical, hashCanonical, hashJson } from './contentIdentity';
-import { DUNGEON_GATHERING, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, SURVIVOR_VICTORY_RECOVERY, readDungeon, type DungeonResult, type DungeonState } from './dungeon';
+import { DUNGEON_GATHERING, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, SURVIVOR_VICTORY_RECOVERY, localDungeonRules, readDungeon, type DungeonResult, type DungeonState } from './dungeon';
 import { reveal, WALL_SIGHT_VERSION } from './exploration';
 import { hasShape, isDenseArray } from './validation';
 export const DUNGEON_SAVE_MAX_BYTES = 1024 * 1024;
@@ -21,6 +21,8 @@ const VICTORY_RECOVERY_SAVE_FORMAT = 20;
 export const MATERIAL_LOOT_SAVE_FORMAT = 21;
 /** Format 21 plus gathering nodes on every floor (#890). */
 export const GATHERING_SAVE_FORMAT = 22;
+/** Format 20 plus rules that only local dungeons use. The identity names each rule in the payload. Format 23 is never admitted. */
+export const LOCAL_RULES_SAVE_FORMAT = 24;
 export const hasWallSight = (state: DungeonState) => state.floors.some(floor => floor.exploration.sightVersion !== undefined);
 export const hasGroundLoot = (state: DungeonState) => state.floors.some(floor => floor.loot !== undefined);
 const CURRENT_IDENTITY = hashJson({ dungeonIdentity, progression: HERO_PROGRESSION });
@@ -33,6 +35,7 @@ const recoveryIdentities = {
   [SURVIVOR_VICTORY_RECOVERY]: hashJson({ dungeon: GROUND_LOOT_IDENTITY, victoryRecovery: SURVIVOR_VICTORY_RECOVERY }),
   [DUNGEON_VICTORY_RECOVERY]: hashJson({ dungeon: GROUND_LOOT_IDENTITY, victoryRecovery: DUNGEON_VICTORY_RECOVERY }),
 };
+const localRulesIdentity = (rules: object) => hashJson({ dungeon: recoveryIdentities[DUNGEON_VICTORY_RECOVERY], rules });
 /** Ranked v3 has crafting without victory recovery, so its material identities chain on ground loot directly. */
 const NO_RECOVERY = 'none';
 type CraftingRecovery = keyof typeof recoveryIdentities | typeof NO_RECOVERY;
@@ -64,7 +67,9 @@ export function encodeDungeonWithState(input: unknown): { ok: true; text: string
   if (state.gearRarity !== undefined) return { ok: false, reason: 'incompatible' };
   const draughts = state.activeBattle?.draughts;
   const groundLoot = hasGroundLoot(state);
-  const format = state.gathering ? GATHERING_SAVE_FORMAT
+  const rules = localDungeonRules(state);
+  const format = rules ? LOCAL_RULES_SAVE_FORMAT
+    : state.gathering ? GATHERING_SAVE_FORMAT
     : state.materialLoot ? MATERIAL_LOOT_SAVE_FORMAT
     : state.victoryRecovery ? VICTORY_RECOVERY_SAVE_FORMAT
     : groundLoot ? GROUND_LOOT_SAVE_FORMAT
@@ -72,7 +77,8 @@ export function encodeDungeonWithState(input: unknown): { ok: true; text: string
     : state.stats ? (hasWallSight(state) ? WALL_SIGHT_STATS_SAVE_FORMAT : STATS_DUNGEON_SAVE_FORMAT)
     : hasWallSight(state) ? (draughts ? WALL_SIGHT_DRAUGHT_SAVE_FORMAT : WALL_SIGHT_DUNGEON_SAVE_FORMAT)
     : draughts ? DRAUGHT_DUNGEON_SAVE_FORMAT : DUNGEON_SAVE_FORMAT;
-  const identity = state.gathering ? dungeonGatheringSaveIdentity(state.victoryRecovery)
+  const identity = rules ? localRulesIdentity(rules)
+    : state.gathering ? dungeonGatheringSaveIdentity(state.victoryRecovery)
     : state.materialLoot ? materialLootIdentities[state.victoryRecovery ?? NO_RECOVERY]
     : state.victoryRecovery ? recoveryIdentities[state.victoryRecovery]
     : groundLoot ? GROUND_LOOT_IDENTITY
@@ -133,6 +139,16 @@ export function decodeDungeon(text: string): DungeonResult {
     const input: unknown = JSON.parse(text);
     if (!hasShape(input, ['kind','format','identity','payload','digest'])) return { ok: false, reason: 'invalidEnvelope' };
     if (input.format === 23) return { ok: false, reason: 'incompatible' };
+    if (input.format === LOCAL_RULES_SAVE_FORMAT) {
+      const { digest, ...body } = input;
+      // The rule versions come from the payload's own fields, so check them before trusting any value in it.
+      const rules = input.payload !== null && typeof input.payload === 'object' ? localDungeonRules(input.payload as DungeonState) : null;
+      if (input.kind !== 'tactics-guru:dungeon' || !rules || input.identity !== localRulesIdentity(rules)) return { ok: false, reason: 'incompatible' };
+      if (digest !== hashJson(body)) return { ok: false, reason: 'digest' };
+      const read = readDungeon(input.payload);
+      return read.ok && read.state.stats && (input.payload as { stats: { version: unknown } }).stats.version !== 2
+        ? { ok: false, reason: 'invalidState' } : read;
+    }
     const previous = input.format === 9 && input.identity === PREVIOUS_IDENTITY;
     const encounterEntry = input.format === ENCOUNTER_ENTRY_SAVE_FORMAT && input.identity === ENCOUNTER_ENTRY_IDENTITY;
     const groundLoot = input.format === GROUND_LOOT_SAVE_FORMAT && input.identity === GROUND_LOOT_IDENTITY;
@@ -163,7 +179,7 @@ export function decodeDungeon(text: string): DungeonResult {
     if (!read.ok) return read;
     // Older clients equate the party's cell with the encounter cell. New entry
     // semantics must never be passed off as one of those older formats.
-    if (recovery !== read.state.victoryRecovery || materialLoot !== (read.state.materialLoot !== undefined) ||
+    if (localDungeonRules(read.state) || recovery !== read.state.victoryRecovery || materialLoot !== (read.state.materialLoot !== undefined) ||
         gathering !== (read.state.gathering !== undefined) || read.state.gearRarity !== undefined ||
         !recoveryFamily && (groundLoot !== hasGroundLoot(read.state) || !groundLoot && encounterEntry !== (read.state.encounterEntry !== undefined)))
       return { ok: false, reason: 'incompatible' };

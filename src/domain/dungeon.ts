@@ -5,7 +5,7 @@ import { freshArrivalExploration, freshExploration, readExploration, movableExpl
 import { freshSafeExploration, safeEncounterPois, vaultFloorGeometry } from './dungeonSpawn';
 import { HERO_IDS } from '../content/constants';
 import { dungeonContent, DUNGEON_TEMPLATE } from '../content/dungeon';
-import type { ContentCatalog, MapId, MapRecord } from '../content/types';
+import type { ContentCatalog, HeroId, MapId, MapRecord } from '../content/types';
 import type { ItemCatalog, ItemDef, ItemId, ItemOwnership } from '../content/itemTypes';
 import { GEAR_RARITY_VERSION, type GearRarity } from '../content/gearRarity';
 import { generateFrozenMap, type GeneratedMap } from '../map/generate';
@@ -13,6 +13,8 @@ import { applyBiome, BIOMES } from '../map/biomes';
 import { DEFAULT_BEHAVIORS, stepMovement } from '../map/movement';
 import { canonical, hashJson, rememberCanonicalEncoding } from './contentIdentity';
 import { hasShape, isDenseArray } from './validation';
+import { canLearnLesson, lessonsOnOffer, projectLessons, readLessons, type DungeonLesson } from './lessons';
+import type { LessonId } from '../content/lessons';
 import { emptyItemOwnership, readItemOwnership, changePreparation, projectOwnedCatalog, grantOwnedItem, settleDraughts, type ItemCommand } from './items';
 import { readRewardOffer, rewardOffer, type RewardOffer } from './rewards';
 import type { RunHero } from './run';
@@ -65,6 +67,7 @@ export interface DungeonFloor {
 export interface DungeonEncounterEntry { readonly origin: number; readonly contact: number; readonly slot: number }
 export const SURVIVOR_VICTORY_RECOVERY = 'quarter-missing-hp-v1';
 export const DUNGEON_VICTORY_RECOVERY = 'quarter-missing-hp-revive-at-one-v2';
+export const DUNGEON_LESSONS = 'enemy-lessons-v1';
 export interface DungeonState {
   readonly stats?: RunStats;
   readonly victoryRecovery?: typeof SURVIVOR_VICTORY_RECOVERY | typeof DUNGEON_VICTORY_RECOVERY;
@@ -72,6 +75,8 @@ export interface DungeonState {
   readonly gathering?: typeof DUNGEON_GATHERING;
   /** Requires `gathering`. Every owned equipment instance then carries a rarity. */
   readonly gearRarity?: typeof DUNGEON_GEAR_RARITY;
+  /** Tactics learned from cleared encounters (#641). Absent when the dungeon has no lessons. */
+  readonly lessons?: readonly DungeonLesson[];
   readonly encounterPolicy: DungeonEncounterPolicy;
   readonly id: string; readonly seed: number; readonly revision: number; readonly depth: number;
   readonly floors: readonly DungeonFloor[]; readonly party: readonly RunHero[]; readonly ownership: ItemOwnership;
@@ -84,6 +89,11 @@ export type DungeonResult = { readonly ok: true; readonly state: DungeonState } 
 type HeroRecovery = { heroId: RunHero['heroId']; hp: number; revived: boolean };
 type DungeonBattleResult = DungeonResult & { readonly recovery?: readonly HeroRecovery[] };
 const fail = (reason: string): DungeonResult => ({ ok: false, reason });
+/** Versions of the rules only ordinary local dungeons use, or null. They need the current victory
+ * recovery and no crafting, so ranked and feat dungeons, which have neither, never read them. */
+export function localDungeonRules(s: Pick<DungeonState, 'lessons'>) {
+  return s.lessons ? { lessons: DUNGEON_LESSONS } : null;
+}
 export const safeCount = (v: unknown, min = 0): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
 const seedOk = (v: unknown): v is number => safeCount(v) && v <= 0xffffffff;
 type DungeonFloorView = Pick<DungeonState, 'depth' | 'floors'>;
@@ -107,6 +117,13 @@ function worldStairStatus(s: DungeonFloorView & Pick<DungeonState,'phase'>, dire
 }
 export const clearedDungeonSlots = (f: DungeonFloor): readonly number[] =>
   f.exploration.version === 'exploration-v2' ? f.exploration.cleared! : Array.from({length:f.completed},(_,i)=>i);
+const clearedCompositions = (floors: readonly DungeonFloor[]): ReadonlySet<string> => new Set(floors.flatMap(floor =>
+  clearedDungeonSlots(floor).flatMap(slot => {
+    const { selection } = floor.descriptor.encounters[slot];
+    return 'compositionId' in selection ? [selection.compositionId] : [];
+  })));
+/** Lessons the party has earned and nobody has learned. */
+export const availableLessons = (s: DungeonState) => s.lessons && s.phase === 'ready' ? lessonsOnOffer(s.lessons, clearedCompositions(s.floors)) : [];
 export function dungeonContactAt(floor: DungeonFloor, destination: number, width: number) {
   const cleared = clearedDungeonSlots(floor);
   return floor.exploration.pois.find(poi => !cleared.includes(poi.encounterSlot) && poiCell(poi, width) === destination);
@@ -385,7 +402,7 @@ function buildDungeonBattle(s: DungeonState, cappedHealing: boolean) {
   const geometry = resolveDungeonEncounterGeometry({seed:s.seed,depth:s.depth,slot,plan,party:s.party});
   if (!geometry) return null;
   const { map, baseline, battlefield, selection } = geometry;
-  const projected = projectOwnedCatalog(s.ownership, s.party, baseline, dungeonContent.items);
+  const projected = projectLessons(projectOwnedCatalog(s.ownership, s.party, baseline, dungeonContent.items), s.lessons);
   const catalog: ContentCatalog = { ...projected, maps: { ...projected.maps, [map.id]: map } };
   const state = initializeDungeonBattle(map.id, geometry.seed, catalog, s.party, s.ownership, cappedHealing);
   return state ? { state, catalog, battlefield, selection } : null;
@@ -421,9 +438,12 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
   const materialLoot = typeof input === 'object' && input !== null && Object.hasOwn(input, 'materialLoot');
   const gathering = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gathering');
   const gearRarity = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gearRarity');
+  const lessoned = typeof input === 'object' && input !== null && Object.hasOwn(input, 'lessons');
+  const localRules = lessoned;
   if (!hasShape(input, ['id','seed','revision','depth','floors','party','ownership','phase','offer','activeBattle','battlefield', 'encounterPolicy',
     ...(tracked ? ['stats'] : []), ...(entered ? ['encounterEntry'] : []), ...(recovery ? ['victoryRecovery'] : []), ...(materialLoot ? ['materialLoot'] : []),
-    ...(gathering ? ['gathering'] : []), ...(gearRarity ? ['gearRarity'] : [])]) ||
+    ...(gathering ? ['gathering'] : []), ...(gearRarity ? ['gearRarity'] : []), ...(lessoned ? ['lessons'] : [])]) ||
+    localRules && (input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY || materialLoot || !isSeededEncounterPolicy(input.encounterPolicy)) ||
     gearRarity && (input.gearRarity !== DUNGEON_GEAR_RARITY || !gathering || !recovery) ||
     gathering && (input.gathering !== DUNGEON_GATHERING || !materialLoot || !isSeededEncounterPolicy(input.encounterPolicy) ||
       !supportsOptionalVault(input.encounterPolicy)) ||
@@ -577,6 +597,8 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
     }
     floors.push(floor);
   }
+  const lessons = lessoned ? readLessons(input.lessons, clearedCompositions(floors)) : undefined;
+  if (lessons === null) return fail('invalidLessons');
   const party: RunHero[] = [];
   for (let i = 0; i < 3; i++) {
     const h = input.party[i], heroId = HERO_IDS[i];
@@ -605,7 +627,7 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
     if (ground && ground.itemId !== equipment.itemId) return fail('invalidOwnership');
   }
   if (!['ready','battle','reward','defeat'].includes(input.phase as string)) return fail('invalidPhase');
-  const state = { ...input, ...(stats ? { stats } : {}), encounterPolicy: policy, floors, party, ownership: owned.ownership } as unknown as DungeonState;
+  const state = { ...input, ...(stats ? { stats } : {}), ...(lessons ? { lessons } : {}), encounterPolicy: policy, floors, party, ownership: owned.ownership } as unknown as DungeonState;
   const slot = dungeonSlot(state), alive = party.some(h => h.hp > 0);
   if ((state.phase === 'defeat') === alive || state.phase === 'battle' && slot === currentFloor(state).descriptor.encounters.length ||
     materialLoot && (state.phase === 'reward' || state.phase === 'battle' && !entered) ||
@@ -786,17 +808,24 @@ export function settleWonDungeonEncounterWith(s: DungeonState, winner: BattleSta
 }
 export type DungeonItemCommand = ItemCommand | (ReturnType<typeof dungeonBoundary> & (
   { readonly type: 'discardEquipment'; readonly instanceId: string } |
-  { readonly type: 'declineReward'; readonly offerId: string }
+  { readonly type: 'declineReward'; readonly offerId: string } |
+  { readonly type: 'learnLesson'; readonly lessonId: LessonId; readonly heroId: HeroId }
 ));
 export function dungeonItem(s: DungeonState, command: DungeonItemCommand): DungeonResult {
   return dungeonItemWith(s, command, advance);
 }
 export function dungeonItemWith(s: DungeonState, command: DungeonItemCommand, advance: DungeonAdvance): DungeonResult {
   const keys = ['type','runId','revision','itemRevision','encounterId','boundaryId'];
-  if (!hasShape(command, [...keys,'instanceId']) && !hasShape(command, [...keys,'offerId','itemId']) && !hasShape(command, [...keys,'offerId']) && !hasShape(command, [...keys,'itemId','heroId']) && !hasShape(command, [...keys,'instanceId','heroId','slot'])) return fail('invalidCommand');
+  if (!hasShape(command, [...keys,'instanceId']) && !hasShape(command, [...keys,'offerId','itemId']) && !hasShape(command, [...keys,'offerId']) && !hasShape(command, [...keys,'itemId','heroId']) && !hasShape(command, [...keys,'lessonId','heroId']) && !hasShape(command, [...keys,'instanceId','heroId','slot'])) return fail('invalidCommand');
   const b = dungeonBoundary(s);
   if (Object.entries(b).some(([key, value]) => command[key as keyof typeof b] !== value)) return fail('staleBoundary');
   if (s.phase !== 'ready' && s.phase !== 'reward') return fail('wrongContext');
+  if (command.type === 'learnLesson') {
+    if (!hasShape(command, [...keys,'lessonId','heroId'])) return fail('invalidCommand');
+    if (!s.lessons || s.phase !== 'ready' || !s.party.some(hero => hero.heroId === command.heroId && hero.hp > 0) ||
+        !canLearnLesson(command.lessonId, command.heroId, s.lessons, clearedCompositions(s.floors))) return fail('unavailableLesson');
+    return advance(s, { lessons: [...s.lessons, { id: command.lessonId, heroId: command.heroId }] });
+  }
   if (command.type === 'discardEquipment') {
     if (!hasShape(command, [...keys,'instanceId'])) return fail('invalidCommand');
     if (!s.ownership.equipment.some(item => item.instanceId === command.instanceId)) return fail('notOwned');
