@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `114a063d` · Development branch: `work/issue-890-player-gathering`
 
-Status: PRs 1 (ledger and closing) and 2 (saves and placement) are implemented. PRs 3 and 4 remain.
+Status: PRs 1–3 (ledger and closing, saves and placement, markers and recovery) are implemented. PR 4 remains.
 
 **Crafting is listed as paused** in the 29 December checkpoint on #721. PRs 1–3 change nothing for players. **PR 4 turns gathering on and must wait until the pause is confirmed lifted.**
 

@@ -164,6 +164,32 @@ describe('local account storage', () => {
     expect(await store.load()).toEqual({ok:false,reason:'recoveryRequired'});
   });
 
+  it('recovers only the copy that was reviewed, and never replaces a save from another version', async () => {
+    const { primary, backup } = ACCOUNT_INVENTORY_KEYS;
+    const m = memory(), store = createLocalAccountStorage(() => m, direct), good = encodeAccountInventory(grant(4)(emptyAccountInventory()))!;
+    expect(await store.review()).toBeNull();
+    m.data.set(primary, good);
+    expect(await store.review()).toBeNull();
+    m.data.set(primary, 'broken'); m.data.set(backup, good);
+    const reviewed = await store.review(); assert(reviewed);
+    expect(reviewed).toEqual({ primary: 'broken', backup: good, replacement: 'backup' });
+    m.data.set(primary, 'broken again');
+    expect(await store.recover(reviewed)).toEqual({ ok: false, reason: 'changed' });
+    expect(m.writes).toEqual([]);
+    m.data.set(primary, 'broken');
+    expect(await store.recover(reviewed)).toEqual({ ok: true });
+    expect(await store.load()).toMatchObject({ ok: true, from: 'primary', inventory: { materials: [{ materialId: ore, quantity: 4 }] } });
+    expect(await store.recover(reviewed)).toEqual({ ok: false, reason: 'changed' });
+
+    const body = { kind: 'tactics-guru/account-inventory', format: ACCOUNT_INVENTORY_FORMAT + 1, inventory: {} };
+    const newer = JSON.stringify({ ...body, digest: hashJson(body) });
+    m.data.set(primary, newer);
+    const foreign = await store.review(); assert(foreign);
+    expect(foreign.replacement).toBe('none');
+    expect(await store.recover(foreign)).toEqual({ ok: false, reason: 'invalid' });
+    expect(m.data.get(primary)).toBe(newer);
+  });
+
   it('resolves one provider handle inside each lock and never mixes slot reads or writes',async()=>{
     const {primary}=ACCOUNT_INVENTORY_KEYS;
     const first=memory(), second=memory();

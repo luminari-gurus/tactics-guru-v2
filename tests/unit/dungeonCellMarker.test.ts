@@ -29,6 +29,11 @@ it('shows exploration sites under encounters, stairs and loot, except that an ar
   for (const done of ['taken', 'disarmed', 'sprung'] as const) expect(dungeonCellMarker('', undefined, false, done)).toBe('✓');
 });
 
+it('shows a gathering node until it is emptied', () => {
+  expect(dungeonCellMarker('', undefined, false, 'node')).toBe('✿');
+  expect(dungeonCellMarker('', undefined, false, 'gathered')).toBe('✓');
+});
+
 it('derives the contact name from the selected encounter and roster', () => {
   const floor = freshDungeon('contact-label', 13).floors[0];
   expect(dungeonContactLabel(floor, 0)).toMatch(/^Normal · Goblin /);
