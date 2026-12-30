@@ -1,4 +1,5 @@
-import { DUNGEON_SAVE_MAX_BYTES, decodeDungeon, encodeDungeonRollback, encodeDungeonWithState, hasGroundLoot, hasWallSight, requiresFinalRewardSupport, restoreDungeonRollback } from '../domain/dungeonSaveEnvelope';
+import { decodeDungeon, encodeDungeonWithState } from './playableDungeonSave';
+import { DUNGEON_SAVE_MAX_BYTES, encodeDungeonRollback, hasGroundLoot, hasWallSight, requiresFinalRewardSupport, restoreDungeonRollback } from '../domain/dungeonSaveEnvelope';
 import type { DungeonState } from '../domain/dungeon';
 import { hobgoblinEncounterIdentity } from '../content/dungeonEncounters';
 import { hashJson } from '../domain/contentIdentity';

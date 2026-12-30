@@ -13,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { rankDungeonResults } from '../../src/domain/rankedDungeon.ts';
 import { dungeonStandingsLimit, recentRankedFinishesLimit } from '../../src/domain/rankedDungeonStandings.ts';
 import { rankedDungeonV1, rankedDungeonV2, rankedDungeonV3 } from '../../src/domain/rankedDungeonVersions.ts';
+import { playerFeatPins } from '../../src/domain/rankedDungeonProductionFeats.ts';
 import { leaderboardMigrations } from '../../src/server/leaderboard/migrations.ts';
 import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
 
@@ -894,6 +895,7 @@ for (const [pin, fixtureName] of [
   [rankedDungeonV1, 'ranked-dungeon-v1'],
   [rankedDungeonV2, 'ranked-dungeon-v2-vault'],
   [rankedDungeonV3, 'ranked-dungeon-v3-crafting'],
+  [playerFeatPins, 'ranked-dungeon-v2-vault'],
 ]) {
   test(`durable finish queue commits ${pin.id} results during gate changes and preserves them through restore`,
     { timeout: 65_000 }, t => verifyDurableFinishes(t, pin, fixtureName));
@@ -923,6 +925,13 @@ async function verifyDurableFinishes(t, pin, fixtureName) {
   const launch = async overrides => { const current = await startApi({ ...env, ...overrides }); t.after(current.stop); return current; };
   const fixture = JSON.parse(await readFile(new URL(`../fixtures/replays/${fixtureName}.json`, import.meta.url), 'utf8'));
   const { expected, ...input } = fixture;
+  if (pin === playerFeatPins) {
+    input.rulesetId = pin.id;
+    input.version = pin.replayVersion;
+    input.versions = { ...input.versions, mechanics: pin.mechanicsVersion, progression: pin.progressionVersion };
+    input.inputs.splice(6, 0, { type: 'feat', heroId: 'mage', earnedTier: 2, candidateId: 'class-feat:mage:frost-snare' });
+    input.inputs.splice(2, 0, { type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: 'class-feat:fighter:second-wind' });
+  }
   const runId = randomUUID(), inFlight = randomUUID(), abandoned = randomUUID(), replaced = randomUUID(), invalid = randomUUID();
   const now = Date.now();
   const store = new LeaderboardStore(filename);

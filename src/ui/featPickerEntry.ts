@@ -15,6 +15,7 @@ export interface FeatEntryProjection extends EntryBoundary {
 type PickerDialog = Pick<BattleDialogs, 'showChoices'>;
 export interface FeatEntryPort {
   readonly issuedDungeon?: true;
+  readonly ranked?: true;
   learnedLabel?(hero: HeroId): string | null;
   /** Trusted host projection; never inferred from legacy progress, a route or a save label. */
   read(): FeatEntryProjection | null;
@@ -58,7 +59,7 @@ export function readFeatEntry(port: FeatEntryPort | undefined, boundary: EntryBo
 
 export function readDungeonFeatEntry(port: FeatEntryPort | undefined, state: { readonly id: string; readonly revision: number;
   readonly phase: string; readonly activeBattle: unknown }, ownsRanked: () => boolean): PickerEntry | null {
-  if (!port || (state.phase !== 'ready' && state.phase !== 'reward') || state.activeBattle !== null || ownsRanked()) return null;
+  if (!port || (state.phase !== 'ready' && state.phase !== 'reward') || state.activeBattle !== null || ownsRanked() !== (port.ranked === true)) return null;
   return readFeatEntry(port, { mode:port.issuedDungeon ? 'issued-dungeon' : 'local-dungeon', runId:state.id, revision:state.revision, phase:state.phase });
 }
 

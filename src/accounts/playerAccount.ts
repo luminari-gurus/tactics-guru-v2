@@ -1,4 +1,4 @@
-import { isRankedDungeonAdmission, rankedIdPattern } from '../domain/rankedDungeonAdmission';
+import { isPlayableDungeonAdmission, rankedIdPattern } from '../domain/rankedDungeonAdmission';
 import { rankedFinishRejections, type RankedFinishReceipt } from '../domain/rankedDungeonFinish';
 import { isDungeonStandings, isPersonalDungeonRecords } from '../domain/rankedDungeonStandings';
 import { isPlainRecord } from '../domain/validation';
@@ -648,7 +648,7 @@ export class PlayerAccount {
 
   async startRankedDungeon(owner: string, startKey: string, mode: 'start' | 'recover' = 'start') {
     const data = await this.request(mode === 'recover' ? 'attempts/recover' : 'attempts', 'POST', { startKey }, { owner });
-    if (!isRankedDungeonAdmission(data, owner)) {
+    if (!isPlayableDungeonAdmission(data, owner)) {
       if (isPlainRecord(data) && data.playerId === owner && ['abandoned', 'replaced', 'finished'].includes(String(data.status)))
         throw new AccountError('rankedAttemptClosed');
       throw new AccountError('rankedAdmissionUnavailable');

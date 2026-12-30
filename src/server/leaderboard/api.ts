@@ -1,3 +1,5 @@
+import { productionFeatBoard } from '../../domain/rankedDungeonVersions';
+import { submitProductionFeatFinish } from './productionFeatFinish';
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { isRankedDungeonAdmission, rankedIdPattern } from '../../domain/rankedDungeonAdmission';
@@ -193,7 +195,9 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
     if (store.isSessionRevoked(session) || session.expiresAt <= Date.now()) return unauthorized(response);
     const prepared = isRankedDungeonAdmission(owned, profile.id)
       ? prepareRankedDungeonReplay(replay, owned, profile.id) : { ok: false, reason: 'unsupportedVersion' } as const;
-    const receipt = store.finishes.enqueue(profile.id, runId, replay, prepared.ok ? undefined : prepared.reason);
+    const receipt = owned.rulesetId === productionFeatBoard.id
+      ? submitProductionFeatFinish(store, profile.id, runId, replay, Date.now())
+      : store.finishes.enqueue(profile.id, runId, replay, prepared.ok ? undefined : prepared.reason);
     if ('error' in receipt) {
       const { error } = receipt;
       store.pilot.submissionFailure(error);
@@ -257,7 +261,7 @@ function workerOutput(data: unknown): FinishOutput | undefined {
 
 async function workerRequest(request: IncomingMessage, response: ServerResponse, store: LeaderboardStore) {
   if (request.method === 'POST' && request.url === '/internal/replay/claim') {
-    const lease = store.finishes.claim();
+    const lease = store.finishes.claimForWorker();
     if (lease) return send(response, 200, lease);
     response.writeHead(204, { 'Cache-Control': 'no-store' });
     return response.end();

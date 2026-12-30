@@ -89,6 +89,10 @@ export function issuedFeatAction(candidateId: string) {
   return mechanic?.kind === 'action' ? mechanic.profile : null;
 }
 
+export function selectedMechanicsVersion(ids: readonly ClassFeatCandidate['id'][]) {
+  return hashJson(Object.fromEntries(ids.map(id => [id, mechanics[id]])));
+}
+
 export const CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID=hashJson(mechanics);
 
 const starters = {
