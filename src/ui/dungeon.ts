@@ -5,12 +5,12 @@ import { poiCell } from '../domain/exploration';
 import { HEALING_DRAUGHT_ID } from '../content/items';
 import { dungeonContent } from '../content/dungeon';
 import { lessonCatalog } from '../content/lessons';
-import { availableLessons, dungeonBoundary, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
+import { availableLessons, dungeonBoundary, projectDungeonHeroes, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
 import type { DungeonSession } from '../app/DungeonSession';
 import { otherModeHref } from '../app/routes';
 import { EQUIPMENT_SLOTS, ITEM_BOUNDS } from '../content/itemTypes';
 import type { HeroId } from '../content/types';
-import { preparationItemTarget, projectOwnedCatalog } from '../domain/items';
+import { preparationItemTarget } from '../domain/items';
 import { BattleDialogs } from './dialogs';
 import { itemEffectText } from './itemEffectText';
 import { publicAssetUrl } from './publicAssetUrl';
@@ -216,7 +216,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   const showHeroSheet = (index: number, invokerId: string) => {
     const { hero, name, condition, hpLabel } = rosterMembers[index];
     const { heroId } = hero;
-    const stats = projectOwnedCatalog(s.ownership, s.party, dungeonHeroCatalog(s.encounterPolicy, catalog), items).heroes[heroId].stats;
+    const stats = projectDungeonHeroes(s, dungeonHeroCatalog(s.encounterPolicy, catalog)).heroes[heroId].stats;
     const sheet = el('div');
     sheet.className = 'dungeon-sheet';
     const details = el('dl');
