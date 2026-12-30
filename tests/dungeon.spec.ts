@@ -292,6 +292,31 @@ for (const skin of ['rail','radial'] as const) {
   });
 }
 
+dungeonTest('reduced transparency never leaves clickable tiles hidden behind the solid Radial card', async ({page,isMobile,browserName}) => {
+  test.skip(isMobile || browserName!=='chromium', 'Only Chromium can emulate reduced transparency; desktop layout');
+  await page.addInitScript(key => localStorage.setItem(key,'radial'), COMBAT_CONTROLS_KEY);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+  await openSavedDungeon(page,stagedMageAbility('ability:frost_snare').state);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const actor = page.locator('#battle-actor');
+  for (const [width,height] of [[760,501],[800,600],[1000,620],[1039,799],[1280,800]]) {
+    await page.setViewportSize({width,height});
+    // The board refits after the resize, so wait for a settled answer.
+    await expect.poll(async () => {
+      const card = (await actor.boundingBox())!, {tiles,transform,viewport} = await boardReport(page);
+      if (viewport.width!==width || viewport.height!==height) return -1;
+      return (tiles as Tile[]).filter(tile => tileFaces(tile).top.some(point => {
+        const x = transform.x+point.x*transform.scale, y = transform.y+point.y*transform.scale;
+        return x>card.x && x<card.x+card.width && y>card.y && y<card.y+card.height;
+      })).length;
+    }, {message:`tiles behind the card at ${width}x${height}`}).toBe(0);
+  }
+  // Zooming can still bring tiles under the card, so it takes the pointer itself.
+  const card = (await actor.boundingBox())!;
+  expect(await page.evaluate(([x,y]) => Boolean(document.elementFromPoint(x,y)?.closest('#battle-actor')), [card.x+card.width/2,card.y+card.height/2])).toBe(true);
+});
+
 dungeonTest('desktop Radial keeps budgets visible and preserves aim through Battle tools', async ({page,isMobile}) => {
   test.skip(isMobile, 'Desktop fine-pointer Radial dock');
   await page.addInitScript(key => localStorage.setItem(key,'radial'), COMBAT_CONTROLS_KEY);

@@ -361,4 +361,15 @@ canvas { display: block; }
   .battle-mode #battle-turn-order:is(:hover,:has(:focus-visible)) li span { position:static; width:auto; height:auto; clip-path:none; padding:3px 10px 4px 8px; background:var(--chalk); color:var(--ink); }
   .battle-mode #battle-overview:has(> #battle-turn-order:not([hidden])) #battle-portraits::before { content:'1'; position:absolute; z-index:1; top:0; left:0; min-width:1.3em; padding:2px 0; background:var(--ink); color:var(--dawn); font:400 1.05rem/1 var(--font-carved); text-align:center; }
 }
-@media (prefers-reduced-transparency:reduce) { .battle-mode #battle-shell { --card-glass:var(--ink); } }
+/* A solid card hides the board, so it also stops the pointer from reaching tiles nobody can see. */
+@media (min-width:760px) and (min-height:501px) and (orientation:landscape) and (pointer:fine) and (prefers-reduced-transparency:reduce) {
+  .battle-mode #battle-shell { --card-glass:var(--ink); }
+  .battle-mode #battle-actor { pointer-events:auto; }
+}
+/* Small Radial windows would fit tiles beneath it, so there the whole column stands beside the board. */
+@media (min-width:760px) and (max-width:1039px) and (max-height:799px) and (min-height:501px) and (orientation:landscape) and (pointer:fine) and (prefers-reduced-transparency:reduce) {
+  .battle-mode.battle-skin-radial #battle-shell { --queue-width:250px; }
+  .battle-mode.battle-skin-radial #battle-actor { width:232px; max-height:65%; }
+  .battle-mode.battle-skin-radial .battle-identity { grid-template-columns:48px minmax(0,1fr); }
+  .battle-mode.battle-skin-radial .battle-portrait { width:48px; height:48px; }
+}
