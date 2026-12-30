@@ -1,5 +1,5 @@
 import type { HeroId } from '../content/types';
-import type { ItemDef } from '../content/itemTypes';
+import { EQUIPMENT_SLOTS, type ItemDef } from '../content/itemTypes';
 import { itemEffectText } from './itemEffectText';
 import type { ItemCommand } from '../domain/items';
 import type { RunState } from '../domain/run';
@@ -77,14 +77,19 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
       party.append(element('p',pendingFeatLabel(feats.pending)),launch);
     }
     const projected = projectItemCatalog(items, session.context.definition, session.context.catalog, session.context.items);
+    const slots = Object.entries(EQUIPMENT_SLOTS).filter(([slot]) =>
+      Object.values(session.context.items).some(item => item.kind === 'equipment' && item.slot === slot));
     for (const hero of run.party) {
       const def = session.context.catalog.heroes[hero.heroId];
       const stats = projected.ok ? projected.catalog.heroes[hero.heroId].stats : def.stats;
-      const assignment = ownership.assignments.find(a => a.heroId === hero.heroId);
-      const owned = ownership.equipment.find(i => i.instanceId === assignment?.instanceId);
+      const equipment = slots.map(([slot, label]) => {
+        const assignment = ownership.assignments.find(a => a.heroId === hero.heroId && a.slot === slot);
+        const owned = ownership.equipment.find(i => i.instanceId === assignment?.instanceId);
+        return ` · ${label}: ${owned ? session.context.items[owned.itemId].label : 'none'}`;
+      }).join('');
       const displayedHp = activeBattle ? activeBattle.units.find(u => u.side === 'player' && u.defId === hero.heroId)?.hp ?? 0 : hero.hp;
       const pending = feats?.offers.find(offer => offer.heroId === hero.heroId)?.remaining;
-      party.append(element('p', `${heroLabel(hero.heroId)}: ${displayedHp}/${stats.maxHp} HP · ${progressionLabel(hero)}${displayedHp === 0 ? ' · Defeated' : ''} · Accuracy ${stats.accuracy} · Armor class ${stats.armorClass} · Charm: ${owned ? session.context.items[owned.itemId].label : 'none'}${pending ? ` · ${pendingFeatLabel(pending)}` : ''}`));
+      party.append(element('p', `${heroLabel(hero.heroId)}: ${displayedHp}/${stats.maxHp} HP · ${progressionLabel(hero)}${displayedHp === 0 ? ' · Defeated' : ''} · Accuracy ${stats.accuracy} · Armor class ${stats.armorClass}${equipment}${pending ? ` · ${pendingFeatLabel(pending)}` : ''}`));
     }
     const sections = [party];
     if (items.offer) {
