@@ -1,4 +1,4 @@
-import { dormantFeatBoard, productionFeatBoard } from './rankedDungeonVersions.ts';
+import { dormantFeatBoard, productionFeatBoard, rangerL4Board } from './rankedDungeonVersions.ts';
 import type { HeroId } from '../content/types';
 import type { qualifiedL10Ids } from './classFeatL10Qualification';
 import type { RankedDungeonReplayInput } from './rankedDungeonReplay';
@@ -26,17 +26,27 @@ export const playerFeatPins = Object.freeze({
   progressionVersion: 'sha256:551cea814f0a943e8b24125735d29310ce22f1a2b1fd467e46d83d5977a6eab3',
   offerThrough: 6,
 } as const);
-export type Pins = typeof rankedDungeonProductionFeats | typeof playerFeatPins;
-export function featPins(id: Pins['id']) {
+
+export const rangerL4OfferIds = Object.freeze([...rankedOfferIds, 'class-feat:ranger:rapid-shot'] as const);
+export const rangerL4Pins = Object.freeze({
+  ...rangerL4Board,
+  mechanicsVersion: 'sha256:90f2b3a309ecaf82187725b24837443842658349bee7abf852a8d18eb58a62f7',
+  progressionVersion: 'sha256:369f348a1ff43c281999628314571f9bf9c98a0d0ef783ac07d9d2285d47e240',
+  offerThrough: 6,
+} as const);
+export type Pins = typeof rankedDungeonProductionFeats | typeof playerFeatPins | typeof rangerL4Pins;
+export function featPins(id: string | undefined) {
+  if (id === rangerL4Pins.id) return rangerL4Pins;
   return id === playerFeatPins.id ? playerFeatPins : rankedDungeonProductionFeats;
 }
 export function allowsPick(pins: Pins, id: string, tier: number) {
-  return tier <= pins.offerThrough && (pins.id === dormantFeatBoard.id || rankedOfferIds.some(option => option === id));
+  const options = pins === rangerL4Pins ? rangerL4OfferIds : rankedOfferIds;
+  return tier <= pins.offerThrough && (pins.id === dormantFeatBoard.id || options.some(option => option === id));
 }
 
 /** Exact descriptor comparison only. No session, admission or replay authority. */
 export function readRankedDungeonProductionFeats(value: unknown, pins: Pins = rankedDungeonProductionFeats): Pins | null {
-  if (pins !== playerFeatPins && pins !== rankedDungeonProductionFeats) return null;
+  if (pins !== rangerL4Pins && pins !== playerFeatPins && pins !== rankedDungeonProductionFeats) return null;
   return hasShape(value, Object.keys(pins)) && Object.entries(pins).every(([key, pin]) => value[key] === pin)
     ? pins : null;
 }
