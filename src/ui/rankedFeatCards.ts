@@ -17,6 +17,10 @@ export const rankedFeatCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' 
     effect:'Stop the enemy’s ordinary movement until its next turn ends.',
     kind:'Active', timing:'One action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
   },
+  'class-feat:ranger:rapid-shot': {
+    effect:'Fire two arrows at one enemy with −2 accuracy per roll. The second arrow stops if the first defeats the target.',
+    kind:'Active', timing:'Uses movement and action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'Use before moving.',
+  },
   [POINT_BLANK_SHOT.id]: {
     effect:'Gain +1 accuracy and +1 damage per arrow on approved bow shots 2–3 tiles away.',
     kind:'Passive', timing:'Automatic on qualifying bow attacks.', targeting:'Nearby living enemies.', limits:'Does not change minimum range or line of sight.',
