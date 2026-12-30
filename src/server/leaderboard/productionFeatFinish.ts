@@ -3,29 +3,29 @@ import { isDeepStrictEqual } from 'node:util';
 import { hashJson } from '../../domain/contentIdentity';
 import { scoreRankedDungeon } from '../../domain/rankedDungeon';
 import { matchesIssuedDungeon, rankedInputLimits } from '../../domain/rankedDungeonAdmission';
-import { rankedDungeonProductionFeats as pins, type RankedProductionFeatReplay } from '../../domain/rankedDungeonProductionFeats';
+import { productionFeatBoard, dormantFeatBoard } from '../../domain/rankedDungeonVersions';
+import { rankedDungeonProductionFeats as dormant, playerFeatPins, type RankedProductionFeatReplay } from '../../domain/rankedDungeonProductionFeats';
 import { advanceProductionCheckpoint, decodeProductionFeatReplay } from '../../domain/rankedProductionFeatReplay';
 import { decodeProductionWorld } from '../../domain/rankedProductionSave';
 import { rankedDungeonCheckpointLimits } from '../rankedDungeonVerification';
 import type { ClaimedFinish, FinishOutput } from './finishJobs';
 import type { LeaderboardStore } from './store';
 
-// Local reference only. SQLite stores the common pins. The immutable board ID
+// SQLite stores the common pins. The immutable board ID
 // selects the remaining pins, which the replay decoder checks against this build.
-const { id, encounterPolicy, replayVersion, rulesVersion, rngVersion, contentVersion, scoringVersion } = pins;
-const board = { id, encounterPolicy, replayVersion, rulesVersion, rngVersion, contentVersion, scoringVersion };
-type Job = ClaimedFinish & { receivedAt: number };
+type Job = Pick<ClaimedFinish, 'attempt' | 'replay' | 'checkpoint'> & { receivedAt: number };
 
 export function submitProductionFeatFinish(store: LeaderboardStore, owner: string, runId: string, replay: string, now: number) {
   const attempt = store.getAttempt(owner, runId);
-  if (attempt?.rulesetId !== pins.id) return { error: 'notFound' } as const;
+  const board = attempt?.rulesetId === productionFeatBoard.id ? productionFeatBoard : dormantFeatBoard;
+  if (attempt?.rulesetId !== board.id) return { error: 'notFound' } as const;
   const invalid = Buffer.byteLength(replay) > rankedInputLimits.bytes ? 'resourceLimit'
     : !matchesIssuedDungeon(attempt, owner, board) ? 'unsupportedVersion' : undefined;
   return store.finishes.enqueue(owner, runId, replay, invalid, now);
 }
 
 // Persist once at the last mid-combat reload. The suffix resumes the open
-// group. This exercises reconstruction, not live worker work scheduling.
+// group. The original receipt time survives retries and lease changes.
 function split(replay: RankedProductionFeatReplay) {
   const { inputs } = replay;
   for (let i = inputs.length - 1; i >= 0; i--) {
@@ -48,11 +48,13 @@ function signature(key: Uint8Array, job: Job, body: string) {
     .update(JSON.stringify([job.attempt, job.receivedAt, job.replay, body])).digest('base64url');
 }
 
-function verify(job: Job, key: Uint8Array): FinishOutput {
+export function verifyProductionFeatFinish(job: Job, key: Uint8Array): FinishOutput {
   const { attempt, replay, receivedAt, checkpoint } = job;
   const { playerId, runId, seed, createdAt, ruleset } = attempt;
+  const board = attempt.rulesetId === productionFeatBoard.id ? productionFeatBoard : dormantFeatBoard;
+  const pins = board === productionFeatBoard ? playerFeatPins : dormant;
   if (!matchesIssuedDungeon(attempt, playerId, board)) return { status: 'rejected', reason: 'unsupportedVersion' };
-  const window = { ...ruleset, runId, seed, createdAt };
+  const window = { ...ruleset, rulesetId: board.id, runId, seed, createdAt };
   const decoded = decodeProductionFeatReplay(replay, window, receivedAt);
   const invalid = { status: 'rejected', reason: 'invalidReplay' } as const;
   if (!decoded) return invalid;
@@ -79,7 +81,7 @@ function verify(job: Job, key: Uint8Array): FinishOutput {
   if (!completed) return invalid;
   const result = JSON.parse(completed);
   if (!isDeepStrictEqual(result.replay, decoded)) return invalid;
-  const world = decodeProductionWorld(result.world);
+  const world = decodeProductionWorld(result.world, pins);
   if (!world || world.state.phase !== 'defeat') return { status: 'rejected', reason: 'missingInput' };
   const score = scoreRankedDungeon(world.state, attempt, playerId, pins);
   return score ? { status: 'verified', score, stateHash: hashJson(world.state) }
@@ -88,6 +90,6 @@ function verify(job: Job, key: Uint8Array): FinishOutput {
 
 export function processProductionFeatFinish(store: LeaderboardStore, key: Uint8Array, clock: () => number) {
   if (key.byteLength < 32) throw new RangeError('Checkpoint signing key requires at least 32 bytes');
-  const job = store.finishes.claimRuleset(pins.id, clock());
-  if (job) return store.finishes.complete(job, verify(job, key), clock());
+  const job = store.finishes.claimRuleset(dormant.id, clock());
+  if (job) return store.finishes.complete(job, verifyProductionFeatFinish(job, key), clock());
 }

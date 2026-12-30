@@ -1,0 +1,28 @@
+import { POINT_BLANK_SHOT } from '../domain/pointBlankShot';
+import type { FeatPickerCard } from './featPickerState';
+import { fighterFirstFeatCards } from './fighterFirstFeatCards';
+
+// Only choices supported by productionRoster have a card here.
+export const rankedFeatCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' | 'tier'>>> = Object.freeze({
+  ...fighterFirstFeatCards,
+  'class-feat:mage:shield': {
+    effect:'Gain +4 shield armor class and block Magic Missile until the start of your second subsequent turn.',
+    kind:'Active', timing:'One action.', targeting:'Mage only.', limits:'Once per battle; does not stack.',
+  },
+  'class-feat:ranger:mark-target': {
+    effect:'The next player attack roll against this enemy gains +2 accuracy and consumes the mark, even on a miss.',
+    kind:'Active', timing:'One action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'Does not affect automatic hits.',
+  },
+  'class-feat:ranger:pinning-shot': {
+    effect:'Stop the enemy’s ordinary movement until its next turn ends.',
+    kind:'Active', timing:'One action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
+  },
+  [POINT_BLANK_SHOT.id]: {
+    effect:'Gain +1 accuracy and +1 damage per arrow on approved bow shots 2–3 tiles away.',
+    kind:'Passive', timing:'Automatic on qualifying bow attacks.', targeting:'Nearby living enemies.', limits:'Does not change minimum range or line of sight.',
+  },
+  'class-feat:mage:frost-snare': {
+    effect:'Stop the enemy’s ordinary movement until its next turn ends.',
+    kind:'Active', timing:'One action.', targeting:'One living enemy 2–4 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
+  },
+});

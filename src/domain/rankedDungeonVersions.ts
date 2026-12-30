@@ -14,8 +14,20 @@ export const rankedDungeonV2 = {
   encounterPolicy: 'dungeon-encounters-v7',
 } as const;
 
-// Reserved for isolated fixture queues. Never resolve this as a live ruleset.
-export const productionFeatFixtureId = 'ranked-dungeon-production-feats-l10-v3';
+// The production feat board has its own replay decoder. Keep it out of the v1 replay resolver.
+export const dormantFeatBoard = Object.freeze({
+  ...rankedDungeonV2, id: 'ranked-dungeon-production-feats-l10-v3', replayVersion: 3,
+} as const);
+
+// First player board: two Tier 2 options per class plus Point Blank Shot. Never reuse it for a different offer set.
+export const productionFeatBoard = Object.freeze({
+  ...rankedDungeonV2, id: 'ranked-dungeon-feats-seven-v1', replayVersion: 3,
+} as const);
+
+export function playableDungeonRuleset(id: unknown) {
+  return id === productionFeatBoard.id ? productionFeatBoard : rankedDungeonRuleset(id);
+}
+
 export const issuedFeatFixtureId = 'ranked-dungeon-feats-l10-v1';
 
 /** v2 plus crafting (#890): seeded material drops on victory piles and gathering nodes on every floor. */

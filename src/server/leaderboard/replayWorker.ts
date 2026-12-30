@@ -1,6 +1,8 @@
+import { productionFeatBoard } from '../../domain/rankedDungeonVersions';
+import { verifyProductionFeatFinish } from './productionFeatFinish';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { isRankedDungeonAdmission } from '../../domain/rankedDungeonAdmission';
+import { isPlayableDungeonAdmission } from '../../domain/rankedDungeonAdmission';
 import type { ClaimedFinish } from './finishJobs';
 import { workerToken } from './workerCredentials';
 import { createRankedDungeonVerificationWorker, rankedDungeonCheckpointLimits } from '../rankedDungeonVerification';
@@ -11,7 +13,8 @@ import { isPlainRecord } from '../../domain/validation';
 export async function runReplayWorker(): Promise<void> {
   const keyFile = process.env.LEADERBOARD_CHECKPOINT_KEY_FILE;
   if (!keyFile) throw new Error('LEADERBOARD_CHECKPOINT_KEY_FILE is required');
-  const verify = createRankedDungeonVerificationWorker(await readFile(keyFile));
+  const key = await readFile(keyFile);
+  const verify = createRankedDungeonVerificationWorker(key);
   const maxEnvelopeBytes = 6 * (rankedDungeonReplayLimits.bytes + rankedDungeonCheckpointLimits.bytes) + 2048;
   const chunks: Buffer[] = [];
   let size = 0;
@@ -28,6 +31,13 @@ export async function runReplayWorker(): Promise<void> {
     typeof input.attempt.rulesetId !== 'string' || input.attempt.status !== 'open') {
     throw new Error('Invalid worker envelope');
   }
+  if (input.attempt.rulesetId === productionFeatBoard.id) {
+    if (!isPlayableDungeonAdmission(input.attempt, input.playerId) || typeof input.receivedAt !== 'number' ||
+        !Number.isSafeInteger(input.receivedAt)) throw new Error('Invalid feat worker envelope');
+    console.log(JSON.stringify(verifyProductionFeatFinish({ attempt: input.attempt, replay: input.replay,
+      checkpoint: input.checkpoint, receivedAt: input.receivedAt }, key)));
+    return;
+  }
   const attempt: RankedDungeonAttempt = { playerId: input.attempt.playerId, runId: input.attempt.runId,
     rulesetId: input.attempt.rulesetId, seed: input.attempt.seed, status: input.attempt.status };
   console.log(JSON.stringify(verify(input.replay, attempt, input.playerId, input.checkpoint)));
@@ -41,7 +51,8 @@ export async function runReplayQueueWorker(): Promise<void> {
   const api = new URL(address);
   if (!['http:', 'https:'].includes(api.protocol) || api.origin !== address) throw new Error('Worker API URL must be an exact origin');
   const token = workerToken(tokenFile);
-  const verify = createRankedDungeonVerificationWorker(await readFile(keyFile));
+  const key = await readFile(keyFile);
+  const verify = createRankedDungeonVerificationWorker(key);
   const stop = new AbortController();
   const abort = () => stop.abort();
   process.once('SIGINT', abort);
@@ -66,17 +77,21 @@ export async function runReplayQueueWorker(): Promise<void> {
           await claimed.body?.cancel();
           throw new Error(`Claim failed with HTTP ${claimed.status}`);
         }
-        const { runId, leaseId, revision, replay, checkpoint, attempt } = await claimed.json() as ClaimedFinish;
-        if (attempt.runId !== runId || !isRankedDungeonAdmission(attempt, attempt.playerId)) {
+        const claim = await claimed.json() as ClaimedFinish & { receivedAt: number };
+        const { runId, leaseId, revision, replay, checkpoint, attempt } = claim;
+        if (attempt.runId !== runId || !isPlayableDungeonAdmission(attempt, attempt.playerId)) {
           throw new Error('Invalid ranked attempt claim');
         }
         const start = performance.now();
         const cpu = measure ? process.cpuUsage() : undefined;
-        const job = verify(replay, attempt, attempt.playerId, checkpoint);
+        const feat = attempt.rulesetId === productionFeatBoard.id;
+        if (feat && !Number.isSafeInteger(claim.receivedAt)) throw new Error('Missing finish receipt time');
+        const job = feat ? verifyProductionFeatFinish(claim, key)
+          : verify(replay, attempt, attempt.playerId, checkpoint);
         if (cpu) {
           const { user, system } = process.cpuUsage(cpu);
           console.log(JSON.stringify({ event: 'replaySlice', wallMs: Math.round(performance.now() - start),
-            cpuMs: Math.round((user + system) / 1000), peakRssKiB: process.resourceUsage().maxRSS, status: job.status }));
+            cpuMs: Math.round((user + system) / 1000), peakRssKiB: process.resourceUsage().maxRSS, status: job.status === 'pending' ? 'pending' : 'complete' }));
         }
         // A mismatched signing key or incompatible checkpoint is an infrastructure failure.
         // Leave the lease recoverable after the verifier is restored.
@@ -84,6 +99,7 @@ export async function runReplayQueueWorker(): Promise<void> {
           throw new Error('The stored checkpoint could not be authenticated');
         }
         const output = job.status === 'pending' ? { status: 'pending', checkpoint: job.checkpoint }
+          : job.status !== 'complete' ? job
           : job.result.ok ? { status: 'verified', score: job.result.score, stateHash: job.result.stateHash }
           : { status: 'rejected', reason: job.result.reason };
         const completed = await request('complete', { lease: { runId, leaseId, revision }, output });

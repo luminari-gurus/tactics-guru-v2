@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { rankedIdPattern } from '../../domain/rankedDungeonAdmission';
 import { isPlainRecord } from '../../domain/validation';
-import { rankedDungeonRuleset, rankedDungeonV1 } from '../../domain/rankedDungeonVersions';
+import { playableDungeonRuleset, rankedDungeonV1 } from '../../domain/rankedDungeonVersions';
 import { createLeaderboardApi } from './api';
 import { backupLeaderboard } from './backup';
 import { isProviderSession, supabaseSessionVerifier } from './session';
@@ -108,7 +108,7 @@ export async function runLeaderboard(command: string, destination?: string): Pro
     const { LEADERBOARD_BOARD_OPENS_AT: opens, LEADERBOARD_BOARD_CLOSES_AT: closes, LEADERBOARD_BOARD_FINISH_BY: finish } = env;
     const predecessor = env.LEADERBOARD_BOARD_SUCCESSOR_OF;
     if (opens || closes || finish || predecessor) {
-      const ruleset = rankedDungeonRuleset(env.LEADERBOARD_BOARD_RULESET || rankedDungeonV1.id);
+      const ruleset = playableDungeonRuleset(env.LEADERBOARD_BOARD_RULESET || rankedDungeonV1.id);
       if (!ruleset) throw new Error('Unknown LEADERBOARD_BOARD_RULESET');
       store.publishRuleset({ ...ruleset, opensAt: readUtcTime('LEADERBOARD_BOARD_OPENS_AT', opens),
         closesAt: readUtcTime('LEADERBOARD_BOARD_CLOSES_AT', closes), finishBy: readUtcTime('LEADERBOARD_BOARD_FINISH_BY', finish),

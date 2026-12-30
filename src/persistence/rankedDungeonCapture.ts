@@ -1,17 +1,18 @@
+import { productionFeatBoard } from '../domain/rankedDungeonVersions';
 import type { issuedFinishOutbox, replayIssuedFeatJournal } from './issuedFeatJournal';
 import type { RunStorageAccess } from './runStorage';
 import type { issuedRankedDungeonFeats } from '../domain/rankedDungeonFeatPolicy';
 import { AccountError, type PlayerAccount } from '../accounts/playerAccount';
 import { hashCanonical, hashJson } from '../domain/contentIdentity';
 import { rankedFinishRejections } from '../domain/rankedDungeonFinish';
-import { freezeRankedFinish, rankedFinishEvidenceAge, rankedFinishMessage, type LocalRankedFinish } from './rankedFinishOutbox';
+import { freezeRankedFinish, rankedFinishEvidenceAge, rankedFinishMessage, type CapturedInput, type LocalRankedFinish } from './rankedFinishOutbox';
 import type { DungeonState } from '../domain/dungeon';
 import { matchesRankedRuleset } from '../domain/rankedDungeon';
 import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from './dungeonStorage';
 import { isDungeonEnded } from './dungeonEndReceipt';
 import { dungeonReplacementReceiptPrefix, readDungeonReplacement, stageDungeonReplacement } from './dungeonReplacementReceipt';
-import { isRankedDungeonAdmission, rankedIdPattern, rankedInputLimits, rankedFloorLimit, rankedReloadLimit,
+import { isPlayableDungeonAdmission, rankedIdPattern, rankedInputLimits, rankedFloorLimit, rankedReloadLimit,
   type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { isDenseArray, isPlainRecord } from '../domain/validation';
 
@@ -19,7 +20,7 @@ type Retirement = 'abandoned' | 'replaced';
 interface Chunk {
   readonly runId: string;
   readonly from: number;
-  readonly inputs: readonly RankedDungeonInput[];
+  readonly inputs: readonly CapturedInput[];
 }
 interface Boundary {
   readonly digest: string;
@@ -71,11 +72,11 @@ function matchesIssuedHead(journal: Journal, state: DungeonState) {
   return through <= rankedInputLimits.inputs && journal.head?.through === through && journal.head.digest === digest(state);
 }
 
-function reloadCount(inputs: readonly RankedDungeonInput[]) {
+function reloadCount(inputs: readonly CapturedInput[]) {
   return inputs.filter(input => input.type === 'reload').length;
 }
 
-function exceededReplayLimit(state: DungeonState, journal: Journal, pending: readonly RankedDungeonInput[]) {
+function exceededReplayLimit(state: DungeonState, journal: Journal, pending: readonly CapturedInput[]) {
   if (state.floors.length > rankedFloorLimit) return 'floor';
   if (pending.some(input => input.type === 'reload') &&
     journal.chunks.reduce((count, chunk) => count + reloadCount(chunk.inputs), reloadCount(pending)) > rankedReloadLimit) return 'reload';
@@ -87,7 +88,7 @@ function cutChunks(chunks: readonly Chunk[], through: number): Chunk[] {
 }
 
 export class RankedDungeonCapture {
-  private active?: { key: string; text: string; journal: Journal; pending: RankedDungeonInput[]; defeat?: DefeatEvidence };
+  private active?: { key: string; text: string; journal: Journal; pending: CapturedInput[]; defeat?: DefeatEvidence };
   private flushing?: Promise<void>;
   private retirementRetry?: ReturnType<typeof setTimeout>;
   private publishing?: Promise<void>;
@@ -96,6 +97,17 @@ export class RankedDungeonCapture {
   constructor(private readonly account: Pick<PlayerAccount, 'rankedOwner' | 'rankedNamespace' | 'retireRankedDungeon' | 'rankedDungeonFinish' | 'canConnect'> & { readonly expiredRankedOwner?: string }, private readonly storage: () => Storage = () => localStorage) {}
 
   get status() { return this.active ? 'Ranked dungeon. Replay inputs are being saved on this device.' : this.notice; }
+  canChooseFeat(state: DungeonState) {
+    const active = this.active;
+    if (!active) return false;
+    const { admission, head } = active.journal;
+    const now = Date.now();
+    try {
+      return admission.rulesetId === productionFeatBoard.id && admission.playerId === this.account.rankedOwner &&
+        admission.createdAt <= now && now < admission.ruleset.finishBy &&
+        head.digest === digest(state) && this.storage().getItem(active.key) === active.text;
+    } catch { return false; }
+  }
   get isActive() { return this.active !== undefined; }
 
   // Local choices never enter the canonical replay cursor.
@@ -308,14 +320,14 @@ export class RankedDungeonCapture {
 
   private read(owner: string, runId: string, skipMalformed = false) {
     const saved = this.readJournal(owner, runId, skipMalformed);
-    if (saved && isRankedDungeonAdmission(saved.journal.admission, owner) && saved.journal.admission.runId === runId)
+    if (saved && isPlayableDungeonAdmission(saved.journal.admission, owner) && saved.journal.admission.runId === runId)
       return saved;
   }
 
   /** Initialise the capture before publishing the admitted dungeon to the ordinary save slot. */
   begin(admission: RankedDungeonAdmission, initial: DungeonState) {
     const owner = this.account.rankedOwner;
-    if (!owner || !isRankedDungeonAdmission(admission, owner) || admission.runId !== initial.id
+    if (!owner || !isPlayableDungeonAdmission(admission, owner) || admission.runId !== initial.id
       || admission.seed !== initial.seed || !matchesRankedRuleset(initial, admission.ruleset)) return false;
     try {
       const storage = this.storage();
@@ -352,7 +364,7 @@ export class RankedDungeonCapture {
       const saved = this.readJournal(owner, state.id, false, storage);
       if (!saved) return;
       const { admission } = saved.journal;
-      if (!isRankedDungeonAdmission(admission, owner)) {
+      if (!isPlayableDungeonAdmission(admission, owner)) {
         if (!this.resolveFeats || backup || owner !== this.account.rankedOwner || state.phase === 'defeat') return;
         const issued = this.resolveFeats(admission, owner, Date.now());
         if (this.replayFeats) {
@@ -417,7 +429,7 @@ export class RankedDungeonCapture {
     }
   }
 
-  record(input: RankedDungeonInput) {
+  record(input: CapturedInput) {
     this.active?.pending.push(input);
   }
 

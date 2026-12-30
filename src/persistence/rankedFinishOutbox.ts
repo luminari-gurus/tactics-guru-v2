@@ -1,6 +1,8 @@
 import { rankedInputLimits, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import type { RankedDungeonReplay } from '../domain/rankedDungeonReplay';
+import { playerFeatPins as pins, type RankedFeatDecision, type RankedProductionFeatReplay } from '../domain/rankedDungeonProductionFeats';
+export type CapturedInput = RankedDungeonInput | RankedFeatDecision;
 
 export const rankedFinishEvidenceAge = 7 * 24 * 60 * 60_000;
 export type LocalRankedFinish = { readonly at: number } & (
@@ -10,8 +12,8 @@ export type LocalRankedFinish = { readonly at: number } & (
 );
 
 /** Translate accepted choices into the verifier's ordered groups. Enemy actions are derived. */
-export function freezeRankedFinish(admission: RankedDungeonAdmission, inputs: Iterable<RankedDungeonInput>): LocalRankedFinish {
-  type Group = RankedDungeonReplay['inputs'][number];
+export function freezeRankedFinish(admission: RankedDungeonAdmission, inputs: Iterable<CapturedInput>): LocalRankedFinish {
+  type Group = RankedProductionFeatReplay['inputs'][number];
   type Decision = Extract<Group, { type: 'combat' }>['decisions'][number];
   let walk: number[] | undefined;
   let combat: Decision[] | undefined;
@@ -21,7 +23,7 @@ export function freezeRankedFinish(admission: RankedDungeonAdmission, inputs: It
       combat = undefined;
       if (!walk) groups.push({ type: 'walk', cells: walk = [] });
       walk.push(input.destination);
-    } else if (input.type === 'item') {
+    } else if (input.type === 'item' || input.type === 'feat') {
       walk = combat = undefined;
       groups.push(input);
     } else {
@@ -34,8 +36,9 @@ export function freezeRankedFinish(admission: RankedDungeonAdmission, inputs: It
   if (!combat) groups.push({ type: 'combat', decisions: [] });
   const { ruleset } = admission;
   const replay = JSON.stringify({ version: ruleset.replayVersion, versions: { rules: ruleset.rulesVersion,
-    rng: ruleset.rngVersion, content: ruleset.contentVersion }, rulesetId: admission.rulesetId,
-  encounterPolicy: ruleset.encounterPolicy, runId: admission.runId, seed: admission.seed, inputs: groups } satisfies RankedDungeonReplay);
+    rng: ruleset.rngVersion, content: ruleset.contentVersion,
+    ...(ruleset.id === pins.id && { mechanics: pins.mechanicsVersion, progression: pins.progressionVersion }) }, rulesetId: admission.rulesetId,
+  encounterPolicy: ruleset.encounterPolicy, runId: admission.runId, seed: admission.seed, inputs: groups } satisfies Omit<RankedDungeonReplay, 'inputs'> & { inputs: Group[] });
   const at = Date.now();
   return utf8Bytes(replay) <= rankedInputLimits.bytes
     ? { at, status: 'pending', replay } : { at, status: 'rejected', reason: 'resourceLimit' };
