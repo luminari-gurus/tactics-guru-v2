@@ -708,12 +708,10 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
   }, gearRarity ? 'required' : 'absent');
   if (!owned.ok) return owned;
   for (const equipment of owned.ownership.equipment) {
-    if (gearRarity && isStashGear(input.id, equipment.instanceId)) {
-      if (!isKeptGear(equipment)) return fail('invalidOwnership');
-      continue;
-    }
-    // Everything else was found in this dungeon, and found gear is Common.
-    if (gearRarity && equipment.rarity !== FOUND_GEAR_RARITY) return fail('invalidOwnership');
+    // Every instance accepted above was found in this dungeon, and found gear is Common.
+    // The exception is gear from the account stash, which is Rare or better.
+    if (gearRarity && (isStashGear(input.id, equipment.instanceId) ? !isKeptGear(equipment) : equipment.rarity !== FOUND_GEAR_RARITY))
+      return fail('invalidOwnership');
     // Legacy reward choices always use the original catalog, even in a class-gear run.
     if (rules?.classGear && equipment.instanceId.includes(':option:') && !Object.hasOwn(dungeonContent.items, equipment.itemId))
       return fail('invalidOwnership');
