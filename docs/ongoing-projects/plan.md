@@ -1,113 +1,156 @@
-# Issue #928 — Restore reliable PR verification within the existing time budget
+# Issue #175 — Scouting, traps and exploration caches
 
-[Issue #928](https://github.com/luminari-gurus/tactics-guru-v2/issues/928) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/928#issuecomment-8011359884) · [Build-time background](build-times.md) · [Previous handoff (#758)](issue-758-dungeon-revive-kit-copy-plan.md)
+[Issue #175](https://github.com/luminari-gurus/tactics-guru-v2/issues/175) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/175#issuecomment-8219634048) · [Previous handoff (#928)](issue-928-reuse-encounter-geometry-plan.md)
 
-Assignee: `moshehbenavraham` · Planning base: `17f6fd93c72e7a28ea65291aa607c7f8e3adf4ee` · Development branch: `work/issue-928-reuse-encounter-geometry`
+Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-175-exploration-pois`
 
-Status: two causes found, both fixed.
-
-- **Slow browser start:** merged in [PR #949](https://github.com/luminari-gurus/tactics-guru-v2/pull/949) on Dec 23.
-- **Slow units:** in [PR #948](https://github.com/luminari-gurus/tactics-guru-v2/pull/948), with #949 merged into it. Its description records the check on its final commit.
-
-Remaining: review and merge #948, which completes #928. Nothing else is planned here.
-
-Working checkout: `~/projects/tactics-guru-928` in WSL (a native clone, much faster than the OneDrive mount). Specs: [`issue-928-reuse-encounter-geometry`](../../openspec/changes/issue-928-reuse-encounter-geometry/proposal.md) and [`issue-928-bundle-before-units`](../../openspec/changes/issue-928-bundle-before-units/proposal.md).
+Status: planned. No code has been written.
 
 ## Outcome
 
-`npm run verify:pr` finishes well inside its existing eight-minute budget again, with every current assertion, isolation boundary, required check and time limit unchanged.
+Floors in a new local dungeon can hold a hidden item cache and hidden traps. The player finds them by walking next to them or by scouting the floor. Caches give one item, once. Traps can be disarmed by a living Ranger, avoided, or walked into for a small amount of damage that never kills.
 
-## Cause of the slow units
+Old saves, the tutorial and every ranked ruleset behave exactly as they do today.
 
-The `units` stage grew. The other stages did not, apart from run-to-run variation.
+## Non-goals
 
-| Passing run | Units | Leaderboard | Journeys | Gate total (limit 480s) |
-| --- | --- | --- | --- | --- |
-| [51050741213](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51050741213), Dec 22 11:54 UTC | 229s | 56s | 40s | 282s |
-| [51329811526](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51329811526), Dec 23 12:16 UTC | 398s | 56s | 40s | 451s |
-| [51453153711](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51453153711), #922, now on main | 393s | 81s | 55s | 461s |
+- No coins, shops or camps (settled in the issue).
+- No change to ranked play, local feat dungeons, the tutorial or the testing dungeon.
+- No learned disarm ability. #174 decided not to add one.
+- No battle hazards (#171).
 
-- Between the first two runs, summed test-file time rose from 781s to 1,340s across four workers. Essentially all of it is in the ranked Dungeon replay tests; other files moved by about a second or less.
-- CPU profiles of three slow cases (replacement, victory, v1 replay) spend 62–64% of their time in `resolveDungeonEncounterGeometry`. Every accepted battle command calls `readDungeon`, which rebuilds the battle, which generates and fully validates the same battlefield again.
-- For a given battle seed and encounter selection the result never changes, and the returned map and descriptor are already frozen. The new tests replay many more commands, so they exposed the repeated work. Live battles and the replay worker use the same path.
+## What the code allows today
 
-## Implementation in #948
+- `src/domain/gatheringNodes.ts` already solves the placement problem: a versioned, seeded plan with its own random stream, which avoids both stairs and every starting encounter tile. The save reader rebuilds the plan and compares it with the saved rows.
+- `pickupDungeonLoot` already collects items from the player's tile, checks capacity first and retries after the player makes room.
+- `stepDungeon` wraps the movement planner. The planner is shared with ranked and feat dungeons, so trap damage belongs in the wrapper.
+- `autoCollectDungeon` steps the party onto a loot tile **without asking**. It would walk them into a trap.
+- The map already asks for confirmation before entering an encounter, using the label the step provides.
+- Movement is in four directions only, and `visited` tiles are saved.
 
-Two files.
+## Design
 
-1. [`src/domain/dungeon.ts`](../../src/domain/dungeon.ts): in `resolveDungeonEncounterGeometry`, remember the last successful `resolveBattlefield` result, keyed by `canonical({ seed: battleSeed, selection })` (with one entry, hashing the key adds work and saves nothing). The content catalog is derived from the selection, so the key covers every input. Keep everything after it running on each call: the `sameBattlefield` comparison with the saved descriptor, the enemy projection and the living-hero spawn filter. Do not remember failures.
-2. [`tests/unit/dungeonEncounterGeometry.test.ts`](../../tests/unit/dungeonEncounterGeometry.test.ts): extend the existing cases. Repeated queries for one encounter resolve once; a different seed or slot resolves again. With the result already remembered, a tampered `mapHash` still returns null and a changed party still changes the hero spawns.
+### Sites
 
-## Ablation
+`src/domain/explorationSites.ts` follows the gathering pattern under the version `exploration-sites-v1`:
 
-- **Kept:** one remembered result. Only one battle is active at a time, and a prototype with a single entry performed like one with a 16-entry cache, so there is no eviction policy, capacity setting or new module.
-- **Dropped:** caching at the other two `resolveBattlefield` calls. Floor creation runs once per floor, and save admission already skips repeats through `admittedEncounters`.
-- **Dropped:** rewriting `routeDistances`. It is the hottest function, but enemy AI depends on its ordering and the repeated calls are the actual problem.
-- **Dropped:** sharing prepared fixtures between test files, or cutting replays from the tests. Both weaken isolation or assertions and leave the repeated work in the app and replay worker.
-- **Rejected by the issue:** more workers, a longer budget, retries, or moving tests out of the gate.
+- Each floor has 0 or 1 cache and 0 to 2 traps, on open tiles that are not stairs or starting encounter tiles.
+- The seed is a hash of the dungeon seed, depth and version. It is separate from map, battle, loot and movement randomness.
+- A cache's item is drawn from `itemCatalog`.
+- Each floor saves `sites: { id, kind, cell, status }[]` and `scouted: boolean`. Status is `open` or `taken` for a cache, and `armed`, `disarmed` or `sprung` for a trap.
+- The dungeon carries the flag `explorationSites: 'exploration-sites-v1'`. `freshLocalDungeon` sets it only for the current policy.
 
-**Non-goals:** the draft diagnostic in #930, the mobile fixture layout in #945, runner checkout and network delays, save formats, ranked rulesets, and any gameplay change.
+### Finding them
+
+A site is discovered if its floor has been scouted, or if the party has visited its tile or one next to it. This is worked out from saved facts, so discovery itself is not saved.
+
+Because movement is in four directions, the party is always next to a trap before stepping on it. **A trap therefore always shows before it can be triggered**, and the player always gets a choice.
+
+### Actions
+
+| Action | Rule |
+| --- | --- |
+| Scout | Once per floor, free. Reveals every site on the current floor. The Scouting Notes are the resulting list for that floor, such as "1 cache, 2 traps", so they cannot leak to another floor. |
+| Take a cache | Step onto it. Uses the ground-loot pickup, so a full inventory leaves the item there and making room collects it. |
+| Disarm | Needs `canDisarmTraps(state)`, a living Ranger, and a discovered armed trap directly next to the party. Rolls d20; 7 or higher succeeds. |
+| Fail to disarm, or step on an armed trap | 2 damage to each living hero, never below 1 HP. Defeated heroes are unchanged. |
+
+A trap is finished after one attempt, whatever the result. The roll comes from a hash of the seed, depth and trap ID, so reloading cannot change it. Scouting and disarming do not move enemies, like using an item.
+
+## Changes from the issue's breakdown
+
+- **No `claimCache` command.** Stepping on a cache collects it, as with every other item on the floor. Remote claims become impossible, so they need no rejection rules.
+- **Format 24 or later.** Formats 21 and 22 are in use and 23 is deliberately rejected.
+
+## Ablation decisions
+
+| Part | Decision | Reason |
+| --- | --- | --- |
+| Own seeded stream and version | Keep | Any draw from an existing stream would change current maps, loot or battles. |
+| Saved status per site | Keep | Without it, caches refill and traps reset on reload. |
+| Auto-collect refusal | Keep | Without it, winning a fight on a trap tile damages the party with no warning. |
+| Confirm before a known trap | Keep | Without it, one wrong key press costs HP. |
+| `canDisarmTraps` helper | Keep | The issue requires it, and both the rules and the button need the same answer. |
+| Saved list of discovered sites | Drop | `visited` and `scouted` already hold the answer. |
+| Separate Scouting Notes record | Drop | The floor's `scouted` value and its sites are the notes. |
+| Saved disarm roll | Drop | It can be recomputed, and the result is already the trap's status. |
+| New telemetry events | Drop | No requirement asks for them. |
+
+## Incremental PRs
+
+PRs 1–3 use `Refs #175`. PR 4 uses `Closes #175`.
+
+**New dungeons turn sites on in PR 4 only.** Until then tests set the flag directly, so no player meets a trap that the map does not show.
+
+### PR 1 — Placement, state and save format
+
+- `src/domain/explorationSites.ts`: the placement plan.
+- `src/domain/dungeon.ts`: the flag, the floor fields, their creation on arrival at a new floor, and the reader check. Add the flag to the `checkedFloors` cache key.
+- `src/domain/dungeonSaveEnvelope.ts`: the next free format.
+- `src/domain/localDungeonFeatEnvelope.ts`, `rankedDungeon.ts`, `rankedProductionEncounter.ts`, `rankedProductionSave.ts`: reject the flag next to the existing optional-flag checks.
+- Tests: a new unit file for the plan, modelled on `tests/unit/gatheringNodes.test.ts`, plus `tests/unit/dungeon.test.ts`.
+
+```bash
+npx vitest run tests/unit/exploration.test.ts tests/unit/gatheringNodes.test.ts tests/unit/dungeon.test.ts tests/unit/dungeonStairArrival.test.ts tests/unit/localDungeonFeatEnvelope.test.ts tests/unit/rankedDungeonReplay.test.ts tests/unit/rankedDungeonReplayV2.test.ts tests/unit/rankedDungeonV3.test.ts && npm run typecheck
+```
+
+### PR 2 — Scout and caches
+
+- `src/domain/dungeon.ts`: the scout command, the discovery rule, and cache collection inside the existing pickup.
+- The reader's equipment check must accept `…:cache:<n>` item IDs, and only for a cache that has been taken and holds that item. Otherwise a save with a charm from a cache is rejected.
+- Tests: `tests/unit/dungeonLoot.test.ts`, `tests/unit/dungeon.test.ts`.
+
+```bash
+npx vitest run tests/unit/dungeonLoot.test.ts tests/unit/dungeon.test.ts tests/unit/exploration.test.ts && npm run typecheck
+```
+
+### PR 3 — Traps
+
+- `src/domain/dungeon.ts`: `canDisarmTraps`, the disarm command, and the trigger in `stepDungeon` after an ordinary step.
+- `src/domain/dungeonAutoCollect.ts`: refuse a tile with an armed trap.
+- Tests: `tests/unit/dungeon.test.ts`, `tests/unit/dungeonAutoCollect.test.ts`.
+
+```bash
+npx vitest run tests/unit/dungeon.test.ts tests/unit/dungeonAutoCollect.test.ts tests/unit/dungeonReadyStep.test.ts && npm run typecheck
+```
+
+### PR 4 — Map, controls and release
+
+- `src/ui/dungeonMap.ts`: markers for a cache, an armed trap and a finished site, with text labels as well as symbols. Priority on one tile: encounter, stairs, armed trap, loot, cache, finished.
+- `src/app/startDungeonApp.ts`: the confirmation currently always asks "Enter encounter?". Give a trap step its own title and state the damage rule.
+- `src/ui/dungeon.ts`, `src/app/DungeonSession.ts`: Scout and Disarm buttons with the reason when unavailable, the Scouting Notes line, and result messages.
+- `src/domain/dungeon.ts`: `freshLocalDungeon` sets the flag.
+- Tests: `tests/unit/dungeonCellMarker.test.ts`, and one journey in `tests/dungeon-exploration.spec.ts`: scout, take a cache, cancel then confirm a trap step, disarm another, and reload.
+
+```bash
+npx vitest run tests/unit/dungeonCellMarker.test.ts tests/unit/dungeon.test.ts && npm run typecheck && npm run build
+npm run test:regression -- tests/dungeon-exploration.spec.ts
+```
 
 ## Proof
 
-A throwaway prototype on the planning base, not committed, passed its 43 selected tests and the domain typecheck. Local file times, with the baseline and prototype measured in separate runs:
-
-| Test file | Baseline | Prototype |
-| --- | --- | --- |
-| `rankedDungeonChoices` | 57.5s | 19.1s |
-| `rankedDungeonVictory` | 51.6s | 16.5s |
-| `rankedDungeonV3` | 46.5s | 17.0s |
-
-### Result
-
-[Run 51457125559](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51457125559) passed for PR head `55c7a61f` (tested as GitHub's merge commit `12537279`) on the same runner in **283s**, against 461s for run 51453153711. The next hosted run, [51458463303](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51458463303), had the same unit time (228s) but failed in the browser journeys. The next section covers that failure and its fix.
-
-| Stage or file | Before | After |
-| --- | --- | --- |
-| Units | 394s | 225s |
-| Leaderboard | 81s | 39s |
-| Journeys | 55s | 46s |
-| `rankedDungeonReplacement` | 132s | 39s |
-| `rankedDungeonDefeat` | 108s | 31s |
-| `rankedDungeonRecovery` | 97s | 29s |
-| `rankedDungeonReplay` | 75s | 20s |
-| `rankedDungeonChoices` | 72s | 20s |
-
-Summed test-file time fell from 1353s to 789s. All 2,731 baseline tests still ran and passed, plus one new case. The local gate passed at the same commit in 166s on a different machine.
-
-### Checks
-
-1. Focused: `npx vitest run tests/unit/dungeonEncounterGeometry.test.ts tests/unit/dungeon.test.ts tests/unit/dungeonBattle.test.ts tests/unit/rankedDungeon`. The pinned replay state hashes must not change.
-   Done: 344 tests in 17 files passed (this list plus `dungeonEncounters.test.ts`), with both typecheck scopes and lint. The new reuse case failed before the change.
-2. Aggregate: `npm run verify:pr`, which covers all units, the leaderboard and replay worker, both TypeScript scopes, builds and the five core journeys.
-3. Hosted: one complete exact-head `PR verification` run under the ordinary gate. Compare its stages and per-file times with run 51453153711, confirm that no existing test was removed or skipped, and post the comparison on #928.
-
-| Acceptance criterion | Covered by |
+| Requirement | Evidence |
 | --- | --- |
-| Identify avoidable overhead using comparable timings | Cause and Result above |
-| Preserve assertions, isolation, checks and budgets | #948 leaves the gate alone. #949 only moves one stage earlier; its order test was updated to match |
-| Complete exact-head verification before merging #906 | Already met: [run 50350017113](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/50350017113) passed at `235f7350`, and #906 merged on Dec 18. The PR adds a fresh run. |
+| Bounded, deterministic placement off stairs and encounters | PR 1 checks many seeds and depths; the same seed gives the same sites |
+| Malformed site data is rejected | PR 1 changes each field in turn |
+| Scouting stays on its floor | PR 2 scouts one floor, travels and returns |
+| Caches: hidden, once only, capacity, reload | PR 2 tests each, including a full inventory and a repeat visit |
+| Disarm rules | PR 3 tests hidden, distant, diagonal, finished and defeated-Ranger refusals, plus fixed seeds for success and failure |
+| Damage rules | PR 3 tests heroes at 2, 1 and 0 HP |
+| Reload cannot change a roll | PR 3 disarms from a reloaded copy and compares |
+| Old saves and ranked unchanged | PR 1: existing golden identities and v1–v3 replays pass, unedited |
+| Usable by keyboard and touch, not colour alone | PR 4 marker tests and the browser journey on its desktop and touch profiles |
 
-## The browser journey timeouts (fixed in #949)
+## Coordination
 
-The first browser journey sometimes ran out of time: `Core graphics setup exceeded 15000ms` in [51458463303](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51458463303) and [50142089065](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/50142089065), and the 30s test limit in [51450376821](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51450376821).
+- **#173** adds a gear catalog. Caches stay on `itemCatalog` until both have landed; class gear in caches would be a separate change.
+- **#174** has no shared state with this plan. More caches mean slightly more items, so review the two sets of odds together.
+- #173, #174 and #641 also need a new save format. Whichever lands first takes format 24; the others rebase and take the next number.
+- All five planning branches add `plan.md` and archive the #928 plan. Expect that small conflict when the second one merges, and archive the earlier plan under its own issue number.
 
-**Cause.** `bundle` copies `public/` into `dist/`, about 460 MB, in roughly a second. The runner's disk then takes about 16s to finish that write, and anything that needs the disk waits. The journeys started inside that window.
+## Decisions for the owner
 
-- [51460249422](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51460249422) sampled the runner every 250ms and failed this way. Chromium's first WebGL context waited 15.1s, 14.6s of it with everything blocked on disk. Nothing was read, memory was free and the graphics process used no CPU.
-- Across 50 earlier gate runs, the first WebGL start took under 3s (18 runs) or at least 9s (32 runs), never in between. In 17 of the 18 fast runs the same delay had already hit `bundle` or the start of the journeys stage.
+The plan proceeds with the default in each case.
 
-**Fix.** `bundle` runs directly after `tooling`, so the write drains during the units. No stage, assertion, time limit, budget or retry setting changed.
-
-| | Before, [51460249422](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51460249422) | #949 on main, [51462438975](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51462438975) | Both fixes, [51462442873](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51462442873) |
-| --- | --- | --- | --- |
-| Result | failed | passed | passed |
-| First desktop WebGL start | over 15s | 1.5s | 1.2s |
-| Desktop resume journey (limit 30s) | failed | 13.8s | 13.5s |
-| Journeys stage | 44s | 33s | 32s |
-| Time blocked on disk during journeys | 25s | not sampled | 5s |
-| Gate total (limit 480s) | failed | 438s | 270s |
-
-**Considered and dropped:** a separate step that waits for the disk (adds about 16s to every run), linking instead of copying `public/` (changes the build under test), a browser warm-up step, and longer limits or retries.
-
-**If it comes back:** the runner's disk is still slow to finish large writes, so look for a new stage that writes a lot shortly before the journeys. `graphics-setup.json` in the run artifacts shows the WebGL start time.
+1. **How many.** The default is 0–1 caches and 0–2 traps per floor. That adds about half an item per floor to today's 3 or 4.
+2. **Free scouting.** The issue does not give Scout a cost, so it is free, and players will probably press it on every floor. If that feels like a chore, let enemies take one move when the party scouts.
