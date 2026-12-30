@@ -18,6 +18,8 @@ thing you have chosen stands highest.
 | The radial menu as one 2:1 diamond lifted out of the field | A single board tile |
 | Diamond radio buttons, disclosure marks and background grid | The isometric grid |
 | Turn order as tiles linked by waypoints | A route read left to right |
+| Desktop turn order as a numbered column of portraits | Ranks standing below the acting unit's card. Allies stand on a solid bar, enemies on a broken one |
+| Desktop acting unit's card as translucent ink with light text | The board stays visible beneath the unit's status. When the system asks for reduced transparency it turns solid, stops clicks to hidden tiles, and stands beside the board in small Radial windows |
 | Health laid in blocks | Lost health reads as missing ground, not only as a colour change |
 
 Type is **Jaro** for titles, commands and headline numbers, and **Kufam** for
