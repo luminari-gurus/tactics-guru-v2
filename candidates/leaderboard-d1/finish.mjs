@@ -4,7 +4,7 @@ export const maxEvidenceAge = 7 * 24 * 60 * 60_000;
 const maxPendingPerPlayer = 4;
 
 export function expiry(db, now, limit = -1) {
-  // SQLite LIMIT -1 retains the full cleanup used by admission and settlement.
+  // SQLite LIMIT -1 retains the full cleanup used by admission and untargeted claims.
   return db.prepare(`UPDATE ranked_finish_jobs SET status = 'rejected', reason = 'evidenceExpired'
     WHERE rowid IN (SELECT rowid FROM ranked_finish_jobs
       WHERE status = 'pending' AND received_at <= ? ORDER BY received_at LIMIT ?)`).bind(now - maxEvidenceAge, limit);
