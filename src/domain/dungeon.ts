@@ -650,6 +650,9 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
   for (const equipment of owned.ownership.equipment) {
     // Every instance accepted above was found in this dungeon, and found gear is Common.
     if (gearRarity && equipment.rarity !== FOUND_GEAR_RARITY) return fail('invalidOwnership');
+    // Legacy reward choices always use the original catalog, even in a class-gear run.
+    if (rules?.classGear && equipment.instanceId.includes(':option:') && !Object.hasOwn(dungeonContent.items, equipment.itemId))
+      return fail('invalidOwnership');
     const source = new RegExp(`^${input.id}:floor:([1-9][0-9]*):reward:[0-3]:loot$`).exec(equipment.instanceId);
     const ground = source && floors[Number(source[1]) - 1]?.loot?.find(loot => loot.id === equipment.instanceId);
     if (ground && ground.itemId !== equipment.itemId) return fail('invalidOwnership');
