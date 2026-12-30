@@ -57,10 +57,14 @@ export async function sweep(db, send, now = Date.now(), { after = 0, limit = 32 
   return { failures: await sendRows(rows, send), next: rows.length === limit ? rows.at(-1).cursor : null };
 }
 
+export function referenceId(message) {
+  if (typeof message !== 'string' || message.length > 76) return;
+  return /^\{"runId":"([A-Za-z0-9-]{1,64})"\}$/.exec(message)?.[1];
+}
+
 export async function claimMessage(db, message, now = Date.now()) {
-  if (typeof message !== 'string' || message.length > 76) throw new TypeError('Invalid reference');
-  const { runId } = JSON.parse(message);
-  if (message !== reference(runId)) throw new TypeError('Invalid reference');
+  const runId = referenceId(message);
+  if (!runId) throw new TypeError('Invalid reference');
   return take(db, now, runId);
 }
 
@@ -68,10 +72,17 @@ export function claim(db, now = Date.now()) {
   return take(db, now, null);
 }
 
+// A targeted delivery must never drain unrelated expired jobs.
+function deliveryExpiry(db, now, runId) {
+  if (runId === null) return expiry(db, now);
+  return db.prepare(`UPDATE ranked_finish_jobs SET status = 'rejected', reason = 'evidenceExpired'
+    WHERE run_id = ? AND status = 'pending' AND received_at <= ?`).bind(runId, now - maxEvidenceAge);
+}
+
 async function take(db, now, runId) {
   const leaseId = crypto.randomUUID();
   const [, job, attempt] = await db.batch([
-    expiry(db, now),
+    deliveryExpiry(db, now, runId),
     db.prepare(`UPDATE ranked_finish_jobs SET lease_id = ?, lease_until = ?
       WHERE run_id = (
         SELECT j.run_id ${eligible} AND (? IS NULL OR j.run_id = ?)
@@ -91,7 +102,7 @@ const owned = `run_id = ? AND revision = ? AND lease_id = ? AND lease_until > ? 
 
 export async function renew(db, { runId, revision, leaseId }, now = Date.now()) {
   const [, update] = await db.batch([
-    expiry(db, now),
+    deliveryExpiry(db, now, runId),
     db.prepare(`UPDATE ranked_finish_jobs SET lease_until = ? WHERE ${owned} RETURNING run_id`)
       .bind(now + leaseMs, runId, revision, leaseId, now),
   ]);
@@ -111,7 +122,7 @@ export async function complete(db, { runId, revision, leaseId }, output, now = D
       JOIN rulesets r ON r.id = a.ruleset_id WHERE a.run_id = ?`).bind(runId).first();
     if (!board) return false;
     if (output.score.battlesWon > rankedFloorLimit * (board.encounter_policy === rankedDungeonV2.encounterPolicy ? 4 : 3)) {
-      await expiry(db, now).run();
+      await deliveryExpiry(db, now, runId).run();
       return 'invalidScore';
     }
   }
@@ -119,7 +130,7 @@ export async function complete(db, { runId, revision, leaseId }, output, now = D
   // in the conditional update must leave every subsequent write inert.
   const settlement = pending ? null : crypto.randomUUID();
   const statements = [
-    expiry(db, now),
+    deliveryExpiry(db, now, runId),
     db.prepare(`UPDATE ranked_finish_jobs SET status = ?, reason = ?, checkpoint = ?,
         revision = revision + 1, lease_id = NULL, lease_until = NULL, settlement_id = ?
       WHERE ${owned} RETURNING run_id`).bind(status, status === 'rejected' ? output.reason : null,
