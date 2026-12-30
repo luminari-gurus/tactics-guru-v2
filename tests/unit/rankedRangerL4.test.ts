@@ -9,10 +9,10 @@ import { isPlayableDungeonAdmission } from '../../src/domain/rankedDungeonAdmiss
 import { rangerL4Board } from '../../src/domain/rankedDungeonVersions';
 import { verifyProductionFeatFinish } from '../../src/server/leaderboard/productionFeatFinish';
 import { LeaderboardStore } from '../../src/server/leaderboard/store';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { temporaryLeaderboardDirectory } from '../helpers/temporaryLeaderboardDirectory';
 import { combat, record, route, window } from '../helpers/rankedEarned';
 import { attack, end, move, strike } from '../helpers/partyFloorTwo';
 
@@ -83,7 +83,7 @@ it('adds only Rapid Shot at tier four and keeps the issued seven-choice board is
 });
 
 it('fires Rapid Shot, restores the active encounter and settles a fictional successor once', ({ onTestFinished }) => {
-  const dir = mkdtempSync(join(tmpdir(), 'ranger-l4-'));
+  const dir = temporaryLeaderboardDirectory('ranger-l4-');
   const file = join(dir, 'fixture.sqlite');
   const store = new LeaderboardStore(file);
   const sql = new DatabaseSync(file);
