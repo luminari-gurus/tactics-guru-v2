@@ -1,4 +1,4 @@
-import { assert, expect, it } from 'vitest';
+import { assert, beforeAll, describe, expect, it } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
 import { rankedOffers } from '../../src/app/rankedDungeonFeatPicker';
 import { fighterL4Pins as pins, playerFeatPins, rangerL4Pins } from '../../src/domain/rankedDungeonProductionFeats';
@@ -42,44 +42,60 @@ it('offers the Fighter pair only on its successor and only after earning tier fo
     .map(card => card.label)).toEqual(['Pinning Shot', 'Point Blank Shot', 'Rapid Shot']);
 });
 
-it.each(choices)('uses %s through the battle controls and settles once after reload', (candidateId, id, target) => {
+describe.each(choices)('%s', (candidateId, id, target) => {
   const choice = { type: 'feat', heroId: 'fighter', earnedTier: 4, candidateId };
   const inputs = [...prefix, choice, route[24]];
-  const checkpoint = advanceProductionCheckpoint(null, recording([...inputs, combat([...opening, reload])]), issued, 3);
-  assert(checkpoint);
-  const restored = openProductionCheckpoint(checkpoint, issued, 3);
-  assert(restored);
-  const state = restored.progress.dungeon;
-  const source = productionBattle(state, restored.party, pins);
-  assert(source && state.activeBattle);
-  const session = new BattleSession(source.catalog, state.activeBattle, state.activeBattle.seed, undefined, false, source.battlefield);
-  expect(ownedAbilities(session).map(ability => ability.id)).toContain(id);
-  const command = actionCommand(session, id, session.state.units.find(unit => unit.id === target)!.cell);
-  assert(command);
-  expect(command).toEqual(attack(1, id, target));
-  const beforeAC = combatStats(session.active, source.catalog).armorClass;
-  const preview = session.prepare(command);
-  if (target === 4) {
-    const basic = session.preview(attack(1, 'ability:basic_attack', target));
-    assert(basic.ok && 'bonus' in basic && 'damage' in basic);
-    expect(preview).toMatchObject({ ok: true, bonus: basic.bonus - 2, damage: basic.damage + 2 });
-  } else expect(preview).toMatchObject({ ok: true, kind: 'totalDefense', dodgeBonus: 4 });
-  const step = session.confirm();
-  assert(step);
 
-  // Pass to defeat after the action. Defense keeps the other heroes alive one extra round.
-  const passes = [1,2,3, 1,2,3, 1,2,3, 1,2,3, ...(target === 1 ? [1,2,3] : []), 1,1,1,1].map(end);
-  const replay = recording([...inputs, combat([...opening, reload, command, reload, ...passes])]);
-  const saved = settleLevelFour(pins, runId, replay);
-  expect(saved.state.activeBattle).toEqual(step.after);
-  if (target === 1) {
-    const actor = saved.state.activeBattle!.units.find(unit => unit.id === 1)!;
-    expect(combatStats(actor, source.catalog).armorClass).toBe(beforeAC + 4);
-    expect(actor.totalDefense).toBe(true);
-  }
-  for (const previous of [playerFeatPins, rangerL4Pins]) {
-    expect(decodeProductionFeatReplay(recording(inputs, previous), { ...issued, rulesetId: previous.id }, 3)).toBeNull();
-    expect(decodeProductionWorld(JSON.parse(checkpoint).world, previous)).toBeNull();
-    expect(openProductionCheckpoint(checkpoint, { ...issued, rulesetId: previous.id }, 3)).toBeNull();
-  }
+  // Both checkpoint creation and authenticated reopening replay all six wins.
+  // Share only this choice's verified start, under the same deadline as each test.
+  let checkpoint: string;
+  let restored: NonNullable<ReturnType<typeof openProductionCheckpoint>>;
+  beforeAll(() => {
+    const bytes = advanceProductionCheckpoint(null, recording([...inputs, combat([...opening, reload])]), issued, 3);
+    assert(bytes);
+    const opened = openProductionCheckpoint(bytes, issued, 3);
+    assert(opened);
+    checkpoint = bytes;
+    restored = opened;
+  }, 5000);
+
+  it('reopens the earned choice only under the successor pins', () => {
+    expect(restored.party[0].picks.at(-1)).toMatchObject({ candidateId, earnedTier: 4 });
+    for (const previous of [playerFeatPins, rangerL4Pins]) {
+      expect(decodeProductionFeatReplay(recording(inputs, previous), { ...issued, rulesetId: previous.id }, 3)).toBeNull();
+      expect(decodeProductionWorld(JSON.parse(checkpoint).world, previous)).toBeNull();
+      expect(openProductionCheckpoint(checkpoint, { ...issued, rulesetId: previous.id }, 3)).toBeNull();
+    }
+  });
+
+  it('uses the battle controls and settles once after reload', () => {
+    const state = restored.progress.dungeon;
+    const source = productionBattle(state, restored.party, pins);
+    assert(source && state.activeBattle);
+    const session = new BattleSession(source.catalog, state.activeBattle, state.activeBattle.seed, undefined, false, source.battlefield);
+    expect(ownedAbilities(session).map(ability => ability.id)).toContain(id);
+    const command = actionCommand(session, id, session.state.units.find(unit => unit.id === target)!.cell);
+    assert(command);
+    expect(command).toEqual(attack(1, id, target));
+    const beforeAC = combatStats(session.active, source.catalog).armorClass;
+    const preview = session.prepare(command);
+    if (target === 4) {
+      const basic = session.preview(attack(1, 'ability:basic_attack', target));
+      assert(basic.ok && 'bonus' in basic && 'damage' in basic);
+      expect(preview).toMatchObject({ ok: true, bonus: basic.bonus - 2, damage: basic.damage + 2 });
+    } else expect(preview).toMatchObject({ ok: true, kind: 'totalDefense', dodgeBonus: 4 });
+    const step = session.confirm();
+    assert(step);
+
+    // Pass to defeat after the action. Defense keeps the other heroes alive one extra round.
+    const passes = [1,2,3, 1,2,3, 1,2,3, 1,2,3, ...(target === 1 ? [1,2,3] : []), 1,1,1,1].map(end);
+    const replay = recording([...inputs, combat([...opening, reload, command, reload, ...passes])]);
+    const saved = settleLevelFour(pins, runId, replay);
+    expect(saved.state.activeBattle).toEqual(step.after);
+    if (target === 1) {
+      const actor = saved.state.activeBattle!.units.find(unit => unit.id === 1)!;
+      expect(combatStats(actor, source.catalog).armorClass).toBe(beforeAC + 4);
+      expect(actor.totalDefense).toBe(true);
+    }
+  });
 });
