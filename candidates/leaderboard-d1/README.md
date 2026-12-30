@@ -139,7 +139,7 @@ Reconcile those records before import.
 Seven days from original receipt, explicit expiry or the next enqueue rejects
 pending jobs with `evidenceExpired`. Expiry, retirement and deletion clear
 pending replay text while retaining the digest and receipt time. Receipt reads
-alone do not run expiry. No scheduler runs here.
+alone do not run expiry. The separate jobs Worker also expires evidence.
 
 [Finish tests](finish.test.mjs) use only local bindings and Node SQLite.
 They discard the 6499 response, restart both stores and compare retries at
@@ -152,7 +152,7 @@ UTF-8 storage. The payload is not a verifier fixture.
 [Migration 0007](0007-processing.sql) starts existing submissions at revision
 zero. Historical receipts without replay bytes and digest remain unclaimable.
 Older results retain a null state hash. [Processing](processing.mjs) has no
-HTTP or queue caller. Only trusted internal code supplies verifier outputs.
+HTTP caller. The jobs Worker claims individual deliveries. Only trusted internal code supplies verifier outputs.
 
 `claim` selects the oldest eligible submission by receipt time then run ID,
 excluding the separate feat fixture. The same batch reads the original
@@ -190,7 +190,7 @@ returned `next` row ID until null, even on failed sends. Each call attempts
 up to 32 eligible sends in insertion order and expires up to the same number
 of old rows. Expired evidence awaiting cleanup cannot dispatch. Restart from
 zero on later passes to retry failures, released checkpoints and expired
-leases. The cursor is local to a pass. No scheduler is installed. The limits
+leases. The cursor is local to a pass. No hosted schedule is installed. The limits
 bound sends and cleanup writes, not database scans or send latency.
 
 Use `claimMessage(db, message, now)` for delivery. It never falls back to
@@ -204,9 +204,7 @@ checkpoint, reclaim it and compare the single result against uninterrupted
 verification. The ordinary verifier takes no clock. A separate test uses
 fictional dormant pins to decode, reopen and advance a walk at the original
 receipt time after cutoff. It never issues a score or registers those pins.
-After #1019 merges, a separate increment can validate the complete dormant descriptor,
-bind each continuation to its accepted transcript and cursor, and test
-terminal verification and rejection under redelivery. Hosted queue delivery,
+A separate adapter must wait for a pinned live feat board. Hosted queue delivery,
 concurrency and ranked grant ownership and reconciliation remain open.
 
 ## Ordinary verifier in local workerd
@@ -244,6 +242,42 @@ measurement or deployment. Local simulation does not establish CPU budgets,
 clock behavior under load or concurrent hosted delivery. Dormant feat
 verification remains separate.
 
+## Local queue and scheduled recovery
+
+[Jobs Worker](jobs.mjs) combines #1020 and #1021 on main
+`7ebaeb6f68f3d4bc93afd59ff255b5dc33a0cb1c`. It has no fetch handler.
+Use local D1 `DB` through [migration 0008](0008-sweep.sql), a text producer
+`FINISH_QUEUE` targeting its own consumer, and a dedicated hex
+`CHECKPOINT_KEY` encoding at least 32 random bytes. Only the fictional test
+harness supplies these bindings. The public standings Worker stays separate.
+
+* A delivery carries only the canonical run reference. The first four batch
+  positions can each run one 24-unit slice, sequentially. A pending commit
+  sends a fresh reference before acknowledgment so progress does not spend
+  the transport retry budget. The same run may advance again on a duplicate.
+  Lease and revision checks fence writes. Only the referenced job can expire
+  during claim, renewal or settlement.
+* [Per-message decisions](https://developers.cloudflare.com/queues/configuration/batching-retries/)
+  acknowledge malformed bodies, missing or busy jobs, lost leases and terminal
+  outcomes. Valid overflow, verifier errors and failed sends request a
+  60-second retry. D1 remains authoritative if retry delivery is lost.
+* Each [scheduled invocation](https://developers.cloudflare.com/workers/runtime-apis/handlers/scheduled/)
+  awaits one page of up to four sends and four expirations. A conditional
+  cursor update persists progress across restarts before reporting any send
+  failures. A short page resets the cursor for another pass. Crashes and
+  overlapping ticks may repeat sends. Recovery behind the cursor needs a
+  later pass, so sustained overload still needs capacity and backlog checks.
+  Neither D1 scans nor elapsed time are bounded by the page size.
+
+[Tests](jobs.test.mjs) manually invoke workerd scheduled events after cutoff.
+Miniflare's local producer and consumer carry v1, v2 and crafting v3 through
+real signed verification to one score each. Initial send failure is injected.
+A missing producer simulates lost continuation dispatch. Direct workerd queue
+events expose individual ack and retry decisions without waiting for retries.
+The pagination test substitutes a recording producer with a failed send and
+seeds excess fictional rows directly. No hosted proof of cron cadence, retry
+timing, dead letters, concurrency, resource budgets or production recovery.
+
 ## Reproduce from this directory
 
 Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
@@ -256,6 +290,8 @@ Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
   trap 'rm -rf "$MF_ROOT"' EXIT
   npm install --offline --prefix "$MF_ROOT" --no-save --no-audit --no-fund miniflare@4.20260730.0 esbuild@0.28.2 tsx@4.23.15
   node --test finish.test.mjs
+  "$MF_ROOT/node_modules/.bin/tsx" --test jobs.test.mjs
+  # Separate longer recording and restart suites
   "$MF_ROOT/node_modules/.bin/tsx" --test dispatch.test.mjs verifier.test.mjs
   # Separate existing public standings and lifecycle suite
   node --test parity.test.mjs
