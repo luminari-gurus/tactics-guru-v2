@@ -16,6 +16,7 @@ function witnessCommands(commands:readonly ReplayCommand[]):readonly Command[] {
 }
 import { DUNGEON_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY, type DungeonEncounterPolicy } from '../../src/domain/dungeonEncounters';
 import { legacyDungeonIdentity, priorDungeonIdentity } from '../../src/content/dungeon';
+import { classGearCatalog } from '../../src/content/items';
 import { canonical, hashJson } from '../../src/domain/contentIdentity';
 import { dungeonContent } from '../../src/content/dungeon';
 export function coldDungeonHistory() {
@@ -269,9 +270,13 @@ export function journeyPreparation(s: DungeonState): DungeonItemCommand | null {
       s.offer.options.find(o=>o.itemId==='item:healing_draught')?.itemId??
       s.offer.options.find(o=>dungeonContent.items[o.itemId].kind==='equipment')?.itemId??s.offer.options[0].itemId };
   if (s.phase !== 'ready') return null;
-  const hero = s.party.find(h=>h.hp>0&&!s.ownership.assignments.some(a=>a.heroId===h.heroId));
-  const item = s.ownership.equipment.find(e=>!s.ownership.assignments.some(a=>a.instanceId===e.instanceId));
-  if (hero && item) return {...boundary,type:'equipItem',instanceId:item.instanceId,heroId:hero.heroId,slot:'charm'};
+  const { equipment, assignments } = s.ownership;
+  for (const { instanceId, itemId } of equipment) {
+    const def = classGearCatalog[itemId];
+    if (def.kind !== 'equipment' || assignments.some(a=>a.instanceId===instanceId)) continue;
+    const hero = s.party.find(h=>h.hp>0&&def.eligibleHeroes.includes(h.heroId)&&!assignments.some(a=>a.heroId===h.heroId&&a.slot===def.slot));
+    if (hero) return {...boundary,type:'equipItem',instanceId,heroId:hero.heroId,slot:def.slot};
+  }
   const hurt = [...s.party].filter(h=>h.hp>0&&h.hp<h.maxHp)
     .sort((a,b)=>a.hp/a.maxHp-b.hp/b.maxHp)[0];
   return hurt&&s.ownership.consumables.some(c=>c.itemId==='item:healing_draught')?{...boundary,type:'useItem',itemId:'item:healing_draught',heroId:hurt.heroId}:null;
