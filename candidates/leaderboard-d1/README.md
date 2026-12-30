@@ -152,7 +152,7 @@ UTF-8 storage. The payload is not a verifier fixture.
 [Migration 0007](0007-processing.sql) starts existing submissions at revision
 zero. Historical receipts without replay bytes and digest remain unclaimable.
 Older results retain a null state hash. [Processing](processing.mjs) has no
-HTTP or queue caller. It accepts trusted fictional verifier outputs.
+HTTP or queue caller. Only trusted internal code supplies verifier outputs.
 
 `claim` selects the oldest eligible submission by receipt time then run ID,
 excluding the separate feat fixture. The same batch reads the original
@@ -204,10 +204,45 @@ checkpoint, reclaim it and compare the single result against uninterrupted
 verification. The ordinary verifier takes no clock. A separate test uses
 fictional dormant pins to decode, reopen and advance a walk at the original
 receipt time after cutoff. It never issues a score or registers those pins.
-The next isolated PR should validate the complete dormant descriptor,
+After #1019 merges, a separate increment can validate the complete dormant descriptor,
 bind each continuation to its accepted transcript and cursor, and test
 terminal verification and rejection under redelivery. Hosted queue delivery,
 concurrency and ranked grant ownership and reconciliation remain open.
+
+## Ordinary verifier in local workerd
+
+[processDelivery](verifier.mjs) builds on #1020 at main
+`e0a1898cb432af21a57ee69dbd279a3854249956`. Give it local D1, one canonical
+run reference, a dedicated signing key (at least 32 bytes) shared across
+restarts and optionally a processing clock. The claim checks the immutable
+receipt time against the issued finish window. The ordinary verifier itself
+takes no clock. The shared admission validator checks the stored attempt and
+pins against the ordinary registry (v1, v2 and v3 with crafting).
+
+Each call runs at most one signed slice of 24 work units. Replay and checkpoint
+each retain their 256 KiB cap. A missing or ineligible claim returns `skipped`.
+Renewal and settlement sample the processing clock separately. Either fence
+can return `leaseLost`. Discard that output and let the sweep find eligible
+work. A committed `pending` checkpoint also needs another delivery. Only a
+winning terminal commit returns `verified` or `rejected`. Unsupported stored
+pins and checkpoint authentication failures throw and leave the lease to
+expire. Restore compatible code or key material before retrying. Seven-day
+evidence expiry still applies.
+
+[Runtime tests](verifier.test.mjs) bundle the adapter with esbuild and call a
+test-only WorkerEntrypoint RPC method under Miniflare with `nodejs_compat`.
+The Node harness issues, submits and sweeps fictional records. Only the run
+reference enters RPC. The Worker reads evidence from D1 and commits through
+the same binding. Tests rebind the recorded run IDs to a fictional UUID for
+admission, including embedded IDs. This changes byte counts from the dispatch
+fixture. Each recording resumes after restart and lease expiry, compares
+score and state hash to uninterrupted verification, then redelivers after
+another restart. The survey reopens revision 259 and finishes in 275 slices.
+
+No public Worker import, managed consumer, reward grant, hosted resource
+measurement or deployment. Local simulation does not establish CPU budgets,
+clock behavior under load or concurrent hosted delivery. Dormant feat
+verification remains separate.
 
 ## Reproduce from this directory
 
@@ -221,7 +256,7 @@ Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
   trap 'rm -rf "$MF_ROOT"' EXIT
   npm install --offline --prefix "$MF_ROOT" --no-save --no-audit --no-fund miniflare@4.20260730.0 esbuild@0.28.2 tsx@4.23.15
   node --test finish.test.mjs
-  "$MF_ROOT/node_modules/.bin/tsx" --test dispatch.test.mjs
+  "$MF_ROOT/node_modules/.bin/tsx" --test dispatch.test.mjs verifier.test.mjs
   # Separate existing public standings and lifecycle suite
   node --test parity.test.mjs
 )
