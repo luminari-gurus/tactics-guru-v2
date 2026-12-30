@@ -357,7 +357,7 @@ export function dungeonMaterialLoot(s: Pick<DungeonState, 'seed'> & { readonly d
   if (!biome) throw new RangeError('Unknown floor biome');
   return rollMaterialLoot({ seed: s.seed, depth: s.depth, rewardIndex, biome: biome.id }).map(drop => ({ ...drop, remaining: drop.quantity }));
 }
-/** A ground pile or node offering crafting materials, in canonical receipt order. */
+/** A ground pile or node offering crafting materials, in a fixed order. */
 export type DungeonMaterialSource = Pick<DungeonLoot, 'id' | 'cell' | 'materials'>;
 export function dungeonMaterialSourcesHere(s: DungeonState): readonly DungeonMaterialSource[] {
   if (!s.materialLoot || s.phase !== 'ready') return [];
@@ -365,17 +365,11 @@ export function dungeonMaterialSourcesHere(s: DungeonState): readonly DungeonMat
   return [...floor.loot ?? [], ...(s.gathering === DUNGEON_GATHERING ? floor.nodes ?? [] : [])]
     .filter(source => source.cell === floor.position && source.materials?.some(pile => pile.remaining > 0));
 }
-/** Units still on the source, as an account pickup offer. */
-export const remainingMaterials = (source: DungeonMaterialSource) =>
-  (source.materials ?? []).filter(pile => pile.remaining > 0).map(pile => ({ materialId: pile.materialId, quantity: pile.remaining }));
-/** Keep existing pile keys; seeded node IDs use a separate run/floor/node namespace. */
-export const materialClaimKey = (source: DungeonMaterialSource) =>
-  `${source.id}:${(source.materials ?? []).reduce((sum, pile) => sum + pile.remaining, 0)}`;
 export interface DungeonMaterialClaim {
   readonly lootId: string;
   /** The pile's materials the claim was offered from; a changed pile makes the claim stale. */
   readonly before: readonly DungeonMaterialPile[];
-  /** Units the account refused (over the 99 cap); they stay on the pile. */
+  /** Units the account did not take (over the 99 cap); they stay on the pile. */
   readonly refused: readonly { readonly materialId: MaterialId; readonly quantity: number }[];
 }
 /**

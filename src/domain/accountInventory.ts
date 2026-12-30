@@ -5,21 +5,15 @@ import { hasShape, isDenseArray } from './validation.ts';
 /** Account-level crafting inventory (#889). Holds no run id and never touches dungeon/run `ItemOwnership`. */
 export interface MaterialStack { readonly materialId: MaterialId; readonly quantity: number }
 export interface MaterialAmount { readonly materialId: MaterialId; readonly quantity: number }
-/**
- * Proof that one world pickup (a loot pile or gathering-node claim) already reached the account. It is written in
- * the same account write as its grant, so a retry after a crash between the account write and the world save
- * replays the receipt instead of granting twice (#890).
- */
-export interface MaterialPickupReceipt { readonly key: string; readonly accepted: readonly MaterialAmount[] }
-export interface AccountInventory { readonly materials: readonly MaterialStack[]; readonly pickups: readonly MaterialPickupReceipt[] }
+/** What one dungeon has already given the account: units per source, in that source's own material order (#890). */
+export interface DungeonLedger { readonly id: string; readonly taken: Readonly<Record<string, readonly number[]>> }
+export interface AccountInventory { readonly materials: readonly MaterialStack[]; readonly dungeons: readonly DungeonLedger[] }
 
-/** Without a safe acknowledgement/GC protocol, every retained key can still
- * be replayed. At capacity callers must leave newly accepted piles untouched. */
-export const PICKUP_RECEIPT_LIMIT = 32;
-const RECEIPT_KEY = /^[A-Za-z0-9:_-]{1,160}$/;
-const RECEIPT_AMOUNTS_MAX = 8;
+const DUNGEON_ID = /^[A-Za-z0-9-]{1,64}$/;
+const SOURCE_KEY = /^floor:[1-9][0-9]*:(?:reward|node):[0-9]+(?::loot)?$/;
+const SOURCE_MATERIALS_MAX = 8;
 
-export const emptyAccountInventory = (): AccountInventory => ({ materials: [], pickups: [] });
+export const emptyAccountInventory = (): AccountInventory => ({ materials: [], dungeons: [] });
 const byId = (a: { readonly materialId: string }, b: { readonly materialId: string }) =>
   a.materialId < b.materialId ? -1 : a.materialId > b.materialId ? 1 : 0;
 const positive = (value: unknown, max: number): value is number =>
@@ -30,13 +24,13 @@ export function materialQuantity(inventory: AccountInventory, materialId: Materi
   return inventory.materials.find(stack => stack.materialId === materialId)?.quantity ?? 0;
 }
 
-/** Known ids, positive quantities (capped at stackMax when `capped`), no duplicates, canonical id order. */
-function readStacks(input: unknown, max: number, catalog: MaterialCatalog, capped: boolean): MaterialStack[] | null {
-  if (!isDenseArray(input, max)) return null;
+/** Known ids, positive quantities within the stack cap, no duplicates, canonical id order. */
+function readStacks(input: unknown, catalog: MaterialCatalog): MaterialStack[] | null {
+  if (!isDenseArray(input, Object.keys(catalog).length)) return null;
   const stacks: MaterialStack[] = [];
   for (const entry of input) {
     if (!hasShape(entry, ['materialId', 'quantity']) || !isMaterialId(entry.materialId) || !Object.hasOwn(catalog, entry.materialId) ||
-      !positive(entry.quantity, capped ? stackMax(catalog, entry.materialId) : MATERIAL_BOUNDS.stack.max)) return null;
+      !positive(entry.quantity, stackMax(catalog, entry.materialId))) return null;
     const stack = { materialId: entry.materialId, quantity: entry.quantity };
     if (stacks.length && byId(stacks[stacks.length - 1], stack) >= 0) return null;
     stacks.push(stack);
@@ -44,27 +38,34 @@ function readStacks(input: unknown, max: number, catalog: MaterialCatalog, cappe
   return stacks;
 }
 
-/** Format 1 body (materials only), read as an account with no pickup receipts. */
-export function readAccountInventoryV1(input: unknown, catalog: MaterialCatalog = MATERIAL_CATALOG): AccountInventory | null {
-  if (!hasShape(input, ['materials'])) return null;
-  const materials = readStacks(input.materials, Object.keys(catalog).length, catalog, true);
-  return materials ? { materials, pickups: [] } : null;
+function readLedgers(input: unknown): DungeonLedger[] | null {
+  if (!isDenseArray(input)) return null;
+  const ledgers: DungeonLedger[] = [];
+  for (const entry of input) {
+    if (!hasShape(entry, ['id', 'taken']) || typeof entry.id !== 'string' || !DUNGEON_ID.test(entry.id) ||
+      ledgers.some(ledger => ledger.id === entry.id) || entry.taken === null || typeof entry.taken !== 'object') return null;
+    const taken: Record<string, readonly number[]> = {};
+    for (const [key, units] of Object.entries(entry.taken)) {
+      if (!SOURCE_KEY.test(key) || !isDenseArray(units, SOURCE_MATERIALS_MAX) || !units.some(count => count !== 0) ||
+        !units.every(count => count === 0 || positive(count, MATERIAL_BOUNDS.stack.max))) return null;
+      taken[key] = units as number[];
+    }
+    if (!Object.keys(taken).length) return null;
+    ledgers.push({ id: entry.id, taken });
+  }
+  return ledgers;
 }
 
-/** Strict current reader: valid stacks plus unique, bounded receipts in write order (oldest first). Returns null otherwise. */
+/** Format 1 body (materials only). */
+function readAccountInventoryV1(input: unknown, catalog: MaterialCatalog): AccountInventory | null {
+  return hasShape(input, ['materials']) ? readAccountInventory({ materials: input.materials, dungeons: [] }, catalog) : null;
+}
+
+/** Strict current reader. Returns null for anything but valid stacks and ledgers. */
 export function readAccountInventory(input: unknown, catalog: MaterialCatalog = MATERIAL_CATALOG): AccountInventory | null {
-  if (!hasShape(input, ['materials', 'pickups']) || !isDenseArray(input.pickups, PICKUP_RECEIPT_LIMIT)) return null;
-  const materials = readStacks(input.materials, Object.keys(catalog).length, catalog, true);
-  if (!materials) return null;
-  const pickups: MaterialPickupReceipt[] = [];
-  for (const entry of input.pickups) {
-    if (!hasShape(entry, ['key', 'accepted']) || typeof entry.key !== 'string' || !RECEIPT_KEY.test(entry.key) ||
-      pickups.some(receipt => receipt.key === entry.key)) return null;
-    const accepted = readStacks(entry.accepted, RECEIPT_AMOUNTS_MAX, catalog, false);
-    if (!accepted?.length) return null;
-    pickups.push({ key: entry.key, accepted });
-  }
-  return { materials, pickups };
+  if (!hasShape(input, ['materials', 'dungeons'])) return null;
+  const materials = readStacks(input.materials, catalog), dungeons = readLedgers(input.dungeons);
+  return materials && dungeons ? { materials, dungeons } : null;
 }
 
 /** Sum a request by id, rejecting unknown ids, non-positive/unsafe quantities and unsafe per-id totals. */
@@ -106,40 +107,44 @@ export function grantMaterials(inventory: AccountInventory, grants: readonly Mat
   return { ok: true, inventory: withStacks(inventory, next), accepted: accepted.sort(byId), refused: refused.sort(byId) };
 }
 
-export type MaterialPickupResult =
-  | { readonly ok: true; readonly inventory: AccountInventory; readonly accepted: readonly MaterialAmount[]; readonly refused: readonly MaterialAmount[];
-      /** True when this key was already granted: the inventory is unchanged and `accepted` is the recorded grant. */
-      readonly replayed: boolean }
-  | { readonly ok: false; readonly reason: 'invalidPickup' | 'receiptCapacity' };
-
-/** What remains of `offered` after `accepted` is taken out. */
-function remainder(offered: ReadonlyMap<MaterialId, number>, accepted: readonly MaterialAmount[]): MaterialAmount[] {
-  const left = new Map(offered);
-  for (const amount of accepted) left.set(amount.materialId, (left.get(amount.materialId) ?? 0) - amount.quantity);
-  return [...left].filter(([, quantity]) => quantity > 0).map(([materialId, quantity]) => ({ materialId, quantity })).sort(byId);
+export interface MaterialSource {
+  /** Within the dungeon, e.g. `floor:2:reward:0:loot`. */
+  readonly key: string;
+  readonly materials: readonly { readonly materialId: MaterialId; readonly quantity: number; readonly remaining: number }[];
 }
+export type MaterialPickupResult =
+  | { readonly ok: true; readonly inventory: AccountInventory; readonly accepted: readonly MaterialAmount[];
+      /** What must stay in the dungeon. Less than `remaining - accepted` when an earlier claim never reached its save. */
+      readonly left: readonly MaterialAmount[] }
+  | { readonly ok: false; readonly reason: 'invalidPickup' };
 
 /**
- * Idempotent world pickup. `key` must identify this claim uniquely (for a pile: its loot id plus the units left on it
- * before the claim, which every accepting claim lowers). A first claim grants what fits and records a receipt in the
- * same inventory value; a repeated key replays that receipt. A claim that accepts nothing records nothing.
+ * Give the account whatever this source still owes it. The ledger entry is written with its grant, so a retry, a stale
+ * tab or an older dungeon save repeats the same sum and gains nothing. Units already missing from the dungeon count as
+ * given, so an older copy of the account cannot collect them again either.
  */
-export function claimMaterialPickup(inventory: AccountInventory, key: string, offered: readonly MaterialAmount[],
+export function claimMaterialPickup(inventory: AccountInventory, dungeonId: string, source: MaterialSource,
   catalog: MaterialCatalog = MATERIAL_CATALOG): MaterialPickupResult {
-  const totals = combine(offered, catalog);
-  if (typeof key !== 'string' || !RECEIPT_KEY.test(key) || !totals || totals.size > RECEIPT_AMOUNTS_MAX) return { ok: false, reason: 'invalidPickup' };
-  const receipt = inventory.pickups.find(entry => entry.key === key);
-  if (receipt) {
-    if (receipt.accepted.some(amount => amount.quantity > (totals.get(amount.materialId) ?? 0))) return { ok: false, reason: 'invalidPickup' };
-    return { ok: true, inventory, accepted: receipt.accepted, refused: remainder(totals, receipt.accepted), replayed: true };
-  }
-  const granted = grantMaterials(inventory, offered, catalog);
+  const { key, materials } = source, ledger = inventory.dungeons.find(entry => entry.id === dungeonId);
+  const recorded = ledger?.taken[key] ?? [];
+  const given = materials.map((pile, i) => Math.max(recorded[i] ?? 0, pile.quantity - pile.remaining));
+  if (!DUNGEON_ID.test(dungeonId) || !SOURCE_KEY.test(key) || !materials.length || materials.length > SOURCE_MATERIALS_MAX ||
+    new Set(materials.map(pile => pile.materialId)).size !== materials.length ||
+    materials.some((pile, i) => pile.remaining < 0 || pile.remaining > pile.quantity || given[i] > pile.quantity)) return { ok: false, reason: 'invalidPickup' };
+  const owed = materials.map((pile, i) => ({ materialId: pile.materialId, quantity: pile.quantity - given[i] })).filter(({ quantity }) => quantity > 0);
+  const granted = grantMaterials(inventory, owed, catalog);
   if (!granted.ok) return { ok: false, reason: 'invalidPickup' };
-  if (!granted.accepted.length) return { ok: true, inventory, accepted: [], refused: granted.refused, replayed: false };
-  if (inventory.pickups.length >= PICKUP_RECEIPT_LIMIT) return { ok: false, reason: 'receiptCapacity' };
-  const pickups = [...inventory.pickups, { key, accepted: granted.accepted }];
-  return { ok: true, inventory: { ...granted.inventory, pickups }, accepted: granted.accepted, refused: granted.refused, replayed: false };
+  if (!granted.accepted.length) return { ok: true, inventory, accepted: [], left: granted.refused };
+  const taken = { ...ledger?.taken, [key]: materials.map(({ materialId }, i) =>
+    given[i] + (granted.accepted.find(amount => amount.materialId === materialId)?.quantity ?? 0)) };
+  const next = { id: dungeonId, taken };
+  return { ok: true, accepted: granted.accepted, left: granted.refused, inventory: { ...granted.inventory,
+    dungeons: ledger ? inventory.dungeons.map(entry => entry === ledger ? next : entry) : [...inventory.dungeons, next] } };
 }
+
+/** Only safe for dungeons that can never collect again. */
+export const forgetDungeons = (inventory: AccountInventory, ids: readonly string[]): AccountInventory =>
+  ids.length ? { ...inventory, dungeons: inventory.dungeons.filter(ledger => !ids.includes(ledger.id)) } : inventory;
 
 export type MaterialSpendResult = { readonly ok: true; readonly inventory: AccountInventory }
   | { readonly ok: false; readonly reason: 'invalidSpend' | 'insufficient' };
@@ -160,24 +165,23 @@ export function spendMaterials(inventory: AccountInventory, costs: readonly Mate
 // ---- Versioned save envelope (pattern of runRecords/runRecordsStorage) ----
 
 export const ACCOUNT_INVENTORY_SAVE_KIND = 'tactics-guru/account-inventory';
-/** 2 adds pickup receipts (#890). Format 1 saves are still read, as accounts with no receipts. */
-export const ACCOUNT_INVENTORY_FORMAT = 2;
-export const ACCOUNT_INVENTORY_MAX_CODE_UNITS = 32_000;
+/** 3 adds dungeon ledgers (#890). Only development builds ever wrote format 2, so it is not read. */
+export const ACCOUNT_INVENTORY_FORMAT = 3;
+/** Fits a ledger for every floor a dungeon save can hold. */
+export const ACCOUNT_INVENTORY_MAX_CODE_UNITS = 128_000;
 export type AccountInventoryDecode = { readonly ok: true; readonly inventory: AccountInventory }
   | { readonly ok: false; readonly reason: 'corrupt' | 'unknownKind' | 'unknownFormat' | 'invalid' };
 
 /** One explicit reader per format. A future format bump must add its own entry (and migrate older bodies) here. */
 const READERS: Readonly<Record<number, (body: unknown, catalog: MaterialCatalog) => AccountInventory | null>> = {
-  1: (body, catalog) => readAccountInventoryV1(body, catalog),
-  2: (body, catalog) => readAccountInventory(body, catalog),
+  1: readAccountInventoryV1,
+  3: readAccountInventory,
 };
 
 export function encodeAccountInventory(inventory: AccountInventory, catalog: MaterialCatalog = MATERIAL_CATALOG): string | null {
   const checked = readAccountInventory(inventory, catalog);
   if (!checked) return null;
-  const body = checked.pickups.length
-    ? { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: ACCOUNT_INVENTORY_FORMAT, inventory: checked }
-    : { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: 1, inventory: { materials: checked.materials } };
+  const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: ACCOUNT_INVENTORY_FORMAT, inventory: checked };
   const text = canonical({ ...body, digest: hashJson(body) });
   return text.length <= ACCOUNT_INVENTORY_MAX_CODE_UNITS ? text : null;
 }

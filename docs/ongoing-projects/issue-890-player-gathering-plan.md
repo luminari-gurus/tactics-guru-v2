@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `114a063d` · Development branch: `work/issue-890-player-gathering`
 
-Status: planned, not implemented. The first PR renames this file to `issue-890-player-gathering-plan.md`.
+Status: PR 1 (ledger and closing) is implemented. PRs 2–4 remain.
 
 **Crafting is listed as paused** in the 29 December checkpoint on #721. PRs 1–3 change nothing for players. **PR 4 turns gathering on and must wait until the pause is confirmed lifted.**
 
@@ -48,7 +48,7 @@ For one source, `original` is its seeded amount, `left` is what the dungeon save
 
 A retry, a stale tab or an old save repeats these steps and gets nothing extra. Steps 1 and 2 are a single account write, as now.
 
-An emptied source is one bit. Six per floor fit in two characters, so even a very deep run stays small. Only partly taken sources need full amounts.
+Each source takes about 30 characters. A dungeon save can hold about 190 floors, so the account's size limit has room for two dungeons of that length.
 
 ### 2. Close a dungeon before dropping its ledger
 
@@ -69,7 +69,7 @@ Each account copy holds the materials and the ledger from the same moment, so ei
 - **Restore the previous copy**, when it is valid. At worst the latest pickup is lost.
 - **Start empty**, after a confirmation, when neither copy is valid.
 
-Nothing happens automatically. The existing fence, which stops older clients from overwriting newer data, stays.
+Nothing happens automatically. Older clients already refuse format 3, so the separate receipt fence is gone.
 
 This is safe while materials can only be gained. #893 lets them be spent, so it must review restoring a copy from before a spend.
 
@@ -87,7 +87,9 @@ This is safe while materials can only be gained. #893 lets them be spent, so it 
 | Drop receipts by age or count | Drop | The receipt rules show why this can grant twice |
 | Closed marker | Keep | The only thing that makes dropping a ledger safe |
 | Closing at defeat and New Game | Simplify | One place, during pickup, instead of a change to every way a run can end |
-| Reading format 2 | Investigate | Only development builds wrote it. If confirmed, treat it as unreadable rather than convert it |
+| Reading format 2 | Drop | Confirmed: only development builds wrote it, so it is unreadable rather than converted |
+| Receipt fence and prefix checks | Drop | Each account copy is consistent alone, and older clients refuse format 3 |
+| Packed bits for emptied sources | Drop | One plain record per source is small enough |
 | Automatic restore | Drop | The player should choose |
 | New setting for material auto-pickup | Drop | Stepping on a source collects it, as the issue asks |
 
@@ -100,7 +102,7 @@ This is safe while materials can only be gained. #893 lets them be spent, so it 
 - `docs/crafting-pickup-receipts.md`: replace the receipt rules.
 
 ```bash
-npx vitest run tests/unit/accountInventory.test.ts tests/unit/accountPickupReceipts.test.ts tests/unit/accountStorage.test.ts tests/unit/accountGearStash.test.ts tests/unit/dungeonMaterialPickup.test.ts tests/unit/rankedDungeonV3.test.ts && npm run typecheck
+npx vitest run tests/unit/accountInventory.test.ts tests/unit/accountPickup.test.ts tests/unit/accountStorage.test.ts tests/unit/dungeonMaterialPickup.test.ts tests/unit/rankedDungeonV3.test.ts && npm run typecheck
 ```
 
 ### PR 2 — Saves and placement

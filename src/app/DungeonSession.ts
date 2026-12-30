@@ -22,8 +22,8 @@ import { playableDungeonRuleset } from '../domain/rankedDungeonVersions';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
-import { dungeonMaterialSourcesHere, materialClaimKey, remainingMaterials, settleDungeonMaterialPickup, type DungeonMaterialClaim } from '../domain/dungeon';
-import { claimMaterialPickup, type MaterialAmount, type MaterialPickupResult } from '../domain/accountInventory';
+import { dungeonMaterialSourcesHere, settleDungeonMaterialPickup, type DungeonMaterialClaim } from '../domain/dungeon';
+import { claimMaterialPickup, forgetDungeons, type MaterialAmount, type MaterialPickupResult } from '../domain/accountInventory';
 import { MATERIAL_CATALOG } from '../content/craftingMaterials';
 import type { AccountStorage } from '../persistence/accountStorage';
 import { autoCollectDungeon, victoryAutoCollectIntent, type DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
@@ -489,9 +489,9 @@ export class DungeonSession {
     return true;
   }
   /**
-   * Claim crafting materials under the party into the account, then record the refused remainder on the pile.
-   * The account write carries an idempotency receipt, so a crash before the dungeon save replays instead of
-   * granting twice; the next load or step settles the material source. Single-flight per session.
+   * Claim crafting materials under the party into the account, then leave what did not fit on the ground.
+   * The account records what each source has given, so a crash before the dungeon save cannot grant twice;
+   * the next load or step settles the material source. Single-flight per session.
    */
   collectMaterials(): Promise<boolean> {
     this.materialClaim ??= this.collectMaterialsNow().finally(() => { this.materialClaim = null; });
@@ -516,15 +516,25 @@ export class DungeonSession {
           const sameOwner = () => !this.disposed && !this.ended && this.savesProgress && !this.ranked?.isActive &&
             this.current === source && this.savedRevision === source.revision && this.expectedPrimary === primary &&
             this.expectedBackup === undefined && this.materialAccount === provider && provider?.() === account;
-          if (!sameOwner() || storage.endReceiptStatus(source.id) !== 'missing') return resolve(false);
+          if (!sameOwner()) return resolve(false);
+          const status = storage.accountStatus(source.id);
+          if (status !== 'open') {
+            if (status === 'closed') this.report(this.message, 'Crafting materials stay on the ground: this dungeon was replaced by a newer one.');
+            return resolve(false);
+          }
           const reviewed = storage.inspect();
           if (inspectionIssue(reviewed) || reviewed.primary.status !== 'valid' || reviewed.primary.text !== primary ||
               hashJson(reviewed.primary.state) !== hashJson(source)) return resolve(false);
           const stillOwned = () => {
-            if (!sameOwner() || storage.endReceiptStatus(source.id) !== 'missing') return false;
+            if (!sameOwner() || storage.accountStatus(source.id) !== 'open') return false;
             const current = storage.inspect();
             return sameDungeonSlot(current.primary,reviewed.primary) && sameDungeonSlot(current.backup,reviewed.backup);
           };
+          // Close every dungeon that no longer has a save, so its ledger can go with the next grant.
+          const saved = [reviewed.primary, reviewed.backup].flatMap(slot => slot.status === 'valid' ? [slot.state.id] : []);
+          const loaded = await account.load();
+          const closed = loaded.ok ? loaded.inventory.dungeons.map(ledger => ledger.id)
+            .filter(id => id !== source.id && !saved.includes(id) && storage.closeAccount(id)) : [];
           const claims: DungeonMaterialClaim[] = [], accepted: MaterialAmount[] = [], refused: MaterialAmount[] = [];
           let note = '';
           for (const offered of sources) {
@@ -534,34 +544,35 @@ export class DungeonSession {
               // The account lock can be queued while auth, the tab or the
               // retained primary changes. A denied callback must not write.
               if (!stillOwned()) throw Error('Material pickup no longer owns this save');
-              const result = claimMaterialPickup(inventory, materialClaimKey(offered), remainingMaterials(offered));
+              const result = claimMaterialPickup(inventory, source.id, { key: offered.id.slice(source.id.length + 1), materials: offered.materials! });
               outcome = result;
-              return result.ok ? result.inventory : inventory;
+              return result.ok && result.accepted.length ? forgetDungeons(result.inventory, closed) : inventory;
             });
             const claimed = outcome as MaterialPickupResult | null;
             if (!written.ok || !claimed?.ok) {
-              note = claimed && !claimed.ok && claimed.reason === 'receiptCapacity'
-                ? 'Pickup receipt limit reached. Materials remain on the ground.'
-                : 'Crafting materials remain on the ground. Review saved progress before retrying.';
+              note = 'Crafting materials remain on the ground. Review saved progress before retrying.';
               break;
             }
-            refused.push(...claimed.refused);
-            if (!claimed.accepted.length) continue; // No account write or Dungeon backup rotation for no-fit.
-            claims.push({ lootId: offered.id, before: offered.materials!, refused: claimed.refused });
+            refused.push(...claimed.left);
             accepted.push(...claimed.accepted);
+            const onGround = offered.materials!.reduce((sum, pile) => sum + pile.remaining, 0);
+            const units = (amounts: readonly MaterialAmount[]) => amounts.reduce((sum, { quantity }) => sum + quantity, 0);
+            if (units(claimed.left) === onGround) continue; // No Dungeon backup rotation when nothing left the ground.
+            if (units(claimed.left) + units(claimed.accepted) < onGround) note = 'Some materials here had already reached your account.';
+            claims.push({ lootId: offered.id, before: offered.materials!, refused: claimed.left });
           }
           const feedback = [materialPickupFeedback(accepted, refused),note].filter(Boolean).join(' ');
           if (!claims.length) {
             if (feedback && !this.disposed) this.report(this.message,feedback);
             return resolve(false);
           }
-          if (!stillOwned()) return resolve(false); // Preserve the committed receipt for its exact retry.
+          if (!stillOwned()) return resolve(false); // The account's ledger settles this source on the next try.
           const settled = settleDungeonMaterialPickup(source,claims);
           if (!settled.ok) return resolve(false);
           // stillOwned checked the exact backup under both locks. This is
           // a primary-owned write, not the primary-first backup-continue path.
-          const saved = this.write(settled.state);
-          if (!saved.ok) {
+          const written = this.write(settled.state);
+          if (!written.ok) {
             this.report(this.message,'Materials reached your account; the ground will update after Save recovery.');
             return resolve(false);
           }

@@ -2,10 +2,11 @@ import { assert, describe, expect, it, vi } from 'vitest';
 import { DungeonSession, materialPickupFeedback } from '../../src/app/DungeonSession';
 import { victoryAutoCollectIntent } from '../../src/domain/dungeonAutoCollect';
 import { acceptDungeonBattle, currentFloor, DUNGEON_GATHERING, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, dungeonGatherNodes,
-  dungeonMaterialSourcesHere, floorMap, materialClaimKey, readDungeon, settleDungeonMaterialPickup, stepDungeon, freshLocalDungeon,
+  dungeonMaterialSourcesHere, floorMap, readDungeon, settleDungeonMaterialPickup, stepDungeon, freshLocalDungeon,
   startDungeonBattle, type DungeonResult, type DungeonState } from '../../src/domain/dungeon';
-import { claimMaterialPickup, emptyAccountInventory, grantMaterials, materialQuantity, PICKUP_RECEIPT_LIMIT } from '../../src/domain/accountInventory';
+import { emptyAccountInventory, grantMaterials, materialQuantity } from '../../src/domain/accountInventory';
 import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from '../../src/persistence/dungeonStorage';
+import { dungeonAccountClosedKey, dungeonEndKey } from '../../src/persistence/dungeonEndReceipt';
 import { ACCOUNT_INVENTORY_KEYS, createIsolatedAccountStorage, createLocalAccountStorage, type AccountStorage } from '../../src/persistence/accountStorage';
 import { decodeDungeon, encodeDungeon, GATHERING_SAVE_FORMAT } from '../../src/domain/dungeonSaveEnvelope';
 import { neighbors, poiCell } from '../../src/domain/exploration';
@@ -56,6 +57,7 @@ function session(won: DungeonState, data = memory(), account: {storage:AccountSt
   assert(owner.continue(owner.inspect()));
   return { owner, data, account };
 }
+const sourceKey = (state: DungeonState, source: { readonly id: string }) => source.id.slice(state.id.length + 1);
 const savedPile = (data: ReturnType<typeof memory>, lootId: string) => {
   const saved = JSON.parse(data.getItem(DUNGEON_KEYS.primary)!).payload as DungeonState;
   return saved.floors.flatMap(floor => floor.loot ?? []).find(loot => loot.id === lootId)!;
@@ -69,14 +71,14 @@ describe('dungeon material pickup', () => {
     expect(await owner.collectMaterials()).toBe(false); // Nothing left under the party.
     const inventory = await owned(account!);
     for (const drop of pile.materials!) expect(materialQuantity(inventory, drop.materialId)).toBe(drop.quantity);
-    expect(inventory.pickups).toHaveLength(1);
+    expect(inventory.dungeons).toEqual([{ id: won.id, taken: { [sourceKey(won, pile)]: pile.materials!.map(m => m.quantity) } }]);
     expect(currentFloor(owner.snapshot).loot![0].materials!.every(m => m.remaining === 0)).toBe(true);
     expect(savedPile(data, pile.id).materials!.every(m => m.remaining === 0)).toBe(true);
     expect(owner.lootStatus).toContain('Gathered');
     expect(JSON.stringify(owner.snapshot.ownership)).not.toContain('material:');
   });
 
-  it('leaves overflow on the pile, and a later visit with room takes it under a new receipt', async () => {
+  it('leaves overflow on the pile, and a later visit with room takes it', async () => {
     const { won, intent, pile } = victory(), target = pile.materials![0];
     const full = grantMaterials(emptyAccountInventory(), [{ materialId: target.materialId, quantity: 99 }]); assert(full.ok);
     const bytes=memory(), provider=()=>({storage:createLocalAccountStorage(()=>bytes,async action=>action())});
@@ -98,7 +100,7 @@ describe('dungeon material pickup', () => {
     expect(await resumed.collectMaterials()).toBe(false);
     expect(bytes.getItem(ACCOUNT_INVENTORY_KEYS.primary)).toBe(beforeAccount);
     expect(data.values).toEqual(durable);
-    // Spend some, then claim again from the same cell: the pile has fewer units, so the key is new.
+    // Spend some, then claim again from the same cell.
     assert((await reloadedAccount.storage.mutate(inv => ({ ...inv, materials: inv.materials.map(s => s.materialId === target.materialId ? { ...s, quantity: 50 } : s) }))).ok);
     expect(await resumed.collectMaterials()).toBe(true);
     expect(materialQuantity(await owned(reloadedAccount), target.materialId)).toBe(50 + target.quantity);
@@ -133,7 +135,7 @@ it('never defaults a new ordinary run to the material or gathering format', () =
 });
 
 describe.each(sourceCases)('durable %s pickup', (_label, staged) => {
-  it.each(['backup', 'primary'] as const)('replays one receipt after a failed %s write and both providers reload', async failedSlot => {
+  it.each(['backup', 'primary'] as const)('grants once after a failed %s write and both providers reload', async failedSlot => {
     const { state, source } = staged(), world = memory(), bytes = memory();
     assert(createDungeonStorage(() => world).save(state).ok);
     const priorPrimary = world.getItem(DUNGEON_KEYS.primary)!;
@@ -148,7 +150,7 @@ describe.each(sourceCases)('durable %s pickup', (_label, staged) => {
     const first = session(state, access, firstAccount);
     expect(await first.owner.collectMaterials()).toBe(false);
     const committed = await owned(firstAccount);
-    expect(committed.pickups.map(receipt => receipt.key)).toEqual([materialClaimKey(source)]);
+    expect(committed.dungeons).toEqual([{ id: state.id, taken: { [sourceKey(state, source)]: source.materials!.map(m => m.quantity) } }]);
     expect(world.getItem(DUNGEON_KEYS.primary)).toBe(priorPrimary);
     expect(attempts).toEqual(failedSlot === 'backup' ? [DUNGEON_KEYS.backup] : [DUNGEON_KEYS.backup, DUNGEON_KEYS.primary]);
     first.owner.dispose();
@@ -160,6 +162,7 @@ describe.each(sourceCases)('durable %s pickup', (_label, staged) => {
     expect(await reloaded.owner.collectMaterials()).toBe(true);
     expect(await owned(reloadedAccount)).toEqual(committed);
     expect(bytes.values).toEqual(beforeAccount);
+    expect(reloaded.owner.lootStatus).toContain('had already reached your account');
     const written = world.getItem(DUNGEON_KEYS.primary)!, saved = decodeDungeon(written); assert(saved.ok);
     expect(dungeonMaterialSourcesHere(saved.state)).toEqual([]);
     expect(saved.state.revision).toBe(state.revision);
@@ -167,27 +170,75 @@ describe.each(sourceCases)('durable %s pickup', (_label, staged) => {
     expect(await reloaded.owner.collectMaterials()).toBe(false);
   });
 
-  it('keeps exact slot bytes and inventory unchanged for no-fit and receipt capacity',async()=>{
-    for (const capacity of [false,true]) {
-      const {state,source:pile}=staged(), data=memory();
-      assert(createDungeonStorage(()=>data).save(state).ok);
-      let inventory=emptyAccountInventory();
-      if(capacity) {
-        for(let i=0;i<PICKUP_RECEIPT_LIMIT;i++) {
-          const result=claimMaterialPickup(inventory,'fixture:'+i,[{materialId:pile.materials![0].materialId,quantity:1}]);assert(result.ok);
-          inventory=result.inventory;
-        }
-      } else {
-        const full=grantMaterials(inventory,pile.materials!.map(({materialId})=>({materialId,quantity:99})));assert(full.ok);
-        inventory=full.inventory;
-      }
-      const account=createIsolatedAccountStorage(inventory), accountBefore=account.inspectBytes(), before=new Map(data.values);
-      const {owner}=session(state,data,account);
-      expect(await owner.collectMaterials()).toBe(false);
-      expect(owner.lootStatus).toContain(capacity?'receipt limit':'stack full');
-      expect(account.inspectBytes()).toEqual(accountBefore);
-      expect(data.values).toEqual(before);
-    }
+  it('keeps exact slot bytes and inventory unchanged when nothing fits',async()=>{
+    const {state,source:pile}=staged(), data=memory();
+    assert(createDungeonStorage(()=>data).save(state).ok);
+    const full=grantMaterials(emptyAccountInventory(),pile.materials!.map(({materialId})=>({materialId,quantity:99})));assert(full.ok);
+    const account=createIsolatedAccountStorage(full.inventory), accountBefore=account.inspectBytes(), before=new Map(data.values);
+    const {owner}=session(state,data,account);
+    expect(await owner.collectMaterials()).toBe(false);
+    expect(owner.lootStatus).toContain('stack full');
+    expect(account.inspectBytes()).toEqual(accountBefore);
+    expect(data.values).toEqual(before);
+  });
+
+  it('takes nothing extra when the player goes back to a save from before the pickup',async()=>{
+    const {state}=staged(), data=memory();
+    const {owner,account}=session(state,data);
+    const before=data.getItem(DUNGEON_KEYS.primary)!;
+    expect(await owner.collectMaterials()).toBe(true);
+    const once=await owned(account!);
+    owner.dispose();
+    data.values.clear();data.setItem(DUNGEON_KEYS.primary,before);
+    const again=session(state,data,account).owner;
+    expect(await again.collectMaterials()).toBe(true);
+    expect(await owned(account!)).toEqual(once);
+    expect(dungeonMaterialSourcesHere(again.snapshot)).toEqual([]);
+  });
+
+  it('closes a replaced dungeon before forgetting it, and refuses it if an old tab brings it back',async()=>{
+    const {state:old}=staged(), {state}=staged(), next={...state,id:'successor'} as DungeonState;
+    const successor=good(readDungeon(JSON.parse(JSON.stringify(next).replaceAll(old.id,'successor'))));
+    const data=memory(), account=createIsolatedAccountStorage();
+    const first=session(old,data,account).owner;
+    expect(await first.collectMaterials()).toBe(true);
+    first.dispose();
+    const given=await owned(account);
+    // Both slots now hold the successor, as New Game leaves them.
+    const replaced=encodeDungeon(successor);assert(replaced.ok);
+    data.values.clear();
+    for(const slot of [DUNGEON_KEYS.primary,DUNGEON_KEYS.backup]) data.setItem(slot,replaced.text);
+
+    // The key cannot be written: the new dungeon still collects, and the old ledger stays.
+    const blocked={...data,setItem(key:string,text:string){if(key===dungeonAccountClosedKey(old.id))throw Error('QuotaExceededError');data.setItem(key,text);}};
+    const saved=new Map(data.values);
+    expect(await session(successor,blocked,account).owner.collectMaterials()).toBe(true);
+    expect((await owned(account)).dungeons.map(ledger=>ledger.id)).toEqual([old.id,'successor']);
+
+    // With room for the key, the same pickup from the same start closes the old dungeon and forgets it.
+    data.values.clear();for(const [key,text] of saved) data.setItem(key,text);
+    const retry=createIsolatedAccountStorage(given);
+    expect(await session(successor,data,retry).owner.collectMaterials()).toBe(true);
+    expect(data.getItem(dungeonAccountClosedKey(old.id))).toBe('1');
+    expect((await owned(retry)).dungeons.map(ledger=>ledger.id)).toEqual(['successor']);
+
+    const total=await owned(retry), returned=encodeDungeon(old);assert(returned.ok);
+    for(const slot of [DUNGEON_KEYS.primary,DUNGEON_KEYS.backup]) data.setItem(slot,returned.text);
+    const stale=session(old,data,retry).owner;
+    expect(await stale.collectMaterials()).toBe(false);
+    expect(stale.lootStatus).toContain('replaced by a newer one');
+    expect(await owned(retry)).toEqual(total);
+    expect(dungeonMaterialSourcesHere(stale.snapshot)).not.toEqual([]);
+  });
+
+  it('needs no closing key for a dungeon that End Run already ended',async()=>{
+    const {state}=staged(), data=memory();
+    const given={...emptyAccountInventory(),dungeons:[{id:'ended-run',taken:{'floor:1:node:0':[1]}}]};
+    const account=createIsolatedAccountStorage(given);
+    data.setItem(dungeonEndKey('ended-run'),'1');
+    expect(await session(state,data,account).owner.collectMaterials()).toBe(true);
+    expect((await owned(account)).dungeons.map(ledger=>ledger.id)).toEqual([state.id]);
+    expect(data.getItem(dungeonAccountClosedKey('ended-run'))).toBeNull();
   });
 
   it('keeps both Dungeon locks while awaiting the account and refuses either held lock',async()=>{
@@ -276,15 +327,14 @@ describe('gathering source boundaries', () => {
     expect(encodeDungeon(reloaded.state)).toEqual({ ok: true, text });
     const [partial] = dungeonMaterialSourcesHere(reloaded.state);
     expect(partial).toMatchObject({ id: source.id, materials: [{ ...drop, remaining: drop.quantity - 1 }] });
-    expect(materialClaimKey(partial)).not.toBe(materialClaimKey(source));
     const readback = accountProvider(), resumed = session(reloaded.state, savedWorld, readback);
     expect(await resumed.owner.collectMaterials()).toBe(false);
     expect(savedWorld.getItem(DUNGEON_KEYS.primary)).toBe(text);
     expect(materialQuantity(await owned(readback), drop.materialId)).toBe(99);
-    expect((await owned(readback)).pickups.map(receipt => receipt.key)).toEqual([materialClaimKey(source)]);
+    expect((await owned(readback)).dungeons).toEqual([{ id: state.id, taken: { [sourceKey(state, source)]: [1] } }]);
   });
 
-  it('isolates a node from a regular pile on the same floor and preserves the pile receipt key', () => {
+  it('isolates a node from a regular pile on the same floor', () => {
     const { state, source: node } = stagedNode(), floor = currentFloor(state), map = floorMap(floor.descriptor);
     const occupied = new Set(floor.exploration.pois.map(poi => poiCell(poi, map.width)));
     const target = [...occupied][0], approach = neighbors(target, map.width, map.height)
@@ -298,8 +348,7 @@ describe('gathering source boundaries', () => {
     const claim = { lootId: node.id, before: node.materials, refused: [] };
     const pileClaim = { lootId: pile.id, before: pile.materials!, refused: [] };
     expect(node.cell).not.toBe(pile.cell);
-    expect(materialClaimKey(pile)).toBe(`${pile.id}:${pile.materials!.reduce((total, row) => total + row.remaining, 0)}`);
-    expect(materialClaimKey(node)).not.toBe(materialClaimKey(pile));
+    expect(node.id).not.toBe(pile.id);
     expect(settleDungeonMaterialPickup(atNode, [claim, pileClaim])).toEqual({ ok: false, reason: 'staleLoot' });
     const depleted = good(settleDungeonMaterialPickup(atNode, [claim]));
     expect(currentFloor(depleted).loot).toEqual(wonFloor.loot);
@@ -319,7 +368,6 @@ describe('gathering source boundaries', () => {
     expect(bytes.values).toEqual(exact);
 
     const claim = { lootId: source.id, before: source.materials, refused: [] };
-    expect(materialClaimKey(source)).toBe(`${state.id}:floor:${state.depth}:node:${source.id.split(':').at(-1)}:${source.materials[0].remaining}`);
     expect(settleDungeonMaterialPickup(state, [{ ...claim, lootId: pile.id }])).toEqual({ ok: false, reason: 'staleLoot' });
     expect(settleDungeonMaterialPickup(state, [claim, claim])).toEqual({ ok: false, reason: 'staleLoot' });
     const elsewhere = good(readDungeon(atCell(state, currentFloor(state).descriptor.upstairs)));
