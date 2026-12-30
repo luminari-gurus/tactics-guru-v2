@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `114a063d` · Development branch: `work/issue-1042-legacy-reward-pair`
 
-Status: planned, not implemented. The implementation PR renames this file to `issue-1042-legacy-reward-pair-plan.md`.
+Status: implemented.
 
 ## Outcome
 
