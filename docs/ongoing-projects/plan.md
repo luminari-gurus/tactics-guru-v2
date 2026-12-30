@@ -1,172 +1,113 @@
-# Issue #174 — Encounter rewards and run upgrades
+# Issue #928 — Restore reliable PR verification within the existing time budget
 
-[Issue #174](https://github.com/luminari-gurus/tactics-guru-v2/issues/174) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/174#issuecomment-8219632066) · [Previous handoff (#928)](issue-928-reuse-encounter-geometry-plan.md)
+[Issue #928](https://github.com/luminari-gurus/tactics-guru-v2/issues/928) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/928#issuecomment-8011359884) · [Build-time background](build-times.md) · [Previous handoff (#758)](issue-758-dungeon-revive-kit-copy-plan.md)
 
-Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-174-encounter-rewards`
+Assignee: `moshehbenavraham` · Planning base: `17f6fd93c72e7a28ea65291aa607c7f8e3adf4ee` · Development branch: `work/issue-928-reuse-encounter-geometry`
 
-Status: planned. No code has been written.
+Status: two causes found, both fixed.
+
+- **Slow browser start:** merged in [PR #949](https://github.com/luminari-gurus/tactics-guru-v2/pull/949) on Dec 23.
+- **Slow units:** in [PR #948](https://github.com/luminari-gurus/tactics-guru-v2/pull/948), with #949 merged into it. Its description records the check on its final commit.
+
+Remaining: review and merge #948, which completes #928. Nothing else is planned here.
+
+Working checkout: `~/projects/tactics-guru-928` in WSL (a native clone, much faster than the OneDrive mount). Specs: [`issue-928-reuse-encounter-geometry`](../../openspec/changes/issue-928-reuse-encounter-geometry/proposal.md) and [`issue-928-bundle-before-units`](../../openspec/changes/issue-928-bundle-before-units/proposal.md).
 
 ## Outcome
 
-In a new local dungeon:
+`npm run verify:pr` finishes well inside its existing eight-minute budget again, with every current assertion, isolation boundary, required check and time limit unchanged.
 
-1. What drops depends on who was beaten. Normal fights favour healing, vaults never drop a healing draught, and guardians favour Revive Kits.
-2. After beating a floor's guardian, the player may trade one owned item for one blessing that lasts the run or heals the party at once.
+## Cause of the slow units
 
-Old saves and every ranked ruleset behave exactly as they do today.
+The `units` stage grew. The other stages did not, apart from run-to-run variation.
 
-## Non-goals
-
-- No coins, renown, score, shops or crafting (see "Coins and score").
-- No carry-over between runs.
-- No change to ranked play, local feat dungeons or the development-only short run.
-- No class upgrades that repeat the class feats in #721.
-- No shrine marker on the map. #175 owns new map objects.
-
-## What the code allows today
-
-- `dungeonLootReward` in `src/domain/dungeon.ts` picks uniformly from four items, so a guardian drops the same things as a normal fight. The save reader runs the same function again to check each record.
-- Every encounter already saves its kind: `normal`, `elite`, `vault` or `boss`. On the current policy a floor has one normal, one elite and one guardian fight, and sometimes a vault.
-- Vaults already give extra XP (70). Local dungeons already restore some HP after each victory (#405).
-- #641 adds a saved `boons` list and applies it to hero stats. Blessings can use both.
-
-## Design
-
-### Loot by encounter kind
-
-Each victory still drops one item with the same record shape. Only the odds change, from one table in `src/content/dungeonLootTiers.ts`:
-
-| Kind | Healing Draught | Revive Kit | Warding Charm | Aiming Charm |
+| Passing run | Units | Leaderboard | Journeys | Gate total (limit 480s) |
 | --- | --- | --- | --- | --- |
-| Today, all kinds | 25% | 25% | 25% | 25% |
-| Normal | 50% | 10% | 20% | 20% |
-| Elite | 30% | 20% | 25% | 25% |
-| Vault | 0% | 30% | 35% | 35% |
-| Guardian | 20% | 40% | 20% | 20% |
+| [51050741213](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51050741213), Dec 22 11:54 UTC | 229s | 56s | 40s | 282s |
+| [51329811526](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51329811526), Dec 23 12:16 UTC | 398s | 56s | 40s | 451s |
+| [51453153711](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51453153711), #922, now on main | 393s | 81s | 55s | 461s |
 
-These are starting values for balance review. They move rewards around more than they add or remove them. Using the vault rate from a throwaway probe (442 of 900 floors), the expected drops per floor are:
+- Between the first two runs, summed test-file time rose from 781s to 1,340s across four workers. Essentially all of it is in the ranked Dungeon replay tests; other files moved by about a second or less.
+- CPU profiles of three slow cases (replacement, victory, v1 replay) spend 62–64% of their time in `resolveDungeonEncounterGeometry`. Every accepted battle command calls `readDungeon`, which rebuilds the battle, which generates and fully validates the same battlefield again.
+- For a given battle seed and encounter selection the result never changes, and the returned map and descriptor are already frozen. The new tests replay many more commands, so they exposed the repeated work. Live battles and the replay worker use the same path.
 
-| | Today | Planned |
-| --- | --- | --- |
-| Healing Draughts | 0.87 | 1.00 |
-| Revive Kits | 0.87 | 0.85 |
-| Charms | 1.75 | 1.64 |
+## Implementation in #948
 
-The draw keeps its existing reward seed, which is separate from combat and map generation. An optional `lootTiers: 'loot-tiers-v1'` flag turns it on for new local dungeons.
+Two files.
 
-### Blessings
+1. [`src/domain/dungeon.ts`](../../src/domain/dungeon.ts): in `resolveDungeonEncounterGeometry`, remember the last successful `resolveBattlefield` result, keyed by `canonical({ seed: battleSeed, selection })` (with one entry, hashing the key adds work and saves nothing). The content catalog is derived from the selection, so the key covers every input. Keep everything after it running on each call: the `sameBattlefield` comparison with the saved descriptor, the enemy projection and the living-hero spawn filter. Do not remember failures.
+2. [`tests/unit/dungeonEncounterGeometry.test.ts`](../../tests/unit/dungeonEncounterGeometry.test.ts): extend the existing cases. Repeated queries for one encounter resolve once; a different seed or slot resolves again. With the result already remembered, a tampered `mapHash` still returns null and a changed party still changes the hero spawns.
 
-| Blessing | Effect | What uses it |
-| --- | --- | --- |
-| Field Medicine | Restores every hero to full HP now, including defeated heroes | Party HP, which starts the next battle |
-| Blessing of Aim | +1 accuracy for each hero | Attack preview and roll, hero sheet, battle inspection |
-| Blessing of Warding | +1 AC for each hero | Enemy attack preview and roll, enemy AI, hero sheet, battle inspection |
+## Ablation
 
-- **When:** between fights, on any visited floor whose guardian is beaten and whose blessing has not been taken. That includes returning to a finished floor.
-- **Cost:** one consumable, or one piece of equipment nobody is wearing.
-- **Limit:** one blessing per guardian, and each blessing once per run. The dungeon is endless, so without the second limit the stat bonuses would grow for ever.
-- **Record:** `{ id, depth }` in the `boons` list. That row is what stops a second grant, including Field Medicine after a reload.
-- **Command:** `takeBlessing { blessingId, depth, payment }` removes the item, applies the effect and adds the row in one step. If anything is invalid, nothing changes. It then retries ground loot, as discarding an item already does.
-- **Not taking one:** the player closes the card or walks on. The offer stays available, and because it is worked out from cleared encounters, nothing pending is saved.
+- **Kept:** one remembered result. Only one battle is active at a time, and a prototype with a single entry performed like one with a 16-entry cache, so there is no eviction policy, capacity setting or new module.
+- **Dropped:** caching at the other two `resolveBattlefield` calls. Floor creation runs once per floor, and save admission already skips repeats through `admittedEncounters`.
+- **Dropped:** rewriting `routeDistances`. It is the hottest function, but enemy AI depends on its ordering and the repeated calls are the actual problem.
+- **Dropped:** sharing prepared fixtures between test files, or cutting replays from the tests. Both weaken isolation or assertions and leave the repeated work in the app and replay worker.
+- **Rejected by the issue:** more workers, a longer budget, retries, or moving tests out of the gate.
 
-### Coins and score
-
-**Decision: none.** Nothing in this game would accept coins, and the issue rules out inventing a shop to use them. Ranked play already has its own score. Legacy payouts (8–18 coins per fight, 3 renown for a boss, 35 coins and 2 renown from Vault Spoils) become the item odds above plus the guardian blessing.
-
-Rarity weighting means these per-kind odds. Gear rarity (#892) stays off.
-
-### Legacy effects
-
-| Legacy item | Decision |
-| --- | --- |
-| Field Medicine | Kept as a blessing |
-| Shrine trade | Kept as the blessing cost |
-| Scouting Notes, Disarm Traps | Not a reward. #175 gives every party Scout, and a living Ranger can disarm. |
-| Mage Drill | Omitted. Its unlock did not match its effect, and spells are now class feats. |
-| Lingering Mark | Omitted. The longer duration never worked. |
-| `supply_cache` | Omitted. It was never handled. #175 adds real caches. |
-| Rare loot without a floor index | Does not carry over. The seed always includes the depth. |
-| Ember upgrades | Omitted. That mechanic does not exist here. |
-| Other class upgrades | Omitted. They overlap the feats in #721. |
-
-## Ablation decisions
-
-| Part | Decision | Reason |
-| --- | --- | --- |
-| Odds per encounter kind | Keep | Without them, all kinds still give the same reward. |
-| Three blessings | Keep | They cover a chosen reward and one immediate and two lasting effects. Fewer would leave a run's second and third guardians with little to offer. |
-| Separate loot flag | Keep | Existing dungeons must keep their recorded drops, or their saves are rejected. |
-| A second item from guardians or vaults | Drop | The blessing already sets guardians apart, vaults already give more XP, and an extra record would complicate the one-row-per-victory check. |
-| Saved pending offers | Simplify | The issue asks for them to survive a reload. An offer that is worked out from saved facts does. |
-| Its own state for upgrades | Drop | #641's `boons` list and stat projection already do this. |
-| A ward that blocks one hit per battle | Drop | It would need new combat state, AI and save rules. +1 AC needs none. |
-
-## Incremental PRs
-
-PRs 1 and 2 use `Refs #174`. PR 3 uses `Closes #174`.
-
-### PR 1 — Loot by encounter kind
-
-This does not depend on #641.
-
-- `src/content/dungeonLootTiers.ts`: the table, checked to cover every kind and item and to total 100.
-- `src/domain/dungeon.ts`: the flag; `dungeonLootReward` takes the encounter kind when the flag is set. Add the flag to the `checkedFloors` cache key. `freshLocalDungeon` sets it only for the current policy.
-- `src/domain/dungeonSaveEnvelope.ts`: the next free format after 22 (23 is deliberately rejected).
-- `src/domain/localDungeonFeatEnvelope.ts`, `rankedDungeon.ts`, `rankedProductionEncounter.ts`, `rankedProductionSave.ts`: reject the flag next to the existing optional-flag checks.
-- Tests: `tests/unit/dungeonLoot.test.ts`, `tests/unit/dungeonVault.test.ts`.
-
-```bash
-npx vitest run tests/unit/dungeonLoot.test.ts tests/unit/dungeonVault.test.ts tests/unit/dungeon.test.ts tests/unit/dungeonAutoCollect.test.ts tests/unit/localDungeonFeatEnvelope.test.ts tests/unit/rankedDungeonReplay.test.ts tests/unit/rankedDungeonReplayV2.test.ts tests/unit/rankedDungeonV3.test.ts && npm run typecheck
-```
-
-### PR 2 — Blessing rules
-
-**Needs #641 PR 2.**
-
-- `src/content/boons.ts`: the three blessings.
-- `src/domain/boons.ts`: `availableBlessings`, stat projection for the two lasting blessings, and the reader rule for `{ id, depth }` rows (known ID, guardian beaten at that depth, one per depth, one per ID).
-- `src/domain/dungeon.ts`: the command.
-- Adding rows to a released `boons` format would make older builds reject the save. If #641 has already been released, use a new format.
-- Tests: `tests/unit/dungeon.test.ts`, `tests/unit/dungeonBattle.test.ts`.
-
-```bash
-npx vitest run tests/unit/dungeon.test.ts tests/unit/dungeonBattle.test.ts tests/unit/dungeonLoot.test.ts tests/unit/localDungeonFeatEnvelope.test.ts && npm run typecheck
-```
-
-### PR 3 — Blessing card
-
-- `src/ui/dungeon.ts`: a card in the rewards area with each blessing's exact effect, the item to trade, a confirmation and "Not now". The hero sheet lists active blessings.
-- `src/app/DungeonSession.ts`: a status message naming what was traded and gained.
-- Release it together with PR 2.
-- Browser check: one journey in `tests/dungeon-loot.spec.ts` from a fixture with the guardian beaten: open, choose "Not now", reopen, trade an item, reload, and see the blessing on the hero sheet with the offer gone.
-
-```bash
-npm run typecheck && npm run build
-npm run test:regression -- tests/dungeon-loot.spec.ts
-```
+**Non-goals:** the draft diagnostic in #930, the mobile fixture layout in #945, runner checkout and network delays, save formats, ranked rulesets, and any gameplay change.
 
 ## Proof
 
-| Acceptance criterion | Evidence |
+A throwaway prototype on the planning base, not committed, passed its 43 selected tests and the domain typecheck. Local file times, with the baseline and prototype measured in separate runs:
+
+| Test file | Baseline | Prototype |
+| --- | --- | --- |
+| `rankedDungeonChoices` | 57.5s | 19.1s |
+| `rankedDungeonVictory` | 51.6s | 16.5s |
+| `rankedDungeonV3` | 46.5s | 17.0s |
+
+### Result
+
+[Run 51457125559](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51457125559) passed for PR head `55c7a61f` (tested as GitHub's merge commit `12537279`) on the same runner in **283s**, against 461s for run 51453153711. The next hosted run, [51458463303](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51458463303), had the same unit time (228s) but failed in the browser journeys. The next section covers that failure and its fix.
+
+| Stage or file | Before | After |
+| --- | --- | --- |
+| Units | 394s | 225s |
+| Leaderboard | 81s | 39s |
+| Journeys | 55s | 46s |
+| `rankedDungeonReplacement` | 132s | 39s |
+| `rankedDungeonDefeat` | 108s | 31s |
+| `rankedDungeonRecovery` | 97s | 29s |
+| `rankedDungeonReplay` | 75s | 20s |
+| `rankedDungeonChoices` | 72s | 20s |
+
+Summed test-file time fell from 1353s to 789s. All 2,731 baseline tests still ran and passed, plus one new case. The local gate passed at the same commit in 166s on a different machine.
+
+### Checks
+
+1. Focused: `npx vitest run tests/unit/dungeonEncounterGeometry.test.ts tests/unit/dungeon.test.ts tests/unit/dungeonBattle.test.ts tests/unit/rankedDungeon`. The pinned replay state hashes must not change.
+   Done: 344 tests in 17 files passed (this list plus `dungeonEncounters.test.ts`), with both typecheck scopes and lint. The new reuse case failed before the change.
+2. Aggregate: `npm run verify:pr`, which covers all units, the leaderboard and replay worker, both TypeScript scopes, builds and the five core journeys.
+3. Hosted: one complete exact-head `PR verification` run under the ordinary gate. Compare its stages and per-file times with run 51453153711, confirm that no existing test was removed or skipped, and post the comparison on #928.
+
+| Acceptance criterion | Covered by |
 | --- | --- |
-| Distinct automatic and chosen rewards by kind, granted once, offers survive a reload | PR 1 fixed-seed drops per kind and a check of the odds; PR 2 tests that a second claim at the same depth fails, before and after a reload |
-| Working run-only effects | PR 2 tests party HP, attack accuracy and AC in a built battle, and builds it twice to show nothing stacks |
-| Coin, score and rarity decision | "Coins and score" above |
-| Capacity, separate random streams, old saves, ranked | PR 1 checks that battle seeds and maps are unchanged; existing golden identities and v1–v3 replays pass, unedited |
-| Return to finished floors | PR 2 takes a blessing after coming back up the stairs |
-| Every modifier has a real use; dead effects resolved | The "What uses it" column, tested in PR 2, and "Legacy effects" above |
+| Identify avoidable overhead using comparable timings | Cause and Result above |
+| Preserve assertions, isolation, checks and budgets | #948 leaves the gate alone. #949 only moves one stage earlier; its order test was updated to match |
+| Complete exact-head verification before merging #906 | Already met: [run 50350017113](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/50350017113) passed at `235f7350`, and #906 merged on Dec 18. The PR adds a fresh run. |
 
-## Coordination
+## The browser journey timeouts (fixed in #949)
 
-- **#641 first**, for PRs 2 and 3. PR 1 can start now.
-- **#173** adds class gear and its own 50/50 split between consumables and equipment. When both exist, this table sets the odds of each group by kind, and #173 picks the item within the group. Do not stack two sets of odds.
-- **#175** adds caches and scouting. It shares no state with this plan.
-- #173, #175 and #641 also need a new save format. Whichever lands first takes format 24; the others rebase and take the next number.
-- All five planning branches add `plan.md` and archive the #928 plan. Expect that small conflict when the second one merges, and archive the earlier plan under its own issue number.
+The first browser journey sometimes ran out of time: `Core graphics setup exceeded 15000ms` in [51458463303](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51458463303) and [50142089065](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/50142089065), and the 30s test limit in [51450376821](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51450376821).
 
-## Decisions for the owner
+**Cause.** `bundle` copies `public/` into `dist/`, about 460 MB, in roughly a second. The runner's disk then takes about 16s to finish that write, and anything that needs the disk waits. The journeys started inside that window.
 
-The plan proceeds with the default in each case.
+- [51460249422](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51460249422) sampled the runner every 250ms and failed this way. Chromium's first WebGL context waited 15.1s, 14.6s of it with everything blocked on disk. Nothing was read, memory was free and the graphics process used no CPU.
+- Across 50 earlier gate runs, the first WebGL start took under 3s (18 runs) or at least 9s (32 runs), never in between. In 17 of the 18 fast runs the same delay had already hit `bundle` or the start of the journeys stage.
 
-1. **Loot odds.** The table above is a starting point and needs a balance opinion before PR 1 merges.
-2. **Field Medicine.** A full heal for the price of one item is strong. The default limits it to once per run. If that is still too strong, exclude defeated heroes.
+**Fix.** `bundle` runs directly after `tooling`, so the write drains during the units. No stage, assertion, time limit, budget or retry setting changed.
+
+| | Before, [51460249422](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51460249422) | #949 on main, [51462438975](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51462438975) | Both fixes, [51462442873](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/51462442873) |
+| --- | --- | --- | --- |
+| Result | failed | passed | passed |
+| First desktop WebGL start | over 15s | 1.5s | 1.2s |
+| Desktop resume journey (limit 30s) | failed | 13.8s | 13.5s |
+| Journeys stage | 44s | 33s | 32s |
+| Time blocked on disk during journeys | 25s | not sampled | 5s |
+| Gate total (limit 480s) | failed | 438s | 270s |
+
+**Considered and dropped:** a separate step that waits for the disk (adds about 16s to every run), linking instead of copying `public/` (changes the build under test), a browser warm-up step, and longer limits or retries.
+
+**If it comes back:** the runner's disk is still slow to finish large writes, so look for a new stage that writes a lot shortly before the journeys. `graphics-setup.json` in the run artifacts shows the WebGL start time.
