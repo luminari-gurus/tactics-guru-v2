@@ -1,6 +1,6 @@
 # The Sky Below
 
-**An art direction plan for Tactics Guru** · 30 December 2026 · Proposal against `114a063d`
+**An art direction plan for Tactics Guru** · 30 December 2026 · Proposal against `114a063d` · [Playable work and evidence](progress.md)
 
 *The bridge you can barely see from the title screen is the ground beneath your boots in battle.*
 

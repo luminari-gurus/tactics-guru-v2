@@ -24,6 +24,7 @@ import { readCombatPacePreference } from '../ui/combatPacePreference';
 import { displayName } from '../ui/hud';
 import { drawDesertLandmark } from './desertLandmark';
 import { tintedTerrainSurface } from './terrainSurface';
+import { mountLandscape, shadeLedge, studyRegion } from './skyBelow';
 
 const REACHABLE_COLOR = 0x46d7c7;
 const ACTIVE_COLOR = 0xffd36a;
@@ -54,6 +55,8 @@ type FeedbackLabel = {
 /** Draws snapshots and sends selection intent; combat state belongs to BattleScene. */
 export class BoardRenderer {
   private readonly root: Phaser.GameObjects.Container;
+  private readonly study;
+  private readonly fitLandscape?: () => void;
   private readonly board;
   /** Drawn, pickable tiles: `void` cells exist for the rules but are open air. */
   private readonly solidTiles;
@@ -178,8 +181,11 @@ export class BoardRenderer {
     this.solidTiles = this.board.tiles.filter(tile => tile.terrain !== 'void');
     this.byCell = new Map(this.board.tiles.map(tile => [cellKey(tile), tile]));
     this.root = scene.add.container();
-    const colors = style?.columnColors ?? DEFAULT_COLUMN_COLORS;
-    const columnPrefix = style?.columnColors ? `column-${style.id}` : 'column';
+    this.study = studyRegion(mapId);
+    const colors = this.study === 'valley' ? {left:0x908470,right:0x5e5548,top:0x777049}
+      : this.study === 'desert' ? {left:0xab7145,right:0x845035,top:0xd8ab76}
+      : style?.columnColors ?? DEFAULT_COLUMN_COLORS;
+    const columnPrefix = this.study ?? (style?.columnColors ? `column-${style.id}` : 'column');
     for (const tile of orderTiles(this.board.tiles)) {
       const point = projectTile(tile);
       if (tile.terrain === 'void') {
@@ -197,6 +203,10 @@ export class BoardRenderer {
         graphics.translateCanvas(0, tile.elevation * ELEVATION_STEP);
         for (const [points,color] of [[local.left,colors.left],[local.right,colors.right],[local.top,colors.top]] as const)
           graphics.fillStyle(color).fillPoints(points.map(p=>new Phaser.Math.Vector2(p.x,p.y)),true);
+        if (this.study) {
+          shadeLedge(graphics, local.left, tile.elevation);
+          shadeLedge(graphics, local.right, tile.elevation);
+        }
       });
       const column = scene.add.image(point.x + columnBounds.left, point.y + columnBounds.top, columnKey)
         .setOrigin(0).setDisplaySize(TILE_WIDTH, columnBounds.bottom - columnBounds.top).setDepth(tile.depth);
@@ -228,7 +238,9 @@ export class BoardRenderer {
       }
       if (tile.terrain === 'forest') {
         const trunk = scene.add.graphics().setDepth(tile.depth + OCCUPANT_LAYER);
-        trunk.fillStyle(0x63452d).fillRect(point.x - 4, point.y - 40, 8, 40);
+        if (this.study) trunk.fillStyle(0x221e17, .45).fillEllipse(point.x + 6,point.y,31,11)
+          .fillStyle(0x4e3928).fillRect(point.x - 2, point.y - 28, 5, 28);
+        else trunk.fillStyle(0x63452d).fillRect(point.x - 4, point.y - 40, 8, 40);
         // Vector foliage shares the pure occlusion bounds and needs no new art assets.
         // Flatten it into one image: fading a Graphics object fades each ellipse
         // separately, and the overlaps hide a unit that the fade should reveal.
@@ -244,6 +256,7 @@ export class BoardRenderer {
         this.canopies.push({ tile, image: foliage });
       }
     }
+    if (this.study) this.fitLandscape = mountLandscape(this.root, catalog.maps[mapId], this.study, this.surfaces, this.canopies);
     const raised = this.raisedTerrain.map(({ tile }) => tile);
     for (const tile of this.board.tiles) {
       const hiding = terrainHidingTile(tile, raised);
@@ -416,6 +429,8 @@ export class BoardRenderer {
       this.snareBadges.get(unit.id)!.setVisible(showsSnareBadge(unit, snapshot.units));
       this.placeBadges(unit.id, position, unitDepth);
       const ring = this.rings.get(unit.id)!.clear().setDepth(depth + 2.25).setVisible(unit.hp > 0);
+      if (this.study) ring.setPosition(0, 0).fillStyle(0x241915, .32).fillEllipse(point.x + 5, point.y, 34, 12)
+        .fillStyle(0x241915, .42).fillEllipse(point.x, point.y, 20, 8);
       ring.lineStyle(unit.id === activeId ? 3 : 2, unit.id === activeId ? ACTIVE_COLOR : unit.side === 'player' ? 0x6ddbf5 : 0xf17a73)
         .strokeEllipse(point.x, point.y, 26, 12);
     }
@@ -664,6 +679,10 @@ export class BoardRenderer {
       const point = {x:p.x+(q.x-p.x)*t,y:p.y+(q.y-p.y)*t}, depth = (t<0.5?a:b).depth;
       this.moving = {unitId:move.unitId,point,depth};
       this.images.get(move.unitId)!.setPosition(point.x,point.y).setDepth(depth+OCCUPANT_LAYER);
+      if (this.study) {
+        const start = projectTile(this.byCell.get(cellKey(move.path[0]))!);
+        this.rings.get(move.unitId)!.setPosition(point.x - start.x, point.y - start.y).setDepth(depth + 2.25);
+      }
       this.placeHealth(move.unitId,point,depth);
       this.placeBadges(move.unitId,point,depth);
       const movingTile={x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,elevation:a.elevation+(b.elevation-a.elevation)*t};
@@ -698,6 +717,7 @@ export class BoardRenderer {
     // Saved intent can exceed a temporary layout's cap; center using the bounded zoom.
     const zoom = Math.max(1, Math.min(MAX_ZOOM, this.navigationView.scale / this.fitScale));
     this.viewport = { width, height };
+    this.fitLandscape?.();
     this.region = region;
     this.fitScale = layout.scale;
     // A temporary HUD expansion must not become a permanent zoom or pan.

@@ -4,7 +4,7 @@
 
 ## Current checkpoint
 
-The design and three studies are ready for review. They use the real wordmark and portraits with illustrated terrain and example UI. No production changes in this increment.
+The design and three studies are in [#1048](https://github.com/luminari-gurus/tactics-guru-v2/pull/1048). The first playable change is `feat/sky-valley`, based on that review branch. See the [OpenSpec tasks](../../../openspec/changes/sky-below-battle-study/tasks.md).
 
 - **Outcome** — prove depth, a quieter decision interface and responsive weather on playable Forest Ruins. Use Desert as a dry control.
 - **Non-goals** — keep the existing isometric projection and authoritative preview, input, save, combat and replay paths. Avoid a renderer migration or a second combat HUD. Coordinate the left queue with [#1045](https://github.com/luminari-gurus/tactics-guru-v2/pull/1045).
@@ -15,4 +15,21 @@ The design and three studies are ready for review. They use the real wordmark an
 
 The offline sheet was exercised in Playwright Chromium and WebKit at 1440 × 1050, 1280 × 720, 390 × 844 and 844 × 390. Three views, grayscale, hidden UI, enlargement and grid toggling passed. Checked 87 local references, image hashes, six opaque contrast pairs and whitespace. The sheet is a desktop study at every width. These results do not certify gameplay.
 
-Next, compare identical baseline encounters, build the static forest and check fit and selection before adding weather.
+## 1 · The valley
+
+Use `/battle?sky=still` for Forest Ruins, or append `&sky=still` to a Dungeon URL. The study applies only to Forest Ruins and generated Desert. Omit the option for the original. Art loads after the required content and cannot hold up a turn. The first increment keeps the old HUD and overlays deliberately for a controlled comparison.
+
+| 1280 × 720 Chromium Rail, matched Dungeon checkpoints | Before | Still study |
+| --- | --- | --- |
+| Forest, `freshDungeon('forest-elite-visibility',41)`, slot 1 | [Before](evidence/base-forest-desktop.jpg) | [After](evidence/still-forest-desktop.jpg) |
+| Desert, `savedBiomeEncounter('desert','normal')`, slot 0 | [Before](evidence/base-desert-desktop.jpg) | [After](evidence/still-desert-desktop.jpg) |
+
+Each fixture used `startDungeonBattle(atEncounter(...))` and `openSavedDungeon`. Screens are production bundle captures on base `b94b9669` with and without the changes in this increment. Both retained the same 144 tiles, active actor, camera transform, reachable set, canopy bounds and corner error below 0.001 px. [Battle art and source records](battle-art.md).
+
+Commands in the Linux validation checkout with matching app and test inputs, Node 24.22.3 and locked dependencies
+
+- `npm run build:bundle` and `npm run typecheck` passed.
+- `npx playwright test -c playwright.regression.config.ts dungeon.spec.ts -g "Sky Below"` and the same command with `playwright.exploration.config.ts` passed 3 Chromium and 3 WebKit profiles. They compare the real default and study, pick a raised destination, cancel, reload with decorative requests blocked and complete a legal move. Desktop also zooms before picking. Touch evidence is emulated.
+- `openspec validate sky-below-battle-study --strict` passed. Early type errors, timeouts using the unavailable rectangle factory, a port collision and misplaced supports were corrected before these captures. The vertical drop now starts at the near face of the last cell. The dry board still has the existing sand and rock treatments.
+
+Next, replace the remaining HUD and decision colours together. Keep the layout compatible with #1045, and test the combined result separately if that PR is still in flight.
