@@ -19,6 +19,7 @@ thing you have chosen stands highest.
 | Diamond radio buttons, disclosure marks and background grid | The isometric grid |
 | Turn order as tiles linked by waypoints | A route read left to right |
 | Desktop turn order as a numbered column of portraits | Ranks standing below the acting unit's card. Allies stand on a solid bar, enemies on a broken one |
+| Desktop acting unit's card as translucent ink with light text | The board stays visible beneath the unit's status. It turns solid when the system asks for reduced transparency |
 | Health laid in blocks | Lost health reads as missing ground, not only as a colour change |
 
 Type is **Jaro** for titles, commands and headline numbers, and **Kufam** for

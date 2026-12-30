@@ -316,7 +316,8 @@ canvas { display: block; }
    queue running down below it. The panel's own box dissolves so that group can leave
    it, and the dock takes over the panel's frame. */
 @media (min-width:760px) and (min-height:501px) and (orientation:landscape) and (pointer:fine) {
-  .battle-mode #battle-shell { --queue-width:76px; grid-template-rows:auto minmax(0,1fr) auto; row-gap:0; }
+  /* Ink glass: light enough to see the board, dark enough for mist text over any tile. */
+  .battle-mode #battle-shell { --card-glass:rgb(22 31 59 / .68); --queue-width:76px; grid-template-rows:auto minmax(0,1fr) auto; row-gap:0; }
   .battle-mode.battle-skin-radial #battle-shell { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto min(28%,220px); }
   .battle-mode #battlefield { grid-area:1 / 1 / span 3; display:grid; grid-template-rows:subgrid; }
   .battle-mode #battle-heading { max-height:30dvh; }
@@ -331,7 +332,7 @@ canvas { display: block; }
 
   .battle-mode #battle-overview { grid-area:2 / 1; z-index:1; display:flex; flex-direction:column; align-items:flex-start; gap:8px; min-width:0; min-height:0; padding:8px 0 8px 11px; pointer-events:none; }
   .battle-mode #battle-overview > * { pointer-events:auto; }
-  .battle-mode #battle-actor, .battle-mode.battle-skin-radial #battle-actor { order:-1; display:flex; flex-wrap:wrap; align-content:start; justify-content:space-between; column-gap:8px; width:min(340px,100%); max-height:min(60%,190px); padding:6px 12px 9px 8px; background:var(--turf); box-shadow:inset 0 -3px 0 var(--cliff-lit); }
+  .battle-mode #battle-actor, .battle-mode.battle-skin-radial #battle-actor { order:-1; display:flex; flex-wrap:wrap; align-content:start; justify-content:space-between; column-gap:8px; width:min(340px,100%); max-height:min(60%,190px); padding:6px 24px 8px 8px; color:var(--mist); background:linear-gradient(90deg,var(--card-glass) calc(100% - 22px),transparent); box-shadow:none; }
   /* Keep budgets beside the turn, ahead of potentially long status text. */
   .battle-mode #battle-active, .battle-mode #battle-budgets { order:-1; margin:0 0 4px; font-size:.78rem; }
   .battle-mode .battle-identity { width:100%; grid-template-columns:72px minmax(0,1fr); gap:10px; align-items:start; }
@@ -357,3 +358,4 @@ canvas { display: block; }
   .battle-mode #battle-turn-order:is(:hover,:focus-within) li span { position:static; width:auto; height:auto; clip-path:none; padding:3px 10px 4px 8px; background:var(--chalk); color:var(--ink); }
   .battle-mode #battle-turn-order:not([hidden]) + #battle-actor #battle-portraits::before { content:'1'; position:absolute; z-index:1; top:0; left:0; min-width:1.3em; padding:2px 0; background:var(--ink); color:var(--dawn); font:400 1.05rem/1 var(--font-carved); text-align:center; }
 }
+@media (prefers-reduced-transparency:reduce) { .battle-mode #battle-shell { --card-glass:var(--ink); } }
