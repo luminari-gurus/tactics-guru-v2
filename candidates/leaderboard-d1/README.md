@@ -204,7 +204,8 @@ checkpoint, reclaim it and compare the single result against uninterrupted
 verification. The ordinary verifier takes no clock. A separate test uses
 fictional dormant pins to decode, reopen and advance a walk at the original
 receipt time after cutoff. It never issues a score or registers those pins.
-A separate adapter must wait for a pinned live feat board. Hosted queue delivery,
+The ordinary adapter remains a local candidate, and D1 compatibility with
+the live `ranked-dungeon-feats-seven-v1` board is separate future work. Hosted queue delivery,
 concurrency and ranked grant ownership and reconciliation remain open.
 
 ## Ordinary verifier in local workerd
