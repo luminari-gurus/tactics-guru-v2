@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `114a063d` · Development branch: `work/issue-892-kept-gear-stash`
 
-Status: PR 1 (stash, delivery, saves and borrowing) is implemented. PR 2 remains.
+Status: both PRs are implemented. PR 2 is ready for review and waits for the first decision below.
 
 **Crafting is listed as paused** in the 29 December checkpoint on #721. PR 1 changes nothing for players. **PR 2 turns the stash on and must wait until the pause is confirmed lifted.**
 
