@@ -36,7 +36,7 @@ import { boundedStat, dungeonEncountersRemaining, freshRunStats, readRunStats, t
 import { nextUint32, seedRng } from './rng';
 import { MATERIAL_LOOT_TABLE_VERSION, rollMaterialLoot } from './materialLoot';
 import { GATHERING_VERSION, planGatheringNodes } from './gatheringNodes';
-import { EXPLORATION_SITES, planExplorationSites, SITE_STATUSES, type ExplorationSite } from './explorationSites';
+import { DISARM_ROLL, disarmRoll, EXPLORATION_SITES, planExplorationSites, SITE_STATUSES, TRAP_DAMAGE, type CacheSite, type ExplorationSite, type TrapSite } from './explorationSites';
 import type { MaterialId } from '../content/craftingMaterials';
 import { HEAL_GOBLIN_CAST_LIMIT, UINT32_RANGE } from './constants';
 
@@ -323,6 +323,22 @@ export function discoveredSites(floor: DungeonFloor): readonly ExplorationSite[]
   const map = floorMap(floor.descriptor), visited = new Set(floor.exploration.visited);
   return (floor.sites ?? []).filter(({ cell }) => visited.has(cell) || neighbors(cell, map.width, map.height).some(next => visited.has(next)));
 }
+export const armedTrapAt = (floor: DungeonFloor, cell: number): TrapSite | undefined =>
+  floor.sites?.find((site): site is TrapSite => site.cell === cell && site.status === 'armed');
+/** Any living Ranger can disarm. */
+export const canDisarmTraps = (s: Pick<DungeonState, 'party'>): boolean => s.party.some(hero => hero.heroId === 'ranger' && hero.hp > 0);
+/** Armed traps next to the party. They are always discovered, because the party is beside them. */
+export function trapsInReach(s: DungeonState): readonly TrapSite[] {
+  const floor = currentFloor(s), map = floorMap(floor.descriptor);
+  return s.phase === 'ready' ? neighbors(floor.position, map.width, map.height).flatMap(cell => armedTrapAt(floor, cell) ?? []) : [];
+}
+/** Finish a trap. A sprung one hurts every living hero but never defeats one. */
+function resolveTrap(s: DungeonState, trap: TrapSite, status: 'disarmed' | 'sprung'): DungeonState {
+  const floors = [...s.floors], floor = currentFloor(s);
+  floors[s.depth - 1] = { ...floor, sites: floor.sites!.map(site => site.id === trap.id ? { ...trap, status } : site) };
+  return { ...s, floors, party: status === 'disarmed' ? s.party
+    : s.party.map(hero => hero.hp > 0 ? { ...hero, hp: Math.max(1, hero.hp - TRAP_DAMAGE) } : hero) };
+}
 /**
  * Deterministic gathering nodes for a floor, all unharvested. Never on either stair or an initial encounter cell.
  * Only vault-capable policies (whose encounters come from `safeEncounterPois`) support gathering.
@@ -397,7 +413,7 @@ function projectedLootPickup(s: DungeonGroundView, cell: number) {
     return { ownership, collected };
   // The reader stores records in completion order. Each fitting record is an
   // independent grant, so a full stack cannot prevent a different item fitting.
-  const caches = (floor.sites ?? []).filter(site => site.status === 'open');
+  const caches = (floor.sites ?? []).filter((site): site is CacheSite => site.status === 'open');
   for (const loot of [...(floor.loot ?? []).filter(record => record.remaining), ...caches]) if (loot.cell === cell) {
     const def = classGearCatalog[loot.itemId];
     const granted = grantOwnedItem(ownership, def, loot.id, foundRarity(s, def));
@@ -416,7 +432,7 @@ function pickupDungeonLoot<T extends DungeonGroundView>(s: T): T {
   const floors = [...s.floors];
   floors[s.depth - 1] = { ...floor,
     ...(floor.loot && { loot: floor.loot.map(loot => pickup.collected.has(loot.id) ? { ...loot, remaining: 0 } : loot) }),
-    ...(floor.sites && { sites: floor.sites.map(site => pickup.collected.has(site.id) ? { ...site, status: 'taken' } : site) }) };
+    ...(floor.sites && { sites: floor.sites.map(site => pickup.collected.has(site.id) ? { ...site, status: 'taken' } as CacheSite : site) }) };
   return { ...s, floors, ownership: pickup.ownership };
 }
 /** Rebuild the encounter origin using the active save's rules, or current rules for a new entry. */
@@ -888,14 +904,15 @@ export type DungeonItemCommand = ItemCommand | (ReturnType<typeof dungeonBoundar
   { readonly type: 'learnLesson'; readonly lessonId: LessonId; readonly heroId: HeroId } |
   /** `payment` is a consumable's item ID or an unworn equipment instance ID. */
   { readonly type: 'takeBlessing'; readonly blessingId: BlessingId; readonly payment: string } |
-  { readonly type: 'scoutFloor' }
+  { readonly type: 'scoutFloor' } |
+  { readonly type: 'disarmTrap'; readonly siteId: string }
 ));
 export function dungeonItem(s: DungeonState, command: DungeonItemCommand): DungeonResult {
   return dungeonItemWith(s, command, advance);
 }
 export function dungeonItemWith(s: DungeonState, command: DungeonItemCommand, advance: DungeonAdvance): DungeonResult {
   const keys = ['type','runId','revision','itemRevision','encounterId','boundaryId'];
-  if (!hasShape(command, keys) && !hasShape(command, [...keys,'instanceId']) && !hasShape(command, [...keys,'offerId','itemId']) && !hasShape(command, [...keys,'offerId']) && !hasShape(command, [...keys,'itemId','heroId']) && !hasShape(command, [...keys,'lessonId','heroId']) && !hasShape(command, [...keys,'blessingId','payment']) && !hasShape(command, [...keys,'instanceId','heroId','slot'])) return fail('invalidCommand');
+  if (!hasShape(command, keys) && !hasShape(command, [...keys,'instanceId']) && !hasShape(command, [...keys,'offerId','itemId']) && !hasShape(command, [...keys,'offerId']) && !hasShape(command, [...keys,'itemId','heroId']) && !hasShape(command, [...keys,'lessonId','heroId']) && !hasShape(command, [...keys,'blessingId','payment']) && !hasShape(command, [...keys,'siteId']) && !hasShape(command, [...keys,'instanceId','heroId','slot'])) return fail('invalidCommand');
   const b = dungeonBoundary(s);
   if (Object.entries(b).some(([key, value]) => command[key as keyof typeof b] !== value)) return fail('staleBoundary');
   if (s.phase !== 'ready' && s.phase !== 'reward') return fail('wrongContext');
@@ -921,6 +938,12 @@ export function dungeonItemWith(s: DungeonState, command: DungeonItemCommand, ad
     const floors = [...s.floors];
     floors[s.depth - 1] = { ...floor, scouted: true };
     return advance(s, { floors });
+  }
+  if (command.type === 'disarmTrap') {
+    if (!hasShape(command, [...keys,'siteId'])) return fail('invalidCommand');
+    const trap = trapsInReach(s).find(({ id }) => id === command.siteId);
+    if (!trap || !canDisarmTraps(s)) return fail('unavailableTrap');
+    return advance(resolveTrap(s, trap, disarmRoll(s.seed, s.depth, trap) >= DISARM_ROLL ? 'disarmed' : 'sprung'), {});
   }
   if (command.type === 'discardEquipment') {
     if (!hasShape(command, [...keys,'instanceId'])) return fail('invalidCommand');
@@ -995,7 +1018,8 @@ export function stepDungeon(s: DungeonState, command: ExplorationCommand, mode: 
   if (planned.kind==='contact') return startDungeonBattle(s,planned.entry.contact);
   const candidate = { ...s, ...planned.patch };
   if (planned.kind==='stairs') return travelDungeon(candidate,planned.direction,s.revision);
-  return advance(candidate,{});
+  const trap = armedTrapAt(currentFloor(s), command.destination);
+  return advance(trap ? resolveTrap(candidate, trap, 'sprung') : candidate,{});
 }
 
 /** Advance active enemies as part of a planned ordinary step. */
