@@ -1,5 +1,5 @@
 import { dungeonMaterialSourcesHere, type DungeonState } from '../domain/dungeon';
-import { planRankedPickup } from '../domain/rankedShop';
+import { isAccountAction, planRankedPickup } from '../domain/rankedShop';
 import { canonical } from '../domain/contentIdentity';
 import { capturedAdmission, isRankedDungeonAdmission, rankedInputLimits, type RankedDungeonAdmission } from '../domain/rankedDungeonAdmission';
 import { rankedShopRuleset } from '../domain/rankedDungeonVersions';
@@ -19,7 +19,7 @@ function restore(admission: RankedDungeonAdmission, local: readonly CapturedInpu
   const balance = readShopBalance(data.balance);
   if (!balance) return null;
   const prefix = data.commands as unknown as CapturedInput[];
-  const actions = prefix.filter(command => command.type !== 'trade' && command.type !== 'gather');
+  const actions = prefix.filter(command => !isAccountAction(command));
   if (canonical(actions) !== canonical(local.slice(0, actions.length))) return null;
   const inputs = [...prefix, ...local.slice(actions.length)];
   return { balance, inputs };
