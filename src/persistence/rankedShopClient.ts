@@ -6,7 +6,7 @@ import { rankedShopRuleset } from '../domain/rankedDungeonVersions';
 import { readShopBalance } from '../domain/shopBalance';
 import { tradeMaterial, type MaterialTrade, type TradeResult } from '../domain/materialTrade';
 import { isDenseArray, isPlainRecord } from '../domain/validation';
-import { freezeRankedFinish, rankedShopRequest, type CapturedInput } from './rankedFinishOutbox';
+import { freezeRankedFinish, matchesFrozenShopFinish, rankedShopRequest, type CapturedInput } from './rankedFinishOutbox';
 
 export type ShopTransport = (owner: string, runId: string, proposal?: string) => Promise<unknown>;
 
@@ -100,8 +100,7 @@ export function reconcileShopFinish(admission: RankedDungeonAdmission, replay: s
     if (local.length > rankedInputLimits.inputs) return null;
   }
   // Enforce exact original grouping, identity and version before adding receipts.
-  const original = freezeRankedFinish(admission, local);
-  if (original.status !== 'pending' || original.replay !== replay) return null;
+  if (!matchesFrozenShopFinish(admission, local, replay)) return null;
   const merged = restore(admission, local, data);
   if (!merged) return null;
   // A local finish may fit by itself but overflow when server trades are restored.

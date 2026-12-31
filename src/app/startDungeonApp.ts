@@ -245,6 +245,13 @@ async function loadStash() {
  stash = loaded?.ok ? loaded.inventory.gear ?? [] : [];
  if (live && (stash.length || before.length)) render();
 }
+async function retryIssuedGear() {
+ if (live && session.hasRankedShop && await session.refreshRankedStash() && live) render();
+}
+if (ranked) {
+ window.addEventListener('online', retryIssuedGear, { signal: automaticStepEvents.signal });
+ window.addEventListener('focus', retryIssuedGear, { signal: automaticStepEvents.signal });
+}
 function openShop(launcher: HTMLButtonElement) {
  if (dialogs.open || submittingStep) return;
  void showShop(dialogs, launcher, async () => {

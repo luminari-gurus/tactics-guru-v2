@@ -49,13 +49,20 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
     await once(service, 'listening');
     const address = service.address();
     if (!address || typeof address === 'string') throw Error('Expected a loopback port');
-    let loseReply = true;
+    let loseReply = true, blockStash = profile && !pickup;
+    let stashFailure!: () => void;
+    const disconnected = new Promise<void>(resolve => { stashFailure = resolve; });
     let confirmLoss!: () => void;
     const lost = new Promise<void>(resolve => { confirmLoss = resolve; });
     await page.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url());
       if (url.origin === origin) return route.continue();
       if (url.origin !== 'https://api.example.com') return route.abort();
+      if (blockStash && request.method() === 'GET' && url.pathname.endsWith('/shop')) {
+        await route.abort();
+        stashFailure();
+        return;
+      }
       const response = await route.fetch({ url: 'http://127.0.0.1:' + address.port + url.pathname });
       if (url.pathname.endsWith('/shop') && request.method() === 'POST' && loseReply) {
         expect(response.status()).toBe(200);
@@ -119,6 +126,11 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       return;
     }
     if (profile) {
+      await disconnected;
+      blockStash = false;
+      const recovered = page.waitForResponse(response => response.url().endsWith('/shop') && response.status() === 200);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await recovered;
       await openDungeonInventory(page);
       await press('Take Warding Charm from stash');
       await expect.poll(async () => (await dungeonSnapshot(page)).ownership.equipment).toEqual([gear]);

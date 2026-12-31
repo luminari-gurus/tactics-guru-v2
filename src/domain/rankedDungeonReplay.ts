@@ -118,7 +118,7 @@ export function prepareRankedDungeonReplay(text: string, attempt: RankedDungeonA
   const opening = shops ? readIssuedOpening(attempt.rulesetId, attempt.shopOpening) : null;
   if (shops) {
     const captured = readCapturedOpening(attempt.rulesetId, input.shopOpening);
-    if (!opening || !captured || hashJson(captured) !== hashJson(capturedOpening(opening))) return fail('attemptMismatch');
+    if (!opening || !captured || hashJson(capturedOpening(captured)) !== hashJson(capturedOpening(opening))) return fail('attemptMismatch');
   } else if (attempt.shopOpening !== undefined) return fail('attemptMismatch');
   if (!ruleset || input.version !== ruleset.replayVersion || input.encounterPolicy !== ruleset.encounterPolicy ||
     !hasShape(versions, ['rules', 'rng', 'content'])) return fail('unsupportedVersion');
