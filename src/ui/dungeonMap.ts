@@ -232,7 +232,9 @@ export class DungeonMap {
     },{signal});
   }
   dispose() { this.live = false; this.abort.abort(); this.resize.disconnect(); cancelAnimationFrame(this.layoutFrame); }
-  render(state: DungeonState, map: GeneratedMap, lootStatus: string) {
+  private rankedShop = false;
+  render(state: DungeonState, map: GeneratedMap, lootStatus: string, rankedShop = false) {
+    this.rankedShop = rankedShop;
     const moved = !this.state || this.map !== map || currentFloor(this.state).position !== currentFloor(state).position;
     const refit = !this.state || this.map !== map || this.state.phase !== state.phase || this.layoutParent !== this.root.parentElement;
     this.layoutParent = this.root.parentElement;
@@ -400,7 +402,7 @@ export class DungeonMap {
     }
     const nodes = (f.nodes ?? []).filter(node => revealed.has(node.cell)).map((node): SeenNode => ({ ...node, status: hasContents(node) ? 'node' : 'gathered' }));
     const sites = new Map<number, MapSite>([...discoveredSites(f), ...nodes].map(site => [site.cell, site]));
-    const shop = s.shops ? shopLocation(f) : null;
+    const shop = s.shops || this.rankedShop ? shopLocation(f) : null;
     const seenShop = shop !== null && revealed.has(shop);
     if (seenShop) sites.set(shop, { status: 'shop', cell: shop });
     for (const [cell, site] of sites) markerDescriptions.push(`${GROUND_LABELS[site.status]} at ${location(cell)}${site.status === 'node' ? `: ${dungeonLootContents([site])}` : ''}.`);

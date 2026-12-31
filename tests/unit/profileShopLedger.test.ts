@@ -1,3 +1,4 @@
+import { reconcileShopFinish } from '../../src/persistence/rankedShopClient';
 import { expect, it, assert } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -76,6 +77,14 @@ it('recovers the accepted prefix after a lost response and SQLite restart and re
     const finish = freezeRankedFinish(issued, [...resumed.recover()!.commands, ...tail]);
     assert(finish.status === 'pending' && finish.replay);
     expect(resumed.acceptsFinish(finish.replay)).toBe(true);
+    // The browser owns gameplay input. Only the server supplies committed trades.
+    const local = freezeRankedFinish(issued, [walk, ...tail]);
+    assert(local.status === 'pending' && local.replay);
+    expect(reconcileShopFinish(issued, local.replay, resumed.recover())).toBe(finish.replay);
+    const fork = freezeRankedFinish(issued, [{ ...walk, destination: 43 }, ...tail]);
+    assert(fork.status === 'pending' && fork.replay);
+    expect(reconcileShopFinish(issued, fork.replay, resumed.recover())).toBeNull();
+    expect(reconcileShopFinish(issued, local.replay, { ...resumed.recover(), admission: { ...issued, playerId: 'other' } })).toBeNull();
     const result = verifyRankedDungeonReplay(finish.replay, issued, issued.playerId);
     assert(result.ok);
     expect(result.shopBalance).toEqual(resumed.recover()!.balance);

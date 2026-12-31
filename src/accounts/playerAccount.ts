@@ -660,6 +660,11 @@ export class PlayerAccount {
     await this.request(`attempts/${runId}`, 'PATCH', { status }, { owner });
   }
 
+  async rankedShop(owner: string, runId: string, proposal?: string) {
+    if (!/^[a-f0-9-]{36}$/.test(runId)) throw new AccountError('unavailable');
+    return this.request(`attempts/${runId}/shop`, proposal === undefined ? 'GET' : 'POST', proposal, { owner });
+  }
+
   async rankedDungeonFinish(owner: string, runId: string, replay?: string): Promise<RankedFinishReceipt> {
     const data = await this.request(`attempts/${runId}/finish`, replay === undefined ? 'GET' : 'POST', replay, { owner });
     if (isPlainRecord(data) && data.runId === runId) {

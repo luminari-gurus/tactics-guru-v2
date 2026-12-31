@@ -1,4 +1,5 @@
-import { productionFeatBoard } from '../domain/rankedDungeonVersions';
+import { rankedShopVisit, reconcileShopFinish } from './rankedShopClient';
+import { productionFeatBoard, rankedDungeonV4 } from '../domain/rankedDungeonVersions';
 import type { issuedFinishOutbox, replayIssuedFeatJournal } from './issuedFeatJournal';
 import type { RunStorageAccess } from './runStorage';
 import type { issuedRankedDungeonFeats } from '../domain/rankedDungeonFeatPolicy';
@@ -94,9 +95,25 @@ export class RankedDungeonCapture {
   private publishing?: Promise<void>;
   private notice = '';
 
-  constructor(private readonly account: Pick<PlayerAccount, 'rankedOwner' | 'rankedNamespace' | 'retireRankedDungeon' | 'rankedDungeonFinish' | 'canConnect'> & { readonly expiredRankedOwner?: string }, private readonly storage: () => Storage = () => localStorage) {}
+  constructor(private readonly account: Pick<PlayerAccount, 'rankedOwner' | 'rankedNamespace' | 'retireRankedDungeon' | 'rankedDungeonFinish' | 'canConnect'> & { readonly expiredRankedOwner?: string; rankedShop?: PlayerAccount['rankedShop'] }, private readonly storage: () => Storage = () => localStorage) {}
 
   get status() { return this.active ? 'Ranked dungeon. Replay inputs are being saved on this device.' : this.notice; }
+  get hasShop() {
+    const issued = this.active?.journal.admission;
+    return issued?.rulesetId === rankedDungeonV4.id && issued.playerId === this.account.rankedOwner &&
+      !!this.account.rankedShop && Date.now() < issued.ruleset.finishBy;
+  }
+
+  shopVisit(state: DungeonState, current: () => boolean) {
+    const active = this.active, request = this.account.rankedShop?.bind(this.account);
+    if (!active || !request || !this.hasShop || active.pending.length) return null;
+    const { journal, text, key } = active;
+    const owns = () => this.hasShop && current() && this.active === active && active.text === text &&
+      active.pending.length === 0 && this.storage().getItem(key) === text;
+    if (!owns() || !matchesIssuedHead(journal, state)) return null;
+    return rankedShopVisit(journal.admission, journal.chunks.flatMap(chunk => chunk.inputs), request, owns);
+  }
+
   canChooseFeat(state: DungeonState) {
     const active = this.active;
     if (!active) return false;
@@ -650,7 +667,21 @@ export class RankedDungeonCapture {
         const text = expired ? replace(saved.text, { at, status: 'pending' }) : saved.text;
         if (text === undefined || !this.canUpload) continue;
         try {
-          const result = send ? await send(owner, runId, replay) : await this.account.rankedDungeonFinish(owner, runId, replay);
+          let upload = replay;
+          if (upload && 'journal' in saved && saved.journal.admission.rulesetId === rankedDungeonV4.id) {
+            if (!this.account.rankedShop) continue;
+            try {
+              const history = await this.account.rankedShop(owner, runId);
+              const merged = reconcileShopFinish(saved.journal.admission, upload, history);
+              if (!merged || !current(text)) continue;
+              upload = merged;
+            } catch (error) {
+              // A receipt closes the shop. A previously acknowledged finish is poll-only.
+              if (!(error instanceof AccountError) || error.code !== 'notFound' || !current(text)) continue;
+              upload = undefined;
+            }
+          }
+          const result = send ? await send(owner, runId, upload) : await this.account.rankedDungeonFinish(owner, runId, upload);
           const { runId: received, ...receipt } = result;
           if (received !== runId) continue;
           replace(text, { at, ...receipt });

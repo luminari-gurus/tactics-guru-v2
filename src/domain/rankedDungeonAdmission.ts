@@ -43,7 +43,9 @@ export function isRankedDungeonAdmission(data: unknown, owner: string): data is 
 }
 
 export function isPlayableDungeonAdmission(data: unknown, owner: string): data is RankedDungeonAdmission {
-  if (!isPlainRecord(data) || !matchesIssuedDungeon(data, owner, playableDungeonRuleset(data.rulesetId))) return false;
+  if (!isPlainRecord(data)) return false;
+  if (data.rulesetId === rankedDungeonV4.id) return isRankedDungeonAdmission(data, owner);
+  if (data.shopOpening !== undefined || !matchesIssuedDungeon(data, owner, playableDungeonRuleset(data.rulesetId))) return false;
   if (rankedDungeonRuleset(data.rulesetId)) return true;
   const { opensAt, closesAt, finishBy } = data.ruleset;
   return opensAt <= data.createdAt && data.createdAt < closesAt && closesAt <= finishBy;

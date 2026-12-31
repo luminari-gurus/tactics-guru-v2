@@ -239,7 +239,12 @@ async function loadStash() {
 }
 function openShop(launcher: HTMLButtonElement) {
  if (dialogs.open || submittingStep) return;
- void showShop(dialogs, launcher, session.materialShop());
+ void showShop(dialogs, launcher, async () => {
+  // Opening a modal pauses playtime and queues its clock checkpoint.
+  // Bind the visit only after that write has established the new primary.
+  await session.flushPlaytime();
+  return session.materialShop();
+ });
 }
 function openMaterials(launcher: HTMLButtonElement) {
  if (dialogs.open || submittingStep) return;
@@ -306,7 +311,7 @@ function render(){
  }else {
   renderDungeon(screen,state,session,dialogs,{
    start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined,
-   materials:ordinary?openMaterials:undefined,shop:ordinary&&!signedIn()?openShop:undefined,stash,
+   materials:ordinary?openMaterials:undefined,shop:ordinary&&(!signedIn()||session.hasRankedShop)?openShop:undefined,stash,
   },cache,mapView,explorationTools,session.hasRankedFeats ? featPicker : undefined);
   if(loadError){
    const error=el('p',storage?'Could not load the encounter. Reload the page to try again, or open Save recovery.':'Could not load the encounter. Reload the page to try again, or start a new dungeon.');
