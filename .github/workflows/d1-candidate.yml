@@ -51,8 +51,9 @@ jobs:
           esac
           echo "D1_BASE=$base" >> "$GITHUB_ENV"
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node --test scripts/d1-cd/check.test.mjs
-      - run: node scripts/d1-cd/check.mjs --ci
+      - run: npm ci --prefix scripts/d1-cd --ignore-scripts --no-audit --no-fund
+      - run: node --test scripts/d1-cd/*.test.mjs
+      - run: node scripts/d1-cd/check.mjs --ci --package
       - name: Reject superseded evidence
         env:
           GH_TOKEN: ${{ github.token }}
