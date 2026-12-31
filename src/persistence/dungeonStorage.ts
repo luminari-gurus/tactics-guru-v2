@@ -5,7 +5,7 @@ import { hobgoblinEncounterIdentity } from '../content/dungeonEncounters';
 import { hashJson } from '../domain/contentIdentity';
 import { preserveDungeonReplacement } from './dungeonReplacementReceipt';
 import type { RunStorageAccess, RunStorageProvider } from './runStorage';
-import { dungeonEndKey, isDungeonEnded } from './dungeonEndReceipt';
+import { dungeonAccountClosedKey, dungeonEndKey, isDungeonAccountClosed, isDungeonEnded } from './dungeonEndReceipt';
 import type { RunRecord } from '../domain/runRecords';
 export const DUNGEON_KEYS = { primary: 'tactics-guru:phaser:dungeon:primary:v1', backup: 'tactics-guru:phaser:dungeon:backup:v1' } as const;
 export const DUNGEON_BACKUP_CHECKPOINT_KEY = 'tactics-guru:phaser:dungeon:backup-sight:v1';
@@ -455,6 +455,19 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       return access ? isDungeonEnded(access, id) ? 'ended' : 'missing' : 'unavailable';
     } catch { return 'unavailable'; }
   }
+  function accountStatus(id: string): 'open' | 'closed' | 'unavailable' {
+    try {
+      const storage = provider();
+      return storage ? isDungeonAccountClosed(storage, id) ? 'closed' : 'open' : 'unavailable';
+    } catch { return 'unavailable'; }
+  }
+  /** Permanent. True only when the key is confirmed on this device. */
+  function closeAccount(id: string): boolean {
+    try {
+      const storage = provider();
+      return !!storage && (isDungeonAccountClosed(storage, id) || writeAndVerify(storage, dungeonAccountClosedKey(id), '1'));
+    } catch { return false; }
+  }
 
   /** Called under the existing dungeon writer lock after checking for an existing receipt. The receipt is the commit point;
    * both slots and every future writer must honor it even if cleanup is interrupted. */
@@ -613,7 +626,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     return { read, commit, initialize };
   }
 
-  return { inspect, save, replace, remove, end, ended, endReceiptStatus, acknowledgeEndRecord, acknowledge, matchesRankedPrimary,
+  return { inspect, save, replace, remove, end, ended, endReceiptStatus, accountStatus, closeAccount, acknowledgeEndRecord, acknowledge, matchesRankedPrimary,
     clockCheckpoint, tryClockCheckpoint, clearClockCheckpoint, encodedRevisions, lastSavedText: () => lastWritten };
 }
 
