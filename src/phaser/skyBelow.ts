@@ -41,8 +41,13 @@ export type Landscape = GeneratedBattlefieldSource['biome'] | 'valley';
 export function landscapeFor(mapId: string, source?: BattlefieldSource): Landscape | undefined {
   if (source?.kind === 'generated') return source.biome;
   if (mapId === 'map:forest_ruins') return 'valley';
-  if (mapId === 'map:woodland_crossing') return 'forest';
+  if (mapId === 'map:woodland_crossing' || mapId === 'map:hobgoblin_formation') return 'forest';
   if (mapId === 'map:ruined_approach') return 'shattered-citadel';
+  // Older authored patrols and guardians predate generated biome descriptors.
+  const arena = /^map:(.+)_(?:patrol|guardian_arena)_\d+$/.exec(mapId)?.[1];
+  if (!arena) return;
+  if (arena === 'tundra_family') return 'winter-tundra';
+  return (Object.keys(pigments) as Landscape[]).find(id => id.replaceAll('-', '_') === arena);
 }
 
 // Sample the air and the two cliff faces as one material. The actual top
