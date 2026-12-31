@@ -1,3 +1,4 @@
+import { dryRunEvents } from './history.mjs';
 import { packageWorker } from './package.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -41,7 +42,7 @@ const freshBuild = base => base === 'bootstrap' || base === 'incomplete';
 export function decide({ repository, ref, event, sha, head, base, previous, current }) {
   assert.equal(repository, 'luminari-gurus/tactics-guru-v2');
   assert.equal(ref, 'refs/heads/main');
-  assert(['push', 'schedule'].includes(event));
+  assert(dryRunEvents.includes(event));
   assert.match(sha, /^[0-9a-f]{40}$/);
   assert.equal(head, sha, 'Wrong checkout');
   if (freshBuild(base)) return 'build';
