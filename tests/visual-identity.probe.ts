@@ -95,15 +95,15 @@ async function openGlobal(page: Page, touch: boolean) {
 const fits = (target: Locator) => target.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
 
 // Fake service settings must never reach a live host.
-/** A command that ends, discards or replaces progress carries the madder edge; its Cancel does not. */
+/** A command that ends, discards or replaces progress carries the clay edge; its Cancel does not. */
 async function expectHarm(command: Locator, safe?: Locator) {
-  const edge = (button: Locator) => button.evaluate(node => getComputedStyle(node, '::after').boxShadow);
-  const madder = await command.evaluate(node => {
-    const swatch = document.createElement('i'); swatch.style.color = 'var(--madder)'; node.parentElement!.append(swatch);
+  const edge = (button: Locator) => button.evaluate(node => getComputedStyle(node).borderInlineStartColor);
+  const clay = await command.evaluate(node => {
+    const swatch = document.createElement('i'); swatch.style.color = 'var(--clay)'; node.parentElement!.append(swatch);
     const value = getComputedStyle(swatch).color; swatch.remove(); return value;
   });
-  expect(await edge(command)).toContain(madder);
-  if (safe) expect(await edge(safe)).not.toContain(madder);
+  expect(await edge(command)).toContain(clay);
+  if (safe) expect(await edge(safe)).not.toContain(clay);
 }
 
 test.beforeEach(({ context }) => context.route(url => url.hostname !== '127.0.0.1', route => route.abort()));

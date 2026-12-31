@@ -33,7 +33,7 @@ export function forestShower(root: Phaser.GameObjects.Container, map: MapRecord,
   const button = document.createElement('button');
   button.id = 'battle-weather';
   button.type = 'button';
-  let enabled = new URLSearchParams(location.search).get('sky') === '1';
+  let enabled = true;
   let time = 0, previous = 0;
   const moving = () => enabled && !reduced.matches;
   function reset() {

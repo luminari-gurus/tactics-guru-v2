@@ -39,3 +39,34 @@ The only input was an earlier rendering of the map diagram in [the study](plates
 > Turn this precise schematic into an original, extraordinarily beautiful exploration map painting for a tactical game. Keep the same 16:9 framing. It is a plan view of an illustrated silverpoint drawing on deep charcoal-black paper, seen straight from above. Preserve the location, footprint and scale of the little known region in the middle EXACTLY. Keep the angular silhouette. Preserve the position and spacing of the square cells and the light patch at the right centre. Leave generous quiet dark margins on ALL sides for an interface that will be placed later.
 >
 > Creative idea: The party is drawing the land by the light of their lantern. The remembered country, now shown as grey hatched squares, should be an extraordinarily fine landscape etching, drawn with silver-white metalpoint over graphite and deeply textured charcoal. Fill those grey areas with tiny exquisite depictions of pine groves, mossy stone ruins, one small arched aqueduct crossing a mountain gorge, miniature hand-drawn switchbacks, faint topographical contours. Layers of silvery cross hatching and fine linework receding into the page like memory. Hint of small worn stone steps in the top left of the explored shape. Keep the light grid in ghost fine strokes, visible but subordinate to the illustration. Remove the dashed technical black line. The tiny pale illuminated region on the right near 55 percent of image width and 42 percent of height is where the lantern brings the etched map to life in fine local watercolour. Warm pale limestone path through the clearing, yellow-green moss and four tiny dark groups of windswept conifers in place of the tree symbols. Preserve each square. Leave the very centre of that pale area a light, quiet empty patch with room for a future marker. Important: surrounding country is TOTALLY unknown and BLANK. Lose the pencil pressure into inky charcoal along the outer edge of the explored area, retain this sense of islands of knowledge coming to life out of blackness. Soft pools of atmospheric light and physical surface grain on the surrounding dark charcoal. At the extreme edges only, a few elegant loose studies of pressed ivy leaves and silvered, wind-blown seed pods on the page, one small silver drawing stylus near the bottom, all disappearing into shadow. A master printmaker at work. Delicate, handcrafted, atmospheric, inviting, legible. No tan parchment, gold, bright glow, sparkles, typography, handwriting, interface, graphic symbols, markers, compass, decorative frame, figures, words or labels.
+
+## Dungeon engravings
+
+[Master](engravings.png) · 1254 × 1254 · SHA-256 `b1e0d1654eb561367b493a2e7b4d32e9369e47e741de4801d93e895705f5bbb9`. Keep it outside the build. Four rows of four square cuts, three for impassable relief and one for paths. [Runtime atlas](../../../src/ui/engravings.webp) · 384 × 384 · 94,248 bytes · SHA-256 `825b464350f7b1f3432c04a5ea4af00bbf6801e3e06792213e59bd553cb13bcb`. Its strokes sit on clear paper, which gives the same result over a tile as a screen blend. The live blend and masks pushed WebKit map steps past the 33.4 ms budget. The three other exports are empty paper and marginal leaves from [silverpoint](silverpoint.png). They never cover the grid with the sample map. Reproduce from this directory with ImageMagick 6 and cwebp.
+
+```sh
+out=../../../src/ui
+# Strokes are opaque, paper is clear, and the inner fades are part of the files.
+convert engravings.png -colorspace Gray -resize 384x384 cut.png
+convert -size 384x384 xc:white cut.png -alpha off -compose CopyOpacity -composite PNG32:cut.png
+cwebp -q 85 -m 6 -alpha_q 80 cut.png -o "$out/engravings.webp"
+side() { # name, crop, fade
+  convert \( -size "${2%%x*}x1" xc: -fx "$3" -scale "${2%%+*}!" \) \
+    \( silverpoint.png -crop "$2" +repage -colorspace Gray -level 9.8%,78.4% \) \
+    -compose Multiply -composite -alpha off cut.png
+  convert -size "${2%%+*}" xc:'#d4c8b4' cut.png -compose CopyOpacity -composite -resize 75% PNG32:cut.png
+  cwebp -q 85 -m 6 -alpha_q 60 cut.png -o "$out/$1.webp"
+}
+side ivy 448x940+0+0 'i/w<.64?1:(1-i/w)/.36'
+side seeds 410x810+1260+0 'i/w>.36?1:i/w/.36'
+rm cut.png
+cwebp -crop 40 270 320 320 -q 94 -m 6 silverpoint.png -o "$out/charcoal.webp"
+```
+
+Built-in ImageGen, opaque, 31 December 2026. No external input images. Final generation prompt follows.
+
+> A single perfectly square original game art sprite atlas made by a master engraver. Exact layout FOUR columns by FOUR rows of sixteen equally sized square cells touching side by side without margins, absolutely no borders and no gutters. Designed to be sliced. Pure monochrome, solid near black paper with beautifully distinct silver-white engraved strokes like old mountain cartography, densely hatched with selective broad gleaming cuts, just black and white no colour. Each square is one separate extremely clear, chunky pictorial map texture, reads at 24px. Fill each square almost to edges without crossing them. No perspective boxes, no grid lines, no isolated UI symbols, no text or lettering anywhere, no cartouches. View is high oblique carved terrain relief for an illuminated atlas, not a modern icon sheet. No humans, no roads, no gameplay hints, no labels or writing.
+> ROW ONE of 4 paintings, left to right: a dense stand of dark silver-edged pine trees; wind-swept sharply cut chalk bluff with long grass; a sharp crescent high sand dune and drifting sand striations; dense tuft of rushes growing in shimmering still water.
+> ROW TWO: deep cavern with stalagmites and angular calcite; quarry cut sheer blocky stone benches; shadowy spires of cypress trees with bare branches; broken jagged basalt hillside cooling lava fissures.
+> ROW THREE: jagged glacier crests in the wind; a solitary rugged crag in churning ocean foam; collapsed ancient fortress masonry and half of a tiny pointed vault; dark pine grove variation.
+> BOTTOM ROW all four very quiet sparse open flat terrain swatches. Only a few short delicate etched horizontal hatch marks, scattered tiny pebbles on black, grass tufts on black, wind swept sandy silver lines on black, soft ink crosshatching on black. No hills in bottom row. These are ground textures, mostly black. Keep every swatch and row precisely aligned in its own equal square, every square clean to cut apart. Stunning silverpoint illustrations on rich dense black paper.

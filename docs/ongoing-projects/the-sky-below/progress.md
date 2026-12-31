@@ -4,6 +4,30 @@
 
 ## Current checkpoint
 
+### 2.3–2.4 · Ownership, capacity and consequences
+
+Inventory now names the equipped hero in place of a misleading target selector. The preview compares the occupied slot with the proposed replacement. Kept gear can return to the stash. Every reward describes its effect before confirmation. [Review](evidence/replacement/rewardshot.webp), [held equipment](evidence/replacement/held.webp), [740 × 360](evidence/replacement/rewards-final.webp).
+
+On the first pass both engines showed the new reward area running off a short screen. The revised layout on `c4b2b906` passed 23 Chromium and 17 WebKit cases across equipment, stash, lessons, long labels, materials, lost progress, capacity, discard, revive, log, bestiary, records and return. The mock inventory, feat and run probes passed 9 cases on `2664c501` before the narrow hero-label tweak. The saved automatic pickup journey cleared a complete first floor on the initial implementation before the layout fix. No change to item rules. Crafting here means the existing materials, inventory and codex. No new recipe system. Remaining work is the renderer, regions, effects, final inventory and deployment.
+
+### 2.2 · Silverpoint exploration
+
+At `6de508cf` open Dungeon tutorial from the title and step east. [The lantern moved](evidence/replacement/silver.webp), four of sixteen known cells fell into memory, and [switching the art](evidence/replacement/legacy.webp) kept position and sight. [Former floor style](evidence/replacement/old-map.webp) on a different floor at 713d9685. A seam in the first paper export led to a softer margin and a single cover texture. The desktop, portrait and landscape selections passed 24 Chromium and 11 WebKit checks including real traversal, marker visibility, scouting, armed sites, loot capacity, materials, art failure, keyboard, touch, stairs and save restoration. The shared controls change is required. Next is the progression and result flow.
+
+### 2.1 · Shared controls and reading screens
+
+On `1350c2dc` the shared theme owns type, focus, disabled states, selection, radio controls and permanent-loss warnings. The battle dock only owns its layout and order marks. The two old webfonts, alternative menu download and unused queue class have no runtime consumers. Original masters and font licences remain. [Settings, account, standings and records](evidence/replacement/reading.webp) and [log, defeat, item and feat review](evidence/replacement/progression.webp) use fixtures with fake services.
+
+The 16 contrast and signal tests passed. The desktop inventory passed 14 cases before the unused asset removal, portrait and landscape passed 30 afterward (four profile exclusions across the inventory). The focused regression selection passed 21 Chromium and 17 WebKit checks. `npm run verify:pr` passed on 1350c2dc in 157 s. A 320 px capture revealed a split Continue at double text size. The spacing fix in `d6707216` keeps [the word intact](evidence/replacement/large-fixed.webp). [Forced colours](evidence/replacement/forced-fixed.webp) and Escape focus return were checked with Chromium. One landscape capture requested both paintings during the full interaction sequence. Six repeats requested only the correct pair. The test now measures initial requests after decode, before dialogs or full-page screenshots. Next is the real exploration map.
+
+### 1.2–1.4 · Ordinary battles
+
+[#1074](https://github.com/luminari-gurus/tactics-guru-v2/pull/1074) deployed. [Public root](evidence/replacement/live1-root.webp) on `c2157f43` loaded the doorway, New Game and Continue shared a run. Its standalone still showed the [old presentation](evidence/replacement/old-battle.webp) captured at baseline `713d9685`.
+
+On local preview `a62c2788`, follow the same root links. `?game=battle&entry=new` showed 18 reachable cells. Moving to (0,9) cost one and [advanced to command 3](evidence/replacement/test1-moved.webp) as on the public build. New Game and Continue shared a Graveyard run at `?game=dungeon`. Tutorial used `?game=dungeon&tutorial=1`. [Start encounter](evidence/replacement/runfight.webp) followed `?game=run&entry=new`. Bestiary practice returned without save or record writes. [Unadorned test map](evidence/replacement/other.webp) loaded neither landscape. No routing changes. One [ordinary battle](evidence/replacement/normalBattle.webp) on `1909745b` includes the final link contrast fix (silver, checked in Chromium).
+
+The homepage regression failed on the colour legend before the fix. Early assertions mistook the first preloaded portrait for the active one and expected rotation to keep an open menu. Both corrected. Focused Playwright runs passed Standalone restart with delayed arch (three Chromium and two WebKit profiles), Desert, raised destination under lost art, movement and shot, reduced motion and weather, controller changes and 640 × 240 Radial rotation, reopening and dismissal. Desktop-only and touch-only cases exclude other devices. Existing [combined danger/validity rendering](evidence/danger.png) still applies to the unchanged glyph body. `npm run verify:pr` passed on `a62c2788` in 159 s. The only subsequent runtime edit changed two dock colour variables. Server checks run again on the submitted head. Shared controls and exploration follow. Keep production and performance acceptance separate.
+
 ### 1.1 · The doorway
 
 Tested `ec814ab1` at the local preview root against [713d9685](evidence/replacement/old-menu.webp). [Landscape](evidence/replacement/menu1280.webp), [portrait](evidence/replacement/menu390.webp), [short landscape](evidence/replacement/menu844.webp), [saved](evidence/replacement/saved.webp) and [lost artwork](evidence/replacement/lost.webp). Removed the stepped composition. Each orientation requested one painting and the wordmark. Tab reached New Game, Escape cancelled replacement and returned focus, Continue resumed at `?game=dungeon`. Focused menu checks passed on Chromium (14) and WebKit (10) including touch, recovery and image failure. The battle link still showed the old caption at this revision. Next is normal battle entry.
