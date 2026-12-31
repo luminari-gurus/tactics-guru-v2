@@ -83,13 +83,35 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       await walkDungeon(page, 35, touch ? 'touch' : 'keyboard');
       await lost;
       await expect(page.locator('.dungeon-loot-status')).toContainText('Could not confirm profile materials');
+      // Model another tab signing out before the lost confirmation can be recovered.
+      // An empty guest inventory could accept the entire pile a second time.
+      const changeOwner = (signedIn: boolean) => page.evaluate(({ namespace, owner, signedIn, stashKey }) =>
+        new Promise<void>((resolve, reject) => {
+          if (!signedIn) localStorage.removeItem(stashKey);
+          const open = indexedDB.open('tactics-guru:accounts', 1);
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result, tx = db.transaction('sessions', 'readwrite');
+            tx.oncomplete = () => { db.close(); resolve(); };
+            tx.onabort = () => { db.close(); reject(tx.error); };
+            tx.objectStore('sessions').put(JSON.stringify(signedIn ?
+              { token: 'fixture.session.token', owner, expiresAt: Date.now() + 120_000 } : null), namespace);
+          };
+        }), { namespace, owner, signedIn, stashKey });
+      await changeOwner(false);
+      await page.reload();
+      await expectDungeonResumed(page);
+      await expect(page.locator('.dungeon-loot-status')).toContainText('Sign in as the dungeon owner');
+      expect((await dungeonSnapshot(page)).floors[0].nodes![0].materials[0].remaining).toBeGreaterThan(0);
+      expect(await page.evaluate(key => localStorage.getItem(key), stashKey)).toBeNull();
+      await changeOwner(true);
       await page.reload();
       await expectDungeonResumed(page);
       await expect.poll(async () => (await dungeonSnapshot(page)).floors[0].nodes![0].materials[0].remaining).toBe(0);
       const recovered = store.shops!.forSession(session, runId).recover()!;
       expect(recovered.commands.map(c => c.type)).toEqual(['walk', 'gather']);
       expect(recovered.balance.materials).toContainEqual({ materialId: 'material:wetlands-leech-oil', quantity: 1 });
-      expect(await page.evaluate(key => localStorage.getItem(key), stashKey)).toBe('untouched-signed-out-inventory');
+      expect(await page.evaluate(key => localStorage.getItem(key), stashKey)).toBeNull();
       return;
     }
     if (profile) {
