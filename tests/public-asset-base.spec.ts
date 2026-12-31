@@ -1,5 +1,5 @@
 import { expect, railTest as test } from './helpers/startupDiagnostics';
-import { battleTool } from './helpers/battlePolicy';
+import { battleTool, readSession } from './helpers/battlePolicy';
 import { walkDungeon } from './helpers/dungeonTraversal';
 
 const fixedSeedTest = test.extend({ pinDungeonSeed: 28 });
@@ -25,6 +25,12 @@ for (const backend of ['Web Audio', 'HTML5']) {
   await walkDungeon(page, undefined, test.info().project.use.hasTouch ? 'touch' : 'keyboard');
   await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
   expect(await voice!.evaluate(node => (node as HTMLAudioElement).paused && !node.isConnected)).toBe(true);
+  const theme = page.locator('#battle-controls audio');
+  await expect(page.locator('#battle-music-status')).toHaveText('Music playing');
+  // This Forest floor uses a named board with its own theme.
+  expect((await readSession(page)).state.mapId).toBe('map:forest_ruins');
+  await expect(theme).toHaveAttribute('src',new URL(baseURL!).pathname+'audio/themes/forest-ruins.mp3');
+  await expect(theme).toHaveJSProperty('paused',false);
   await expect.poll(() => page.evaluate(() => window.fitDiagnostics().battleAudio!.load)).toBe('ready');
   // HTML5 media needs its own gesture once loaded; Web Audio is already unlocked.
   if (backend === 'HTML5') await (await battleTool(page, '#battle-sound-retry')).click();
@@ -37,7 +43,7 @@ for (const backend of ['Web Audio', 'HTML5']) {
   await page.goto('./');
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await expect(page.getByRole('checkbox',{name:'Battle sound effects'})).toBeChecked();
-  await expect(page.getByRole('checkbox',{name:'Dungeon music'})).toBeChecked();
+  await expect(page.getByRole('checkbox',{name:'Music',exact:true})).toBeChecked();
 });
 }
 
@@ -46,6 +52,9 @@ test('menu public artwork and navigation respect the configured base',async({pag
  await page.goto('./');
  const image=page.getByRole('img',{name:'Tactics Guru'});await expect(image).toBeVisible();
  const base=new URL(baseURL!).pathname;
+ await page.getByRole('button',{name:'Play music',exact:true}).click();
+ await expect(page.locator('#menu-music-status')).toHaveText('Music playing');
+ await expect(page.locator('#main-menu audio')).toHaveAttribute('src',base+'audio/themes/menu.mp3');
  for(const image of await page.locator('#main-menu img').all()){
   expect(new URL(await image.getAttribute('src')??'',baseURL).pathname.startsWith(`${base}menu/`)).toBe(true);
   expect(await image.evaluate(node=>(node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);

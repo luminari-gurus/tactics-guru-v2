@@ -33,14 +33,36 @@ async function temporary(t) {
     } catch { /* Use the normal temp directory if shared memory is unavailable. */ }
   }
   directory ??= await create(tmpdir());
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  return directory;
+  // node:test runs after hooks in registration order. Release owners in reverse
+  // order instead, including on assertion failure, before unlinking a Windows WAL.
+  const resources = new Map();
+  t.after(async () => {
+    const errors = [];
+    for (const release of [...resources.values()].reverse()) {
+      try { await release(); } catch (error) { errors.push(error); }
+    }
+    try { await rm(directory, { recursive: true }); } catch (error) { errors.push(error); }
+    if (errors.length) throw new AggregateError(errors, 'Leaderboard fixture teardown failed');
+  });
+  return {
+    directory,
+    defer(release) { resources.set(release, release); },
+    own(handle) {
+      resources.set(handle, () => handle.close());
+      return handle;
+    },
+    close(handle) {
+      handle.close();
+      resources.delete(handle);
+    },
+  };
 }
 
 test('clean install pins identity, enforces owner and start key, rolls over, and preserves grace', async t => {
-  const database = join(await temporary(t), 'clean.sqlite');
+  const files = await temporary(t);
+  const database = join(files.directory, 'clean.sqlite');
   const board = { ...rankedDungeonV1, opensAt: 100, closesAt: 200, finishBy: 250 };
-  const initial = new LeaderboardStore(database);
+  const initial = files.own(new LeaderboardStore(database));
   const ada = initial.ensurePlayer('https://issuer.invalid', 'ada');
   assert.equal(initial.ensurePlayer('https://issuer.invalid', 'ada'), ada);
   const bryn = initial.ensurePlayer('https://other-issuer.invalid', 'ada');
@@ -66,14 +88,14 @@ test('clean install pins identity, enforces owner and start key, rolls over, and
   assert.deepEqual(initial.startAttempt(ada, 'click', () => 200), first);
   assert.deepEqual(initial.startAttempt(ada, 'new', () => 200).ruleset, nextBoard);
   assert.equal(initial.canFinish(ada, first.runId, 249), true);
-  initial.close();
+  files.close(initial);
 
-  const restarted = new LeaderboardStore(database);
+  const restarted = files.own(new LeaderboardStore(database));
   assert.deepEqual(restarted.startAttempt(ada, 'click', () => 400), first);
   assert.deepEqual({ ...restarted.counts() }, { profiles: 2, rulesets: 2, attempts: 3 });
-  restarted.close();
+  files.close(restarted);
 
-  const sql = new DatabaseSync(database);
+  const sql = files.own(new DatabaseSync(database));
   try {
     assert.equal(sql.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
     assert.equal(sql.prepare('PRAGMA user_version').get().user_version, leaderboardMigrations.length);
@@ -84,19 +106,20 @@ test('clean install pins identity, enforces owner and start key, rolls over, and
     assert.throws(() => sql.exec('UPDATE rulesets SET rng_version = 2'), /immutable/);
     sql.exec("UPDATE ranked_attempts SET status = 'abandoned'");
   } finally {
-    sql.close();
+    files.close(sql);
   }
 
-  const closedAttempts = new LeaderboardStore(database);
+  const closedAttempts = files.own(new LeaderboardStore(database));
   assert.equal(closedAttempts.canFinish(ada, first.runId, 249), false);
-  closedAttempts.close();
+  files.close(closedAttempts);
 });
 
 test('an explicit early rollover changes only new admissions and survives restart', async t => {
-  const database = join(await temporary(t), 'rollover.sqlite');
+  const files = await temporary(t);
+  const database = join(files.directory, 'rollover.sqlite');
   const v1 = { ...rankedDungeonV1, opensAt: 100, closesAt: 400, finishBy: 450 };
   const v2 = { ...rankedDungeonV2, opensAt: 200, closesAt: 350, finishBy: 380 };
-  const store = new LeaderboardStore(database);
+  const store = files.own(new LeaderboardStore(database));
   const player = store.ensurePlayer('issuer', 'subject');
   store.publishRuleset(v1);
   const original = store.startAttempt(player, 'original', () => 150);
@@ -111,25 +134,24 @@ test('an explicit early rollover changes only new admissions and survives restar
   assert.equal(store.canFinish(player, original.runId, 450), false);
   assert.equal(store.standings.publicBoard(201).ruleset.id, v2.id);
   assert.equal(store.standings.publicBoard(201, v1.id).ruleset.id, v1.id);
-  store.close();
-  const sql = new DatabaseSync(database);
+  files.close(store);
+  const sql = files.own(new DatabaseSync(database));
   try {
     const insert = sql.prepare('INSERT INTO ranked_admission_rollovers (predecessor_id, successor_id) VALUES (?, ?)');
     assert.throws(() => insert.run(v1.id, v2.id), /Published admission rollover is immutable/);
     assert.throws(() => insert.run('another-predecessor', v2.id), /Published admission rollover is immutable/);
   } finally {
-    sql.close();
+    files.close(sql);
   }
-  const restarted = new LeaderboardStore(database);
-  t.after(() => restarted.close());
+  const restarted = files.own(new LeaderboardStore(database));
   restarted.publishRuleset(v2);
   assert.deepEqual(restarted.getAttempt(player, original.runId), original);
   assert.equal(restarted.startAttempt(player, 'restart', () => 300).ruleset.id, v2.id);
 });
 
 test('a conflicting rollover does not shorten its predecessor', async t => {
-  const store = new LeaderboardStore(join(await temporary(t), 'conflict.sqlite'));
-  t.after(() => store.close());
+  const files = await temporary(t);
+  const store = files.own(new LeaderboardStore(join(files.directory, 'conflict.sqlite')));
   const v1 = { ...rankedDungeonV1, opensAt: 100, closesAt: 300, finishBy: 380 };
   const v2 = { ...rankedDungeonV2, opensAt: 200, closesAt: 500, finishBy: 600 };
   store.publishRuleset(v1);
@@ -141,8 +163,9 @@ test('a conflicting rollover does not shorten its predecessor', async t => {
 });
 
 test('migration CLI publishes a successor from environment without changing issued v1 pins', async t => {
-  const database = join(await temporary(t), 'prior-schema.sqlite');
-  const previous = new DatabaseSync(database);
+  const files = await temporary(t);
+  const database = join(files.directory, 'prior-schema.sqlite');
+  const previous = files.own(new DatabaseSync(database));
   // Commit the historical fixture once before the real migration opens it.
   previous.exec('BEGIN');
   for (const migration of leaderboardMigrations.slice(0, 8)) previous.exec(migration);
@@ -155,7 +178,7 @@ test('migration CLI publishes a successor from environment without changing issu
   previous.exec(`INSERT INTO player_profiles (id, issuer, subject, created_at) VALUES ('player', 'issuer', 'subject', 1000);
     INSERT INTO ranked_attempts VALUES ('first', 'player', 'old-key', 'ranked-dungeon-v1', 42, 'open', 2000, NULL);`);
   previous.exec('COMMIT');
-  previous.close();
+  files.close(previous);
   const env = {
     ...process.env, LEADERBOARD_DB_PATH: database, LEADERBOARD_BOARD_RULESET: rankedDungeonV2.id,
     LEADERBOARD_BOARD_SUCCESSOR_OF: rankedDungeonV1.id,
@@ -166,8 +189,7 @@ test('migration CLI publishes a successor from environment without changing issu
   await assert.rejects(command(process.execPath, [entry, 'migrate'], { env }), /precede an issued attempt/);
   env.LEADERBOARD_BOARD_OPENS_AT = '1970-01-01T00:00:03Z';
   await command(process.execPath, [entry, 'migrate'], { env });
-  const store = new LeaderboardStore(database);
-  t.after(() => store.close());
+  const store = files.own(new LeaderboardStore(database));
   const saved = store.startAttempt('player', 'old-key', () => 3000);
   assert.equal(saved.runId, 'first');
   assert.equal(saved.seed, 42);
@@ -177,8 +199,9 @@ test('migration CLI publishes a successor from environment without changing issu
 });
 
 test('ranked-dungeon-v3 pins crafting in the ruleset row and keeps v2 rows crafting-free', async t => {
-  const database = join(await temporary(t), 'crafting.sqlite');
-  const previous = new DatabaseSync(database);
+  const files = await temporary(t);
+  const database = join(files.directory, 'crafting.sqlite');
+  const previous = files.own(new DatabaseSync(database));
   const craftingMigration = 9; // Schema immediately before v3 added material and gathering pins.
   for (const migration of leaderboardMigrations.slice(0, craftingMigration)) previous.exec(migration);
   previous.exec(`PRAGMA user_version = ${craftingMigration}`);
@@ -187,7 +210,7 @@ test('ranked-dungeon-v3 pins crafting in the ruleset row and keeps v2 rows craft
     rankedDungeonV2.rulesVersion, rankedDungeonV2.rngVersion, rankedDungeonV2.contentVersion,
     rankedDungeonV2.scoringVersion, 1000, 4000, 6000,
   );
-  previous.close();
+  files.close(previous);
   const env = {
     ...process.env, LEADERBOARD_DB_PATH: database, LEADERBOARD_BOARD_RULESET: rankedDungeonV3.id,
     LEADERBOARD_BOARD_SUCCESSOR_OF: rankedDungeonV2.id,
@@ -196,8 +219,7 @@ test('ranked-dungeon-v3 pins crafting in the ruleset row and keeps v2 rows craft
     LEADERBOARD_BOARD_FINISH_BY: '1970-01-01T00:00:09Z',
   };
   await command(process.execPath, [entry, 'migrate'], { env });
-  const store = new LeaderboardStore(database);
-  t.after(() => store.close());
+  const store = files.own(new LeaderboardStore(database));
   const player = store.ensurePlayer('issuer', 'subject');
   const before = store.startAttempt(player, 'before', () => 2000);
   assert.deepEqual(before.ruleset, { ...rankedDungeonV2, opensAt: 1000, closesAt: 4000, finishBy: 6000 });
@@ -207,7 +229,7 @@ test('ranked-dungeon-v3 pins crafting in the ruleset row and keeps v2 rows craft
   const { materialLoot: _, ...unpinned } = after.ruleset;
   assert.throws(() => store.publishRuleset(unpinned), /immutable/);
   assert.throws(() => store.publishRuleset({ ...before.ruleset, gathering: rankedDungeonV3.gathering }), /immutable/);
-  const sql = new DatabaseSync(database);
+  const sql = files.own(new DatabaseSync(database));
   try {
     assert.deepEqual({ ...sql.prepare('SELECT material_loot, gathering FROM rulesets WHERE id = ?').get(rankedDungeonV2.id) },
       { material_loot: null, gathering: null });
@@ -215,13 +237,14 @@ test('ranked-dungeon-v3 pins crafting in the ruleset row and keeps v2 rows craft
       content_version, scoring_version, material_loot, gathering, opens_at, closes_at, finish_by)
       VALUES ('broken', 'p', 1, 1, 1, 'c', 's', NULL, 'gathering-v1', 9000, 9001, 9002)`).run(), /CHECK/);
   } finally {
-    sql.close();
+    files.close(sql);
   }
 });
 
 test('upgrades schema 5 with verified results and rejects opening a future schema', async t => {
-  const database = join(await temporary(t), 'upgrade.sqlite');
-  const old = new DatabaseSync(database);
+  const files = await temporary(t);
+  const database = join(files.directory, 'upgrade.sqlite');
+  const old = files.own(new DatabaseSync(database));
   old.exec('BEGIN');
   for (const migration of leaderboardMigrations.slice(0, 5)) old.exec(migration);
   old.exec(`PRAGMA user_version = 5;
@@ -232,9 +255,9 @@ test('upgrades schema 5 with verified results and rejects opening a future schem
     INSERT INTO ranked_finish_jobs (run_id, digest, received_at, status) VALUES ('prior-run', 'replay-digest', 150, 'verified');
     INSERT INTO ranked_results VALUES ('prior-run', 'prior-owner', 'prior-board', 1, 3, 151, 'state-digest');`);
   old.exec('COMMIT');
-  old.close();
+  files.close(old);
 
-  const upgraded = new LeaderboardStore(database);
+  const upgraded = files.own(new LeaderboardStore(database));
   assert.equal(upgraded.ensurePlayer('issuer', 'subject'), 'prior-owner');
   assert.equal(upgraded.getPlayer('issuer', 'subject').alias, 'Test');
   assert.equal(upgraded.standings.personal('prior-owner', 130).recent[0].alias, 'Test');
@@ -246,19 +269,19 @@ test('upgrades schema 5 with verified results and rejects opening a future schem
   const attempt = upgraded.startAttempt('prior-owner', 'old-profile', () => 123);
   assert.equal(attempt.ruleset.id, 'prior-board');
   assert.deepEqual({ ...upgraded.counts() }, { profiles: 1, rulesets: 1, attempts: 2 });
-  upgraded.close();
+  files.close(upgraded);
 
-  const sql = new DatabaseSync(database);
+  const sql = files.own(new DatabaseSync(database));
   assert.equal(sql.prepare('SELECT alias FROM player_profiles WHERE id = ?').get('prior-owner').alias, 'Test');
   sql.exec('PRAGMA user_version = 999');
-  sql.close();
+  files.close(sql);
   assert.throws(() => new LeaderboardStore(database), /schema is unsupported/);
 });
 
 test('standings and personal rank agree on shared ranks, equal bests, limits and eligibility', async t => {
-  const filename = join(await temporary(t), 'standings.sqlite');
-  const store = new LeaderboardStore(filename);
-  t.after(() => store.close());
+  const files = await temporary(t);
+  const filename = join(files.directory, 'standings.sqlite');
+  const store = files.own(new LeaderboardStore(filename));
   const ruleset = { ...rankedDungeonV1, opensAt: 100, closesAt: 10_000, finishBy: 11_000 };
   const oldRuleset = { ...ruleset, id: 'old', opensAt: 10, closesAt: 100, finishBy: 250 };
   const nextRuleset = { ...ruleset, id: 'next', opensAt: 10_000, closesAt: 20_000, finishBy: 21_000 };
@@ -363,39 +386,41 @@ test('standings and personal rank agree on shared ranks, equal bests, limits and
 });
 
 test('migration preserves deletion markers from schema 6', async t => {
-  const filename = join(await temporary(t), 'deleted-profiles.sqlite');
+  const files = await temporary(t);
+  const filename = join(files.directory, 'deleted-profiles.sqlite');
   const issuer = 'https://deletion-migration.invalid';
   const subject = 'removed-profile';
   const digest = createHash('sha256').update(JSON.stringify([issuer, subject])).digest('hex');
-  const sql = new DatabaseSync(filename);
+  const sql = files.own(new DatabaseSync(filename));
   sql.exec('BEGIN');
   for (const migration of leaderboardMigrations.slice(0, 6)) sql.exec(migration);
   sql.exec('PRAGMA user_version = 6');
   sql.prepare("INSERT INTO player_profiles (id, issuer, subject, created_at, deleted_at) VALUES (?, 'deleted', ?, 1, 2)")
     .run(randomUUID(), digest);
   sql.exec('COMMIT');
-  sql.close();
+  files.close(sql);
 
-  const upgraded = new LeaderboardStore(filename);
+  const upgraded = files.own(new LeaderboardStore(filename));
   try {
     assert.equal(upgraded.ensurePlayer(issuer, subject), undefined);
     assert.deepEqual(upgraded.playerDeletions().map(marker => ({ ...marker })), [{ digest, deletedAt: 2 }]);
-  } finally { upgraded.close(); }
+  } finally { files.close(upgraded); }
 });
 
 test('restore reapplies deletions for identities created before and after the snapshot', async t => {
-  const directory = await temporary(t);
+  const files = await temporary(t);
+  const { directory } = files;
   const live = join(directory, 'live.sqlite');
   const snapshot = join(directory, 'restore.sqlite');
   const issuer = 'https://deletion-recovery.invalid';
-  const store = new LeaderboardStore(live);
+  const store = files.own(new LeaderboardStore(live));
   const existing = store.ensurePlayer(issuer, 'before-snapshot');
   store.setAlias(existing, 'Dawn Blade', 'dawn blade');
   await command(process.execPath, [entry, 'backup', snapshot], { env: { LEADERBOARD_DB_PATH: live } });
   const addedLater = store.ensurePlayer(issuer, 'after-snapshot');
   const first = store.deletePlayer(existing);
   const second = store.deletePlayer(addedLater);
-  store.close();
+  files.close(store);
 
   const { stdout } = await command(process.execPath, [entry, 'moderate', 'export-deletions'],
     { env: { LEADERBOARD_DB_PATH: live } });
@@ -407,7 +432,7 @@ test('restore reapplies deletions for identities created before and after the sn
     const result = restore();
     assert.equal(result.status, 0, result.stderr);
   }
-  const recovered = new LeaderboardStore(snapshot);
+  const recovered = files.own(new LeaderboardStore(snapshot));
   try {
     for (const subject of ['before-snapshot', 'after-snapshot']) {
       assert.equal(recovered.getPlayer(issuer, subject), undefined);
@@ -415,10 +440,10 @@ test('restore reapplies deletions for identities created before and after the sn
     }
     const eligible = recovered.ensurePlayer(issuer, 'another-profile');
     assert.equal(recovered.setAlias(eligible, 'Dawn Blade', 'dawn blade').alias, 'Dawn Blade');
-  } finally { recovered.close(); }
+  } finally { files.close(recovered); }
 });
 
-async function startIdentityProvider(t, tls) {
+async function startIdentityProvider(files, tls) {
   const key = randomBytes(32);
   const apikey = 'sb_publishable_local_fixture';
   const users = new Map();
@@ -451,7 +476,7 @@ async function startIdentityProvider(t, tls) {
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  files.defer(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
   return {
     issuer: issuer(),
     env: { LEADERBOARD_SUPABASE_URL: new URL(issuer()).origin, LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: apikey },
@@ -470,11 +495,37 @@ async function startIdentityProvider(t, tls) {
   };
 }
 
-async function startApi(environment) {
-  const child = spawn(process.execPath, [entry, 'api'], { env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
-  let stderr = '';
-  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+// Windows child.kill forcibly terminates Node. Relay a shutdown request to
+// the same SIGTERM handler in the child so both platforms must exit cleanly.
+function startService(command, env, stderr) {
+  const windows = process.platform === 'win32';
+  const relay = "process.once('message', () => process.emit('SIGTERM')); process.channel.unref();";
+  const args = windows ? ['--import', 'data:text/javascript,' + encodeURIComponent(relay)] : [];
+  const stdio = ['ignore', 'pipe', stderr];
+  if (windows) stdio.push('ipc');
+  const child = spawn(process.execPath, [...args, entry, command], { env, stdio });
+  let diagnostics = '';
+  child.stderr?.setEncoding('utf8').on('data', chunk => { diagnostics += chunk; });
   const exited = once(child, 'exit');
+  // Both services announce startup on stdout. In particular the queue worker
+  // installs SIGTERM before that first write, after asynchronous setup.
+  const started = once(child.stdout, 'data');
+  let stopping;
+  const stop = () => stopping ??= (async () => {
+    await Promise.race([started, exited]);
+    if (child.exitCode === null && child.signalCode === null) {
+      if (windows) child.send('stop');
+      else child.kill('SIGTERM');
+    }
+    const [code, signal] = await exited;
+    assert.equal(code, 0, diagnostics || signal || undefined);
+  })();
+  return { child, exited, stop, diagnostics: () => diagnostics };
+}
+
+async function startApi(files, environment) {
+  const { child, exited, stop, diagnostics } = startService('api', environment, 'pipe');
+  files.defer(stop);
   let stdout = '';
   const port = await Promise.race([
     new Promise(resolve => child.stdout.setEncoding('utf8').on('data', chunk => {
@@ -482,35 +533,50 @@ async function startApi(environment) {
       const match = /listening on port (\d+)/.exec(stdout);
       if (match) resolve(match[1]);
     })),
-    exited.then(() => { throw new Error(`API exited during startup: ${stderr}`); }),
+    exited.then(() => { throw new Error(`API exited during startup: ${diagnostics()}`); }),
   ]);
   return {
     origin: `http://127.0.0.1:${port}`,
     fetch: (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init),
-    stop: async () => {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-      const [code, signal] = await exited;
-      assert.equal(code, 0, stderr || signal);
-    },
+    stop,
   };
 }
 
+test('an immediate teardown waits for the replay queue worker to handle shutdown', async t => {
+  const files = await temporary(t);
+  const token = join(files.directory, 'worker.token');
+  const key = join(files.directory, 'checkpoint.key');
+  await writeFile(token, randomBytes(32).toString('base64url'), { mode: 0o600 });
+  await writeFile(key, randomBytes(32), { mode: 0o600 });
+  const api = await startApi(files, {
+    LEADERBOARD_DB_PATH: join(files.directory, 'early-stop.sqlite'),
+    LEADERBOARD_HOST: '127.0.0.1', LEADERBOARD_PORT: '0', LEADERBOARD_WORKER_TOKEN_FILE: token,
+  });
+  const { child, stop } = startService('replay-queue-worker', {
+    LEADERBOARD_WORKER_API_URL: api.origin, LEADERBOARD_WORKER_TOKEN_FILE: token,
+    LEADERBOARD_CHECKPOINT_KEY_FILE: key,
+  }, 'pipe');
+  files.defer(stop);
+  // A lost shutdown message must fail this test instead of hanging its after hook.
+  const guard = setTimeout(() => child.kill('SIGKILL'), 10_000);
+  try { await stop(); } finally { clearTimeout(guard); }
+});
+
 test('worker completion applies the attempt’s pinned battle-win limit', async t => {
-  const directory = await temporary(t);
+  const files = await temporary(t);
+  const { directory } = files;
   const filename = join(directory, 'limits.sqlite');
   const workerSecret = randomBytes(32).toString('base64url');
   const tokenFile = join(directory, 'worker.token');
   await writeFile(tokenFile, workerSecret, { mode: 0o600 });
-  const store = new LeaderboardStore(filename);
-  t.after(() => store.close());
+  const store = files.own(new LeaderboardStore(filename));
   const now = Date.now();
   const rollover = now - 1000;
   store.publishRuleset({ ...rankedDungeonV1, opensAt: 0, closesAt: rollover, finishBy: now + 60_000 });
   store.publishRuleset({ ...rankedDungeonV2, opensAt: rollover, closesAt: now + 30_000, finishBy: now + 60_000 });
   const player = store.ensurePlayer('https://issuer.invalid', 'score-limits');
-  const api = await startApi({ LEADERBOARD_DB_PATH: filename, LEADERBOARD_HOST: '127.0.0.1',
+  const api = await startApi(files, { LEADERBOARD_DB_PATH: filename, LEADERBOARD_HOST: '127.0.0.1',
     LEADERBOARD_PORT: '0', LEADERBOARD_WORKER_TOKEN_FILE: tokenFile });
-  t.after(api.stop);
 
   for (const [pin, createdAt, rejectedWins, acceptedWins] of [
     [rankedDungeonV1, rollover - 1, 97, 96],
@@ -539,14 +605,15 @@ test('worker completion applies the attempt’s pinned battle-win limit', async 
 });
 
 test('historical restore preserves revocations and deletions while requiring fresh access tokens', async t => {
-  const directory = await temporary(t);
+  const files = await temporary(t);
+  const { directory } = files;
   const live = join(directory, 'live.sqlite');
   const snapshot = join(directory, 'restore.sqlite');
   const certPath = join(directory, 'provider.pem');
   const keyPath = join(directory, 'provider.key');
   await command('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
     '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', keyPath, '-out', certPath]);
-  const provider = await startIdentityProvider(t, { key: await readFile(keyPath), cert: await readFile(certPath) });
+  const provider = await startIdentityProvider(files, { key: await readFile(keyPath), cert: await readFile(certPath) });
   const retainedSubject = randomUUID();
   const deletedSubject = randomUUID();
   provider.addUser(retainedSubject, 'retained@example.invalid');
@@ -557,8 +624,7 @@ test('historical restore preserves revocations and deletions while requiring fre
   const deleted = provider.token(deletedSubject, { iat: cutoff - 1 });
   const env = { ...provider.env, LEADERBOARD_DB_PATH: live, LEADERBOARD_HOST: '127.0.0.1',
     LEADERBOARD_PORT: '0', NODE_EXTRA_CA_CERTS: certPath };
-  const source = await startApi(env);
-  t.after(source.stop);
+  const source = await startApi(files, env);
   const session = '/leaderboard/account/session';
   const profile = '/leaderboard/account/profile';
   const request = (api, path, method, token) => api.fetch(path, {
@@ -587,8 +653,7 @@ test('historical restore preserves revocations and deletions while requiring fre
     process.execPath, [entry, 'moderate', 'export-session-revocations'], { env: restoreEnv },
   );
   assert.deepEqual(JSON.parse(recoveredRevocations), [{ issuer: provider.issuer, sessionId: signedOutSession }]);
-  const recovered = await startApi(restoreEnv);
-  t.after(recovered.stop);
+  const recovered = await startApi(files, restoreEnv);
 
   assert.equal((await request(recovered, session, 'POST', old)).status, 401);
   assert.equal((await request(recovered, session, 'POST', provider.token(retainedSubject, { iat: cutoff }))).status, 401);
@@ -602,7 +667,8 @@ test('historical restore preserves revocations and deletions while requiring fre
 });
 
 test('API stays online during backup and returns identical rows and identities after isolated restore and restart', { timeout: 30_000 }, async t => {
-  const directory = await temporary(t);
+  const files = await temporary(t);
+  const { directory } = files;
   const source = join(directory, 'source.sqlite');
   const key = join(directory, 'staging.token');
   const snapshot = join(directory, 'snapshot.sqlite');
@@ -615,8 +681,7 @@ test('API stays online during backup and returns identical rows and identities a
     LEADERBOARD_HOST: '127.0.0.1', LEADERBOARD_PORT: '0',
     LEADERBOARD_BOARD_OPENS_AT: '2000-01-01T00:00:00Z', LEADERBOARD_BOARD_CLOSES_AT: '2099-01-01T00:00:00Z',
     LEADERBOARD_BOARD_FINISH_BY: '2099-01-08T00:00:00Z' };
-  const api = await startApi(env);
-  t.after(api.stop);
+  const api = await startApi(files, env);
   const health = '/leaderboard/healthz';
   const collector = '/internal/staging/counts';
   const fixtures = '/internal/staging/fixtures';
@@ -666,8 +731,7 @@ test('API stays online during backup and returns identical rows and identities a
 
   const restoreEnv = { ...env, LEADERBOARD_DB_PATH: fresh };
   await command(process.execPath, [entry, 'migrate'], { env: restoreEnv });
-  const restored = await startApi(restoreEnv);
-  t.after(restored.stop);
+  const restored = await startApi(files, restoreEnv);
   const checkRestore = async server => {
     assert.deepEqual(await read(server, collector), counts);
     for (const attempt of attempts) {
@@ -676,28 +740,27 @@ test('API stays online during backup and returns identical rows and identities a
   };
   await checkRestore(restored);
   await restored.stop();
-  const restarted = await startApi({ ...env, LEADERBOARD_DB_PATH: fresh });
-  t.after(restarted.stop);
+  const restarted = await startApi(files, { ...env, LEADERBOARD_DB_PATH: fresh });
   await checkRestore(restarted);
 
-  const production = await startApi({ ...env, LEADERBOARD_DB_PATH: join(directory, 'empty-production.sqlite'),
+  const production = await startApi(files, { ...env, LEADERBOARD_DB_PATH: join(directory, 'empty-production.sqlite'),
     LEADERBOARD_MODE: 'production', LEADERBOARD_STAGING_TOKEN_FILE: '',
     LEADERBOARD_BOARD_OPENS_AT: '', LEADERBOARD_BOARD_CLOSES_AT: '', LEADERBOARD_BOARD_FINISH_BY: '' });
-  t.after(production.stop);
   assert.equal((await production.fetch(health)).status, 200);
   assert.equal((await production.fetch(collector, { headers })).status, 404);
   assert.equal((await production.fetch('/leaderboard/account/session', { method: 'POST', headers })).status, 404);
 });
 
 test('account API verifies provider sessions, arbitrates aliases and scopes private attempts to the session', { timeout: 30_000 }, async t => {
-  const directory = await temporary(t);
+  const files = await temporary(t);
+  const { directory } = files;
   const keyPath = join(directory, 'provider.key');
   const certPath = join(directory, 'provider.pem');
   await command('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
     '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', keyPath, '-out', certPath]);
   const tls = { key: await readFile(keyPath), cert: await readFile(certPath) };
-  const provider = await startIdentityProvider(t, tls);
-  const otherProvider = await startIdentityProvider(t, tls);
+  const provider = await startIdentityProvider(files, tls);
+  const otherProvider = await startIdentityProvider(files, tls);
   const subject = randomUUID();
   const otherSubject = randomUUID();
   const sessionId = randomUUID();
@@ -715,8 +778,7 @@ test('account API verifies provider sessions, arbitrates aliases and scopes priv
   const env = { LEADERBOARD_DB_PATH: filename, LEADERBOARD_HOST: '127.0.0.1', LEADERBOARD_PORT: '0',
     LEADERBOARD_ALLOWED_ORIGINS: origin, NODE_EXTRA_CA_CERTS: certPath, LEADERBOARD_ADMISSIONS: 'open' };
   const launch = async identityProvider => {
-    const api = await startApi({ ...env, ...identityProvider.env });
-    t.after(api.stop);
+    const api = await startApi(files, { ...env, ...identityProvider.env });
     return api;
   };
   const firstApi = await launch(provider);
@@ -788,18 +850,18 @@ test('account API verifies provider sessions, arbitrates aliases and scopes priv
   assert.deepEqual(await json(racingClaims[firstWon ? 1 : 0], 409), { error: 'aliasTaken' });
   assert.equal((await json(await claim(concurrentApi, winner, savedAlias))).alias, savedAlias);
 
-  const store = new LeaderboardStore(filename);
+  const store = files.own(new LeaderboardStore(filename));
   assert.equal(store.counts().profiles, 3);
   store.publishRuleset({ ...rankedDungeonV1, id: 'expired-fixture', opensAt: 100, closesAt: 200, finishBy: 250 });
   const firstRun = store.startAttempt(firstProfile.id, 'same-device-key', () => 123);
   const secondRun = store.startAttempt(secondProfile.id, 'same-device-key', () => 123);
-  store.close();
-  const sql = new DatabaseSync(filename);
+  files.close(store);
+  const sql = files.own(new DatabaseSync(filename));
   try {
     assert.throws(() => sql.prepare('UPDATE player_profiles SET alias = ?, alias_key = ? WHERE id = ?')
       .run('DAWN BLADE', 'dawn blade', otherIssuerProfile.id), /UNIQUE/);
   } finally {
-    sql.close();
+    files.close(sql);
   }
   assert.deepEqual(await json(await request(firstApi, privateAttempt(firstRun.runId), first)), firstRun);
   assert.deepEqual(await json(await request(firstApi, privateAttempt(firstRun.runId), firstOtherBrowser)), firstRun);
@@ -834,9 +896,9 @@ test('account API verifies provider sessions, arbitrates aliases and scopes priv
   const recover = (api, token, startKey) => request(api, collection + '/recover', token, 'POST', jsonHeaders, JSON.stringify({ startKey }));
   assert.deepEqual(await json(await start(restarted, firstOtherBrowser, 'ranked-start'), 409), { error: 'noOpenRuleset' });
   const currentBoard = { ...rankedDungeonV1, opensAt: Date.now() - 1000, closesAt: Date.now() + 60_000, finishBy: Date.now() + 120_000 };
-  const publisher = new LeaderboardStore(filename);
+  const publisher = files.own(new LeaderboardStore(filename));
   publisher.publishRuleset(currentBoard);
-  publisher.close();
+  files.close(publisher);
   assert.deepEqual(await json(await start(restarted, firstOtherBrowser, 'same-device-key'), 409), { error: 'attemptExpired' });
   assert.deepEqual(await json(await recover(restarted, firstOtherBrowser, 'same-device-key'), 409), { error: 'attemptExpired' });
   assert.deepEqual(await json(await recover(restarted, firstOtherBrowser, 'ranked-start'), 404), { error: 'rankedStartNotFound' });
@@ -871,7 +933,8 @@ test('account API verifies provider sessions, arbitrates aliases and scopes priv
 });
 
 test('bundled replay-worker command handles one bounded job without a database', { timeout: 20_000 }, async t => {
-  const directory = await temporary(t);
+  const files = await temporary(t);
+  const { directory } = files;
   const key = join(directory, 'checkpoint.key');
   await writeFile(key, Buffer.alloc(32, 8), { mode: 0o600 });
   const fixture = await readFile(new URL('../fixtures/replays/ranked-dungeon-v1.json', import.meta.url), 'utf8');
@@ -903,13 +966,14 @@ for (const [pin, fixtureName] of [
 }
 
 async function verifyDurableFinishes(t, pin, fixtureName) {
-  const directory = await temporary(t);
+  const files = await temporary(t);
+  const { directory } = files;
   const filename = join(directory, 'finishes.sqlite');
   const keyPath = join(directory, 'provider.key');
   const certPath = join(directory, 'provider.pem');
   await command('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
     '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', keyPath, '-out', certPath]);
-  const provider = await startIdentityProvider(t, { key: await readFile(keyPath), cert: await readFile(certPath) });
+  const provider = await startIdentityProvider(files, { key: await readFile(keyPath), cert: await readFile(certPath) });
   const subject = randomUUID();
   const other = randomUUID();
   provider.addUser(subject, 'first@example.invalid');
@@ -923,7 +987,7 @@ async function verifyDurableFinishes(t, pin, fixtureName) {
   const env = { ...provider.env, LEADERBOARD_DB_PATH: filename, LEADERBOARD_HOST: '127.0.0.1', LEADERBOARD_PORT: '0',
     NODE_EXTRA_CA_CERTS: certPath, LEADERBOARD_WORKER_TOKEN_FILE: tokenFile,
     LEADERBOARD_MODE: 'staging', LEADERBOARD_STAGING_TOKEN_FILE: tokenFile };
-  const launch = async overrides => { const current = await startApi({ ...env, ...overrides }); t.after(current.stop); return current; };
+  const launch = overrides => startApi(files, { ...env, ...overrides });
   const fixture = JSON.parse(await readFile(new URL(`../fixtures/replays/${fixtureName}.json`, import.meta.url), 'utf8'));
   const { expected, ...input } = fixture;
   if (pin === playerFeatPins) {
@@ -935,7 +999,7 @@ async function verifyDurableFinishes(t, pin, fixtureName) {
   }
   const runId = randomUUID(), inFlight = randomUUID(), abandoned = randomUUID(), replaced = randomUUID(), invalid = randomUUID();
   const now = Date.now();
-  const store = new LeaderboardStore(filename);
+  const store = files.own(new LeaderboardStore(filename));
   const player = store.ensurePlayer(provider.issuer, subject);
   const bystander = store.ensurePlayer(provider.issuer, other);
   store.setAlias(player, 'Dawn Blade', 'dawn blade');
@@ -946,10 +1010,9 @@ async function verifyDurableFinishes(t, pin, fixtureName) {
     LEADERBOARD_BOARD_OPENS_AT: utc(now - 1000), LEADERBOARD_BOARD_CLOSES_AT: utc(now + 120_000),
     LEADERBOARD_BOARD_FINISH_BY: utc(now + 180_000) };
   store.publishRuleset({ ...rankedDungeonV1, id: 'future-board', opensAt: now + 120_000, closesAt: now + 240_000, finishBy: now + 300_000 });
-  store.close();
+  files.close(store);
   await command(process.execPath, [entry, 'migrate'], { env: boardEnv });
-  const sql = new DatabaseSync(filename);
-  t.after(() => sql.close());
+  const sql = files.own(new DatabaseSync(filename));
   for (const id of [runId, abandoned, replaced, invalid]) {
     sql.prepare(`INSERT INTO ranked_attempts VALUES (?, ?, ?, ?, ?, 'open', ?, 'Dawn Blade')`).run(id, player, id, input.rulesetId, input.seed, now);
   }
@@ -1056,10 +1119,11 @@ async function verifyDurableFinishes(t, pin, fixtureName) {
   }
   const illegal = JSON.stringify({ ...input, runId: invalid, inputs: [] });
   assert.equal((await submit(invalid, illegal)).status, 202);
-  const worker = spawn(process.execPath, [entry, 'replay-queue-worker'], {
-    env: { LEADERBOARD_WORKER_API_URL: api.origin, LEADERBOARD_WORKER_TOKEN_FILE: tokenFile,
-      LEADERBOARD_CHECKPOINT_KEY_FILE: checkpointKey, LEADERBOARD_LOG_VERIFIER_METRICS: '1' }, stdio: ['ignore', 'pipe', 'inherit'],
-  });
+  const { child: worker, stop } = startService('replay-queue-worker', {
+    LEADERBOARD_WORKER_API_URL: api.origin, LEADERBOARD_WORKER_TOKEN_FILE: tokenFile,
+    LEADERBOARD_CHECKPOINT_KEY_FILE: checkpointKey, LEADERBOARD_LOG_VERIFIER_METRICS: '1',
+  }, 'inherit');
+  files.defer(stop);
   const slices = [];
   let workerLog = '';
   worker.stdout.setEncoding('utf8').on('data', chunk => {
@@ -1068,8 +1132,6 @@ async function verifyDurableFinishes(t, pin, fixtureName) {
     workerLog = lines.pop();
     for (const line of lines) if (line.startsWith('{')) slices.push(JSON.parse(line));
   });
-  const done = once(worker, 'exit');
-  t.after(async () => { worker.kill('SIGTERM'); assert.equal((await done)[0], 0); });
   const waitForReceipt = async (id, expectedStatus, token = ownerToken) => {
     for (let poll = 0; poll < 200; poll++) {
       const receipt = await read(await status(id, token), 200);
@@ -1160,13 +1222,11 @@ async function verifyDurableFinishes(t, pin, fixtureName) {
   await command(process.execPath, [entry, 'moderate', 'reinstate', runId], { env: moderationEnv });
   const reinstated = await launch({ ...moderationEnv, LEADERBOARD_PUBLIC_READS: 'on' });
   assert.deepEqual(await read(await reinstated.fetch(publicPath), 200), board);
-  const restoredStore = new LeaderboardStore(recovered);
-  t.after(() => restoredStore.close());
+  const restoredStore = files.own(new LeaderboardStore(recovered));
   const pendingRun = admitted.runId;
   const pending = restoredStore.finishes.enqueue(player, pendingRun, replayFor(pendingRun));
   assert.equal(pending.status, 'pending');
-  const evidence = new DatabaseSync(recovered);
-  t.after(() => evidence.close());
+  const evidence = files.own(new DatabaseSync(recovered));
   evidence.prepare('UPDATE ranked_finish_jobs SET checkpoint = ? WHERE run_id = ?').run('saved checkpoint', pendingRun);
   const pendingEvidence = evidence.prepare('SELECT status, reason, replay, checkpoint FROM ranked_finish_jobs WHERE run_id = ?');
   assert.deepEqual({ ...pendingEvidence.get(pendingRun) }, {
@@ -1189,9 +1249,9 @@ async function verifyDurableFinishes(t, pin, fixtureName) {
 }
 
 test('retirement and evidence expiry discard pending work, including claimed revisions', async t => {
-  const filename = join(await temporary(t), 'retirement.sqlite');
-  const store = new LeaderboardStore(filename);
-  t.after(() => store.close());
+  const files = await temporary(t);
+  const filename = join(files.directory, 'retirement.sqlite');
+  const store = files.own(new LeaderboardStore(filename));
   const player = store.ensurePlayer('issuer', 'owner');
   store.publishRuleset({ ...rankedDungeonV1, opensAt: 0, closesAt: 6000, finishBy: 6500 });
   for (const retirement of ['abandoned', 'replaced']) {
@@ -1208,15 +1268,16 @@ test('retirement and evidence expiry discard pending work, including claimed rev
   assert.ok(store.finishes.claim(6500), 'admitted evidence can still verify after the finish deadline');
   store.finishes.expire(6500 + 7 * 24 * 60 * 60_000);
   assert.deepEqual(store.finishes.receipt(player, expiring.runId), { runId: expiring.runId, status: 'rejected', reason: 'evidenceExpired' });
-  const sql = new DatabaseSync(filename);
+  const sql = files.own(new DatabaseSync(filename));
   try {
     assert.equal(sql.prepare('SELECT count(*) AS count FROM ranked_results').get().count, 0);
     assert.equal(sql.prepare('SELECT count(*) AS count FROM ranked_finish_jobs WHERE replay IS NOT NULL OR checkpoint IS NOT NULL').get().count, 0);
-  } finally { sql.close(); }
+  } finally { files.close(sql); }
 });
 
 test('only explicit private staging can issue a profile board and it cannot displace the public season', async t => {
-  const file = join(await temporary(t), 'private.sqlite');
+  const files = await temporary(t);
+  const file = join(files.directory, 'private.sqlite');
   const env = { LEADERBOARD_DB_PATH: file, LEADERBOARD_MODE: 'staging', LEADERBOARD_PROFILE_SHOPS: 'on',
     LEADERBOARD_BOARD_RULESET: 'ranked-dungeon-v5', LEADERBOARD_BOARD_OPENS_AT: '2026-06-01T00:00:00Z',
     LEADERBOARD_BOARD_CLOSES_AT: '2026-06-02T00:00:00Z', LEADERBOARD_BOARD_FINISH_BY: '2026-06-03T00:00:00Z' };
@@ -1225,25 +1286,25 @@ test('only explicit private staging can issue a profile board and it cannot disp
   await assert.rejects(configure({ LEADERBOARD_PROFILE_SHOPS: 'off' }), /Unknown LEADERBOARD_BOARD_RULESET/);
   await assert.rejects(configure({ LEADERBOARD_ADMISSIONS: 'open' }), /private admissions/);
   await assert.rejects(configure({ LEADERBOARD_PUBLIC_READS: 'on' }), /disabled public reads/);
-  const previous = new LeaderboardStore(file);
+  const previous = files.own(new LeaderboardStore(file));
   try { previous.publishRuleset({ ...rankedDungeonV1, opensAt: 100, closesAt: 2000, finishBy: 3000 }); }
-  finally { previous.close(); }
+  finally { files.close(previous); }
   await assert.rejects(configure({ LEADERBOARD_BOARD_SUCCESSOR_OF: rankedDungeonV1.id,
     LEADERBOARD_BOARD_OPENS_AT: '1970-01-01T00:00:01Z' }), /cannot replace a public season/);
-  const resumed = new LeaderboardStore(file);
+  const resumed = files.own(new LeaderboardStore(file));
   try {
     const owner = resumed.ensurePlayer('issuer', 'ordinary');
     assert.equal(resumed.startAttempt(owner, 'after-restart', () => 1500).rulesetId, rankedDungeonV1.id);
-  } finally { resumed.close(); }
+  } finally { files.close(resumed); }
   await configure({ LEADERBOARD_ADMISSIONS: 'closed' });
   const now = Date.parse(env.LEADERBOARD_BOARD_OPENS_AT) + 1000;
-  const board = new LeaderboardStore(file);
+  const board = files.own(new LeaderboardStore(file));
   try {
     assert.equal(board.standings.publicBoard(now).ruleset.id, rankedDungeonV1.id);
     assert.equal(board.standings.publicBoard(now, env.LEADERBOARD_BOARD_RULESET).ruleset, null);
     const owner = board.ensurePlayer('issuer', 'player');
     assert.equal(board.startAttempt(owner, 'disabled', () => now), undefined);
-  } finally { board.close(); }
+  } finally { files.close(board); }
 });
 
 test('bundled trade worker verifies the private prefix outside the API with bounded concurrency', async () => {
@@ -1267,8 +1328,8 @@ test('bundled trade worker verifies the private prefix outside the API with boun
 });
 
 test('profile shops start only in staging', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'leaderboard-shops-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const files = await temporary(t);
+  const { directory } = files;
   const key = join(directory, 'token'), path = join(directory, 'board.sqlite');
   await writeFile(key, 'leaderboard-isolated-test-token-000', { mode: 0o600 });
   const env = { ...process.env, LEADERBOARD_DB_PATH: path, LEADERBOARD_HOST: '127.0.0.1', LEADERBOARD_PORT: '0',
@@ -1278,10 +1339,9 @@ test('profile shops start only in staging', async t => {
     assert.notEqual(refused.status, 0);
     assert.match(refused.stderr, /Profile shops require explicit staging mode/);
   }
-  const api = await startApi({ ...env, LEADERBOARD_MODE: 'staging' });
-  t.after(api.stop);
+  const api = await startApi(files, { ...env, LEADERBOARD_MODE: 'staging' });
   assert.equal((await api.fetch('/leaderboard/healthz')).status, 200);
-  const db = new DatabaseSync(path, { readOnly: true });
+  const db = files.own(new DatabaseSync(path, { readOnly: true }));
   try { assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'ranked_shop_journals'").get()); }
-  finally { db.close(); }
+  finally { files.close(db); }
 });
