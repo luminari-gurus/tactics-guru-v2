@@ -45,3 +45,32 @@ node --experimental-strip-types scripts/evaluate-fit.ts capture.json evaluation.
 ```
 
 For the full Chromium run set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to Playwright's `chromium.executablePath()`. Unset it for the shell. Rerun on the reviewed preview, then on the actual deployed build. Leave simulated devices labelled as emulation.
+
+## First renderer fix
+
+[Preview aa3e702a](https://25dda02d.tactics-guru-v2.pages.dev/) on the same Windows host.
+Full Chromium [raw](fix-gpu.json.gz) and [evaluation](fix-gpu-gates.json) passed
+18/18. Max cold code was 390,426 bytes. Highest idle median was 8.4 ms, highest p95
+9.3 ms. One cold load took 1,868.8 ms. The shell [raw](fix-soft.json.gz) and
+[evaluation](fix-soft-gates.json) passed 6/18. Desktop idle medians recovered to
+16.6–16.8 ms. Two desktop samples still missed idle p95. All twelve failed rows
+included movement, primarily during enemy startup. One load took 4,320 ms with
+the first document byte at 2,808 ms. This exceeded the entire load budget before
+the game script could run.
+
+## Isolate the first move
+
+Each local iteration used a fresh shell Pixel 7 context and the same first enemy move
+with identical request interception on all variants. These are diagnostics from
+the working tree, separate from the full gate. The raw objects record the base
+revision, dirty state, omitted file and every move interval.
+
+- [Original projection](startup.json). Unmodified picture p95 91 and 82 ms.
+  Excluding only the arch gave 40 and 43 ms. Skipping just ground gave 54 and
+  70 ms. Skipping the valley gave 49 and 50 ms.
+- [Baked faces and asynchronous decode](projected.json). Both sides of the arch
+  now share one texture. Complete picture trials reached 35 and 29 ms.
+- [One new texture per frame](paced.json). Six complete trials reached 21, 21,
+  38, 23, 25 and 25 ms. One still missed 33.4 ms. No input waits for an upload.
+  Only the pending board owns these callbacks. A destroyed board cannot install
+  them on another map.
