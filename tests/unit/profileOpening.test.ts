@@ -159,6 +159,15 @@ it('accepts an earlier full v5 opening in an accepted prefix or pending finish, 
   const history = { admission: issued, balance: { materials: inventory.materials }, commands: [] };
   expect(verifyRankedDungeonReplay(legacy, issued, issued.playerId).ok).toBe(true);
   expect(reconcileShopFinish(issued, legacy, history)).toMatchObject({ replay: fresh.replay });
+  // A trade the service accepted before the update is restored once, however often the finish is sent.
+  const sale = { type: 'trade', quote: { side: 'sell', materialId: 'material:arcane-dust', revision: 0, owned: 2 } } as const;
+  for (let sent = 0; sent < 2; sent++) {
+    const merged = reconcileShopFinish(issued, legacy, { ...history, commands: [take, inputs[0], sale] });
+    assert(merged?.status === 'pending' && merged.replay);
+    expect(JSON.parse(merged.replay).inputs.filter((input: CapturedInput) => input.type === 'trade')).toEqual([sale]);
+    expect(verifyRankedDungeonReplay(merged.replay, issued, issued.playerId))
+      .toMatchObject({ ok: true, shopBalance: { materials: [{ quantity: 1 }], wallet: { revision: 1 } } });
+  }
   const forged = JSON.stringify({ ...previous, shopOpening: profileOpening({ ...inventory, gear: [...pieces].reverse() }) });
   expect(verifyRankedDungeonReplay(forged, issued, issued.playerId).ok).toBe(false);
   expect(reconcileShopFinish(issued, forged, history)).toBeNull();

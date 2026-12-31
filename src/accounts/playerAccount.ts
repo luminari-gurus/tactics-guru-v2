@@ -61,13 +61,17 @@ export function createPlayerAccount(inventory = false): PlayerAccount | undefine
   const api = leaderboardOrigin();
   const provider = exactOrigin(import.meta.env.VITE_LEADERBOARD_SUPABASE_URL);
   const key: string | undefined = import.meta.env.VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY;
-  if (api && provider && key?.match(/^sb_publishable_[\w-]+$/)) return new PlayerAccount({ api, provider, key }, inventory && profileInventoryEnabled());
+  if (api && provider && key?.match(/^sb_publishable_[\w-]+$/)) return new PlayerAccount({ api, provider, key }, inventory && profileInventoryEnabled(), inventory);
 }
 
-async function accountFetch(url: string | URL, init: RequestInit): Promise<Response> {
+const requestWait = 6500;
+/** The API replays the run so far before it accepts a trade. Outlast its own 30 s limit. */
+const tradeWait = 35_000;
+
+async function accountFetch(url: string | URL, init: RequestInit, wait = requestWait): Promise<Response> {
   try {
     return await fetch(url, { ...init, cache: 'no-store', credentials: 'omit', redirect: 'error',
-      referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(6500) });
+      referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(wait) });
   } catch {
     throw new AccountError('unavailable');
   }
@@ -205,13 +209,17 @@ export class PlayerAccount {
   private readonly sessionChanged = new Set<(source: 'local' | 'shared') => void>();
 
   private readonly transfer?: GuestTransfer;
+  private readonly transferRecovery?: GuestTransfer;
   private inventoryProvider?: { owner: string; revision: number; storage: AccountStorage };
   private failedTransfer?: string;
 
-  constructor(private readonly config: AccountConfig, inventory = false) {
+  constructor(private readonly config: AccountConfig, inventory = false, recoverInventory = inventory) {
     const namespace = `tactics-guru:account:${config.provider}:${accountReturnUrl().pathname}:${config.api}`;
     this.sessionKey = `${namespace}:session`;
-    if (inventory) this.transfer = new GuestTransfer(this.sessionKey);
+    // A rollback can disable API calls with an import still in flight. Only
+    // ordinary routes may release that claim back to its original owner.
+    if (recoverInventory || inventory) this.transferRecovery = new GuestTransfer(this.sessionKey);
+    if (inventory) this.transfer = this.transferRecovery;
     this.linkKey = `${namespace}:pending-link`;
     // Notifications carry no credentials. Every recipient rereads IndexedDB.
     try {
@@ -306,7 +314,7 @@ export class PlayerAccount {
 
   private releaseTransfer() {
     const signedOut = () => !this.session && !this.storageFailed;
-    if (signedOut()) void this.transfer?.release(signedOut);
+    if (signedOut()) void this.transferRecovery?.release(signedOut);
   }
 
   private scheduleExpiry() {
@@ -593,14 +601,14 @@ export class PlayerAccount {
     if (!this.accessReady) throw new AccountError(this.sessionOpen ? 'unavailable' : 'sessionEnded');
   }
 
-  private fetchAccount(path: string, method: string, token: string, body?: object | string) {
+  private fetchAccount(path: string, method: string, token: string, body?: object | string, wait?: number) {
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     return accountFetch(`${this.config.api}/leaderboard/account/${path}`,
-      { method, headers, body: typeof body === 'string' || body === undefined ? body : JSON.stringify(body) });
+      { method, headers, body: typeof body === 'string' || body === undefined ? body : JSON.stringify(body) }, wait);
   }
 
-  private async request(path: string, method: string, body?: object | string, target?: { owner?: string; revision?: number }): Promise<unknown> {
+  private async request(path: string, method: string, body?: object | string, target?: { owner?: string; revision?: number; wait?: number }): Promise<unknown> {
     this.expire();
     await this.ready();
     const id = loginId(this.session);
@@ -614,7 +622,7 @@ export class PlayerAccount {
       return !this.storageFailed && this.accessReady && loginId(this.session) === id && matchesTarget();
     };
     if (!session || !sessionIsCurrent()) throw new AccountError('sessionEnded');
-    const response = await this.fetchAccount(path, method, session.token, body);
+    const response = await this.fetchAccount(path, method, session.token, body, target?.wait);
     await this.reconcile();
     if (!sessionIsCurrent()) throw new AccountError('sessionEnded');
     if (response.status === 401) {
@@ -668,7 +676,7 @@ export class PlayerAccount {
     const revision = this.sessionRevision;
     const current = () => this.rankedOwner === owner && this.sessionRevision === revision;
     if (!current()) return false;
-    const ok = await this.transfer.merge(owner, current, this.inventoryRequest);
+    const ok = await this.transfer.merge(owner, current, this.inventoryRequest, () => this.reconcile());
     if (current()) this.failedTransfer = ok ? undefined : owner;
     return ok && current();
   }
@@ -719,7 +727,8 @@ export class PlayerAccount {
 
   async rankedShop(owner: string, runId: string, proposal?: string) {
     if (!/^[a-f0-9-]{36}$/.test(runId)) throw new AccountError('unavailable');
-    return this.request(`attempts/${runId}/shop`, proposal === undefined ? 'GET' : 'POST', proposal, { owner });
+    return this.request(`attempts/${runId}/shop`, proposal === undefined ? 'GET' : 'POST', proposal,
+      { owner, ...(proposal !== undefined && { wait: tradeWait }) });
   }
 
   async rankedDungeonFinish(owner: string, runId: string, replay?: string): Promise<RankedFinishReceipt> {

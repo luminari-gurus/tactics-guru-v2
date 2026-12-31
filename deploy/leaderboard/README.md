@@ -459,6 +459,7 @@ route computes the owner's rank over the entire board, even below the top 20.
 | --- | --- |
 | `LEADERBOARD_PUBLIC_READS` | `off` (default), or `on` to serve the public route. |
 | `LEADERBOARD_ADMISSIONS` | `closed` (default), `pilot` for the listed profiles, or `open` for all eligible profiles. |
+| `LEADERBOARD_PROFILE_SHOPS` | `off` (default), or `on` in staging only, to keep shop trades for unpublished ranked shop boards. Production refuses to start with `on`. |
 | `LEADERBOARD_PILOT_PLAYER_IDS` | Comma-separated SQLite profile IDs from authenticated `POST /leaderboard/account/session` responses. Clear the list before setting admissions to `open`. |
 | `LEADERBOARD_LOG_VERIFIER_METRICS` | `1` logs per-slice worker wall time, CPU time and peak process RSS in KiB. Use during the staging pilot. |
 
