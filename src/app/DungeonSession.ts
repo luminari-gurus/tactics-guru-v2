@@ -140,6 +140,7 @@ export class DungeonSession {
   setMaterialAccount(resolve: (() => AccountStorage | null) | null) { this.materialAccount = resolve; }
   /** Bind a quote to this visit and provider. Only the account changes, so there
    * is no second save to reconcile after a crash, reload or run ending. */
+  refreshRankedStash() { return this.ranked?.loadIssuedGear(this.current); }
   get rankedStash() { return this.ranked?.profileStash(this.current)?.gear; }
   get hasRankedShop() { return this.ranked?.hasShop === true && this.savesProgress && this.mode !== 'tutorial'; }
   materialShop() {

@@ -1,3 +1,4 @@
+import { capturedAdmission, isRankedDungeonAdmission } from '../../src/domain/rankedDungeonAdmission';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -36,7 +37,8 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
     const db = new DatabaseSync(path);
     try {
       const inventory = encodeAccountInventory({ materials: [{ materialId: 'material:arcane-dust', quantity: 2 }], dungeons: [],
-        ...(profile && { gear: [gear], progress: { xp: 19, recipes: ['recipe:revive-kit'] } }) });
+        ...(profile && { gear: [gear, ...Array.from({ length: 64 }, (_, i) => ({
+          ...gear, instanceId: 'extra:reward:' + i, itemId: 'item:aiming_charm' as const }))], progress: { xp: 19, recipes: ['recipe:revive-kit'] } }) });
       db.prepare('INSERT INTO profile_inventories VALUES (?, ?)').run(owner, inventory);
       transaction(db, () => {
         db.prepare("INSERT INTO ranked_attempts VALUES (?, ?, 'fixture', ?, ?, 'open', ?, 'Iris')").run(runId, owner, board.id, seed, now);
@@ -64,7 +66,9 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       return route.fulfill({ response });
     });
     const state = freshRankedDungeon(runId, seed, board);
-    const journal = JSON.stringify({ admission: store.getAttempt(owner, runId), head: { digest: digest(state), through: 0 }, chunks: [] });
+    const issued = store.getAttempt(owner, runId);
+    if (!isRankedDungeonAdmission(issued, owner)) throw Error('Expected a ranked admission');
+    const journal = JSON.stringify({ admission: capturedAdmission(issued), head: { digest: digest(state), through: 0 }, chunks: [] });
     await page.addInitScript(({ owner, namespace, runId, journal, stashKey }) => {
       if (sessionStorage.getItem('market-seeded')) return;
       localStorage.setItem(namespace, JSON.stringify({ token: 'fixture.session.token', owner, expiresAt: Date.now() + 120_000 }));

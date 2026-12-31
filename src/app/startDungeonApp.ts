@@ -233,9 +233,10 @@ let stash: readonly KeptGear[] = [], stashReadFor = '';
 async function loadStash() {
  const store = materialAccount(), before = stash;
  // A carried local game must not borrow profile gear or post device receipts.
- if (store?.source === 'profile') {
+ if (store?.source === 'profile' || session.hasRankedShop) {
   stash = [];
-  if (before.length) render();
+  const restored = await session.refreshRankedStash();
+  if (live && (restored || before.length)) render();
   return;
  }
  try { if (store) await deliverDungeonGear(localStorage, store); } catch { /* It waits for the next dungeon. */ }

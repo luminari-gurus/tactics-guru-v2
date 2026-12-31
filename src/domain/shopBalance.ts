@@ -1,3 +1,4 @@
+import { hashJson } from './contentIdentity.ts';
 import { isKeptGear } from './keptGear.ts';
 import { type AccountInventory, readAccountInventory } from './accountInventory.ts';
 import { rankedDungeonV4, rankedDungeonV5 } from './rankedDungeonVersions.ts';
@@ -19,6 +20,8 @@ export function readShopBalance(value: unknown): ShopBalance | null {
 export interface ProfileOpening extends ShopBalance {
   readonly progress: NonNullable<AccountInventory['progress']>;
   readonly gear: NonNullable<AccountInventory['gear']>;
+  /** Only a browser capture may contain this reference. The issuer and worker require the full array. */
+  readonly gearRef?: string;
 }
 
 /** Never send a dungeon pickup ledger, login, or inventory import receipt to replay. */
@@ -33,6 +36,21 @@ export function readIssuedOpening(id: unknown, input: unknown): ShopBalance | Pr
   const { gear, ...rest } = input;
   const account = readAccountInventory({ ...rest, dungeons: [], ...(gear.length && { gear }) });
   return account && profileOpening(account);
+}
+
+/** The account can outgrow a whole replay. Keep small openings usable offline,
+ * but never count a large stash against the 256 KiB action budget. */
+export function capturedOpening(opening: ShopBalance | ProfileOpening): ShopBalance | ProfileOpening {
+  if (!('gear' in opening) || opening.gear.length <= 64) return opening;
+  return { ...opening, gear: [], gearRef: hashJson(opening.gear) };
+}
+
+export function readCapturedOpening(id: unknown, input: unknown): ShopBalance | ProfileOpening | null {
+  if (!isPlainRecord(input) || !Object.hasOwn(input, 'gearRef')) return readIssuedOpening(id, input);
+  const { gearRef, ...rest } = input;
+  if (typeof gearRef !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(gearRef)) return null;
+  const parsed = readIssuedOpening(id, rest);
+  return parsed && 'gear' in parsed && !parsed.gear.length ? { ...parsed, gearRef } : null;
 }
 
 export function issuedGear(opening: ShopBalance | ProfileOpening | undefined, gear: unknown) {

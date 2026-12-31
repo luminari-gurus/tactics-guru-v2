@@ -10,7 +10,7 @@ import { decodeDungeon, encodeDungeon, utf8Bytes } from './dungeonSaveEnvelope';
 import { undoRecordedMove } from './movementUndo';
 import { scoreRankedDungeon, type RankedDungeonAttempt, type RankedDungeonScore } from './rankedDungeon';
 import { type RankedDungeonAdmission, rankedFloorLimit, rankedReloadLimit } from './rankedDungeonAdmission';
-import { issuedGear, readIssuedOpening, shopBalance, type ProfileOpening } from './shopBalance';
+import { capturedOpening, issuedGear, readCapturedOpening, readIssuedOpening, shopBalance, type ProfileOpening } from './shopBalance';
 import { replayPickup, replayTrade, type RankedAccountAction, type ShopBalance } from './rankedShop';
 import { rankedDungeonRuleset, rankedShopRuleset, rankedDungeonV5 } from './rankedDungeonVersions';
 import { acceptBattleStats, dungeonProgressStats } from './runStats';
@@ -114,10 +114,11 @@ export function prepareRankedDungeonReplay(text: string, attempt: RankedDungeonA
     ...(shops ? ['shopOpening'] : [])])) return fail('invalidReplay');
   const versions = input.versions;
   const ruleset = shops && input.rulesetId === shops.id ? shops : rankedDungeonRuleset(input.rulesetId);
-  const opening = shops ? readIssuedOpening(attempt.rulesetId, input.shopOpening) : null;
+  // Resolve only against the immutable attempt. Live gear ownership may have changed.
+  const opening = shops ? readIssuedOpening(attempt.rulesetId, attempt.shopOpening) : null;
   if (shops) {
-    const issued = readIssuedOpening(attempt.rulesetId, attempt.shopOpening);
-    if (!opening || !issued || hashJson(opening) !== hashJson(issued)) return fail('attemptMismatch');
+    const captured = readCapturedOpening(attempt.rulesetId, input.shopOpening);
+    if (!opening || !captured || hashJson(captured) !== hashJson(capturedOpening(opening))) return fail('attemptMismatch');
   } else if (attempt.shopOpening !== undefined) return fail('attemptMismatch');
   if (!ruleset || input.version !== ruleset.replayVersion || input.encounterPolicy !== ruleset.encounterPolicy ||
     !hasShape(versions, ['rules', 'rng', 'content'])) return fail('unsupportedVersion');

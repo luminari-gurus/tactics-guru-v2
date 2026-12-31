@@ -1,7 +1,7 @@
 import { dungeonMaterialSourcesHere, type DungeonState } from '../domain/dungeon';
 import { planRankedPickup } from '../domain/rankedShop';
 import { canonical } from '../domain/contentIdentity';
-import { isRankedDungeonAdmission, rankedInputLimits, type RankedDungeonAdmission } from '../domain/rankedDungeonAdmission';
+import { capturedAdmission, isRankedDungeonAdmission, rankedInputLimits, type RankedDungeonAdmission } from '../domain/rankedDungeonAdmission';
 import { rankedShopRuleset } from '../domain/rankedDungeonVersions';
 import { readShopBalance } from '../domain/shopBalance';
 import { tradeMaterial, type MaterialTrade, type TradeResult } from '../domain/materialTrade';
@@ -14,7 +14,7 @@ export type ShopTransport = (owner: string, runId: string, proposal?: string) =>
  * or finish, including a commit whose reply was lost. A different walk cannot be spliced in. */
 function restore(admission: RankedDungeonAdmission, local: readonly CapturedInput[], data: unknown) {
   if (!rankedShopRuleset(admission.rulesetId) || !isPlainRecord(data) ||
-      !isRankedDungeonAdmission(data.admission, admission.playerId) || canonical(data.admission) !== canonical(admission) ||
+      !isRankedDungeonAdmission(data.admission, admission.playerId) || canonical(capturedAdmission(data.admission)) !== canonical(capturedAdmission(admission)) ||
       !isDenseArray(data.commands, rankedInputLimits.inputs) || !data.commands.every(isPlainRecord)) return null;
   const balance = readShopBalance(data.balance);
   if (!balance) return null;

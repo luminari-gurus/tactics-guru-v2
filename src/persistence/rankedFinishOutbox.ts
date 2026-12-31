@@ -1,4 +1,4 @@
-import { readIssuedOpening } from '../domain/shopBalance';
+import { capturedOpening, readCapturedOpening } from '../domain/shopBalance';
 import { type RankedAccountAction } from '../domain/rankedShop';
 import { rankedShopRuleset } from '../domain/rankedDungeonVersions';
 import { rankedInputLimits, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
@@ -33,7 +33,7 @@ function encodeHistory(admission: RankedDungeonAdmission, inputs: Iterable<Captu
   let walk: number[] | undefined;
   let combat: Decision[] | undefined;
   const groups: Group[] = [];
-  const shopOpening = rankedShopRuleset(admission.rulesetId) ? readIssuedOpening(admission.rulesetId, admission.shopOpening) : undefined;
+  const shopOpening = rankedShopRuleset(admission.rulesetId) ? readCapturedOpening(admission.rulesetId, admission.shopOpening) : undefined;
   if (shopOpening === null) return { at: Date.now(), status: 'rejected', reason: 'invalidReplay' };
   for (const input of inputs) {
     if (input.type === 'walk') {
@@ -56,7 +56,7 @@ function encodeHistory(admission: RankedDungeonAdmission, inputs: Iterable<Captu
   const replay = JSON.stringify({ version: ruleset.replayVersion, versions: { rules: ruleset.rulesVersion,
     rng: ruleset.rngVersion, content: ruleset.contentVersion,
     ...(ruleset.id === pins.id && { mechanics: pins.mechanicsVersion, progression: pins.progressionVersion }) }, rulesetId: admission.rulesetId,
-  encounterPolicy: ruleset.encounterPolicy, runId: admission.runId, seed: admission.seed, ...(shopOpening && { shopOpening }), inputs: groups } satisfies Omit<RankedDungeonReplay, 'inputs'> & { inputs: Group[] });
+  encounterPolicy: ruleset.encounterPolicy, runId: admission.runId, seed: admission.seed, ...(shopOpening && { shopOpening: capturedOpening(shopOpening) }), inputs: groups } satisfies Omit<RankedDungeonReplay, 'inputs'> & { inputs: Group[] });
   const at = Date.now();
   return utf8Bytes(replay) <= rankedInputLimits.bytes
     ? { at, status: 'pending', replay } : { at, status: 'rejected', reason: 'resourceLimit' };
