@@ -230,6 +230,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
       el('dt', 'Health'), el('dd', condition ? `${hpLabel} · ${condition}` : hpLabel),
       el('dt', 'Accuracy'), el('dd', String(stats.accuracy)),
       el('dt', 'Armor class'), el('dd', String(stats.armorClass)),
+      el('dt', 'Will'), el('dd', String(stats.will)),
     );
     sheet.append(portrait(name, sheetPortraits[heroId], 96), details, el('p', session.describeProgression?.(hero) ?? progressionLabel(hero)));
     const learned = featEntry?.learnedLabel?.(heroId);
