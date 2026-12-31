@@ -89,14 +89,15 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
   const recordsPath = request.url === '/leaderboard/account/records';
   const startPath = request.url === '/leaderboard/account/attempts';
   const recoverStart = request.url === '/leaderboard/account/attempts/recover';
+  const shop = store.shops && /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})\/shop$/.exec(request.url ?? '');
   const finish = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})\/finish$/.exec(request.url ?? '');
   const attempt = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})$/.exec(request.url ?? '');
-  if (!options.verifySession || (!sessionPath && !profilePath && !recordsPath && !startPath && !recoverStart && !attempt && !finish)) {
+  if (!options.verifySession || (!sessionPath && !profilePath && !recordsPath && !startPath && !recoverStart && !attempt && !finish && !shop)) {
     return send(response, 404, { error: 'notFound' });
   }
   if (!allowOrigin(request, response, options)) return;
 
-  const methods = sessionPath ? ['POST', 'DELETE'] : (startPath || recoverStart) ? ['POST'] : finish ? ['GET', 'POST']
+  const methods = sessionPath ? ['POST', 'DELETE'] : (startPath || recoverStart) ? ['POST'] : (finish || shop) ? ['GET', 'POST']
     : recordsPath ? ['GET'] : profilePath ? ['GET', 'PATCH', 'DELETE'] : ['GET', 'PATCH'];
   const failAdmission = (status: number, error: string) => {
     if (startPath) store.pilot.admission(error);
@@ -109,7 +110,7 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
   if (request.method === 'OPTIONS') {
     const method = request.headers['access-control-request-method'];
     const headers = request.headers['access-control-request-headers']?.toLowerCase().split(',').map(name => name.trim());
-    const json = startPath || recoverStart || (finish && method === 'POST') || method === 'PATCH';
+    const json = startPath || recoverStart || ((finish || shop) && method === 'POST') || method === 'PATCH';
     if (!request.headers.origin || !method || !methods.includes(method)
       || headers?.some(name => name !== 'authorization' && !(json && name === 'content-type'))) {
       return send(response, 403, { error: 'preflightDenied' });
@@ -182,6 +183,17 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
     store.pilot.admission('issuedOrReplayed');
     return send(response, 200, issued);
   }
+  if (shop && store.shops) {
+    const ledger = store.shops.forSession(session, shop[1]);
+    const history = ledger.recover();
+    if (!history || history.admission.playerId !== profile.id) return send(response, 404, { error: 'notFound' });
+    if (request.method === 'GET') return send(response, 200, history);
+    const text = await jsonText(request, response, rankedDungeonReplayLimits.bytes);
+    if (text === undefined) return;
+    if (store.isSessionRevoked(session) || session.expiresAt <= Date.now()) return unauthorized(response);
+    const result = await ledger.exchange(text);
+    return result.ok ? send(response, 200, result) : send(response, result.reason === 'changed' ? 409 : 422, { error: result.reason });
+  }
   if (finish) {
     const runId = finish[1];
     const owned = store.getAttempt(profile.id, runId);
@@ -197,7 +209,8 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
       ? prepareRankedDungeonReplay(replay, owned, profile.id) : { ok: false, reason: 'unsupportedVersion' } as const;
     const receipt = owned.rulesetId === productionFeatBoard.id
       ? submitProductionFeatFinish(store, profile.id, runId, replay, Date.now())
-      : store.finishes.enqueue(profile.id, runId, replay, prepared.ok ? undefined : prepared.reason);
+      : store.finishes.enqueue(profile.id, runId, replay, prepared.ok ? undefined : prepared.reason, Date.now(),
+        () => store.shops?.forSession(session, runId).acceptsFinish(replay) ?? false);
     if ('error' in receipt) {
       const { error } = receipt;
       store.pilot.submissionFailure(error);

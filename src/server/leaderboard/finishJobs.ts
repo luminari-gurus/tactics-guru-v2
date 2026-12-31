@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { rankedFloorLimit } from '../../domain/rankedDungeonAdmission.ts';
-import { dormantFeatBoard, issuedFeatFixtureId, productionFeatBoard, rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard, rankedDungeonV2 } from '../../domain/rankedDungeonVersions.ts';
+import { dormantFeatBoard, issuedFeatFixtureId, productionFeatBoard, rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard, rankedDungeonV2, rankedDungeonV4 } from '../../domain/rankedDungeonVersions.ts';
 import type { RankedDungeonScore } from '../../domain/rankedDungeon';
 import type { RankedFinishReceipt, RankedFinishRejection } from '../../domain/rankedDungeonFinish';
 import { transaction } from './migrations.ts';
@@ -53,7 +53,7 @@ export class RankedFinishJobs {
     return row.status === 'rejected' ? { runId, status: row.status, reason: row.reason! } : { runId, status: row.status };
   }
 
-  enqueue(playerId: string, runId: string, replay: string, invalid?: RankedFinishRejection, now = Date.now()):
+  enqueue(playerId: string, runId: string, replay: string, invalid?: RankedFinishRejection, now = Date.now(), acceptsShopHistory?: () => boolean):
     RankedFinishReceipt | { readonly error: SubmissionError } {
     const digest = createHash('sha256').update(replay, 'utf8').digest('hex');
     return transaction(this.db, () => {
@@ -65,6 +65,8 @@ export class RankedFinishJobs {
       if (attempt.status !== 'open') return { error: 'attemptClosed' };
       if (attempt.createdAt > now || now >= attempt.ruleset.finishBy) return { error: 'finishWindowClosed' };
       if (invalid) return { error: invalid };
+      // Recheck the accepted prefix under the same writer as the first finish receipt.
+      if (attempt.rulesetId === rankedDungeonV4.id && !acceptsShopHistory?.()) return { error: 'submissionConflict' };
       const pending = this.db.prepare(`SELECT count(*) AS count FROM ranked_finish_jobs j JOIN ranked_attempts a USING (run_id)
         WHERE j.status = 'pending' AND a.player_id = ?`).get(playerId);
       if (Number(pending?.count) >= maxPendingPerPlayer) return { error: 'queueFull' };

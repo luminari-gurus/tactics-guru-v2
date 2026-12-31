@@ -172,3 +172,16 @@ export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, ru
     },
   };
 }
+
+/** Private composition root. Production runtime never opts in implicitly. */
+export function createProfileShopStore(db: DatabaseSync) {
+  installProfileShopLedger(db);
+  return {
+    pin: (runId: string) => pinShopOpening(db, runId),
+    opening(runId: string) {
+      const row = db.prepare('SELECT opening FROM ranked_shop_journals WHERE run_id = ?').get(runId);
+      return row ? readShopBalance(JSON.parse(row.opening as string)) : null;
+    },
+    forSession: (session: VerifiedSession, runId: string) => profileShopLedger(db, session, runId),
+  };
+}
