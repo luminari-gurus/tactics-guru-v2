@@ -1015,6 +1015,9 @@ for(const {saved,autoCollect,title} of [
    }
    await collectDungeonEncounterLoot(page,encounterEntry,isMobile?'touch':'keyboard');
   }
+  // Materials reach the account just after the item itself is saved.
+  if(reward.materials)await expect.poll(async()=>(await snapshot(page)).floors[0].loot!.find(item=>item.id===reward.id)!
+   .materials!.every(material=>material.remaining===0)).toBe(true);
   const collected=await snapshot(page),collectedFloor=collected.floors[0];
   expect(collectedFloor.position).toBe(entry.contact);
   expect(collectedFloor.loot!.find(item=>item.id===reward.id)).toEqual({...reward,remaining:0,
