@@ -1,3 +1,4 @@
+import { readShopBalance } from '../../domain/rankedShop';
 import { productionFeatBoard } from '../../domain/rankedDungeonVersions';
 import { verifyProductionFeatFinish } from './productionFeatFinish';
 import { readFile } from 'node:fs/promises';
@@ -38,7 +39,9 @@ export async function runReplayWorker(): Promise<void> {
       checkpoint: input.checkpoint, receivedAt: input.receivedAt }, key)));
     return;
   }
-  const attempt: RankedDungeonAttempt = { playerId: input.attempt.playerId, runId: input.attempt.runId,
+  const opening = input.attempt.shopOpening === undefined ? undefined : readShopBalance(input.attempt.shopOpening);
+  if (opening === null) throw new Error('Invalid issued material inventory');
+  const attempt: RankedDungeonAttempt = { ...(opening && { shopOpening: opening }), playerId: input.attempt.playerId, runId: input.attempt.runId,
     rulesetId: input.attempt.rulesetId, seed: input.attempt.seed, status: input.attempt.status };
   console.log(JSON.stringify(verify(input.replay, attempt, input.playerId, input.checkpoint)));
 }
