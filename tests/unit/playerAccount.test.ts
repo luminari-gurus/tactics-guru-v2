@@ -455,3 +455,42 @@ test('signing out from a stale tab leaves the next player\'s guest items alone',
   expect(archive(originalOwner)).toBeNull();
   expect(fetchAccount).not.toHaveBeenCalled();
 });
+
+test('opening Materials in a stale tab leaves guest items for the player who is signed in', async () => {
+  seedSession(sessionKey(), originalOwner, 'original.session.token');
+  const stale = new PlayerAccount(config, true);
+  await stale.ready();
+  const materials = stale.profileInventory()!;
+  seedSession(sessionKey(), nextOwner, 'next.session.token');
+  localStorage.setItem(ACCOUNT_INVENTORY_KEYS.primary, guestItems);
+  fetchAccount.mockImplementation(async (_input, init) => {
+    const { owner } = JSON.parse(String(init?.body));
+    return reply(200, { ok: true, repeated: false, owner, envelope: guestItems });
+  });
+  expect(await materials.load()).toMatchObject({ ok: false });
+  expect(localStorage.getItem(GUEST_TRANSFER_KEY)).toBeNull();
+  expect(localStorage.getItem(ACCOUNT_INVENTORY_KEYS.primary)).toBe(guestItems);
+  expect(fetchAccount).not.toHaveBeenCalled();
+
+  const next = new PlayerAccount(config, true);
+  await next.ready();
+  expect(await next.syncInventory(nextOwner)).toBe(true);
+  const imports = requestsTo(inventoryUrl).map(([, init]) => JSON.parse(String(init?.body)));
+  expect(imports).toMatchObject([{ type: 'merge', owner: nextOwner, snapshot: guestItems }]);
+  expect(localStorage.getItem(ACCOUNT_INVENTORY_KEYS.primary)).toBeNull();
+  expect(archive(originalOwner)).toBeNull();
+});
+
+test('a ranked trade waits longer than the API may take to replay the run', async () => {
+  seedSession(sessionKey(), originalOwner, 'original.session.token');
+  fetchAccount.mockImplementation(async () => reply(200, { ok: true }));
+  const account = new PlayerAccount(config);
+  await account.ready();
+  const waits = vi.spyOn(AbortSignal, 'timeout');
+  await account.rankedShop(originalOwner, login);
+  await account.rankedShop(originalOwner, login, '{}');
+  const [load, trade] = waits.mock.calls.map(([wait]) => wait);
+  waits.mockRestore();
+  expect(load).toBeLessThan(10_000);
+  expect(trade).toBeGreaterThan(30_000);
+});
