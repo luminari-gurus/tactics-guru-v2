@@ -12,4 +12,4 @@
 ## 3. Ranked support
 
 - [x] 3.1 Introduce a distinct ranked ruleset with captured account inputs and validate replay, invalid commands and legacy fixtures.
-- [ ] 3.2 Verify the account and replay boundaries together and document enrollment and rollback requirements.
+- [x] 3.2 Verify the account and replay boundaries together and document enrollment and rollback requirements.

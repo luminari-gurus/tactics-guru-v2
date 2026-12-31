@@ -75,7 +75,22 @@ Ascend is unavailable on floor 1. Travel is unavailable during a battle or an ol
 
 New ordinary local dungeons use `dungeon-encounters-v11`. The Mage starts with **13 armor class** instead of 11 and still has 11 HP. A Warding Charm brings the Mage to 14 armor class. The scoped feat mode and ranked v2 and v3 use v7; ranked v1 uses v6. The tutorial keeps its fixed v1 encounters. Existing saves keep the policy they were created with.
 
-The unpublished ranked v3 ruleset adds seeded material drops and gathering nodes to v2, without victory recovery. Materials stay on the ground. Ordinary new local journeys have no crafting.
+The unpublished ranked v3 ruleset adds seeded material drops and gathering nodes to v2, without victory recovery. Materials stay on the ground. Workshops and recipes are tracked separately.
+
+### Material shops
+
+A new saved, signed-out journey can have one merchant per floor. Look for
+**S** on revealed ground. Walk onto the tile and choose **Trade at shop**.
+Choose a material, review the price and balance, then confirm or cancel.
+Selling one common, uncommon or rare material yields 1, 2 or 4 silver
+respectively. Buying costs twice the selling price. Each stack holds up to
+99. Materials and silver stay with the account after the journey ends.
+
+Only a confirmed exchange changes the account. A changed balance or stale save
+requires a fresh offer. If confirmation fails, check the balance before trading
+again. Earlier dungeons keep their original floor rules. Testing routes and the
+tutorial cannot trade. See [ranked support and rollback](ongoing-projects/issue-897-shops.md)
+for the separate, unpublished ranked contract.
 
 ### Loot by encounter
 

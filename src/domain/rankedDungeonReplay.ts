@@ -248,6 +248,28 @@ export function advanceReplayCombat(
   }
 }
 
+/** Check the next account command against its entire submitted prefix. Run on the
+ * verifier, never on the HTTP request thread. No prebuilt player state is trusted. */
+export async function verifyRankedShopRequest(text: string, attempt: RankedDungeonAttempt, owner: string,
+  continueVerification: () => Promise<boolean>) {
+  if (attempt.rulesetId !== rankedDungeonV4.id) return null;
+  const prepared = prepareRankedDungeonReplay(text, attempt, owner);
+  if (!prepared.ok) return null;
+  const replay = prepared.replay, last = replay.inputs.at(-1);
+  if (last?.type !== 'trade') return null;
+  const prefix = { ...replay, inputs: replay.inputs.slice(0, -1) };
+  let checked = advanceGroups(prefix, attempt, 24);
+  while (checked.status === 'pending') {
+    if (!await continueVerification()) return null;
+    checked = advanceGroups(prefix, attempt, 24, checked.progress);
+  }
+  if (checked.status !== 'exhausted') return null;
+  const { dungeon, shopBalance } = checked.progress;
+  if (!shopBalance) return null;
+  const after = replayTrade(dungeon, shopBalance, last.quote);
+  return after ? { before: shopBalance, after, quote: last.quote } : null;
+}
+
 /** Advance a prepared replay by work units. One unit accepts at most one spatial step,
  * item choice, trade, combat command (including enemy commands), or browser reload marker.
  * A continuation here is verifier state, never a player save. This function owns it for the slice. */
@@ -255,6 +277,19 @@ export function verifyRankedDungeonReplaySlice(
   replay: PreparedReplay, attempt: RankedDungeonAttempt, playerId: string, maxWork: number,
   continuation?: RankedDungeonReplayProgress,
 ): ReplaySlice {
+  const checked = advanceGroups(replay, attempt, maxWork, continuation);
+  if (checked.status !== 'exhausted') return checked;
+  const { progress, work } = checked;
+  const dungeon = progress.dungeon;
+  if (dungeon.phase !== 'defeat') return complete(fail('missingInput', replay.inputs.length), work);
+  const score = scoreRankedDungeon(dungeon, attempt, playerId, replay.ruleset);
+  return complete(score ? { ok: true, outcome: 'defeat', depth: dungeon.depth, score, stateHash: hashJson(dungeon),
+    ...(progress.shopBalance && { shopBalance: progress.shopBalance }), battles: progress.battles, reloads: progress.reloads } : fail('attemptMismatch'), work);
+}
+
+function advanceGroups(replay: PreparedReplay, attempt: RankedDungeonAttempt, maxWork: number,
+  continuation?: RankedDungeonReplayProgress,
+): ReplaySlice | { status: 'exhausted'; work: number; progress: RankedDungeonReplayProgress } {
   if (maxWork !== Infinity && (!Number.isSafeInteger(maxWork) || maxWork < 1)) throw new RangeError('Invalid replay work budget');
   const { ruleset } = replay;
   const progress: RankedDungeonReplayProgress = continuation ?? {
@@ -300,11 +335,7 @@ export function verifyRankedDungeonReplaySlice(
     }
   }
 
-  const dungeon = progress.dungeon;
-  if (dungeon.phase !== 'defeat') return complete(fail('missingInput', replay.inputs.length), work);
-  const score = scoreRankedDungeon(dungeon, attempt, playerId, ruleset);
-  return complete(score ? { ok: true, outcome: 'defeat', depth: dungeon.depth, score, stateHash: hashJson(dungeon),
-    ...(progress.shopBalance && { shopBalance: progress.shopBalance }), battles: progress.battles, reloads: progress.reloads } : fail('attemptMismatch'), work);
+  return { status: 'exhausted', work, progress };
 }
 
 /** Verify a complete replay in the current process. Only terminal verification returns a score. */

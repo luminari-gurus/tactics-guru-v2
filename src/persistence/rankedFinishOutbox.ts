@@ -15,6 +15,18 @@ export type LocalRankedFinish = { readonly at: number } & (
 
 /** Translate accepted choices into the verifier's ordered groups. Enemy actions are derived. */
 export function freezeRankedFinish(admission: RankedDungeonAdmission, inputs: Iterable<CapturedInput>): LocalRankedFinish {
+  return encodeHistory(admission, inputs, true);
+}
+
+/** Send only the decisions through the proposed trade. The owner and opening
+ * balance must be checked independently by the profile service. */
+export function rankedShopRequest(admission: RankedDungeonAdmission, inputs: readonly CapturedInput[], trade: RankedTrade) {
+  if (admission.rulesetId !== rankedDungeonV4.id || inputs.length >= rankedInputLimits.inputs) return null;
+  const request = encodeHistory(admission, [...inputs, trade], false);
+  return request.status === 'pending' ? request.replay ?? null : null;
+}
+
+function encodeHistory(admission: RankedDungeonAdmission, inputs: Iterable<CapturedInput>, terminal: boolean): LocalRankedFinish {
   type Group = RankedProductionFeatReplay['inputs'][number] | RankedTrade;
   type Decision = Extract<Group, { type: 'combat' }>['decisions'][number];
   let walk: number[] | undefined;
@@ -38,7 +50,7 @@ export function freezeRankedFinish(admission: RankedDungeonAdmission, inputs: It
     }
   }
   // A loss caused entirely by enemy actions still has a final combat group.
-  if (!combat) groups.push({ type: 'combat', decisions: [] });
+  if (terminal && !combat) groups.push({ type: 'combat', decisions: [] });
   const { ruleset } = admission;
   const replay = JSON.stringify({ version: ruleset.replayVersion, versions: { rules: ruleset.rulesVersion,
     rng: ruleset.rngVersion, content: ruleset.contentVersion,
