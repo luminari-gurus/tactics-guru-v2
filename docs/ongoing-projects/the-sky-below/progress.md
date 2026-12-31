@@ -4,6 +4,14 @@
 
 ## Current checkpoint
 
+### 1.2–1.4 · Ordinary battles
+
+[#1074](https://github.com/luminari-gurus/tactics-guru-v2/pull/1074) deployed. [Public root](evidence/replacement/live1-root.webp) on `c2157f43` loaded the doorway, New Game and Continue shared a run. Its standalone still showed the [old presentation](evidence/replacement/old-battle.webp) captured at baseline `713d9685`.
+
+On local preview `a62c2788`, follow the same root links. `?game=battle&entry=new` showed 18 reachable cells. Moving to (0,9) cost one and [advanced to command 3](evidence/replacement/test1-moved.webp) as on the public build. New Game and Continue shared a Graveyard run at `?game=dungeon`. Tutorial used `?game=dungeon&tutorial=1`. [Start encounter](evidence/replacement/runfight.webp) followed `?game=run&entry=new`. Bestiary practice returned without save or record writes. [Unadorned test map](evidence/replacement/other.webp) loaded neither landscape. No routing changes. One [ordinary battle](evidence/replacement/normalBattle.webp) on `1909745b` includes the final link contrast fix (silver, checked in Chromium).
+
+The homepage regression failed on the colour legend before the fix. Early assertions mistook the first preloaded portrait for the active one and expected rotation to keep an open menu. Both corrected. Focused Playwright runs passed Standalone restart with delayed arch (three Chromium and two WebKit profiles), Desert, raised destination under lost art, movement and shot, reduced motion and weather, controller changes and 640 × 240 Radial rotation, reopening and dismissal. Desktop-only and touch-only cases exclude other devices. Existing [combined danger/validity rendering](evidence/danger.png) still applies to the unchanged glyph body. `npm run verify:pr` passed on `a62c2788` in 159 s. The only subsequent runtime edit changed two dock colour variables. Server checks run again on the submitted head. Shared controls and exploration follow. Keep production and performance acceptance separate.
+
 ### 1.1 · The doorway
 
 Tested `ec814ab1` at the local preview root against [713d9685](evidence/replacement/old-menu.webp). [Landscape](evidence/replacement/menu1280.webp), [portrait](evidence/replacement/menu390.webp), [short landscape](evidence/replacement/menu844.webp), [saved](evidence/replacement/saved.webp) and [lost artwork](evidence/replacement/lost.webp). Removed the stepped composition. Each orientation requested one painting and the wordmark. Tab reached New Game, Escape cancelled replacement and returned focus, Continue resumed at `?game=dungeon`. Focused menu checks passed on Chromium (14) and WebKit (10) including touch, recovery and image failure. The battle link still showed the old caption at this revision. Next is normal battle entry.

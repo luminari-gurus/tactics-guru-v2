@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { paint, studyHealth } from '../../src/phaser/skySignals';
+import { healthColor } from '../../src/phaser/healthBar';
+import { paint } from '../../src/phaser/skySignals';
+import { landscapeFor } from '../../src/phaser/skyBelow';
 import { showerLight } from '../../src/phaser/skyWeather';
 
 const read = (path: string) => readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8');
@@ -17,11 +19,18 @@ function contrast(first: string, second: string) {
   return (light + 0.05) / (dark + 0.05);
 }
 
-it('keeps study names, warnings and health readable on the matching cloth and slip', () => {
+it('keeps names, warnings and health readable on the matching cloth and slip', () => {
   const luma = (value: number) => luminance('#' + value.toString(16).padStart(6,'0')) + .05;
-  for (const light of [paint.oyster, paint.silver, paint.ash, paint.clay, studyHealth(1), studyHealth(.5), studyHealth(.25)])
+  for (const light of [paint.oyster, paint.silver, paint.ash, paint.clay, healthColor(1), healthColor(.5), healthColor(.25)])
     expect(luma(light) / luma(paint.ink)).toBeGreaterThanOrEqual(4.5);
   expect(luma(paint.oyster) / luma(paint.oxide)).toBeGreaterThanOrEqual(4.5);
+});
+
+it('reserves the aqueduct for its authored supports', () => {
+  expect(landscapeFor('map:forest_ruins')).toBe('valley');
+  expect(landscapeFor('map:desert_patrol')).toBe('desert');
+  for (const map of ['map:forest_patrol', 'map:woodland_crossing', 'map:ruined_approach', 'map:qbert_pyramid'])
+    expect(landscapeFor(map)).toBeUndefined();
 });
 
 it('breaks the shower into an updraft and a long quiet sunlit interval', () => {

@@ -56,15 +56,16 @@ test('Sky Below keeps a raised destination playable across zoom and lost artwork
   await openSavedDungeon(page, entry);
   await expect(game).toHaveAttribute('data-phase','player');
   const original = await boardReport(page);
-  expect(requests.size).toBe(0);
-  await page.goto('./?game=dungeon&sky=still');
-  await expect(game).toHaveAttribute('data-phase','player');
+  await expect(page.locator('#battle-board-caption')).toContainText('Corners');
   await expect.poll(() => requests.size).toBe(4);
-  const study = await boardReport(page);
-  expect(study.tiles).toEqual(original.tiles);
-  expect(study.activeId).toBe(original.activeId);
-  expect(study.reachable).toEqual(original.reachable);
-  expect(study.surfaceCornerError).toBeLessThan(.01);
+  await page.goto('./?game=dungeon&sky=still'); // A retired bookmark cannot opt out of motion.
+  await expect(game).toHaveAttribute('data-phase','player');
+  await expect(page.locator('#battle-weather')).toHaveAttribute('aria-pressed','true');
+  const resumed = await boardReport(page);
+  expect(resumed.tiles).toEqual(original.tiles);
+  expect(resumed.activeId).toBe(original.activeId);
+  expect(resumed.reachable).toEqual(original.reachable);
+  expect(resumed.surfaceCornerError).toBeLessThan(.01);
   const destination = {x:3, y:8, elevation:1};
   const clickDestination = async () => {
     const {transform:t} = await boardReport(page);
@@ -75,9 +76,9 @@ test('Sky Below keeps a raised destination playable across zoom and lost artwork
     await expect(page.locator('#battle-review')).toBeEnabled();
   };
   if (!hasTouch) {
-    await page.mouse.move(study.transform.x,study.transform.y);
+    await page.mouse.move(resumed.transform.x,resumed.transform.y);
     await page.mouse.wheel(0,-90);
-    await expect.poll(async () => (await boardReport(page)).transform.scale).toBeGreaterThan(study.transform.scale);
+    await expect.poll(async () => (await boardReport(page)).transform.scale).toBeGreaterThan(resumed.transform.scale);
   }
   await clickDestination();
   await page.locator('#battle-cancel').click();
@@ -88,7 +89,7 @@ test('Sky Below keeps a raised destination playable across zoom and lost artwork
   await page.locator('#battle-review').click();
   await expect.poll(async () => (await boardReport(page)).commandCount).toBe(original.commandCount+1);
   await expect(game).toHaveAttribute('data-phase','player');
-  const moved = (await boardReport(page)).units.find((u:{id:number}) => u.id === study.activeId);
+  const moved = (await boardReport(page)).units.find((u:{id:number}) => u.id === resumed.activeId);
   expect(moved.tile).toEqual(destination);
   expect(moved.anchorError).toBeLessThan(.01);
 });
@@ -96,7 +97,7 @@ test('Sky Below keeps a raised destination playable across zoom and lost artwork
 test('Sky Below weather can be stilled independently and honours live reduced motion', async ({page}) => {
   await page.emulateMedia({reducedMotion:'no-preference'});
   const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
-  await openSavedDungeon(page,entry,'./?game=dungeon&sky=1');
+  await openSavedDungeon(page,entry);
   await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
   const control = page.locator('#battle-weather');
   await page.locator('#battle-overflow > summary').click();
@@ -115,7 +116,7 @@ test('Sky Below weather can be stilled independently and honours live reduced mo
 
 test('Sky Below previews High Shot, withdraws and moves before a legal attack', async ({page,hasTouch}) => {
   const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
-  await openSavedDungeon(page,entry,'./?game=dungeon&sky=1');
+  await openSavedDungeon(page,entry);
   const game = page.locator('#game');
   await expect(game).toHaveAttribute('data-phase','player');
   const picker = page.locator('#battle-target');
@@ -152,7 +153,7 @@ test('Sky Below previews High Shot, withdraws and moves before a legal attack', 
 dungeonTest('Sky Below lets the player inspect and dismiss a radial order', async ({page,hasTouch}) => {
   await page.addInitScript(key => localStorage.setItem(key,'radial'), COMBAT_CONTROLS_KEY);
   const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
-  await openSavedDungeon(page,entry,'./?game=dungeon&sky=still');
+  await openSavedDungeon(page,entry);
   await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
   const {transform:t} = await boardReport(page);
   const x = t.x - 200*t.scale, y = t.y + 196*t.scale;
@@ -160,6 +161,22 @@ dungeonTest('Sky Below lets the player inspect and dismiss a radial order', asyn
   else await page.mouse.click(x,y);
   const hub = page.locator('#battle-radial-hub');
   await expect(hub).toBeVisible();
+  if (hasTouch) {
+    await page.setViewportSize({width:640,height:240});
+    // Rotation cancels an open menu. Re-open it against the new projection.
+    await expect(hub).toBeHidden();
+    await expect.poll(async () => (await boardReport(page)).viewport.width).toBe(640);
+    const {transform:short} = await boardReport(page);
+    await page.touchscreen.tap(short.x - 200*short.scale, short.y + 196*short.scale);
+    await expect(page.locator('#battle-radial-plan')).toBeInViewport();
+    for (const button of await page.locator('#battle-radial button:visible').all()) {
+      const box = (await button.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height).toBeLessThanOrEqual(240);
+    }
+  }
   if (hasTouch) await hub.tap();
   else await page.keyboard.press('Escape');
   await expect(hub).toBeHidden();
@@ -1229,6 +1246,10 @@ test('desert landmarks cover their grid outlines and sandstone stays opaque besi
  await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(entry, battle.state)));
  const game = page.locator('#game');
  await expect(game).toHaveAttribute('data-phase', 'player');
+ await expect(page.locator('#battle-weather')).toHaveCount(0);
+ await expect(page.locator('#battle-board-caption')).toContainText('Corners');
+ await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource')
+   .some(r => /\/desert(-[\w-]+)?\.webp/.test(r.name)))).toBe(true);
  const expectArcherBesideSandstone = async () => {
   const archer = (await readSession(page)).state.units.find(unit => unit.defId === 'dune_archer' && unit.hp > 0);
   expect(archer?.cell).toEqual({ x: 7, y: 3 });

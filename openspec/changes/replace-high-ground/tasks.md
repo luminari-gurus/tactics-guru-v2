@@ -5,9 +5,9 @@ Follow the [cleanup plan](../../../docs/ongoing-projects/the-sky-below/cleanup-p
 ## 1. Fix ordinary entry
 
 - [x] 1.1 Replace the stepped title layout. Check the bare homepage in both orientations, image failure, focus, save warnings and menu loading. Update the menu guide.
-- [ ] 1.2 Replace the opt-in battle selection. Prove the normal Standalone battle link renders Forest Ruins, the generated Desert stays dry and other maps use the same orders without either backdrop.
-- [ ] 1.3 Remove duplicate signals, legends, URL reads and scene-installed theme overrides. Verify Rail and Radial on desktop and touch including danger and validity together, short height, late art, motion changes and restart. Record before and after captures.
-- [ ] 1.4 Exercise real New Game, Continue, tutorial, practice and run entry. Verify identical legal moves, accepted results and recovery after reload. Record the routes, build and failures in the handoff.
+- [x] 1.2 Replace the opt-in battle selection. Prove the normal Standalone battle link renders Forest Ruins, the generated Desert stays dry and other maps use the same orders without either backdrop.
+- [x] 1.3 Remove duplicate signals, legends, URL reads and scene-installed theme overrides. Verify Rail and Radial on desktop and touch including danger and validity together, short height, late art, motion changes and restart. Record before and after captures.
+- [x] 1.4 Exercise real New Game, Continue, tutorial, practice and run entry. Verify identical legal moves, accepted results and recovery after reload. Record the routes, build and failures in the handoff.
 
 ## 2. Complete the interface
 

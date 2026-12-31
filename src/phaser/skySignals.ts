@@ -1,5 +1,4 @@
 import type Phaser from 'phaser';
-import '../ui/theme/skyBelow.css';
 
 // The same paint feeds both the projected marks and the DOM controls.
 export const paint = {
@@ -7,18 +6,7 @@ export const paint = {
   oxide: 0x8b3726, clay: 0xf4a58b, lichen: 0xabb28b,
 };
 
-export function dressBattle(scene: Phaser.Scene) {
-  const body = document.body;
-  for (const [name, value] of Object.entries(paint))
-    body.style.setProperty('--sky-' + name, '#' + value.toString(16).padStart(6,'0'));
-  body.classList.add('sky-battle');
-  scene.events.once('shutdown', () => {
-    body.classList.remove('sky-battle');
-    for (const name of Object.keys(paint)) body.style.removeProperty('--sky-' + name);
-  });
-}
-
-export function studyLegend(targeting: boolean) {
+export function battleLegend(targeting: boolean) {
   return 'Corners mark the actor   /   ' + (targeting
     ? '✓ valid   × unavailable   /   Double edge · selected'
     : 'Ticks · move   /   Line · path   /   •• reach   /   + target   /   Ring · origin');
@@ -26,7 +14,6 @@ export function studyLegend(targeting: boolean) {
 
 type Brush = Phaser.GameObjects.Graphics;
 const {ink, oyster, clay, silver} = paint;
-export const studyHealth = (ratio:number) => ratio <= .25 ? clay : ratio <= .5 ? oyster : paint.lichen;
 
 /** Keep the original foot point and game object. A cancelled tween or
  * completed shot returns the actor to the very same idle image. */
@@ -51,7 +38,7 @@ export function drawSide(g: Brush, x: number, y: number, ally: boolean) {
 }
 
 /** Keylines hold on both pale sand and dark soil. Leave the body of the tile clear. */
-export function drawStudyMark(g: Brush, flags: number) {
+export function drawOrderMark(g: Brush, flags: number) {
   const diamond = (r: number) => g.beginPath().moveTo(-r,0).lineTo(0,-r/2).lineTo(r,0).lineTo(0,r/2).closePath().strokePath();
   g.lineStyle(.7, ink, .38);
   diamond(40);
