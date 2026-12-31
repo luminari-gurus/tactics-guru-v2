@@ -4,6 +4,7 @@ import { relative } from 'node:path';
 import { baseline } from './history.mjs';
 import { readFileSync, realpathSync } from 'node:fs';
 import test from 'node:test';
+import { parse } from 'yaml';
 import { auditSource, decide, entryPoints, manifest, probe, relevant } from './check.mjs';
 
 const base = 'a'.repeat(40);
@@ -46,6 +47,23 @@ test('missed bot push and superseded pending run converge from last success', ()
   assert.equal(decide({ ...push, base: 'bootstrap', previous: null }), 'build');
 });
 
+test('merge completion compares canonical main, then becomes a deduplication baseline', () => {
+  const event = 'workflow_run';
+  const current = hash(file('candidates/leaderboard-d1/worker-helper.mjs'));
+  assert.equal(decide({ ...push, event, current }), 'build');
+  assert.equal(decide({ ...push, event, current: hash(file('candidates/leaderboard-auth/worker.mjs')) }), 'skip');
+  const run = { event, head_repository: { full_name: push.repository }, head_sha: head };
+  const base = baseline({ total_count: 2, workflow_runs: [
+    { ...run, head_repository: { full_name: 'fork/repo' }, head_sha: 'bad' }, run,
+  ] });
+  assert.equal(base, head);
+  for (const next of ['push', 'schedule', event]) {
+    assert.equal(decide({ ...push, event: next, base, previous: current, current }), 'skip');
+  }
+  assert.throws(() => decide({ ...push, event, ref: 'refs/heads/topic' }));
+  assert.throws(() => decide({ ...push, event, head: push.base }));
+});
+
 test('reject stale, incomplete, inconsistent and untrusted comparisons', () => {
   for (const override of [{ ref: 'refs/tags/main' }, { ref: 'refs/heads/topic' },
     { repository: 'fork/repo' }, { event: 'pull_request' }, { event: 'workflow_dispatch' },
@@ -64,14 +82,28 @@ test('literal lazy imports only, reject an altered bundle before execution', asy
 });
 
 test('main-only, serialized, read-only workflow has no promotion switch', () => {
-  const yaml = readFileSync('.github/workflows/d1-candidate.yml', 'utf8');
-  assert.match(yaml, /branches: \[main\]/);
-  assert.match(yaml, /schedule:/);
-  assert.match(yaml, /group: d1-candidate-main\s+cancel-in-progress: false/);
-  assert.equal(yaml.match(/git\/ref\/heads\/main/g)?.length, 2);
-  assert.match(yaml, /runs\?branch=main&status=success/);
-  assert.match(yaml, /persist-credentials: false/);
-  assert.doesNotMatch(yaml, /self-hosted|pull_request|secrets\b|environment:|: write|wrangler|deploy/i);
+  const workflow = parse(readFileSync('.github/workflows/d1-candidate.yml', 'utf8'));
+  const upstream = parse(readFileSync('.github/workflows/auto-merge-low-risk.yml', 'utf8'));
+  assert.deepEqual(workflow.on.workflow_run, { workflows: [upstream.name], branches: ['main'], types: ['completed'] });
+  assert.deepEqual(workflow.on.push.branches, ['main']);
+  assert(workflow.on.schedule.some(rule => rule.cron));
+  assert.deepEqual(Object.keys(workflow.on).sort(), ['push', 'schedule', 'workflow_run']);
+  assert.deepEqual(workflow.permissions, { contents: 'read', actions: 'read' });
+  assert.deepEqual(workflow.concurrency, { group: 'd1-candidate-main', 'cancel-in-progress': false });
+  assert.deepEqual(Object.keys(workflow.jobs), ['check']);
+  const job = workflow.jobs.check;
+  assert.equal(job['runs-on'], 'ubuntu-24.04');
+  assert(!job.environment && !job.permissions);
+  const [prior, ...remaining] = job.steps;
+  assert.equal(prior.id, 'prior');
+  assert.equal(prior.if, "github.event_name == 'workflow_run'");
+  const final = remaining.pop();
+  assert.equal(final.if, undefined, 'freshness must still be checked on duplicates');
+  for (const step of remaining) assert.equal(step.if, "steps.prior.outputs.duplicate != 'true'", step.name ?? step.uses);
+  const actions = remaining.filter(step => step.uses);
+  assert.deepEqual(actions.map(step => step.uses.split('@')[0]), ['actions/checkout', 'actions/setup-node']);
+  assert.deepEqual(actions[0].with, { ref: '${{ github.sha }}', 'persist-credentials': false });
+  assert.doesNotMatch(JSON.stringify(workflow), /github\.event\.workflow_run|secrets\b|wrangler|deploy/i);
 });
 
 test('manifest covers the TypeScript graph before type erasure', () => {
@@ -79,10 +111,10 @@ test('manifest covers the TypeScript graph before type erasure', () => {
   const paths = new Set(tracked.filter(relevant));
   // tsc can retain a symlinked PWD while Node reports the physical checkout.
   const root = realpathSync(process.cwd());
-  const files = execFileSync('node_modules/.bin/tsc', [
+  const files = execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
     '--ignoreConfig', '--noEmit', '--allowJs', '--listFilesOnly', '--moduleResolution', 'bundler',
     '--module', 'esnext', '--target', 'es2022', '--types', 'node', ...entryPoints(paths),
-  ], { encoding: 'utf8' }).trim().split(/\r?\n/).map(path => relative(root, realpathSync(path)));
+  ], { encoding: 'utf8' }).trim().split(/\r?\n/).map(path => relative(root, realpathSync(path)).replaceAll('\\', '/'));
   for (const path of ['src/terrain/materials.ts', 'src/map/state.ts']) assert(files.includes(path), path);
   // Worktrees can share one installation through a linked node_modules.
   assert.deepEqual(files.filter(path => !/(^|\/)node_modules\//.test(path) && !paths.has(path)), []);

@@ -63,6 +63,14 @@ function preparationError(replay, attempt, owner) {
 
 export function accountWorker(verifySession, admissions = 'closed', generate) {
   if (typeof verifySession !== 'function') return publicWorker;
+  return accountRoutes(request => {
+    const token = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
+    return token ? verifySession(token) : undefined;
+  }, 'Bearer', admissions, generate);
+}
+
+// Trusted server composition only. Each transport verifies its own credentials.
+export function accountRoutes(resolveSession, scheme, admissions = 'closed', generate) {
   return { async fetch(request, env) {
     const url = new URL(request.url);
     const attempt = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})(\/finish)?$/.exec(url.pathname);
@@ -74,7 +82,7 @@ export function accountWorker(verifySession, admissions = 'closed', generate) {
       : Response.json(body, { status, headers });
     const fail = (status, error) => send(status, { error });
     const unauthorized = () => {
-      headers.set('WWW-Authenticate', 'Bearer');
+      headers.set('WWW-Authenticate', scheme);
       return fail(401, 'authenticationRequired');
     };
     const origin = request.headers.get('Origin');
@@ -87,14 +95,16 @@ export function accountWorker(verifySession, admissions = 'closed', generate) {
     if (method === 'OPTIONS') {
       const wanted = request.headers.get('Access-Control-Request-Method');
       const json = starting || (finish && wanted === 'POST') || wanted === 'PATCH';
+      const allowed = scheme === 'Bearer' ? ['Authorization'] : [];
+      if (json) allowed.push('Content-Type');
       const names = request.headers.get('Access-Control-Request-Headers')?.toLowerCase().split(',').map(s => s.trim());
       if (!origin || !methods.includes(wanted) ||
-          names?.some(name => name !== 'authorization' && !(json && name === 'content-type'))) {
+          names?.some(name => !allowed.some(header => header.toLowerCase() === name))) {
         return fail(403, 'preflightDenied');
       }
       headers.set('Vary', 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers');
       headers.set('Access-Control-Allow-Methods', methods.join(', '));
-      headers.set('Access-Control-Allow-Headers', json ? 'Authorization, Content-Type' : 'Authorization');
+      if (allowed.length) headers.set('Access-Control-Allow-Headers', allowed.join(', '));
       return send(204);
     }
     if (!methods.includes(method)) {
@@ -102,9 +112,7 @@ export function accountWorker(verifySession, admissions = 'closed', generate) {
       return fail(405, 'methodNotAllowed');
     }
     try {
-      const token = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
-      if (!token) return unauthorized();
-      const session = await verifySession(token);
+      const session = await resolveSession(request);
       if (!validSession(session)) return unauthorized();
       const db = env.DB;
       const sessionPath = url.pathname.endsWith('/session');
