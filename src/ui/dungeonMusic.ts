@@ -24,6 +24,7 @@ export function mountDungeonMusic(parent: HTMLElement, signal: AbortSignal) {
   let paused = false, blurred = false, activated = false;
   let audio: HTMLAudioElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let firstPlayed: number | undefined; // since this load, across pauses
   let failure = '', storageNotice = '';
   let generation = 0;
 
@@ -75,7 +76,7 @@ export function mountDungeonMusic(parent: HTMLElement, signal: AbortSignal) {
       if (generation !== attempt) return;
       clearTimeout(timer);
       timer = undefined;
-      const began = performance.now();
+      const began = firstPlayed ??= performance.now();
       voice.onpause = () => { if (voice.paused && !interrupted()) fail('Music interrupted'); };
       // WebKit repeats a long loop with a byte-range request. A host that sends
       // the whole file instead ends playback, so load the same track again.
@@ -84,6 +85,7 @@ export function mountDungeonMusic(parent: HTMLElement, signal: AbortSignal) {
         if (performance.now() - began < 3000) return unavailable();
         voice.onpause = null;
         voice.onerror = unavailable;
+        firstPlayed = undefined;
         voice.load();
         start(voice);
       };
@@ -102,6 +104,7 @@ export function mountDungeonMusic(parent: HTMLElement, signal: AbortSignal) {
         if (!audio) {
           audio = document.createElement('audio');
           audio.loop = true;
+          firstPlayed = undefined;
           audio.onerror = unavailable;
           audio.src = publicAssetUrl('/audio/music/' + track + '.mp3');
           controls.append(audio);

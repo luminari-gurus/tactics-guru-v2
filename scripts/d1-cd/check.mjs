@@ -1,3 +1,4 @@
+import { packageWorker } from './package.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -130,6 +131,12 @@ async function main() {
     assert.deepEqual([...chunk.imports, ...chunk.dynamicImports], []);
     receipt.worker = digest(chunk.code);
     await probe(chunk.code, receipt.worker);
+    if (process.argv.includes('--package')) {
+      const result = await packageWorker(chunk.code, receipt);
+      console.error('Local package directory:', result.dir);
+      console.log(JSON.stringify(result.receipt));
+      return;
+    }
   }
   console.log(JSON.stringify(receipt));
 }

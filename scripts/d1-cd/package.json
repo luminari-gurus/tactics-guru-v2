@@ -1,0 +1,7 @@
+{
+  "name": "d1-package-check",
+  "private": true,
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}
