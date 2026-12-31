@@ -12,15 +12,17 @@ import { createProfileShopStore, pinShopOpening } from '../../src/server/leaderb
 import { encodeAccountInventory } from '../../src/domain/accountInventory';
 import { ACCOUNT_INVENTORY_KEYS } from '../../src/persistence/accountStorage';
 import { freshRankedDungeon } from '../../src/domain/dungeon';
-import { rankedDungeonV4, rankedDungeonV5 } from '../../src/domain/rankedDungeonVersions';
+import { storedInventory } from '../../src/server/leaderboard/profileInventories';
+import { dungeonAccountClosedKey } from '../../src/persistence/dungeonEndReceipt';
+import { rankedDungeonV4, rankedDungeonV5, rankedDungeonV6 } from '../../src/domain/rankedDungeonVersions';
 import { digest } from '../../src/persistence/rankedDungeonCapture';
 import { dungeonSnapshot, expectDungeonResumed, openDungeonInventory, openSavedDungeon, walkDungeon } from './dungeonTraversal';
 
-export async function rankedShopJourney(page: Page, origin: string, touch: boolean, profile = false, pickup: boolean | 'partial' = false) {
-  const partial = pickup === 'partial';
-  const seed = partial ? 132 : pickup ? 57 : 7;
+export async function rankedShopJourney(page: Page, origin: string, touch: boolean, profile = false, pickup: boolean | 'partial' | 'workshop' = false) {
+  const partial = pickup === 'partial', craft = pickup === 'workshop';
+  const seed = craft ? 279 : partial ? 132 : pickup ? 57 : 7;
   const pickupMaterial = partial ? 'material:shattered-citadel-masonry-chip' : 'material:wetlands-leech-oil';
-  const board = profile ? rankedDungeonV5 : rankedDungeonV4;
+  const board = craft ? rankedDungeonV6 : profile ? rankedDungeonV5 : rankedDungeonV4;
   const gear = { instanceId: 'earlier:reward:2', itemId: 'item:warding_charm', rarity: 'epic' } as const;
   const directory = mkdtempSync(join(tmpdir(), 'shop-journey-'));
   const path = join(directory, 'shop.sqlite');
@@ -38,7 +40,9 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
     store.publishRuleset({ ...board, opensAt: now - 1000, closesAt: now + 60_000, finishBy: now + 90_000 });
     const db = new DatabaseSync(path);
     try {
-      const inventory = encodeAccountInventory({ materials: partial ? [{ materialId: pickupMaterial, quantity: 98 }]
+      const inventory = encodeAccountInventory({ materials: craft ? [
+          {materialId:'material:arcane-dust',quantity:2},{materialId:'material:leather-scrap',quantity:4}]
+        : partial ? [{ materialId: pickupMaterial, quantity: 98 }]
         : [{ materialId: 'material:arcane-dust', quantity: 2 }], dungeons: [],
         ...(profile && { gear: [gear, ...Array.from({ length: 64 }, (_, i) => ({
           ...gear, instanceId: 'extra:reward:' + i, itemId: 'item:aiming_charm' as const }))], progress: { xp: 19, recipes: ['recipe:revive-kit'] } }) });
@@ -93,6 +97,36 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       if (touch) await button.tap();
       else await button.click();
     };
+    if (craft) {
+      await walkDungeon(page,69,touch?'touch':'keyboard');
+      await press('Craft at workshop');
+      await press('Warding Charm');
+      await press('Confirm craft');
+      await lost;
+      await expect(page.getByRole('dialog')).toContainText('Could not confirm delivery');
+      await page.reload();
+      await expectDungeonResumed(page);
+      const expected={instanceId: runId+':craft:0',itemId:'item:warding_charm',rarity:'rare'};
+      await expect.poll(async()=> (await dungeonSnapshot(page)).ownership.equipment).toEqual([expected]);
+      expect(store.shops!.forSession(session,runId).recover()!.commands.map(c=>c.type)).toEqual(['walk','craft']);
+      await press('Craft at workshop');
+      await expect(page.getByRole('button',{name:'Warding Charm',exact:true})).toBeDisabled();
+      await press('Close');
+      await press('End Run');
+      const confirm=page.getByRole('dialog',{name:'End Run?'}).getByRole('button',{name:'End Run',exact:true});
+      if (touch) await confirm.tap(); else await confirm.click();
+      await expect(page.locator('#main-menu')).toBeVisible();
+      // End Run returns to a menu that refreshes the profile. Let any
+      // in-flight loopback responses finish before tearing down the server.
+      await page.unrouteAll({behavior:'wait'});
+      expect(await page.evaluate(key=>localStorage.getItem(key),stashKey)).toBe('untouched-signed-out-inventory');
+      expect(await page.evaluate(key=>localStorage.getItem(key)??'',dungeonAccountClosedKey(runId))).not.toContain('craft:0');
+      const check=new DatabaseSync(path);
+      try {
+        expect(storedInventory(check,owner)).toEqual({materials:[],gear:[expected],dungeons:[]});
+      } finally { check.close(); }
+      return;
+    }
     if (pickup) {
       await walkDungeon(page, partial ? 82 : 35, touch ? 'touch' : 'keyboard');
       await lost;

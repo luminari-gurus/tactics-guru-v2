@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `b7234915` · Development branch: `work/issue-893-crafting-workshop`
 
-Status: planned. No code written.
+The five changes cover local play and a private ranked rehearsal. Public activation remains separate.
 
 ## Outcome
 
@@ -166,7 +166,7 @@ npx vitest run tests/unit/rankedCrafting.test.ts tests/unit/rankedMaterials.test
 - `docs/ongoing-projects/issue-899-profile-inventory.md` and `deploy/leaderboard/README.md`: v6 in the staging steps.
 
 ```bash
-npm run build && npm run test:regression -- tests/ranked-finish-witness.spec.ts
+npm run build && npx --no-install playwright test -c playwright.ranked-finish-witness.config.ts tests/ranked-finish-witness.spec.ts
 ```
 
 Each PR also runs `npm run verify:pr`.

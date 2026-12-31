@@ -1,4 +1,4 @@
-import { reconcileShopFinish } from '../../src/persistence/rankedShopClient';
+import { rankedShopVisit, reconcileShopFinish } from '../../src/persistence/rankedShopClient';
 import { expect, it, assert } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -240,7 +240,15 @@ it('commits the verified Rare charm and debit in the same transaction as its rep
     expect((await shop.exchange(request)).ok).toBe(false);
     expect(storedInventory(db,issued.playerId)).toEqual(before);
     db.exec('DROP TRIGGER interrupt');
-    expect((await shop.exchange(request)).ok).toBe(true);
+    const stepped=stepDungeon(freshRankedDungeon(runId,279,rankedDungeonV6),{id:runId,depth:1,revision:0,destination:69});
+    assert(stepped.ok);
+    const transport=async (_owner:string,_id:string,text?:string)=>text ? shop.exchange(text) : shop.recover();
+    const visit=rankedShopVisit(issued,[step],transport,()=>true);
+    const result=await visit.craft(stepped.state,order.recipeId);
+    assert(result && !result.recovered);
+    expect(result.state.crafts).toEqual([order.recipeId]);
+    expect(await visit.craft(result.state)).toBeNull();
+    expect(await visit.craft(stepped.state)).toEqual({...result,recovered:true});
     db.close();
     db=new DatabaseSync(path);
     const resumed=profileShopLedger(db,session,runId,now);
@@ -248,7 +256,19 @@ it('commits the verified Rare charm and debit in the same transaction as its rep
     expect((await resumed.exchange(request)).ok).toBe(false);
     expect(storedInventory(db,issued.playerId)).toEqual({...before,materials:[],
       gear:[{instanceId:runId+':craft:0',itemId:'item:warding_charm',rarity:'rare'}]});
-    expect(resumed.recover()?.admission.shopOpening).toEqual(issued.shopOpening);
+    const history=resumed.recover();
+    expect(history?.admission.shopOpening).toEqual(issued.shopOpening);
+    // The local log holds only movement and combat. The accepted craft must
+    // split the two walks at exactly the right place when freezing a finish.
+    const finish=freezeRankedFinish(issued,[step,
+      ...[70,71,91,92,93,94,114,115,135].map(destination=>({type:'walk' as const,destination})),
+      ...[2,1,3,2,1,3,2,1,3,2,1,1,1].map(unitId=>({type:'combat' as const,decision:{type:'endTurn' as const,unitId}}))]);
+    assert(finish.status==='pending' && finish.replay);
+    expect(resumed.acceptsFinish(finish.replay)).toBe(false);
+    const merged=reconcileShopFinish(issued,finish.replay,history);
+    assert(merged?.status==='pending' && merged.replay);
+    expect(resumed.acceptsFinish(merged.replay)).toBe(true);
+    expect(verifyRankedDungeonReplay(merged.replay,issued,issued.playerId)).toMatchObject({ok:true,outcome:'defeat'});
   } finally {
     if (db?.isOpen) db.close();
     rmSync(directory,{recursive:true,force:true});
