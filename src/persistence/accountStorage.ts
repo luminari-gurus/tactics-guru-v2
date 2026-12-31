@@ -1,5 +1,5 @@
 import { canonical } from '../domain/contentIdentity';
-import { decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, type AccountInventory } from '../domain/accountInventory';
+import { decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, mayBeOtherVersionSave, type AccountInventory } from '../domain/accountInventory';
 import type { AppEntry } from '../app/routes';
 import type { RunStorageAccess, RunStorageProvider } from './runStorage';
 
@@ -59,7 +59,7 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
     try {
       const text = storage.getItem(key); if (text === null) return { status: 'missing', text };
       const decoded = decodeAccountInventory(text);
-      return decoded.ok ? { status: 'valid', text, inventory: decoded.inventory } : { status: 'invalid', text, foreign: decoded.reason === 'unknownFormat' };
+      return decoded.ok ? { status: 'valid', text, inventory: decoded.inventory } : { status: 'invalid', text, foreign: mayBeOtherVersionSave(text) };
     } catch { return { status: 'unavailable', text: null }; }
   };
   const inspect = (storage: RunStorageAccess) =>

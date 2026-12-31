@@ -1,7 +1,7 @@
 import { MATERIAL_BOUNDS, MATERIAL_CATALOG, isMaterialId, type MaterialCatalog, type MaterialId } from '../content/craftingMaterials.ts';
 import { canonical, hashJson } from './contentIdentity.ts';
 import { isKeptGear, type KeptGear } from './keptGear.ts';
-import { hasShape, isDenseArray } from './validation.ts';
+import { hasShape, isDenseArray, isPlainRecord } from './validation.ts';
 
 /** Account-level crafting inventory (#889). Holds no run id and never touches dungeon/run `ItemOwnership`. */
 export interface MaterialStack { readonly materialId: MaterialId; readonly quantity: number }
@@ -200,6 +200,17 @@ export function encodeAccountInventory(inventory: AccountInventory, catalog: Mat
   const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: checked.gear ? ACCOUNT_INVENTORY_FORMAT : 3, inventory: checked };
   const text = canonical({ ...body, digest: hashJson(body) });
   return text.length <= ACCOUNT_INVENTORY_MAX_CODE_UNITS ? text : null;
+}
+
+/** Whether text this version cannot read may still be another version's good save: its digest matches, or its format has
+ * no reader here. Replacing such a save could lose progress, so size, fields and materials unknown here are not damage. */
+export function mayBeOtherVersionSave(text: string): boolean {
+  try {
+    const value: unknown = JSON.parse(text);
+    if (!isPlainRecord(value)) return false;
+    const { digest, ...body } = value;
+    return typeof body.format === 'number' && !Object.hasOwn(READERS, body.format) || digest === hashJson(body);
+  } catch { return false; }
 }
 
 /** Fails closed: oversize, unparsable, wrong digest, other kinds, unknown formats and invalid bodies are all rejected. */

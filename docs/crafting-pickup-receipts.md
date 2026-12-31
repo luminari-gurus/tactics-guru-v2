@@ -48,7 +48,9 @@ again after queuing, and never takes a Dungeon lock.
 Each copy holds its materials and ledgers from the same moment, so either is
 consistent alone. A readable main copy is used whatever state the backup is
 in. A missing main copy falls back to the backup. An unreadable main copy is
-left untouched and reported as needing recovery.
+left untouched and reported as needing recovery. Recovery can replace a
+damaged main copy, but never a copy that is intact and only unreadable here: a
+newer build may have written it.
 
 This holds while materials can only be gained. #893 lets them be spent and
 must review falling back to a copy from before a spend.

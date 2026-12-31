@@ -8,7 +8,7 @@ import { CLASS_FEAT_MAX_XP, CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESH
 import { RNG_VERSION, RULES_VERSION } from './constants';
 import { hashJson } from './contentIdentity';
 import { rankedDungeonProductionFeats as pins, playerFeatPins, rankedOfferIds, rangerL4Pins, rangerL4OfferIds,
-  fighterL4Pins, fighterL4OfferIds, type Pins } from './rankedDungeonProductionFeats';
+  fighterL4Pins, fighterL4OfferIds, mageRayPins, mageRayOfferIds, type Pins } from './rankedDungeonProductionFeats';
 
 const progressionFor = (ids: readonly string[], ceiling: number) => hashJson({
   version: CLASS_FEAT_PROGRESSION_VERSION, thresholds: CLASS_FEAT_XP_THRESHOLDS, maxXp: CLASS_FEAT_MAX_XP,
@@ -38,6 +38,7 @@ const builds = [
   [playerFeatPins, rankedOfferIds],
   [rangerL4Pins, rangerL4OfferIds],
   [fighterL4Pins, fighterL4OfferIds],
+  [mageRayPins, mageRayOfferIds],
 ] as const;
 const matching = builds.filter(([policy, ids]) =>
   policy.mechanicsVersion === selectedMechanicsVersion(ids) &&

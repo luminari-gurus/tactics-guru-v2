@@ -295,6 +295,47 @@ describe.each(sourceCases)('durable %s pickup', (_label, staged) => {
     }
   });
 
+  it('collects on Continue after a recovered play clock is saved first',async()=>{
+    const {state,source}=staged(), data=memory(), storage=createDungeonStorage(()=>data);
+    assert(storage.save(state).ok);
+    // The page closed before this clock reached the save.
+    expect(storage.clockCheckpoint(state.id,data.getItem(DUNGEON_KEYS.primary),undefined,5_000)).toBe(5_000);
+    let tail:Promise<unknown>=Promise.resolve();
+    const queued:typeof serializeBrowserDungeonWrite=task=>{tail=tail.then(()=>task());};
+    const account=createIsolatedAccountStorage(), owner=new DungeonSession(state,createDungeonStorage(()=>data),null,undefined,queued);
+    owner.setMaterialAccount(()=>account.storage);
+    assert(owner.continue(owner.inspect()));
+    expect(await owner.collectMaterials()).toBe(true); // Joins the claim Continue started.
+    for(const drop of source.materials!) expect(materialQuantity(await owned(account),drop.materialId)).toBe(drop.quantity);
+    const saved=decodeDungeon(data.getItem(DUNGEON_KEYS.primary)!);assert(saved.ok);
+    expect(dungeonMaterialSourcesHere(saved.state)).toEqual([]);
+    expect(saved.state.stats?.activeMs).toBe(5_000);
+  });
+
+  it('closes no older dungeon once ownership is lost while the account loads',async()=>{
+    for(const cause of ['signed-in','provider','disposed'] as const) {
+      const {state}=staged(), data=memory();assert(createDungeonStorage(()=>data).save(state).ok);
+      const backing=createIsolatedAccountStorage({...emptyAccountInventory(),dungeons:[{id:'older-run',taken:{'floor:1:node:0':[1]}}]});
+      let release!:()=>void, requested!:()=>void;
+      const gate=new Promise<void>(resolve=>{release=resolve;}), queued=new Promise<void>(resolve=>{requested=resolve;});
+      const account={...backing.storage,async load(){requested();await gate;return backing.storage.load();}};
+      let actor:AccountStorage|null=account;
+      const owner=new DungeonSession(state,createDungeonStorage(()=>data),null,undefined,direct);
+      owner.setMaterialAccount(()=>actor);
+      assert(owner.continue(owner.inspect()));
+      const pending=owner.collectMaterials();await queued;
+      if(cause==='signed-in') actor=null;
+      else if(cause==='provider') actor=createIsolatedAccountStorage().storage;
+      else owner.dispose();
+      const durable=new Map(data.values), before=backing.inspectBytes();
+      release();
+      expect(await pending).toBe(false);
+      expect(data.getItem(dungeonAccountClosedKey('older-run'))).toBeNull();
+      expect(data.values).toEqual(durable);
+      expect(backing.inspectBytes()).toEqual(before);
+    }
+  });
+
   it('does not enter the account mutation if the expected primary changes before the Dungeon locks run',async()=>{
     const {state}=staged(), data=memory();
     assert(createDungeonStorage(()=>data).save(state).ok);

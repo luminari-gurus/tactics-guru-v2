@@ -11,7 +11,7 @@ import { neighbors, poiCell } from '../../src/domain/exploration';
 import * as items from '../../src/domain/items';
 import type { KeptGear } from '../../src/domain/keptGear';
 import { createIsolatedAccountStorage, type AccountStorage } from '../../src/persistence/accountStorage';
-import { deliverDungeonGear, dungeonAccountClosedKey } from '../../src/persistence/dungeonEndReceipt';
+import { deliverDungeonGear, dungeonAccountClosedKey, keepDungeonGear } from '../../src/persistence/dungeonEndReceipt';
 import { createDungeonStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
 import { atCell } from '../helpers/dungeonFixtures';
 
@@ -135,6 +135,17 @@ describe('gear at the end of a dungeon', () => {
     expect(data.get(DUNGEON_KEYS.primary)).toBe(saved);
     refused.clear();
     expect(finish(dungeons)).toBe(true);
+  });
+  it('keeps every waiting piece when an ending is retried from an older save', async () => {
+    makeRare();
+    const { data, storage, account, key } = setup(), later = { ...piece, instanceId: `${found.id}:floor:2:reward:0:loot` };
+    const holding = (...equipment: (typeof piece)[]) => ({ id: found.id, ownership: { ...found.ownership, equipment } });
+    expect(keepDungeonGear(storage, holding(piece, later))).toBe(true);
+    // That ending never reached its save. An older copy, holding only the first piece, ends instead.
+    expect(keepDungeonGear(storage, holding(piece))).toBe(true);
+    await deliverDungeonGear(storage, account);
+    expect(await gearIn(account)).toEqual([piece, later].map(owned => ({ ...owned, rarity: 'rare' })));
+    expect(data.get(key)).toBe('1');
   });
   it('keeps gear waiting while the account cannot be written', async () => {
     makeRare();
