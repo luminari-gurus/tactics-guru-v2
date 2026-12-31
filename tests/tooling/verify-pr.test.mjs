@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { basename } from 'node:path';
+import { createVitest } from 'vitest/node';
 import { discoverSelection } from '../../scripts/verification-selection.mjs';
 import { prStageEnvironment, runGroups, stages, validateReport } from '../../scripts/verify-pr.mjs';
 
@@ -28,10 +30,38 @@ test('PR validation bundles before the units and runs every check before the bro
     'tooling', 'build-integration', 'units', 'leaderboard', 'typecheck', 'journeys',
   ]);
   assert.deepEqual(stages.find(([id]) => id === 'leaderboard')[1], ['run', 'test:leaderboard']);
-  assert.ok(stages.find(([id]) => id === 'units')[1].includes('test:unit'));
+  assert.deepEqual(stages.find(([id]) => id === 'units')[1],
+    ['run', 'test:unit', '--', '--config', 'vitest.pr-unit.config.ts', '--reporter=json']);
   assert.ok(stages.find(([id]) => id === 'typecheck')[1].includes('typecheck'));
   assert.ok(stages.find(([id]) => id === 'build-integration')[1].includes('vitest.pr-build.config.ts'));
   assert.deepEqual(stages.find(([id]) => id === 'journeys')[1], ['test', '--', '--reporter=line,json']);
+});
+
+test('PR units select each normal file once and serialize only the long replays', async () => {
+  async function inventory(config) {
+    const context = await createVitest('test', { config, watch: false });
+    try {
+      const specs = await context.globTestSpecifications();
+      return specs.map(({ moduleId, project }) => ({
+        file: moduleId, workers: project.config.maxWorkers, group: project.config.sequence.groupOrder,
+        timeout: project.config.testTimeout,
+      }));
+    } finally {
+      await context.close();
+    }
+  }
+  const normal = await inventory('vitest.config.ts');
+  const pr = await inventory('vitest.pr-unit.config.ts');
+  const files = rows => rows.map(row => row.file).sort();
+  assert.deepEqual(files(pr), files(normal));
+  assert.equal(new Set(files(pr)).size, pr.length);
+  assert.deepEqual(files(pr.filter(row => row.group === 1)).map(file => basename(file)), [
+    'rankedDungeonFeatPicker.test.ts', 'rankedProductionEarned.test.ts', 'rankedProductionFinish.test.ts',
+  ]);
+  for (const row of pr) {
+    assert.equal(row.workers, [4, 1][row.group], row.file);
+    assert.equal(row.timeout, 5_000, row.file);
+  }
 });
 
 test('only the PR build forces production and journeys use the root preview defaults', () => {

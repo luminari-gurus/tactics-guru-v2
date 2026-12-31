@@ -1,11 +1,11 @@
-import { assert, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest';
 import { BattleSession } from '../../src/app/BattleSession';
 import { rankedOffers } from '../../src/app/rankedDungeonFeatPicker';
 import { fighterL4Pins as pins, playerFeatPins, rangerL4Pins } from '../../src/domain/rankedDungeonProductionFeats';
 import { decodeProductionFeatReplay, advanceProductionCheckpoint, openProductionCheckpoint, replayProductionFeats } from '../../src/domain/rankedProductionFeatReplay';
 import { productionBattle, decodeProductionWorld } from '../../src/domain/rankedProductionSave';
 import { combatStats } from '../../src/domain/effects';
-import { settleLevelFour } from '../helpers/settleLevelFour';
+import { checkpointLevelFour } from '../helpers/settleLevelFour';
 import { actionCommand, ownedAbilities } from '../../src/ui/battleActions';
 import { combat, record, route, window } from '../helpers/rankedEarned';
 import { attack, end, move } from '../helpers/partyFloorTwo';
@@ -53,9 +53,11 @@ describe.each(choices)('%s', (candidateId, id, target) => {
   beforeAll(() => {
     const bytes = advanceProductionCheckpoint(null, recording([...inputs, combat([...opening, reload])]), issued, 3);
     assert(bytes);
-    const opened = openProductionCheckpoint(bytes, issued, 3);
-    assert(opened);
     checkpoint = bytes;
+  }, 5_000);
+  beforeAll(() => {
+    const opened = openProductionCheckpoint(checkpoint, issued, 3);
+    assert(opened);
     restored = opened;
   }, 5000);
 
@@ -68,34 +70,48 @@ describe.each(choices)('%s', (candidateId, id, target) => {
     }
   });
 
-  it('uses the battle controls and settles once after reload', () => {
-    const state = restored.progress.dungeon;
-    const source = productionBattle(state, restored.party, pins);
-    assert(source && state.activeBattle);
-    const session = new BattleSession(source.catalog, state.activeBattle, state.activeBattle.seed, undefined, false, source.battlefield);
-    expect(ownedAbilities(session).map(ability => ability.id)).toContain(id);
-    const command = actionCommand(session, id, session.state.units.find(unit => unit.id === target)!.cell);
-    assert(command);
-    expect(command).toEqual(attack(1, id, target));
-    const beforeAC = combatStats(session.active, source.catalog).armorClass;
-    const preview = session.prepare(command);
-    if (target === 4) {
-      const basic = session.preview(attack(1, 'ability:basic_attack', target));
-      assert(basic.ok && 'bonus' in basic && 'damage' in basic);
-      expect(preview).toMatchObject({ ok: true, bonus: basic.bonus - 2, damage: basic.damage + 2 });
-    } else expect(preview).toMatchObject({ ok: true, kind: 'totalDefense', dodgeBonus: 4 });
-    const step = session.confirm();
-    assert(step);
+  describe('signed finish', () => {
+    let close: (() => void) | undefined;
+    let complete: ReturnType<typeof checkpointLevelFour>;
+    let after: NonNullable<typeof restored.progress.dungeon.activeBattle>;
+    let catalog: BattleSession['catalog'];
+    let beforeAC: number;
+    afterAll(() => close?.());
+    beforeAll(() => {
+      const state = restored.progress.dungeon;
+      const source = productionBattle(state, restored.party, pins);
+      assert(source && state.activeBattle);
+      const session = new BattleSession(source.catalog, state.activeBattle, state.activeBattle.seed, undefined, false, source.battlefield);
+      expect(ownedAbilities(session).map(ability => ability.id)).toContain(id);
+      const command = actionCommand(session, id, session.state.units.find(unit => unit.id === target)!.cell);
+      assert(command);
+      expect(command).toEqual(attack(1, id, target));
+      catalog = source.catalog;
+      beforeAC = combatStats(session.active, source.catalog).armorClass;
+      const preview = session.prepare(command);
+      if (target === 4) {
+        const basic = session.preview(attack(1, 'ability:basic_attack', target));
+        assert(basic.ok && 'bonus' in basic && 'damage' in basic);
+        expect(preview).toMatchObject({ ok: true, bonus: basic.bonus - 2, damage: basic.damage + 2 });
+      } else expect(preview).toMatchObject({ ok: true, kind: 'totalDefense', dodgeBonus: 4 });
+      const step = session.confirm();
+      assert(step);
 
-    // Pass to defeat after the action. Defense keeps the other heroes alive one extra round.
-    const passes = [1,2,3, 1,2,3, 1,2,3, 1,2,3, ...(target === 1 ? [1,2,3] : []), 1,1,1,1].map(end);
-    const replay = recording([...inputs, combat([...opening, reload, command, reload, ...passes])]);
-    const saved = settleLevelFour(pins, runId, replay);
-    expect(saved.state.activeBattle).toEqual(step.after);
-    if (target === 1) {
-      const actor = saved.state.activeBattle!.units.find(unit => unit.id === 1)!;
-      expect(combatStats(actor, source.catalog).armorClass).toBe(beforeAC + 4);
-      expect(actor.totalDefense).toBe(true);
-    }
+      // Pass to defeat after the action. Defense keeps the other heroes alive one extra round.
+      const passes = [1,2,3, 1,2,3, 1,2,3, 1,2,3, ...(target === 1 ? [1,2,3] : []), 1,1,1,1].map(end);
+      const replay = recording([...inputs, combat([...opening, reload, command, reload, ...passes])]);
+      after = step.after;
+      complete = checkpointLevelFour(pins, runId, replay, cleanup => { close = cleanup; });
+    }, 5_000);
+
+    it('uses the battle controls and settles once after reload', () => {
+      const saved = complete();
+      expect(saved.state.activeBattle).toEqual(after);
+      if (target === 1) {
+        const actor = saved.state.activeBattle!.units.find(unit => unit.id === 1)!;
+        expect(combatStats(actor, catalog).armorClass).toBe(beforeAC + 4);
+        expect(actor.totalDefense).toBe(true);
+      }
+    }, 5_000);
   });
 });

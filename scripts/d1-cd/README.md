@@ -33,7 +33,8 @@ workflow SHA equal to checked-out HEAD, run ID and attempt. Local receipts
 have null provenance. These checks catch mismatches, but the receipt is
 unsigned and has no deployment authority.
 
-Rolldown audits first-party inputs including the combined entry. On a build,
+Rolldown 1.2.19 from the Vite 8.3.7 lock audits first-party inputs including
+the combined entry. On a build,
 esbuild 0.28.2 from the tooling lock resolves the actual workerd graph using
 the isolated auth install. The adapter computes a Node SQLite import from a
 constant. Syntax folding makes that specifier literal before the emitted

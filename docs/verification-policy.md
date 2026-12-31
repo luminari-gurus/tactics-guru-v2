@@ -16,7 +16,14 @@ The PR build runs before units to let disk writes settle before browser journeys
 `npm run test:pr -- <filters>` runs focused browser feedback after a successful build.
 The command records per-stage logs, unit/browser JSON and a source-bound summary
 under `verification-receipts/pr/`. Units and leaderboard integration run concurrently
-after tooling and build checks. Both must pass before typechecking and browser journeys.
+after tooling and build checks. PR units use four workers, then one worker
+for the three long replay files in [the PR unit config](../vitest.pr-unit.config.ts).
+Those files replay earned progress from the opening move. The final group
+keeps them from competing with other unit files. Use
+`npm run test:unit -- --config vitest.pr-unit.config.ts` for the same grouping.
+A command-line worker count overrides both groups. The standalone unit
+configuration is unchanged. Both units and leaderboard integration must
+pass before typechecking and browser journeys.
 A failure cancels the sibling process and waits for cleanup.
 Owned-process cleanup uses the existing timing runner, including on interruption.
 
@@ -252,7 +259,7 @@ PR readiness selects the applicable rows under the change matrix.
 | App and domain type boundaries | `npm run typecheck` | Both tsconfig scopes; also part of standalone build. |
 | Standalone production build | `npm run build` | Content validation, both typechecks and Vite; remains safe when run on its own, including prefix builds. |
 | Aggregate bundle step | `npm run build:bundle` | Internal to full verification after successful units/content and both type scopes. Creates the root or isolated prefix bundle without revalidating unchanged prerequisites. Use `npm run build` directly outside that guarded sequence. |
-| Core E2E | `npm test` | Seven explicitly selected core journeys across desktop, Pixel touch and iPhone WebKit. |
+| Core E2E | `npm test` | Five explicitly selected core journeys across desktop, Pixel touch and iPhone WebKit. |
 | Broad Chromium compatibility | `npm run test:regression` | Explicit regression files, desktop + mobile portrait/landscape; the three long progression journeys are in the extended suite below. |
 | Extended progression journeys | `npm run test:extended` and `npm run test:extended:webkit` | Complete Mage, Ranger and Fighter progression journeys. |
 | Goblin Shaman | Routine regression on desktop Chromium and portrait WebKit, plus Vitest | Browser checks the Shaman sprite, ability details, failed Will save, Weakened after reload, and Heal Goblin counts at 2/2, 1/2, after reloading at 1/2, and 0/2. Vitest replays the complete battle and checks healing, Hex, RNG, persistence and victory settlement. |

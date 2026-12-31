@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { readdir, stat } from 'node:fs/promises';
 import { audioEnabled, setAudioEnabled } from '../../src/ui/audioPreferences';
-import { floorMusic } from '../../src/ui/dungeonMusic';
+import { floorMusic } from '../../src/ui/music';
 
 afterEach(() => vi.unstubAllGlobals());
 
