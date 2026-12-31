@@ -4,6 +4,12 @@
 
 ## Current checkpoint
 
+### 3.2 · Combat cues
+
+[Grayscale High Shot](evidence/replacement/aim-normal.webp), [Quarry and Ember Wastes](evidence/replacement/grey.webp) and [timing records](evidence/replacement/paces.json) at `8ee7ec50`. Loaded the saved Forest elite encounter through Continue, moved to (5,7) and fired at (8,5) in three fresh contexts. The accepted states after two commands were deeply equal. The clock reported 560 ms Normal, 280 ms Fast and 180 ms with reduced motion. No early result label was observed. Terrain damage uses a rear zigzag on actual catalog hazards. [Cue guide](../../target-preview-overlays.md#current-cue-guide).
+
+Both type scopes, the production bundle and 221 focused unit checks passed. Eleven Chromium and four WebKit cases exercised the shot, Frost Snare and hazard paths across the applicable profiles. Another eight Fireball checks covered acceptance, cancellation and Rail/Radial previews in both engines. The full first floor also passed again on `4a4e7546` after the practice and regional changes. The final build inventory and render measurements remain.
+
 ### 3.1 · Regional motion, authored boards and practice
 
 [Ordinary regional boards](evidence/replacement/regions-final.webp) and [the three authored run maps at fit and 4×](evidence/replacement/authored.webp) on `ecca73db`. The latter used the encounter fixture in Vite dev. Lost paintings preserved reachability, no script errors and projection error below 0.001 px. The generated boards and motion checks passed 29 Chromium and 26 WebKit cases. Weather starts when motion is allowed. One visual clock governs rain, wind, water and shadows. Desert has sand drift and no rain. Wetlands ripples use actual water. Cloud light follows matching materials and leaves the damage marks alone.
