@@ -56,6 +56,10 @@ export class ProfileInventories {
       const incoming = decodeAccountInventory(snapshot);
       if (!transferId.test(id) || !incoming.ok) return { ok: false, reason: 'invalid' };
       transfers.push({ operation: 'guest:' + id, fingerprint: hashJson(incoming.inventory),
+        // A backup restored from before the login has no transfer marker.
+        // Equal totals alone cannot identify a snapshot. A dungeon claim
+        // or persistent equipment instance also identifies its source.
+        hasSource: !!(incoming.inventory.dungeons.length || incoming.inventory.gear?.length),
         change: (current: AccountInventory) => mergeProfileInventory(current, incoming.inventory) });
     }
     return this.write(player, transfers, session, hashJson([session.issuer, session.sessionId]));
@@ -83,22 +87,32 @@ export class ProfileInventories {
     return this.write(player, [{ operation, fingerprint, change }], session);
   }
 
-  private write(player: string, changes: readonly { operation: string; fingerprint: string; change: Change }[],
+  private write(player: string, changes: readonly { operation: string; fingerprint: string; change: Change; hasSource?: boolean }[],
     session?: VerifiedSession, login?: string): InventoryReply {
     try {
       return transaction(this.db, (): InventoryReply => {
         if (!this.owns(player, session)) return { ok: false, reason: 'denied' };
-        const fresh = [];
+        const fresh: { operation: string; fingerprint: string }[] = [];
+        let applied = false;
         let next = storedInventory(this.db, player);
-        for (const { operation, fingerprint, change } of changes) {
+        for (const { operation, fingerprint, change, hasSource } of changes) {
           const receipt = this.db.prepare('SELECT player_id, fingerprint FROM profile_inventory_receipts WHERE operation = ?').get(operation);
           if (receipt) {
             if (receipt.player_id !== player || receipt.fingerprint !== fingerprint) return { ok: false, reason: 'conflict' };
             continue;
           }
+          // Adopt the new receipt ID too, binding it to these exact bytes for
+          // all future retries. Only the first copy adds materials or silver.
+          if (hasSource && (fresh.some(entry => entry.fingerprint === fingerprint) ||
+              this.db.prepare("SELECT 1 FROM profile_inventory_receipts WHERE player_id = ? AND fingerprint = ? AND operation GLOB 'guest:*'")
+                .get(player, fingerprint))) {
+            fresh.push({ operation, fingerprint });
+            continue;
+          }
           const updated = change(next);
           if (!updated) return { ok: false, reason: 'conflict' };
           next = updated;
+          applied = true;
           fresh.push({ operation, fingerprint });
         }
         if (fresh.length && login && this.db.prepare('SELECT 1 FROM profile_inventory_receipts WHERE login = ?').get(login))
@@ -111,7 +125,7 @@ export class ProfileInventories {
           const insert = this.db.prepare('INSERT INTO profile_inventory_receipts(operation, player_id, fingerprint, login) VALUES (?, ?, ?, ?)');
           fresh.forEach(({ operation, fingerprint }, i) => insert.run(operation, player, fingerprint, i === 0 ? login ?? null : null));
         }
-        return { ok: true, envelope, repeated: !fresh.length };
+        return { ok: true, envelope, repeated: !applied };
       });
     } catch { return { ok: false, reason: 'unavailable' }; }
   }
