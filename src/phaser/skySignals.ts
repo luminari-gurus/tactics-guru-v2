@@ -28,6 +28,20 @@ type Brush = Phaser.GameObjects.Graphics;
 const {ink, oyster, clay, silver} = paint;
 export const studyHealth = (ratio:number) => ratio <= .25 ? clay : ratio <= .5 ? oyster : paint.lichen;
 
+/** Keep the original foot point and game object. A cancelled tween or
+ * completed shot returns the actor to the very same idle image. */
+export function rangerDraw(actor: Phaser.GameObjects.Image, right: boolean) {
+  const {texture, originX, originY, displayWidth, displayHeight, flipX} = actor;
+  let last = '';
+  return (progress: number) => {
+    const frame = progress < .09 ? 'raise' : progress < .18 ? 'draw' : progress < .52 ? 'release' : progress < .74 ? 'raise' : '';
+    if (frame === last || !actor.scene) return;
+    if (frame) actor.setTexture('sky-draw',frame).setOrigin(.5,.975).setDisplaySize(48,48).setFlipX(right);
+    else actor.setTexture(texture.key).setOrigin(originX,originY).setDisplaySize(displayWidth,displayHeight).setFlipX(flipX);
+    last = frame;
+  };
+}
+
 export function drawSide(g: Brush, x: number, y: number, ally: boolean) {
   for (const outer of [true, false]) {
     g.lineStyle(outer ? 4 : 2, outer ? ink : ally ? oyster : clay);

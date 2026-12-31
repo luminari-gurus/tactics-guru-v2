@@ -25,7 +25,7 @@ import { displayName } from '../ui/hud';
 import { drawDesertLandmark } from './desertLandmark';
 import { tintedTerrainSurface } from './terrainSurface';
 import { mountLandscape, shadeLedge, studyRegion } from './skyBelow';
-import { drawSide, drawStudyMark, paint, studyHealth } from './skySignals';
+import { drawSide, drawStudyMark, paint, rangerDraw, studyHealth } from './skySignals';
 
 const REACHABLE_COLOR = 0x46d7c7;
 const ACTIVE_COLOR = 0xffd36a;
@@ -279,13 +279,13 @@ export class BoardRenderer {
       this.healthBars.set(occupant.id, health);
       const badge = scene.add.graphics().setVisible(false);
       const shield = [[-7,-8],[7,-8],[6,2],[0,8],[-6,2]].map(([x,y])=>new Phaser.Math.Vector2(x,y));
-      badge.fillStyle(0x172033).fillPoints(shield,true);
-      badge.lineStyle(2,0xa9f3e6).strokePoints(shield,true);
+      badge.fillStyle(this.study ? paint.ink : 0x172033).fillPoints(shield,true);
+      badge.lineStyle(2,this.study ? paint.silver : 0xa9f3e6).strokePoints(shield,true);
       badge.lineStyle(2,0xffffff).lineBetween(0,-4,0,4).lineBetween(-3,0,3,0);
       this.guardBadges.set(occupant.id, badge);
       const snare = scene.add.graphics().setVisible(false);
-      snare.fillStyle(0x172033).fillEllipse(0,0,14,16);
-      snare.lineStyle(1,0xa9f3e6).strokeEllipse(0,0,14,16);
+      snare.fillStyle(this.study ? paint.ink : 0x172033).fillEllipse(0,0,14,16);
+      snare.lineStyle(1,this.study ? paint.silver : 0xa9f3e6).strokeEllipse(0,0,14,16);
       snare.lineStyle(1.5,0xffffff);
       for(let arm=0;arm<6;arm++) {
         const angle=arm*Math.PI/3-Math.PI/2,dx=Math.cos(angle),dy=Math.sin(angle);
@@ -531,13 +531,18 @@ export class BoardRenderer {
       const offsets=unitOverlayOffsets(artHeight);
       const y=p.y+(item.kind==='guard'?16:item.kind==='defeat'?offsets.defeat:offsets.damage);
       const text=this.scene.add.text(p.x,y,item.text,{fontFamily:'sans-serif',fontSize:'18px',fontStyle:'bold',
-        color:item.kind==='guard'?'#a9f3e6':'#ffffff',backgroundColor:'#172033',padding:{x:4,y:2},align:'center'})
+        color:this.study?'#'+paint.oyster.toString(16):item.kind==='guard'?'#a9f3e6':'#ffffff',
+        backgroundColor:this.study?'#'+paint.ink.toString(16):'#172033',padding:{x:4,y:2},align:'center'})
         .setResolution(2).setOrigin(0.5).setDepth(10001).setVisible(!signature || timing.reducedMotion);
       this.root.add(text);labels.push(text);
       const unitName=displayName(before.units.find(unit=>unit.id===item.unitId)!.defId);
       this.effectLabels.push({text,anchor:p,kind:item.kind,unitId:item.unitId,unitName,message:item.text,artHeight});
     }
     const graphics=signature && !timing.reducedMotion ? this.scene.add.graphics().setDepth(10000) : null;
+    const pose = this.study && graphics && signature?.kind === 'high_shot' && this.scene.textures.exists('sky-draw')
+      ? rangerDraw(this.images.get(signature.actorId)!, anchor(signature.targetId).x > anchor(signature.actorId).x)
+      : undefined;
+    pose?.(0);
     if(graphics && signature){
       this.root.add(graphics);
       const a=anchor(signature.actorId),b=anchor(signature.targetId);
@@ -586,6 +591,7 @@ export class BoardRenderer {
     let tween:Phaser.Tweens.Tween | undefined;
     const finish=()=>{
       if(finished)return;finished=true;tween?.stop();
+      pose?.(1);
       labels.forEach(l=>{if(l.scene)l.destroy();});if(graphics?.scene)graphics.destroy();
       if(this.criticalGraphics?.scene)this.criticalGraphics.destroy();
       this.criticalGraphics=null;this.criticalEffects=[];
@@ -620,7 +626,9 @@ export class BoardRenderer {
       }
       if(graphics && signature && this.effect){
         const {from:a,to:b}=this.effect,p=marker.progress;
-        const travel=Math.min(1,p/0.45),impact=Math.max(0,(p-0.45)/0.55);
+        const release = pose ? .18 : 0;
+        pose?.(this.reducedMotion.matches ? 1 : p);
+        const travel=Math.min(1,(p-release)/(.45-release)),impact=Math.max(0,(p-0.45)/0.55);
         const angle=Math.atan2(b.y-a.y,b.x-a.x),dx=Math.cos(angle),dy=Math.sin(angle);
         const size=Math.max(1,0.65/this.view.scale);
         graphics.clear();
@@ -635,11 +643,11 @@ export class BoardRenderer {
           if(signature.guarded){
             const x=a.x-22*size,y=a.y+4;
             const shield=[[-12,-13],[12,-13],[10,3],[0,14],[-10,3]].map(([dx,dy])=>new Phaser.Math.Vector2(x+dx*size,y+dy*size));
-            graphics.fillStyle(0x163d3b,0.9).fillPoints(shield,true);
-            graphics.lineStyle(3*size,0x86ead6).strokePoints(shield,true);
+            graphics.fillStyle(this.study ? paint.ink : 0x163d3b,0.9).fillPoints(shield,true);
+            graphics.lineStyle(3*size,this.study ? paint.silver : 0x86ead6).strokePoints(shield,true);
             graphics.lineStyle(2*size,0xffffff).lineBetween(x,y-8*size,x,y+7*size);
           }
-        }else if(p<0.45){
+        }else if(p>=release && p<0.45){
           const x=a.x+(b.x-a.x)*travel,y=a.y+(b.y-a.y)*travel;
           if(signature.kind==='scorching_ray'){
             // A continuous white-hot beam, not a travelling arrow or orb.
@@ -647,19 +655,20 @@ export class BoardRenderer {
             graphics.lineStyle(9*size,0xff5b24,0.8).lineBetween(a.x,a.y,x,y);
             graphics.lineStyle(3*size,0xfff4cc).lineBetween(a.x,a.y,x,y);
           }else if(signature.kind==='high_shot'){
-            graphics.lineStyle(3*size,0xffe3a0).lineBetween(x-dx*28*size,y-dy*28*size,x,y);
+            if (this.study) graphics.lineStyle(5*size,paint.ink).lineBetween(x-dx*28*size,y-dy*28*size,x,y);
+            graphics.lineStyle(3*size,this.study ? paint.oyster : 0xffe3a0).lineBetween(x-dx*28*size,y-dy*28*size,x,y);
             graphics.fillStyle(0xffffff).fillTriangle(x+dx*5*size,y+dy*5*size,x-(dx*7+dy*5)*size,y-(dy*7-dx*5)*size,x-(dx*7-dy*5)*size,y-(dy*7+dx*5)*size);
             graphics.lineStyle(2*size,0xffe3a0).lineBetween(x-(dx*25+dy*5)*size,y-(dy*25-dx*5)*size,x-dx*18*size,y-dy*18*size);
           }else{
-            graphics.lineStyle(7*size,0x9c85ff,0.35).lineBetween(x-dx*32*size,y-dy*32*size,x,y);
-            graphics.fillStyle(0x9c85ff,0.3).fillCircle(x,y,12*size);
-            graphics.fillStyle(0xb9adff).fillCircle(x,y,7*size);
+            graphics.lineStyle(7*size,this.study ? paint.silver : 0x9c85ff,0.35).lineBetween(x-dx*32*size,y-dy*32*size,x,y);
+            graphics.fillStyle(this.study ? paint.ink : 0x9c85ff,0.3).fillCircle(x,y,12*size);
+            graphics.fillStyle(this.study ? paint.oyster : 0xb9adff).fillCircle(x,y,7*size);
             graphics.fillStyle(0xffffff).fillCircle(x+2*size,y-2*size,3*size);
           }
         }
         if(p>=0.45 && !signature.missed && !criticalTargets.has(signature.targetId)){
           const radius=(8+impact*19)*size;
-          graphics.lineStyle(3*size,signature.kind==='magic_missile'?0xc4b9ff:0xffe3a0,1-impact).strokeCircle(b.x,b.y,radius);
+          graphics.lineStyle(3*size,this.study ? paint.oyster : signature.kind==='magic_missile'?0xc4b9ff:0xffe3a0,1-impact).strokeCircle(b.x,b.y,radius);
           for(let i=0;i<4;i++){
             const theta=i*Math.PI/2+Math.PI/4;
             graphics.lineStyle(2*size,0xffffff,1-impact).lineBetween(b.x+Math.cos(theta)*radius,b.y+Math.sin(theta)*radius,

@@ -12,6 +12,7 @@ const art = {
   pine: new URL('./sky/pine.webp', import.meta.url).href,
   arch: new URL('./sky/arch.webp', import.meta.url).href,
   ground: new URL('./sky/ground.webp', import.meta.url).href,
+  draw: new URL('./sky/draw.png', import.meta.url).href,
 };
 
 export function studyRegion(mapId: string): 'valley' | 'desert' | undefined {
@@ -99,6 +100,11 @@ export function mountLandscape(root: Phaser.GameObjects.Container, map: MapRecor
     source.src = art[name];
   }
   load(region, texture => { distance.setTexture(texture.key).setVisible(true); fit(); });
+  if (!reduced.matches && map.spawns.some(unit => unit.unitId === 'ranger')) {
+    load('draw', texture => {
+      if (!texture.has('raise')) ['raise','draw','release'].forEach((name,i) => texture.add(name,0,i*80,0,80,80));
+    });
+  }
   if (region === 'valley') {
     load('arch', texture => {
       arches(root, map, texture.getSourceImage() as HTMLImageElement);

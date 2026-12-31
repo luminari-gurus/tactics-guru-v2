@@ -55,4 +55,12 @@ The camera moves relative to the distant valley. Air and ripples use a single pr
 
 The first live reduced-motion switch left the button enabled in Chromium. The existing preference change handler and frame update now synchronize button and effect, including a live switch back. Both typechecks, 44 focused unit checks and 12 cases per browser engine passed in the focused matrix. These images were captured with the same Ranger fixture before the independent danger-symbol correction in #1051, with no danger overlay active.
 
-Next, test the Ranger strip, actual impact timing, interrupted presentations and measured browser costs. Maintain the player review hold before expanding the study.
+This increment is [#1053](https://github.com/luminari-gurus/tactics-guru-v2/pull/1053), stacked on #1051. The 24 browser cases also passed with the final danger markers.
+
+## 4 · High Shot
+
+The shipped Ranger remains the idle pose. See [strip production and prompt](battle-art.md#ranger-high-shot). Inspect the [in-engine sequence](evidence/poses-engine.png) from left to right. Movement, picking and damage still come from the same commands. The action animation draws, releases at 18%, shows the result at the existing 45% threshold and restores the original art.
+
+The two focused browser commands with `-g "Sky Below previews"` passed on three Chromium and three WebKit profiles including restored asset, tile, size, origin and anchor checks. `npm run typecheck` and `npm run test:unit -- tests/unit/visualIdentity.test.ts tests/unit/combatPace.test.ts` passed 49 unit checks. A controlled Playwright clock on the same Dungeon fixture produced five matching final active battles by deep equality. Normal 560 ms, Fast 280 ms, reduced 180 ms, normal with the draw image blocked, and reload 76 ms into normal playback. The first interruption probe read before the resumed scene had data. Waiting for player readiness fixed the probe. There was no second action on reload.
+
+Next, measure costs on the same production build and present it for player review before wider adoption.
