@@ -12,7 +12,7 @@ const groups = [
   [['build-integration', ['exec', '--no', '--', 'vitest', 'run', '--config', 'vitest.pr-build.config.ts', '--reporter=json']]],
   // The server bundle and disposable databases are independent of Vitest.
   [
-    ['units', ['run', 'test:unit', '--', '--maxWorkers=4', '--reporter=json']],
+    ['units', ['run', 'test:unit', '--', '--config', 'vitest.pr-unit.config.ts', '--reporter=json']],
     ['leaderboard', ['run', 'test:leaderboard']],
   ],
   [['typecheck', ['run', 'typecheck']]],

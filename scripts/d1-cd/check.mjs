@@ -106,7 +106,7 @@ export async function probe(code, expected) {
 
 async function main() {
   assert.equal(process.version, 'v26.12.1');
-  assert.equal(VERSION, '1.2.15');
+  assert.equal(VERSION, '1.2.19');
   const head = git('rev-parse', 'HEAD').trim();
   assert.equal(git('status', '--porcelain', '--untracked-files=all'), '', 'Use a clean checkout');
   const tree = git('ls-tree', '-rz', head).split('\0').filter(Boolean).map(entry => {

@@ -37,7 +37,7 @@ export function mountBattleSoundControls(
     const waiting=enabled && snapshot.status==='unlocking' && holdRetryFocus && focused;
     const blocked=enabled && snapshot.status==='blocked';
     if(!waiting)holdRetryFocus=false;
-    toggle.textContent=enabled?'Mute':'Enable sound';
+    toggle.textContent=enabled?'Mute effects':'Enable effects';
     toggle.setAttribute('aria-pressed',String(enabled));
     // Hiding the active control during unlock sends keyboard focus to body.
     // Keep this same node focused, but don't leave it tabbable or actionable.
