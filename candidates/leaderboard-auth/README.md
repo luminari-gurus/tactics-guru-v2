@@ -44,6 +44,9 @@ the server, require verified email and matching session owner, and check
 expiry. The local issuer label `https://game.invalid/auth/v1` namespaces the
 identity digest. No request goes to that URL. The game creates a separate
 player UUID on POST session. Neither email nor a bearer selects the player.
+Account 401 responses use `Cookie` as a local challenge to identify the
+session transport. The fixture does not accept an Authorization header as
+proof of identity. The separate provider Worker retains its Bearer challenge.
 
 Both sign-out paths record game revocation before clearing the Better Auth
 session. Profile deletion commits the game tombstone and signs out the

@@ -61,7 +61,7 @@ export default {
       })],
     });
     if (game) {
-      const handler = accountRoutes(() => gameSession(auth, request.headers));
+      const handler = accountRoutes(req => gameSession(auth, req.headers), 'Cookie');
       const response = await handler.fetch(request, { ...env, ORIGINS: [origin] });
       if (request.method !== 'DELETE' || response.status !== 204) return response;
       // Commit game revocation or deletion first. A lost auth response cannot restore access.

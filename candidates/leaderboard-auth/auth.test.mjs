@@ -50,6 +50,8 @@ test('native D1 magic links and revocable same-origin sessions', async t => {
       body: JSON.stringify(body),
     });
     assert.equal(response.status, expected, method + ' ' + path);
+    if (expected === 401) assert.equal(response.headers.get('WWW-Authenticate'), 'Cookie');
+    if (method === 'OPTIONS') return response.headers.get('Access-Control-Allow-Headers');
     if (expected === 204) {
       assert.match(response.headers.get('Set-Cookie'), /Max-Age=0/);
       return;
@@ -96,6 +98,12 @@ test('native D1 magic links and revocable same-origin sessions', async t => {
     headers: { cookie, Origin: 'https://other.invalid' },
   })).status, 403);
   await account(null, 'session', 'POST', 401, undefined, { Authorization: 'Bearer fictional' });
+  await account(null, 'session', 'OPTIONS', 403, undefined, {
+    'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'Authorization',
+  });
+  assert.equal(await account(null, 'profile', 'OPTIONS', 204, undefined, {
+    'Access-Control-Request-Method': 'PATCH', 'Access-Control-Request-Headers': 'content-type',
+  }), 'Content-Type');
   await account(cookie, 'profile', 'GET', 404);
   const player = await account(cookie, 'session', 'POST', 200);
   assert.equal(player.alias, null);
