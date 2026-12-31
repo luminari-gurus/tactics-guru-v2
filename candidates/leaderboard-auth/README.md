@@ -26,7 +26,7 @@ with Node compatibility. The [test](auth.test.mjs) supplies an explicit ESM
 module because Miniflare's automatic scanner rejects a dynamic import in the
 bundle. It runs the library's migrations on disposable AUTH_DB and passes that
 binding directly to Better Auth. The existing public standings handler uses a
-separate DB with reads closed. Apply game migrations 0001 through 0009
+separate DB with reads closed. Apply game migrations 0001 through 0010
 to that disposable DB. Better Auth generates native UUIDs for its own IDs.
 
 [Magic links](https://better-auth.com/docs/plugins/magic-link) go only to an
@@ -38,7 +38,7 @@ user, sign-out with replay of the old cookie, and independent session and link
 expiry using shortened test lifetimes. Removing the sink disables auth routes.
 The test passes cookies explicitly. It does not prove browser behavior,
 hosted D1 concurrency, delivery, link-scanner behavior, production throttling,
-Wrangler packaging or recovery. The local session read returns a limited
+Wrangler packaging or hosted recovery. The local session read returns a limited
 projection. Private game requests independently read the cookie session on
 the server, require verified email and matching session owner, and check
 expiry. The local issuer label `https://game.invalid/auth/v1` namespaces the
@@ -48,12 +48,52 @@ Account 401 responses use `Cookie` as a local challenge to identify the
 session transport. The fixture does not accept an Authorization header as
 proof of identity. The separate provider Worker retains its Bearer challenge.
 
-Both sign-out paths record game revocation before clearing the Better Auth
-session. Profile deletion commits the game tombstone and signs out the
-current session. Other sessions and subsequent logins cannot recreate the
-profile. The auth user remains, as provider identity and game profile have
-separate lifecycles. The two DB writes are not atomic. Test recovery from
-partial failures before staging.
+## Logout and recovery
+
+DELETE account/session and POST /api/auth/sign-out revoke the current game
+session. DELETE account/profile commits the game tombstone. New sessions
+cannot recreate that profile. The provider user and other sessions remain
+separate. Each game write includes one [cleanup job](../leaderboard-d1/0010-provider-logout.sql)
+in the same game D1 batch. An enqueue failure rolls back the write. Retain the
+existing revocation and deletion records after cleanup.
+
+The local binding serves one issuer. The key is the verified Better Auth
+session row UUID. Never copy the cookie, session token or email to the queue.
+A browser may discard a cookie before the provider row disappears. It may
+also lose the response entirely.
+
+| Response | Meaning |
+| --- | --- |
+| 204 on either game DELETE or 200 on direct sign-out | The provider returned success, the session row was absent and the cleanup acknowledgement succeeded. |
+| 202 with `{"providerLogout":"pending"}` | Game access has ended. Provider completion is unconfirmed. The client can clear local state immediately. |
+| No response | Outcome unknown to the client. Recheck the session. A committed job needs no client retry. |
+
+Pending logout hides the session from get-session. Replaying an old cookie
+still encounters the game revocation or deleted profile. A scheduled event
+drains up to 16 jobs, deletes each specific provider session and checks absence
+before acknowledging. A missing row is safe after a lost acknowledgement.
+Failures remain queued with an increased attempt count and fail the invocation.
+Monitor pending count, attempts and failed invocations. No HTTP cleanup endpoint
+or live schedule is enabled.
+
+The [fault tests](logout.test.mjs) use disposable triggers on both databases.
+The [browser check](browser.test.mjs) verifies cookie removal while a provider
+row remains and then runs recovery without the cookie. The retry SQL relies
+on the pinned schema, no session cache and no external logout hooks. Requalify
+these assumptions with every provider or storage change.
+
+### Separate hosted qualification before staging
+
+Use an approved isolated Worker with fictional users, separate disposable
+bindings, a sink and outbound restrictions. Verify the packaged Worker, both
+migration sets and the actual scheduled trigger. Exercise all three routes
+with denied provider writes, interrupted responses and lost acknowledgements.
+Check rollback on game failure, stale-tab refusal, surviving independent
+sessions, repeated delivery and tombstones after a new login. Prove recovery
+after a Worker restart with no browser, measure backlog drain across multiple
+batches, and confirm alarms fire on persistent failure. Record the Worker
+revision, schema versions and anonymized counts before any staging decision.
+Local workerd evidence leaves this gate open.
 
 ## Private browser entry
 

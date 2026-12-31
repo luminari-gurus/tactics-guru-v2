@@ -21,7 +21,7 @@ const bundle = buildSync({ stdin: { resolveDir: import.meta.dirname, contents: `
 ` }, define: { 'import.meta.env': '{}' }, bundle: true, write: false }).outputFiles[0].text;
 
 test('same-origin account controls with a parked lost guest acknowledgement', async t => {
-  const { mf, game, mailbox, outbound } = await localWorker(t);
+  const { mf, game, database, mailbox, outbound } = await localWorker(t);
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -126,7 +126,20 @@ test('same-origin account controls with a parked lost guest acknowledgement', as
   await button('Sign out');
   assert.equal(await login(email), alice);
   await page.getByText('Finch', { exact: true }).waitFor();
+  // A normal browser consumes Set-Cookie even while the provider row remains.
+  await database.prepare(`CREATE TRIGGER refuse_logout BEFORE DELETE ON session
+    BEGIN SELECT RAISE(ABORT, 'fixture refuses session delete'); END`).run();
+  const pending = page.waitForResponse(res => res.url() === origin + '/leaderboard/account/session'
+    && res.request().method() === 'DELETE');
   await button('Sign out');
+  assert.equal((await pending).status(), 202);
+  await page.getByLabel('Email address').waitFor();
+  assert.equal((await page.context().cookies(origin)).some(c => c.name.includes('session_token')), false);
+  const sessionCount = () => database.prepare('SELECT count(*) AS n FROM session').first('n');
+  assert.equal(await sessionCount(), 1);
+  await database.prepare('DROP TRIGGER refuse_logout').run();
+  assert.equal((await (await mf.getWorker()).scheduled({ cron: '* * * * *' })).outcome, 'ok');
+  assert.equal(await sessionCount(), 0);
   const bob = await login('bob@example.invalid');
   assert.notEqual(bob, alice);
   await save('Robin');
