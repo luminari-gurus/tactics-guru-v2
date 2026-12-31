@@ -91,7 +91,7 @@ function support(root: Phaser.GameObjects.Container, map: MapRecord, texture: Ph
 
 const meadow: Record<string, number> = { grass:0, stone:1, water:2, grass_path:3 };
 const mineral: Record<string, number> = {
-  grass:0, grass_path:0, sand:1, water:2, ice:3, snow:4, rubble:5, rock:5, ash:5, lava_flow:6, stone:7,
+  grass:0, grass_path:0, sand:1, water:2, ice:3, snow:4, rubble:5, rock:5, lava_flow:6, stone:7,
 };
 
 function paintGround(texture: Phaser.Textures.Texture, surfaces: Picture[], woodland: boolean) {
@@ -149,7 +149,7 @@ export function mountLandscape(root: Phaser.GameObjects.Container, map: MapRecor
     fit();
   });
   load(facing[region], texture => support(root, map, texture));
-  const woodland = region === 'valley' || region === 'forest';
+  const woodland = region === 'valley' || region === 'forest' || region === 'grassland';
   load(woodland ? 'ground' : 'materials', texture => paintGround(texture, surfaces, woodland));
   if (trees.length) {
     load('pine', texture => {
