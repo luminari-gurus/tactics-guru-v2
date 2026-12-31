@@ -1,29 +1,16 @@
 # The Sky Below · Implementation handoff
 
-[Tracking issue #1047](https://github.com/luminari-gurus/tactics-guru-v2/issues/1047) · [Plan](README.md) · [Offline comparison](plates.html)
+[Tracking issue #1047](https://github.com/luminari-gurus/tactics-guru-v2/issues/1047) · [Art direction](README.md) · [Offline comparison](plates.html)
 
 ## Current checkpoint
 
-**Ready for the first player comparison.** [Playable preview](https://9119454e.tactics-guru-v2.pages.dev/?scene=battle&sky=1) · [Comparison instructions, measurements and original captures](review.md) · [OpenSpec tasks](../../../openspec/changes/sky-below-battle-study/tasks.md)
+**Next work — [Replace High Ground in ordinary play](cleanup-plan.md).** Use [OpenSpec `replace-high-ground`](../../../openspec/changes/replace-high-ground/tasks.md). The old `sky-below-battle-study` records the experiment. Its task 3.4 was never performed. It does not block implementation.
 
-| Review order | Branch | Increment |
-| --- | --- | --- |
-| [Merged #1048](https://github.com/luminari-gurus/tactics-guru-v2/pull/1048) | `docs/art-direction` | Design, three stills and offline sheet |
-| [#1050](https://github.com/luminari-gurus/tactics-guru-v2/pull/1050) | `feat/sky-valley` | Playable valley and dry control, now based on main |
-| [#1051](https://github.com/luminari-gurus/tactics-guru-v2/pull/1051) | `feat/sky-orders` | Signals and HUD, including the fixes for danger and short Radial |
-| [#1053](https://github.com/luminari-gurus/tactics-guru-v2/pull/1053) | `feat/sky-shower` | Weather, ambient light and motion controls |
-| [#1056](https://github.com/luminari-gurus/tactics-guru-v2/pull/1056) | `feat/sky-high-shot` | Ranger poses and feedback. This is the measured app at `00bb9b3d`. |
-| Evidence | `perf/sky-battle-study` | Review instructions and retained performance captures on top of #1056 |
-| [Independent #1059](https://github.com/luminari-gurus/tactics-guru-v2/pull/1059) | `fix/sky-battle-measure` | Repair the obsolete measurement control path on main |
+As of 31 December 2026 the [design](https://github.com/luminari-gurus/tactics-guru-v2/pull/1048), [valley](https://github.com/luminari-gurus/tactics-guru-v2/pull/1050), [orders](https://github.com/luminari-gurus/tactics-guru-v2/pull/1051), [weather](https://github.com/luminari-gurus/tactics-guru-v2/pull/1053), [Ranger poses](https://github.com/luminari-gurus/tactics-guru-v2/pull/1056), [measurements](https://github.com/luminari-gurus/tactics-guru-v2/pull/1061), [collector repair](https://github.com/luminari-gurus/tactics-guru-v2/pull/1059) and [desktop queue](https://github.com/luminari-gurus/tactics-guru-v2/pull/1045) are all on main. The public site still required the study flag on build `08a5eaf5`. Implementation of this cleanup is pending.
 
-Recheck the live bases and current-head checks before review or retargeting. The app branches form one stack. The measurement tool is independent of it. No release tag. The public default remains unchanged.
+## Historical study evidence
 
-- **Outcome** — prove depth, a quieter decision interface and responsive weather on playable Forest Ruins. Use Desert as a dry control.
-- **Non-goals** — keep the existing isometric projection and authoritative preview, input, save, combat and replay paths. Avoid a renderer migration or a second combat HUD. Coordinate the left queue with [#1045](https://github.com/luminari-gurus/tactics-guru-v2/pull/1045).
-- **Files** — keep the source studies here. Extend the existing Phaser board, UI theme and their tests under OpenSpec change `sky-below-battle-study`.
-- **Proof** — compare matched game captures and real input at desktop and phone sizes. Check reduced motion, cancellation, missed assets and action pacing. Record each PR and remaining work here. Leave the wider rollout for the player comparison in the plan.
-
-## Evidence
+The following links, URL parameters and checks describe the original builds. For current acceptance use the [ordinary entry tests](cleanup-plan.md#verification-and-release).
 
 The offline sheet was exercised in Playwright Chromium and WebKit at 1440 × 1050, 1280 × 720, 390 × 844 and 844 × 390. Three views, grayscale, hidden UI, enlargement and grid toggling passed. Checked 87 local references, image hashes, six opaque contrast pairs and whitespace. The sheet is a desktop study at every width. These results do not certify gameplay.
 
@@ -48,7 +35,7 @@ Local `npm run verify:pr` passed all stages in 156 seconds for this increment, i
 
 ## 2 · Orders and intent
 
-The URL option now also applies a scoped skin, semantic paint and a shape legend. Its active lifetime belongs to BattleScene. Orders still use the same selection and confirmation code. The original initiative structure stays in place pending #1045.
+The URL option now also applies a scoped skin, semantic paint and a shape legend. Its active lifetime belongs to BattleScene. Orders still use the same selection and confirmation code. The original captures preceded #1045.
 
 - [Desktop Rail](evidence/rail-forest-desktop.jpg) · [Legal shot in grayscale](evidence/rail-forest-desktop-grey.jpg) · [Touch landscape Radial](evidence/radial-forest-mobile-landscape-aim.jpg)
 - Separate compatibility run with the source diff of #1045 at `fbc1330e` applied temporarily to the test checkout only — [Desktop with vertical queue](evidence/queue-forest-desktop.jpg) · [Radial](evidence/wheel-forest-desktop-aim.jpg). The left queue belongs to that PR.
@@ -75,8 +62,6 @@ The shipped Ranger remains the idle pose. See [strip production and prompt](batt
 
 The two focused browser commands with `-g "Sky Below previews"` passed on three Chromium and three WebKit profiles including restored asset, tile, size, origin and anchor checks. `npm run typecheck` and `npm run test:unit -- tests/unit/visualIdentity.test.ts tests/unit/combatPace.test.ts` passed 49 unit checks. A controlled Playwright clock on the same Dungeon fixture produced five matching final active battles by deep equality. Normal 560 ms, Fast 280 ms, reduced 180 ms, normal with the draw image blocked, and reload 76 ms into normal playback. The first interruption probe read before the resumed scene had data. Waiting for player readiness fixed the probe. There was no second action on reload.
 
-## 5 · Next session
+## 5 · Performance follow-up
 
-The GPU study and control each passed 18/18 measured samples. The SwiftShader study passed 1/18 and its control 9/18. The Canvas experiment passed 2/18. Read [the evidence](review.md) before treating this as a rollout candidate. Keep the study opt-in. Resolve the constrained-rendering cost and collect the independent comparison on #1047. There are no player votes in this handoff.
-
-Continue from the latest branch containing the review record. Run `openspec instructions apply --change sky-below-battle-study --json` and check the one remaining player task. When the evidence supports expanding, open the next focused OpenSpec change for the title and save recovery, then exploration and reading surfaces, followed by region and ability families as described in the plan. Preserve the original comparison paths until that decision.
+The GPU study and control each passed 18/18 measured samples. The SwiftShader study passed 1/18 and its control 9/18. The Canvas experiment passed 2/18. Preserve [the full results](review.md#measured-cost) and record the next matched comparison on #1047.
