@@ -99,9 +99,9 @@ class CookieAccount {
     this.replace();
   }
   async signOut(revision: number) {
-    await this.game('session', 'DELETE', revision);
+    const result = await this.game('session', 'DELETE', revision);
     this.replace();
-    return true;
+    return result?.providerLogout !== 'pending';
   }
 }
 

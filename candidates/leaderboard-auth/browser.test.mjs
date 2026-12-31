@@ -124,6 +124,7 @@ test('same-origin account controls with a parked lost guest acknowledgement', as
     return fresh;
   });
   await button('Sign out');
+  await page.getByText('Signed out. Enter an email address to sign in again.', { exact: true }).waitFor();
   assert.equal(await login(email), alice);
   await page.getByText('Finch', { exact: true }).waitFor();
   // A normal browser consumes Set-Cookie even while the provider row remains.
@@ -137,6 +138,7 @@ test('same-origin account controls with a parked lost guest acknowledgement', as
   assert.equal((await page.context().cookies(origin)).some(c => c.name.includes('session_token')), false);
   const sessionCount = () => database.prepare('SELECT count(*) AS n FROM session').first('n');
   assert.equal(await sessionCount(), 1);
+  await page.getByText('Signed out in this browser. The server could not confirm sign-out.', { exact: true }).waitFor();
   await database.prepare('DROP TRIGGER refuse_logout').run();
   assert.equal((await (await mf.getWorker()).scheduled({ cron: '* * * * *' })).outcome, 'ok');
   assert.equal(await sessionCount(), 0);
