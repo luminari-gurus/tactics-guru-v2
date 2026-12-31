@@ -2,7 +2,7 @@
 
 [Progress](progress.md) · [Direction](README.md)
 
-Generated on 30 December 2026 using built-in ImageGen. All five independent environment images used text only, with transparency requested for arch and pine. These original sources live outside the build. The game loads the WebP exports through Vite only for the chosen study. No third-party game material was supplied. Sizes are file bytes. Recreate the conversion using `cwebp [options] source.png -o name.webp` with the options below.
+Generated on 30 December 2026 using built-in ImageGen. All five independent environment images used text only, with transparency requested for arch and pine. These original sources live outside the build. The game loads the WebP exports through Vite only for the resolved battle. See [regional scenes](art-notes.md#regional-landscapes) for the other locations. No third-party game material was supplied. Sizes are file bytes. Recreate the conversion using `cwebp [options] source.png -o name.webp` with the options below.
 
 | Runtime | Options | PNG bytes and SHA-256 | WebP bytes and SHA-256 |
 | --- | --- | --- | --- |

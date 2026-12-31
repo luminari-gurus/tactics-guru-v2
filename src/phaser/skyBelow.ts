@@ -1,6 +1,7 @@
 import type Phaser from 'phaser';
 import { BASE_THICKNESS, TILE_HEIGHT, TILE_WIDTH, projectTile, type Tile, type Point } from '../geometry/iso';
 import type { MapRecord } from '../content/types';
+import type { BattlefieldSource, GeneratedBattlefieldSource } from '../content/battlefieldTypes';
 import { forestShower } from './skyWeather';
 
 type Image = Phaser.GameObjects.Image;
@@ -9,16 +10,49 @@ type Picture = {tile: Tile; image: Image};
 const art = {
   valley: new URL('./sky/valley.webp', import.meta.url).href,
   desert: new URL('./sky/desert.webp', import.meta.url).href,
+  'grassland': new URL('./sky/grassland.webp', import.meta.url).href,
+  'wetlands': new URL('./sky/wetlands.webp', import.meta.url).href,
+  'underdeep-caverns': new URL('./sky/underdeep-caverns.webp', import.meta.url).href,
+  'quarry': new URL('./sky/quarry.webp', import.meta.url).href,
+  'graveyard': new URL('./sky/graveyard.webp', import.meta.url).href,
+  'ember-wastes': new URL('./sky/ember-wastes.webp', import.meta.url).href,
+  'winter-tundra': new URL('./sky/winter-tundra.webp', import.meta.url).href,
+  'storm-coast': new URL('./sky/storm-coast.webp', import.meta.url).href,
+  'shattered-citadel': new URL('./sky/shattered-citadel.webp', import.meta.url).href,
   pine: new URL('./sky/pine.webp', import.meta.url).href,
   arch: new URL('./sky/arch.webp', import.meta.url).href,
   ground: new URL('./sky/ground.webp', import.meta.url).href,
   draw: new URL('./sky/draw.png', import.meta.url).href,
 };
 
-export function landscapeFor(mapId: string) {
+export type Landscape = GeneratedBattlefieldSource['biome'] | 'valley';
+
+// A descriptor takes precedence over an id resembling an authored location.
+// The three fixed maps also appear in campaigns predating descriptors.
+export function landscapeFor(mapId: string, source?: BattlefieldSource): Landscape | undefined {
+  if (source?.kind === 'generated') return source.biome;
   if (mapId === 'map:forest_ruins') return 'valley';
-  if (mapId.startsWith('map:desert_')) return 'desert';
+  if (mapId === 'map:woodland_crossing') return 'forest';
+  if (mapId === 'map:ruined_approach') return 'shattered-citadel';
 }
+
+// Sample the air and the two cliff faces as one material. The actual top
+// texture and all walkability, height and occlusion still come from the map.
+const cliff = (air:number, left:number, right:number, top:number) => ({air,left,right,top});
+const forest = cliff(0xa5a69d,0x908470,0x5e5548,0x777049);
+export const pigments = {
+  valley: forest, forest,
+  desert: cliff(0xc6a886,0xab7145,0x845035,0xd8ab76),
+  grassland: cliff(0xc7bda0,0xbbab80,0x776c4a,0xa39b65),
+  wetlands: cliff(0xadaea0,0x746b4e,0x443d32,0x72734d),
+  'underdeep-caverns': cliff(0x564e48,0x786d5c,0x423c38,0x877d6f),
+  quarry: cliff(0xc9a993,0xaf8264,0x76533e,0xbb9b7e),
+  graveyard: cliff(0x918580,0x766b61,0x4d4542,0x826d51),
+  'ember-wastes': cliff(0x98877b,0x695753,0x3c3233,0x85655a),
+  'winter-tundra': cliff(0xc5cfd1,0xabbec9,0x758a97,0xd1d6d1),
+  'storm-coast': cliff(0x8a9695,0x726f60,0x413e37,0x978975),
+  'shattered-citadel': cliff(0x9c8975,0x97826b,0x594c42,0x9b8a76),
+} satisfies Record<Landscape, ReturnType<typeof cliff>>;
 
 // Shear a single front elevation onto the two near edges of the authored
 // aqueduct. Every bay covers four cells. Only the art extends below the base.
@@ -73,7 +107,7 @@ function paintGround(texture: Phaser.Textures.Texture, surfaces: Picture[]) {
   }
 }
 
-export function mountLandscape(root: Phaser.GameObjects.Container, map: MapRecord, region: ReturnType<typeof landscapeFor>,
+export function mountLandscape(root: Phaser.GameObjects.Container, map: MapRecord, region: Landscape | undefined,
   surfaces: Picture[], trees: Picture[], reduced: MediaQueryList) {
   const scene = root.scene;
   // Never put discretionary art on the critical content-loader path. A lost
@@ -95,21 +129,29 @@ export function mountLandscape(root: Phaser.GameObjects.Container, map: MapRecor
     });
   }
   if (!region) return;
+  const palette = pigments[region];
   const base = scene.add.graphics().setDepth(-3);
   const distance = scene.add.image(0, 0, '__WHITE').setVisible(false).setDepth(-2);
   const fit = () => {
     const {width, height} = scene.scale;
-    base.clear().fillStyle(region === 'valley' ? 0xa5a69d : 0xc6a886).fillRect(0, 0, width, height);
+    base.clear().fillStyle(palette.air).fillRect(0, 0, width, height);
     const bleed = region === 'valley' ? 1.11 : 1;
     distance.setPosition(width / 2, height / 2).setScale(bleed * Math.max(width / distance.width, height / distance.height));
   };
-  load(region, texture => { distance.setTexture(texture.key).setVisible(true); fit(); });
+  load(region === 'forest' ? 'valley' : region, texture => {
+    distance.setTexture(texture.key).setVisible(true);
+    if (region !== 'valley' && region !== 'desert') distance.setAlpha(.65);
+    fit();
+  });
   if (region === 'valley') {
     load('arch', texture => {
       arches(root, map, texture.getSourceImage() as HTMLImageElement);
       root.sort('depth');
     });
+  }
+  if (region === 'valley' || region === 'forest' || region === 'shattered-citadel')
     load('ground', texture => paintGround(texture, surfaces));
+  if (trees.length) {
     load('pine', texture => {
       if (!texture.has('crown')) texture.add('crown', 0, 0, 0, 220, 230);
       for (const { tile, image } of trees) {

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { healthColor } from '../../src/phaser/healthBar';
 import { paint } from '../../src/phaser/skySignals';
+import { generatedBattlefieldSources } from '../../src/content/battlefieldTypes';
 import { landscapeFor } from '../../src/phaser/skyBelow';
 import { showerLight } from '../../src/phaser/skyWeather';
 
@@ -28,9 +29,11 @@ it('keeps names, warnings and health readable on the matching cloth and slip', (
 
 it('reserves the aqueduct for its authored supports', () => {
   expect(landscapeFor('map:forest_ruins')).toBe('valley');
-  expect(landscapeFor('map:desert_patrol')).toBe('desert');
-  for (const map of ['map:forest_patrol', 'map:woodland_crossing', 'map:ruined_approach', 'map:qbert_pyramid'])
-    expect(landscapeFor(map)).toBeUndefined();
+  expect(landscapeFor('map:woodland_crossing')).toBe('forest');
+  expect(landscapeFor('map:ruined_approach')).toBe('shattered-citadel');
+  expect(landscapeFor('map:qbert_pyramid')).toBeUndefined();
+  for (const source of Object.values(generatedBattlefieldSources))
+    expect(landscapeFor('map:forest_ruins', source)).toBe(source.biome);
 });
 
 it('breaks the shower into an updraft and a long quiet sunlit interval', () => {
