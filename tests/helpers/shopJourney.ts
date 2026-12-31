@@ -16,8 +16,10 @@ import { rankedDungeonV4, rankedDungeonV5 } from '../../src/domain/rankedDungeon
 import { digest } from '../../src/persistence/rankedDungeonCapture';
 import { dungeonSnapshot, expectDungeonResumed, openDungeonInventory, openSavedDungeon, walkDungeon } from './dungeonTraversal';
 
-export async function rankedShopJourney(page: Page, origin: string, touch: boolean, profile = false, pickup = false) {
-  const seed = pickup ? 57 : 7;
+export async function rankedShopJourney(page: Page, origin: string, touch: boolean, profile = false, pickup: boolean | 'partial' = false) {
+  const partial = pickup === 'partial';
+  const seed = partial ? 132 : pickup ? 57 : 7;
+  const pickupMaterial = partial ? 'material:shattered-citadel-masonry-chip' : 'material:wetlands-leech-oil';
   const board = profile ? rankedDungeonV5 : rankedDungeonV4;
   const gear = { instanceId: 'earlier:reward:2', itemId: 'item:warding_charm', rarity: 'epic' } as const;
   const directory = mkdtempSync(join(tmpdir(), 'shop-journey-'));
@@ -36,7 +38,8 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
     store.publishRuleset({ ...board, opensAt: now - 1000, closesAt: now + 60_000, finishBy: now + 90_000 });
     const db = new DatabaseSync(path);
     try {
-      const inventory = encodeAccountInventory({ materials: [{ materialId: 'material:arcane-dust', quantity: 2 }], dungeons: [],
+      const inventory = encodeAccountInventory({ materials: partial ? [{ materialId: pickupMaterial, quantity: 98 }]
+        : [{ materialId: 'material:arcane-dust', quantity: 2 }], dungeons: [],
         ...(profile && { gear: [gear, ...Array.from({ length: 64 }, (_, i) => ({
           ...gear, instanceId: 'extra:reward:' + i, itemId: 'item:aiming_charm' as const }))], progress: { xp: 19, recipes: ['recipe:revive-kit'] } }) });
       db.prepare('INSERT INTO profile_inventories VALUES (?, ?)').run(owner, inventory);
@@ -91,7 +94,7 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       else await button.click();
     };
     if (pickup) {
-      await walkDungeon(page, 35, touch ? 'touch' : 'keyboard');
+      await walkDungeon(page, partial ? 82 : 35, touch ? 'touch' : 'keyboard');
       await lost;
       await expect(page.locator('.dungeon-loot-status')).toContainText('Could not confirm profile materials');
       // Model another tab signing out before the lost confirmation can be recovered.
@@ -113,15 +116,21 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       await page.reload();
       await expectDungeonResumed(page);
       await expect(page.locator('.dungeon-loot-status')).toContainText('Sign in as the dungeon owner');
-      expect((await dungeonSnapshot(page)).floors[0].nodes![0].materials[0].remaining).toBeGreaterThan(0);
+      expect((await dungeonSnapshot(page)).floors[0].nodes![0].materials[0].remaining).toBe(partial ? 2 : 1);
       expect(await page.evaluate(key => localStorage.getItem(key), stashKey)).toBeNull();
       await changeOwner(true);
       await page.reload();
       await expectDungeonResumed(page);
-      await expect.poll(async () => (await dungeonSnapshot(page)).floors[0].nodes![0].materials[0].remaining).toBe(0);
+      await expect.poll(async () => (await dungeonSnapshot(page)).floors[0].nodes![0].materials[0].remaining).toBe(partial ? 1 : 0);
+      if (partial) {
+        await page.reload();
+        await expectDungeonResumed(page);
+        await expect(page.locator('.dungeon-loot-status')).toContainText('Material stack full');
+        expect((await dungeonSnapshot(page)).floors[0].nodes![0].materials[0].remaining).toBe(1);
+      }
       const recovered = store.shops!.forSession(session, runId).recover()!;
       expect(recovered.commands.map(c => c.type)).toEqual(['walk', 'gather']);
-      expect(recovered.balance.materials).toContainEqual({ materialId: 'material:wetlands-leech-oil', quantity: 1 });
+      expect(recovered.balance.materials).toContainEqual({ materialId: pickupMaterial, quantity: partial ? 99 : 1 });
       expect(await page.evaluate(key => localStorage.getItem(key), stashKey)).toBeNull();
       return;
     }

@@ -4,7 +4,7 @@ import { createProfileShopStore } from './profileShopLedger';
 import { readFileSync } from 'node:fs';
 import { rankedIdPattern } from '../../domain/rankedDungeonAdmission';
 import { isPlainRecord } from '../../domain/validation';
-import { playableDungeonRuleset, rankedDungeonV1 } from '../../domain/rankedDungeonVersions';
+import { playableDungeonRuleset, rankedDungeonV1, rankedDungeonV5 } from '../../domain/rankedDungeonVersions';
 import { createLeaderboardApi } from './api';
 import { backupLeaderboard } from './backup';
 import { isProviderSession, supabaseSessionVerifier } from './session';
@@ -110,13 +110,16 @@ export async function runLeaderboard(command: string, destination?: string): Pro
   const shops = env.LEADERBOARD_PROFILE_SHOPS ?? 'off';
   if (shops !== 'off' && (shops !== 'on' || env.LEADERBOARD_MODE !== 'staging'))
     throw Error('Profile shops require explicit staging mode');
+  if (shops === 'on' && (env.LEADERBOARD_ADMISSIONS === 'open' || publicReadsEnabled(env.LEADERBOARD_PUBLIC_READS)))
+    throw Error('Profile shops require private admissions and disabled public reads');
   const verifyTrade = createTradeDispatch(resolve(dirname(process.argv[1]), 'trade-proof.mjs'));
   const store = new LeaderboardStore(filename, shops === 'on' ? db => createProfileShopStore(db, verifyTrade) : undefined);
   try {
     const { LEADERBOARD_BOARD_OPENS_AT: opens, LEADERBOARD_BOARD_CLOSES_AT: closes, LEADERBOARD_BOARD_FINISH_BY: finish } = env;
     const predecessor = env.LEADERBOARD_BOARD_SUCCESSOR_OF;
     if (opens || closes || finish || predecessor) {
-      const ruleset = playableDungeonRuleset(env.LEADERBOARD_BOARD_RULESET || rankedDungeonV1.id);
+      const id = env.LEADERBOARD_BOARD_RULESET || rankedDungeonV1.id;
+      const ruleset = shops === 'on' && id === rankedDungeonV5.id ? rankedDungeonV5 : playableDungeonRuleset(id);
       if (!ruleset) throw new Error('Unknown LEADERBOARD_BOARD_RULESET');
       store.publishRuleset({ ...ruleset, opensAt: readUtcTime('LEADERBOARD_BOARD_OPENS_AT', opens),
         closesAt: readUtcTime('LEADERBOARD_BOARD_CLOSES_AT', closes), finishBy: readUtcTime('LEADERBOARD_BOARD_FINISH_BY', finish),
