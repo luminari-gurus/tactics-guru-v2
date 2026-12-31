@@ -36,16 +36,19 @@ live main before and after, verifies its checkout SHA and compares cumulative
 inputs against the latest [successful main dry run](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow).
 A failed or superseded check cannot advance that baseline. A later unrelated
 push still catches a missed change. A duplicate or unchanged digest skips
-the standalone Worker build. No previous retained success means a fresh dry
-build only. API failures and [truncated trees](https://docs.github.com/en/rest/git/trees#get-a-tree)
+the standalone Worker build. The lookup checks up to 100 successful runs. If none
+qualify, it logs whether history may be incomplete or no eligible run remains.
+Both cases force a fresh dry build and neither establishes a deployed revision. API failures and [truncated trees](https://docs.github.com/en/rest/git/trees#get-a-tree)
 fail the job. Actions history is a convenience for dry runs only and can expire
 or lag, so redundant computation is possible.
 
 Both Git trees use the same ordered path, mode and blob identity manifest.
 This includes the entire candidate (including SQL and tests), shared logic
-directories, selected map modules, root npm and build inputs, this harness and
+directories, selected map and terrain modules, root npm and build inputs, this harness and
 workflow. Markdown, unrelated UI, art and experiment edits skip. Conservative
-directories can overselect. The graph audit still runs on skips, resolving
+directories can overselect. The focused tests use TypeScript's file list for
+the same entry points to catch type-only dependencies erased by bundling.
+The runtime graph audit still runs on skips, resolving
 candidate modules and the Node reference including lazy imports. It rejects
 undeclared modules and computed imports. Keep new binding declarations and SQL
 under the candidate, and add any new generators, non-imported inputs and

@@ -18,7 +18,8 @@ export function relevant(path) {
     path.startsWith(candidate) || path.startsWith('scripts/d1-cd/') ||
     path === '.github/workflows/d1-candidate.yml' ||
     /^src\/(content|domain|server|geometry)\//.test(path) ||
-    /^src\/map\/(biomes|generate|movement)\.ts$/.test(path) ||
+    /^src\/map\/(biomes|generate|movement|state)\.ts$/.test(path) ||
+    path === 'src/terrain/materials.ts' ||
     /^(package(-lock)?\.json|npm-shrinkwrap\.json|\.npmrc|\.node-version|\.nvmrc|tsconfig.*\.json|vite.*\.config\.ts|wrangler\.(jsonc?|toml)|cloudflare\.config\.ts)$/.test(path)
   );
 }
@@ -34,13 +35,15 @@ export function manifest({ tree, truncated }) {
   return { paths: new Set(files.map(([path]) => path)), hash: digest(JSON.stringify(files)) };
 }
 
+const freshBuild = base => base === 'bootstrap' || base === 'incomplete';
+
 export function decide({ repository, ref, event, sha, head, base, previous, current }) {
   assert.equal(repository, 'luminari-gurus/tactics-guru-v2');
   assert.equal(ref, 'refs/heads/main');
   assert(['push', 'schedule'].includes(event));
   assert.match(sha, /^[0-9a-f]{40}$/);
   assert.equal(head, sha, 'Wrong checkout');
-  if (base === 'bootstrap') return 'build';
+  if (freshBuild(base)) return 'build';
   assert.match(base, /^[0-9a-f]{40}$/);
   assert(previous && current);
   if (base === sha) assert.equal(previous, current);
@@ -58,6 +61,12 @@ export function auditSource(id, code) {
       assert.notEqual(node.callee.name, 'require', 'Declare CommonJS inputs in ' + id);
     },
   }).visit(program);
+}
+
+export function entryPoints(paths) {
+  const entries = [...paths].filter(path => path.startsWith(candidate) &&
+    path.endsWith('.mjs') && !/(\.test|Fixture|Child)\.mjs$/.test(path));
+  return [...entries, 'src/server/leaderboard/main.ts'];
 }
 
 async function bundle(input, paths) {
@@ -107,15 +116,13 @@ async function main() {
   if (process.argv.includes('--ci')) {
     const { GITHUB_REPOSITORY: repository, GITHUB_REF: ref, GITHUB_EVENT_NAME: event,
       GITHUB_SHA: sha, D1_BASE: base, RUNNER_TEMP } = process.env;
-    const previous = base === 'bootstrap' ? null :
+    const previous = freshBuild(base) ? null :
       manifest(JSON.parse(readFileSync(join(RUNNER_TEMP, 'previous.json'), 'utf8'))).hash;
     action = decide({ repository, ref, event, sha, head, base, previous, current });
   }
   const receipt = { action, head, inputs: current, delivery: 'disabled' };
   // Audit even on skips, so a new resolution outside the boundary fails closed.
-  const entries = [...paths].filter(path => path.startsWith(candidate) &&
-    path.endsWith('.mjs') && !/(\.test|Fixture|Child)\.mjs$/.test(path));
-  await bundle([...entries, 'src/server/leaderboard/main.ts'], paths);
+  await bundle(entryPoints(paths), paths);
   if (action === 'build') {
     const output = await bundle(worker, paths);
     assert.equal(output.length, 1);

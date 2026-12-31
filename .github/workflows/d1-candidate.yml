@@ -39,12 +39,16 @@ jobs:
           repo="repos/$GITHUB_REPOSITORY"
           test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           runs="$repo/actions/workflows/d1-candidate.yml/runs?branch=main&status=success&per_page=100"
-          base=$(gh api "$runs" --jq '[.workflow_runs[] | select((.event == "push" or .event == "schedule") and .head_repository.full_name == "luminari-gurus/tactics-guru-v2")] | first | .head_sha // "bootstrap"')
-          echo "Previous dry run $base"
-          if [[ "$base" != bootstrap ]]; then
-            [[ "$base" =~ ^[0-9a-f]{40}$ ]]
-            gh api "$repo/git/trees/$base?recursive=1" > "$RUNNER_TEMP/previous.json"
-          fi
+          base=$(gh api "$runs" | env -u GH_TOKEN node scripts/d1-cd/history.mjs)
+          case "$base" in
+            incomplete) echo "Incomplete history, no eligible run on first page. Forcing fresh dry build." ;;
+            bootstrap) echo "No eligible retained dry run. Forcing fresh dry build." ;;
+            *)
+              [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+              echo "Previous dry run $base"
+              gh api "$repo/git/trees/$base?recursive=1" > "$RUNNER_TEMP/previous.json"
+              ;;
+          esac
           echo "D1_BASE=$base" >> "$GITHUB_ENV"
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --test scripts/d1-cd/check.test.mjs

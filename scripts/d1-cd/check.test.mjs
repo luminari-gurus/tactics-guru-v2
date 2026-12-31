@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { relative } from 'node:path';
+import { baseline } from './history.mjs';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { auditSource, decide, manifest, probe } from './check.mjs';
+import { auditSource, decide, entryPoints, manifest, probe, relevant } from './check.mjs';
 
 const base = 'a'.repeat(40);
 const head = 'b'.repeat(40);
@@ -13,6 +16,7 @@ const push = { repository: 'luminari-gurus/tactics-guru-v2', ref: 'refs/heads/ma
 
 test('cover shared inputs, additions, edits, deletes and moves on either tree', () => {
   for (const path of ['src/domain/combat.ts', 'src/content/constants.ts', 'src/map/generate.ts',
+    'src/map/state.ts', 'src/terrain/materials.ts',
     'src/geometry/iso.ts', 'src/server/rankedDungeonVerification.ts', 'src/domain/rankedDungeonVersions.ts',
     'candidates/leaderboard-d1/0009-next.sql', 'candidates/leaderboard-d1/bindings.json',
     'candidates/leaderboard-d1/verifier.mjs', 'scripts/d1-cd/check.mjs',
@@ -68,4 +72,31 @@ test('main-only, serialized, read-only workflow has no promotion switch', () => 
   assert.match(yaml, /runs\?branch=main&status=success/);
   assert.match(yaml, /persist-credentials: false/);
   assert.doesNotMatch(yaml, /self-hosted|pull_request|secrets\b|environment:|: write|wrangler|deploy/i);
+});
+
+test('manifest covers the TypeScript graph before type erasure', () => {
+  const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0');
+  const paths = new Set(tracked.filter(relevant));
+  const files = execFileSync('node_modules/.bin/tsc', [
+    '--ignoreConfig', '--noEmit', '--allowJs', '--listFilesOnly', '--moduleResolution', 'bundler',
+    '--module', 'esnext', '--target', 'es2022', '--types', 'node', ...entryPoints(paths),
+  ], { encoding: 'utf8' }).trim().split(/\r?\n/).map(path => relative(process.cwd(), path));
+  for (const path of ['src/terrain/materials.ts', 'src/map/state.ts']) assert(files.includes(path), path);
+  assert.deepEqual(files.filter(path => !path.startsWith('node_modules/') && !paths.has(path)), []);
+});
+
+test('distinguish bounded history from empty history and never skip on either', () => {
+  const eligible = { event: 'schedule', head_repository: { full_name: push.repository }, head_sha: base };
+  const history = [...Array(100).fill({ ...eligible, event: 'workflow_dispatch' }), eligible];
+  const page = (runs, total = runs.length) => baseline({ total_count: total, workflow_runs: runs });
+  assert.equal(page(history.slice(0, 100), history.length), 'incomplete');
+  assert.equal(page([], 1), 'incomplete');
+  assert.equal(page([]), 'bootstrap');
+  assert.equal(page([{ ...eligible, event: 'push' }]), base);
+  assert.equal(page(history.slice(1), history.length), base);
+  for (const reason of ['bootstrap', 'incomplete']) {
+    assert.equal(decide({ ...push, base: reason, previous: null }), 'build');
+  }
+  assert.throws(() => page([{ ...eligible, head_sha: null }]));
+  assert.throws(() => baseline({}));
 });
