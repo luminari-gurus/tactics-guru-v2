@@ -674,7 +674,12 @@ export class RankedDungeonCapture {
               const history = await this.account.rankedShop(owner, runId);
               const merged = reconcileShopFinish(saved.journal.admission, upload, history);
               if (!merged || !current(text)) continue;
-              upload = merged;
+              if (merged.status === 'rejected') {
+                replace(text, { at, status: 'rejected', reason: merged.reason });
+                continue;
+              }
+              if (merged.status !== 'pending' || !merged.replay) continue;
+              upload = merged.replay;
             } catch (error) {
               // A receipt closes the shop. A previously acknowledged finish is poll-only.
               if (!(error instanceof AccountError) || error.code !== 'notFound' || !current(text)) continue;

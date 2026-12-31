@@ -20,7 +20,6 @@ function restore(admission: RankedDungeonAdmission, local: readonly CapturedInpu
   const actions = prefix.filter(command => command.type !== 'trade');
   if (canonical(actions) !== canonical(local.slice(0, actions.length))) return null;
   const inputs = [...prefix, ...local.slice(actions.length)];
-  if (inputs.length > rankedInputLimits.inputs) return null;
   return { balance, inputs };
 }
 
@@ -83,6 +82,8 @@ export function reconcileShopFinish(admission: RankedDungeonAdmission, replay: s
   if (original.status !== 'pending' || original.replay !== replay) return null;
   const merged = restore(admission, local, data);
   if (!merged) return null;
-  const combined = freezeRankedFinish(admission, merged.inputs);
-  return combined.status === 'pending' ? combined.replay ?? null : null;
+  // A local finish may fit by itself but overflow when server trades are restored.
+  // This is permanent. Preserve the reason so the outbox can stop retrying.
+  if (merged.inputs.length > rankedInputLimits.inputs) return { status: 'rejected', reason: 'resourceLimit' } as const;
+  return freezeRankedFinish(admission, merged.inputs);
 }

@@ -80,7 +80,7 @@ it('recovers the accepted prefix after a lost response and SQLite restart and re
     // The browser owns gameplay input. Only the server supplies committed trades.
     const local = freezeRankedFinish(issued, [walk, ...tail]);
     assert(local.status === 'pending' && local.replay);
-    expect(reconcileShopFinish(issued, local.replay, resumed.recover())).toBe(finish.replay);
+    expect(reconcileShopFinish(issued, local.replay, resumed.recover())).toMatchObject({ status: 'pending', replay: finish.replay });
     const fork = freezeRankedFinish(issued, [{ ...walk, destination: 43 }, ...tail]);
     assert(fork.status === 'pending' && fork.replay);
     expect(reconcileShopFinish(issued, fork.replay, resumed.recover())).toBeNull();
