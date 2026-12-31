@@ -101,3 +101,43 @@ it('blocks stale sessions, unknown sources and replacements during transfer', as
     expect(request).not.toHaveBeenCalled();
   } finally { f.close(); }
 });
+
+it('keeps both slots available for reviewed recovery after signing out with a corrupt primary', async () => {
+  const f = fixture();
+  try {
+    f.data.set(keys.primary, 'broken');
+    const request = vi.fn(f.request);
+    expect(await f.bridge().merge('one', current, request)).toBe(false);
+    expect(await f.bridge().detach('one', current)).toBe(false);
+    expect(await f.bridge().merge('two', current, request)).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+    expect(f.data.get(keys.backup)).toBe(snapshot);
+    expect(f.data.get(keys.primary)).toBe('broken');
+    const storage = createLocalAccountStorage(() => f.disk, async task => task());
+    const review = await storage.review();
+    assert(review && review.replacement === 'backup');
+    expect((await storage.recover(review)).ok).toBe(true);
+    expect(await f.bridge().merge('one', current, request)).toBe(true);
+    expect(f.total('one')).toBe(3);
+    expect(f.total('two')).toBe(0);
+  } finally { f.close(); }
+});
+
+it('retains a guest copy and original server balance when the combined stash exceeds envelope capacity', async () => {
+  const f = fixture();
+  try {
+    const gear = (prefix: string) => Array.from({ length: 2600 }, (_, i) => ({
+      instanceId: prefix + ':floor:123456:reward:12345:piece:' + i, itemId: 'item:warding_charm' as const, rarity: 'rare' as const,
+    }));
+    const first = encodeAccountInventory({ materials: [stack], dungeons: [], gear: gear('old') });
+    const second = encodeAccountInventory({ materials: [stack], dungeons: [], gear: gear('new') });
+    assert(first && second);
+    f.data.set(keys.primary, first);
+    expect(await f.bridge().merge('one', current, f.request)).toBe(true);
+    f.changeLogin('next');
+    f.data.set(keys.primary, second);
+    expect(await f.bridge().merge('one', current, f.request)).toBe(false);
+    expect(f.data.get(keys.primary)).toBe(second);
+    expect(f.total('one')).toBe(3);
+  } finally { f.close(); }
+});
