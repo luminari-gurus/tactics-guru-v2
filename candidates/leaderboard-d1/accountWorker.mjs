@@ -2,8 +2,8 @@
 import { IdentityProviderUnavailable } from '../../src/server/leaderboard/session.ts';
 import { resolveProfile, revoke, validSession } from './identity.mjs';
 import { resolveStart } from './admission.mjs';
-import { validStartKey } from './issuance.mjs';
-import { deleteProfile, revoked, setAlias } from './lifecycle.mjs';
+import { getAttempt, validStartKey } from './issuance.mjs';
+import { deleteProfile, retireAttempt, revoked, setAlias } from './lifecycle.mjs';
 import { readRecords } from './personal.mjs';
 import publicWorker from './worker.mjs';
 
@@ -42,7 +42,8 @@ export function accountWorker(verifySession, admissions = 'closed') {
   if (typeof verifySession !== 'function') return publicWorker;
   return { async fetch(request, env) {
     const url = new URL(request.url);
-    const methods = routes.get(url.pathname);
+    const runId = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})$/.exec(url.pathname)?.[1];
+    const methods = runId ? ['GET', 'PATCH'] : routes.get(url.pathname);
     if (!methods || request.url.includes('?')) return publicWorker.fetch(request, env);
     const headers = new Headers({ 'Cache-Control': 'no-store', Vary: 'Origin' });
     const send = (status, body) => status === 204 ? new Response(null, { status, headers })
@@ -100,15 +101,27 @@ export function accountWorker(verifySession, admissions = 'closed') {
         const deletion = await deleteProfile(db, owner, Date.now(), session);
         return deletion ? send(204) : unauthorized();
       }
+      // Resolve ownership before parsing a retirement body, even after finishBy.
+      const owned = runId && await getAttempt(db, owner, runId);
+      if (runId && !owned) return fail(404, 'notFound');
+      if (owned && method === 'GET') return send(200, owned);
       if (starting || method === 'PATCH') {
         if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
           return fail(415, 'jsonRequired');
         }
-        const value = await stringBody(request, starting ? 'startKey' : 'alias');
+        const value = await stringBody(request, starting ? 'startKey' : owned ? 'status' : 'alias');
         if (value === null) return fail(413, 'bodyTooLarge');
         if (value === undefined) return fail(400, 'invalidBody');
         if (starting && !validStartKey(value)) return fail(400, 'invalidStartKey');
+        if (owned && value !== 'abandoned' && value !== 'replaced') return fail(400, 'invalidStatus');
         if (!validSession(session)) return unauthorized();
+        if (owned) {
+          const retired = await retireAttempt(db, owner, runId, value, session);
+          // Only status can change on the immutable issued attempt.
+          if (retired) return send(200, { ...owned, status: retired.status });
+          if (await db.prepare(revoked).bind(session.issuer, session.sessionId).first()) return unauthorized();
+          return fail(409, 'attemptClosed');
+        }
         if (starting) {
           const result = await resolveStart(db, owner, value, { admissions, recover: url.pathname === recover, session });
           if (await db.prepare(revoked).bind(session.issuer, session.sessionId).first()) return unauthorized();
