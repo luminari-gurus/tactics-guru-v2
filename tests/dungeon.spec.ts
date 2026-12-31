@@ -3150,10 +3150,22 @@ fixedSeedTest('dungeon music: a track that fails at its repeat plays again, but 
  // WebKit reports a failed repeat this way when the host ignores byte ranges.
  const failTrack=()=>voice.evaluate(node=>{node.dispatchEvent(new Event('error'));});
  const played=()=>expect.poll(()=>voice.evaluate(node=>(node as HTMLAudioElement).currentTime),{timeout:15000}).toBeGreaterThan(3.2);
+ const hide=async()=>{
+   await page.evaluate(()=>{
+     Object.defineProperty(document,'hidden',{value:true,configurable:true});
+     document.dispatchEvent(new Event('visibilitychange'));
+   });
+   await expect(voice).toHaveJSProperty('paused',true);
+ };
+ const show=()=>page.evaluate(()=>{
+   Reflect.deleteProperty(document,'hidden');
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
  await page.locator('#dungeon-title').click();
  await expect(status).toHaveText('Music playing');
  for(let repeat=0;repeat<2;repeat++) {
    await played();
+   if(repeat===1){await hide();await show();await expect(status).toHaveText('Music playing');}
    await failTrack();
    await expect.poll(()=>voice.evaluate(node=>(node as HTMLAudioElement).currentTime)).toBeLessThan(3);
    await expect(status).toHaveText('Music playing');
@@ -3165,11 +3177,7 @@ fixedSeedTest('dungeon music: a track that fails at its repeat plays again, but 
  await retry.click();
  await expect(status).toHaveText('Music playing');
  await played();
- await page.evaluate(()=>{
-   Object.defineProperty(document,'hidden',{value:true,configurable:true});
-   document.dispatchEvent(new Event('visibilitychange'));
- });
- await expect(voice).toHaveJSProperty('paused',true);
+ await hide();
  await failTrack();
  await expect(voice).toHaveCount(0);
 });
