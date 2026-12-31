@@ -28,7 +28,10 @@ export async function fixture(t, pins = rankedDungeonV3, runtime = {}, finishBy 
     const sql = await readFile(new URL('./' + name + '.sql', import.meta.url), 'utf8');
     await db.batch(sql.split(/;(?=\s*$)/m).filter(s => s.trim()).map(s => db.prepare(s)));
   }
-  if (pins === null) return { worker: () => mf.getWorker(), get db() { return db; }, restart };
+  if (pins === null) return {
+    worker: () => mf.getWorker(), get db() { return db; }, restart,
+    origin: async () => (await mf.ready).origin, fetch: (url, init) => mf.dispatchFetch(url, init),
+  };
   await db.prepare("INSERT INTO player_profiles (id, alias) VALUES ('fixture', 'Runner')").run();
   await db.prepare(`INSERT INTO rulesets (id, opens_at, closes_at, finish_by, encounter_policy,
     replay_version, rules_version, rng_version, content_version, scoring_version, material_loot, gathering)
