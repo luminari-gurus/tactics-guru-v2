@@ -19,7 +19,7 @@ import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, ty
 import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
 import { isPlayableDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
-import { playableDungeonRuleset, rankedDungeonV4 } from '../domain/rankedDungeonVersions';
+import { playableDungeonRuleset, rankedShopRuleset } from '../domain/rankedDungeonVersions';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
@@ -968,7 +968,7 @@ export class DungeonSession {
       return false;
     }
     let next = this.mode === 'tutorial' ? freshDungeonTutorial(id)
-      : admission ? freshRankedDungeon(id, seed, admission.rulesetId === rankedDungeonV4.id ? rankedDungeonV4 : playableDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
+      : admission ? freshRankedDungeon(id, seed, rankedShopRuleset(admission.rulesetId) ?? playableDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
     // Only a player with an account to keep them in finds materials and can use the gear stash.
     const materialStore = this.mode !== 'tutorial' && !admission && this.materialAccount?.();
     if (materialStore && materialStore.source !== 'profile') next = { ...withMaterials(next), gearRarity: DUNGEON_GEAR_RARITY, shops: MATERIAL_SHOP };

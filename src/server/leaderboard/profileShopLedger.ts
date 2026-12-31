@@ -6,8 +6,8 @@ import { storedInventory as inventory } from './profileInventories';
 import { canonical } from '../../domain/contentIdentity';
 import { matchesIssuedDungeon, type RankedDungeonAdmission } from '../../domain/rankedDungeonAdmission';
 import { prepareRankedDungeonReplay, type verifyRankedShopRequest } from '../../domain/rankedDungeonReplay';
-import { rankedDungeonV4 } from '../../domain/rankedDungeonVersions';
-import { readShopBalance, shopBalance } from '../../domain/rankedShop';
+import { rankedDungeonV4, rankedDungeonV5, rankedShopRuleset } from '../../domain/rankedDungeonVersions';
+import { readIssuedOpening, profileOpening, shopBalance } from '../../domain/shopBalance';
 import type { AttemptShops } from './attemptShops';
 import { transaction } from './migrations';
 import { commitProfileTrade, type ShopOwner } from './profileShop';
@@ -44,12 +44,13 @@ export function installProfileShopLedger(db: DatabaseSync) {
  * No client inventory or request key is accepted as an opening balance. */
 export function pinShopOpening(db: DatabaseSync, runId: string) {
   if (!db.isTransaction) throw Error('Shop issuance requires an active transaction');
-  const row = db.prepare(`SELECT a.player_id AS id FROM ranked_attempts a
+  const row = db.prepare(`SELECT a.player_id AS id, a.ruleset_id AS board FROM ranked_attempts a
     JOIN player_profiles p ON p.id = a.player_id
-    WHERE a.run_id = ? AND a.status = 'open' AND a.ruleset_id = ? AND p.deleted_at IS NULL`)
-    .get(runId, rankedDungeonV4.id);
+    WHERE a.run_id = ? AND a.status = 'open' AND a.ruleset_id IN (?, ?) AND p.deleted_at IS NULL`)
+    .get(runId, rankedDungeonV4.id, rankedDungeonV5.id);
   if (!row) throw Error('Missing shop attempt');
-  const opening = shopBalance(inventory(db, row.id as string));
+  const source = inventory(db, row.id as string);
+  const opening = row.board === rankedDungeonV5.id ? profileOpening(source) : shopBalance(source);
   db.prepare('INSERT INTO ranked_shop_journals (run_id, opening) VALUES (?, ?)').run(runId, canonical(opening));
   return opening;
 }
@@ -98,9 +99,9 @@ export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, ru
       .get(runId, session.issuer, session.subject, now(), session.issuer, session.sessionId);
     if (!row) return null;
     const { playerId, seed, createdAt, opening, accepted, ...ruleset } = row;
-    const shopOpening = readShopBalance(JSON.parse(opening as string));
+    const shopOpening = readIssuedOpening(ruleset.id, JSON.parse(opening as string));
     const admission = { playerId, runId, rulesetId: ruleset.id, seed, createdAt, status: 'open', ruleset, shopOpening };
-    if (!shopOpening || typeof playerId !== 'string' || !matchesIssuedDungeon(admission, playerId, rankedDungeonV4)) return null;
+    if (!shopOpening || typeof playerId !== 'string' || !matchesIssuedDungeon(admission, playerId, rankedShopRuleset(ruleset.id))) return null;
     return { admission, accepted: accepted as string | null };
   }
 
@@ -188,8 +189,8 @@ export function createProfileShopStore(db: DatabaseSync, verify?: typeof verifyR
     },
     pin: (runId: string) => pinShopOpening(db, runId),
     opening(runId: string) {
-      const row = db.prepare('SELECT opening FROM ranked_shop_journals WHERE run_id = ?').get(runId);
-      return row ? readShopBalance(JSON.parse(row.opening as string)) : null;
+      const row = db.prepare('SELECT opening, ruleset_id FROM ranked_shop_journals JOIN ranked_attempts USING(run_id) WHERE run_id = ?').get(runId);
+      return row ? readIssuedOpening(row.ruleset_id, JSON.parse(row.opening as string)) : null;
     },
     forSession: (session: VerifiedSession, runId: string) => profileShopLedger(db, session, runId, Date.now, verify),
   };

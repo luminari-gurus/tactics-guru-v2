@@ -1,4 +1,4 @@
-import type { ShopBalance } from './rankedShop';
+import type { ShopBalance, ProfileOpening } from './shopBalance';
 import type { DungeonState } from './dungeon';
 import type { DungeonEncounterPolicy } from './dungeonEncounters';
 import { dungeonProgressStats } from './runStats.ts';
@@ -36,7 +36,7 @@ export function matchesRankedRuleset(state: Pick<DungeonState, 'encounterPolicy'
 /** An issued attempt binds a fresh dungeon identity for its whole lifetime. */
 export interface RankedDungeonAttempt {
   /** Immutable from the issuing profile. Present only on the material shop board. */
-  readonly shopOpening?: ShopBalance;
+  readonly shopOpening?: ShopBalance | ProfileOpening;
   readonly playerId: string;
   readonly runId: string;
   readonly seed: number;

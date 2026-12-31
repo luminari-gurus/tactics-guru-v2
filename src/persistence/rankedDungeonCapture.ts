@@ -1,5 +1,5 @@
 import { rankedShopVisit, reconcileShopFinish } from './rankedShopClient';
-import { productionFeatBoard, rankedDungeonV4 } from '../domain/rankedDungeonVersions';
+import { productionFeatBoard, rankedShopRuleset } from '../domain/rankedDungeonVersions';
 import type { issuedFinishOutbox, replayIssuedFeatJournal } from './issuedFeatJournal';
 import type { RunStorageAccess } from './runStorage';
 import type { issuedRankedDungeonFeats } from '../domain/rankedDungeonFeatPolicy';
@@ -100,7 +100,7 @@ export class RankedDungeonCapture {
   get status() { return this.active ? 'Ranked dungeon. Replay inputs are being saved on this device.' : this.notice; }
   get hasShop() {
     const issued = this.active?.journal.admission;
-    return issued?.rulesetId === rankedDungeonV4.id && issued.playerId === this.account.rankedOwner &&
+    return issued !== undefined && !!rankedShopRuleset(issued.rulesetId) && issued.playerId === this.account.rankedOwner &&
       !!this.account.rankedShop && Date.now() < issued.ruleset.finishBy;
   }
 
@@ -670,7 +670,7 @@ export class RankedDungeonCapture {
         try {
           const submit = (body?: string) => send ? send(owner, runId, body) : this.account.rankedDungeonFinish(owner, runId, body);
           let upload = replay;
-          if (upload && 'journal' in saved && saved.journal.admission.rulesetId === rankedDungeonV4.id) {
+          if (upload && 'journal' in saved && rankedShopRuleset(saved.journal.admission.rulesetId)) {
             if (!this.account.rankedShop) continue;
             try {
               const history = await this.account.rankedShop(owner, runId);
