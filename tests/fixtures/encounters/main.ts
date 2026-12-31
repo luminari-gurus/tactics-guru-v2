@@ -45,4 +45,4 @@ class EncounterScene extends Phaser.Scene {
     },fail);
   }
 }
-new Phaser.Game({type:Phaser.AUTO,parent:'game',backgroundColor:'#172033',scale:{mode:Phaser.Scale.RESIZE,width:window.innerWidth,height:window.innerHeight},scene:EncounterScene});
+new Phaser.Game({type:Phaser.AUTO,antialiasGL:false,parent:'game',backgroundColor:'#271f22',scale:{mode:Phaser.Scale.RESIZE,width:window.innerWidth,height:window.innerHeight},scene:EncounterScene});

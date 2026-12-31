@@ -317,7 +317,7 @@ canvas { display: block; }
    queue running down below it. The panel's own box dissolves so that group can leave
    it, and the dock takes over the panel's frame. */
 @media (min-width:760px) and (min-height:501px) and (orientation:landscape) and (pointer:fine) {
-  /* Ink glass: light enough to see the board, dark enough for mist text over any tile. */
+  /* Keep the actor strip readable when the camera passes over snow. */
   .battle-mode #battle-shell { --card-glass:rgb(39 31 34 / .93); --queue-width:88px; grid-template-rows:auto minmax(0,1fr) auto; row-gap:0; }
   .battle-mode.battle-skin-radial #battle-shell { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto min(28%,220px); }
   .battle-mode #battlefield { grid-area:1 / 1 / span 3; display:grid; grid-template-rows:subgrid; }

@@ -34,4 +34,4 @@ window.fitDiagnostics=diagnosticsSnapshot;
 const scene=new BattleScene(state=>{
   document.querySelector<HTMLElement>('#game')!.dataset.ready=String(state==='ready');
 },message=>{throw Error(message);},host);
-new Phaser.Game({type:Phaser.AUTO,parent:'game',backgroundColor:'#172033',scale:{mode:Phaser.Scale.RESIZE,width:innerWidth,height:innerHeight},scene});
+new Phaser.Game({type:Phaser.AUTO,antialiasGL:false,parent:'game',backgroundColor:'#271f22',scale:{mode:Phaser.Scale.RESIZE,width:innerWidth,height:innerHeight},scene});
