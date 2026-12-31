@@ -57,6 +57,7 @@ jobs:
           node-version: '26.12.1'
           package-manager-cache: false
       - name: Read previous successful dry run and check freshness
+        id: history
         if: steps.prior.outputs.duplicate != 'true'
         env:
           GH_TOKEN: ${{ github.token }}

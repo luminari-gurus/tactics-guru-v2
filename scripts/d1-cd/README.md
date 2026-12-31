@@ -7,7 +7,7 @@ migration, resource lookup or route change. No flag can enable one. The
 [Node backend and Pages Git build](../../deploy/leaderboard/README.md) stay independent
 and unchanged. The [candidate](../../candidates/leaderboard-d1/README.md) is incomplete.
 
-From a clean checkout with Node 26.12.1, run
+From a clean Linux checkout with Node 26.12.1, Bash and jq, run
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
@@ -17,7 +17,10 @@ node scripts/d1-cd/check.mjs --package
 ```
 
 The tooling stage of `npm run verify:pr` runs `scripts/d1-cd/check.test.mjs`
-with the root install. The packaging tests and Worker build run separately.
+with the root install. It parses the workflow and checks the trigger and job
+permissions. The Linux dry run also executes the shell steps with a local
+GitHub API fixture in `workflow.test.mjs`. The packaging tests and Worker
+build run separately.
 
 ## What the receipt proves
 
