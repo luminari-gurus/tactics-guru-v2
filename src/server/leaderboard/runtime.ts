@@ -1,3 +1,6 @@
+import { dirname, resolve } from 'node:path';
+import { createTradeDispatch } from './tradeDispatch';
+import { createProfileShopStore } from './profileShopLedger';
 import { readFileSync } from 'node:fs';
 import { rankedIdPattern } from '../../domain/rankedDungeonAdmission';
 import { isPlainRecord } from '../../domain/validation';
@@ -103,7 +106,12 @@ export async function runLeaderboard(command: string, destination?: string): Pro
     return;
   }
 
-  const store = new LeaderboardStore(filename);
+  // Explicit private staging composition only. This never opens admissions.
+  const shops = env.LEADERBOARD_PROFILE_SHOPS ?? 'off';
+  if (shops !== 'off' && (shops !== 'on' || env.LEADERBOARD_MODE !== 'staging'))
+    throw Error('Profile shops require explicit staging mode');
+  const verifyTrade = createTradeDispatch(resolve(dirname(process.argv[1]), 'trade-proof.mjs'));
+  const store = new LeaderboardStore(filename, shops === 'on' ? db => createProfileShopStore(db, verifyTrade) : undefined);
   try {
     const { LEADERBOARD_BOARD_OPENS_AT: opens, LEADERBOARD_BOARD_CLOSES_AT: closes, LEADERBOARD_BOARD_FINISH_BY: finish } = env;
     const predecessor = env.LEADERBOARD_BOARD_SUCCESSOR_OF;
@@ -138,6 +146,7 @@ export async function runLeaderboard(command: string, destination?: string): Pro
       publicReads: publicReadsEnabled(env.LEADERBOARD_PUBLIC_READS),
       admissions: admissionsPolicy(env.LEADERBOARD_ADMISSIONS, env.LEADERBOARD_PILOT_PLAYER_IDS) });
     store.finishes.expire();
+    store.shops?.expire(Date.now());
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, env.LEADERBOARD_HOST ?? '0.0.0.0', resolve);
@@ -145,7 +154,7 @@ export async function runLeaderboard(command: string, destination?: string): Pro
     const address = server.address();
     if (address && typeof address !== 'string') console.log(`Leaderboard API listening on port ${address.port}`);
     const prune = setInterval(() => {
-      try { store.finishes.expire(); }
+      try { store.finishes.expire(); store.shops?.expire(Date.now()); }
       catch (error) { console.error('Leaderboard could not expire replay evidence', error); }
     }, 15 * 60_000).unref();
     const stop = () => {

@@ -1,3 +1,4 @@
+import { createTradeDispatch } from '../../src/server/leaderboard/tradeDispatch.ts';
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -1212,4 +1213,22 @@ test('retirement and evidence expiry discard pending work, including claimed rev
     assert.equal(sql.prepare('SELECT count(*) AS count FROM ranked_results').get().count, 0);
     assert.equal(sql.prepare('SELECT count(*) AS count FROM ranked_finish_jobs WHERE replay IS NOT NULL OR checkpoint IS NOT NULL').get().count, 0);
   } finally { sql.close(); }
+});
+
+test('bundled trade worker verifies the private prefix outside the API with bounded concurrency', async () => {
+  const verify = createTradeDispatch(join(process.cwd(), 'dist-leaderboard', 'trade-proof.mjs'));
+  const owner = 'private-test', shopOpening = { materials: [{ materialId: 'material:arcane-dust', quantity: 2 }] };
+  const attempt = { playerId: owner, runId: 'trade-worker', seed: 7, rulesetId: 'ranked-dungeon-v4', status: 'open', shopOpening };
+  const text = JSON.stringify({ version: 4, runId: attempt.runId, seed: 7, rulesetId: attempt.rulesetId,
+    encounterPolicy: rankedDungeonV3.encounterPolicy, versions: { content: rankedDungeonV3.contentVersion, rules: rankedDungeonV3.rulesVersion,
+      rng: rankedDungeonV3.rngVersion }, shopOpening, inputs: [{ type: 'walk', cells: [62] },
+      { type: 'trade', quote: { side: 'sell', materialId: 'material:arcane-dust', owned: 2, revision: 0 } }] });
+  const started = verify(text, attempt, owner, async () => true);
+  await assert.rejects(verify(text, attempt, owner, async () => true), /busy/);
+  const result = await started;
+  assert.deepEqual(result.after.wallet, { silver: 4, revision: 1 });
+  assert.equal(await verify(text, attempt, 'other', async () => true), null);
+  assert.equal(await verify(text, attempt, owner, async () => false), null);
+  const hung = createTradeDispatch(join(process.cwd(), 'dist-leaderboard', 'trade-proof.mjs'), 1);
+  await assert.rejects(hung(text, attempt, owner, async () => true), /timed out/);
 });

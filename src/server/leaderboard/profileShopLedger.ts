@@ -4,7 +4,7 @@ import { encodeAccountInventory, type AccountInventory } from '../../domain/acco
 import { storedInventory as inventory } from './profileInventories';
 import { canonical } from '../../domain/contentIdentity';
 import { matchesIssuedDungeon, type RankedDungeonAdmission } from '../../domain/rankedDungeonAdmission';
-import { prepareRankedDungeonReplay } from '../../domain/rankedDungeonReplay';
+import { prepareRankedDungeonReplay, type verifyRankedShopRequest } from '../../domain/rankedDungeonReplay';
 import { rankedDungeonV4 } from '../../domain/rankedDungeonVersions';
 import { readShopBalance, shopBalance } from '../../domain/rankedShop';
 import type { AttemptShops } from './attemptShops';
@@ -24,6 +24,14 @@ export function installProfileShopLedger(db: DatabaseSync) {
       opening TEXT NOT NULL,
       accepted_prefix TEXT
     ) STRICT;
+    CREATE TRIGGER IF NOT EXISTS discard_trade_prefix_after_finish AFTER UPDATE OF status ON ranked_finish_jobs
+      WHEN NEW.status IN ('verified', 'rejected') BEGIN
+        UPDATE ranked_shop_journals SET accepted_prefix = NULL WHERE run_id = NEW.run_id;
+      END;
+    CREATE TRIGGER IF NOT EXISTS discard_trade_prefix_after_retirement AFTER UPDATE OF status ON ranked_attempts
+      WHEN NEW.status <> 'open' BEGIN
+        UPDATE ranked_shop_journals SET accepted_prefix = NULL WHERE run_id = NEW.run_id;
+      END;
     CREATE TRIGGER IF NOT EXISTS scrub_profile_shops AFTER UPDATE OF deleted_at ON player_profiles
       WHEN NEW.deleted_at IS NOT NULL BEGIN
         DELETE FROM ranked_shop_journals WHERE run_id IN (SELECT run_id FROM ranked_attempts WHERE player_id = NEW.id);
@@ -73,7 +81,8 @@ function recoverCommands(history: History): CapturedInput[] | null {
 }
 
 /** The caller verifies the bearer. Session and ownership are rechecked on every read, including under the writer lock. */
-export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, runId: string, now: () => number = Date.now) {
+export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, runId: string, now: () => number = Date.now,
+  verify?: typeof verifyRankedShopRequest) {
   function lookup(): History | null {
     if (!Number.isSafeInteger(session.expiresAt) || session.expiresAt <= now()) return null;
     const row = db.prepare(`SELECT p.id AS playerId, a.seed, a.created_at AS createdAt, j.opening, j.accepted_prefix AS accepted,
@@ -161,20 +170,26 @@ export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, ru
           });
         },
       };
-      return commitProfileTrade({ playerId, authorized, storage }, () => lookup()?.admission ?? null, text, now);
+      return commitProfileTrade({ playerId, authorized, storage }, () => lookup()?.admission ?? null, text, now, verify);
     },
   };
 }
 
 /** Private composition root. Production runtime never opts in implicitly. */
-export function createProfileShopStore(db: DatabaseSync): AttemptShops {
+export function createProfileShopStore(db: DatabaseSync, verify?: typeof verifyRankedShopRequest): AttemptShops {
   installProfileShopLedger(db);
   return {
+    expire(now: number) {
+      db.prepare(`UPDATE ranked_shop_journals SET accepted_prefix = NULL WHERE accepted_prefix IS NOT NULL AND run_id IN (
+        SELECT a.run_id FROM ranked_attempts a JOIN rulesets r ON r.id = a.ruleset_id
+        LEFT JOIN ranked_finish_jobs j ON j.run_id = a.run_id
+        WHERE a.status <> 'open' OR r.finish_by <= ? OR j.status IN ('verified','rejected'))`).run(now);
+    },
     pin: (runId: string) => pinShopOpening(db, runId),
     opening(runId: string) {
       const row = db.prepare('SELECT opening FROM ranked_shop_journals WHERE run_id = ?').get(runId);
       return row ? readShopBalance(JSON.parse(row.opening as string)) : null;
     },
-    forSession: (session: VerifiedSession, runId: string) => profileShopLedger(db, session, runId),
+    forSession: (session: VerifiedSession, runId: string) => profileShopLedger(db, session, runId, Date.now, verify),
   };
 }
