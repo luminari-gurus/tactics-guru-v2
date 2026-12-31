@@ -1226,8 +1226,15 @@ test('only explicit private staging can issue a profile board and it cannot disp
   await assert.rejects(configure({ LEADERBOARD_ADMISSIONS: 'open' }), /private admissions/);
   await assert.rejects(configure({ LEADERBOARD_PUBLIC_READS: 'on' }), /disabled public reads/);
   const previous = new LeaderboardStore(file);
-  try { previous.publishRuleset({ ...rankedDungeonV1, opensAt: 100, closesAt: 200, finishBy: 300 }); }
+  try { previous.publishRuleset({ ...rankedDungeonV1, opensAt: 100, closesAt: 2000, finishBy: 3000 }); }
   finally { previous.close(); }
+  await assert.rejects(configure({ LEADERBOARD_BOARD_SUCCESSOR_OF: rankedDungeonV1.id,
+    LEADERBOARD_BOARD_OPENS_AT: '1970-01-01T00:00:01Z' }), /cannot replace a public season/);
+  const resumed = new LeaderboardStore(file);
+  try {
+    const owner = resumed.ensurePlayer('issuer', 'ordinary');
+    assert.equal(resumed.startAttempt(owner, 'after-restart', () => 1500).rulesetId, rankedDungeonV1.id);
+  } finally { resumed.close(); }
   await configure({ LEADERBOARD_ADMISSIONS: 'closed' });
   const now = Date.parse(env.LEADERBOARD_BOARD_OPENS_AT) + 1000;
   const board = new LeaderboardStore(file);
