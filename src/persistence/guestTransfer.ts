@@ -75,11 +75,11 @@ function park(storage: RunStorageAccess, claim: Claim) {
 
 export class GuestTransfer {
   private readonly access: () => RunStorageAccess;
-  private readonly lock: Lock;
+  private readonly lock: Lock | null;
   private readonly namespace: string;
 
   constructor(namespace: string, access: () => RunStorageAccess = () => localStorage,
-    lock: Lock = run => navigator.locks.request(keys.primary, run)) {
+    lock: Lock | null = typeof navigator !== 'undefined' && navigator.locks ? run => navigator.locks.request(keys.primary, run) : null) {
     this.namespace = namespace;
     this.access = access;
     this.lock = lock;
@@ -87,6 +87,13 @@ export class GuestTransfer {
 
   private async run(owner: string, current: () => boolean, request?: InventoryRequest): Promise<boolean> {
     try {
+      if (!this.lock) {
+        // No lock is needed to establish that there is nothing to transfer.
+        // Never attempt a guest write without exclusive access.
+        const storage = this.access();
+        return current() && [keys.primary, keys.backup, marker, parkedKey(this.namespace + ':' + owner)]
+          .every(key => storage.getItem(key) === null);
+      }
       return await this.lock(async () => {
         if (!current()) return false;
         const storage = this.access();

@@ -159,3 +159,17 @@ it('retains a guest copy and original server balance when the combined stash exc
     expect(f.total('one')).toBe(3);
   } finally { f.close(); }
 });
+
+it('allows an empty device without Web Locks and refuses a transfer with no writer lock', async () => {
+  const f = fixture();
+  try {
+    const transfer = new GuestTransfer('test', () => f.disk, null);
+    const request = vi.fn(f.request);
+    expect(await transfer.merge('one', current, request)).toBe(false);
+    expect(f.data.get(keys.primary)).toBe(snapshot);
+    f.data.clear();
+    expect(await transfer.merge('one', current, request)).toBe(true);
+    expect(await transfer.detach('one', current)).toBe(true);
+    expect(request).not.toHaveBeenCalled();
+  } finally { f.close(); }
+});

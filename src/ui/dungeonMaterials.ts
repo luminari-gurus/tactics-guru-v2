@@ -41,7 +41,7 @@ export async function showMaterials(dialogs: BattleDialogs, launcher: HTMLButton
     list.scrollTop = 0;
     const owned = result?.ok ? result.inventory : null;
     if (!result) status.textContent = 'Loading materials…';
-    else if (!storage) status.textContent = 'Reconnect your account to see its materials.';
+    else if (!storage) status.textContent = 'Profile materials are unavailable. Reconnect and retry.';
     else if (!result.ok) status.textContent = result.reason === 'recoveryRequired'
       ? problem || 'Your saved materials cannot be read. Nothing has been changed.' : 'Material counts are unavailable. Reopen to retry.';
     else status.textContent = (result.from === 'backup' ? 'Showing backup. ' : '') +

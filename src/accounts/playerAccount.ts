@@ -691,7 +691,9 @@ export class PlayerAccount {
   }
 
   async startRankedDungeon(owner: string, startKey: string, mode: 'start' | 'recover' = 'start') {
-    if (mode === 'start' && !await this.syncInventory(owner)) throw new AccountError('inventoryUnavailable');
+    // Recover or start with the server's committed profile even when a
+    // separate guest source needs repair. Never borrow the unconfirmed copy.
+    if (mode === 'start') await this.syncInventory(owner);
     const data = await this.request(mode === 'recover' ? 'attempts/recover' : 'attempts', 'POST', { startKey }, { owner });
     if (!isPlayableDungeonAdmission(data, owner)) {
       if (isPlainRecord(data) && data.playerId === owner && ['abandoned', 'replaced', 'finished'].includes(String(data.status)))

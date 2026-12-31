@@ -419,7 +419,6 @@ function startFailure(review: DungeonReview, request: RankedStart, error: unknow
   sessionEnded: 'Your leaderboard session ended. Sign in again through the Hall of Records to start a ranked dungeon.',
   sessionStorageUnavailable: 'Leaderboard account storage is temporarily unavailable. Retry or explicitly choose a local dungeon.',
   rankedStartNotFound: 'No issued ranked attempt was found for this request.',
-  inventoryUnavailable: 'Your crafting inventory is waiting to sync. Reconnect and retry before starting a ranked dungeon.',
   admissionsClosed: 'The leaderboard is closed to new ranked attempts for this account.',
   publicLeaderboardClosed: 'The leaderboard is temporarily closed.',
   rankedAdmissionUnavailable: 'This game version could not use the issued ranked attempt. Refresh the game and retry.',
