@@ -497,9 +497,8 @@ export class DungeonSession {
     return this.materialClaim;
   }
   private async collectMaterialsNow(): Promise<boolean> {
-    const source = this.current, primary = this.expectedPrimary, storage = this.storage;
-    const provider = this.materialAccount, sources = dungeonMaterialSourcesHere(source);
-    if (!sources.length || this.disposed || this.ended) return false;
+    const storage = this.storage, provider = this.materialAccount;
+    if (!dungeonMaterialSourcesHere(this.current).length || this.disposed || this.ended) return false;
     // The step that got here may have picked up an item too.
     const pickedUp = this.lootMessage;
     const tell = (text: string) => { if (!this.disposed) this.report(this.message, [pickedUp, text].filter(Boolean).join(' ')); };
@@ -508,12 +507,15 @@ export class DungeonSession {
       tell('Crafting materials stay on the ground: pickup is not available for this dungeon.');
       return false;
     }
-    if (!storage || !this.serializeWrite || typeof primary !== 'string' || this.savedRevision !== source.revision) return false;
+    if (!storage || !this.serializeWrite) return false;
     const held = new Promise<boolean>(resolve => {
       // Never acquire a Dungeon lock from an account updater. Both Dungeon
       // locks are held before queuing AccountStorage and through final CAS.
       this.serializeWrite!(async () => {
         try {
+          // Saves queued ahead of this one have landed, such as the clock Continue recovers. Claim against what they left.
+          const source = this.current, primary = this.expectedPrimary, sources = dungeonMaterialSourcesHere(source);
+          if (!sources.length || typeof primary !== 'string') return resolve(false);
           const sameOwner = () => !this.disposed && !this.ended && this.savesProgress && !this.ranked?.isActive &&
             this.current === source && this.savedRevision === source.revision && this.expectedPrimary === primary &&
             this.expectedBackup === undefined && this.materialAccount === provider && provider?.() === account;
