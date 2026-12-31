@@ -549,7 +549,13 @@ export class DungeonSession {
     // The step that got here may have picked up an item too.
     const pickedUp = this.lootMessage;
     const tell = (text: string) => { if (!this.disposed) this.report(this.message, [pickedUp, text].filter(Boolean).join(' ')); };
-    if (this.current.profileStash && this.hasRankedShop && this.serializeWrite && storage) {
+    // A lost reply may already have credited this source. A signed-out
+    // continuation has no proof either way and must never offer it to a guest.
+    if (this.current.profileStash) {
+      if (!this.hasRankedShop || !this.serializeWrite || !storage) {
+        tell('Profile materials stay on the ground. Sign in as the dungeon owner and reload to check the pickup.');
+        return false;
+      }
       const held = new Promise<boolean>(resolve => {
         const unavailable = () => {
           tell('Could not confirm profile materials. Return to this cell or reload to check the pickup.');
