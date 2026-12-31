@@ -6,6 +6,7 @@ import type { AccountLoad, AccountStorage, AccountWrite } from './accountStorage
 
 export type ProfileCommand =
   | { type: 'merge'; owner: string; id: string; snapshot: string }
+  | { type: 'resume'; owner: string; transfers: { id: string; snapshot: string }[] }
   | { type: 'spend'; owner: string; id: string; expected: string; costs: readonly MaterialAmount[] };
 
 export type InventoryRequest = (owner: string, command?: ProfileCommand) => Promise<unknown>;

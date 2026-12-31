@@ -1,0 +1,103 @@
+import { DatabaseSync } from 'node:sqlite';
+import { assert, expect, it, vi } from 'vitest';
+import { decodeAccountInventory, encodeAccountInventory } from '../../src/domain/accountInventory';
+import { ACCOUNT_INVENTORY_KEYS as keys, GUEST_TRANSFER_KEY, createLocalAccountStorage } from '../../src/persistence/accountStorage';
+import { GuestTransfer } from '../../src/persistence/guestTransfer';
+import { type InventoryRequest } from '../../src/persistence/profileAccountStorage';
+import { ProfileInventories } from '../../src/server/leaderboard/profileInventories';
+import { migrate } from '../../src/server/leaderboard/migrations';
+
+const stack = { materialId: 'material:leather-scrap', quantity: 3 } as const;
+const snapshot = encodeAccountInventory({ materials: [stack], dungeons: [] })!;
+function fixture() {
+  const data = new Map([[keys.primary, snapshot], [keys.backup, snapshot]] as [string,string][]);
+  const disk = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => { data.set(key, value); },
+    removeItem: (key: string) => { data.delete(key); },
+  };
+  const bridge = () => new GuestTransfer('test', () => disk, run => run());
+  const db = new DatabaseSync(':memory:');
+  migrate(db);
+  db.exec("INSERT INTO player_profiles(id,issuer,subject,created_at) VALUES ('one','test','one',1),('two','test','two',1)");
+  const accounts = new ProfileInventories(db);
+  let login = 'first-login';
+  const session = (subject: string) => ({ issuer: 'test', subject, sessionId: login, expiresAt: Date.now() + 100000 });
+  const request: InventoryRequest = async (player, command) => {
+    if (command?.type === 'resume') return { owner: player, ...accounts.importGuest(player, session(player), command.transfers) };
+    assert(command?.type === 'merge');
+    return { owner: player, ...accounts.merge(player, session(player), command.id, command.snapshot) };
+  };
+  const total = (player: string) => {
+    const reply = accounts.read(player, session(player));
+    assert(reply.ok);
+    const result = decodeAccountInventory(reply.envelope);
+    assert(result.ok);
+    return result.inventory.materials[0]?.quantity ?? 0;
+  };
+  return { data, disk, bridge, total, request, changeLogin: (id: string) => { login = id; }, close: () => db.close() };
+}
+const current = () => true;
+it('keeps the guest slots until commitment and resumes after losing an acknowledgement', async () => {
+  const f = fixture();
+  try {
+    expect(await f.bridge().merge('one', current, async (...args) => { await f.request(...args); throw Error('lost response'); })).toBe(false);
+    expect(f.total('one')).toBe(3);
+    expect(f.data.get(keys.primary)).toBe(snapshot);
+    const local = createLocalAccountStorage(() => f.disk, async task => task());
+    expect((await local.mutate(value => value)).ok).toBe(false);
+    expect(await f.bridge().merge('one', current, f.request)).toBe(true);
+    expect(f.total('one')).toBe(3);
+    expect(f.data.size).toBe(0);
+  } finally { f.close(); }
+});
+
+it.each([keys.primary, keys.backup, GUEST_TRANSFER_KEY])('recovers a failed cleanup of %s without importing backup again', async key => {
+  const f = fixture();
+  try {
+    const remove = f.disk.removeItem;
+    f.disk.removeItem = k => { if (key === k) throw Error('blocked'); remove(k); };
+    expect(await f.bridge().merge('one', current, f.request)).toBe(false);
+    f.disk.removeItem = remove;
+    expect(await f.bridge().merge('one', current, f.request)).toBe(true);
+    expect(f.total('one')).toBe(3);
+    expect(f.data.size).toBe(0);
+  } finally { f.close(); }
+});
+
+it('parks an interrupted import on sign-out and never transfers it to another player', async () => {
+  const f = fixture();
+  try {
+    const offline = vi.fn().mockRejectedValue(Error('offline'));
+    expect(await f.bridge().merge('one', current, offline)).toBe(false);
+    expect(await f.bridge().detach('one', current)).toBe(true);
+    expect(f.data.has(keys.primary) || f.data.has(keys.backup)).toBe(false);
+    f.changeLogin('second-login');
+    f.data.set(keys.primary, snapshot);
+    expect(await f.bridge().merge('two', current, f.request)).toBe(true);
+    expect(f.total('two')).toBe(3);
+    expect(f.total('one')).toBe(0);
+    f.changeLogin('returning');
+    f.data.set(keys.primary, snapshot);
+    expect(await f.bridge().merge('one', current, f.request)).toBe(true);
+    expect(f.total('one')).toBe(6);
+    expect(f.total('two')).toBe(3);
+    expect(f.data.size).toBe(0);
+  } finally { f.close(); }
+});
+
+it('blocks stale sessions, unknown sources and replacements during transfer', async () => {
+  const f = fixture();
+  try {
+    const request = vi.fn(f.request);
+    expect(await f.bridge().merge('one', () => false, request)).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+    expect(await f.bridge().merge('one', current, async (...args) => {
+      f.data.set(keys.primary, 'future');
+      return f.request(...args);
+    })).toBe(false);
+    expect(await f.bridge().merge('one', current, request)).toBe(false);
+    expect(f.data.get(keys.primary)).toBe('future');
+    expect(request).not.toHaveBeenCalled();
+  } finally { f.close(); }
+});
