@@ -53,11 +53,15 @@ function leaderboardOrigin(): string | undefined {
   return exactOrigin(import.meta.env.VITE_LEADERBOARD_API_ORIGIN, true);
 }
 
+/** The site deploys on every merge and the leaderboard API does not. Leave this
+ * unset until the API at this origin serves `account/inventory`. */
+const profileInventoryEnabled = () => import.meta.env.VITE_LEADERBOARD_INVENTORY === 'true';
+
 export function createPlayerAccount(inventory = false): PlayerAccount | undefined {
   const api = leaderboardOrigin();
   const provider = exactOrigin(import.meta.env.VITE_LEADERBOARD_SUPABASE_URL);
   const key: string | undefined = import.meta.env.VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY;
-  if (api && provider && key?.match(/^sb_publishable_[\w-]+$/)) return new PlayerAccount({ api, provider, key }, inventory);
+  if (api && provider && key?.match(/^sb_publishable_[\w-]+$/)) return new PlayerAccount({ api, provider, key }, inventory && profileInventoryEnabled());
 }
 
 async function accountFetch(url: string | URL, init: RequestInit): Promise<Response> {
@@ -226,7 +230,7 @@ export class PlayerAccount {
       void this.reconcile().then(() => { if (!this.accessReady) this.visit(); }).catch(() => {});
     });
     window.addEventListener('online', () => this.revisit());
-    this.initialization = this.reconcile().catch(() => {}).then(() => { this.initialized = true; });
+    this.initialization = this.reconcile().catch(() => {}).then(() => { this.initialized = true; this.releaseTransfer(); });
     void this.initialization.then(() => this.visit());
   }
 
@@ -297,6 +301,12 @@ export class PlayerAccount {
     if (!changed) return;
     this.revision++;
     for (const listener of this.sessionChanged) listener(source);
+    this.releaseTransfer();
+  }
+
+  private releaseTransfer() {
+    const signedOut = () => !this.session && !this.storageFailed;
+    if (signedOut()) void this.transfer?.release(signedOut);
   }
 
   private scheduleExpiry() {
@@ -691,7 +701,9 @@ export class PlayerAccount {
   }
 
   async startRankedDungeon(owner: string, startKey: string, mode: 'start' | 'recover' = 'start') {
-    if (mode === 'start' && !await this.syncInventory(owner)) throw new AccountError('inventoryUnavailable');
+    // Recover or start with the server's committed profile even when a
+    // separate guest source needs repair. Never borrow the unconfirmed copy.
+    if (mode === 'start') await this.syncInventory(owner);
     const data = await this.request(mode === 'recover' ? 'attempts/recover' : 'attempts', 'POST', { startKey }, { owner });
     if (!isPlayableDungeonAdmission(data, owner)) {
       if (isPlainRecord(data) && data.playerId === owner && ['abandoned', 'replaced', 'finished'].includes(String(data.status)))
@@ -742,7 +754,7 @@ export class PlayerAccount {
     await this.ready();
     const owner = this.session?.owner;
     if (owner && this.transfer)
-      await this.transfer.detach(owner, () => this.session?.owner === owner && revision === this.revision);
+      await this.transfer.detach(owner, () => this.session?.owner === owner && revision === this.revision, () => this.reconcile());
     const session = await this.changeSession(() => {
       if (!this.session || revision !== this.revision) throw new AccountError('sessionEnded');
       const current = this.session;

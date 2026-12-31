@@ -104,6 +104,23 @@ it('still imports everything once its owner returns after filling the offline ar
   } finally { f.close(); }
 });
 
+it('reopens guest play when a session ends without a sign-out', async () => {
+  const f = fixture();
+  try {
+    const local = createLocalAccountStorage(() => f.disk, async task => task());
+    const found = () => local.mutate(value => ({ ...value, materials: [stack] }));
+    expect(await f.bridge().merge('one', current, vi.fn().mockRejectedValue(Error('offline')))).toBe(false);
+    expect((await found()).ok).toBe(false);
+    expect(await f.bridge().release(() => false)).toBe(false);
+    expect(f.data.get(keys.primary)).toBe(snapshot);
+    expect(await f.bridge().release(() => true)).toBe(true);
+    expect((await found()).ok).toBe(true);
+    f.changeLogin('returning');
+    expect(await f.bridge().merge('one', current, f.request)).toBe(true);
+    expect(f.total('one')).toBe(6);
+  } finally { f.close(); }
+});
+
 it('blocks stale sessions, unknown sources and replacements during transfer', async () => {
   const f = fixture();
   try {
@@ -157,5 +174,19 @@ it('retains a guest copy and original server balance when the combined stash exc
     expect(await f.bridge().merge('one', current, f.request)).toBe(false);
     expect(f.data.get(keys.primary)).toBe(second);
     expect(f.total('one')).toBe(3);
+  } finally { f.close(); }
+});
+
+it('allows an empty device without Web Locks and refuses a transfer with no writer lock', async () => {
+  const f = fixture();
+  try {
+    const transfer = new GuestTransfer('test', () => f.disk, null);
+    const request = vi.fn(f.request);
+    expect(await transfer.merge('one', current, request)).toBe(false);
+    expect(f.data.get(keys.primary)).toBe(snapshot);
+    f.data.clear();
+    expect(await transfer.merge('one', current, request)).toBe(true);
+    expect(await transfer.detach('one', current)).toBe(true);
+    expect(request).not.toHaveBeenCalled();
   } finally { f.close(); }
 });
