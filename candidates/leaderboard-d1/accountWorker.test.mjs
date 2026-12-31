@@ -15,7 +15,7 @@ import { IdentityProviderUnavailable } from '../../src/server/leaderboard/sessio
 import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
 import { deleteProfile, retireAttempt, setAlias } from './lifecycle.mjs';
 import { accountFixture, publish } from './accountFixture.mjs';
-import { getAttempt, startAttempt } from './issuance.mjs';
+import { getAttempt, receipt, startAttempt } from './issuance.mjs';
 
 const { buildSync } = createRequire(join(process.env.MF_ROOT, 'package.json'))('esbuild');
 const origin = 'https://game.invalid';
@@ -65,11 +65,11 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
 
   const ids = new Map();
   let count = 0, referenceStart;
-  async function compare(route, method, status, token = 'alice', body, extra = {}) {
+  async function compare(route, method, status, token = 'alice', body, extra = {}, referenceRoute = route) {
     const headers = { Origin: origin, ...token && { Authorization: 'Bearer ' + token },
       ...body !== undefined && { 'Content-Type': 'application/json' }, ...extra };
     const init = { method, headers, body };
-    const reference = await fetch('http://127.0.0.1:' + server.address().port + path + route, init);
+    const reference = await fetch('http://127.0.0.1:' + server.address().port + path + referenceRoute, init);
     const response = await f.fetch('https://api.invalid' + path + route, init);
     assert.equal(reference.status, status, 'Node ' + route);
     const text = await response.text();
@@ -90,7 +90,7 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
       }
       node.id = ids.get(node.id);
     }
-    if (node.runId) {
+    if (node.runId && (route === 'attempts' || route === 'attempts/recover' || referenceRoute !== route)) {
       // Each backend generates its own random ID, seed and issuance time.
       assert.deepEqual(node, store.getAttempt(retained, node.runId));
       assert.deepEqual(actual, await getAttempt(f.db, { trustedPlayerId: retained }, actual.runId));
@@ -195,6 +195,9 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
   // Simulate revocation between resolution and mutation.
   const trusted = { trustedPlayerId: a.id };
   assert.equal(await startAttempt(f.db, trusted, 'revoked', { admit: true, session: alice }), undefined);
+  assert.equal(await retireAttempt(f.db, trusted, runId, 'abandoned', alice), undefined);
+  assert.equal(await f.db.prepare('SELECT status FROM ranked_finish_jobs WHERE run_id = ?').bind(runId).first('status'), 'pending');
+  await compare('attempts/' + runId, 'PATCH', 401, 'refreshed', '{"status":"abandoned"}');
   assert.equal(await setAlias(f.db, trusted, 'Wrong', Date.now(), alice), null);
   assert.equal(await deleteProfile(f.db, trusted, Date.now(), alice), undefined);
   assert.equal((await compare('records', 'GET', 200, 'next')).recent[0].runId, runId);
@@ -205,8 +208,34 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
   await compare('attempts/recover', 'POST', 410, 'next', body);
   assert.deepEqual(await compare('attempts', 'POST', 200, 'retained', body), issued);
   assert.deepEqual(await compare('attempts/recover', 'POST', 200, 'retained', body), issued);
-  store.retireAttempt(retained, referenceStart.runId, 'replaced');
-  await retireAttempt(f.db, { trustedPlayerId: retained }, issued.runId, 'replaced');
+  // Both APIs generated independent IDs for the same seven-choice start.
+  const attempt = (method, status, token = 'retained', data, headers) =>
+    compare('attempts/' + issued.runId, method, status, token, data, headers, 'attempts/' + referenceStart.runId);
+  const replace = '{"status":"replaced"}', abandon = '{"status":"abandoned"}';
+  await attempt('OPTIONS', 204, null, undefined, {
+    'Access-Control-Request-Method': 'PATCH', 'Access-Control-Request-Headers': 'authorization, content-type' });
+  await attempt('OPTIONS', 403, null, undefined, {
+    'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'content-type' });
+  await attempt('DELETE', 405);
+  await attempt('GET', 401, null);
+  await attempt('GET', 403, 'retained', undefined, { Origin: 'https://denied.invalid' });
+  await attempt('GET', 401, 'refreshed');
+  await compare('attempts/not-an-id', 'GET', 404, 'retained');
+  await attempt('GET', 410, 'next');
+  await attempt('GET', 404, 'bob', undefined, { 'X-Player-Id': retained });
+  await attempt('PATCH', 404, 'bob', replace);
+  await attempt('PATCH', 404, 'bob', '{}');
+  await compare('attempts/' + randomUUID(), 'GET', 404, 'retained');
+  await attempt('PATCH', 400, 'retained', '{"status":"finished"}');
+  await attempt('PATCH', 400, 'retained', '{"status":"abandoned","id":"other"}');
+  await attempt('PATCH', 413, 'retained', 'é'.repeat(513));
+  await attempt('PATCH', 415, 'retained', replace, { 'Content-Type': 'text/plain' });
+  assert.deepEqual(await attempt('GET', 200), issued);
+  const replaced = { ...issued, status: 'replaced' };
+  assert.deepEqual(await attempt('PATCH', 200, 'retained', replace), replaced);
+  assert.deepEqual(await attempt('PATCH', 200, 'retained', replace), replaced);
+  assert.equal((await attempt('PATCH', 409, 'retained', abandon)).error, 'attemptClosed');
+  assert.deepEqual(await attempt('GET', 200), replaced);
   for (const route of ['attempts', 'attempts/recover']) {
     assert.deepEqual(await compare(route, 'POST', 200, 'retained', body), { ...issued, status: 'replaced' });
   }
@@ -222,5 +251,31 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
   assert.equal((await compare('profile', 'GET', 200, 'retained')).id, retained);
   await compare('records', 'GET', 401, 'alice');
   await compare('records', 'GET', 200, 'bob');
+  // Seed matching IDs to compare every field without normalizing generated values.
+  for (const status of ['open', 'finished']) {
+    const id = randomUUID(), route = 'attempts/' + id;
+    const seed = `INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at, run_alias)
+      VALUES (?, ?, ?, ?, 42, ?, 1000, 'Finch')`;
+    sql.prepare(seed).run(id, retained, id, board.id, status);
+    await f.db.prepare(seed).bind(id, retained, id, board.id, status).run();
+    const expired = await compare(route, 'GET', 200, 'retained');
+    assert.equal(expired.status, status);
+    if (status === 'finished') {
+      await compare(route, 'PATCH', 409, 'retained', abandon);
+      assert.deepEqual(await compare(route, 'GET', 200, 'retained'), expired);
+      continue;
+    }
+    store.finishes.enqueue(retained, id, '{}', undefined, 6400);
+    await f.db.prepare(`INSERT INTO ranked_finish_jobs (run_id, status, received_at, replay, checkpoint, lease_id, lease_until)
+      VALUES (?, 'pending', 6400, '{}', 'fixture', 'lease', 6600)`).bind(id).run();
+    assert.deepEqual(await compare(route, 'PATCH', 200, 'retained', abandon), { ...expired, status: 'abandoned' });
+    await f.restart();
+    await compare(route, 'PATCH', 200, 'retained', abandon);
+    await compare(route, 'PATCH', 409, 'retained', replace);
+    assert.deepEqual(await receipt(f.db, { trustedPlayerId: retained }, id), store.finishes.receipt(retained, id));
+    assert.deepEqual(await f.db.prepare(`SELECT status, reason, received_at, replay, checkpoint, lease_id, lease_until
+      FROM ranked_finish_jobs WHERE run_id = ?`).bind(id).first(), { status: 'rejected', reason: 'attemptClosed',
+      received_at: 6400, replay: null, checkpoint: null, lease_id: null, lease_until: null });
+  }
   t.diagnostic(count + ' Node/workerd HTTP comparisons');
 });

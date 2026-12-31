@@ -52,20 +52,22 @@ export async function setAlias(db, { trustedPlayerId }, input, now = Date.now(),
 
 // Internal projection of LeaderboardStore.retireAttempt. The last read also
 // handles retries where the attempt was already retired with the same status.
-export async function retireAttempt(db, { trustedPlayerId }, runId, status) {
+export async function retireAttempt(db, { trustedPlayerId }, runId, status, session) {
   if (status !== 'abandoned' && status !== 'replaced') throw new TypeError('Invalid retirement status');
+  const check = sessionGuard(session);
+  const args = [trustedPlayerId, runId, ...check.args];
   const owned = `player_id = ? AND run_id = ?
-    AND EXISTS (SELECT 1 FROM player_profiles WHERE id = player_id AND deleted_at IS NULL)`;
+    AND EXISTS (SELECT 1 FROM player_profiles WHERE id = player_id AND deleted_at IS NULL)${check.sql}`;
   const retired = `SELECT run_id AS runId, player_id AS playerId, ruleset_id AS rulesetId, status
     FROM ranked_attempts WHERE ${owned} AND status = ?`;
   const [, , attempt] = await db.batch([
     db.prepare(`UPDATE ranked_attempts SET status = ? WHERE ${owned} AND status = 'open'`)
-      .bind(status, trustedPlayerId, runId),
+      .bind(status, ...args),
     db.prepare(`UPDATE ranked_finish_jobs SET status = 'rejected', reason = 'attemptClosed'
       WHERE status = 'pending' AND run_id IN (
         SELECT run_id FROM ranked_attempts WHERE ${owned} AND status = ?
-      )`).bind(trustedPlayerId, runId, status),
-    db.prepare(retired).bind(trustedPlayerId, runId, status),
+      )`).bind(...args, status),
+    db.prepare(retired).bind(...args, status),
   ]);
   return attempt.results[0];
 }
