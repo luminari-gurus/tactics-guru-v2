@@ -6,27 +6,38 @@ This note is the evidence for the PR. Section 6 is the physical-device checklist
 
 ## 1. Unlock tone source
 
-The tone is generated from a synthetic signal with ffmpeg. The commands were run on 2026-10-07 with `ffmpeg version 8.1.1` (Ubuntu build, gcc 13). Metadata and encoder tags are disabled so the outputs are byte-reproducible; a second run of both encodes produced identical hashes.
+The current tone (#1122) uses the `unlock` glass strike from the
+[audio source record](audio-masters.md#sources). Both files come from
+one 260 ms, mono, 48 kHz master. Play the MP3 only. The OGG remains
+a separate decode probe for the device and cache diagnostics.
+
+In the HTML5 fallback, Phaser's touch loader marked locked tags as cached
+before loading them. The diagnostic now waits for each supported tag's
+`canplaythrough` event with a five-second deadline. The Play gesture
+refreshes the manager's lock. Failure of the optional OGG never disables
+a working MP3. Shutdown releases both tags and cancels pending callbacks.
+The historical loader observations below predate this change.
+
+| Export | Role | Bytes | SHA-256 |
+| --- | --- | ---: | --- |
+| `public/proof/unlock-tone.mp3` | Playback | 3,764 | `4d6eab9d349dfe15d886eee6834bc76ecf9c5191606bc582c7515565f541177f` |
+| `public/proof/unlock-tone.ogg` | Codec probe | 5,382 | `96c2b65c3e10c990c19d6771eb596870adeee57dd67bc788b429ac953ee5d137` |
+
+Trim 18 ms from the source. Layer the strike at 0.84× speed with a
+second at 1.122×, delayed 39 ms and scaled to 0.36. Bandpass at
+350–8,100 and 460–7,400 Hz respectively. Apply the same short-cue
+[mastering process](audio-masters.md#offline-edit) at −22 dBFS RMS.
+Encode both from the 24-bit PCM master with FFmpeg 9.0.2.
 
 ```sh
-ffmpeg -f lavfi -i "sine=frequency=880:sample_rate=44100:duration=0.15" \
-  -af "afade=t=in:st=0:d=0.01,afade=t=out:st=0.14:d=0.01" -ac 1 -ar 44100 -c:a pcm_s16le \
-  -fflags +bitexact -flags:a +bitexact -map_metadata -1 unlock-tone.wav
-ffmpeg -i unlock-tone.wav -c:a libmp3lame -b:a 64k -fflags +bitexact -flags:a +bitexact \
-  -map_metadata -1 -id3v2_version 0 -write_xing 0 unlock-tone.mp3
-ffmpeg -i unlock-tone.wav -c:a libvorbis -q:a 3 -fflags +bitexact -flags:a +bitexact \
-  -map_metadata -1 unlock-tone.ogg
+ffmpeg -i unlock-tone.wav -map_metadata -1 -c:a libmp3lame -b:a 96k -write_xing 1 -bitexact unlock-tone.mp3
+ffmpeg -i unlock-tone.wav -map_metadata -1 -c:a libvorbis -q:a 3 -bitexact unlock-tone.ogg
 ```
 
-| File | Role | Bytes | SHA-256 | Decoded duration |
-| --- | --- | ---: | --- | --- |
-| `unlock-tone.wav` (intermediate, not committed) | source | 13,274 | `c239beef43de20d41d2623febd877559608331fd75d018df51b99826401f6cd6` | 0.150 s |
-| `public/proof/unlock-tone.mp3` | played | 1,462 | `0af0c3a2d1ef4eb91cce55ab6b4a9668b74274741e5c20cbd2e24b4d096d31ec` | 0.183 s (encoder padding) |
-| `public/proof/unlock-tone.ogg` | decode-only probe, never played | 3,768 | `e57491c81c51e2a1f81fad699be7cbcc5916866cf48a1b1075aebe9a6956668d` | 0.150 s |
-
-Signal: 880 Hz sine, 150 ms, 10 ms linear fade in and out, mono, 44.1 kHz. MP3 is the only compressed audio format the restart plan allows for shipped assets (§5.1); the OGG exists so an iPhone can answer the codec question in restart plan D1 by reporting `audio.device.ogg` and `audio.cached.ogg`. The same facts sit in a comment next to the catalog in `src/diagnostics/proofAssets.ts`.
-
-Four ElevenLabs-generated alternatives, with their prompts, provider bytes, ffmpeg processing and hashes, are recorded in [issue-19-unlock-tone-candidates.md](issue-19-unlock-tone-candidates.md). None is adopted; the sine tone above is still the played asset.
+The original #19 results below refer to the retired 150 ms sine.
+[Its measurements](https://github.com/luminari-gurus/tactics-guru-v2/blob/682725139e6a75d88619c247c91aff34916e8253/docs/qa/issue-19-lifecycle.md#1-unlock-tone-source)
+and [the unselected audition set](https://github.com/luminari-gurus/tactics-guru-v2/blob/682725139e6a75d88619c247c91aff34916e8253/docs/qa/issue-19-unlock-tone-candidates.md)
+remain in Git history.
 
 ## 2. Decisions taken
 
