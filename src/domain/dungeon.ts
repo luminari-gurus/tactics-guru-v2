@@ -8,6 +8,7 @@ import { dungeonContent, DUNGEON_TEMPLATE } from '../content/dungeon';
 import type { ContentCatalog, HeroId, MapId, MapRecord } from '../content/types';
 import type { ItemCatalog, ItemDef, ItemId, ItemOwnership } from '../content/itemTypes';
 import { GEAR_RARITY_VERSION, type GearRarity } from '../content/gearRarity';
+import { isKeptGear, isStashGear, type KeptGear } from './keptGear';
 import { generateFrozenMap, type GeneratedMap } from '../map/generate';
 import { applyBiome, BIOMES } from '../map/biomes';
 import { DEFAULT_BEHAVIORS, stepMovement } from '../map/movement';
@@ -87,7 +88,7 @@ export interface DungeonState {
   readonly victoryRecovery?: typeof SURVIVOR_VICTORY_RECOVERY | typeof DUNGEON_VICTORY_RECOVERY;
   readonly materialLoot?: typeof DUNGEON_MATERIAL_LOOT;
   readonly gathering?: typeof DUNGEON_GATHERING;
-  /** Requires `gathering`. Every owned equipment instance then carries a rarity. */
+  /** Requires `gathering`. Every owned equipment instance then carries a rarity, and the party can use gear from the account stash. */
   readonly gearRarity?: typeof DUNGEON_GEAR_RARITY;
   /** Tactics learned from cleared encounters (#641). Absent when the dungeon has no lessons. */
   readonly lessons?: readonly DungeonLesson[];
@@ -520,7 +521,7 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
     rules?.lootTiers && input.lootTiers !== DUNGEON_LOOT_TIERS || rules?.classGear && input.classGear !== DUNGEON_CLASS_GEAR ||
     rules?.classStats && input.classStats !== DUNGEON_CLASS_STATS ||
     rules?.explorationSites && (input.explorationSites !== EXPLORATION_SITES || !supportsOptionalVault(input.encounterPolicy as DungeonEncounterPolicy)) ||
-    rules && (input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY || gearRarity || !isSeededEncounterPolicy(input.encounterPolicy)) ||
+    rules && (input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY || !isSeededEncounterPolicy(input.encounterPolicy)) ||
     gearRarity && (input.gearRarity !== DUNGEON_GEAR_RARITY || !gathering || !recovery) ||
     gathering && (input.gathering !== DUNGEON_GATHERING || !materialLoot || !isSeededEncounterPolicy(input.encounterPolicy) ||
       !supportsOptionalVault(input.encounterPolicy)) ||
@@ -699,7 +700,7 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
   if (blessings === null) return fail('invalidBlessings');
   const siteItems = new Map(floors.flatMap(floor => (floor.sites ?? []).flatMap(site => site.status === 'taken' ? [[site.id, site.itemId] as const] : [])));
   const owned = readItemOwnership(input.ownership, input.id, ownable, id => {
-    if (siteItems.has(id)) return true;
+    if (siteItems.has(id) || gearRarity && isStashGear(input.id as string, id)) return true;
     const ground = new RegExp(`^${input.id}:floor:([1-9][0-9]*):reward:[0-3]:loot$`).exec(id);
     if (ground) {
       const record = floors[Number(ground[1]) - 1]?.loot?.find(loot => loot.id === id);
@@ -721,7 +722,9 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
       choices.add(reward);
     }
     // Every instance accepted above was found in this dungeon, and found gear is Common.
-    if (gearRarity && equipment.rarity !== FOUND_GEAR_RARITY) return fail('invalidOwnership');
+    // The exception is gear from the account stash, which is Rare or better.
+    if (gearRarity && (isStashGear(input.id, equipment.instanceId) ? !isKeptGear(equipment) : equipment.rarity !== FOUND_GEAR_RARITY))
+      return fail('invalidOwnership');
     // Legacy reward choices always use the original catalog, even in a class-gear run.
     if (rules?.classGear && equipment.instanceId.includes(':option:') && !Object.hasOwn(dungeonContent.items, equipment.itemId))
       return fail('invalidOwnership');
@@ -923,6 +926,8 @@ export function settleWonDungeonEncounterWith(s: DungeonState, winner: BattleSta
 }
 export type DungeonItemCommand = ItemCommand | (ReturnType<typeof dungeonBoundary> & (
   { readonly type: 'discardEquipment'; readonly instanceId: string } |
+  /** The caller has checked that the account stash holds this piece. */
+  { readonly type: 'takeFromStash'; readonly gear: KeptGear } |
   { readonly type: 'declineReward'; readonly offerId: string } |
   { readonly type: 'learnLesson'; readonly lessonId: LessonId; readonly heroId: HeroId } |
   /** `payment` is a consumable's item ID or an unworn equipment instance ID. */
@@ -935,7 +940,7 @@ export function dungeonItem(s: DungeonState, command: DungeonItemCommand): Dunge
 }
 export function dungeonItemWith(s: DungeonState, command: DungeonItemCommand, advance: DungeonAdvance): DungeonResult {
   const keys = ['type','runId','revision','itemRevision','encounterId','boundaryId'];
-  if (!hasShape(command, keys) && !hasShape(command, [...keys,'instanceId']) && !hasShape(command, [...keys,'offerId','itemId']) && !hasShape(command, [...keys,'offerId']) && !hasShape(command, [...keys,'itemId','heroId']) && !hasShape(command, [...keys,'lessonId','heroId']) && !hasShape(command, [...keys,'blessingId','payment']) && !hasShape(command, [...keys,'siteId']) && !hasShape(command, [...keys,'instanceId','heroId','slot'])) return fail('invalidCommand');
+  if (!hasShape(command, keys) && !hasShape(command, [...keys,'instanceId']) && !hasShape(command, [...keys,'offerId','itemId']) && !hasShape(command, [...keys,'offerId']) && !hasShape(command, [...keys,'itemId','heroId']) && !hasShape(command, [...keys,'lessonId','heroId']) && !hasShape(command, [...keys,'blessingId','payment']) && !hasShape(command, [...keys,'siteId']) && !hasShape(command, [...keys,'gear']) && !hasShape(command, [...keys,'instanceId','heroId','slot'])) return fail('invalidCommand');
   const b = dungeonBoundary(s);
   if (Object.entries(b).some(([key, value]) => command[key as keyof typeof b] !== value)) return fail('staleBoundary');
   if (s.phase !== 'ready' && s.phase !== 'reward') return fail('wrongContext');
@@ -949,6 +954,8 @@ export function dungeonItemWith(s: DungeonState, command: DungeonItemCommand, ad
     if (!hasShape(command, [...keys,'blessingId','payment'])) return fail('invalidCommand');
     const blessing = availableBlessings(s).find(({ id }) => id === command.blessingId);
     if (!blessing) return fail('unavailableBlessing');
+    // The stash keeps borrowed gear, so trading it away would cost nothing.
+    if (s.gearRarity && s.ownership.equipment.some(({ instanceId }) => instanceId === command.payment && isStashGear(s.id, instanceId))) return fail('notOwned');
     const ownership = payWithItem(s.ownership, command.payment);
     if (!ownership) return fail('notOwned');
     const party = blessing.stat ? s.party : s.party.map(hero => ({ ...hero, hp: hero.maxHp }));
@@ -967,6 +974,13 @@ export function dungeonItemWith(s: DungeonState, command: DungeonItemCommand, ad
     const trap = trapsInReach(s).find(({ id }) => id === command.siteId);
     if (!trap || !canDisarmTraps(s)) return fail('unavailableTrap');
     return advance(resolveTrap(s, trap, disarmRoll(s.seed, s.depth, trap) >= DISARM_ROLL ? 'disarmed' : 'sprung'), {});
+  }
+  if (command.type === 'takeFromStash') {
+    if (!hasShape(command, [...keys,'gear']) || !isKeptGear(command.gear)) return fail('invalidCommand');
+    const { itemId, instanceId, rarity } = command.gear;
+    if (!s.gearRarity || s.phase !== 'ready' || !isStashGear(s.id, instanceId)) return fail('wrongContext');
+    const ownership = grantOwnedItem(s.ownership, classGearCatalog[itemId], instanceId, rarity);
+    return ownership ? advance(s, { ownership }) : fail('capacity');
   }
   if (command.type === 'discardEquipment') {
     if (!hasShape(command, [...keys,'instanceId'])) return fail('invalidCommand');

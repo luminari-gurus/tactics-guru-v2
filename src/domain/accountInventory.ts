@@ -1,5 +1,6 @@
 import { MATERIAL_BOUNDS, MATERIAL_CATALOG, isMaterialId, type MaterialCatalog, type MaterialId } from '../content/craftingMaterials.ts';
 import { canonical, hashJson } from './contentIdentity.ts';
+import { isKeptGear, type KeptGear } from './keptGear.ts';
 import { hasShape, isDenseArray, isPlainRecord } from './validation.ts';
 
 /** Account-level crafting inventory (#889). Holds no run id and never touches dungeon/run `ItemOwnership`. */
@@ -7,7 +8,9 @@ export interface MaterialStack { readonly materialId: MaterialId; readonly quant
 export interface MaterialAmount { readonly materialId: MaterialId; readonly quantity: number }
 /** What one dungeon has already given the account: units per source, in that source's own material order (#890). */
 export interface DungeonLedger { readonly id: string; readonly taken: Readonly<Record<string, readonly number[]>> }
-export interface AccountInventory { readonly materials: readonly MaterialStack[]; readonly dungeons: readonly DungeonLedger[] }
+export interface AccountInventory { readonly materials: readonly MaterialStack[]; readonly dungeons: readonly DungeonLedger[];
+  /** The stash of Rare or better gear (#892). Absent while it is empty. */
+  readonly gear?: readonly KeptGear[] }
 
 const DUNGEON_ID = /^[A-Za-z0-9-]{1,64}$/;
 const SOURCE_KEY = /^floor:[1-9][0-9]*:(?:reward|node):[0-9]+(?::loot)?$/;
@@ -56,16 +59,27 @@ function readLedgers(input: unknown): DungeonLedger[] | null {
   return ledgers;
 }
 
+/** At least one piece, and each piece once. */
+export function readKeptGear(input: unknown): readonly KeptGear[] | null {
+  return isDenseArray(input) && input.length && input.every(isKeptGear) && new Set(input.map(piece => piece.instanceId)).size === input.length ? input : null;
+}
+/** Safe to repeat: a piece the stash already has is not added again. */
+export function stashGear(inventory: AccountInventory, gear: readonly KeptGear[]): AccountInventory {
+  const held = new Set(inventory.gear?.map(piece => piece.instanceId)), added = gear.filter(piece => !held.has(piece.instanceId));
+  return added.length ? { ...inventory, gear: [...inventory.gear ?? [], ...added] } : inventory;
+}
+
 /** Format 1 body (materials only). */
 function readAccountInventoryV1(input: unknown, catalog: MaterialCatalog): AccountInventory | null {
   return hasShape(input, ['materials']) ? readAccountInventory({ materials: input.materials, dungeons: [] }, catalog) : null;
 }
 
-/** Strict current reader. Returns null for anything but valid stacks and ledgers. */
+/** Strict current reader. Returns null for anything but valid stacks, ledgers and gear. */
 export function readAccountInventory(input: unknown, catalog: MaterialCatalog = MATERIAL_CATALOG): AccountInventory | null {
-  if (!hasShape(input, ['materials', 'dungeons'])) return null;
-  const materials = readStacks(input.materials, catalog), dungeons = readLedgers(input.dungeons);
-  return materials && dungeons ? { materials, dungeons } : null;
+  const stashed = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gear');
+  if (!hasShape(input, ['materials', 'dungeons', ...(stashed ? ['gear'] : [])])) return null;
+  const materials = readStacks(input.materials, catalog), dungeons = readLedgers(input.dungeons), gear = stashed ? readKeptGear(input.gear) : undefined;
+  return materials && dungeons && gear !== null ? { materials, dungeons, ...(gear && { gear }) } : null;
 }
 
 /** Sum a request by id, rejecting unknown ids, non-positive/unsafe quantities and unsafe per-id totals. */
@@ -165,23 +179,25 @@ export function spendMaterials(inventory: AccountInventory, costs: readonly Mate
 // ---- Versioned save envelope (pattern of runRecords/runRecordsStorage) ----
 
 export const ACCOUNT_INVENTORY_SAVE_KIND = 'tactics-guru/account-inventory';
-/** 3 adds dungeon ledgers (#890). Only development builds ever wrote format 2, so it is not read. */
-export const ACCOUNT_INVENTORY_FORMAT = 3;
-/** Fits a ledger for every floor a dungeon save can hold. */
-export const ACCOUNT_INVENTORY_MAX_CODE_UNITS = 128_000;
+/** 4 adds the gear stash (#892), and is written only once there is gear. 3 adds dungeon ledgers (#890).
+ * Only development builds ever wrote format 2, so it is not read. */
+export const ACCOUNT_INVENTORY_FORMAT = 4;
+/** Fits a ledger for every floor a dungeon save can hold, and more than 2,000 pieces of gear. */
+export const ACCOUNT_INVENTORY_MAX_CODE_UNITS = 400_000;
 export type AccountInventoryDecode = { readonly ok: true; readonly inventory: AccountInventory }
   | { readonly ok: false; readonly reason: 'corrupt' | 'unknownKind' | 'unknownFormat' | 'invalid' };
 
 /** One explicit reader per format. A future format bump must add its own entry (and migrate older bodies) here. */
 const READERS: Readonly<Record<number, (body: unknown, catalog: MaterialCatalog) => AccountInventory | null>> = {
   1: readAccountInventoryV1,
-  3: readAccountInventory,
+  3: (body, catalog) => hasShape(body, ['materials', 'dungeons']) ? readAccountInventory(body, catalog) : null,
+  4: (body, catalog) => hasShape(body, ['materials', 'dungeons', 'gear']) ? readAccountInventory(body, catalog) : null,
 };
 
 export function encodeAccountInventory(inventory: AccountInventory, catalog: MaterialCatalog = MATERIAL_CATALOG): string | null {
   const checked = readAccountInventory(inventory, catalog);
   if (!checked) return null;
-  const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: ACCOUNT_INVENTORY_FORMAT, inventory: checked };
+  const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: checked.gear ? ACCOUNT_INVENTORY_FORMAT : 3, inventory: checked };
   const text = canonical({ ...body, digest: hashJson(body) });
   return text.length <= ACCOUNT_INVENTORY_MAX_CODE_UNITS ? text : null;
 }

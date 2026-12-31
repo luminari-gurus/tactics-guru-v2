@@ -55,8 +55,30 @@ newer build may have written it.
 This holds while materials can only be gained. #893 lets them be spent and
 must review falling back to a copy from before a spend.
 
+Format 4 adds the gear stash. It is written only once there is gear, so an
+account without any still opens in the previous version of the game.
+
 Format 1 (materials only) is still read. Format 2 was only written by
 development builds and is refused, as are formats from newer builds.
+
+## Rare gear that outlives its dungeon
+
+The account also holds a stash of Rare, Epic and Legendary gear (#892). Each
+piece keeps the instance ID it was made with, which starts with its dungeon's
+ID. So the stash can never hold one piece twice.
+
+1. **A dungeon ends.** Just before End Run, a defeat, a New Game or a removal
+   is written, its Rare or better gear is written into its closed key. If that
+   write cannot be confirmed, the ending is refused and nothing changes.
+2. **The account collects it.** The gear is added to the stash in one account
+   write, and then the key is cleared. If the account cannot be written, the
+   gear waits in the key. A repeat adds nothing.
+3. **A later dungeon uses it.** Taking a piece from the stash changes only the
+   dungeon save. The stash still lists the piece, so ending or losing that
+   dungeon cannot lose it. It cannot be traded for a blessing.
+
+Common and Uncommon gear and all consumables end with the dungeon. The game
+sets no limit on the stash.
 
 ## Who finds materials
 
