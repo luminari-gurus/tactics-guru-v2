@@ -35,12 +35,12 @@ canvas { display: block; }
   --font-carved:var(--title); --font-plain:var(--reading);
   --fog:var(--shadow); --fog-lift:var(--shadow); --fog-line:var(--ash);
   --mist:var(--oyster); --mist-soft:var(--silver);
-  --tide-bright:var(--silver); --madder-bright:var(--clay);
+  --tide:var(--silver); --tide-bright:var(--silver); --madder-bright:var(--clay);
   --dawn:var(--oyster); --dawn-side:var(--silver);
   color:var(--oyster); font-family:var(--reading);
 }
 .battle-mode :is(#fit-panel,#battle-actor,#battle-turn-order,#battle-dock), #battle-radial {
-  --ink:var(--oyster); --ink-soft:var(--silver); --chalk:var(--shadow);
+  --idle-ink:var(--ash); --ink:var(--oyster); --ink-soft:var(--silver); --chalk:var(--shadow);
   --turf:var(--shadow); --turf-low:#393133; --madder:var(--clay);
   --focus:var(--oyster); --focus-gap:var(--shadow);
   color:var(--oyster); color-scheme:dark; border:0; clip-path:none;
