@@ -32,7 +32,7 @@ export function setAudioEnabled(channel: Channel, enabled: boolean): string {
   }
 }
 
-export function mountAudioPreferences(parent: HTMLElement) {
+export function mountAudioPreferences(parent: HTMLElement, onMusicChange: () => void) {
   const field = document.createElement('fieldset');
   field.dataset.audioPreferences = '';
   const legend = document.createElement('legend');
@@ -43,16 +43,17 @@ export function mountAudioPreferences(parent: HTMLElement) {
     input.type = 'checkbox';
     input.checked = audioEnabled(channel);
     const label = document.createElement('label');
-    label.append(input, channel === 'sfx' ? 'Battle sound effects' : 'Dungeon music');
+    label.append(input, channel === 'sfx' ? 'Battle sound effects' : 'Music');
     const status = document.createElement('div');
     status.setAttribute('role', 'status');
     input.addEventListener('change', () => {
       status.textContent = setAudioEnabled(channel, input.checked);
+      if (channel === 'music') onMusicChange();
     });
     field.append(label, status);
   }
   const help = document.createElement('p');
-  help.textContent = 'Music plays while exploring the dungeon. Audio starts after you interact in the game.';
+  help.textContent = 'Choose Play music on the title screen or interact with the dungeon map to start music.';
   field.append(help);
   parent.append(field);
 }

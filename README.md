@@ -105,11 +105,12 @@ or native activation confirms it; selecting a numbered ability never casts it.
 In the radial skin, **S** aims the legal ability currently offered by **Special**;
 number keys retain their displayed learned-ability order even at an illegal target.
 Radial actions that damage an ally show a friendly-fire dialog before committing.
-**Settings → Sound controls** remembers battle sound effects and dungeon music
-separately. Both default to off. Use **Enable sound** in battle or **Enable music**
-below the dungeon map. A saved choice still waits for interaction; use **Retry
-sound** or **Retry music** if the browser blocks playback. Music pauses during
-dialogs and stops before battle. [Soundtrack and loading evidence](docs/dungeon-music.md).
+**Settings → Sound controls** remembers music and battle sound effects
+separately. Both default to on. Choose **Play music** on the title screen to
+hear *A Map of Stars*. While exploring, interact with the map or use the music
+controls below it. Use **Retry sound** or **Retry music** if the browser blocks
+playback. See the [score](docs/battlefield-music.md) and
+[exploration music](docs/dungeon-music.md).
 
 ### Pick up where you left off
 
@@ -325,5 +326,5 @@ New Game opens the existing dungeon replacement confirmation and affects only
 dungeon saves. Main menu links warn before leaving progress reported as unsaved.
 
 Hall of Records is an empty-state dialog pending #176. Settings includes
-privacy and sound controls. The menu starts no telemetry, Phaser engine or audio loader.
+privacy and sound controls. The menu starts no telemetry or Phaser engine and waits for interaction before loading music.
 See [menu artwork and behavior](docs/main-menu.md) for implementation details.
