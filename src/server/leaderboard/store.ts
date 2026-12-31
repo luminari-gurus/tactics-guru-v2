@@ -1,3 +1,4 @@
+import { ProfileInventories } from './profileInventories.ts';
 import type { createProfileShopStore } from './profileShopLedger';
 import { rankedDungeonV4 } from '../../domain/rankedDungeonVersions.ts';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
@@ -69,6 +70,7 @@ export class LeaderboardStore {
   readonly standings: RankedStandings;
   readonly pilot: PilotMetrics;
 
+  readonly inventories: ProfileInventories;
   readonly shops?: ReturnType<typeof createProfileShopStore>;
   constructor(filename: string, enableShops?: typeof createProfileShopStore) {
     const db = new DatabaseSync(filename);
@@ -80,6 +82,7 @@ export class LeaderboardStore {
       }
       db.exec('PRAGMA synchronous = FULL;');
       this.db = db;
+      this.inventories = new ProfileInventories(db);
       this.shops = enableShops?.(db);
       this.finishes = new RankedFinishJobs(db, this.getAttempt.bind(this));
       this.standings = new RankedStandings(db);

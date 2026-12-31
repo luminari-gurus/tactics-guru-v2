@@ -1,6 +1,7 @@
 import type { CapturedInput } from '../../persistence/rankedFinishOutbox';
 import type { DatabaseSync } from 'node:sqlite';
-import { decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, type AccountInventory } from '../../domain/accountInventory';
+import { encodeAccountInventory, type AccountInventory } from '../../domain/accountInventory';
+import { storedInventory as inventory } from './profileInventories';
 import { canonical } from '../../domain/contentIdentity';
 import { matchesIssuedDungeon, type RankedDungeonAdmission } from '../../domain/rankedDungeonAdmission';
 import { prepareRankedDungeonReplay } from '../../domain/rankedDungeonReplay';
@@ -17,10 +18,6 @@ import type { VerifiedSession } from './session';
  */
 export function installProfileShopLedger(db: DatabaseSync) {
   transaction(db, () => db.exec(`
-    CREATE TABLE IF NOT EXISTS profile_inventories (
-      player_id TEXT PRIMARY KEY REFERENCES player_profiles(id),
-      envelope TEXT NOT NULL
-    ) STRICT;
     CREATE TABLE IF NOT EXISTS ranked_shop_journals (
       run_id TEXT PRIMARY KEY REFERENCES ranked_attempts(run_id),
       opening TEXT NOT NULL,
@@ -28,18 +25,9 @@ export function installProfileShopLedger(db: DatabaseSync) {
     ) STRICT;
     CREATE TRIGGER IF NOT EXISTS scrub_profile_shops AFTER UPDATE OF deleted_at ON player_profiles
       WHEN NEW.deleted_at IS NOT NULL BEGIN
-        DELETE FROM profile_inventories WHERE player_id = NEW.id;
         DELETE FROM ranked_shop_journals WHERE run_id IN (SELECT run_id FROM ranked_attempts WHERE player_id = NEW.id);
       END;
   `));
-}
-
-function inventory(db: DatabaseSync, playerId: string) {
-  const row = db.prepare('SELECT envelope FROM profile_inventories WHERE player_id = ?').get(playerId);
-  if (!row) return emptyAccountInventory();
-  const read = decodeAccountInventory(row.envelope as string);
-  if (!read.ok) throw Error('Cannot read the profile inventory');
-  return read.inventory;
 }
 
 /** Called by the trusted issuer inside the same transaction as a fresh attempt.

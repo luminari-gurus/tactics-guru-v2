@@ -178,7 +178,7 @@ test('migration CLI publishes a successor from environment without changing issu
 test('ranked-dungeon-v3 pins crafting in the ruleset row and keeps v2 rows crafting-free', async t => {
   const database = join(await temporary(t), 'crafting.sqlite');
   const previous = new DatabaseSync(database);
-  const craftingMigration = leaderboardMigrations.length - 1;
+  const craftingMigration = 9; // Schema immediately before v3 added material and gathering pins.
   for (const migration of leaderboardMigrations.slice(0, craftingMigration)) previous.exec(migration);
   previous.exec(`PRAGMA user_version = ${craftingMigration}`);
   previous.prepare('INSERT INTO rulesets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
