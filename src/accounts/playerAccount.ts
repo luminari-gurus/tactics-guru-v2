@@ -61,7 +61,7 @@ export function createPlayerAccount(inventory = false): PlayerAccount | undefine
   const api = leaderboardOrigin();
   const provider = exactOrigin(import.meta.env.VITE_LEADERBOARD_SUPABASE_URL);
   const key: string | undefined = import.meta.env.VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY;
-  if (api && provider && key?.match(/^sb_publishable_[\w-]+$/)) return new PlayerAccount({ api, provider, key }, inventory && profileInventoryEnabled());
+  if (api && provider && key?.match(/^sb_publishable_[\w-]+$/)) return new PlayerAccount({ api, provider, key }, inventory && profileInventoryEnabled(), inventory);
 }
 
 const requestWait = 6500;
@@ -209,13 +209,17 @@ export class PlayerAccount {
   private readonly sessionChanged = new Set<(source: 'local' | 'shared') => void>();
 
   private readonly transfer?: GuestTransfer;
+  private readonly transferRecovery?: GuestTransfer;
   private inventoryProvider?: { owner: string; revision: number; storage: AccountStorage };
   private failedTransfer?: string;
 
-  constructor(private readonly config: AccountConfig, inventory = false) {
+  constructor(private readonly config: AccountConfig, inventory = false, recoverInventory = inventory) {
     const namespace = `tactics-guru:account:${config.provider}:${accountReturnUrl().pathname}:${config.api}`;
     this.sessionKey = `${namespace}:session`;
-    if (inventory) this.transfer = new GuestTransfer(this.sessionKey);
+    // A rollback can disable API calls with an import still in flight. Only
+    // ordinary routes may release that claim back to its original owner.
+    if (recoverInventory || inventory) this.transferRecovery = new GuestTransfer(this.sessionKey);
+    if (inventory) this.transfer = this.transferRecovery;
     this.linkKey = `${namespace}:pending-link`;
     // Notifications carry no credentials. Every recipient rereads IndexedDB.
     try {
@@ -310,7 +314,7 @@ export class PlayerAccount {
 
   private releaseTransfer() {
     const signedOut = () => !this.session && !this.storageFailed;
-    if (signedOut()) void this.transfer?.release(signedOut);
+    if (signedOut()) void this.transferRecovery?.release(signedOut);
   }
 
   private scheduleExpiry() {
