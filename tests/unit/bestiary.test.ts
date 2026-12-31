@@ -21,6 +21,7 @@ it('starts every registered roster on a legal board with a full party and curren
     storage.set(`tactics-guru:bestiary:v1:${id}`, enemyIds.join(','));
     const arena = practiceBattle(id);
     expect(arena, id).not.toBeNull();
+    expect(arena!.battlefield.mapId, id).toBe(arena!.mapId);
     const catalog = standaloneBattleCatalog(contentLoadPlan(arena!.catalog));
     const session = new BattleSession(catalog, arena!.practice.initial, 1, undefined, true);
     expect(session.state.units.map(u => u.defId).sort(), id).toEqual(roster.map(s => s.unitId).sort());

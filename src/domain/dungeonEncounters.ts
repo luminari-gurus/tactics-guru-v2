@@ -136,7 +136,7 @@ export function practiceArena(id: string) {
   const resolved = resolveBattlefield(checked.encounter, 1, content);
   if (!resolved.ok) return null;
   const map = resolved.map;
-  return { mapId: map.id, catalog: { ...content, maps: { [map.id]: map } } };
+  return { mapId: map.id, battlefield: resolved.descriptor, catalog: { ...content, maps: { [map.id]: map } } };
 }
 
 /**
