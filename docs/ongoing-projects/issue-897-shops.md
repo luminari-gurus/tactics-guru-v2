@@ -49,9 +49,8 @@ opening. No deployment, schema or enrollment change accompanies this work.
    transaction. A retry with an already spent revision cannot credit again.
    Only confirmed inputs belong in the finish journal.
 3. Before enrollment, connect the actual authenticated provider and request
-   transport, and reconcile interrupted acknowledgements against the durable
-   journal. The SQLite test fixture exercises the profile contract in isolation.
-   Deployment still requires #899 for cross-browser accounts, sign-in merging,
+   transport. The private SQLite ledger below supplies the atomic trade and
+   recovery operations. Deployment still requires #899 for cross-browser accounts, sign-in merging,
    sign-out and authenticated grants. Keep #893 responsible for additional
    crafting inputs and #895 responsible for a shared recipe ledger.
 4. Verify a funded account through the published client and worker, including
@@ -60,3 +59,30 @@ opening. No deployment, schema or enrollment change accompanies this work.
    frozen snapshot and accepted trades. It never grants a second credit.
    Pause new admissions first during rollback and retain compatible verification
    for every attempt that has already been issued.
+
+## Recovering an interrupted ranked trade
+
+[Profile shop ledger](../../src/server/leaderboard/profileShopLedger.ts) runs
+against an explicit private SQLite database using the leaderboard schema.
+Its two tables and deletion trigger are opt-in. The normal migration command
+and D1 remain unchanged. Use the same account inventory when integrating #899.
+Do not maintain two writable copies.
+
+- Run `installProfileShopLedger` in the isolated database. During issuance,
+  call `pinShopOpening` in the transaction inserting a new attempt. A duplicate
+  cannot reset the opening balance.
+- Bind `profileShopLedger` to the server-verified session and run. Its operations
+  check ownership, expiry, revocation, deletion and pending finishes. Submit
+  only accepted decisions plus one new proposal. The trade and decision
+  history commit together or both roll back.
+- After a lost response, call `recover` before proposing another trade. Reuse
+  the returned commands with the existing finish outbox. A client with a
+  divergent history must reconcile it before continuing. Never credit the
+  wallet from finish evidence. Check `acceptsFinish` under the finish writer
+  before accepting a new receipt. A prefix without a matching trade, or a
+  finish that adds an unconfirmed exchange, is ineligible.
+
+The [disk restart test](../../tests/unit/profileShopLedger.test.ts) forces
+a receipt write failure, loses a successful response, closes SQLite, reopens
+it, recovers the decisions, makes another purchase, verifies a legal defeat,
+and checks revocation and profile deletion. It uses fictional balances.
