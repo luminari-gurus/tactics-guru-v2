@@ -1241,6 +1241,9 @@ test('a hero wears a weapon and armor together, replaces one and keeps both afte
  await expect(page.locator('#dungeon-inventory')).toContainText('Weapon · +2 power');
  await equip('Training Blade', 'Equip Training Blade?');
  await equip('Padded Cuirass', 'Equip Padded Cuirass?');
+ const sword = page.getByRole('button', { name:'Equip Iron Sword', exact:true }).locator('..');
+ await expect(sword).toContainText('Replaces Training Blade');
+ await expect(page.getByText('Equipped by Fighter', {exact:true})).toHaveCount(2);
  await equip('Iron Sword', 'Equip Iron Sword? It replaces Training Blade.');
  await page.reload();
  await expectDungeonResumed(page);

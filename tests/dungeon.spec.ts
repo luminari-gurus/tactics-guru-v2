@@ -2546,6 +2546,8 @@ test('confirmed charm discard frees full capacity without cancelling or duplicat
  const inventory=page.locator('#dungeon-inventory');
  const saved=await page.evaluate(key=>localStorage.getItem(key),DUNGEON_KEYS.primary);
  await expect(rewards).toContainText('Equipment inventory is full');
+ for (const choice of await rewards.getByRole('button',{name:/^Claim /}).all())
+   await expect(choice).toHaveAccessibleDescription(/.+/);
  await expect(inventory).toHaveJSProperty('open',false);
  await rewards.getByRole('button',{name:/^Claim /}).first().click();
  await page.locator('#dungeon-item-confirm').click();
@@ -2823,6 +2825,9 @@ test('character sheets switch heroes and show equipped charms through equip, res
  await page.locator('#dungeon-item-confirm').click();
  await expect.poll(async () => (await snapshot(page)).ownership.assignments)
   .toContainEqual({ heroId: 'ranger', slot: 'charm', instanceId: unassigned.instanceId });
+ await openDungeonInventory(page);
+ await expect(row).toContainText('Equipped by Ranger');
+ await expect(row.getByRole('combobox')).toHaveCount(0);
  await open(ranger);
  await expectSheet('Ranger', ['12/12 HP','5','13','0'], charm);
  if (!isMobile) { await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); }
