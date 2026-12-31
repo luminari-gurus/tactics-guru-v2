@@ -9,11 +9,12 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { rankedIdPattern } from '../../src/domain/rankedDungeonAdmission.ts';
 import { isPersonalDungeonRecords } from '../../src/domain/rankedDungeonStandings.ts';
-import { productionFeatBoard, rankedDungeonV2 } from '../../src/domain/rankedDungeonVersions.ts';
+import { productionFeatBoard, rankedDungeonV1, rankedDungeonV2 } from '../../src/domain/rankedDungeonVersions.ts';
 import { createLeaderboardApi } from '../../src/server/leaderboard/api.ts';
 import { IdentityProviderUnavailable } from '../../src/server/leaderboard/session.ts';
 import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
 import { deleteProfile, retireAttempt, setAlias } from './lifecycle.mjs';
+import { enqueue } from './finish.mjs';
 import { accountFixture, publish } from './accountFixture.mjs';
 import { getAttempt, receipt, startAttempt } from './issuance.mjs';
 
@@ -30,6 +31,7 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
     retained: { ...alice, subject: randomUUID(), sessionId: randomUUID() },
     bob: { ...alice, subject: randomUUID(), sessionId: randomUUID() },
     other: { ...alice, issuer: 'https://other.invalid/auth/v1' } };
+  sessions.returned = { ...sessions.retained, sessionId: randomUUID() };
   const verifySession = async token => {
     if (token === 'offline') throw new IdentityProviderUnavailable();
     return Object.hasOwn(sessions, token) ? sessions[token] : undefined;
@@ -74,7 +76,7 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
     assert.equal(reference.status, status, 'Node ' + route);
     const text = await response.text();
     assert.equal(response.status, status, method + ' ' + route + ' ' + text.slice(0, 120));
-    for (const name of ['cache-control', 'content-type', 'vary', 'allow', 'www-authenticate',
+    for (const name of ['location', 'cache-control', 'content-type', 'vary', 'allow', 'www-authenticate',
       'access-control-allow-origin', 'access-control-allow-methods', 'access-control-allow-headers']) {
       assert.equal(response.headers.get(name), reference.headers.get(name), name);
     }
@@ -265,6 +267,7 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
       assert.deepEqual(await compare(route, 'GET', 200, 'retained'), expired);
       continue;
     }
+    assert.equal((await compare(route + '/finish', 'POST', 409, 'retained', '{}')).error, 'finishWindowClosed');
     store.finishes.enqueue(retained, id, '{}', undefined, 6400);
     await f.db.prepare(`INSERT INTO ranked_finish_jobs (run_id, status, received_at, replay, checkpoint, lease_id, lease_until)
       VALUES (?, 'pending', 6400, '{}', 'fixture', 'lease', 6600)`).bind(id).run();
@@ -276,6 +279,57 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
     assert.deepEqual(await f.db.prepare(`SELECT status, reason, received_at, replay, checkpoint, lease_id, lease_until
       FROM ranked_finish_jobs WHERE run_id = ?`).bind(id).first(), { status: 'rejected', reason: 'attemptClosed',
       received_at: 6400, replay: null, checkpoint: null, lease_id: null, lease_until: null });
+  }
+  // Matched owner and IDs for HTTP edge cases only. The full queue test starts via HTTP.
+  async function openRun(ruleset, createdAt = Date.now()) {
+    const id = randomUUID();
+    const statement = `INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at, run_alias)
+      VALUES (?, ?, ?, ?, 42, 'open', ?, 'Finch')`;
+    const args = [id, retained, id, ruleset.id, createdAt];
+    sql.prepare(statement).run(...args);
+    await f.db.prepare(statement).bind(...args).run();
+    return 'attempts/' + id;
+  }
+  const ordinary = { ...rankedDungeonV1, opensAt: 6000, closesAt: 7000, finishBy: live.finishBy };
+  store.publishRuleset(ordinary);
+  await publish(f.db, ordinary);
+  const ordinaryRoute = await openRun(ordinary, 6500) + '/finish';
+  assert.equal((await compare(ordinaryRoute, 'POST', 422, 'retained', '{}')).error, 'invalidReplay');
+  await compare(ordinaryRoute, 'GET', 404, 'retained');
+  const fresh = await openRun(live);
+  const finish = fresh + '/finish';
+  await compare(finish, 'OPTIONS', 204, null, undefined, {
+    'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization, content-type' });
+  await compare(finish, 'OPTIONS', 403, null, undefined, {
+    'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'content-type' });
+  await compare(finish, 'PATCH', 405);
+  await compare(finish, 'GET', 404, 'retained');
+  await compare(finish, 'POST', 401, 'refreshed', '{}');
+  await compare(finish, 'POST', 410, 'next', '{}');
+  await compare(finish, 'POST', 404, 'bob', '{}', { 'X-Player-Id': retained });
+  await compare(finish, 'POST', 415, 'retained', '{}', { 'Content-Type': 'text/plain' });
+  await compare(finish, 'POST', 400, 'retained', new Uint8Array([255]));
+  const exact = '"' + 'é'.repeat(131071) + '"';
+  await compare(finish, 'POST', 413, 'retained', exact + ' ');
+  // Simulate sign-out after profile resolution but before the batch.
+  await compare('session', 'DELETE', 204, 'retained');
+  const id = fresh.split('/')[1];
+  const player = { trustedPlayerId: retained };
+  await enqueue(f.db, player, id, '{}', undefined, Date.now(), sessions.retained);
+  assert.equal(await receipt(f.db, player, id), undefined);
+  const pending = await compare(finish, 'POST', 202, 'returned', exact);
+  assert.deepEqual(await compare(finish, 'GET', 200, 'returned'), pending);
+  await compare(finish, 'GET', 404, 'bob');
+  await compare(finish, 'GET', 401, 'retained');
+  assert.deepEqual(await compare(finish, 'POST', 202, 'returned', exact), pending);
+  await compare(finish, 'POST', 409, 'returned', '{}');
+  await compare(fresh, 'PATCH', 200, 'returned', abandon);
+  const rejected = await compare(finish, 'GET', 200, 'returned');
+  assert.deepEqual(rejected, { runId: id, status: 'rejected', reason: 'attemptClosed' });
+  assert.deepEqual(await compare(finish, 'POST', 200, 'returned', exact), rejected);
+  for (let i = 0; i < 5; i++) {
+    const run = await openRun(live);
+    await compare(run + '/finish', 'POST', i === 4 ? 429 : 202, 'returned', '{}');
   }
   t.diagnostic(count + ' Node/workerd HTTP comparisons');
 });

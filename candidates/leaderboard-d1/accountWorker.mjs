@@ -2,7 +2,11 @@
 import { IdentityProviderUnavailable } from '../../src/server/leaderboard/session.ts';
 import { resolveProfile, revoke, validSession } from './identity.mjs';
 import { resolveStart } from './admission.mjs';
-import { getAttempt, validStartKey } from './issuance.mjs';
+import { isRankedDungeonAdmission, matchesIssuedDungeon, rankedInputLimits } from '../../src/domain/rankedDungeonAdmission.ts';
+import { prepareRankedDungeonReplay, rankedDungeonReplayLimits } from '../../src/domain/rankedDungeonReplay.ts';
+import { productionFeatBoard } from '../../src/domain/rankedDungeonVersions.ts';
+import { submit } from './processing.mjs';
+import { getAttempt, receipt, validStartKey } from './issuance.mjs';
 import { deleteProfile, retireAttempt, revoked, setAlias } from './lifecycle.mjs';
 import { readRecords } from './personal.mjs';
 import publicWorker from './worker.mjs';
@@ -17,10 +21,10 @@ const routes = new Map([
   ['/leaderboard/account/records', ['GET']],
 ]);
 
-async function stringBody(request, key) {
+async function textBody(request, limit) {
   const reader = request.body?.getReader();
-  if (!reader) return;
-  const bytes = new Uint8Array(1024);
+  if (!reader) return '';
+  const bytes = new Uint8Array(limit);
   let size = 0;
   for (;;) {
     const { value, done } = await reader.read();
@@ -33,17 +37,37 @@ async function stringBody(request, key) {
     size += value.length;
   }
   try {
-    const body = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, size)));
-    if (body && Object.hasOwn(body, key) && Object.keys(body).length === 1 && typeof body[key] === 'string') return body[key];
-  } catch { /* malformed UTF-8 or JSON */ }
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, size));
+  } catch { /* malformed UTF-8 */ }
 }
 
-export function accountWorker(verifySession, admissions = 'closed') {
+async function stringBody(request, key) {
+  const text = await textBody(request, 1024);
+  if (text == null) return text;
+  try {
+    const body = JSON.parse(text);
+    if (body && Object.hasOwn(body, key) && Object.keys(body).length === 1 && typeof body[key] === 'string') return body[key];
+  } catch { /* malformed JSON */ }
+}
+
+function preparationError(replay, attempt, owner) {
+  // The seven-board decoder runs in the queue, as in submitProductionFeatFinish.
+  if (attempt.rulesetId === productionFeatBoard.id) {
+    if (new TextEncoder().encode(replay).length > rankedInputLimits.bytes) return 'resourceLimit';
+    return matchesIssuedDungeon(attempt, owner, productionFeatBoard) ? undefined : 'unsupportedVersion';
+  }
+  if (!isRankedDungeonAdmission(attempt, owner)) return 'unsupportedVersion';
+  const prepared = prepareRankedDungeonReplay(replay, attempt, owner);
+  return prepared.ok ? undefined : prepared.reason;
+}
+
+export function accountWorker(verifySession, admissions = 'closed', generate) {
   if (typeof verifySession !== 'function') return publicWorker;
   return { async fetch(request, env) {
     const url = new URL(request.url);
-    const runId = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})$/.exec(url.pathname)?.[1];
-    const methods = runId ? ['GET', 'PATCH'] : routes.get(url.pathname);
+    const attempt = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})(\/finish)?$/.exec(url.pathname);
+    const runId = attempt?.[1], finish = attempt?.[2];
+    const methods = finish ? ['GET', 'POST'] : runId ? ['GET', 'PATCH'] : routes.get(url.pathname);
     if (!methods || request.url.includes('?')) return publicWorker.fetch(request, env);
     const headers = new Headers({ 'Cache-Control': 'no-store', Vary: 'Origin' });
     const send = (status, body) => status === 204 ? new Response(null, { status, headers })
@@ -62,7 +86,7 @@ export function accountWorker(verifySession, admissions = 'closed') {
     const starting = url.pathname === start || url.pathname === recover;
     if (method === 'OPTIONS') {
       const wanted = request.headers.get('Access-Control-Request-Method');
-      const json = starting || wanted === 'PATCH';
+      const json = starting || (finish && wanted === 'POST') || wanted === 'PATCH';
       const names = request.headers.get('Access-Control-Request-Headers')?.toLowerCase().split(',').map(s => s.trim());
       if (!origin || !methods.includes(wanted) ||
           names?.some(name => name !== 'authorization' && !(json && name === 'content-type'))) {
@@ -101,13 +125,34 @@ export function accountWorker(verifySession, admissions = 'closed') {
         const deletion = await deleteProfile(db, owner, Date.now(), session);
         return deletion ? send(204) : unauthorized();
       }
-      // Resolve ownership before parsing a retirement body, even after finishBy.
+      // Resolve ownership before reading retirement or finish bodies, even after finishBy.
       const owned = runId && await getAttempt(db, owner, runId);
       if (runId && !owned) return fail(404, 'notFound');
-      if (owned && method === 'GET') return send(200, owned);
-      if (starting || method === 'PATCH') {
+      if (owned && method === 'GET') {
+        const result = finish ? await receipt(db, owner, runId) : owned;
+        return result ? send(200, result) : fail(404, 'notFound');
+      }
+      if (starting || finish || method === 'PATCH') {
         if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
           return fail(415, 'jsonRequired');
+        }
+        if (finish) {
+          const replay = await textBody(request, rankedDungeonReplayLimits.bytes);
+          if (replay === null) return fail(413, 'bodyTooLarge');
+          if (replay === undefined) return fail(400, 'invalidBody');
+          if (!validSession(session)) return unauthorized();
+          const invalid = preparationError(replay, owned, profile.id);
+          const { receipt: result } = await submit(db, owner, runId, replay, invalid,
+            body => env.FINISH_QUEUE.send(body, { contentType: 'text' }), Date.now(), session);
+          if (result.error) {
+            if (result.error === 'notFound' && await db.prepare(revoked).bind(session.issuer, session.sessionId).first()) {
+              return unauthorized();
+            }
+            const status = { notFound: 404, queueFull: 429, attemptClosed: 409, submissionConflict: 409, finishWindowClosed: 409 };
+            return fail(status[result.error] ?? 422, result.error);
+          }
+          headers.set('Location', url.pathname);
+          return send(result.status === 'pending' ? 202 : 200, result);
         }
         const value = await stringBody(request, starting ? 'startKey' : owned ? 'status' : 'alias');
         if (value === null) return fail(413, 'bodyTooLarge');
@@ -123,7 +168,7 @@ export function accountWorker(verifySession, admissions = 'closed') {
           return fail(409, 'attemptClosed');
         }
         if (starting) {
-          const result = await resolveStart(db, owner, value, { admissions, recover: url.pathname === recover, session });
+          const result = await resolveStart(db, owner, value, { admissions, generate, recover: url.pathname === recover, session });
           if (await db.prepare(revoked).bind(session.issuer, session.sessionId).first()) return unauthorized();
           if (!result.error) return send(200, result);
           const status = { accountDeleted: 410, notFound: 404, rankedStartNotFound: 404, invalidStartKey: 400 };
