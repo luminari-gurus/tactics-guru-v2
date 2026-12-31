@@ -14,6 +14,9 @@ signed-in profile. It is off by default because the site deploys on every merge
 and the API does not. Deploy the API first, and check that a request to
 `/leaderboard/account/inventory` without a session gets `401` rather than `404`.
 
+See [crafting on a leaderboard profile](ongoing-projects/issue-899-profile-inventory.md)
+for transfer recovery, replay compatibility and the private staging procedure.
+
 Configure the API with the corresponding `LEADERBOARD_SUPABASE_URL` and
 `LEADERBOARD_SUPABASE_PUBLISHABLE_KEY`. Add the exact web origin to
 `LEADERBOARD_ALLOWED_ORIGINS`. Keep service-role credentials and other
