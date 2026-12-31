@@ -4,7 +4,7 @@
 
 **Open [the homepage](https://tactics-guru-v2.pages.dev/). The first screen should look new. Click Standalone battle. The bridge, weather and orders should already be there.** New Game and Continue should lead into the same world. Nobody should have to find a special link, change a setting or start over.
 
-This is the active plan. [OpenSpec tasks](../../../openspec/changes/replace-high-ground/tasks.md) track implementation. [Art direction](README.md) sets the visual target. [Progress](progress.md) records what actually shipped. This planning change leaves the running game alone.
+This is the active plan. [OpenSpec tasks](../../../openspec/changes/replace-high-ground/tasks.md) track implementation. [Art direction](README.md) sets the visual target. [Progress](progress.md) records what actually shipped. The original planning PR changed no runtime code. Follow the implementation receipts in the handoff for the review and deployment state.
 
 ## What needs fixing
 
@@ -40,7 +40,7 @@ Start with a failing test that clicks **Standalone battle** from `/`. Keep [rout
 | Query reads in [skyBelow.ts](../../../src/phaser/skyBelow.ts) and [skyWeather.ts](../../../src/phaser/skyWeather.ts) | Resolve scenery from the map. Only the authored Forest Ruins gets these arches. Generated Desert stays dry. Give other maps the same commands, marks and legible ground while their regional art is built. |
 | Parallel marks, rings, HP colours, bob and feedback branches in [BoardRenderer](../../../src/phaser/BoardRenderer.ts) | Reuse the painted materials, contact shadows, shape cues and High Shot poses. Current map geometry owns elevation, depth, occlusion and picking. Keep the default sprite when a pose is unavailable. |
 | Conditional HUD setup and colour-name captions in [BattleScene](../../../src/phaser/BattleScene.ts) and [standalone startup](../../../src/app/startBattleApp.ts) | One set of [signals](../../../src/phaser/skySignals.ts) and a matching legend for Rail and Radial, including the merged desktop queue. Give danger and target validity separate positions. |
-| The extra [study skin](../../../src/ui/theme/skyBelow.css) layered over retired styles | Move the winning rules to their existing owners. Keep shared colours and type available before a battle and after it ends. Leave only scene-specific effects and cleanup in Phaser. |
+| The extra [study skin](https://github.com/luminari-gurus/tactics-guru-v2/blob/713d9685/src/ui/theme/skyBelow.css) layered over retired styles | Move the winning rules to their existing owners. Keep shared colours and type available before a battle and after it ends. Leave only scene-specific effects and cleanup in Phaser. |
 
 Start Forest Ruins with weather active when motion is allowed. Respect live reduced motion and the visible weather control. Turning weather off keeps the new art and commands. Normal and Fast still use the accepted action clock. A missing painting must leave a playable board. A restart during loading must produce one set of decorations and controls.
 

@@ -35,7 +35,10 @@ export function createGame(scene: Phaser.Scene | Phaser.Scene[], battle: boolean
   return new Phaser.Game({
     type: Phaser.AUTO,
     parent: 'game',
-    backgroundColor: '#172033',
+    // The board uses filtered textures and keyed marks. Multisampling the
+    // full drawing buffer costs several ms per frame on software WebGL.
+    antialiasGL: !battle,
+    backgroundColor: '#271f22',
     // Right click and long press are cancel gestures, never a browser menu (tech design §5.6).
     disableContextMenu: true,
     scale: { mode: Phaser.Scale.RESIZE, width: window.innerWidth, height: window.innerHeight },

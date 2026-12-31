@@ -4,6 +4,27 @@ Source reference: `b343ab02ae033a57f8c5f613f07883764f0752c0`. Original implement
 
 Issue: [#142](https://github.com/luminari-gurus/tactics-guru-v2/issues/142).
 
+## Current cue guide
+
+One set of [projected signals](../src/phaser/skySignals.ts) serves Rail and Radial.
+A player can read the board in grayscale. The HUD still names the target, costs,
+probability, warning and required confirmation. It owns the exact numbers.
+
+| On the cell | Meaning |
+| --- | --- |
+| Four corners and a flat or pointed foot mark | Actor and side. Flat marks are allies. Points are enemies. |
+| Two strokes, a continuous line, an inset diamond | Reachable, path and current selection |
+| Centre ring, two dots or a plus | Proposed origin, ability reach or living target in reach |
+| Right check or cross, doubled perimeter | Validity and the selected target |
+| Left triangle | Threatened ally, including a possible healing target |
+| Jagged cut on the rear edge | Damaging terrain read from the actual catalog. A blocked lava tile does not receive it. |
+| Three thorns, crossed strokes, staggered horizontal bands | Spike Growth, ice and Solid Fog can coexist with terrain and targeting |
+| Flame, ice cross, hollow or nested ovals | Resolved fire area, cold area, Dimension Door departure or arrival |
+
+[Hazard review](ongoing-projects/the-sky-below/evidence/replacement/grey.webp)
+and [High Shot](ongoing-projects/the-sky-below/evidence/replacement/aim-normal.webp)
+show the playing surface without colour. The following sections include historical comparisons.
+
 ## Legacy review
 
 Reviewed the local legacy source at revision `a7e59d9733bdd5503bb3a8b7bd6d393c2d91f45c`, with no tracked modifications. This is a source review, not a claim of running the Godot application.
@@ -22,7 +43,7 @@ Legacy ability selection clears movement/path and publishes attack candidates; c
 
 `targetOverlays` reads the same `actionCommand` and `BattleSession.preview` used to prepare/review actions. It neither prepares a command nor mutates state, budgets, saves or RNG. It returns no overlays outside a player decision, after spending the action, in movement mode or after cancellation. The current UI assigns Magic Missile to one target; its preview marks that target cell, not a fictitious blast radius.
 
-The existing cached tile textures render target fills, check/X symbols and selected double outlines at each tile's projected elevation. Camera transforms, tile depth, geometric picking, canopy fading and input ownership stay with the existing renderer. The board caption explains the target symbols during targeting, and the HUD retains live preview text. Arrow navigation updates both the prepared preview and its text; confirmation remains explicit.
+The existing cached tile textures render keylined target edges, check/X symbols and selected double outlines at each tile's projected elevation. Camera transforms, tile depth, geometric picking, canopy fading and input ownership stay with the existing renderer. The board caption explains the target symbols during targeting, and the HUD retains live preview text. Arrow navigation updates both the prepared preview and its text; confirmation remains explicit.
 
 Changing action/target recomputes overlays. Review and inspection preserve the current target preview; cancelling attack review or the action clears it. Cancelling a Move review retains Move mode for another destination, preserving the existing flow. Resolution clears target overlays before animation, and no target overlays appear during enemy turns or after outcome. Restart and encounter transitions create a fresh scene with no selected action.
 
@@ -32,7 +53,7 @@ Changing action/target recomputes overlays. Review and inspection preserve the c
 
 The follow-up source review uses current legacy revision `e9433f6b608ae6b2d95418615cce9cf17dadcf74`: [BattleView.gd:2791](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/scripts/view/BattleView.gd#L2791) publishes the hovered cell; [BattleController.gd:270](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/scripts/combat/BattleController.gd#L270) previews a movement path and a [move-then-attack plan](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/scripts/combat/BattleController.gd#L1260). The selected v2 behavior previews the active unit's ability reach as if it moved to the hovered tile.
 
-The v2 hover overlay shows only owned ability ranges and line of sight from the preview origin; a white ring marks that origin. The existing teal movement overlay remains unchanged, and cells reachable only by movement are excluded from the purple overlay. Occupied cells and terrain that cannot be walked on are included when within ability reach. Legal living-unit targets are checked with the actual combat previews on a relocated copy of the state and get pink fills plus a white plus marker. Direct action-target markers retain priority while an attack is selected. The active unit stays on its actual tile, and no movement query is run from the hypothetical origin. Spent actions, spent movement and non-player phases disable the planning overlay. Occupied, unwalkable and out-of-bounds origins produce no preview. The origin may lie outside actual movement reach; this is a planning preview.
+The v2 hover overlay shows only owned ability ranges and line of sight from the preview origin; a white ring marks that origin. The movement ticks stay visible. Two dots mark ability reach beyond movement. Occupied cells and terrain that cannot be walked on are included when within ability reach. Legal living-unit targets are checked with the actual combat previews on a relocated copy of the state and receive a plus. Direct action-target markers retain priority while an attack is selected. The active unit stays on its actual tile, and no movement query is run from the hypothetical origin. Spent actions, spent movement and non-player phases disable the planning overlay. Occupied, unwalkable and out-of-bounds origins produce no preview. The origin may lie outside actual movement reach; this is a planning preview.
 
 Mouse/pen hover changes neither selection nor pending commands, budgets, RNG, state or saves. Drag/zoom, leaving the board, modal entry, resize, suspension and action/lifecycle transitions clear the pointer origin. A prepared Move destination supplies the same range for touch and keyboard users and restores its preview after hovering elsewhere. Arrow navigation also previews its cursor cell. Cancellation clears the relevant preview; review hides it, and resolution/restart/encounter replacement removes it. The stable caption explains the shapes without resizing when the hover changes.
 

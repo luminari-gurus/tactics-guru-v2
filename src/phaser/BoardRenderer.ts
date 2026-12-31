@@ -24,7 +24,8 @@ import { readCombatPacePreference } from '../ui/combatPacePreference';
 import { displayName } from '../ui/hud';
 import { drawDesertLandmark } from './desertLandmark';
 import { tintedTerrainSurface } from './terrainSurface';
-import { mountLandscape, shadeLedge, landscapeFor } from './skyBelow';
+import type { BattlefieldSource } from '../content/battlefieldTypes';
+import { mountLandscape, shadeLedge, landscapeFor, pigments } from './skyBelow';
 import { drawSide, drawOrderMark, paint, rangerDraw } from './skySignals';
 
 // A tile draws an opaque column top and a separate textured surface over it.
@@ -105,6 +106,7 @@ export class BoardRenderer {
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   private readonly updateIdle = (_time: number): void => {
+    this.landscape?.uploadNext();
     this.landscape?.weather?.update(_time, this.view, this.idle && !this.animatedSnapshot,
       this.targets.length > 0 || !!this.hoverPreview || !!this.selected);
   };
@@ -118,15 +120,13 @@ export class BoardRenderer {
   }
 
   constructor(private readonly scene: Phaser.Scene, private readonly catalog: ContentCatalog, private readonly mapId: MapId,
-    private readonly onSelect: (cell: CellPosition | null) => void, style?: BoardStyle) {
+    private readonly onSelect: (cell: CellPosition | null) => void, style?: BoardStyle, source?: BattlefieldSource) {
     this.board = buildBoardPresentation(catalog, mapId);
     this.solidTiles = this.board.tiles.filter(tile => tile.terrain !== 'void');
     this.byCell = new Map(this.board.tiles.map(tile => [cellKey(tile), tile]));
     this.root = scene.add.container();
-    const landscape = landscapeFor(mapId);
-    const colors = landscape === 'valley' ? {left:0x908470,right:0x5e5548,top:0x777049}
-      : landscape === 'desert' ? {left:0xab7145,right:0x845035,top:0xd8ab76}
-      : style?.columnColors ?? DEFAULT_COLUMN_COLORS;
+    const landscape = landscapeFor(mapId, source);
+    const colors = landscape ? pigments[landscape] : style?.columnColors ?? DEFAULT_COLUMN_COLORS;
     const columnPrefix = landscape ?? (style?.columnColors ? `column-${style.id}` : 'column');
     for (const tile of orderTiles(this.board.tiles)) {
       const point = projectTile(tile);
@@ -216,12 +216,12 @@ export class BoardRenderer {
       const shield = [[-7,-8],[7,-8],[6,2],[0,8],[-6,2]].map(([x,y])=>new Phaser.Math.Vector2(x,y));
       badge.fillStyle(paint.ink).fillPoints(shield,true);
       badge.lineStyle(2,paint.silver).strokePoints(shield,true);
-      badge.lineStyle(2,0xffffff).lineBetween(0,-4,0,4).lineBetween(-3,0,3,0);
+      badge.lineStyle(2,paint.oyster).lineBetween(0,-4,0,4).lineBetween(-3,0,3,0);
       this.guardBadges.set(occupant.id, badge);
       const snare = scene.add.graphics().setVisible(false);
       snare.fillStyle(paint.ink).fillEllipse(0,0,14,16);
       snare.lineStyle(1,paint.silver).strokeEllipse(0,0,14,16);
-      snare.lineStyle(1.5,0xffffff);
+      snare.lineStyle(1.5,paint.oyster);
       for(let arm=0;arm<6;arm++) {
         const angle=arm*Math.PI/3-Math.PI/2,dx=Math.cos(angle),dy=Math.sin(angle);
         snare.lineBetween(0,0,dx*5.5,dy*5.5);
@@ -276,6 +276,15 @@ export class BoardRenderer {
   private highlightTexture(flags:number):string {
     return this.shapeTexture(`order-${flags}`,{left:-44,top:-24,right:44,bottom:24},graphics=>{
       drawOrderMark(graphics, flags);
+      // Terrain persists independently of spell overlays. Keep this cut on
+      // the rear rim, clear of danger, target checks and reach on the front.
+      if (flags & 16384) {
+        for (const [width,colour] of [[6,paint.ink],[2.5,paint.clay]] as const) {
+          graphics.lineStyle(width,colour).beginPath()
+            .moveTo(-10,-13).lineTo(-5,-19).lineTo(0,-13)
+            .lineTo(5,-19).lineTo(10,-13).strokePath();
+        }
+      }
       if(flags&8192) drawSolidFogMarker(graphics);
       if(flags&4096) drawIceStormMark(graphics,7);
       if(flags&2048) {
@@ -315,7 +324,8 @@ export class BoardRenderer {
         | (key === cellKey(active.cell) ? 2 : 0) | (pathKeys.has(key) ? 4 : 0) | (this.selected === tile && !target ? 8 : 0)
         | (target ? target.valid ? 16 : 32 : 0) | (target?.selected ? 64 : 0)
         | (hoverKeys.has(key) ? 128 : 0) | (this.hoverPreview && key===cellKey(this.hoverPreview.origin) ? 256 : 0)
-        | (hoverTargetKeys.has(key) && !target ? 512 : 0) | (dangerKeys.has(key) ? 1024 : 0) | (spikeKeys.has(key) ? 2048 : 0) | (iceKeys.has(key) ? 4096 : 0) | (fogKeys.has(key) ? 8192 : 0);
+        | (hoverTargetKeys.has(key) && !target ? 512 : 0) | (dangerKeys.has(key) ? 1024 : 0) | (spikeKeys.has(key) ? 2048 : 0) | (iceKeys.has(key) ? 4096 : 0) | (fogKeys.has(key) ? 8192 : 0)
+        | (this.catalog.terrains[tile.terrain]?.hazard ? 16384 : 0);
       this.highlights.get(key)!.setTexture(this.highlightTexture(flags));
     }
     for (const unit of snapshot.units) {
@@ -527,45 +537,52 @@ export class BoardRenderer {
         const size=Math.max(1,0.65/this.view.scale);
         graphics.clear();
         if(signature.kind==='guarded_strike'){
-          // A blade sweeps toward the defender; its white edge reads without color.
+          // The leading edge cuts across the target, then the shield settles.
           if(p<0.6){
             const x=a.x+(b.x-a.x)*travel,y=a.y+(b.y-a.y)*travel;
-            graphics.lineStyle(7*size,0xffd36a,1-impact).beginPath()
+            graphics.lineStyle(9*size,paint.ink,.85*(1-impact)).beginPath()
+              .arc(x,y,23*size,angle-1.3+travel,angle+.8+travel).strokePath();
+            graphics.lineStyle(4*size,paint.silver,1-impact).beginPath()
               .arc(x,y,23*size,angle-1.3+travel,angle+0.8+travel).strokePath();
-            graphics.lineStyle(2*size,0xffffff,1-impact).lineBetween(a.x,a.y,x,y);
+            graphics.lineStyle(2*size,paint.oyster,1-impact).lineBetween(a.x,a.y,x,y);
           }
-          if(signature.guarded){
+          if(signature.guarded && p>=.45){
             const x=a.x-22*size,y=a.y+4;
             const shield=[[-12,-13],[12,-13],[10,3],[0,14],[-10,3]].map(([dx,dy])=>new Phaser.Math.Vector2(x+dx*size,y+dy*size));
             graphics.fillStyle(paint.ink,0.9).fillPoints(shield,true);
             graphics.lineStyle(3*size,paint.silver).strokePoints(shield,true);
-            graphics.lineStyle(2*size,0xffffff).lineBetween(x,y-8*size,x,y+7*size);
+            graphics.lineStyle(2*size,paint.oyster).lineBetween(x,y-8*size,x,y+7*size);
           }
         }else if(p>=release && p<0.45){
           const x=a.x+(b.x-a.x)*travel,y=a.y+(b.y-a.y)*travel;
           if(signature.kind==='scorching_ray'){
-            // A continuous white-hot beam, not a travelling arrow or orb.
-            // Reduced motion uses the stationary, named result instead.
-            graphics.lineStyle(9*size,0xff5b24,0.8).lineBetween(a.x,a.y,x,y);
-            graphics.lineStyle(3*size,0xfff4cc).lineBetween(a.x,a.y,x,y);
+            // A dark rim protects the hot seam against bright snow.
+            graphics.lineStyle(9*size,paint.oxide,0.9).lineBetween(a.x,a.y,x,y);
+            graphics.lineStyle(3*size,paint.clay).lineBetween(a.x,a.y,x,y);
           }else if(signature.kind==='high_shot'){
             graphics.lineStyle(5*size,paint.ink).lineBetween(x-dx*28*size,y-dy*28*size,x,y);
             graphics.lineStyle(3*size,paint.oyster).lineBetween(x-dx*28*size,y-dy*28*size,x,y);
-            graphics.fillStyle(0xffffff).fillTriangle(x+dx*5*size,y+dy*5*size,x-(dx*7+dy*5)*size,y-(dy*7-dx*5)*size,x-(dx*7-dy*5)*size,y-(dy*7+dx*5)*size);
-            graphics.lineStyle(2*size,0xffe3a0).lineBetween(x-(dx*25+dy*5)*size,y-(dy*25-dx*5)*size,x-dx*18*size,y-dy*18*size);
+            graphics.fillStyle(paint.oyster).fillTriangle(x+dx*5*size,y+dy*5*size,x-(dx*7+dy*5)*size,y-(dy*7-dx*5)*size,x-(dx*7-dy*5)*size,y-(dy*7+dx*5)*size);
+            graphics.lineStyle(2*size,paint.silver).lineBetween(x-(dx*25+dy*5)*size,y-(dy*25-dx*5)*size,x-dx*18*size,y-dy*18*size);
           }else{
             graphics.lineStyle(7*size,paint.silver,0.35).lineBetween(x-dx*32*size,y-dy*32*size,x,y);
             graphics.fillStyle(paint.ink,0.3).fillCircle(x,y,12*size);
             graphics.fillStyle(paint.oyster).fillCircle(x,y,7*size);
-            graphics.fillStyle(0xffffff).fillCircle(x+2*size,y-2*size,3*size);
+            graphics.fillStyle(paint.ink).fillCircle(x+2*size,y-2*size,2*size);
           }
+        }
+        if (p>=.45 && signature.missed && signature.kind==='high_shot') {
+          // A miss follows through and fades away from the target.
+          const tail=impact*28*size;
+          graphics.lineStyle(2*size,paint.silver,1-impact)
+            .lineBetween(b.x+dx*tail,b.y+dy*tail,b.x+dx*(tail+11),b.y+dy*(tail+11));
         }
         if(p>=0.45 && !signature.missed && !criticalTargets.has(signature.targetId)){
           const radius=(8+impact*19)*size;
           graphics.lineStyle(3*size,paint.oyster,1-impact).strokeCircle(b.x,b.y,radius);
           for(let i=0;i<4;i++){
             const theta=i*Math.PI/2+Math.PI/4;
-            graphics.lineStyle(2*size,0xffffff,1-impact).lineBetween(b.x+Math.cos(theta)*radius,b.y+Math.sin(theta)*radius,
+            graphics.lineStyle(2*size,paint.oyster,1-impact).lineBetween(b.x+Math.cos(theta)*radius,b.y+Math.sin(theta)*radius,
               b.x+Math.cos(theta)*(radius+8*size),b.y+Math.sin(theta)*(radius+8*size));
           }
         }
