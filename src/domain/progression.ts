@@ -1,4 +1,4 @@
-import { HERO_PROGRESSION as rules } from '../content/progression.ts';
+import { CLASS_STAT_GAINS, HERO_PROGRESSION as rules } from '../content/progression.ts';
 import { HERO_IDS } from '../content/constants.ts';
 import type { AbilityId, ContentCatalog, HeroId } from '../content/types.ts';
 import { hasShape, isDenseArray } from './validation.ts';
@@ -41,6 +41,15 @@ export function projectProgression(party: readonly ProgressHero[], base: Content
     abilities[a.id] = { ...a, owners, ...(a.kind === 'magicMissile' && a.owners.includes('mage') ? { casterLevel: party.find(h => h.heroId === 'mage')!.level } : {}) };
   }
   return { ...base, heroes, abilities };
+}
+/** Raise accuracy and Will by class level. Read from the level each time, so nothing accumulates. */
+export function projectClassStats(party: readonly Pick<ProgressHero, 'heroId' | 'level'>[], base: ContentCatalog): ContentCatalog {
+  const heroes = { ...base.heroes };
+  for (const { heroId, level } of party) {
+    const { stats } = heroes[heroId], gains = CLASS_STAT_GAINS[heroId];
+    heroes[heroId] = { ...heroes[heroId], stats: { ...stats, accuracy: stats.accuracy + gains.accuracy[level - 1], will: stats.will + gains.will[level - 1] } };
+  }
+  return { ...base, heroes };
 }
 export function progressionLabel(hero: ProgressHero, thresholds: readonly number[] = rules.thresholds): string {
   return `Level ${hero.level} · ${hero.level >= thresholds.length ? 'MAX' : `XP ${hero.xp}/${thresholds[hero.level]}`} · Learned: ${hero.learned.map(id => id.replace('ability:','').replaceAll('_',' ')).join(', ')}`;
