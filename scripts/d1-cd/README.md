@@ -80,3 +80,16 @@ cannot infer arbitrary runtime file reads.
    separately, preserve adjacent-version compatibility, and reconcile writes
    and jobs before reopening. Never automatically migrate, restore or switch
    back to stale SQLite. VPS retirement still requires the complete cutover drill.
+
+## First cutover only
+
+For the future authorized cutover, the [earlier import checklist](../../experiments/cloudflare-leaderboard/MIGRATION.md#4-cutover-recovery-and-retirement)
+is narrowed. D1 may start with fresh leaderboards. Previous standings and
+in-progress legacy runs may be left behind. CD must never import historical
+results, resume legacy attempts or automatically restore a database.
+
+Freeze legacy writers and retain a verified read-only backup. Before opening
+new runs, verify account identity, aliases, deletion records, authentication
+and revocations. Keep a single writable owner. Every run accepted on D1 must
+survive retries and recovery without lost or duplicate results. The one-time
+reset allowance never applies to subsequent releases or code rollbacks.
