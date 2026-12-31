@@ -4,6 +4,12 @@
 
 ## Current checkpoint
 
+### 3.3 · Build and network inventory
+
+Tested the title, Standalone, practice, map inspection and reading screens at `ce0ebf98` (11 Chromium menu cases, seven WebKit, 15 inventory probes). The first aggregate run failed on the preceding PR’s grayscale cleanup. [#1085](https://github.com/luminari-gurus/tactics-guru-v2/pull/1085) was corrected and merged into this branch before repeating verification. The corrected hazard path passed all six desktop and touch tests at `a4f4221e` and the full build passed 238 content checks. The final bundle at `f09da175` contains 753 files. A scan of all 49 delivered HTML, JS and CSS files found no study selector, retired legend, Jaro/Kufam references, Midnight, or previous browser frame colour. The three menu files are Dawn, Doorway and the wordmark. The earlier network checks found one backdrop per orientation on initial decode.
+
+The [guide](../../DESIGN.md), [menu](../../main-menu.md), [shared controls](../../visual-identity.md), [exploration](../../dungeon-exploration-visibility.md) and [cue key](../../target-preview-overlays.md#current-cue-guide) describe the replacement. The map inspection tool and old saves keep the genuine Legacy 8-bit map preference. High ground remains a combat modifier. The one bookmark check proves an old link cannot switch presentation.
+
 ### 3.2 · Combat cues
 
 [Grayscale High Shot](evidence/replacement/aim-normal.webp), [Quarry and Ember Wastes](evidence/replacement/grey.webp) and [timing records](evidence/replacement/paces.json) at `8ee7ec50`. Loaded the saved Forest elite encounter through Continue, moved to (5,7) and fired at (8,5) in three fresh contexts. The accepted states after two commands were deeply equal. The clock reported 560 ms Normal, 280 ms Fast and 180 ms with reduced motion. No early result label was observed. Terrain damage uses a rear zigzag on actual catalog hazards. [Cue guide](../../target-preview-overlays.md#current-cue-guide).

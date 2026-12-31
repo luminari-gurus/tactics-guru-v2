@@ -249,7 +249,7 @@ contracts and dated evidence in their owning documents.
   and [screenshots/evidence](qa/issue-121-unit-health-bars.md).
 - [Dialog focus evidence](qa/battle-dialog-focus.md),
   [device acceptance record](qa/device-acceptance-2026-10-17.md) and
-  [current project handoff](ongoing-projects/plan.md).
+  [current project handoff](ongoing-projects/the-sky-below/progress.md).
 
 ### Artwork and content
 

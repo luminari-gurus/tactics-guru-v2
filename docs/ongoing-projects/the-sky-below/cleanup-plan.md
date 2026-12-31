@@ -4,7 +4,7 @@
 
 **Open [the homepage](https://tactics-guru-v2.pages.dev/). The first screen should look new. Click Standalone battle. The bridge, weather and orders should already be there.** New Game and Continue should lead into the same world. Nobody should have to find a special link, change a setting or start over.
 
-This is the active plan. [OpenSpec tasks](../../../openspec/changes/replace-high-ground/tasks.md) track implementation. [Art direction](README.md) sets the visual target. [Progress](progress.md) records what actually shipped. This planning change leaves the running game alone.
+This is the active plan. [OpenSpec tasks](../../../openspec/changes/replace-high-ground/tasks.md) track implementation. [Art direction](README.md) sets the visual target. [Progress](progress.md) records what actually shipped. The original planning PR changed no runtime code. Follow the implementation receipts in the handoff for the review and deployment state.
 
 ## What needs fixing
 
