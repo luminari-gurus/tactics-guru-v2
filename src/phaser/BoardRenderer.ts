@@ -24,7 +24,8 @@ import { readCombatPacePreference } from '../ui/combatPacePreference';
 import { displayName } from '../ui/hud';
 import { drawDesertLandmark } from './desertLandmark';
 import { tintedTerrainSurface } from './terrainSurface';
-import { mountLandscape, shadeLedge, landscapeFor } from './skyBelow';
+import type { BattlefieldSource } from '../content/battlefieldTypes';
+import { mountLandscape, shadeLedge, landscapeFor, pigments } from './skyBelow';
 import { drawSide, drawOrderMark, paint, rangerDraw } from './skySignals';
 
 // A tile draws an opaque column top and a separate textured surface over it.
@@ -118,15 +119,13 @@ export class BoardRenderer {
   }
 
   constructor(private readonly scene: Phaser.Scene, private readonly catalog: ContentCatalog, private readonly mapId: MapId,
-    private readonly onSelect: (cell: CellPosition | null) => void, style?: BoardStyle) {
+    private readonly onSelect: (cell: CellPosition | null) => void, style?: BoardStyle, source?: BattlefieldSource) {
     this.board = buildBoardPresentation(catalog, mapId);
     this.solidTiles = this.board.tiles.filter(tile => tile.terrain !== 'void');
     this.byCell = new Map(this.board.tiles.map(tile => [cellKey(tile), tile]));
     this.root = scene.add.container();
-    const landscape = landscapeFor(mapId);
-    const colors = landscape === 'valley' ? {left:0x908470,right:0x5e5548,top:0x777049}
-      : landscape === 'desert' ? {left:0xab7145,right:0x845035,top:0xd8ab76}
-      : style?.columnColors ?? DEFAULT_COLUMN_COLORS;
+    const landscape = landscapeFor(mapId, source);
+    const colors = landscape ? pigments[landscape] : style?.columnColors ?? DEFAULT_COLUMN_COLORS;
     const columnPrefix = landscape ?? (style?.columnColors ? `column-${style.id}` : 'column');
     for (const tile of orderTiles(this.board.tiles)) {
       const point = projectTile(tile);

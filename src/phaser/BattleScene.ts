@@ -257,7 +257,7 @@ export class BattleScene extends Phaser.Scene {
       refresh();
       if(changed)measurements.interaction('selection',inputMs);
     };
-    const board=new BoardRenderer(this,catalog,session.state.mapId,select,this.host?undefined:this.variant?.style);
+    const board=new BoardRenderer(this,catalog,session.state.mapId,select,this.host?undefined:this.variant?.style,session.battlefield);
     const radial=new BattleRadial(selection,{
       preview:refresh,
       commit:(cell,slice,abilityId)=>commitSlice(cell,slice,abilityId),

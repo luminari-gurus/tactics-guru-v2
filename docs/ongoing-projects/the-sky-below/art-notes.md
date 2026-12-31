@@ -59,3 +59,26 @@ Built-in ImageGen, opaque, 31 December 2026. No external input images. Final gen
 > ROW TWO: deep cavern with stalagmites and angular calcite; quarry cut sheer blocky stone benches; shadowy spires of cypress trees with bare branches; broken jagged basalt hillside cooling lava fissures.
 > ROW THREE: jagged glacier crests in the wind; a solitary rugged crag in churning ocean foam; collapsed ancient fortress masonry and half of a tiny pointed vault; dark pine grove variation.
 > BOTTOM ROW all four very quiet sparse open flat terrain swatches. Only a few short delicate etched horizontal hatch marks, scattered tiny pebbles on black, grass tufts on black, wind swept sandy silver lines on black, soft ink crosshatching on black. No hills in bottom row. These are ground textures, mostly black. Keep every swatch and row precisely aligned in its own equal square, every square clean to cut apart. Stunning silverpoint illustrations on rich dense black paper.
+
+## Regional landscapes
+
+[Master](distances.png) · 1672 × 941 · SHA-256 `be454228ed5ae060b5448b3abf916e9715e97c7971b8a708db087805192ab4f4`. Nine independent 548 × 304 exports in [the renderer](../../../src/phaser/sky/). The interior crop leaves the adjoining panel outside each image. A soft distant plane behind live geometry needs less texture detail than a playable tile at maximum zoom. Run from this directory.
+
+```sh
+i=0
+for name in grassland wetlands underdeep-caverns quarry graveyard ember-wastes winter-tundra storm-coast shattered-citadel
+do
+  cwebp -crop $((4+i%3*558)) $((4+i/3*314)) 548 304 -m 6 -q 84 distances.png -o "../../../src/phaser/sky/$name.webp"
+  i=$((i+1))
+done
+```
+
+Woodland Crossing and generated Forest share the existing valley. Only Forest Ruins mounts its stone arches. Ruined Approach shares the vaults of Shattered Citadel. Desert keeps its dry painting. The generated biome in the saved descriptor takes priority over the map name.
+
+Built-in ImageGen, opaque, 31 December 2026. No external input images. Final generation prompt follows.
+
+> Generate ONE wide 16:9 production background sprite atlas for an original hand-painted tactical role-playing game. Strict 3 by 3 grid, NINE separate equal-sized horizontal landscape background panels precisely flush against each other, one per cell, occupying exactly one third of the width and height, no gutters, no gaps, no borders, no frames, no text, no people, no UI. Each painting fills its rectangle to the bleed. This sheet is for slicing. Evocative richly detailed painterly animation feature matte paintings in tempera, precise silhouette drawing, atmospheric, fine tooth paper, colours taken from physical pigments, light from upper left. All panels look down from a great height into a breathtaking world far BELOW the viewer, no visible foreground ground or chessboard, almost no sky. Several planes and shafts of light, loose weather, a quiet area of softened air and fog in center, unmistakable silhouetted landmarks towards the edges. Clear distinct color hierarchy between each scene.
+> TOP LEFT: high summer grassland, patchwork of windswept ochre and sage fields folding into chalk cliffs in morning haze, tiny stands of poplar. TOP MIDDLE: wetlands, shining silver sky reflected between islands of dark reed beds, willow tips, branching waterways. TOP RIGHT: Underdeep, looking down a deep underground cavern of rock galleries, one exquisite chalk white diagonal daylight shaft striking pale calcite against warm charcoal darkness.
+> MIDDLE LEFT: a rust and ochre stone quarry, precisely cut immense terraces in receding dust, a delicate faraway wooden lifting derrick at far left with a thin hanging cable. MIDDLE CENTER: autumn graveyard, rhythmic ink-black yews interspersed with leaning pale carved headstones on a slope, silver mist and mauve shadows. MIDDLE RIGHT: volcanic wastes, stacked broken basalt ridges rise in a pale bone sky, ash veils and subtle tiny vermilion fissures below.
+> BOTTOM LEFT: winter, high glacier with pale powdered snow cornices and blue-grey ice fissures, distant white peaks in powder. BOTTOM MIDDLE: storm coast, dark sea stacks pierce swelling grey-green ocean high above foamy breakers, scudding sea squall and diagonal spray. BOTTOM RIGHT: shattered citadel, huge gothic ribbed vaults and stone arches descending into honey-colored dusty light, torn oxblood pennant against a sunbeam on the far right, cool shadow.
+> These are complete separate scenic paintings with immense vertical depth all in one 3x3 tightly touching grid. Original high-end game art. No modern elements, neon gradients, artificial glow, isometric tiles, banners with text, labels or borders.
