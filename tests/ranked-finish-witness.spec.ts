@@ -398,3 +398,7 @@ test('ranked shop reconciles a lost response with the owner profile across reloa
 test('ranked profile preserves issued gear and account exchanges after reload', async ({ page, baseURL, isMobile }) => {
   await rankedShopJourney(page, new URL(baseURL!).origin, isMobile, true);
 });
+
+test('ranked materials recover a verified gathering grant after a lost response', async ({ page, baseURL, isMobile }) => {
+  await rankedShopJourney(page, new URL(baseURL!).origin, isMobile, true, true);
+});

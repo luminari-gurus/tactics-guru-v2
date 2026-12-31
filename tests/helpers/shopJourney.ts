@@ -15,7 +15,8 @@ import { rankedDungeonV4, rankedDungeonV5 } from '../../src/domain/rankedDungeon
 import { digest } from '../../src/persistence/rankedDungeonCapture';
 import { dungeonSnapshot, expectDungeonResumed, openDungeonInventory, openSavedDungeon, walkDungeon } from './dungeonTraversal';
 
-export async function rankedShopJourney(page: Page, origin: string, touch: boolean, profile = false) {
+export async function rankedShopJourney(page: Page, origin: string, touch: boolean, profile = false, pickup = false) {
+  const seed = pickup ? 57 : 7;
   const board = profile ? rankedDungeonV5 : rankedDungeonV4;
   const gear = { instanceId: 'earlier:reward:2', itemId: 'item:warding_charm', rarity: 'epic' } as const;
   const directory = mkdtempSync(join(tmpdir(), 'shop-journey-'));
@@ -38,7 +39,7 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
         ...(profile && { gear: [gear], progress: { xp: 19, recipes: ['recipe:revive-kit'] } }) });
       db.prepare('INSERT INTO profile_inventories VALUES (?, ?)').run(owner, inventory);
       transaction(db, () => {
-        db.prepare("INSERT INTO ranked_attempts VALUES (?, ?, 'fixture', ?, 7, 'open', ?, 'Iris')").run(runId, owner, board.id, now);
+        db.prepare("INSERT INTO ranked_attempts VALUES (?, ?, 'fixture', ?, ?, 'open', ?, 'Iris')").run(runId, owner, board.id, seed, now);
         pinShopOpening(db, runId);
       });
     } finally { db.close(); }
@@ -47,6 +48,8 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
     const address = service.address();
     if (!address || typeof address === 'string') throw Error('Expected a loopback port');
     let loseReply = true;
+    let confirmLoss!: () => void;
+    const lost = new Promise<void>(resolve => { confirmLoss = resolve; });
     await page.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url());
       if (url.origin === origin) return route.continue();
@@ -55,11 +58,12 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       if (url.pathname.endsWith('/shop') && request.method() === 'POST' && loseReply) {
         expect(response.status()).toBe(200);
         loseReply = false;
+        confirmLoss();
         return route.abort();
       }
       return route.fulfill({ response });
     });
-    const state = freshRankedDungeon(runId, 7, board);
+    const state = freshRankedDungeon(runId, seed, board);
     const journal = JSON.stringify({ admission: store.getAttempt(owner, runId), head: { digest: digest(state), through: 0 }, chunks: [] });
     await page.addInitScript(({ owner, namespace, runId, journal, stashKey }) => {
       if (sessionStorage.getItem('market-seeded')) return;
@@ -75,6 +79,19 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       if (touch) await button.tap();
       else await button.click();
     };
+    if (pickup) {
+      await walkDungeon(page, 35, touch ? 'touch' : 'keyboard');
+      await lost;
+      await expect(page.locator('.dungeon-loot-status')).toContainText('Could not confirm profile materials');
+      await page.reload();
+      await expectDungeonResumed(page);
+      await expect.poll(async () => (await dungeonSnapshot(page)).floors[0].nodes![0].materials[0].remaining).toBe(0);
+      const recovered = store.shops!.forSession(session, runId).recover()!;
+      expect(recovered.commands.map(c => c.type)).toEqual(['walk', 'gather']);
+      expect(recovered.balance.materials).toContainEqual({ materialId: 'material:wetlands-leech-oil', quantity: 1 });
+      expect(await page.evaluate(key => localStorage.getItem(key), stashKey)).toBe('untouched-signed-out-inventory');
+      return;
+    }
     if (profile) {
       await openDungeonInventory(page);
       await press('Take Warding Charm from stash');
