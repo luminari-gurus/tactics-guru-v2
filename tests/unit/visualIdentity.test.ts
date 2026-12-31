@@ -46,6 +46,12 @@ describe('High Ground palette', () => {
     expect(contrast(text, ground)).toBeGreaterThanOrEqual(4.5);
   });
 
+  it('keeps text on the translucent desktop card readable over any board colour', () => {
+    const [, r, g, b, alpha] = read('style.css').match(/--card-glass:rgb\((\d+) (\d+) (\d+) \/ (\.\d+)\)/)!.map(Number);
+    const overWhite = '#' + [r, g, b].map(channel => Math.round(channel * alpha + 255 * (1 - alpha)).toString(16).padStart(2, '0')).join('');
+    expect((luminance(tokens.mist) + 0.05) / (luminance(overWhite) + 0.05)).toBeGreaterThanOrEqual(4.5);
+  });
+
   it.each([
     // Focus rings against their gap and against the ground outside them
     ['chalk', 'ink'], ['chalk', 'fog-deep'], ['ink', 'turf'], ['ink', 'turf-low'],
