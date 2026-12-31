@@ -47,15 +47,15 @@ runs, contention and hosted capacity remain unmeasured.
 ## Opt-in in-memory reducer
 
 [Seven slices](sevenSlices.mjs) uses the shared replay decoder, ledger,
-world, encounter and single-command combat operations. Only the local
-[parity test](sevenSlices.test.mjs) calls it. Run
+world, encounter and single-command combat operations. Only local tests call it, including the
+[in-memory parity test](sevenSlices.test.mjs). Run
 `"$MF_ROOT/node_modules/.bin/tsx" --test sevenSlices.test.mjs` after the same
 offline setup. The delivery measurements above still describe the jobs Worker.
 
 Call `startSevenSlices({ attempt, receivedAt, replay })` on a fresh fictional
 seven-board recording. The decoder checks the original receipt against the
 issued window and validates the descriptor and input limits once. Invalid
-framing or an existing checkpoint returns null. The returned function owns
+framing or a checkpoint without a key returns null. The returned function owns
 one mutable replay. Call it with no arguments for 24 units or a smaller
 positive integer for testing. Each accepted cell, item, feat, combat command
 (including enemy actions) or recorded reload costs one unit. Preparation,
@@ -69,8 +69,8 @@ the same function again. Its private state keeps the projected encounter,
 party, dungeon, receipts, pending commands, undo history and reload boundary.
 A pause neither reconstructs the prefix nor injects a reload. Completion or
 invalid input ends the session. Completion returns unsigned format-1 bytes
-for comparison only. The experiment cannot authenticate a stored token,
-authorize a result or replace the existing verifier.
+for comparison only. Only the opt-in mode below authenticates candidate tokens.
+Neither mode authorizes a result or replaces the existing verifier.
 
 On the #1041 run, the 24-unit budget takes 31 calls with eight pauses
 during queued enemy work. The test checks every cursor against cumulative
@@ -78,13 +78,46 @@ work and compares complete checkpoint bytes, state hash and score with
 uninterrupted replay and Node finish. It also exercises one-unit pauses,
 the no-reload recording, and a move, undo and repeated move across pauses.
 
-## Next checkpoint
+## Signed local restart witness
 
-Test a versioned round trip of verifier-owned state at arbitrary pauses,
-including a queued enemy turn and undo. Rebuild the encounter from its
-original contact revision and require byte-identical completion after
-restart. Measure encoded size against the existing signed 256 KiB cap.
-Do not route jobs until authentication, legacy token compatibility,
-[#1039 restore](restore.test.mjs), lease loss, duplicate settlement and
-hosted budgets are separately verified. Losing this in-memory function
-currently requires starting over.
+Pass a dedicated fictional key (at least 32 bytes) as the second argument
+to `startSevenSlices`. Each pending slice then includes a signed checkpoint.
+Supply that token as `checkpoint` on the same job with the same key to
+reopen. The [local codec](sevenContinuation.mjs) signs a separate versioned
+format bound to the serialized issued attempt, original receipt and exact
+replay text. It authenticates before reading the cursor. A mismatched token
+returns null. Oversize output fails closed. Keep the key with the trusted
+verifier. The cursor is trusted writer state, never player-provided progress.
+
+Reopen checks the original replay framing and pins again. It decodes the
+world and ledgers and rebuilds the active encounter at its contact revision.
+The signed cursor preserves the live undo snapshot, queued commands, last
+reload and receipts. No consumed actions run again. The existing Node finish
+token is incompatible and rejected. The candidate never feeds a partial
+cursor into the live verifier.
+
+Run `"$MF_ROOT/node_modules/.bin/tsx" --test --test-concurrency=1 sevenRestart.test.mjs sevenSlices.test.mjs`.
+The [restart test](sevenRestart.test.mjs) reopens every pending slice.
+At five selected pauses the [writer process](sevenRestartChild.mjs) exits
+after writing only the token to a temporary file. A new Node process receives
+the original job and fixture key separately. Both recordings finish in 732
+accepted units and match uninterrupted format-1 bytes, state hash and score.
+
+| Recording | Replay bytes | Signed token bytes at process exit | Peak sampled signed bytes |
+| --- | ---: | --- | ---: |
+| Earned picks and reloads | 20,596 | 13,036 after reload, 13,054 with enemy actions queued, 42,880 at unit 634 | 44,234 |
+| Move, undo, repeat | 20,637 | 14,290 before undo, 12,887 after undo | 43,960 |
+
+The replay and signed token each retain their independent 262,144-byte cap.
+These are fixture observations. The unit 634 world and progress fields also
+match the original Node prefix. The bound of 24 accepted actions per call
+does not bound CPU, decoding, signing or total elapsed time.
+
+## Remaining gates
+
+Next, exercise the token through a disposable local Worker restart and D1
+readback without changing the existing queue. Require compatibility handling
+for legacy tokens, key lifecycle, revision and lease fencing, duplicate
+settlement, [clean-target restore](restore.test.mjs), worst-case size and
+hosted capacity evidence before considering routing. A valid signature alone
+does not identify the latest committed revision.
