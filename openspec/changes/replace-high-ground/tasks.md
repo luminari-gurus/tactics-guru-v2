@@ -11,7 +11,7 @@ Follow the [cleanup plan](../../../docs/ongoing-projects/the-sky-below/cleanup-p
 
 ## 2. Complete the interface
 
-- [ ] 2.1 Consolidate shared type, colours, focus and warning styles. Check contrast, forced colours, 200% text and keyboard return on settings, account, records and dialogs. Update visual guidance.
+- [x] 2.1 Consolidate shared type, colours, focus and warning styles. Check contrast, forced colours, 200% text and keyboard return on settings, account, records and dialogs. Update visual guidance.
 - [ ] 2.2 Draw exploration from known cells. Test live sight, memory, scouting, hidden contacts, map art choices, stairs and return from a battle. Update the map documentation.
 - [ ] 2.3 Migrate party, gear, stash, items, feats and crafting. Verify ownership, capacity, comparisons, cancellation and old saves with long labels.
 - [ ] 2.4 Complete rewards, results, recovery, bestiary, standings and logs. Verify a full floor and both success and error states. Record remaining screen gaps.

@@ -4,7 +4,6 @@
 #main-menu {
   position:relative; isolation:isolate; min-height:100svh;
   color:var(--oyster); font-family:var(--reading);
-  --focus:var(--oyster); --focus-gap:var(--shadow);
 }
 .menu-backdrop { position:absolute; z-index:-2; inset:0; width:100%; height:100svh; object-fit:cover; object-position:50% 25%; }
 #main-menu::before {
@@ -20,18 +19,16 @@
 .menu-title img { display:block; width:100%; height:auto; }
 .menu-content > nav[aria-label='Main menu'] { display:grid; width:min(100%,20rem,512px); margin-block:1rem; }
 [data-menu-action] {
-  min-height:48px; padding:.5rem .4rem .5rem 2.7rem; text-align:start;
+  background:none; border:0; min-height:48px; padding:.5rem 6px .5rem 42px; text-align:start;
   font:normal clamp(1.35rem,2.8svh,1.85rem)/1.2 var(--title); color:var(--oyster);
 }
-[data-menu-action]::before, [data-menu-action]::after { content:none; }
 [data-menu-action]:disabled { color:var(--ash); }
 [data-menu-action]:enabled:is(:hover,:focus-visible),
 nav:not(:has(:enabled:hover,:focus-visible)) > [data-menu-action]:nth-child(1 of :enabled) {
-  background:var(--fold) .35rem center / 1.75rem no-repeat,
+  background:var(--fold) 5px center / 28px no-repeat,
     linear-gradient(90deg, transparent, rgb(195 203 194 / 18%) 28%, transparent);
 }
 [data-menu-action]:enabled:active { color:var(--silver); }
-.menu-content :focus-visible { outline:2px solid var(--oyster); outline-offset:1px; box-shadow:0 0 0 4px var(--shadow); }
 .menu-save-summary { max-width:22rem; margin:0 0 1rem; color:var(--silver); text-align:center; text-wrap:balance; }
 .menu-secondary { display:grid; grid-template-columns:repeat(2,minmax(0,max-content)); justify-content:center; column-gap:1.25rem; max-width:100%; overflow-wrap:anywhere; margin-top:auto; padding-top:1rem; }
 .menu-secondary a { display:inline-flex; align-items:center; min-height:44px; color:var(--silver); font-size:.925rem; font-weight:500; text-decoration-thickness:1px; }
@@ -59,7 +56,14 @@ nav:not(:has(:enabled:hover,:focus-visible)) > [data-menu-action]:nth-child(1 of
   .menu-secondary { padding-top:0; }
 }
 
-@media(max-width:22rem) { .menu-secondary { grid-template-columns:1fr; } }
+@media (max-width:22rem) {
+  .menu-secondary { grid-template-columns:1fr; }
+  .menu-content { padding-inline:max(16px,env(safe-area-inset-left)) max(16px,env(safe-area-inset-right)); }
+}
+@media (forced-colors:active) {
+  .menu-backdrop { visibility:hidden; }
+  [data-menu-action] { border:1px solid ButtonBorder; }
+}
 
 /* Dialogs over the menu. */
 .menu-dialog { width:min(calc(100% - 2rem),32rem); max-width:none; max-height:calc(100svh - 2rem); }
@@ -70,23 +74,22 @@ nav:not(:has(:enabled:hover,:focus-visible)) > [data-menu-action]:nth-child(1 of
 
 /* Hall of Records. */
 .run-records-list { margin:1rem 0 0; padding:0; list-style:none; }
-.run-records-list > li { background:var(--turf-low); box-shadow:inset 6px 0 0 var(--cliff); margin-block:.75rem; padding:.75rem .9rem .75rem 1.25rem; overflow-wrap:anywhere; }
+.run-records-list > li { background:var(--raised); border-inline-start:1px solid var(--rule); margin-block:.75rem; padding:.75rem .9rem .75rem 1.25rem; overflow-wrap:anywhere; }
 .run-records-list h3 { margin:0 0 .35rem; font-size:1.2rem; }
 .run-records-list p { margin:.35rem 0; }
 .run-record-summary { min-width:0; overflow-wrap:anywhere; }
 .run-record-summary h4 { margin:.5rem 0 .25rem; font-size:1.1rem; }
-.run-record-summary time,.run-records-list time,.run-record-id { color:var(--ink-soft); font-size:.8rem; }
+.run-record-summary time,.run-records-list time,.run-record-id { color:var(--silver); font-size:.8rem; }
 .run-statistics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.6rem 1rem; margin:.75rem 0; }
 .run-statistics > div { min-width:0; }
-.run-statistics dt { color:var(--ink-soft); font-size:.8rem; }
-/* Carved figures stand alone, never in columns. Fixed-width spacing would leave the square zero looking like a missing glyph. */
-.run-statistics dd { margin:0; font:400 1.45rem/1.15 var(--font-carved); }
-.bestiary,.run-personal-bests { border-block:2px solid var(--cliff-lit); margin-block:-2px 0; }
-.bestiary a { flex-direction:column; align-items:flex-start; justify-content:center; padding:.5rem 0; text-decoration:none; border-top:1px solid var(--turf-line); }
+.run-statistics dt { color:var(--silver); font-size:.8rem; }
+.run-statistics dd { margin:0; font:400 1.45rem/1.15 var(--title); }
+.bestiary,.run-personal-bests { border-block:2px solid var(--rule); margin-block:-2px 0; }
+.bestiary a { flex-direction:column; align-items:flex-start; justify-content:center; padding:.5rem 0; text-decoration:none; border-top:1px solid var(--rule); }
 .bestiary strong { text-decoration:underline; text-underline-offset:4px; }
-.bestiary span { color:var(--ink-soft); font-size:.9rem; font-weight:400; }
+.bestiary span { color:var(--silver); font-size:.9rem; font-weight:400; }
 .run-personal-bests h3 { margin:1.25rem 0 .5rem; font-size:1.15rem; }
-.run-personal-bests [data-best] .run-record-summary { background:var(--turf-low); box-shadow:inset 6px 0 0 var(--dawn-side); padding:.25rem .75rem .25rem 1.25rem; margin:.25rem 0 .75rem; }
+.run-personal-bests [data-best] .run-record-summary { background:var(--raised); border-inline-start:2px solid var(--silver); padding:.25rem .75rem .25rem 1.25rem; margin:.25rem 0 .75rem; }
 @media(max-width:360px) { .run-statistics { grid-template-columns:1fr; } }
 .run-records-actions,[data-records-confirm] { display:flex; flex-wrap:wrap; gap:.85rem; margin-top:1rem; }
 [data-records-confirm] p { flex-basis:100%; }
@@ -138,8 +141,8 @@ nav:not(:has(:enabled:hover,:focus-visible)) > [data-menu-action]:nth-child(1 of
 }
 .dungeon-standings-table caption { font-size:1.15rem; font-variant-numeric:normal; text-align:start; }
 .dungeon-standings-table th, .dungeon-standings-table td { padding:.5rem .3rem; text-align:right; }
-.dungeon-standings-table thead th { border-bottom:3px solid var(--cliff); color:var(--ink-soft); font-size:.8rem; }
-.dungeon-standings-table tbody tr:nth-child(odd) { background:var(--turf-low); }
+.dungeon-standings-table thead th { border-bottom:3px solid var(--rule); color:var(--silver); font-size:.8rem; }
+.dungeon-standings-table tbody tr:nth-child(odd) { background:var(--raised); }
 .dungeon-standings-table :is(th,td):nth-child(2) { width:45%; text-align:left; }
 .dungeon-standings-table th[scope=row] { font-weight:500; }
 /* No room for four columns: each player becomes a short block with its own labels. */
@@ -151,5 +154,5 @@ nav:not(:has(:enabled:hover,:focus-visible)) > [data-menu-action]:nth-child(1 of
   .dungeon-standings-table tbody tr { display:grid; grid-template-columns:auto minmax(0,1fr); gap:.1rem .5rem; padding:.5rem; }
   .dungeon-standings-table tbody :is(th,td):nth-child(n) { width:auto; padding:0; text-align:start; overflow-wrap:anywhere; }
   .dungeon-standings-table tbody td:nth-child(n+3) { grid-column:2; }
-  .dungeon-standings-table td[data-label]::before { content:attr(data-label) ' '; color:var(--ink-soft); }
+  .dungeon-standings-table td[data-label]::before { content:attr(data-label) ' '; color:var(--silver); }
 }

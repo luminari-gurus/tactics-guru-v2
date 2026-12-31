@@ -411,7 +411,7 @@ for (const skin of ['rail','radial'] as const) {
     const tab = browserName==='webkit' ? 'Alt+Tab' : 'Tab';
     await actor.focus();
     for (const part of [actor,queue]) {
-      expect(await part.evaluate(node => getComputedStyle(node).getPropertyValue('--focus').trim())).toBe('#f6f7e8');
+      expect(await part.evaluate(node => getComputedStyle(node).getPropertyValue('--focus').trim())).toBe('#f5efdf');
     }
     await page.keyboard.press(tab);
     await expect(queue).toBeFocused();
@@ -651,6 +651,21 @@ test('desktop Rail preserves a nonzero scroll offset through confirmation', asyn
   await expect.poll(async () => (await readSession(page)).state.commandCount).toBe(before.state.commandCount+1);
   expect(await scroll.evaluate(el => el.scrollTop)).toBe(offset);
   await expect(scroll).toBeFocused();
+});
+
+test('the selected rail action stays marked in a light high-contrast theme', { tag:'@desktop-keyboard' }, async ({ page, browserName }) => {
+ test.skip(browserName !== 'chromium', 'Playwright renders forced colors in Chromium.');
+ await page.emulateMedia({ forcedColors:'active', colorScheme:'light' });
+ await page.goto('./?game=battle&entry=new');
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ const attack = page.locator('.battle-actions button[data-action=basic]');
+ await expect(attack).toHaveAttribute('aria-pressed', 'false');
+ await expect(attack).not.toHaveCSS('border-top-style', 'double');
+ const {height} = (await attack.boundingBox())!;
+ await attack.click();
+ await expect(attack).toHaveAttribute('aria-pressed', 'true');
+ await expect(attack).toHaveCSS('border-top-style', 'double');
+ expect((await attack.boundingBox())!.height).toBeCloseTo(height, 1);
 });
 
 test('desktop standalone battle dialog fallback keeps the rail anchored', async ({page,isMobile}) => {
