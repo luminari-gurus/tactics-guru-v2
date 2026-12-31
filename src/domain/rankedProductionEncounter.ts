@@ -1,3 +1,5 @@
+import { bindFalseLifeCatalog, FALSE_LIFE, FALSE_LIFE_CANDIDATE } from './falseLife';
+import { withRankedMagePair } from './mageL4Scope';
 import { bindMageShieldCatalog, MAGE_SHIELD, MAGE_SHIELD_CANDIDATE } from './mageShield';
 import { dungeonContent } from '../content/dungeon';
 import { draughtHealing, matchesDraughtStock } from './draughts';
@@ -14,7 +16,7 @@ import { POINT_BLANK_SHOT } from './pointBlankShot';
 import { RAPID_SHOT_CANDIDATE } from './rapidShot';
 import { bindRangerL4Catalog } from './rangerL4Scope';
 import { bindScorchingRayCatalog, SCORCHING_RAY, SCORCHING_RAY_CANDIDATE } from './scorchingRay';
-import { allowsPick, fighterL4Pins, mageRayPins, playerFeatPins, rangerL4Pins, rankedDungeonProductionFeats, readRankedDungeonProductionFeats, type Pins } from './rankedDungeonProductionFeats';
+import { allowsPick, fighterL4Pins, magePairPins, mageRayPins, playerFeatPins, rangerL4Pins, rankedDungeonProductionFeats, readRankedDungeonProductionFeats, type Pins } from './rankedDungeonProductionFeats';
 import { reduceProductionFeats } from './rankedProductionLedger';
 import type { BattleState } from './types';
 
@@ -27,11 +29,12 @@ export function productionRoster(entry: DungeonState, earned: readonly ClassFeat
   for (const hero of roster) for (const pick of hero.selected) {
     if (!allowsPick(pins, pick.candidateId, pick.earnedTier)) return null;
     if (pick.candidateId === POINT_BLANK_SHOT.id) continue;
-    if (pins === mageRayPins && pick.candidateId === SCORCHING_RAY_CANDIDATE) continue;
-    if ((pins === playerFeatPins || pins === rangerL4Pins || pins === fighterL4Pins || pins === mageRayPins) &&
+    if (pins === magePairPins && pick.candidateId === FALSE_LIFE_CANDIDATE) continue;
+    if ((pins === mageRayPins || pins === magePairPins) && pick.candidateId === SCORCHING_RAY_CANDIDATE) continue;
+    if ((pins === playerFeatPins || pins === rangerL4Pins || pins === fighterL4Pins || pins === mageRayPins || pins === magePairPins) &&
         pick.candidateId === MAGE_SHIELD_CANDIDATE) continue;
-    if ((pins === rangerL4Pins || pins === fighterL4Pins || pins === mageRayPins) && pick.candidateId === RAPID_SHOT_CANDIDATE) continue;
-    if ((pins === fighterL4Pins || pins === mageRayPins) && pick.kind === 'action' &&
+    if ((pins === rangerL4Pins || pins === fighterL4Pins || pins === mageRayPins || pins === magePairPins) && pick.candidateId === RAPID_SHOT_CANDIDATE) continue;
+    if ((pins === fighterL4Pins || pins === mageRayPins || pins === magePairPins) && pick.kind === 'action' &&
         (pick.profile.kind === 'powerAttack' || pick.profile.kind === 'totalDefense')) continue;
     if (pick.kind !== 'action' ||
         !['secondWind','taunt','pinningShot','markTarget','frostSnare'].includes(pick.profile.kind)) return null;
@@ -44,7 +47,7 @@ export function productionRoster(entry: DungeonState, earned: readonly ClassFeat
 export function projectProductionEncounter(ruleset: unknown, entry: DungeonState, earned: readonly ClassFeatLedger[]) {
   const pins = readRankedDungeonProductionFeats(ruleset) ?? readRankedDungeonProductionFeats(ruleset, playerFeatPins)
     ?? readRankedDungeonProductionFeats(ruleset, rangerL4Pins) ?? readRankedDungeonProductionFeats(ruleset, fighterL4Pins)
-    ?? readRankedDungeonProductionFeats(ruleset, mageRayPins);
+    ?? readRankedDungeonProductionFeats(ruleset, mageRayPins) ?? readRankedDungeonProductionFeats(ruleset, magePairPins);
   if (!pins || entry.phase !== 'battle' || entry.encounterPolicy !== pins.encounterPolicy ||
       entry.materialLoot || entry.gathering || entry.victoryRecovery || entry.gearRarity) return null;
   const rows = entry.party.map(({ heroId, hp, xp }) => ({ heroId, hp, xp }));
@@ -60,7 +63,7 @@ export function projectProductionEncounter(ruleset: unknown, entry: DungeonState
   const { map, baseline, seed, selection } = geometry;
   const projected = projectOwnedCatalog(entry.ownership, roster, baseline, dungeonContent.items);
   const abilities = { ...projected.abilities };
-  let fighterL4 = false, pointBlank = false, rapidShot = false, shield = false, ray = false;
+  let fighterL4 = false, pointBlank = false, rapidShot = false, shield = false, ray = false, life = false;
   for (const hero of roster) for (const pick of hero.selected) {
     if (pick.candidateId === POINT_BLANK_SHOT.id) pointBlank = true;
     else if (pick.candidateId === MAGE_SHIELD_CANDIDATE) {
@@ -70,6 +73,9 @@ export function projectProductionEncounter(ruleset: unknown, entry: DungeonState
     } else if (pick.candidateId === SCORCHING_RAY_CANDIDATE) {
       ray = true;
       abilities[SCORCHING_RAY.id] = SCORCHING_RAY;
+    } else if (pick.candidateId === FALSE_LIFE_CANDIDATE) {
+      life = true;
+      abilities[FALSE_LIFE.id] = FALSE_LIFE;
     } else if (pick.kind === 'action') {
       if (pick.profile.kind === 'powerAttack' || pick.profile.kind === 'totalDefense') fighterL4 = true;
       if (pick.candidateId === RAPID_SHOT_CANDIDATE) rapidShot = true;
@@ -82,13 +88,17 @@ export function projectProductionEncounter(ruleset: unknown, entry: DungeonState
     maps: { ...projected.maps, [map.id]: map }, productionEncounter: identity };
   // Reuse only the selected combat capabilities. The run identity above is distinct
   // from every local preview, including one with identical selected actions.
-  const scoped = fighterL4 || pointBlank || rapidShot || shield || ray ? Object.freeze({ ...base,
-    ...(ray && { classFeatMageL4: Object.freeze({ abilityId: SCORCHING_RAY.id, checkpointDigest: identity }) }),
+  const selected = fighterL4 || pointBlank || rapidShot || shield || ray || life ? Object.freeze({ ...base,
+    ...(ray !== life && { classFeatMageL4: Object.freeze({
+      abilityId: ray ? SCORCHING_RAY.id : FALSE_LIFE.id, checkpointDigest: identity,
+    }) }),
     ...(pointBlank && { classFeatPassive: POINT_BLANK_SHOT }),
     classFeatBattle: Object.freeze({ version: LOCAL_CLASS_FEAT_BATTLE_PREVIEW, mode: 'local-dungeon',
       runId: entry.id, revision: entry.revision }) }) : null;
+  const scoped = selected && ray && life ? withRankedMagePair(selected) : selected;
   if (scoped && fighterL4) bindFighterL4Catalog(scoped);
   if (scoped && (pointBlank || rapidShot)) bindRangerL4Catalog(scoped);
+  if (scoped && life) bindFalseLifeCatalog(scoped);
   if (scoped && ray) bindScorchingRayCatalog(scoped);
   if (scoped && shield) bindMageShieldCatalog(scoped);
   const catalog = scoped ?? Object.freeze(base);
