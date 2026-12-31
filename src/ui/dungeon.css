@@ -154,6 +154,7 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
   #dungeon-screen .dungeon-header h1 { font-size: 1.2rem; }
   #dungeon-screen .dungeon-header .dungeon-status { margin: 6px 0; padding: 6px 8px; font-size: .8rem; }
   #dungeon-screen .dungeon-header > p:not(.dungeon-status) { margin: 4px 0; font-size: .8rem; }
+  #dungeon-screen .dungeon-hero button { font-size: .875rem; padding-inline: 0; }
   /* Floor and biome are already named in the header. */
   #dungeon-screen .dungeon-play > section > h2 { display: none; }
   @container (520px <= width < 956px) {
