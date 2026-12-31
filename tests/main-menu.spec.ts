@@ -341,6 +341,12 @@ test('main menu: read-only root, separate artwork and isolated loading',async({p
  await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeDisabled();
  const image=page.getByRole('img',{name:'Tactics Guru'});await expect(image).toBeVisible();
  expect(await image.evaluate(n=>(n as HTMLImageElement).naturalWidth/(n as HTMLImageElement).naturalHeight)).toBe(3);
+ // Check the boot requests before opening dialogs or taking a full-page capture.
+ await page.locator('.menu-backdrop').evaluate(node => (node as HTMLImageElement).decode());
+ const landscape = await page.evaluate(() => matchMedia('(orientation: landscape)').matches);
+ const painting = landscape ? 'doorway' : 'dawn';
+ expect(requests.filter(url => /\/menu\/.*\.webp/.test(url)).map(url => url.split('/').pop()).sort())
+   .toEqual([painting + '.webp', 'title.webp']);
  await expect(page.locator('canvas')).toHaveCount(0);
  expect(requests.some(url=>/\/start-[^/]+\.js|\.mp3|\.ogg|\/battle\/audio/.test(url))).toBe(false);
   const invoker = page.getByRole('button', { name: 'Hall of Records', exact: true });
@@ -362,10 +368,6 @@ test('main menu: read-only root, separate artwork and isolated loading',async({p
  await expect(privacy).toBeFocused();
  await page.keyboard.press('Escape');await expect(page.getByRole('button',{name:'Settings',exact:true})).toBeFocused();
  await page.screenshot({path:test.info().outputPath('menu.png'),fullPage:true});
- const landscape = await page.evaluate(() => matchMedia('(orientation: landscape)').matches);
- const painting = landscape ? 'doorway' : 'dawn';
- expect(requests.filter(url => /\/menu\/.*\.webp/.test(url)).map(url => url.split('/').pop()).sort())
-   .toEqual([painting + '.webp', 'title.webp']);
  const placements = await page.locator('[data-menu-action]').evaluateAll(nodes =>
    nodes.map(node => node.getBoundingClientRect()));
  expect(new Set(placements.map(({left}) => left)).size).toBe(1);

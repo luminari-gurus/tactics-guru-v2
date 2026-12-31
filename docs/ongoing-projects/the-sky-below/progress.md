@@ -4,6 +4,12 @@
 
 ## Current checkpoint
 
+### 2.1 · Shared controls and reading screens
+
+On `1350c2dc` the shared theme owns type, focus, disabled states, selection, radio controls and permanent-loss warnings. The battle dock only owns its layout and order marks. The two old webfonts, alternative menu download and unused queue class have no runtime consumers. Original masters and font licences remain. [Settings, account, standings and records](evidence/replacement/reading.webp) and [log, defeat, item and feat review](evidence/replacement/progression.webp) use fixtures with fake services.
+
+The 16 contrast and signal tests passed. The desktop inventory passed 14 cases before the unused asset removal, portrait and landscape passed 30 afterward (four profile exclusions across the inventory). The focused regression selection passed 21 Chromium and 17 WebKit checks. `npm run verify:pr` passed on 1350c2dc in 157 s. A 320 px capture revealed a split Continue at double text size. The spacing fix in `d6707216` keeps [the word intact](evidence/replacement/large-fixed.webp). [Forced colours](evidence/replacement/forced-fixed.webp) and Escape focus return were checked with Chromium. One landscape capture requested both paintings during the full interaction sequence. Six repeats requested only the correct pair. The test now measures initial requests after decode, before dialogs or full-page screenshots. Next is the real exploration map.
+
 ### 1.2–1.4 · Ordinary battles
 
 [#1074](https://github.com/luminari-gurus/tactics-guru-v2/pull/1074) deployed. [Public root](evidence/replacement/live1-root.webp) on `c2157f43` loaded the doorway, New Game and Continue shared a run. Its standalone still showed the [old presentation](evidence/replacement/old-battle.webp) captured at baseline `713d9685`.
