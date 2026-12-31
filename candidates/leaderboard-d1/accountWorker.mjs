@@ -1,17 +1,23 @@
 // Opt-in local composition. The verifier comes from trusted construction only.
 import { IdentityProviderUnavailable } from '../../src/server/leaderboard/session.ts';
 import { resolveProfile, revoke, validSession } from './identity.mjs';
-import { deleteProfile, setAlias } from './lifecycle.mjs';
+import { resolveStart } from './admission.mjs';
+import { validStartKey } from './issuance.mjs';
+import { deleteProfile, revoked, setAlias } from './lifecycle.mjs';
 import { readRecords } from './personal.mjs';
 import publicWorker from './worker.mjs';
 
+const start = '/leaderboard/account/attempts';
+const recover = start + '/recover';
 const routes = new Map([
+  [start, ['POST']],
+  [recover, ['POST']],
   ['/leaderboard/account/session', ['POST', 'DELETE']],
   ['/leaderboard/account/profile', ['GET', 'PATCH', 'DELETE']],
   ['/leaderboard/account/records', ['GET']],
 ]);
 
-async function aliasBody(request) {
+async function stringBody(request, key) {
   const reader = request.body?.getReader();
   if (!reader) return;
   const bytes = new Uint8Array(1024);
@@ -28,11 +34,11 @@ async function aliasBody(request) {
   }
   try {
     const body = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, size)));
-    if (body && Object.hasOwn(body, 'alias') && Object.keys(body).length === 1 && typeof body.alias === 'string') return body.alias;
+    if (body && Object.hasOwn(body, key) && Object.keys(body).length === 1 && typeof body[key] === 'string') return body[key];
   } catch { /* malformed UTF-8 or JSON */ }
 }
 
-export function accountWorker(verifySession) {
+export function accountWorker(verifySession, admissions = 'closed') {
   if (typeof verifySession !== 'function') return publicWorker;
   return { async fetch(request, env) {
     const url = new URL(request.url);
@@ -52,16 +58,18 @@ export function accountWorker(verifySession) {
       headers.set('Access-Control-Allow-Origin', origin);
     }
     const { method } = request;
+    const starting = url.pathname === start || url.pathname === recover;
     if (method === 'OPTIONS') {
       const wanted = request.headers.get('Access-Control-Request-Method');
+      const json = starting || wanted === 'PATCH';
       const names = request.headers.get('Access-Control-Request-Headers')?.toLowerCase().split(',').map(s => s.trim());
       if (!origin || !methods.includes(wanted) ||
-          names?.some(name => name !== 'authorization' && !(wanted === 'PATCH' && name === 'content-type'))) {
+          names?.some(name => name !== 'authorization' && !(json && name === 'content-type'))) {
         return fail(403, 'preflightDenied');
       }
       headers.set('Vary', 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers');
       headers.set('Access-Control-Allow-Methods', methods.join(', '));
-      headers.set('Access-Control-Allow-Headers', wanted === 'PATCH' ? 'Authorization, Content-Type' : 'Authorization');
+      headers.set('Access-Control-Allow-Headers', json ? 'Authorization, Content-Type' : 'Authorization');
       return send(204);
     }
     if (!methods.includes(method)) {
@@ -92,15 +100,23 @@ export function accountWorker(verifySession) {
         const deletion = await deleteProfile(db, owner, Date.now(), session);
         return deletion ? send(204) : unauthorized();
       }
-      if (method === 'PATCH') {
+      if (starting || method === 'PATCH') {
         if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
           return fail(415, 'jsonRequired');
         }
-        const alias = await aliasBody(request);
-        if (alias === null) return fail(413, 'bodyTooLarge');
-        if (alias === undefined) return fail(400, 'invalidBody');
+        const value = await stringBody(request, starting ? 'startKey' : 'alias');
+        if (value === null) return fail(413, 'bodyTooLarge');
+        if (value === undefined) return fail(400, 'invalidBody');
+        if (starting && !validStartKey(value)) return fail(400, 'invalidStartKey');
         if (!validSession(session)) return unauthorized();
-        const updated = await setAlias(db, owner, alias, Date.now(), session);
+        if (starting) {
+          const result = await resolveStart(db, owner, value, { admissions, recover: url.pathname === recover, session });
+          if (await db.prepare(revoked).bind(session.issuer, session.sessionId).first()) return unauthorized();
+          if (!result.error) return send(200, result);
+          const status = { accountDeleted: 410, notFound: 404, rankedStartNotFound: 404, invalidStartKey: 400 };
+          return fail(status[result.error] ?? 409, result.error);
+        }
+        const updated = await setAlias(db, owner, value, Date.now(), session);
         if (typeof updated === 'string') return fail(400, updated);
         if (updated) return send(200, updated);
         const current = await resolveProfile(db, session, false);
