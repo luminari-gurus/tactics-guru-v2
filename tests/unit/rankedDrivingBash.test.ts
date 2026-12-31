@@ -1,6 +1,6 @@
 import { DRIVING_BASH, DRIVING_BASH_CANDIDATE, scopedDrivingBashProfile } from '../../src/domain/drivingBash';
-import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest';
-import { reduceProductionFeats, decodeProductionFeatReplay, advanceProductionCheckpoint, replayProductionFeats } from '../../src/domain/rankedProductionFeatReplay';
+import { assert, expect, it } from 'vitest';
+import { reduceProductionFeats, decodeProductionFeatReplay, advanceProductionCheckpoint } from '../../src/domain/rankedProductionFeatReplay';
 import { bashPins as pins, magePairPins, mageRayPins, fighterL4Pins, rangerL4Pins, playerFeatPins, type OfferPins } from '../../src/domain/rankedDungeonProductionFeats';
 import { combat, record, full, window } from '../helpers/rankedEarned';
 import { attack, end, move, strike } from '../helpers/partyFloorTwo';
@@ -8,7 +8,7 @@ import { productionBattle, decodeProductionWorld } from '../../src/domain/ranked
 import { BattleSession } from '../../src/app/BattleSession';
 import { rankedOffers } from '../../src/app/rankedDungeonFeatPicker';
 import { actionCommand, ownedAbilities } from '../../src/ui/battleActions';
-import { checkpointLevelFour } from '../helpers/settleLevelFour';
+import { settleLevelFour } from '../helpers/settleLevelFour';
 import { productionRoster } from '../../src/domain/rankedProductionEncounter';
 
 const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -55,68 +55,51 @@ const previous = [playerFeatPins, rangerL4Pins, fighterL4Pins, mageRayPins, mage
 const reload = { type: 'reload' } as const;
 const approach = move(1, 3, 8);
 
-it('offers Driving Bash at six only on the successor and rejects backported picks', () => {
-  const earned = replayProductionFeats(recording(prefix), issued, 3);
-  assert(earned);
-  const fighter = earned.party[0];
-  expect(fighter).toMatchObject({ heroId: 'fighter', xp: 840 });
+// The approach and the two signed claims each replay all fourteen victories.
+// Share the original four 5 s replay budgets across this one complete journey.
+it('earns Driving Bash only on the successor, reloads the push and settles encounter fifteen once', () => {
+  const checkpoint = advanceProductionCheckpoint(null, recording([...inputs, combat([approach, reload])]), issued, 3);
+  assert(checkpoint);
+  const { world } = JSON.parse(checkpoint);
+  const restored = decodeProductionWorld(world, pins);
+  assert(restored?.state.activeBattle);
+  const { state, party } = restored;
+
+  // No XP or picks change on the walk to encounter fifteen. Replay the last
+  // choice against the earned ledger and require the exact saved result.
+  const [chosen, ...others] = party;
+  expect(chosen).toMatchObject({ heroId: 'fighter', xp: 840 });
+  const fighter = { ...chosen, picks: chosen.picks.slice(0, -1) };
   const cards = (policy: OfferPins, hero = fighter) =>
-    rankedOffers([hero], runId, earned.dungeon.revision, policy)[0]?.cards.map(card => card.label);
+    rankedOffers([hero], runId, state.revision, policy)[0]?.cards.map(card => card.label);
   expect(cards(pins, { ...fighter, xp: 839 })).toBeUndefined();
   expect(cards(pins)).toEqual(['Power Attack', 'Total Defense', 'Driving Bash']);
-  const picked = reduceProductionFeats(earned.party, choice);
-  assert(picked);
-  expect(reduceProductionFeats(picked, choice)).toBeNull();
+  expect(reduceProductionFeats([fighter, ...others], choice)).toEqual(party);
+  expect(reduceProductionFeats(party, choice)).toBeNull();
   for (const board of previous) {
     expect(cards(board)).toEqual(board === playerFeatPins || board === rangerL4Pins ? undefined : ['Power Attack', 'Total Defense']);
-    expect(productionRoster(earned.dungeon, picked, board)).toBeNull();
+    expect(productionRoster(state, party, board)).toBeNull();
+    expect(decodeProductionWorld(world, board)).toBeNull();
     const old = { ...issued, rulesetId: board.id };
     expect(decodeProductionFeatReplay(recording(inputs).replace(pins.id, board.id), old, 3)).toBeNull();
     expect(decodeProductionFeatReplay(recording(inputs, board), old, 3)).toBeNull();
   }
-});
 
-describe('earned Driving Bash in encounter fifteen', () => {
-  function bash() {
-    const checkpoint = advanceProductionCheckpoint(null, recording([...inputs, combat([approach, reload])]), issued, 3);
-    assert(checkpoint);
-    const { world } = JSON.parse(checkpoint);
-    for (const board of previous) expect(decodeProductionWorld(world, board)).toBeNull();
-    const restored = decodeProductionWorld(world, pins);
-    assert(restored?.state.activeBattle);
-    const battle = restored.state.activeBattle;
-    const source = productionBattle(restored.state, restored.party, pins);
-    assert(source);
-    expect(scopedDrivingBashProfile(source.catalog)).toBe(DRIVING_BASH);
-    const session = new BattleSession(source.catalog, battle, battle.seed, undefined, false, source.battlefield);
-    expect(ownedAbilities(session).map(ability => ability.id)).toContain(DRIVING_BASH.id);
-    const command = actionCommand(session, DRIVING_BASH.id, { x: 3, y: 7 });
-    assert(command);
-    expect(command).toEqual(attack(1, DRIVING_BASH.id, 4));
-    expect(session.prepare(command)).toMatchObject({ ok: true, kind: 'drivingBash', push: { to: { x: 3, y: 6 } } });
-    const step = session.confirm();
-    assert(step);
-    return { command, after: step.after };
-  }
+  const battle = restored.state.activeBattle;
+  const source = productionBattle(state, party, pins);
+  assert(source);
+  expect(scopedDrivingBashProfile(source.catalog)).toBe(DRIVING_BASH);
+  const session = new BattleSession(source.catalog, battle, battle.seed, undefined, false, source.battlefield);
+  expect(ownedAbilities(session).map(ability => ability.id)).toContain(DRIVING_BASH.id);
+  const command = actionCommand(session, DRIVING_BASH.id, { x: 3, y: 7 });
+  assert(command);
+  expect(command).toEqual(attack(1, DRIVING_BASH.id, 4));
+  expect(session.prepare(command)).toMatchObject({ ok: true, kind: 'drivingBash', push: { to: { x: 3, y: 6 } } });
+  const step = session.confirm();
+  assert(step);
+  expect(step.after.units.find(u => u.id === 4)).toMatchObject({ hp: 14, cell: { x: 3, y: 6 } });
+  expect(step.after.units.find(u => u.id === 1)).toMatchObject({ hasActed: true, cell: { x: 3, y: 8 } });
 
-  let result: ReturnType<typeof bash>;
-  beforeAll(() => { result = bash(); }, 5000);
-  it('pushes without damage and spends the action after reloading the approach', () => {
-    expect(result.after.units.find(u => u.id === 4)).toMatchObject({ hp: 14, cell: { x: 3, y: 6 } });
-    expect(result.after.units.find(u => u.id === 1)).toMatchObject({ hasActed: true, cell: { x: 3, y: 8 } });
-  });
-
-  describe('signed finish', () => {
-    let close: (() => void) | undefined;
-    let complete: ReturnType<typeof checkpointLevelFour>;
-    afterAll(() => close?.());
-    beforeAll(() => {
-      const replay = recording([...inputs, combat([approach, reload, result.command, reload, end(1), end(1), end(1), end(1)])]);
-      complete = checkpointLevelFour(pins, runId, replay, cleanup => { close = cleanup; });
-    }, 5000);
-
-    it('reconstructs the push and settles the fictional defeat exactly once', () => {
-      expect(complete().state.activeBattle).toEqual(result.after);
-    });
-  });
-});
+  const replay = recording([...inputs, combat([approach, reload, command, reload, end(1), end(1), end(1), end(1)])]);
+  expect(settleLevelFour(pins, runId, replay).state.activeBattle).toEqual(step.after);
+}, 20_000);
