@@ -668,7 +668,7 @@ export class PlayerAccount {
     const revision = this.sessionRevision;
     const current = () => this.rankedOwner === owner && this.sessionRevision === revision;
     if (!current()) return false;
-    const ok = await this.transfer.merge(owner, current, this.inventoryRequest);
+    const ok = await this.transfer.merge(owner, current, this.inventoryRequest, () => this.reconcile());
     if (current()) this.failedTransfer = ok ? undefined : owner;
     return ok && current();
   }
