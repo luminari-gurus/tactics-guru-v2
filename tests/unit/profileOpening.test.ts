@@ -147,3 +147,19 @@ it('resumes and verifies a stash larger than an entire replay without trimming g
   resume.accountChanged();
   expect(resume.canBorrow(state, last)).toBe(false);
 });
+
+it('accepts an earlier full v5 opening in an accepted prefix or pending finish, without allowing altered gear', () => {
+  const pieces = Array.from({ length: 65 }, (_, i) => ({ ...gear, instanceId: 'past:reward:' + i }));
+  const issued = { ...attempt, shopOpening: profileOpening({ ...inventory, gear: pieces }) };
+  const take = { type: 'item', choice: { type: 'takeFromStash', gear: pieces[64] } } as const;
+  const fresh = freezeRankedFinish(issued, [take, ...inputs]);
+  assert(fresh.status === 'pending' && fresh.replay);
+  const previous = { ...JSON.parse(fresh.replay), shopOpening: issued.shopOpening };
+  const legacy = JSON.stringify(previous);
+  const history = { admission: issued, balance: { materials: inventory.materials }, commands: [] };
+  expect(verifyRankedDungeonReplay(legacy, issued, issued.playerId).ok).toBe(true);
+  expect(reconcileShopFinish(issued, legacy, history)).toMatchObject({ replay: fresh.replay });
+  const forged = JSON.stringify({ ...previous, shopOpening: profileOpening({ ...inventory, gear: [...pieces].reverse() }) });
+  expect(verifyRankedDungeonReplay(forged, issued, issued.playerId).ok).toBe(false);
+  expect(reconcileShopFinish(issued, forged, history)).toBeNull();
+});
