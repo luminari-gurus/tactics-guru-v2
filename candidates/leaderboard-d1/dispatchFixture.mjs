@@ -16,7 +16,9 @@ export async function fixture(t, pins = rankedDungeonV3, runtime = {}, finishBy 
     await mf?.dispose();
     mf = new Miniflare({
       host: '127.0.0.1', port: 0, modules: true, script: 'export default {}', cf: false, ...runtime,
-      compatibilityDate: '2026-07-01', outboundService: () => new Response(null, { status: 403 }),
+      compatibilityDate: '2026-07-01',
+      outboundService: typeof runtime.outboundService === 'function' ? runtime.outboundService
+        : () => new Response(null, { status: 403 }),
       d1Databases: { DB: 'fictional' }, d1Persist: dir,
     });
     db = await mf.getD1Database('DB');

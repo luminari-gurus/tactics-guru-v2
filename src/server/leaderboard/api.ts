@@ -1,3 +1,6 @@
+import { ACCOUNT_INVENTORY_MAX_CODE_UNITS } from '../../domain/accountInventory';
+import { isMaterialId } from '../../content/craftingMaterials';
+import type { MaterialAmount } from '../../domain/accountInventory';
 import { productionFeatBoard } from '../../domain/rankedDungeonVersions';
 import { submitProductionFeatFinish } from './productionFeatFinish';
 import { timingSafeEqual } from 'node:crypto';
@@ -5,7 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { isRankedDungeonAdmission, rankedIdPattern } from '../../domain/rankedDungeonAdmission';
 import { rankedFinishRejections } from '../../domain/rankedDungeonFinish';
 import { prepareRankedDungeonReplay, rankedDungeonReplayLimits } from '../../domain/rankedDungeonReplay';
-import { hasShape } from '../../domain/validation';
+import { hasShape, isDenseArray } from '../../domain/validation';
 import { rankedDungeonCheckpointLimits } from '../rankedDungeonVerification';
 import type { FinishOutput } from './finishJobs';
 import { normalizeAlias } from './alias';
@@ -86,17 +89,19 @@ async function jsonBody(request: IncomingMessage, response: ServerResponse, key:
 async function accountRequest(request: IncomingMessage, response: ServerResponse, store: LeaderboardStore, options: ApiOptions) {
   const sessionPath = request.url === '/leaderboard/account/session';
   const profilePath = request.url === '/leaderboard/account/profile';
+  const inventory = request.url === '/leaderboard/account/inventory';
   const recordsPath = request.url === '/leaderboard/account/records';
   const startPath = request.url === '/leaderboard/account/attempts';
   const recoverStart = request.url === '/leaderboard/account/attempts/recover';
+  const shop = store.shops && /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})\/shop$/.exec(request.url ?? '');
   const finish = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})\/finish$/.exec(request.url ?? '');
   const attempt = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})$/.exec(request.url ?? '');
-  if (!options.verifySession || (!sessionPath && !profilePath && !recordsPath && !startPath && !recoverStart && !attempt && !finish)) {
+  if (!options.verifySession || (!sessionPath && !profilePath && !inventory && !recordsPath && !startPath && !recoverStart && !attempt && !finish && !shop)) {
     return send(response, 404, { error: 'notFound' });
   }
   if (!allowOrigin(request, response, options)) return;
 
-  const methods = sessionPath ? ['POST', 'DELETE'] : (startPath || recoverStart) ? ['POST'] : finish ? ['GET', 'POST']
+  const methods = sessionPath ? ['POST', 'DELETE'] : (startPath || recoverStart) ? ['POST'] : (finish || shop || inventory) ? ['GET', 'POST']
     : recordsPath ? ['GET'] : profilePath ? ['GET', 'PATCH', 'DELETE'] : ['GET', 'PATCH'];
   const failAdmission = (status: number, error: string) => {
     if (startPath) store.pilot.admission(error);
@@ -109,7 +114,7 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
   if (request.method === 'OPTIONS') {
     const method = request.headers['access-control-request-method'];
     const headers = request.headers['access-control-request-headers']?.toLowerCase().split(',').map(name => name.trim());
-    const json = startPath || recoverStart || (finish && method === 'POST') || method === 'PATCH';
+    const json = startPath || recoverStart || ((finish || shop || inventory) && method === 'POST') || method === 'PATCH';
     if (!request.headers.origin || !method || !methods.includes(method)
       || headers?.some(name => name !== 'authorization' && !(json && name === 'content-type'))) {
       return send(response, 403, { error: 'preflightDenied' });
@@ -152,6 +157,33 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
     if (startPath) store.pilot.admission('notFound');
     return send(response, 404, { error: 'notFound' });
   }
+  if (inventory) {
+    const reply = (result: ReturnType<typeof store.inventories.read>) => {
+      if (result.ok) return send(response, 200, { owner: profile.id, ...result });
+      if (result.reason === 'denied') return authRequired();
+      return send(response, result.reason === 'conflict' ? 409 : result.reason === 'invalid' ? 422 : 503,
+        { error: 'inventory-' + result.reason });
+    };
+    if (request.method === 'GET') return reply(store.inventories.read(profile.id, session));
+    const input = await jsonObject(request, response, ACCOUNT_INVENTORY_MAX_CODE_UNITS * 3 + 1024);
+    if (input === undefined) return;
+    if (store.isSessionRevoked(session) || session.expiresAt <= Date.now()) return authRequired();
+    // The owner field is only a precondition. The authenticated identity chooses the row.
+    if (hasShape(input, ['type', 'owner', 'id', 'snapshot']) && input.type === 'merge' &&
+        input.owner === profile.id && typeof input.id === 'string' && typeof input.snapshot === 'string')
+      return reply(store.inventories.merge(profile.id, session, input.id, input.snapshot));
+    if (hasShape(input, ['type', 'owner', 'transfers']) && input.type === 'resume' && input.owner === profile.id &&
+        isDenseArray(input.transfers, 32) && input.transfers.every(t => hasShape(t, ['id','snapshot']) &&
+          typeof t.id === 'string' && typeof t.snapshot === 'string'))
+      return reply(store.inventories.importGuest(profile.id, session, input.transfers as { id: string; snapshot: string }[]));
+    if (hasShape(input, ['type', 'owner', 'id', 'expected', 'costs']) && input.type === 'spend' &&
+        input.owner === profile.id && typeof input.id === 'string' && typeof input.expected === 'string' &&
+        /^sha256:[a-f0-9]{64}$/.test(input.expected) && isDenseArray(input.costs, 256) && input.costs.every(cost =>
+          hasShape(cost, ['materialId','quantity']) && isMaterialId(cost.materialId) &&
+          typeof cost.quantity === 'number' && Number.isSafeInteger(cost.quantity) && cost.quantity > 0 && cost.quantity <= 99))
+      return reply(store.inventories.spend(profile.id, session, input.id, input.expected, input.costs as MaterialAmount[]));
+    return send(response, 400, { error: 'invalidInventoryCommand' });
+  }
   if (recordsPath) return send(response, 200, store.standings.personal(profile.id));
   if (profilePath && request.method === 'DELETE') {
     const deletion = store.deletePlayer(profile.id);
@@ -182,6 +214,17 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
     store.pilot.admission('issuedOrReplayed');
     return send(response, 200, issued);
   }
+  if (shop && store.shops) {
+    const ledger = store.shops.forSession(session, shop[1]);
+    const history = ledger.recover();
+    if (!history || history.admission.playerId !== profile.id) return send(response, 404, { error: 'notFound' });
+    if (request.method === 'GET') return send(response, 200, history);
+    const text = await jsonText(request, response, rankedDungeonReplayLimits.bytes);
+    if (text === undefined) return;
+    if (store.isSessionRevoked(session) || session.expiresAt <= Date.now()) return unauthorized(response);
+    const result = await ledger.exchange(text);
+    return result.ok ? send(response, 200, result) : send(response, result.reason === 'changed' ? 409 : result.reason === 'unavailable' ? 503 : 422, { error: result.reason });
+  }
   if (finish) {
     const runId = finish[1];
     const owned = store.getAttempt(profile.id, runId);
@@ -197,7 +240,8 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
       ? prepareRankedDungeonReplay(replay, owned, profile.id) : { ok: false, reason: 'unsupportedVersion' } as const;
     const receipt = owned.rulesetId === productionFeatBoard.id
       ? submitProductionFeatFinish(store, profile.id, runId, replay, Date.now())
-      : store.finishes.enqueue(profile.id, runId, replay, prepared.ok ? undefined : prepared.reason);
+      : store.finishes.enqueue(profile.id, runId, replay, prepared.ok ? undefined : prepared.reason, Date.now(),
+        () => store.shops?.forSession(session, runId).acceptsFinish(replay) ?? false);
     if ('error' in receipt) {
       const { error } = receipt;
       store.pilot.submissionFailure(error);

@@ -677,8 +677,8 @@ test('main menu: unavailable storage and failed artwork keep native actions usab
  await expect(layout).toHaveValue('rooms-v1');
  await expect(page.getByRole('dialog')).toContainText('could not save the starting floor layout');
  await page.getByText('Privacy & analytics', {exact:true}).click();
- await expect(page.getByRole('dialog')).toContainText('sends your stable Leaderboard player ID to PostHog');
- await expect(page.getByRole('dialog').locator('[data-telemetry-status]')).toBeVisible();await page.getByRole('checkbox',{name:'Allow anonymous analytics, error reports, and leaderboard access checks',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('could not save your preference');
+ await expect(page.getByRole('dialog')).toContainText('This choice does not affect leaderboard access.');
+ await expect(page.getByRole('dialog').locator('[data-telemetry-status]')).toBeVisible();await page.getByRole('checkbox',{name:'Allow anonymous analytics and error reports',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('could not save your preference');
  await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
  const newGame=page.getByRole('button',{name:'New Game',exact:true});
  if(isMobile)await newGame.tap();else await newGame.click();
@@ -936,6 +936,12 @@ test('main menu: independent audio choices persist without loading music before 
  const voice = page.locator('#dungeon-screen audio');
  await expect(voice).toHaveJSProperty('paused',false);
  const src = await voice.getAttribute('src');
+ await expect(voice).toHaveJSProperty('loop',true);
+ // Native WebKit playback can bypass request events. Include the actual media
+ // source and reject additional track URLs, allowing repeated byte ranges.
+ const current = await voice.evaluate(node => (node as HTMLAudioElement).currentSrc);
+ expect([...new Set([current, ...requests])]).toEqual([new URL(src!, page.url()).href]);
+ expect(await voice.evaluate(node => (node as HTMLAudioElement).duration)).toBeGreaterThan(55);
  await activate(page.locator('#dungeon-recovery'));
  await expect(page.getByRole('dialog')).toBeVisible();
  await expect(voice).toHaveJSProperty('paused',true);

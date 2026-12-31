@@ -2,6 +2,7 @@ import { encounterCandidates, sizedFallbackCells, type GeneratedMap } from '../m
 import { hashJson } from './contentIdentity';
 import { VAULT_DUNGEON_SLOT } from './dungeonEncounters';
 import { movableExploration, neighbors, visit, EXPLORATION_VERSION, type EncounterPoi, type Exploration } from './exploration';
+import { MATERIAL_SHOP } from './materialTrade';
 import { nextUint32, seedRng } from './rng';
 
 // A player step and an enemy wander step can remove two tiles of separation.
@@ -126,4 +127,15 @@ export function freshSafeExploration(seed: number, spawn: number, map: Generated
   const pois = safeEncounterPois(seed, spawn, map, encounterCount).map(poi => ({ ...poi }));
   return movableExploration(visit({ version: EXPLORATION_VERSION, pois, revealed: [], visited: [] }, spawn, map),
     seed, 0, 'ready');
+}
+
+/** Stable after combat or harvesting. Only initial positions and fixed sites reserve cells. */
+export function planShop(map: GeneratedMap, upstairs: number, reserved: ReadonlySet<number>): number | null {
+  const distances = pathDistances(map, upstairs);
+  const candidates: number[] = [];
+  for (let cell = 0; cell < distances.length; cell++)
+    if (distances[cell] > 0 && !reserved.has(cell)) candidates.push(cell);
+  if (!candidates.length) return null;
+  const seed = Number.parseInt(hashJson({ policy: MATERIAL_SHOP, seed: map.seed }).slice(-8), 16);
+  return candidates[Math.floor(nextUint32(seedRng(seed)).value * candidates.length / 2 ** 32)];
 }

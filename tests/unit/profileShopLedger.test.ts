@@ -1,0 +1,224 @@
+import { reconcileShopFinish } from '../../src/persistence/rankedShopClient';
+import { expect, it, assert } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { LeaderboardStore } from '../../src/server/leaderboard/store';
+import { transaction } from '../../src/server/leaderboard/migrations';
+import { createProfileShopStore, installProfileShopLedger, pinShopOpening, profileShopLedger } from '../../src/server/leaderboard/profileShopLedger';
+import { encodeAccountInventory } from '../../src/domain/accountInventory';
+import { ProfileInventories, storedInventory } from '../../src/server/leaderboard/profileInventories';
+import { rankedDungeonV4, rankedDungeonV5 } from '../../src/domain/rankedDungeonVersions';
+import { freshRankedDungeon, stepDungeon } from '../../src/domain/dungeon';
+import { planRankedPickup, type RankedTrade } from '../../src/domain/rankedShop';
+import { freezeRankedFinish, rankedShopRequest, type CapturedInput } from '../../src/persistence/rankedFinishOutbox';
+import { verifyRankedDungeonReplay } from '../../src/domain/rankedDungeonReplay';
+
+const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const session = { issuer: 'https://issuer.invalid/auth/v1', subject: 'one', sessionId: 'fictional', expiresAt: 1000 };
+const sale: RankedTrade = { type: 'trade', quote: { side: 'sell', materialId: 'material:arcane-dust', revision: 11, owned: 2 } };
+const walk = { type: 'walk', destination: 62 } as const;
+const now = () => 25;
+
+function setup(path: string, ruleset: typeof rankedDungeonV4 | typeof rankedDungeonV5 = rankedDungeonV4, seed = 7) {
+  const store = new LeaderboardStore(path);
+  const owner = store.ensurePlayer(session.issuer, session.subject)!;
+  store.ensurePlayer(session.issuer, 'other');
+  store.publishRuleset({ ...ruleset, opensAt: 1, closesAt: 20, finishBy: 30 });
+  store.close();
+  const db = new DatabaseSync(path);
+  try {
+    installProfileShopLedger(db);
+    const envelope = encodeAccountInventory({ dungeons: [], wallet: { silver: 8, revision: 11 },
+      materials: [{ materialId: 'material:arcane-dust', quantity: 2 }] });
+    db.prepare('INSERT INTO profile_inventories VALUES (?, ?)').run(owner, envelope);
+    transaction(db, () => {
+      db.prepare("INSERT INTO ranked_attempts VALUES (?, ?, 'fixture', ?, ?, 'open', 10, 'Iris')").run(runId, owner, ruleset.id, seed);
+      pinShopOpening(db, runId);
+    });
+  } finally { db.close(); }
+}
+
+it('recovers the accepted prefix after a lost response and SQLite restart and rejects divergent histories', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'shop-recovery-'));
+  const path = join(directory, 'board.sqlite');
+  let db: DatabaseSync | undefined;
+  try {
+    setup(path);
+    db = new DatabaseSync(path);
+    const first = profileShopLedger(db, session, runId, now);
+    const issued = first.recover()!.admission;
+    const text = rankedShopRequest(issued, [walk], sale)!;
+    expect(profileShopLedger(db, { ...session, subject: 'other' }, runId, now).recover()).toBeNull();
+    expect(profileShopLedger(db, session, runId, () => 30).recover()).toBeNull();
+    // Abort after the debit. Both profile and receipt must roll back.
+    db.exec("CREATE TRIGGER fail_receipt BEFORE UPDATE ON ranked_shop_journals BEGIN SELECT RAISE(ABORT, 'interrupt'); END");
+    expect((await first.exchange(text)).ok).toBe(false);
+    expect(first.recover()).toMatchObject({ commands: [], balance: { wallet: { silver: 8, revision: 11 } } });
+    db.exec('DROP TRIGGER fail_receipt');
+    await first.exchange(text); // response discarded
+    db.close();
+    db = new DatabaseSync(path);
+    const resumed = profileShopLedger(db, session, runId, now);
+    const receipt = resumed.recover()!;
+    expect(receipt.balance.wallet).toEqual({ silver: 12, revision: 12 });
+    expect((await resumed.exchange(text)).ok).toBe(false);
+    const accepted = receipt.commands;
+    expect(accepted).toEqual([walk, sale]);
+    const buy: RankedTrade = { type: 'trade', quote: { ...sale.quote, side: 'buy', revision: 12, owned: 1 } };
+    expect((await resumed.exchange(rankedShopRequest(issued, [walk], buy)!)).ok).toBe(false);
+    expect((await resumed.exchange(rankedShopRequest(issued, accepted, buy)!)).ok).toBe(true);
+    const tail: CapturedInput[] = [
+      ...[63,64,65,85,105,125,145,165,164,163].map(destination => ({ type: 'walk' as const, destination })),
+      ...[3,2,1,3,2,1,3,2,1,1].map(unitId => ({ type: 'combat' as const, decision: { type: 'endTurn' as const, unitId } })),
+    ];
+    const truncated = freezeRankedFinish(issued, [...accepted, ...tail]);
+    assert(truncated.status === 'pending' && truncated.replay);
+    expect(resumed.acceptsFinish(truncated.replay)).toBe(false);
+    const finish = freezeRankedFinish(issued, [...resumed.recover()!.commands, ...tail]);
+    assert(finish.status === 'pending' && finish.replay);
+    expect(resumed.acceptsFinish(finish.replay)).toBe(true);
+    // The browser owns gameplay input. Only the server supplies committed trades.
+    const local = freezeRankedFinish(issued, [walk, ...tail]);
+    assert(local.status === 'pending' && local.replay);
+    expect(reconcileShopFinish(issued, local.replay, resumed.recover())).toMatchObject({ status: 'pending', replay: finish.replay });
+    const fork = freezeRankedFinish(issued, [{ ...walk, destination: 43 }, ...tail]);
+    assert(fork.status === 'pending' && fork.replay);
+    expect(reconcileShopFinish(issued, fork.replay, resumed.recover())).toBeNull();
+    expect(reconcileShopFinish(issued, local.replay, { ...resumed.recover(), admission: { ...issued, playerId: 'other' } })).toBeNull();
+    const result = verifyRankedDungeonReplay(finish.replay, issued, issued.playerId);
+    assert(result.ok);
+    expect(result.shopBalance).toEqual(resumed.recover()!.balance);
+    expect(result.shopBalance?.wallet).toEqual({ silver: 4, revision: 13 });
+    db.prepare('INSERT INTO revoked_provider_sessions VALUES (?, ?)').run(session.issuer, session.sessionId);
+    expect(resumed.recover()).toBeNull();
+    const admin = new LeaderboardStore(path);
+    try { admin.deletePlayer(issued.playerId); } finally { admin.close(); }
+    expect(db.prepare('SELECT * FROM profile_inventories').all()).toHaveLength(0);
+    expect(db.prepare('SELECT * FROM ranked_shop_journals').all()).toHaveLength(0);
+  } finally {
+    if (db?.isOpen) db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('credits a pickup once when its reply is lost, and never through a finish', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'shop-pickup-')), path = join(directory, 'board.sqlite');
+  let db: DatabaseSync | undefined;
+  try {
+    setup(path, rankedDungeonV5, 57);
+    db = new DatabaseSync(path);
+    const shop = profileShopLedger(db, session, runId, now), { admission: issued, balance } = shop.recover()!, { playerId } = issued;
+    const onto = { type: 'walk', destination: 35 } as const, before = storedInventory(db, playerId);
+    const stepped = stepDungeon(freshRankedDungeon(runId, 57, rankedDungeonV5), { id: runId, depth: 1, revision: 0, destination: onto.destination });
+    assert(stepped.ok);
+    const { action, after } = planRankedPickup(stepped.state, balance)!, text = rankedShopRequest(issued, [onto], action)!;
+    const early = freezeRankedFinish(issued, [onto, action]);
+    assert(early.status === 'pending' && early.replay);
+    expect(shop.acceptsFinish(early.replay)).toBe(false);
+    // Abort after the credit. Both profile and receipt must roll back.
+    db.exec("CREATE TRIGGER fail_receipt BEFORE UPDATE ON ranked_shop_journals BEGIN SELECT RAISE(ABORT, 'interrupt'); END");
+    expect((await shop.exchange(text)).ok).toBe(false);
+    expect(storedInventory(db, playerId)).toEqual(before);
+    db.exec('DROP TRIGGER fail_receipt');
+    // Items that reached the profile after the run began are never overwritten by the run's own total.
+    const store = db.prepare('UPDATE profile_inventories SET envelope = ? WHERE player_id = ?');
+    const grown = { ...before, materials: [{ materialId: 'material:arcane-dust', quantity: 9 }] } as const;
+    store.run(encodeAccountInventory(grown), playerId);
+    expect((await shop.exchange(text)).ok).toBe(false);
+    expect(storedInventory(db, playerId)).toEqual(grown);
+    store.run(encodeAccountInventory(before), playerId);
+    await shop.exchange(text); // response discarded
+    db.close();
+    db = new DatabaseSync(path);
+    const resumed = profileShopLedger(db, session, runId, now);
+    expect(resumed.recover()).toMatchObject({ commands: [onto, action], balance: after });
+    expect(storedInventory(db, playerId)).toEqual({ ...before, materials: after.materials });
+    for (const again of [text, rankedShopRequest(issued, [onto, action], action)!]) expect((await resumed.exchange(again)).ok).toBe(false);
+    expect(storedInventory(db, playerId)).toEqual({ ...before, materials: after.materials });
+    // A device that never saw the reply finishes without the pickup. The server's own record restores it.
+    const local = freezeRankedFinish(issued, [onto]);
+    assert(local.status === 'pending' && local.replay);
+    expect(resumed.acceptsFinish(local.replay)).toBe(false);
+    const merged = reconcileShopFinish(issued, local.replay, resumed.recover());
+    assert(merged?.status === 'pending' && merged.replay);
+    expect(resumed.acceptsFinish(merged.replay)).toBe(true);
+  } finally {
+    if (db?.isOpen) db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('keeps an import made during an open run and refuses later trades instead of overwriting it', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'shop-import-'));
+  const path = join(directory, 'board.sqlite');
+  let db: DatabaseSync | undefined;
+  try {
+    setup(path);
+    db = new DatabaseSync(path);
+    const shop = profileShopLedger(db, session, runId, now), issued = shop.recover()!.admission, { playerId } = issued;
+    expect((await shop.exchange(rankedShopRequest(issued, [walk], sale)!)).ok).toBe(true);
+    const guest = encodeAccountInventory({ dungeons: [], wallet: { silver: 7, revision: 1 },
+      materials: [{ materialId: 'material:arcane-dust', quantity: 5 }] })!;
+    const merged = new ProfileInventories(db).merge(playerId, { ...session, sessionId: 'phone', expiresAt: Date.now() + 60_000 },
+      'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee', guest);
+    expect(merged.ok).toBe(true);
+    const after = storedInventory(db, playerId), history = shop.recover()!.commands;
+    expect(after).toMatchObject({ materials: [{ quantity: 6 }], wallet: { silver: 19, revision: 13 } });
+    // Neither the run's own balance nor the live one can be traded against now.
+    for (const quote of [{ ...sale.quote, revision: 12, owned: 1 }, { ...sale.quote, revision: 13, owned: 6 }]) {
+      const request = rankedShopRequest(issued, history, { type: 'trade', quote });
+      if (request) expect((await shop.exchange(request)).ok).toBe(false);
+    }
+    expect(storedInventory(db, playerId)).toEqual(after);
+    expect(shop.recover()!.commands).toEqual(history);
+  } finally {
+    if (db?.isOpen) db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('clears stale and retired prefixes without losing the pinned owner snapshot', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'shop-expiry-'));
+  const path = join(dir, 'board.sqlite');
+  setup(path);
+  const db = new DatabaseSync(path);
+  try {
+    const shops = createProfileShopStore(db);
+    const opening = shops.opening(runId);
+    const put = () => db.prepare("UPDATE ranked_shop_journals SET accepted_prefix = 'evidence' WHERE run_id = ?").run(runId);
+    const read = () => db.prepare('SELECT accepted_prefix FROM ranked_shop_journals WHERE run_id = ?').get(runId)?.accepted_prefix;
+    put();
+    shops.expire(29);
+    expect(read()).toBe('evidence');
+    shops.expire(30);
+    expect(read()).toBeNull();
+    put();
+    db.prepare("UPDATE ranked_attempts SET status = 'abandoned' WHERE run_id = ?").run(runId);
+    expect(read()).toBeNull();
+    expect(shops.opening(runId)).toEqual(opening);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('leaves the balance and history alone when the verifier fails, then accepts the same trade', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'shop-verifier-'));
+  const path = join(directory, 'board.sqlite');
+  let db: DatabaseSync | undefined;
+  try {
+    setup(path);
+    db = new DatabaseSync(path);
+    const failing = profileShopLedger(db, session, runId, now, async () => { throw Error('Trade verification timed out'); });
+    const before = failing.recover()!, text = rankedShopRequest(before.admission, [walk], sale)!;
+    expect(await failing.exchange(text)).toEqual({ ok: false, reason: 'unavailable' });
+    expect(failing.recover()).toEqual(before);
+    const working = profileShopLedger(db, session, runId, now);
+    expect(await working.exchange(text)).toMatchObject({ ok: true, balance: { wallet: { silver: 12, revision: 12 } } });
+  } finally {
+    db?.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

@@ -76,7 +76,6 @@ async function signIn(page: Page, alias: string | null) {
     const request = route.request(), url = new URL(request.url());
     const reply = (json: unknown, status = 200) => route.fulfill({ status, headers, json });
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    if (url.pathname.startsWith('/flags')) return reply({ flags: { 'global-leaderboard': { enabled: true } } });
     if (url.pathname === '/leaderboard/account/session') return reply({ id: owner, alias });
     if (url.pathname === '/leaderboard/account/profile') return reply({ error: 'aliasTaken' }, 409);
     if (url.pathname === '/leaderboard/standings') return reply(standings);

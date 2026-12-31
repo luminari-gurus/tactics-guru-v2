@@ -3,38 +3,15 @@ import { decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, 
 import type { AppEntry } from '../app/routes';
 import type { RunStorageAccess, RunStorageProvider } from './runStorage';
 
-/**
- * Account-level crafting storage (#889). Callers only see this interface, so the signed-in
- * leaderboard-profile provider (#899) can be added without changing them. Async because that
- * provider is network-backed.
- */
-export type AccountStorageSource = 'local' | 'isolated' | 'profile';
-export type AccountLoad = { readonly ok: true; readonly inventory: AccountInventory; readonly from: 'primary' | 'backup' | 'empty' | 'profile' }
-  | { readonly ok: false; readonly reason: 'unavailable' | 'recoveryRequired' };
-export type AccountWrite = { readonly ok: true }
-  | { readonly ok: false; readonly reason: 'unavailable' | 'recoveryRequired' | 'invalid' | 'changed' | 'uncertain' };
-export interface AccountStorage {
-  readonly source: AccountStorageSource;
-  load(): Promise<AccountLoad>;
-  /** Read-modify-write under the provider's lock. `update` must be pure; returning the same value writes nothing.
-   * An uncertain result may have committed: reload and reconcile before retrying a non-idempotent update. */
-  mutate(update: (inventory: AccountInventory) => AccountInventory): Promise<AccountWrite>;
-  /** After `recoveryRequired`: what is stored, and what replacing it would leave. Null when nothing can be read. */
-  review(): Promise<AccountReview | null>;
-  /** Replace the main copy that was reviewed with the valid backup, or with an empty account when there is none. */
-  recover(reviewed: AccountReview): Promise<AccountWrite>;
-}
-export interface AccountReview {
-  readonly primary: string | null;
-  readonly backup: string | null;
-  /** `none` when another version of the game wrote a copy: it may be newer, so it must not be replaced. */
-  readonly replacement: 'backup' | 'empty' | 'none';
-}
+import type { AccountLoad, AccountReview, AccountStorage, AccountStorageSource, AccountWrite } from '../domain/accountStorageContract';
+export type { AccountLoad, AccountReview, AccountStorage, AccountStorageSource, AccountWrite } from '../domain/accountStorageContract';
 
 export const ACCOUNT_INVENTORY_KEYS = {
   primary: 'tactics-guru:account:inventory:primary:v1',
   backup: 'tactics-guru:account:inventory:backup:v1',
 } as const;
+export const GUEST_TRANSFER_KEY = 'tactics-guru:account:inventory:transfer:v1';
+
 type AccountResult = AccountWrite | AccountLoad | AccountReview | null;
 export type AccountLock = (action: () => AccountResult) => Promise<AccountResult>;
 
@@ -80,6 +57,7 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
     try {
       return await lock(() => {
         const storage = provider();
+        if (source === 'local' && storage?.getItem(GUEST_TRANSFER_KEY) != null) return { ok: false, reason: 'unavailable' };
         return storage ? action(storage) : { ok:false, reason:'unavailable' };
       }) as T;
     } catch { return { ok: false, reason: 'unavailable' } as T; }
@@ -150,14 +128,14 @@ export function createIsolatedAccountStorage(seed: AccountInventory = emptyAccou
   });
   const text = encodeAccountInventory(seed);
   if (text === null) throw new RangeError('Invalid account inventory seed');
-  if (seed.materials.length || seed.dungeons.length || seed.gear) bytes.set(ACCOUNT_INVENTORY_KEYS.primary, text);
+  if (seed.materials.length || seed.dungeons.length || seed.gear || seed.wallet || seed.progress) bytes.set(ACCOUNT_INVENTORY_KEYS.primary, text);
   return { storage: createAccountStorage('isolated', () => access, queueLock()), inspectBytes: () => new Map(bytes) };
 }
 
 export interface AccountStorageFactories {
   readonly local: () => AccountStorage;
-  /** Leaderboard-profile provider (#899). Until it exists, signed-in sessions get no account storage. */
-  readonly profile?: () => AccountStorage;
+  /** An unavailable session has no writable provider. */
+  readonly profile?: () => AccountStorage | null;
 }
 /**
  * Non-persistent entries (`/map`, `/battle`, `/run`, `/dungeon`, the menu) never construct either provider.

@@ -7,7 +7,7 @@ import { classGearCatalog, HEALING_DRAUGHT_ID } from '../content/items';
 import { dungeonContent } from '../content/dungeon';
 import { lessonCatalog } from '../content/lessons';
 import { blessingCatalog, type BlessingDef } from '../content/blessings';
-import { canDisarmTraps, discoveredSites, trapsInReach, availableBlessings, availableLessons, dungeonBoundary, projectDungeonHeroes, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
+import { atShop, canDisarmTraps, discoveredSites, trapsInReach, availableBlessings, availableLessons, dungeonBoundary, projectDungeonHeroes, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
 import type { DungeonSession } from '../app/DungeonSession';
 import { otherModeHref } from '../app/routes';
 import { EQUIPMENT_SLOTS, ITEM_BOUNDS, type ItemDef } from '../content/itemTypes';
@@ -47,14 +47,15 @@ function portrait(name: string, src: string | undefined, size: number) {
 }
 
 export type DungeonPresentationSession = Pick<DungeonSession, 'explorationStatus' | 'snapshot' | 'ownsRanked' | 'lootStatus' | 'dispatch'> & {
+  readonly hasRankedShop?: boolean;
   /** Only supplied by an opt-in host's validated resting roster. */
   passiveFeats?(heroId: HeroId): readonly string[];
   describeProgression?(hero: ProgressHero): string;
 };
 export type DungeonPresentationMap = Pick<DungeonMap, 'root' | 'controlsRoot' | 'render' | 'fitPendingViewport'>;
 type DungeonPresentationActions =
-  | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never; materials?: never; stash?: never }
-  | { inspectOnly?: false; tutorial?: boolean; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void; materials?: (button: HTMLButtonElement) => void;
+  | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never; materials?: never; shop?: never; stash?: never }
+  | { inspectOnly?: false; tutorial?: boolean; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void; materials?: (button: HTMLButtonElement) => void; shop?: (button: HTMLButtonElement) => void;
       /** Everything in the account stash, including gear this dungeon already holds. */
       stash?: readonly KeptGear[] };
 // Derive the next lesson from the saved world, including automatic pickup and reload.
@@ -196,7 +197,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     {id:'dungeon-item-cancel',label:'Cancel',run:()=>root.querySelector<HTMLElement>('h1')?.focus()},
   ]);
 
-  mapView.render(s,floorMap(floor.descriptor, cache),session.lootStatus);
+  mapView.render(s,floorMap(floor.descriptor, cache),session.lootStatus,session.hasRankedShop);
   const canEnter=s.phase==='ready'&&floor.exploration.pois.some(p=>!clearedDungeonSlots(floor).includes(p.encounterSlot)&&floor.position===poiCell(p, floor.descriptor.size ?? 20));
   if(canEnter&&actions.start)sidebar.prepend(button('Enter encounter',actions.start,false,'dungeon-start-encounter'));
   const { catalog } = dungeonContent, items = classGearCatalog;
@@ -296,6 +297,11 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   }
   sidebar.append(party);
   partyPresentations.set(sidebar,{key:partyKey,node:party,featEntry});
+  }
+  if ((s.shops || session.hasRankedShop) && actions.shop && atShop(s)) {
+    const merchant = button('Trade at shop', actions.shop, false, 'dungeon-shop');
+    merchant.setAttribute('aria-haspopup', 'dialog');
+    sidebar.prepend(merchant);
   }
   if (floor.sites && !actions.inspectOnly && s.phase === 'ready') {
     const known = new Map<ExplorationSite['status'], number>();

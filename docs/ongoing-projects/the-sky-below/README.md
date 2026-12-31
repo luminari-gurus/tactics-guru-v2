@@ -1,12 +1,12 @@
 # The Sky Below
 
-**Start with the [cleanup plan](cleanup-plan.md)** · [Implementation handoff](progress.md) · [Original artwork and prompts](art-notes.md)
+**[Play the combined preview](https://6cf785c7.tactics-guru-v2.pages.dev/)** · [Review order and handoff](progress.md) · [Plan](cleanup-plan.md) · [Original artwork and prompts](art-notes.md)
 
 This page is the art direction from 30 December 2026. The cleanup plan supersedes its rollout sequence. The goal is one design throughout ordinary play.
 
 *The bridge you can barely see from the title screen is the ground beneath your boots in battle.*
 
-[Historical Forest Ruins preview](https://9119454e.tactics-guru-v2.pages.dev/?scene=battle&sky=1) · [Original measurements](review.md)
+[Current frame evidence](evidence/ordinary/README.md) · [Original study](review.md)
 
 For the original concepts, open [the three visual studies](plates.html) locally, switch between Title, Exploration and Battle, then try Hide interface or Grayscale. In Exploration, Grid study reveals the structure under the drawing.
 

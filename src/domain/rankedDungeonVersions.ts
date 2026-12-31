@@ -60,6 +60,21 @@ export const rankedDungeonV3 = {
   gathering: 'gathering-v1',
 } as const;
 
+/** Replay-only until a profile issuer can bind the opening inventory. No public admission or publication. */
+export const rankedDungeonV4 = Object.freeze({
+  ...rankedDungeonV3, id: 'ranked-dungeon-v4', replayVersion: 4,
+} as const);
+
+/** The v3 material contract plus v4 trades and an immutable profile projection.
+ * Existing v3/v4 attempts must keep their exact original readers. */
+export const rankedDungeonV5 = Object.freeze({
+  ...rankedDungeonV4, id: 'ranked-dungeon-v5', replayVersion: 5,
+} as const);
+
+export function rankedShopRuleset(id: unknown) {
+  return id === rankedDungeonV5.id ? rankedDungeonV5 : id === rankedDungeonV4.id ? rankedDungeonV4 : undefined;
+}
+
 export type RankedDungeonRulesetPins = typeof rankedDungeonV1 | typeof rankedDungeonV2 | typeof rankedDungeonV3;
 
 export function rankedDungeonRuleset(id: unknown): RankedDungeonRulesetPins | undefined {

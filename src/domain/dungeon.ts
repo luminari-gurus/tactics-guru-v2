@@ -1,8 +1,10 @@
+import { rankedDungeonV5 } from './rankedDungeonVersions';
 import { generatedBattlefieldMapId } from '../content/battlefieldTypes';
 import { awardHero, progressHero, projectClassStats, readProgressHero } from './progression';
 import { HERO_PROGRESSION } from '../content/progression';
 import { freshArrivalExploration, freshExploration, readExploration, movableExploration, visit, poiCell, neighbors, type Exploration } from './exploration';
-import { freshSafeExploration, safeEncounterPois, vaultFloorGeometry } from './dungeonSpawn';
+import { MATERIAL_SHOP } from './materialTrade';
+import { planShop, freshSafeExploration, safeEncounterPois, vaultFloorGeometry } from './dungeonSpawn';
 import { HERO_IDS } from '../content/constants';
 import { dungeonContent, DUNGEON_TEMPLATE } from '../content/dungeon';
 import type { ContentCatalog, HeroId, MapId, MapRecord } from '../content/types';
@@ -90,6 +92,8 @@ export interface DungeonState {
   readonly gathering?: typeof DUNGEON_GATHERING;
   /** Requires `gathering`. Every owned equipment instance then carries a rarity, and the party can use gear from the account stash. */
   readonly gearRarity?: typeof DUNGEON_GEAR_RARITY;
+  /** A v5 world can borrow only from the profile frozen by its issuer. */
+  readonly profileStash?: typeof rankedDungeonV5.id;
   /** Tactics learned from cleared encounters (#641). Absent when the dungeon has no lessons. */
   readonly lessons?: readonly DungeonLesson[];
   /** Drops depend on the kind of encounter beaten (#174). Absent when every kind shares the same odds. */
@@ -102,6 +106,8 @@ export interface DungeonState {
   readonly explorationSites?: typeof EXPLORATION_SITES;
   /** Heroes gain accuracy and Will with their class level (#185). Absent when only HP grows. */
   readonly classStats?: typeof DUNGEON_CLASS_STATS;
+  /** Local shop policy. Ranked shops are authorized separately by the issued ruleset. */
+  readonly shops?: typeof MATERIAL_SHOP;
   readonly encounterPolicy: DungeonEncounterPolicy;
   readonly id: string; readonly seed: number; readonly revision: number; readonly depth: number;
   readonly floors: readonly DungeonFloor[]; readonly party: readonly RunHero[]; readonly ownership: ItemOwnership;
@@ -117,7 +123,7 @@ const fail = (reason: string): DungeonResult => ({ ok: false, reason });
 /** Versions of the rules only ordinary local dungeons use, or null. They need the current victory
  * recovery, so ranked and feat dungeons never read them. */
 const LOCAL_RULES = { lessons: DUNGEON_LESSONS, lootTiers: DUNGEON_LOOT_TIERS, blessings: DUNGEON_BLESSINGS, classGear: DUNGEON_CLASS_GEAR,
-  explorationSites: EXPLORATION_SITES, classStats: DUNGEON_CLASS_STATS } as const;
+  explorationSites: EXPLORATION_SITES, classStats: DUNGEON_CLASS_STATS, shops: MATERIAL_SHOP } as const;
 export function localDungeonRules(s: Pick<DungeonState, keyof typeof LOCAL_RULES>): Partial<typeof LOCAL_RULES> | null {
   const rules = Object.entries(LOCAL_RULES).filter(([field]) => s[field as keyof typeof LOCAL_RULES]);
   return rules.length ? Object.fromEntries(rules) : null;
@@ -269,7 +275,7 @@ export function freshDungeon(id: string, seed: number, encounterPolicy: DungeonE
 }
 
 /** The initial state of a ranked attempt under its pinned ruleset; replay and the client share it. */
-export function freshRankedDungeon(id: string, seed: number, ruleset: { readonly encounterPolicy: DungeonEncounterPolicy;
+export function freshRankedDungeon(id: string, seed: number, ruleset: { readonly id?: string; readonly encounterPolicy: DungeonEncounterPolicy;
   readonly materialLoot?: typeof DUNGEON_MATERIAL_LOOT; readonly gathering?: typeof DUNGEON_GATHERING }): DungeonState {
   const ranked = createDungeon(id, seed, ruleset.encounterPolicy, true);
   if (!ruleset.materialLoot) {
@@ -279,7 +285,9 @@ export function freshRankedDungeon(id: string, seed: number, ruleset: { readonly
   const crafting = { ...ranked, materialLoot: ruleset.materialLoot };
   if (!ruleset.gathering) return crafting;
   if (!supportsOptionalVault(ruleset.encounterPolicy)) throw new RangeError('Gathering requires a vault-capable policy');
-  return withMaterials(ranked);
+  const gathering = withMaterials(ranked);
+  return ruleset.id === rankedDungeonV5.id
+    ? { ...gathering, gearRarity: DUNGEON_GEAR_RARITY, profileStash: rankedDungeonV5.id } : gathering;
 }
 /** Crafting materials and gathering nodes for a new dungeon. Add any exploration sites first. */
 export const withMaterials = (s: DungeonState): DungeonState => ({ ...s, materialLoot: DUNGEON_MATERIAL_LOOT, gathering: DUNGEON_GATHERING,
@@ -319,6 +327,22 @@ function placementGround(descriptor: FloorDescriptor) {
   const map = floorMap(descriptor);
   const encounters = safeEncounterPois(descriptor.seed, descriptor.upstairs, map, descriptor.encounters.length);
   return { cells: map.cells, reserved: new Set([descriptor.upstairs, descriptor.downstairs, ...encounters.map(poi => poiCell(poi, map.width))]) };
+}
+const shopLocations = new WeakMap<FloorDescriptor, { reservations: string; cell: number | null }>();
+/** Shared placement for local games and versioned replay. No mutable positions or quantities enter the draw. */
+export function shopLocation(floor: DungeonFloor): number | null {
+  const fixed = [...floor.sites ?? [], ...floor.nodes ?? []].map(site => site.cell);
+  const reservations = fixed.join(',');
+  const cached = shopLocations.get(floor.descriptor);
+  if (cached?.reservations === reservations) return cached.cell;
+  const { reserved } = placementGround(floor.descriptor);
+  for (const cell of fixed) reserved.add(cell);
+  const cell = planShop(floorMap(floor.descriptor), floor.descriptor.upstairs, reserved);
+  shopLocations.set(floor.descriptor, { reservations, cell });
+  return cell;
+}
+export function atShop(state: DungeonState): boolean {
+  return state.phase === 'ready' && currentFloor(state).position === shopLocation(currentFloor(state));
 }
 const freshSites = (id: string, seed: number, descriptor: FloorDescriptor) => ({ scouted: false,
   sites: planExplorationSites({ id, seed, depth: descriptor.depth, ...placementGround(descriptor) }) });
@@ -512,17 +536,21 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
   const recovery = typeof input === 'object' && input !== null && Object.hasOwn(input, 'victoryRecovery');
   const materialLoot = typeof input === 'object' && input !== null && Object.hasOwn(input, 'materialLoot');
   const gathering = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gathering');
+  const profile = typeof input === 'object' && input !== null && Object.hasOwn(input, 'profileStash');
   const gearRarity = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gearRarity');
   // Presence only. Each rule's own value is checked below.
   const rules = typeof input === 'object' && input !== null ? localDungeonRules(input as DungeonState) : null;
   if (!hasShape(input, ['id','seed','revision','depth','floors','party','ownership','phase','offer','activeBattle','battlefield', 'encounterPolicy',
     ...(tracked ? ['stats'] : []), ...(entered ? ['encounterEntry'] : []), ...(recovery ? ['victoryRecovery'] : []), ...(materialLoot ? ['materialLoot'] : []),
-    ...(gathering ? ['gathering'] : []), ...(gearRarity ? ['gearRarity'] : []), ...Object.keys(rules ?? {})]) ||
+    ...(gathering ? ['gathering'] : []), ...(gearRarity ? ['gearRarity'] : []), ...(profile ? ['profileStash'] : []), ...Object.keys(rules ?? {})]) ||
     rules?.lootTiers && input.lootTiers !== DUNGEON_LOOT_TIERS || rules?.classGear && input.classGear !== DUNGEON_CLASS_GEAR ||
     rules?.classStats && input.classStats !== DUNGEON_CLASS_STATS ||
+    rules?.shops && (input.shops !== MATERIAL_SHOP || !gathering) ||
     rules?.explorationSites && (input.explorationSites !== EXPLORATION_SITES || !supportsOptionalVault(input.encounterPolicy as DungeonEncounterPolicy)) ||
     rules && (input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY || !isSeededEncounterPolicy(input.encounterPolicy)) ||
-    gearRarity && (input.gearRarity !== DUNGEON_GEAR_RARITY || !gathering || !recovery) ||
+    profile && (input.profileStash !== rankedDungeonV5.id || input.encounterPolicy !== rankedDungeonV5.encounterPolicy ||
+      !tracked || !gearRarity || recovery || !!rules) ||
+    gearRarity && (input.gearRarity !== DUNGEON_GEAR_RARITY || !gathering || (!recovery && !profile)) ||
     gathering && (input.gathering !== DUNGEON_GATHERING || !materialLoot || !isSeededEncounterPolicy(input.encounterPolicy) ||
       !supportsOptionalVault(input.encounterPolicy)) ||
     recovery && input.victoryRecovery !== SURVIVOR_VICTORY_RECOVERY && input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY ||
@@ -534,7 +562,7 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
   if (tracked && !stats) return fail('invalidState');
   const policy = input.encounterPolicy;
   if (policy !== LEGACY_ENCOUNTER_POLICY && !isSeededEncounterPolicy(policy)) return fail('invalidPolicy');
-  const ruleKey = JSON.stringify(rules), ownable = rules?.classGear ? classGearCatalog : items;
+  const ruleKey = JSON.stringify(rules), ownable = rules?.classGear || profile ? classGearCatalog : items;
   const floors: DungeonFloor[] = [];
   for (let i = 0; i < input.floors.length; i++) {
     const f = input.floors[i];
