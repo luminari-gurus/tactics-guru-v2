@@ -1,66 +1,59 @@
-# Crafting pickup receipt safety
+# Crafting pickup safety
 
-A successful world pickup grants account materials and records one receipt
-in the same account write. The world must not reduce or clear its pile
-until the account grant is confirmed or the same receipt is recovered.
-A retry uses the original claim identity. It must not invent a new key.
+How a pile or gathering node in a dungeon reaches the account exactly once
+(#890), whatever happens to the save or the tab.
 
-Receipt storage is bounded at 32 keys. No age- or count-based eviction is
-safe while an old world or interrupted write might still present a key.
-At the limit, exact replays and no-fit outcomes still work; a claim that
-would newly grant units returns `receiptCapacity`. Do not deplete its
-pile, or treat that outcome as an account grant. A real acknowledgement
-and recovery protocol is required before widening access or adding safe GC.
+## The account records what each dungeon has given
 
-Accounts without receipts write format 1. The first receipt-bearing write
-verifies a sticky account-slot recovery fence before changing either save
-slot, then writes format 2. The prior backup might still be format 1.
-With the fence, missing, damaged or receipt-free primary bytes require
-recovery; the provider does not silently recover older inventory or start
-an empty account. If a backup contains receipts, the primary must contain
-an identical ordered prefix; extra or conflicting backup entries block
-both reads and writes. An interrupted first upgrade can leave the fence
-in place without a usable new primary. Keep the fence and exact save bytes
-together. This increment does not define manual recovery. It cannot detect
-a replay of older matching bytes if all evidence of later receipts is lost,
-or independent deletion of the fence and all receipt-bearing evidence.
-Do not downgrade to a build that lacks format-2 and fence-aware recovery
-after the first receipt. Recovery and rollback need a compatible reader.
+Account format 3 stores, beside the materials, one ledger per dungeon: for
+each pile or node, how many units of each material have reached the account.
+The ledger entry and its grant are one account write.
 
-The Dungeon pickup integration remains fixture-only. The developer test
-admission is explicit and is not called by an app route; fresh ordinary
-dungeons still write format 20, and format-21 saves still decode and resume
-without enabling account pickup. A launch needs a safe receipt retirement
-and recovery policy, not automatic enrollment of ordinary dungeons.
+For one source, the dungeon save has the seeded `quantity` and what
+`remaining` says is still on the ground:
 
-The fixture acquires the Dungeon writer lock, then the Dungeon primary
-lock, then the account lock. The account callback rechecks the exact
-durable Dungeon slots, run snapshot and local account provider after
-queuing. It never acquires Dungeon locks from inside the account lock.
-Only accepted or replayed grants can write a reduced pile, and the final
-Dungeon write compares the reviewed bytes. No-fit and capacity refusal
-never rotate either backup. If the account grant commits but the Dungeon
-write fails, the original receipt settles the same pile on retry.
+1. Given so far is the larger of the ledger's figure and
+   `quantity - remaining`.
+2. Grant what is still owed, up to the space under 99, and add it to the
+   ledger.
+3. Whatever is still owed stays on the ground in the dungeon save.
 
-## Disposable kept-gear stash proof (#892)
+A retry, a stale tab or an older dungeon save repeats the same sum and gets
+nothing extra. If the account write lands and the dungeon write does not, the
+next step or load settles the source. If the account goes back to an older
+copy, units that already left the ground are not granted again.
 
-Account format 3 is a test fixture, not a format the app writes or resumes.
-The live account codec, F1/F2 byte budget, pickup fence, and rollback are
-unchanged. In disposable storage, the older F1/F2 reader refuses unknown
-F3 bytes in either slot and does not overwrite them; it cannot resume that
-stash. This is not a live F3 backup, recovery, or downgrade protocol.
+## Closing a dungeon
 
-The fixture copies new Rare+ equipment into an append-only stash and saves
-the full ordered run deposit and assigned IDs with it. Replaying exactly
-the same run and gear gives the original IDs; changed content is refused.
-All receipts are retained. An older world or interrupted write may still
-replay, so a count, age, or newer run is not evidence that a receipt is
-safe to retire. There is no game-rule stash-full limit. The fixture has a
-serialization safety budget; a failed serialization publishes nothing
-and is not permission for a run to remove gear.
+A ledger can only be forgotten once its dungeon can never collect again. End
+Run leaves a permanent marker, but defeat and New Game do not, so an old tab
+can bring a replaced dungeon back.
 
-Checkout, a returning item's exact run/item provenance, account ownership,
-and the durable run-end acknowledgement needed for safe retirement or
-recovery are not implemented. A returning stash ID and a generic attempt
-to rewrite deposit evidence are refused. The fixture never touches a
-real account or a Dungeon save.
+A pickup therefore looks for ledgers whose dungeon is in neither save slot,
+writes a permanent `tactics-guru:account:dungeon-closed:v1:<id>` key for each
+and reads it back. Only then does the next grant drop that ledger. A dungeon
+that is closed or ended still plays, but its materials stay on the ground
+with a message. If a key cannot be written, the ledger stays.
+
+## Locks
+
+The Dungeon writer lock, then the Dungeon primary lock, then the account lock.
+The account callback checks the exact Dungeon slots, the run and the account
+again after queuing, and never takes a Dungeon lock.
+
+## The two account copies
+
+Each copy holds its materials and ledgers from the same moment, so either is
+consistent alone. A readable main copy is used whatever state the backup is
+in. A missing main copy falls back to the backup. An unreadable main copy is
+left untouched and reported as needing recovery. Recovery can replace a
+damaged main copy, but never a copy that is intact and only unreadable here: a
+newer build may have written it.
+
+This holds while materials can only be gained. #893 lets them be spent and
+must review falling back to a copy from before a spend.
+
+Format 1 (materials only) is still read. Format 2 was only written by
+development builds and is refused, as are formats from newer builds.
+
+Pickup still runs only in development builds. No app route turns it on yet.
