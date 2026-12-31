@@ -1,3 +1,6 @@
+import { encodeAccountInventory } from '../../src/domain/accountInventory';
+import { RankedDungeonCapture } from '../../src/persistence/rankedDungeonCapture';
+import { reconcileShopFinish } from '../../src/persistence/rankedShopClient';
 import { currentFloor, dungeonBoundary, dungeonItem, freshRankedDungeon } from '../../src/domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { matchesRankedRuleset } from '../../src/domain/rankedDungeon';
@@ -97,4 +100,75 @@ it('round trips a versioned ranked stash without authorizing any unissued piece'
       ok: false, reason: 'invalidTransition', inputIndex: 0 });
   const returned = { type: 'item', choice: { type: 'discardEquipment', instanceId: gear.instanceId } } as const;
   expect(play([take, returned, take]).ok).toBe(true);
+});
+
+it('resumes and verifies a stash larger than an entire replay without trimming gear or trusting a new snapshot', async () => {
+  const pieces = Array.from({ length: 3500 }, (_, i) => ({ ...gear, instanceId: 'past:reward:' + i }));
+  const full = { ...inventory, gear: pieces };
+  expect(encodeAccountInventory(full)!.length).toBeGreaterThan(256 * 1024);
+  const issued = { ...attempt, ruleset: { ...pins, finishBy: Date.now() + 60_000 }, shopOpening: profileOpening(full) };
+  const state = freshRankedDungeon(issued.runId, issued.seed, pins);
+  const entries = new Map<string, string>();
+  const storage = { getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => { entries.set(key, value); } };
+  let source = { ...issued, shopOpening: profileOpening(inventory) };
+  const account = { rankedOwner: issued.playerId, rankedNamespace: 'fixture', canConnect: true, async retireRankedDungeon() {},
+    async rankedDungeonFinish() { throw Error('offline'); }, async rankedShop() { return { admission: source }; } };
+  const capture = () => new RankedDungeonCapture(account, () => storage as Storage);
+  const start = capture(), last = pieces.at(-1)!;
+  assert(start.begin(issued, state));
+  start.attach(state);
+  expect(start.canBorrow(state, last)).toBe(true);
+  const [text] = entries.values();
+  expect(text.length).toBeLessThan(2048);
+  const { admission } = JSON.parse(text);
+  expect(isPlayableDungeonAdmission(admission, issued.playerId)).toBe(false);
+  const resume = capture();
+  resume.attach(state);
+  expect(resume.isActive).toBe(true);
+  expect(await resume.loadIssuedGear(state)).toBe(false);
+  expect(resume.canBorrow(state, last)).toBe(false);
+  source = issued;
+  expect(await resume.loadIssuedGear(state)).toBe(true);
+  expect(resume.canBorrow(state, last)).toBe(true);
+  const take = { type: 'item', choice: { type: 'takeFromStash', gear: last } } as const;
+  const finish = freezeRankedFinish(admission, [take, ...inputs]);
+  assert(finish.status === 'pending' && finish.replay);
+  expect(finish.replay.length).toBeLessThan(2048);
+  expect(reconcileShopFinish(admission, finish.replay, { admission: issued, balance: { materials: inventory.materials }, commands: [] }))
+    .toMatchObject({ replay: finish.replay });
+  expect(verifyRankedDungeonReplay(finish.replay, issued, issued.playerId).ok).toBe(true);
+  expect(verifyRankedDungeonReplay(finish.replay, attempt, issued.playerId).ok).toBe(false);
+  expect(verifyRankedDungeonReplay(finish.replay, admission, issued.playerId).ok).toBe(false);
+  const edited = JSON.parse(finish.replay);
+  edited.shopOpening.gearRef = 'sha256:' + '0'.repeat(64);
+  expect(verifyRankedDungeonReplay(JSON.stringify(edited), issued, issued.playerId).ok).toBe(false);
+  account.rankedOwner = 'someone-else';
+  resume.accountChanged();
+  expect(resume.canBorrow(state, last)).toBe(false);
+});
+
+it('accepts an earlier full v5 opening in an accepted prefix or pending finish, without allowing altered gear', () => {
+  const pieces = Array.from({ length: 65 }, (_, i) => ({ ...gear, instanceId: 'past:reward:' + i }));
+  const issued = { ...attempt, shopOpening: profileOpening({ ...inventory, gear: pieces }) };
+  const take = { type: 'item', choice: { type: 'takeFromStash', gear: pieces[64] } } as const;
+  const fresh = freezeRankedFinish(issued, [take, ...inputs]);
+  assert(fresh.status === 'pending' && fresh.replay);
+  const previous = { ...JSON.parse(fresh.replay), shopOpening: issued.shopOpening };
+  const legacy = JSON.stringify(previous);
+  const history = { admission: issued, balance: { materials: inventory.materials }, commands: [] };
+  expect(verifyRankedDungeonReplay(legacy, issued, issued.playerId).ok).toBe(true);
+  expect(reconcileShopFinish(issued, legacy, history)).toMatchObject({ replay: fresh.replay });
+  // A trade the service accepted before the update is restored once, however often the finish is sent.
+  const sale = { type: 'trade', quote: { side: 'sell', materialId: 'material:arcane-dust', revision: 0, owned: 2 } } as const;
+  for (let sent = 0; sent < 2; sent++) {
+    const merged = reconcileShopFinish(issued, legacy, { ...history, commands: [take, inputs[0], sale] });
+    assert(merged?.status === 'pending' && merged.replay);
+    expect(JSON.parse(merged.replay).inputs.filter((input: CapturedInput) => input.type === 'trade')).toEqual([sale]);
+    expect(verifyRankedDungeonReplay(merged.replay, issued, issued.playerId))
+      .toMatchObject({ ok: true, shopBalance: { materials: [{ quantity: 1 }], wallet: { revision: 1 } } });
+  }
+  const forged = JSON.stringify({ ...previous, shopOpening: profileOpening({ ...inventory, gear: [...pieces].reverse() }) });
+  expect(verifyRankedDungeonReplay(forged, issued, issued.playerId).ok).toBe(false);
+  expect(reconcileShopFinish(issued, forged, history)).toBeNull();
 });
