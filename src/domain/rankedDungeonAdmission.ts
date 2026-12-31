@@ -1,5 +1,6 @@
+import { readShopBalance } from './shopBalance.ts';
 import type { RankedDungeonAttempt } from './rankedDungeon';
-import { playableDungeonRuleset, rankedDungeonRuleset, type rankedDungeonV3 } from './rankedDungeonVersions.ts';
+import { playableDungeonRuleset, rankedDungeonRuleset, rankedDungeonV4, type rankedDungeonV3 } from './rankedDungeonVersions.ts';
 import type { RankedDungeonReplayInput } from './rankedDungeonReplay';
 import { isPlainRecord } from './validation.ts';
 
@@ -34,11 +35,17 @@ export const rankedInputLimits = { chunk: 64, inputs: 8192, bytes: 256 * 1024 } 
 export const rankedIdPattern = /^[a-f0-9-]{36}$/;
 
 export function isRankedDungeonAdmission(data: unknown, owner: string): data is RankedDungeonAdmission {
-  return isPlainRecord(data) && matchesIssuedDungeon(data, owner, rankedDungeonRuleset(data.rulesetId));
+  if (!isPlainRecord(data)) return false;
+  if (data.rulesetId === rankedDungeonV4.id) return matchesIssuedDungeon(data, owner, rankedDungeonV4) &&
+    !!readShopBalance(data.shopOpening) && data.ruleset.opensAt <= data.createdAt && data.createdAt < data.ruleset.closesAt &&
+    data.ruleset.closesAt <= data.ruleset.finishBy;
+  return data.shopOpening === undefined && matchesIssuedDungeon(data, owner, rankedDungeonRuleset(data.rulesetId));
 }
 
 export function isPlayableDungeonAdmission(data: unknown, owner: string): data is RankedDungeonAdmission {
-  if (!isPlainRecord(data) || !matchesIssuedDungeon(data, owner, playableDungeonRuleset(data.rulesetId))) return false;
+  if (!isPlainRecord(data)) return false;
+  if (data.rulesetId === rankedDungeonV4.id) return isRankedDungeonAdmission(data, owner);
+  if (data.shopOpening !== undefined || !matchesIssuedDungeon(data, owner, playableDungeonRuleset(data.rulesetId))) return false;
   if (rankedDungeonRuleset(data.rulesetId)) return true;
   const { opensAt, closesAt, finishBy } = data.ruleset;
   return opensAt <= data.createdAt && data.createdAt < closesAt && closesAt <= finishBy;

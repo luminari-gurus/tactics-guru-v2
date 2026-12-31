@@ -1,3 +1,5 @@
+import type { AttemptShops } from './attemptShops';
+import { rankedDungeonV4 } from '../../domain/rankedDungeonVersions.ts';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { RankedDungeonAttempt } from '../../domain/rankedDungeon';
@@ -67,7 +69,8 @@ export class LeaderboardStore {
   readonly standings: RankedStandings;
   readonly pilot: PilotMetrics;
 
-  constructor(filename: string) {
+  readonly shops?: AttemptShops;
+  constructor(filename: string, enableShops?: (db: DatabaseSync) => AttemptShops) {
     const db = new DatabaseSync(filename);
     try {
       db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
@@ -77,6 +80,7 @@ export class LeaderboardStore {
       }
       db.exec('PRAGMA synchronous = FULL;');
       this.db = db;
+      this.shops = enableShops?.(db);
       this.finishes = new RankedFinishJobs(db, this.getAttempt.bind(this));
       this.standings = new RankedStandings(db);
       this.pilot = new PilotMetrics(db);
@@ -253,20 +257,29 @@ export class LeaderboardStore {
         LEFT JOIN ranked_admission_rollovers rollover ON rollover.predecessor_id = r.id
         LEFT JOIN rulesets successor ON successor.id = rollover.successor_id
         WHERE r.opens_at <= ? AND ? < COALESCE(successor.opens_at, r.closes_at)`).get(now, now);
-      if (!ruleset) return undefined;
+      if (!ruleset || (ruleset.id === rankedDungeonV4.id && !this.shops)) return undefined;
+      const runId = randomUUID();
       this.db.prepare(`INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at, run_alias)
         VALUES (?, ?, ?, ?, ?, 'open', ?, (SELECT alias FROM player_profiles WHERE id = ?))`)
-        .run(randomUUID(), playerId, startKey, ruleset.id as string, randomInt(2 ** 32), now, playerId);
+        .run(runId, playerId, startKey, ruleset.id as string, randomInt(2 ** 32), now, playerId);
+      if (ruleset.id === rankedDungeonV4.id) this.shops!.pin(runId);
       return this.getAttemptByStartKey(playerId, startKey)!;
     });
   }
 
+  private withOpening(row: unknown): StoredAttempt | undefined {
+    const attempt = storedAttempt(row);
+    if (!attempt || attempt.rulesetId !== rankedDungeonV4.id) return attempt;
+    const shopOpening = this.shops?.opening(attempt.runId);
+    return shopOpening ? { ...attempt, shopOpening } : undefined;
+  }
+
   getAttemptByStartKey(playerId: string, startKey: string): StoredAttempt | undefined {
-    return storedAttempt(this.db.prepare(attemptFields + ' AND a.start_key = ?').get(playerId, startKey));
+    return this.withOpening(this.db.prepare(attemptFields + ' AND a.start_key = ?').get(playerId, startKey));
   }
 
   getAttempt(playerId: string, runId: string): StoredAttempt | undefined {
-    return storedAttempt(this.db.prepare(attemptFields + ' AND a.run_id = ?').get(playerId, runId));
+    return this.withOpening(this.db.prepare(attemptFields + ' AND a.run_id = ?').get(playerId, runId));
   }
 
   retireAttempt(playerId: string, runId: string, status: 'abandoned' | 'replaced'): StoredAttempt | undefined {

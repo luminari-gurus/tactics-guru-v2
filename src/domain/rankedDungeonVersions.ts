@@ -56,6 +56,11 @@ export const rankedDungeonV3 = {
   gathering: 'gathering-v1',
 } as const;
 
+/** Replay-only until a profile issuer can bind the opening inventory. No public admission or publication. */
+export const rankedDungeonV4 = Object.freeze({
+  ...rankedDungeonV3, id: 'ranked-dungeon-v4', replayVersion: 4,
+} as const);
+
 export type RankedDungeonRulesetPins = typeof rankedDungeonV1 | typeof rankedDungeonV2 | typeof rankedDungeonV3;
 
 export function rankedDungeonRuleset(id: unknown): RankedDungeonRulesetPins | undefined {

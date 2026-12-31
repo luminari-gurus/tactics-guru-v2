@@ -1,6 +1,6 @@
+import { showShop } from '../ui/dungeonShop';
 import { floorMusic, mountDungeonMusic } from '../ui/dungeonMusic';
 import { audioEnabled } from '../ui/audioPreferences';
-import { leaderboardAccess } from '../accounts/leaderboardFlag';
 import { AccountError, createPlayerAccount, type PlayerAccount } from '../accounts/playerAccount';
 import { rankedFinishMessage } from '../persistence/rankedFinishOutbox';
 import { watchRankedFinishes } from '../ui/rankedFinishes';
@@ -236,13 +236,22 @@ async function loadStash() {
  stash = loaded?.ok ? loaded.inventory.gear ?? [] : [];
  if (live && (stash.length || before.length)) render();
 }
+function openShop(launcher: HTMLButtonElement) {
+ if (dialogs.open || submittingStep) return;
+ void showShop(dialogs, launcher, async () => {
+  // Opening a modal pauses playtime and queues its clock checkpoint.
+  // Bind the visit only after that write has established the new primary.
+  await session.flushPlaytime();
+  return session.materialShop();
+ });
+}
 function openMaterials(launcher: HTMLButtonElement) {
  if (dialogs.open || submittingStep) return;
  void showMaterials(dialogs, launcher, materialAccount());
 }
 const unwatchAccount = account?.onSessionChanged(() => {
  stashReadFor = '';
- if (dialogs.element.querySelector('#dungeon-materials-view')) dialogs.dismiss();
+ if (dialogs.element.querySelector('#dungeon-materials-view, #dungeon-shop-view')) dialogs.dismiss();
  ranked?.accountChanged();
  retryRetirements();
  void retryRankedFinishes?.();
@@ -301,7 +310,7 @@ function render(){
  }else {
   renderDungeon(screen,state,session,dialogs,{
    start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined,
-   materials:ordinary?openMaterials:undefined,stash,
+   materials:ordinary?openMaterials:undefined,shop:ordinary&&(!signedIn()||session.hasRankedShop)?openShop:undefined,stash,
   },cache,mapView,explorationTools,session.hasRankedFeats ? featPicker : undefined);
   if(loadError){
    const error=el('p',storage?'Could not load the encounter. Reload the page to try again, or open Save recovery.':'Could not load the encounter. Reload the page to try again, or start a new dungeon.');
@@ -400,8 +409,6 @@ function startFailure(review: DungeonReview, request: RankedStart, error: unknow
   accountDeleted: 'Your leaderboard profile has been deleted.',
   sessionEnded: 'Your leaderboard session ended. Sign in again through the Hall of Records to start a ranked dungeon.',
   sessionStorageUnavailable: 'Leaderboard account storage is temporarily unavailable. Retry or explicitly choose a local dungeon.',
-  leaderboardUnavailable: 'Ranked play is unavailable for this account.',
-  leaderboardAccessUnknown: 'Could not check leaderboard access. Check your connection and retry.',
   rankedStartNotFound: 'No issued ranked attempt was found for this request.',
   admissionsClosed: 'The leaderboard is closed to new ranked attempts for this account.',
   publicLeaderboardClosed: 'The leaderboard is temporarily closed.',
@@ -516,15 +523,10 @@ async function replace(review: DungeonReview, request: StartRequest = 'new') {
    const currentSession = () => account.rankedOwner === owner && account.sessionRevision === revision
     && account.expiresAt !== undefined && account.expiresAt > Date.now();
    if (!owner || !currentSession()) throw new AccountError('sessionEnded');
-   const access = mode === 'recover' ? 'disabled' : await leaderboardAccess(account);
    if (!live) return;
-   if (!currentSession()) throw new AccountError('sessionEnded');
    const pending = account.pendingRankedStart(owner);
-   const recover = access !== 'enabled';
-   if (recover && !pending) {
-    throw new AccountError(mode === 'recover' ? 'rankedStartNotFound'
-     : access === 'unavailable' ? 'leaderboardAccessUnknown' : 'leaderboardUnavailable');
-   }
+   const recover = mode === 'recover';
+   if (recover && !pending) throw new AccountError('rankedStartNotFound');
    if (!recover) {
     const currentProfile = profile ?? await account.profile();
     if (!live) return;
