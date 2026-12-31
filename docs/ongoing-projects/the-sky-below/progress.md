@@ -4,6 +4,12 @@
 
 ## Current checkpoint
 
+### 2.3–2.4 · Ownership, capacity and consequences
+
+Inventory now names the equipped hero in place of a misleading target selector. The preview compares the occupied slot with the proposed replacement. Kept gear can return to the stash. Every reward describes its effect before confirmation. [Review](evidence/replacement/rewardshot.webp), [held equipment](evidence/replacement/held.webp), [740 × 360](evidence/replacement/rewards-final.webp).
+
+On the first pass both engines showed the new reward area running off a short screen. The revised layout on `c4b2b906` passed 23 Chromium and 17 WebKit cases across equipment, stash, lessons, long labels, materials, lost progress, capacity, discard, revive, log, bestiary, records and return. The mock inventory, feat and run probes passed 9 cases on `2664c501` before the narrow hero-label tweak. The saved automatic pickup journey cleared a complete first floor on the initial implementation before the layout fix. No change to item rules. Crafting here means the existing materials, inventory and codex. No new recipe system. Remaining work is the renderer, regions, effects, final inventory and deployment.
+
 ### 2.2 · Silverpoint exploration
 
 At `6de508cf` open Dungeon tutorial from the title and step east. [The lantern moved](evidence/replacement/silver.webp), four of sixteen known cells fell into memory, and [switching the art](evidence/replacement/legacy.webp) kept position and sight. [Former floor style](evidence/replacement/old-map.webp) on a different floor at 713d9685. A seam in the first paper export led to a softer margin and a single cover texture. The desktop, portrait and landscape selections passed 24 Chromium and 11 WebKit checks including real traversal, marker visibility, scouting, armed sites, loot capacity, materials, art failure, keyboard, touch, stairs and save restoration. The shared controls change is required. Next is the progression and result flow.
