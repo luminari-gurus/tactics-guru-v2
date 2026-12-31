@@ -1,10 +1,9 @@
-/* Each feat is one tile of ground. The chosen one rises to dawn, as a pressed action does. */
 #battle-dialog .feat-picker fieldset { background: none; box-shadow: none; margin: 0; padding: 0; }
 
 .feat-picker-card {
   align-items: start;
-  background: var(--chalk);
-  border-bottom: 5px solid var(--heather);
+  background: var(--shadow);
+  border: 1px solid var(--rule);
   box-sizing: border-box;
   cursor: pointer;
   display: grid;
@@ -17,7 +16,7 @@
 }
 
 .feat-picker-card span { font-weight: 500; grid-column: 2; }
-.feat-picker-card input + span { font: 400 1.1rem/1.25 var(--font-carved); }
-.feat-picker-card:has(input:checked) { background: var(--dawn); border-bottom-color: var(--dawn-side); }
+.feat-picker-card input + span { font: 400 1.1rem/1.25 var(--title); }
+.feat-picker-card:has(input:checked) { background: var(--oyster); color: var(--shadow); border-color: var(--oyster); }
 .feat-picker-card:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .feat-picker-card input:focus-visible { outline: none; }
