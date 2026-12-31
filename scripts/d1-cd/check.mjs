@@ -112,10 +112,11 @@ async function main() {
     action = decide({ repository, ref, event, sha, head, base, previous, current });
   }
   const receipt = { action, head, inputs: current, delivery: 'disabled' };
+  // Audit even on skips, so a new resolution outside the boundary fails closed.
+  const entries = [...paths].filter(path => path.startsWith(candidate) &&
+    path.endsWith('.mjs') && !/(\.test|Fixture|Child)\.mjs$/.test(path));
+  await bundle([...entries, 'src/server/leaderboard/main.ts'], paths);
   if (action === 'build') {
-    const entries = [...paths].filter(path => path.startsWith(candidate) &&
-      path.endsWith('.mjs') && !/(\.test|Fixture|Child)\.mjs$/.test(path));
-    await bundle([...entries, 'src/server/leaderboard/main.ts'], paths);
     const output = await bundle(worker, paths);
     assert.equal(output.length, 1);
     const [chunk] = output;
