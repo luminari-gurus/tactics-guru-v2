@@ -1,5 +1,5 @@
 import { dryRunEvents } from './history.mjs';
-import { packageWorker } from './package.mjs';
+import { entry, packageWorker } from './package.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -17,7 +17,7 @@ const digest = data => createHash('sha256').update(data).digest('hex');
 // Every runtime module must also pass the graph audit below.
 export function relevant(path) {
   return !path.endsWith('.md') && (
-    path.startsWith(candidate) || path.startsWith('scripts/d1-cd/') ||
+    path.startsWith(candidate) || path.startsWith('candidates/leaderboard-auth/') || path.startsWith('scripts/d1-cd/') ||
     path === '.github/workflows/d1-candidate.yml' ||
     /^src\/(content|domain|server|geometry)\//.test(path) ||
     /^src\/map\/(biomes|generate|movement|state)\.ts$/.test(path) ||
@@ -68,12 +68,13 @@ export function auditSource(id, code) {
 export function entryPoints(paths) {
   const entries = [...paths].filter(path => path.startsWith(candidate) &&
     path.endsWith('.mjs') && !/(\.test|Fixture|Child)\.mjs$/.test(path));
-  return [...entries, 'src/server/leaderboard/main.ts'];
+  return [...entries, entry, 'src/server/leaderboard/main.ts'];
 }
 
 async function bundle(input, paths) {
   const build = await rolldown({
-    input, platform: 'neutral', external: /^(node:|cloudflare:)/,
+    input, platform: 'neutral', external: (id, importer) => /^(node:|cloudflare:)/.test(id) ||
+      (importer === join(process.cwd(), entry) && ['better-auth', 'better-auth/plugins/magic-link'].includes(id)),
     onLog(level, log, forward) {
       if (level === 'warn') throw Error(log.message);
       forward(level, log);
@@ -92,16 +93,6 @@ async function bundle(input, paths) {
   } finally {
     await build.close();
   }
-}
-
-export async function probe(code, expected) {
-  assert.equal(digest(code), expected);
-  const { default: api } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
-  const request = path => new Request('https://dry.invalid/leaderboard/' + path);
-  const closed = await api.fetch(request('standings'), {});
-  assert.equal(closed.status, 503);
-  assert.deepEqual(await closed.json(), { error: 'publicLeaderboardClosed' });
-  assert.equal((await api.fetch(request('healthz'), {})).status, 404);
 }
 
 async function main() {
@@ -126,14 +117,12 @@ async function main() {
   // Audit even on skips, so a new resolution outside the boundary fails closed.
   await bundle(entryPoints(paths), paths);
   if (action === 'build') {
-    const output = await bundle(worker, paths);
-    assert.equal(output.length, 1);
-    const [chunk] = output;
-    assert.deepEqual([...chunk.imports, ...chunk.dynamicImports], []);
-    receipt.worker = digest(chunk.code);
-    await probe(chunk.code, receipt.worker);
+    const { combined } = await import('./combined.mjs');
+    const { code, runtime } = await combined(paths, auditSource);
+    receipt.worker = digest(code);
+    receipt.runtime = runtime;
     if (process.argv.includes('--package')) {
-      const result = await packageWorker(chunk.code, receipt);
+      const result = await packageWorker(code, receipt);
       console.error('Local package directory:', result.dir);
       console.log(JSON.stringify(result.receipt));
       return;

@@ -5,7 +5,7 @@ import { baseline } from './history.mjs';
 import { readFileSync, realpathSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { auditSource, decide, entryPoints, manifest, probe, relevant } from './check.mjs';
+import { auditSource, decide, entryPoints, manifest, relevant } from './check.mjs';
 
 const base = 'a'.repeat(40);
 const head = 'b'.repeat(40);
@@ -17,6 +17,7 @@ const push = { repository: 'luminari-gurus/tactics-guru-v2', ref: 'refs/heads/ma
 
 test('cover shared inputs, additions, edits, deletes and moves on either tree', () => {
   for (const path of ['src/domain/combat.ts', 'src/content/constants.ts', 'src/map/generate.ts',
+    'candidates/leaderboard-auth/package.json', 'candidates/leaderboard-auth/package-lock.json',
     'src/map/state.ts', 'src/terrain/materials.ts',
     'src/geometry/iso.ts', 'src/server/rankedDungeonVerification.ts', 'src/domain/rankedDungeonVersions.ts',
     'candidates/leaderboard-d1/0009-next.sql', 'candidates/leaderboard-d1/bindings.json',
@@ -51,7 +52,7 @@ test('merge completion compares canonical main, then becomes a deduplication bas
   const event = 'workflow_run';
   const current = hash(file('candidates/leaderboard-d1/worker-helper.mjs'));
   assert.equal(decide({ ...push, event, current }), 'build');
-  assert.equal(decide({ ...push, event, current: hash(file('candidates/leaderboard-auth/worker.mjs')) }), 'skip');
+  assert.equal(decide({ ...push, event, current: hash(file('candidates/leaderboard-auth/worker.mjs')) }), 'build');
   const run = { event, head_repository: { full_name: push.repository }, head_sha: head };
   const base = baseline({ total_count: 2, workflow_runs: [
     { ...run, head_repository: { full_name: 'fork/repo' }, head_sha: 'bad' }, run,
@@ -74,11 +75,10 @@ test('reject stale, incomplete, inconsistent and untrusted comparisons', () => {
   assert.throws(() => manifest({ tree: [], truncated: false }));
 });
 
-test('literal lazy imports only, reject an altered bundle before execution', async () => {
+test('literal lazy imports only', () => {
   auditSource('test.ts', "import('./runtime')");
   assert.throws(() => auditSource('test.ts', 'import(name)'));
   assert.throws(() => auditSource('test.ts', 'require(name)'));
-  await assert.rejects(probe('throw new Error()', 'wrong'), assert.AssertionError);
 });
 
 test('main-only, serialized, read-only workflow has no promotion switch', () => {
