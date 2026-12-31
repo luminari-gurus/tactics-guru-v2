@@ -101,3 +101,33 @@ it('refuses unknown account formats instead of starting over', () => {
   expect(store.applyVerified('one', 'new', reward).ok).toBe(false);
   expect(db.prepare('SELECT envelope FROM profile_inventories').get()?.envelope).toBe(JSON.stringify(future));
 });
+
+it('recognizes a restored guest snapshot before its transfer ID existed and distinguishes an independent pickup', () => {
+  const snapshot = (id: string) => encodeAccountInventory({ materials: [{ ...stack, quantity: 2 }],
+    dungeons: [{ id, taken: { 'floor:1:node:0': [2] } }], wallet: { silver: 6, revision: 1 } })!;
+  const first = snapshot('first-dungeon');
+  expect(store.importGuest('one', session, [{ id: randomUUID(), snapshot: first }, { id: randomUUID(), snapshot: first }]))
+    .toMatchObject({ ok: true, repeated: false });
+  expect(read()).toMatchObject({ materials: [{ quantity: 2 }], wallet: { silver: 6 } });
+  const restoredId = randomUUID();
+  store = new ProfileInventories(db);
+  expect(store.merge('one', { ...session, sessionId: 'restore' }, restoredId, first))
+    .toMatchObject({ ok: true, repeated: true });
+  const later = { ...session, sessionId: 'new' }, other = snapshot('another-dungeon');
+  expect(store.merge('one', later, restoredId, other)).toEqual({ ok: false, reason: 'conflict' });
+  expect(store.merge('one', later, randomUUID(), other)).toMatchObject({ ok: true, repeated: false });
+  expect(read()).toMatchObject({ materials: [{ quantity: 4 }], wallet: { silver: 12 } });
+});
+
+it('combines previously deposited gear with new earnings without reversing an intervening spend', () => {
+  const gearOnly = { materials: [], dungeons: [], gear: reward.deposit };
+  const snapshot = encodeAccountInventory(gearOnly)!;
+  expect(store.merge('one', session, randomUUID(), snapshot).ok).toBe(true);
+  expect(store.applyVerified('one', 'earned', { ...reward, deposit: [] }).ok).toBe(true);
+  expect(store.spend('one', session, randomUUID(), hashJson(read()), [{ ...stack, quantity: 10 }]).ok).toBe(true);
+  const later = encodeAccountInventory({ ...gearOnly, materials: [{ ...stack, quantity: 3 }],
+    dungeons: [{ id: 'new-dungeon', taken: { 'floor:1:node:0': [3] } }] })!;
+  expect(store.importGuest('one', { ...session, sessionId: 'return' },
+    [{ id: randomUUID(), snapshot }, { id: randomUUID(), snapshot: later }]).ok).toBe(true);
+  expect(read()).toMatchObject({ gear: reward.deposit, materials: [{ quantity: 53 }] });
+});
