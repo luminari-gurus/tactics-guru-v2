@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `114a063d` · Development branch: `work/issue-185-class-stat-progression`
 
-Status: the proposal and the rule are on this branch, switched off. A follow-up on `work/issue-185-2-enable-class-stats` turns it on. **[Class stat progression](../class-stat-progression.md) has the current rules and results. Where this plan differs, that page is right.**
+Status: implemented. **[Class stat progression](../class-stat-progression.md) has the current rules and results. Where this plan differs, that page is right.**
 
 Changes from the plan below:
 
@@ -125,7 +125,9 @@ npx vitest run tests/unit/classStats.test.ts tests/unit/dungeon.test.ts tests/un
 | Approved signatures unchanged | Existing Magic Missile and signature tests pass unedited |
 | Level-up changes are visible | PR 3 browser journey |
 
-## Decisions for the owner
+## Decisions
 
-1. **Attack growth.** The proposal follows the class table exactly. If 85–90% against basic enemies is too high, the simplest alternative is half the gain, recorded as a deliberate adaptation.
-2. **Scope.** The proposal covers levels 1–5 in ordinary dungeons. Feat dungeons would follow once #721 settles.
+Settled on 31 December 2026 in [#1055](https://github.com/luminari-gurus/tactics-guru-v2/pull/1055):
+
+1. **Attack growth:** full, as in the class tables. Half growth changed little in the simulation.
+2. **Scope:** levels 1–5 in ordinary dungeons. Feat dungeons can follow once #721 settles.

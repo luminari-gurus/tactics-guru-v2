@@ -8,7 +8,7 @@ import { expect, railTest as test, test as dungeonTest, type Page } from './help
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Locator } from '@playwright/test';
 import { dungeonCapacityFixture, dungeonVictoryBoundary } from './helpers/dungeonFixtures';
-import { dungeonBattle, startDungeonBattle, acceptDungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, type DungeonState } from '../src/domain/dungeon';
+import { dungeonBattle, startDungeonBattle, acceptDungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, type DungeonState } from '../src/domain/dungeon';
 import { progressHero } from '../src/domain/progression';
 import { decodeDungeon, encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
 import { BATTLE_STORAGE_KEYS } from '../src/persistence/battleStorage';
@@ -2666,7 +2666,7 @@ test('fresh dungeon keeps the map and party in view and opens the selected chara
  expect((await expectDungeonMovementVisible(page)).scrollTop).toBe(initialLayout.scrollTop);
  if (isMobile) await mage.tap(); else await mage.click();
  const mageSheet = page.getByRole('dialog',{name:'Mage character sheet'});
- await expect(mageSheet.locator('.dungeon-sheet > dl dd')).toHaveText(['11/11 HP', '3', '13']);
+ await expect(mageSheet.locator('.dungeon-sheet > dl dd')).toHaveText(['11/11 HP', '3', '13', '2']);
  await mageSheet.getByRole('button',{name:'Close',exact:true}).click();
  await expect(mage).toBeFocused();
  expect((await expectDungeonMovementVisible(page)).scrollTop).toBe(initialLayout.scrollTop);
@@ -2716,6 +2716,32 @@ test('hero progression commits once, heals at a threshold and survives inspectio
  expect(errors).toEqual([]);
 });
 
+test('a level-up names its attack and Will gains, and the character sheet keeps them after reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile}) => {
+ const seed = 52; // The second victory takes all three living heroes to level 2.
+ const boundary = dungeonVictoryBoundary(seed, 1, true, freshLocalDungeon('class-stats-browser', seed));
+ if (!boundary) throw Error('Missing legal level-up boundary');
+ // Collecting loot moves the party, and that step's message replaces this one.
+ await page.addInitScript(key => localStorage.setItem(key, 'off'), AUTO_COLLECT_LOOT_KEY);
+ await openSavedDungeon(page, boundary.snapshot);
+ await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+ await playCommand(page, boundary.command);
+ const status = page.locator('#dungeon-screen .dungeon-status');
+ await expect(status).toContainText('fighter reached level 2: healed to 24 HP; accuracy +1; learned Second Wind', { timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
+ await expect(status).toContainText('mage reached level 2: healed to 15 HP; accuracy +1; Will +1');
+ const mage = page.getByRole('region',{name:'Party',exact:true}).getByRole('button',{name:'Mage',exact:true});
+ const facts = page.getByRole('dialog',{name:'Mage character sheet'}).locator('.dungeon-sheet > dl');
+ const inspect = async () => {
+  if (isMobile) await mage.tap(); else await mage.click();
+  await expect(facts.locator('dt')).toHaveText(['Health','Accuracy','Armor class','Will']);
+  await expect(facts.locator('dd')).toHaveText(['15/15 HP','4','13','3']);
+ };
+ await inspect();
+ await page.screenshot({path:test.info().outputPath('class-stats-sheet.png')});
+ await page.reload();
+ await expectDungeonResumed(page);
+ await inspect();
+});
+
 test('character sheets switch heroes and show equipped charms through equip, resume, and unequip', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile}) => {
  const initial = dungeonCapacityFixture();
  await openSavedDungeon(page, initial);
@@ -2746,19 +2772,19 @@ test('character sheets switch heroes and show equipped charms through equip, res
  const next = dialog.getByRole('button',{name:'Next hero',exact:true});
  const charm = 'Warding Charm · +1 armor class';
  await open(fighter);
- await expectSheet('Fighter', ['18/18 HP','4','15'], charm);
+ await expectSheet('Fighter', ['18/18 HP','4','15','1'], charm);
  await dialog.evaluate(element => {
   element.addEventListener('close', () => element.setAttribute('data-closed-during-switch', 'true'), { once: true });
  });
  if (!isMobile) await page.keyboard.press('Tab');
  await activate(previous);
- await expectSheet('Mage', ['11/11 HP','3','11'], 'Empty');
+ await expectSheet('Mage', ['11/11 HP','3','11','2'], 'Empty');
  if (!isMobile) { await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); }
  await activate(next);
- await expectSheet('Fighter', ['18/18 HP','4','15'], charm);
+ await expectSheet('Fighter', ['18/18 HP','4','15','1'], charm);
  if (!isMobile) { await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); }
  await activate(next);
- await expectSheet('Ranger', ['12/12 HP','5','12'], 'Empty');
+ await expectSheet('Ranger', ['12/12 HP','5','12','0'], 'Empty');
  await expect(dialog).toBeVisible();
  await expect(dialog).not.toHaveAttribute('data-closed-during-switch', 'true');
  await page.keyboard.press('Escape');
@@ -2773,10 +2799,10 @@ test('character sheets switch heroes and show equipped charms through equip, res
  await expect.poll(async () => (await snapshot(page)).ownership.assignments)
   .toContainEqual({ heroId: 'ranger', slot: 'charm', instanceId: unassigned.instanceId });
  await open(ranger);
- await expectSheet('Ranger', ['12/12 HP','5','13'], charm);
+ await expectSheet('Ranger', ['12/12 HP','5','13','0'], charm);
  if (!isMobile) { await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); }
  await activate(next);
- await expectSheet('Mage', ['11/11 HP','3','11'], 'Empty');
+ await expectSheet('Mage', ['11/11 HP','3','11','2'], 'Empty');
  if (isMobile) await close.tap();
  else { await page.keyboard.press('Shift+Tab'); await activate(close); }
  await expect(dialog).not.toBeVisible();
@@ -2784,7 +2810,7 @@ test('character sheets switch heroes and show equipped charms through equip, res
  await page.reload();
  await expectDungeonResumed(page);
  await open(ranger);
- await expectSheet('Ranger', ['12/12 HP','5','13'], charm);
+ await expectSheet('Ranger', ['12/12 HP','5','13','0'], charm);
  await close.click();
  await openDungeonInventory(page);
  await row.getByRole('button',{name:'Unequip Warding Charm',exact:true}).click();
@@ -2792,10 +2818,10 @@ test('character sheets switch heroes and show equipped charms through equip, res
  await expect.poll(async () => (await snapshot(page)).ownership.assignments)
   .not.toContainEqual({ heroId: 'ranger', slot: 'charm', instanceId: unassigned.instanceId });
  await open(ranger);
- await expectSheet('Ranger', ['12/12 HP','5','12'], 'Empty');
+ await expectSheet('Ranger', ['12/12 HP','5','12','0'], 'Empty');
  if (!isMobile) await page.keyboard.press('Tab');
  await activate(previous);
- await expectSheet('Fighter', ['18/18 HP','4','15'], charm);
+ await expectSheet('Fighter', ['18/18 HP','4','15','1'], charm);
  await close.click();
 });
 

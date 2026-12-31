@@ -54,6 +54,15 @@ export function projectClassStats(party: readonly Pick<ProgressHero, 'heroId' | 
 export function progressionLabel(hero: ProgressHero, thresholds: readonly number[] = rules.thresholds): string {
   return `Level ${hero.level} · ${hero.level >= thresholds.length ? 'MAX' : `XP ${hero.xp}/${thresholds[hero.level]}`} · Learned: ${hero.learned.map(id => id.replace('ability:','').replaceAll('_',' ')).join(', ')}`;
 }
-export function levelUpFeedback(before: readonly ProgressHero[], after: readonly ProgressHero[]): string {
-  return after.filter((h,i) => h.level > before[i].level).map(h => `${h.heroId} reached level ${h.level}: healed to ${h.maxHp} HP${h.learned.filter(id => !before.find(b => b.heroId === h.heroId)!.learned.includes(id)).map(id => `; learned ${id.replace(/^ability:/, '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase())}`).join('')}`).join('. ');
+/** `classStats` also names the accuracy and Will gained, for dungeons that use that rule. */
+export function levelUpFeedback(before: readonly ProgressHero[], after: readonly ProgressHero[], classStats = false): string {
+  return after.flatMap((h, i) => {
+    const was = before[i], gains = CLASS_STAT_GAINS[h.heroId];
+    if (h.level <= was.level) return [];
+    const stats = classStats ? ([['accuracy', gains.accuracy], ['Will', gains.will]] as const)
+      .flatMap(([label, gain]) => gain[h.level - 1] > gain[was.level - 1] ? [`; ${label} +${gain[h.level - 1] - gain[was.level - 1]}`] : []) : [];
+    const learned = h.learned.filter(id => !was.learned.includes(id))
+      .map(id => `; learned ${id.replace(/^ability:/, '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase())}`);
+    return [`${h.heroId} reached level ${h.level}: healed to ${h.maxHp} HP${[...stats, ...learned].join('')}`];
+  }).join('. ');
 }
