@@ -209,7 +209,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   party.append(el('h2', 'Party'), roster);
   if (feats) {
     const launch=button('Choose feats',()=>openFeats('dungeon-feat-party'),false,'dungeon-feat-party');
-    launch.className='dungeon-feat-entry'; launch.setAttribute('aria-haspopup','dialog');
+    launch.setAttribute('aria-haspopup','dialog');
     party.append(el('p',pendingFeatLabel(feats.pending)),launch);
   }
   const rosterMembers = s.party.map(hero => {
@@ -261,7 +261,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     const heroPicks=latestFeats()?.offers.find(offer=>offer.heroId===heroId)?.remaining;
     if (heroPicks) {
       const launch=button(`Choose ${name} feat`,()=>openFeats(invokerId,heroId));
-      launch.className='dungeon-feat-entry'; launch.setAttribute('aria-haspopup','dialog');
+      launch.setAttribute('aria-haspopup','dialog');
       sheet.append(el('p',pendingFeatLabel(heroPicks)),launch);
     }
     const count = rosterMembers.length;
@@ -336,7 +336,6 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
         { id: 'dungeon-learn-later', label: 'Later', run: focus },
       ], focus);
     }, false, `dungeon-${id.replace(':', '-')}`);
-    launch.className = 'dungeon-lesson-entry';
     launch.setAttribute('aria-haspopup', 'dialog');
     sidebar.append(launch);
   }
@@ -368,7 +367,6 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
         later,
       ], focus);
     }, false, 'dungeon-blessing');
-    launch.className = 'dungeon-lesson-entry';
     launch.setAttribute('aria-haspopup', 'dialog');
     sidebar.append(launch);
   }
@@ -401,7 +399,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     rewards.append(button('Decline reward',()=>review('Continue without claiming either reward?',decline),actions.inspectOnly));
     if (feats) {
       const launch=button('Choose feats',()=>openFeats('dungeon-feat-reward'),false,'dungeon-feat-reward');
-      launch.className='dungeon-feat-entry'; launch.setAttribute('aria-haspopup','dialog');
+      launch.setAttribute('aria-haspopup','dialog');
       rewards.append(launch);
     }
     if (s.ownership.equipment.length === ITEM_BOUNDS.equipmentInstances.max &&

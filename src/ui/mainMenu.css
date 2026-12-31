@@ -23,7 +23,8 @@
   font:normal clamp(1.35rem,2.8svh,1.85rem)/1.2 var(--title); color:var(--oyster);
 }
 [data-menu-action]:disabled { color:var(--ash); }
-[data-menu-action]:enabled:is(:hover,:focus-visible),
+[data-menu-action]:focus-visible,
+nav:not(:has(:focus-visible)) > [data-menu-action]:enabled:hover,
 nav:not(:has(:enabled:hover,:focus-visible)) > [data-menu-action]:nth-child(1 of :enabled) {
   background:var(--fold) 5px center / 28px no-repeat,
     linear-gradient(90deg, transparent, rgb(195 203 194 / 18%) 28%, transparent);

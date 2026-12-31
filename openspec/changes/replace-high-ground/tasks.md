@@ -20,7 +20,7 @@ Follow the [cleanup plan](../../../docs/ongoing-projects/the-sky-below/cleanup-p
 
 - [x] 3.1 Complete authored and generated regions in small batches. Check each against real playable geometry, max zoom, occlusion, missing assets and repeated scene changes. Record art sources and captures per region.
 - [x] 3.2 Finish ability and hazard families. Verify the actual preview, timing, status and outcome in grayscale at both paces and with reduced motion. Update the cue guide.
-- [ ] 3.3 Remove remaining retired styles, dead selectors, unused assets and obsolete test expectations. Audit the build and network inventory and update the main design docs.
+- [x] 3.3 Remove remaining retired styles, dead selectors, unused assets and obsolete test expectations. Audit the build and network inventory and update the main design docs.
 
 ## 4. Verify delivery
 
