@@ -1,4 +1,5 @@
 import type Phaser from 'phaser';
+import { paint } from './skySignals';
 import type { BattleEvent } from '../domain/types';
 import type { Point } from '../geometry/iso';
 
@@ -24,9 +25,9 @@ export function drawCriticalImpact(
   const { x, y } = center;
   if (reducedMotion) {
     // A small stationary ring and diamond replace all expansion, travel and fading.
-    graphics.lineStyle(3 * size, 0x6b351c, 0.8).strokeCircle(x, y, 11 * size);
-    graphics.lineStyle(1.5 * size, 0xffd36a, 0.9).strokeCircle(x, y, 11 * size);
-    graphics.lineStyle(1.5 * size, 0xfff4cf, 0.9).beginPath()
+    graphics.lineStyle(3 * size, paint.ink, 0.8).strokeCircle(x, y, 11 * size);
+    graphics.lineStyle(1.5 * size, paint.oyster, 0.9).strokeCircle(x, y, 11 * size);
+    graphics.lineStyle(1.5 * size, paint.oyster, 0.9).beginPath()
       .moveTo(x, y - 6 * size).lineTo(x + 6 * size, y)
       .lineTo(x, y + 6 * size).lineTo(x - 6 * size, y).closePath().strokePath();
     return;
@@ -37,7 +38,7 @@ export function drawCriticalImpact(
   const expansion = 1 - (1 - p) ** 3;
   // The translucent core leaves the struck unit visible through the burst.
   const core = (10 + 3 * Math.sin(Math.PI * Math.min(1, p * 3))) * fade * size;
-  graphics.fillStyle(0xffb44c, 0.32 * fade).lineStyle(1.4 * size, 0xfff4cf, 0.85 * fade).beginPath();
+  graphics.fillStyle(paint.clay, 0.32 * fade).lineStyle(1.4 * size, paint.oyster, 0.85 * fade).beginPath();
   for (let point = 0; point < 16; point++) {
     const angle = point * Math.PI / 8 - Math.PI / 2;
     const radius = point % 2 === 0 ? core : core * 0.42;
@@ -48,8 +49,8 @@ export function drawCriticalImpact(
   graphics.closePath().fillPath().strokePath();
 
   const ring = (7 + 16 * expansion) * size;
-  graphics.lineStyle(3 * size, 0xf48136, 0.8 * fade).strokeCircle(x, y, ring);
-  graphics.lineStyle(1.2 * size, 0xffedb0, fade).strokeCircle(x, y, ring - 1.5 * size);
+  graphics.lineStyle(3 * size, paint.oxide, 0.8 * fade).strokeCircle(x, y, ring);
+  graphics.lineStyle(1.2 * size, paint.silver, fade).strokeCircle(x, y, ring - 1.5 * size);
 
   // Eight fixed spokes stay within 31 board units, so adjacent targets remain readable.
   for (let spark = 0; spark < 8; spark++) {
@@ -57,9 +58,9 @@ export function drawCriticalImpact(
     const dx = Math.cos(angle), dy = Math.sin(angle);
     const start = (12 + 14 * expansion) * size;
     const length = (spark % 2 === 0 ? 5 : 3.5) * (1 - 0.6 * p) * size;
-    graphics.lineStyle(3 * size, 0xf48136, 0.75 * fade)
+    graphics.lineStyle(3 * size, paint.oxide, 0.75 * fade)
       .lineBetween(x + dx * start, y + dy * start, x + dx * (start + length), y + dy * (start + length));
-    graphics.lineStyle(1.4 * size, 0xfff4cf, fade)
+    graphics.lineStyle(1.4 * size, paint.oyster, fade)
       .lineBetween(x + dx * start, y + dy * start, x + dx * (start + length), y + dy * (start + length));
   }
 }

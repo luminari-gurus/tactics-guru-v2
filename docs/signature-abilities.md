@@ -2,6 +2,22 @@
 
 Source audit: `b343ab02ae033a57f8c5f613f07883764f0752c0`, extended by qualified Shaman source `f4616ae301da4be133455334d4c2b38e3583c8f7`. Historical evidence retains its original revision and test limits.
 
+## Reading a resolved action
+
+[The cue guide](target-preview-overlays.md#current-cue-guide) covers the preview.
+[Presentation](../src/phaser/abilityPresentation.ts) reads the accepted events.
+Guarded Strike traces a dark-backed silver sweep and sets the shield only on an
+actual guard. High Shot has a draw, a fletched shaft and a fading follow-through
+on a miss. Magic Missile carries a tight bead and trail. A fully blocked volley
+retains its named shield feedback. Scorching Ray draws a continuous oxide seam.
+A critical has one burst per accepted critical event. Reduced motion substitutes
+stationary results and keeps damage, healing, status and defeat labels.
+
+[The action clock](../src/phaser/combatPace.ts) still owns duration. High Shot
+releases its result at 45% of 560 ms on Normal and 280 ms on Fast. Reduced Normal
+holds the named result for 180 ms. Air and rain pause independently of the clock.
+Do not orient an effect or recolour a target from an inferred result.
+
 ## Mage progression (#165)
 
 Arc Bolt is intentionally consolidated into Magic Missile, available at level 1.

@@ -1,0 +1,74 @@
+[
+  {
+    "mode": "normal",
+    "build": {
+      "commit": "8ee7ec50f336085e5334b0ea3a46fd0868f54d14",
+      "dirty": false
+    },
+    "signature": {
+      "kind": "signature",
+      "pace": "normal",
+      "reducedMotion": false,
+      "durationMs": 560
+    },
+    "commands": 2,
+    "phases": [
+      0,
+      0.060714285714285714,
+      0.11785714285714285,
+      0.1732142857142857,
+      0.2375,
+      0.3142857142857143,
+      0.38571428571428573,
+      0.4785714285714286,
+      0.5660714285714286,
+      0.6607142857142857,
+      0.7392857142857143,
+      0.8232142857142857,
+      0.9089285714285722
+    ]
+  },
+  {
+    "mode": "fast",
+    "build": {
+      "commit": "8ee7ec50f336085e5334b0ea3a46fd0868f54d14",
+      "dirty": false
+    },
+    "signature": {
+      "kind": "signature",
+      "pace": "fast",
+      "reducedMotion": false,
+      "durationMs": 280
+    },
+    "commands": 2,
+    "phases": [
+      0,
+      0.09285714285714286,
+      0.175,
+      0.28214285714285714,
+      0.37142857142857144,
+      0.4607142857142857,
+      0.5714285714285714,
+      0.6678571428571428,
+      0.7714285714285715,
+      0.8857142857142857
+    ]
+  },
+  {
+    "mode": "reduce",
+    "build": {
+      "commit": "8ee7ec50f336085e5334b0ea3a46fd0868f54d14",
+      "dirty": false
+    },
+    "signature": {
+      "kind": "signature",
+      "pace": "normal",
+      "reducedMotion": true,
+      "durationMs": 180
+    },
+    "commands": 2,
+    "phases": [
+      null
+    ]
+  }
+]

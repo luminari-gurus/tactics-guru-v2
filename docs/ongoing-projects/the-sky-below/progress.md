@@ -4,6 +4,36 @@
 
 ## Current checkpoint
 
+### 3.3 · Build and network inventory
+
+Tested the title, Standalone, practice, map inspection and reading screens at `ce0ebf98` (11 Chromium menu cases, seven WebKit, 15 inventory probes). The first aggregate run failed on the preceding PR’s grayscale cleanup. [#1085](https://github.com/luminari-gurus/tactics-guru-v2/pull/1085) was corrected and merged into this branch before repeating verification. The corrected hazard path passed all six desktop and touch tests at `a4f4221e` and the full build passed 238 content checks. The final bundle at `f09da175` contains 753 files. A scan of all 49 delivered HTML, JS and CSS files found no study selector, retired legend, Jaro/Kufam references, Midnight, or previous browser frame colour. The three menu files are Dawn, Doorway and the wordmark. The earlier network checks found one backdrop per orientation on initial decode.
+
+The [guide](../../DESIGN.md), [menu](../../main-menu.md), [shared controls](../../visual-identity.md), [exploration](../../dungeon-exploration-visibility.md) and [cue key](../../target-preview-overlays.md#current-cue-guide) describe the replacement. The map inspection tool and old saves keep the genuine Legacy 8-bit map preference. High ground remains a combat modifier. The one bookmark check proves an old link cannot switch presentation.
+
+### 3.2 · Combat cues
+
+[Grayscale High Shot](evidence/replacement/aim-normal.webp), [Quarry and Ember Wastes](evidence/replacement/grey.webp) and [timing records](evidence/replacement/paces.json) at `8ee7ec50`. Loaded the saved Forest elite encounter through Continue, moved to (5,7) and fired at (8,5) in three fresh contexts. The accepted states after two commands were deeply equal. The clock reported 560 ms Normal, 280 ms Fast and 180 ms with reduced motion. No early result label was observed. Terrain damage uses a rear zigzag on actual catalog hazards. [Cue guide](../../target-preview-overlays.md#current-cue-guide).
+
+The initial type check preceded the last screenshot assertion. The bundle, 221 focused unit checks and browser tests passed but the Cloudflare preview failed on `1f350d9e`. Reproduced TS2339 locally with `npm run build` on that revision. At `a4f4221e` the screenshot cleanup uses the node's parent, and the full build including both type scopes passed. The dashboard did not expose the original failure log. A [grayscale overlap probe before](evidence/replacement/joined.webp) and [after](evidence/replacement/distinct.webp) shows the warning separated from the spell. Columns are bare, fog, thorns and ice on a selected valid target with danger. Rows use the real Phaser texture cache at 1×, 0.66× and 2.25× on a neutral field. This is a rendering fixture. Eleven Chromium and four WebKit cases exercised the shot, Frost Snare and hazard paths across the applicable profiles. Another eight Fireball checks covered acceptance, cancellation and Rail/Radial previews in both engines. The full first floor also passed again on `4a4e7546` after the practice and regional changes. The final build inventory and render measurements remain.
+
+### 3.1 · Regional motion, authored boards and practice
+
+[Ordinary regional boards](evidence/replacement/regions-final.webp) and [the three authored run maps at fit and 4×](evidence/replacement/authored.webp) on `ecca73db`. The latter used the encounter fixture in Vite dev. Lost paintings preserved reachability, no script errors and projection error below 0.001 px. The generated boards and motion checks passed 29 Chromium and 26 WebKit cases. Weather starts when motion is allowed. One visual clock governs rain, wind, water and shadows. Desert has sand drift and no rain. Wetlands ripples use actual water. Cloud light follows matching materials and leaves the damage marks alone.
+
+A follow-up found Bestiary practice discarded its resolved source and the authored hobgoblin formation needed woodland art. The first new practice assertions failed in both engines. At `4a4e7546`, the catalog checks cover older authored generations and every discovered roster. Both type scopes, four Bestiary tests and all five practice profiles passed including reload, focus return and preserved storage. These changes affect presentation only. Next is the ability and hazard pass.
+
+### 3.1 · Projected edges and surfaces
+
+[Eleven edge treatments](evidence/replacement/stone.webp) and [the bridge](evidence/replacement/bridge.webp) at `a91ce37c`. After reviewing them I restored Grassland's path and kept ash visibly different from rubble in [these two maps](evidence/replacement/grassash.webp) at `6e5673c2`. Both type scopes, 29 Chromium and 26 WebKit cases passed. Both corrected maps passed again in both engines. [Offline export](art-notes.md#cut-stone) replaces the two live arch canvases. Only one optional upload runs per frame. [Opening movement measurements](evidence/ordinary/README.md#isolate-the-first-move) include a remaining local miss and the full #1079 preview results. Regional air, ability effects and final measurements follow.
+
+### 3.1 · Horizons and cliff colours
+
+[All eleven real generated maps](evidence/replacement/horizons.webp) on `00e44b25`. Current first-floor seeds are in [the browser cases](../../../tests/dungeon.spec.ts). The actual battlefield descriptor selects the painting. The two older authored boards share the forest and citadel views. [Source record](art-notes.md#regional-landscapes). Chromium and WebKit desktop each exercised the eleven generated encounters, checking the regional request, absence of misplaced arches, reachability, command count and corner projection through 4× zoom. Both type scopes and 16 focused units passed. This increment covers the distant plane. The generated edges, ground and regional motion still need work, particularly the bright blue water and flat board edges.
+
+### 4.1 · Address the measured desktop slowdown before adding more paintings
+
+[Side-by-side budgets and original captures](evidence/ordinary/README.md) compare production `c2157f43` with [the ordinary battle preview](https://ecd1ed81.tactics-guru-v2.pages.dev/) at `82a52a2f`. Local trial `c60a32b2` disables WebGL multisampling for battles only. The texture sampler stays smooth. The projection, rain, terrain light and input code are unchanged. Compare the reviewed result against both baselines, including the movement windows. This task stays open pending the new measurements.
+
 ### 2.3–2.4 · Ownership, capacity and consequences
 
 Inventory now names the equipped hero in place of a misleading target selector. The preview compares the occupied slot with the proposed replacement. Kept gear can return to the stash. Every reward describes its effect before confirmation. [Review](evidence/replacement/rewardshot.webp), [held equipment](evidence/replacement/held.webp), [740 × 360](evidence/replacement/rewards-final.webp).

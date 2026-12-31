@@ -1,4 +1,5 @@
 import type Phaser from 'phaser';
+import { paint } from './skySignals';
 import type { BattleEvent } from '../domain/types';
 import { tileFaces, type Point } from '../geometry/iso';
 
@@ -18,9 +19,9 @@ function trace(graphics: Phaser.GameObjects.Graphics, points: readonly Point[]) 
 
 /** Tile-local resolved flare. The jagged white mark reads independently of color. */
 export function drawFireballImpact(graphics: Phaser.GameObjects.Graphics): void {
-  trace(graphics,rim).fillStyle(0xfe6c30,0.37).fillPath()
-    .lineStyle(5,0x45212d,0.9).strokePath().lineStyle(2,0xffc38c,0.95).strokePath();
-  trace(graphics,flame).fillStyle(0x7d2619,0.9).fillPath().lineStyle(2,0xfff1cb,1).strokePath();
+  trace(graphics,rim).fillStyle(paint.clay,0.37).fillPath()
+    .lineStyle(5,paint.ink,0.9).strokePath().lineStyle(2,paint.clay,0.95).strokePath();
+  trace(graphics,flame).fillStyle(paint.oxide,0.9).fillPath().lineStyle(2,paint.oyster,1).strokePath();
 }
 
 /** Reduced motion keeps the same cue stationary instead of pulsing or fading. */
