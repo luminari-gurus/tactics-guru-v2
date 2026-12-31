@@ -1,34 +1,40 @@
 import { audioEnabled, setAudioEnabled } from './audioPreferences';
-import { publicAssetUrl } from './publicAssetUrl';
+
+// Kept only for this document. Every new media element can still be refused.
+let activated = false;
+
+type Track = `music/${ReturnType<typeof floorMusic>}` | 'themes/menu';
 
 /** Stable on revisit and reload, without spending a gameplay RNG draw. */
 export function floorMusic(seed: number, depth: number) {
   return (seed ^ depth) & 1 ? 'lantern' : 'hollow';
 }
 
-/** One optional voice for the exploration route. No game command awaits playback. */
-export function mountDungeonMusic(parent: HTMLElement, signal: AbortSignal) {
+/** A surface owns its controls and releases its voice before handing off. */
+export function mountMusic(parent: HTMLElement, signal: AbortSignal, surface: 'menu' | 'dungeon') {
   const controls = document.createElement('div');
   const toggle = document.createElement('button');
   const retry = document.createElement('button');
   const status = document.createElement('span');
   toggle.type = retry.type = 'button';
-  status.id = 'dungeon-music-status';
+  controls.className = 'music-controls';
+  status.id = surface + '-music-status';
   status.setAttribute('role', 'status');
   toggle.setAttribute('aria-describedby', status.id);
+  retry.setAttribute('aria-describedby', status.id);
   controls.append(toggle, retry, status);
   parent.append(controls);
 
   let enabled = audioEnabled('music');
-  let track: ReturnType<typeof floorMusic> | null = null;
-  let paused = false, blurred = false, activated = false;
+  let track: Track | null = null;
+  let paused = false, blurred = false, away = false;
   let audio: HTMLAudioElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let firstPlayed: number | undefined; // since this load, across pauses
   let failure = '', storageNotice = '';
   let generation = 0;
 
-  function interrupted() { return paused || blurred || document.hidden; }
+  function interrupted() { return paused || blurred || away || document.hidden; }
 
   function render() {
     controls.hidden = !track;
@@ -36,11 +42,14 @@ export function mountDungeonMusic(parent: HTMLElement, signal: AbortSignal) {
     toggle.setAttribute('aria-pressed', String(enabled));
     retry.textContent = failure ? 'Retry music' : 'Play music';
     const retryFocused = document.activeElement === retry;
-    retry.hidden = !enabled || interrupted() || (!failure && activated);
+    retry.hidden = !enabled || (surface !== 'menu' && interrupted()) || (!failure && activated);
+    // Keep the title compact. Settings can mute before the first play.
+    toggle.hidden = surface === 'menu' && enabled && !activated;
     if (retry.hidden && retryFocused && !interrupted()) toggle.focus({preventScroll:true});
     const message = !enabled ? 'Music off' : interrupted() ? 'Music paused' : failure ||
       (!activated ? 'Interact to start music' : timer ? 'Starting music' : 'Music playing');
     const text = storageNotice ? message + '. ' + storageNotice : message;
+    if (surface === 'menu') status.classList.toggle('music-notice', Boolean(storageNotice || failure));
     if (status.textContent !== text) status.textContent = text;
   }
 
@@ -106,7 +115,7 @@ export function mountDungeonMusic(parent: HTMLElement, signal: AbortSignal) {
           audio.loop = true;
           firstPlayed = undefined;
           audio.onerror = unavailable;
-          audio.src = publicAssetUrl('/audio/music/' + track + '.mp3');
+          audio.src = import.meta.env.BASE_URL + 'audio/' + track + '.mp3';
           controls.append(audio);
         }
         start(audio);
@@ -127,9 +136,21 @@ export function mountDungeonMusic(parent: HTMLElement, signal: AbortSignal) {
   };
   retry.onclick = activate;
   const gesture = (event: Event) => {
+    // Menu navigation should never start a track just before unloading.
+    if (surface === 'menu' && (event.type !== 'click' || !(event.target instanceof Element) ||
+        !parent.contains(event.target) || event.target.closest('button, a, nav'))) return;
     if (!activated && enabled && track && !interrupted() && event.isTrusted &&
         event.target instanceof Node && !controls.contains(event.target)) activate();
   };
+  function refreshPreference() {
+    enabled = audioEnabled('music');
+    failure = storageNotice = '';
+    sync();
+  }
+  window.addEventListener('pagehide', () => { away = true; stop(true); }, {signal});
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) { away = blurred = false; refreshPreference(); }
+  }, {signal});
   document.addEventListener('click', gesture, {signal});
   document.addEventListener('keydown', gesture, {signal});
   document.addEventListener('visibilitychange', sync, {signal});
@@ -138,14 +159,20 @@ export function mountDungeonMusic(parent: HTMLElement, signal: AbortSignal) {
   signal.addEventListener('abort', () => { stop(true); controls.remove(); }, {once:true});
   render();
 
-  return (next: typeof track, modal: boolean) => {
+  function select(next: Track | null, modal = false) {
     if (track === next && paused === modal) return;
     if (track !== next) {
       stop(true);
       track = next;
-      failure = '';
+      enabled = audioEnabled('music');
+      failure = storageNotice = '';
     }
     paused = modal;
     sync();
-  };
+  }
+
+  return { select, preferenceChanged() {
+    activated = true;
+    refreshPreference();
+  } };
 }

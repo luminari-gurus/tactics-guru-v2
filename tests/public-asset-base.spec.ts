@@ -37,7 +37,7 @@ for (const backend of ['Web Audio', 'HTML5']) {
   await page.goto('./');
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await expect(page.getByRole('checkbox',{name:'Battle sound effects'})).toBeChecked();
-  await expect(page.getByRole('checkbox',{name:'Dungeon music'})).toBeChecked();
+  await expect(page.getByRole('checkbox',{name:'Music',exact:true})).toBeChecked();
 });
 }
 
@@ -46,6 +46,9 @@ test('menu public artwork and navigation respect the configured base',async({pag
  await page.goto('./');
  const image=page.getByRole('img',{name:'Tactics Guru'});await expect(image).toBeVisible();
  const base=new URL(baseURL!).pathname;
+ await page.getByRole('button',{name:'Play music',exact:true}).click();
+ await expect(page.locator('#menu-music-status')).toHaveText('Music playing');
+ await expect(page.locator('#main-menu audio')).toHaveAttribute('src',base+'audio/themes/menu.mp3');
  for(const image of await page.locator('#main-menu img').all()){
   expect(new URL(await image.getAttribute('src')??'',baseURL).pathname.startsWith(`${base}menu/`)).toBe(true);
   expect(await image.evaluate(node=>(node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);

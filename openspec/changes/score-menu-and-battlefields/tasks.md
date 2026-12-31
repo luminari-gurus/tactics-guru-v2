@@ -6,7 +6,7 @@
 
 ## 2. Shared player and title
 
-- [ ] 2.1 Extend exploration playback to the menu with clear controls and shared settings. Document and verify cold start, mute, retry and exploration behavior in Playwright.
+- [x] 2.1 Extend exploration playback to the menu with clear controls and shared settings. Document and verify cold start, mute, retry and exploration behavior in Playwright.
 
 ## 3. Battle handoff
 
