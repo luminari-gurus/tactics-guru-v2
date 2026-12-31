@@ -155,3 +155,22 @@ it('clears stale and retired prefixes without losing the pinned owner snapshot',
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('leaves the balance and history alone when the verifier fails, then accepts the same trade', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'shop-verifier-'));
+  const path = join(directory, 'board.sqlite');
+  let db: DatabaseSync | undefined;
+  try {
+    setup(path);
+    db = new DatabaseSync(path);
+    const failing = profileShopLedger(db, session, runId, now, async () => { throw Error('Trade verification timed out'); });
+    const before = failing.recover()!, text = rankedShopRequest(before.admission, [walk], sale)!;
+    expect(await failing.exchange(text)).toEqual({ ok: false, reason: 'unavailable' });
+    expect(failing.recover()).toEqual(before);
+    const working = profileShopLedger(db, session, runId, now);
+    expect(await working.exchange(text)).toMatchObject({ ok: true, balance: { wallet: { silver: 12, revision: 12 } } });
+  } finally {
+    db?.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
