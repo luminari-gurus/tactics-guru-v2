@@ -255,6 +255,83 @@ try {
     }
     assert.equal(await activeReview(terminalDisplay,terminalProof.before),null);
     assert.deepEqual(await keys(terminalDisplay),afterTerminal);
+    if (phase==='ready') {
+      const expected=terminalProof.after;
+      const choose=(page,option,boundary=expected)=>page.evaluate(async({id,option,boundary})=>{
+        const {confirmDisposableChoice}=await import('/tests/helpers/issue726DurableContact.ts');
+        return confirmDisposableChoice(boundary,{mode:'local-dungeon',runId:id,revision:boundary.revision,
+          heroId:'fighter',earnedTier:2,candidateId:'class-feat:fighter:'+option});
+      },{id,option,boundary});
+      assert.deepEqual(await viewTerminal(terminalLoser),restored);
+      assert.equal(await choose(first,'cleave'),'invalid');
+      assert.equal(await choose(first,'taunt',{...expected,digest:'wrong'}),'stale');
+      assert.deepEqual(await keys(first),afterTerminal);
+      for (const name of [primary+':writer',primary]) {
+        await second.evaluate(name=>new Promise(resolve=>{
+          navigator.locks.request(name,()=>new Promise(release=>{
+            globalThis.releaseFixtureLock=release;resolve();
+          }));
+        }),name);
+        assert.equal(await choose(first,'taunt'),'unavailable');
+        await second.evaluate(()=>globalThis.releaseFixtureLock());
+        await second.evaluate(name=>navigator.locks.request(name,()=>{}),name);
+        assert.deepEqual(await keys(first),afterTerminal);
+      }
+      const results=await Promise.all([choose(first,'second-wind'),choose(second,'taunt')]);
+      assert.equal(results.filter(result=>result==='committed').length,1);
+      assert(results.every(result=>['committed','stale','unavailable'].includes(result)));
+      const picked=results[0]==='committed'?'second-wind':'taunt';
+      await first.reload();
+      const once=await keys(first);
+      assert.equal(await choose(first,picked),'stale');
+      assert.deepEqual(await keys(first),once);
+      // Derive expected bytes independently from the prior reviewed victory.
+      const continuation=await first.evaluate(async({id,primary,text,expected,picked})=>{
+        const module=await import('/tests/helpers/issue726DurableContact.ts');
+        const {decodeClassFeatL10PlaytestActive}=await import('/src/domain/classFeatL10PlaytestActive.ts');
+        const {runEnemyTurn}=await import('/src/domain/ai.ts');
+        const selected=await module.planFixtureChoice({text,revision:expected.revision},{mode:'local-dungeon',
+          runId:id,revision:expected.revision,heroId:'fighter',earnedTier:2,candidateId:'class-feat:fighter:'+picked});
+        if (!selected || localStorage.getItem(primary)!==selected.text) throw Error('Wrong choice after reload');
+        // Stage the next legal contact and first enemy turn on the disposable page.
+        const approach=module.planFixtureApproachFrom(selected,[66,86]);
+        const frame=await module.planFixtureContact(approach,{id,revision:approach.revision,depth:1,destination:85});
+        const active=await decodeClassFeatL10PlaytestActive(frame.value.active,frame.descriptor);
+        const {state,catalog}=active;
+        const turn=runEnemyTurn(state,state.initiative[state.activeIndex],catalog);
+        if (!turn.ok || !turn.commands.length) throw Error('Expected a legal opening enemy turn');
+        let saved=frame;
+        for(const command of turn.commands) saved=await module.planFixtureActiveCommand(frame,saved.text,command);
+        localStorage.setItem(primary,saved.text);
+        return {descriptor:frame.descriptor,state:turn.state,commands:turn.commands,revision:selected.revision};
+      },{id,primary,text:afterTerminal[primary],expected,picked});
+      assert.equal(continuation.revision,expected.revision+1);
+      await first.reload();
+      const resumed=await first.evaluate(async({primary,descriptor})=>{
+        const {decodeClassFeatL10PlaytestActive}=await import('/src/domain/classFeatL10PlaytestActive.ts');
+        const {active}=JSON.parse(localStorage.getItem(primary));
+        const {state,catalog,commands}=await decodeClassFeatL10PlaytestActive(active,descriptor);
+        return {state,commands,skills:['ability:second_wind','ability:taunt'].filter(id=>Object.hasOwn(catalog.abilities,id))};
+      },{primary,descriptor:continuation.descriptor});
+      assert.deepEqual(resumed.state,continuation.state);
+      assert.deepEqual(resumed.commands,continuation.commands);
+      assert.deepEqual(resumed.skills,[picked==='taunt'?'ability:taunt':'ability:second_wind']);
+      // Simulate a lost acknowledgement on the same independently replayed victory.
+      await first.evaluate(({primary,text})=>{
+        localStorage.setItem(primary,text);
+        const write=Storage.prototype.setItem;
+        Storage.prototype.setItem=function(key,value) {
+          write.call(this,key,value);
+          if (key===primary) throw Error('Lost acknowledgement');
+        };
+      },{primary,text:afterTerminal[primary]});
+      assert.equal(await choose(first,picked),'uncertain');
+      await first.reload();
+      assert.deepEqual(await keys(first),once);
+      assert.equal(await choose(first,picked),'stale');
+      assert.deepEqual(await keys(first),once);
+      process.stdout.write('Competing picks committed once. The selected skill and first enemy turn survived reload.\n');
+    }
     for(const old of [fixtureBytes('legacy-capped-active-dungeon.json'),fixtureBytes('class-feats-local-dungeon-v1.json')]) {
       await terminalLoser.evaluate(({primary,old})=>localStorage.setItem(primary,old),{primary,old});
       assert.equal(await commitTerminal(terminalLoser),'stale');
