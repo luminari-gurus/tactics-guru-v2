@@ -3,7 +3,7 @@ import { SITE_LABELS, TRAP_HARM } from '../domain/explorationSites';
 import { freshDungeonTutorial, tutorialStorage } from './dungeonTutorial';
 import { levelUpFeedback, progressionLabel, type ProgressHero } from '../domain/progression';
 import { BattleSession } from './BattleSession';
-import { currentFloor, discoveredSites, stepDungeon, type DungeonFloor, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItemWith, dungeonItem, freshDungeon, freshLocalDungeon, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
+import { currentFloor, discoveredSites, stepDungeon, type DungeonFloor, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItemWith, dungeonItem, freshDungeon, freshLocalDungeon, withMaterials, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeonWithState as encodeDungeon } from '../persistence/playableDungeonSave';
 import { freshClassFeatLedger, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
 import { productionRoster } from '../domain/rankedProductionEncounter';
@@ -134,10 +134,9 @@ export class DungeonSession {
   }
   onChange: (() => void) | null = null;
   private materialAccount: (() => AccountStorage | null) | null = null;
-  /** Nonshipping fixture admission. No app route configures this provider. */
-  admitMaterialPickupTestOnly(resolve: (() => AccountStorage | null) | null) {
-    if (import.meta.env.DEV === true) this.materialAccount = resolve;
-  }
+  /** Where collected crafting materials go. `resolve` must return the same storage while the player stays signed out,
+   * and null otherwise. Without it, new dungeons hold no materials. */
+  setMaterialAccount(resolve: (() => AccountStorage | null) | null) { this.materialAccount = resolve; }
   private materialClaim: Promise<boolean> | null = null;
   onVictory: ((intent: DungeonAutoCollectIntent) => void) | null = null;
   completedBattle: unknown = null;
@@ -485,7 +484,7 @@ export class DungeonSession {
     const status = !this.storage ? 'Testing dungeon. Progress resets on reload.' : this.unsaved ? 'Playing unsaved. Floor travel requires saving; open Save recovery.' :
       preparation ? 'Dungeon saved on this device' : traveling ? 'Travel saved on this device' : 'Exploration saved on this device';
     this.report(status, feedback);
-    if (import.meta.env.DEV === true && dungeonMaterialSourcesHere(this.current).length) void this.collectMaterials();
+    if (dungeonMaterialSourcesHere(this.current).length) void this.collectMaterials();
     return true;
   }
   /**
@@ -498,28 +497,32 @@ export class DungeonSession {
     return this.materialClaim;
   }
   private async collectMaterialsNow(): Promise<boolean> {
-    if (import.meta.env.DEV !== true) return false;
-    const source = this.current, primary = this.expectedPrimary, storage = this.storage;
-    const provider = this.materialAccount, sources = dungeonMaterialSourcesHere(source);
-    if (!sources.length || this.disposed || this.ended) return false;
+    const storage = this.storage, provider = this.materialAccount;
+    if (!dungeonMaterialSourcesHere(this.current).length || this.disposed || this.ended) return false;
+    // The step that got here may have picked up an item too.
+    const pickedUp = this.lootMessage;
+    const tell = (text: string) => { if (!this.disposed) this.report(this.message, [pickedUp, text].filter(Boolean).join(' ')); };
     const account = this.savesProgress && !this.ranked?.isActive ? provider?.() ?? null : null;
     if (!account || account.source === 'profile') {
-      this.report(this.message, 'Crafting materials stay on the ground: pickup is not available for this dungeon.');
+      tell('Crafting materials stay on the ground: pickup is not available for this dungeon.');
       return false;
     }
-    if (!storage || !this.serializeWrite || typeof primary !== 'string' || this.savedRevision !== source.revision) return false;
+    if (!storage || !this.serializeWrite) return false;
     const held = new Promise<boolean>(resolve => {
       // Never acquire a Dungeon lock from an account updater. Both Dungeon
       // locks are held before queuing AccountStorage and through final CAS.
       this.serializeWrite!(async () => {
         try {
+          // Saves queued ahead of this one have landed, such as the clock Continue recovers. Claim against what they left.
+          const source = this.current, primary = this.expectedPrimary, sources = dungeonMaterialSourcesHere(source);
+          if (!sources.length || typeof primary !== 'string') return resolve(false);
           const sameOwner = () => !this.disposed && !this.ended && this.savesProgress && !this.ranked?.isActive &&
             this.current === source && this.savedRevision === source.revision && this.expectedPrimary === primary &&
             this.expectedBackup === undefined && this.materialAccount === provider && provider?.() === account;
           if (!sameOwner()) return resolve(false);
           const status = storage.accountStatus(source.id);
           if (status !== 'open') {
-            if (status === 'closed') this.report(this.message, 'Crafting materials stay on the ground: this dungeon was replaced by a newer one.');
+            if (status === 'closed') tell('Crafting materials stay on the ground: this dungeon was replaced by a newer one.');
             return resolve(false);
           }
           const reviewed = storage.inspect();
@@ -565,7 +568,7 @@ export class DungeonSession {
           }
           const feedback = [materialPickupFeedback(accepted, refused),note].filter(Boolean).join(' ');
           if (!claims.length) {
-            if (feedback && !this.disposed) this.report(this.message,feedback);
+            if (feedback) tell(feedback);
             return resolve(false);
           }
           if (!stillOwned()) return resolve(false); // The account's ledger settles this source on the next try.
@@ -575,17 +578,20 @@ export class DungeonSession {
           // a primary-owned write, not the primary-first backup-continue path.
           const written = this.write(settled.state);
           if (!written.ok) {
-            this.report(this.message,'Materials reached your account; the ground will update after Save recovery.');
+            tell('Materials reached your account; the ground will update after Save recovery.');
             return resolve(false);
           }
           this.current = settled.state;
-          this.report(this.message,feedback);
+          tell(feedback);
           resolve(true);
         } catch {
-          if (!this.disposed) this.report(this.message,'Crafting materials remain on the ground. Review saved progress before retrying.');
+          tell('Crafting materials remain on the ground. Review saved progress before retrying.');
           resolve(false);
         }
-      }, () => resolve(false), { waitForPrimary: false });
+      }, () => {
+        tell('Crafting materials remain on the ground: the save is busy in another tab.');
+        resolve(false);
+      });
     });
     this.pendingWrite = held;
     return held;
@@ -734,7 +740,7 @@ export class DungeonSession {
     if (this.ranked?.isActive && this.current.phase === 'battle') void this.save(true);
     if (this.history) void this.history.resume(this.current.id, dungeonRunRecord(this.current, this.history.now()));
     // Settle a material source whose account claim landed before an interrupted dungeon save.
-    if (import.meta.env.DEV === true && dungeonMaterialSourcesHere(this.current).length) void this.collectMaterials();
+    if (dungeonMaterialSourcesHere(this.current).length) void this.collectMaterials();
     return true;
   }
   reconcileSavedDefeat() {
@@ -918,6 +924,8 @@ export class DungeonSession {
     }
     let next = this.mode === 'tutorial' ? freshDungeonTutorial(id)
       : admission ? freshRankedDungeon(id, seed, playableDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
+    // Only a player with somewhere to keep materials finds any.
+    if (this.mode !== 'tutorial' && !admission && this.materialAccount?.()) next = withMaterials(next);
     if (admission?.rulesetId === pins.id) {
       const party = productionRoster(next, next.party.map(hero => freshClassFeatLedger(hero.heroId)), pins);
       if (!party) return false;

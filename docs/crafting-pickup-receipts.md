@@ -38,6 +38,8 @@ with a message. If a key cannot be written, the ledger stays.
 ## Locks
 
 The Dungeon writer lock, then the Dungeon primary lock, then the account lock.
+Pickup waits its turn for the primary lock, like any other save, because the
+step that reached the pile is often still finishing its own work under it.
 The account callback checks the exact Dungeon slots, the run and the account
 again after queuing, and never takes a Dungeon lock.
 
@@ -56,4 +58,10 @@ must review falling back to a copy from before a spend.
 Format 1 (materials only) is still read. Format 2 was only written by
 development builds and is refused, as are formats from newer builds.
 
-Pickup still runs only in development builds. No app route turns it on yet.
+## Who finds materials
+
+A new ordinary dungeon holds materials and gathering nodes when the player is
+signed out at its start. Signed-in players have no account storage until #899,
+so their new dungeons hold none. If a player signs in later, what is left stays
+on the ground with a message. Dungeons already in progress are unchanged, and
+testing and tutorial routes never read or write the account.

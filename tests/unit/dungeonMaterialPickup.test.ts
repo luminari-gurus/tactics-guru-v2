@@ -53,7 +53,7 @@ function session(won: DungeonState, data = memory(), account: {storage:AccountSt
   const storage = createDungeonStorage(() => data);
   if (data.getItem(DUNGEON_KEYS.primary) === null) assert(storage.save(won).ok);
   const owner = new DungeonSession(won,storage,null,undefined,serialize);
-  owner.admitMaterialPickupTestOnly(account ? () => account.storage : null);
+  owner.setMaterialAccount(account ? () => account.storage : null);
   assert(owner.continue(owner.inspect()));
   return { owner, data, account };
 }
@@ -110,7 +110,7 @@ describe('dungeon material pickup', () => {
   it('leaves materials on the ground when no account storage is available', async () => {
     for (const account of [null, undefined]) {
       const { won, intent, pile } = victory(), { owner, data } = session(won, memory(), account ?? null);
-      if (account === undefined) owner.admitMaterialPickupTestOnly(() => null);
+      if (account === undefined) owner.setMaterialAccount(() => null);
       expect(await owner.autoCollect(intent, () => true)).toBe(true);
       expect(await owner.collectMaterials()).toBe(false);
       expect(savedPile(data, pile.id).materials).toEqual(pile.materials);
@@ -121,7 +121,7 @@ describe('dungeon material pickup', () => {
   it('testing sessions without dungeon storage never touch account storage', async () => {
     const { won, intent, pile } = victory(), account = createIsolatedAccountStorage();
     const owner = new DungeonSession(won, null);
-    owner.admitMaterialPickupTestOnly(() => account.storage);
+    owner.setMaterialAccount(() => account.storage);
     expect(await owner.autoCollect(intent, () => true)).toBe(true);
     await owner.collectMaterials();
     expect(account.inspectBytes().size).toBe(0);
@@ -241,8 +241,8 @@ describe.each(sourceCases)('durable %s pickup', (_label, staged) => {
     expect(data.getItem(dungeonAccountClosedKey('ended-run'))).toBeNull();
   });
 
-  it('keeps both Dungeon locks while awaiting the account and refuses either held lock',async()=>{
-    for(const denied of [DUNGEON_KEYS.primary+':writer',DUNGEON_KEYS.primary,null]){
+  it('keeps both Dungeon locks while awaiting the account, waits for the primary one and refuses a held writer lock',async()=>{
+    for(const denied of [DUNGEON_KEYS.primary+':writer',null]){
       const {state}=staged(), data=memory();assert(createDungeonStorage(()=>data).save(state).ok);
       const first=new Map(data.values), active=new Set<string>();
       const backing=createIsolatedAccountStorage();
@@ -251,14 +251,17 @@ describe.each(sourceCases)('durable %s pickup', (_label, staged) => {
         expect(active).toEqual(new Set([DUNGEON_KEYS.primary+':writer',DUNGEON_KEYS.primary]));
         return backing.storage.mutate(update);
       }}};
-      vi.stubGlobal('navigator',{locks:{request:async(name:string,_options:unknown,run:(lock:object|null)=>unknown)=>{
+      vi.stubGlobal('navigator',{locks:{request:async(name:string,...rest:unknown[])=>{
+        const run=rest.at(-1) as (lock:object|null)=>unknown;
+        // Without `ifAvailable`, the browser queues the request instead of refusing it.
+        if(name===DUNGEON_KEYS.primary) expect(rest).toHaveLength(1);
         if(name===denied) return run(null);
         active.add(name);try{return await run({});}finally{active.delete(name);}
       }}});
       try {
         const {owner}=session(state,data,account,serializeBrowserDungeonWrite);
         expect(await owner.collectMaterials()).toBe(denied===null);
-        if(denied) {expect(data.values).toEqual(first);expect(backing.inspectBytes().size).toBe(0);}
+        if(denied) {expect(owner.lootStatus).toContain('busy in another tab');expect(data.values).toEqual(first);expect(backing.inspectBytes().size).toBe(0);}
       } finally {vi.unstubAllGlobals();}
     }
   });
@@ -274,7 +277,7 @@ describe.each(sourceCases)('durable %s pickup', (_label, staged) => {
       }};
       let actor:AccountStorage|null=account;
       const owner=new DungeonSession(state,createDungeonStorage(()=>data),null,undefined,direct);
-      owner.admitMaterialPickupTestOnly(()=>actor);
+      owner.setMaterialAccount(()=>actor);
       assert(owner.continue(owner.inspect()));
       const pending=owner.collectMaterials();await queued;
       if(cause==='signed-in') actor=null;
@@ -292,6 +295,23 @@ describe.each(sourceCases)('durable %s pickup', (_label, staged) => {
     }
   });
 
+  it('collects on Continue after a recovered play clock is saved first',async()=>{
+    const {state,source}=staged(), data=memory(), storage=createDungeonStorage(()=>data);
+    assert(storage.save(state).ok);
+    // The page closed before this clock reached the save.
+    expect(storage.clockCheckpoint(state.id,data.getItem(DUNGEON_KEYS.primary),undefined,5_000)).toBe(5_000);
+    let tail:Promise<unknown>=Promise.resolve();
+    const queued:typeof serializeBrowserDungeonWrite=task=>{tail=tail.then(()=>task());};
+    const account=createIsolatedAccountStorage(), owner=new DungeonSession(state,createDungeonStorage(()=>data),null,undefined,queued);
+    owner.setMaterialAccount(()=>account.storage);
+    assert(owner.continue(owner.inspect()));
+    expect(await owner.collectMaterials()).toBe(true); // Joins the claim Continue started.
+    for(const drop of source.materials!) expect(materialQuantity(await owned(account),drop.materialId)).toBe(drop.quantity);
+    const saved=decodeDungeon(data.getItem(DUNGEON_KEYS.primary)!);assert(saved.ok);
+    expect(dungeonMaterialSourcesHere(saved.state)).toEqual([]);
+    expect(saved.state.stats?.activeMs).toBe(5_000);
+  });
+
   it('closes no older dungeon once ownership is lost while the account loads',async()=>{
     for(const cause of ['signed-in','provider','disposed'] as const) {
       const {state}=staged(), data=memory();assert(createDungeonStorage(()=>data).save(state).ok);
@@ -301,7 +321,7 @@ describe.each(sourceCases)('durable %s pickup', (_label, staged) => {
       const account={...backing.storage,async load(){requested();await gate;return backing.storage.load();}};
       let actor:AccountStorage|null=account;
       const owner=new DungeonSession(state,createDungeonStorage(()=>data),null,undefined,direct);
-      owner.admitMaterialPickupTestOnly(()=>actor);
+      owner.setMaterialAccount(()=>actor);
       assert(owner.continue(owner.inspect()));
       const pending=owner.collectMaterials();await queued;
       if(cause==='signed-in') actor=null;
@@ -381,7 +401,16 @@ describe('gathering source boundaries', () => {
     expect(currentFloor(good(settleDungeonMaterialPickup(atPile, [pileClaim]))).nodes).toEqual(wonFloor.nodes);
   });
 
-  it('does not admit gathering through the ordinary session or settle a different source, cell or phase', async () => {
+  it('puts materials in a new dungeon only when the player has somewhere to keep them', async () => {
+    for (const account of [createIsolatedAccountStorage(), null]) {
+      const { owner } = session(freshLocalDungeon('before-new-game', 3), memory(), account);
+      expect(await owner.replace(owner.inspect(), 'new-game', 4)).toBe(true);
+      expect(owner.snapshot.gathering).toBe(account ? DUNGEON_GATHERING : undefined);
+      expect(owner.snapshot.materialLoot).toBe(account ? DUNGEON_MATERIAL_LOOT : undefined);
+    }
+  });
+
+  it('does not collect through a session without an account or settle a different source, cell or phase', async () => {
     const { state, source } = stagedNode(), pile = stagedPile().source;
     const bytes = memory(), storage = createDungeonStorage(() => bytes);
     assert(storage.save(state).ok);
