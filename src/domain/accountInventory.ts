@@ -1,3 +1,4 @@
+import { isRecipeId, recipeIds, type RecipeId } from '../content/recipeIds.ts';
 import { MATERIAL_BOUNDS, MATERIAL_CATALOG, isMaterialId, type MaterialCatalog, type MaterialId } from '../content/craftingMaterials.ts';
 import { canonical, hashJson } from './contentIdentity.ts';
 import { isKeptGear, type KeptGear } from './keptGear.ts';
@@ -10,7 +11,10 @@ export interface MaterialAmount { readonly materialId: MaterialId; readonly quan
 export interface DungeonLedger { readonly id: string; readonly taken: Readonly<Record<string, readonly number[]>> }
 export interface AccountInventory { readonly materials: readonly MaterialStack[]; readonly dungeons: readonly DungeonLedger[];
   /** The stash of Rare or better gear (#892). Absent while it is empty. */
-  readonly gear?: readonly KeptGear[] }
+  readonly gear?: readonly KeptGear[];
+  readonly progress?: { readonly xp: number; readonly recipes: readonly RecipeId[] };
+  /** Written at the first exchange. Keep the revision even after spending the last silver. */
+  readonly wallet?: { readonly silver: number; readonly revision: number } }
 
 const DUNGEON_ID = /^[A-Za-z0-9-]{1,64}$/;
 const SOURCE_KEY = /^floor:[1-9][0-9]*:(?:reward|node):[0-9]+(?::loot)?$/;
@@ -44,9 +48,10 @@ function readStacks(input: unknown, catalog: MaterialCatalog): MaterialStack[] |
 function readLedgers(input: unknown): DungeonLedger[] | null {
   if (!isDenseArray(input)) return null;
   const ledgers: DungeonLedger[] = [];
+  const seen = new Set<string>();
   for (const entry of input) {
     if (!hasShape(entry, ['id', 'taken']) || typeof entry.id !== 'string' || !DUNGEON_ID.test(entry.id) ||
-      ledgers.some(ledger => ledger.id === entry.id) || entry.taken === null || typeof entry.taken !== 'object') return null;
+      !isPlainRecord(entry.taken) || seen.has(entry.id)) return null;
     const taken: Record<string, readonly number[]> = {};
     for (const [key, units] of Object.entries(entry.taken)) {
       if (!SOURCE_KEY.test(key) || !isDenseArray(units, SOURCE_MATERIALS_MAX) || !units.some(count => count !== 0) ||
@@ -54,6 +59,7 @@ function readLedgers(input: unknown): DungeonLedger[] | null {
       taken[key] = units as number[];
     }
     if (!Object.keys(taken).length) return null;
+    seen.add(entry.id);
     ledgers.push({ id: entry.id, taken });
   }
   return ledgers;
@@ -77,9 +83,28 @@ function readAccountInventoryV1(input: unknown, catalog: MaterialCatalog): Accou
 /** Strict current reader. Returns null for anything but valid stacks, ledgers and gear. */
 export function readAccountInventory(input: unknown, catalog: MaterialCatalog = MATERIAL_CATALOG): AccountInventory | null {
   const stashed = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gear');
-  if (!hasShape(input, ['materials', 'dungeons', ...(stashed ? ['gear'] : [])])) return null;
+  const traded = typeof input === 'object' && input !== null && Object.hasOwn(input, 'wallet');
+  const skilled = isPlainRecord(input) && Object.hasOwn(input, 'progress');
+  if (!hasShape(input, ['materials', 'dungeons', ...(stashed ? ['gear'] : []), ...(traded ? ['wallet'] : []),
+      ...(skilled ? ['progress'] : [])])) return null;
+  let progress: AccountInventory['progress'];
+  if (skilled) {
+    const value = input.progress;
+    if (!hasShape(value, ['xp','recipes']) || (value.xp !== 0 && !positive(value.xp, Number.MAX_SAFE_INTEGER)) ||
+        !isDenseArray(value.recipes, recipeIds.length) || !value.recipes.every(isRecipeId)) return null;
+    const recipes = value.recipes;
+    if (recipes.some((id, index) => index > 0 && id <= recipes[index - 1])) return null;
+    progress = { xp: value.xp, recipes: [...recipes] };
+  }
+  let wallet: AccountInventory['wallet'];
+  if (traded) {
+    const value = input.wallet;
+    if (!hasShape(value, ['silver','revision']) || !positive(value.revision, Number.MAX_SAFE_INTEGER) ||
+      value.silver !== 0 && !positive(value.silver, Number.MAX_SAFE_INTEGER)) return null;
+    wallet = { silver: value.silver, revision: value.revision };
+  }
   const materials = readStacks(input.materials, catalog), dungeons = readLedgers(input.dungeons), gear = stashed ? readKeptGear(input.gear) : undefined;
-  return materials && dungeons && gear !== null ? { materials, dungeons, ...(gear && { gear }) } : null;
+  return materials && dungeons && gear !== null ? { materials, dungeons, ...(gear && { gear }), ...(wallet && { wallet }), ...(progress && { progress }) } : null;
 }
 
 /** Sum a request by id, rejecting unknown ids, non-positive/unsafe quantities and unsafe per-id totals. */
@@ -179,9 +204,9 @@ export function spendMaterials(inventory: AccountInventory, costs: readonly Mate
 // ---- Versioned save envelope (pattern of runRecords/runRecordsStorage) ----
 
 export const ACCOUNT_INVENTORY_SAVE_KIND = 'tactics-guru/account-inventory';
-/** 4 adds the gear stash (#892), and is written only once there is gear. 3 adds dungeon ledgers (#890).
+/** 6 adds account crafting progress. 5 adds the silver wallet only after a trade. 4 adds the gear stash (#892), and is written only once there is gear. 3 adds dungeon ledgers (#890).
  * Only development builds ever wrote format 2, so it is not read. */
-export const ACCOUNT_INVENTORY_FORMAT = 4;
+export const ACCOUNT_INVENTORY_FORMAT = 6;
 /** Fits a ledger for every floor a dungeon save can hold, and more than 2,000 pieces of gear. */
 export const ACCOUNT_INVENTORY_MAX_CODE_UNITS = 400_000;
 export type AccountInventoryDecode = { readonly ok: true; readonly inventory: AccountInventory }
@@ -191,13 +216,15 @@ export type AccountInventoryDecode = { readonly ok: true; readonly inventory: Ac
 const READERS: Readonly<Record<number, (body: unknown, catalog: MaterialCatalog) => AccountInventory | null>> = {
   1: readAccountInventoryV1,
   3: (body, catalog) => hasShape(body, ['materials', 'dungeons']) ? readAccountInventory(body, catalog) : null,
+  5: (body, catalog) => isPlainRecord(body) && Object.hasOwn(body, 'wallet') && !Object.hasOwn(body, 'progress') ? readAccountInventory(body, catalog) : null,
+  6: (body, catalog) => isPlainRecord(body) && Object.hasOwn(body, 'progress') ? readAccountInventory(body, catalog) : null,
   4: (body, catalog) => hasShape(body, ['materials', 'dungeons', 'gear']) ? readAccountInventory(body, catalog) : null,
 };
 
 export function encodeAccountInventory(inventory: AccountInventory, catalog: MaterialCatalog = MATERIAL_CATALOG): string | null {
   const checked = readAccountInventory(inventory, catalog);
   if (!checked) return null;
-  const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: checked.gear ? ACCOUNT_INVENTORY_FORMAT : 3, inventory: checked };
+  const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: checked.progress ? ACCOUNT_INVENTORY_FORMAT : checked.wallet ? 5 : checked.gear ? 4 : 3, inventory: checked };
   const text = canonical({ ...body, digest: hashJson(body) });
   return text.length <= ACCOUNT_INVENTORY_MAX_CODE_UNITS ? text : null;
 }

@@ -9,6 +9,14 @@ require the following public values at web build time.
 | `VITE_LEADERBOARD_SUPABASE_URL` | Exact HTTPS origin of the Supabase project used by the API. |
 | `VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY` | The project's public `sb_publishable_` key. |
 
+`VITE_LEADERBOARD_INVENTORY=true` also moves crafting inventories to the
+signed-in profile. It is off by default because the site deploys on every merge
+and the API does not. Deploy the API first, and check that a request to
+`/leaderboard/account/inventory` without a session gets `401` rather than `404`.
+
+See [crafting on a leaderboard profile](ongoing-projects/issue-899-profile-inventory.md)
+for transfer recovery, replay compatibility and the private staging procedure.
+
 Configure the API with the corresponding `LEADERBOARD_SUPABASE_URL` and
 `LEADERBOARD_SUPABASE_PUBLISHABLE_KEY`. Add the exact web origin to
 `LEADERBOARD_ALLOWED_ORIGINS`. Keep service-role credentials and other
@@ -65,28 +73,25 @@ reserved alias. Once an old alias leaves every board, another player can claim
 it. If a ranking change later brings two rows with the same alias onto a board,
 the standings add a short identifier to each row.
 
-## Global leaderboard testers
+## Leaderboard access and rollout
 
-Sign in through **Hall of Records**, which remains available to first-time testers.
-Give the rollout operator the **Leaderboard player ID** shown in **Settings**. The signed-in game supplies that opaque profile ID as the PostHog
-distinct ID for the `global-leaderboard` flag. The operator must provision a
-PostHog person under this exact distinct ID if needed, set the boolean person
-property `global_leaderboard_tester` to true, and enable the flag in the
-corresponding project. Other game analytics use anonymous per-document IDs.
-Reopen Records after a targeting change to evaluate again.
+Sign in from **Hall of Records → Global**. A configured account uses the
+leaderboard API regardless of analytics settings, Do Not Track or Global Privacy
+Control. The API checks ownership, public reads and new admissions independently.
+If a start response was lost, open **Recover ranked start** in Local records in
+the original tab. Only a previously issued request can be recovered.
 
-In addition to the account build variables above, set `VITE_POSTHOG_ENABLED=true`,
-`VITE_POSTHOG_KEY` to the project's public token, and `VITE_POSTHOG_HOST` to
-the matching `https://us.i.posthog.com` or `https://eu.i.posthog.com` endpoint.
-Build and deploy the web client with these values. Browser privacy opt-out,
-Do Not Track and Global Privacy Control suppress flag requests. Missing
-configuration or an unavailable flag leaves local play available. Existing
-ranked attempts can still resume and submit. If the browser lost the response
-to an issued attempt, open **Recover ranked start** in Hall of Records in the
-same browser tab. Recovery looks up the saved request for your account. The
-leaderboard API separately enforces account ownership, public reads and pilot
-admission. Deploy the API with the ranked-start recovery route before deploying
-the web client.
+For #676, rehearse with pilot accounts on the intended configuration before
+promotion. Confirm alias setup, start, Continue and a verified finish. Compare
+public and private records across two accounts. Check public reads and
+admissions independently, including an existing attempt and guest play.
+Record the build revision, API settings and outcomes without credentials.
+
+After review and deployment, repeat with an account outside the pilot and
+analytics off. Check a prior issued run and local Records. Only then retire
+the rollout flag in PostHog. Keep previous client settings available until
+that point. To pause new starts, close API admissions and preserve recovery,
+verification and reads for issued runs.
 
 ## Ranked dungeon admission and replay capture
 

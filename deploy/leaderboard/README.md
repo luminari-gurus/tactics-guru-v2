@@ -210,6 +210,10 @@ staging and production.
 | `POST /session` | Create or return the caller's `{ id, alias }` profile. A new profile has `alias: null`. |
 | `GET /profile` | Return the caller's existing profile. |
 | `DELETE /profile` | Remove the caller's leaderboard profile and ranked access. The provider identity and device records have their own retention. |
+| `GET /inventory` | Read the authenticated player's versioned account envelope. |
+| `POST /inventory` | Merge or resume a guest transfer, or spend against the expected balance. The session selects the owner. |
+| `GET /attempts/:runId/shop` | Recover the owner's original opening, current balance and accepted actions in private staging. |
+| `POST /attempts/:runId/shop` | Verify and commit one new trade or gathering action from an ordered replay prefix. |
 | `GET /records` | Return the caller's best and current rank, plus at most 10 recent finish receipts across rulesets. |
 | `PATCH /profile` | Set the caller's public alias with a JSON `{ "alias": "Dawn Blade" }` body. A taken alias returns `409`. |
 | `POST /attempts` | Admit a signed-in account with an alias using JSON `{ "startKey": "request-id" }`. The same owner/key returns the same attempt ID, seed and ruleset, including after API restart. An open attempt past its finish deadline returns `409 attemptExpired`. A new key requires admission for the player's profile and an open ruleset. |
@@ -246,6 +250,25 @@ Changing an alias frees the previous name.
 The [Records account flow](../../docs/leaderboard-accounts.md) handles email
 links, expiry, recovery and sign-out. Use the [historical restore procedure](#recover-account-safety-after-a-historical-restore)
 to preserve deletion and sign-out behavior when recovering an older database.
+
+## Profile inventory
+
+Schema 11 adopts the existing shop inventory. Back up before the upgrade and
+retain a compatible rollback image after the first write. Enable
+`VITE_LEADERBOARD_INVENTORY=true` in the web build only after checking the
+API and authentication. This does not open a new ranked season.
+
+Use an isolated database for a private profile rehearsal. Include the Compose
+switch from #1111 and the recovery changes in #1116 and #1118. Select staging mode,
+`LEADERBOARD_PROFILE_SHOPS=on`, `LEADERBOARD_PUBLIC_READS=off` and closed or
+pilot admissions. Set `LEADERBOARD_BOARD_RULESET=ranked-dungeon-v5` with the
+UTC windows below. Configure the pilot player IDs when selecting pilot mode.
+Keep the API and replay worker on the same release, including the
+`trade-proof.mjs` bundle. Public reads and open admission are rejected when
+the staging switch is on. Production rejects the switch.
+
+See [transfer recovery and rollback](../../docs/ongoing-projects/issue-899-profile-inventory.md#rollout-and-rollback)
+for the data that must survive an interrupted rollout.
 
 ## Board rollover and finish grace
 
@@ -436,6 +459,7 @@ route computes the owner's rank over the entire board, even below the top 20.
 | --- | --- |
 | `LEADERBOARD_PUBLIC_READS` | `off` (default), or `on` to serve the public route. |
 | `LEADERBOARD_ADMISSIONS` | `closed` (default), `pilot` for the listed profiles, or `open` for all eligible profiles. |
+| `LEADERBOARD_PROFILE_SHOPS` | `off` (default), or `on` in staging only, to keep shop trades for unpublished ranked shop boards. Production refuses to start with `on`. |
 | `LEADERBOARD_PILOT_PLAYER_IDS` | Comma-separated SQLite profile IDs from authenticated `POST /leaderboard/account/session` responses. Clear the list before setting admissions to `open`. |
 | `LEADERBOARD_LOG_VERIFIER_METRICS` | `1` logs per-slice worker wall time, CPU time and peak process RSS in KiB. Use during the staging pilot. |
 

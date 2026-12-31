@@ -39,7 +39,11 @@ jobs:
           repo="repos/$GITHUB_REPOSITORY"
           test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           runs="$repo/actions/workflows/d1-candidate.yml/runs?branch=main&status=success&per_page=100"
-          base=$(gh api "$runs" | env -u GH_TOKEN node scripts/d1-cd/history.mjs)
+          # Send only the fields the script reads. Node has crashed on the runner with
+          # full pages over about 256 KB.
+          fields='{total_count, workflow_runs: [.workflow_runs[] |
+            {event, head_sha, head_repository: {full_name: .head_repository.full_name}}]}'
+          base=$(gh api "$runs" --jq "$fields" | env -u GH_TOKEN node scripts/d1-cd/history.mjs)
           case "$base" in
             incomplete) echo "Incomplete history, no eligible run on first page. Forcing fresh dry build." ;;
             bootstrap) echo "No eligible retained dry run. Forcing fresh dry build." ;;

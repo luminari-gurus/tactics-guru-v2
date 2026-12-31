@@ -6,7 +6,7 @@ import {
   dungeonStandingsLimit, recentRankedFinishesLimit, type DungeonStanding, type DungeonStandings,
   type PersonalDungeonRecords, type RecentRankedFinish, type StandingRuleset,
 } from '../../domain/rankedDungeonStandings.ts';
-import { rankedDungeonV1 } from '../../domain/rankedDungeonVersions.ts';
+import { rankedDungeonV1, rankedShopRuleset } from '../../domain/rankedDungeonVersions.ts';
 
 // Keep this ordering in sync with rankDungeonResults. Only score participates in
 // the rank, while acceptance time and run ID deterministically order equal bests.
@@ -44,11 +44,18 @@ export class RankedStandings {
     this.db = db;
   }
 
+  /** Guest saves are importable but have no independent proof of acquisition.
+   * Keep both profile boards in personal history only, even after a restart
+   * with different API switches. They cannot displace a public season. */
+  private publicRulesets(now: number): string[] {
+    return this.db.prepare(`SELECT id FROM rulesets WHERE opens_at <= ? AND scoring_version = ?
+      ORDER BY opens_at DESC, id`).all(now, rankedDungeonV1.scoringVersion)
+      .map(row => row.id as string).filter(id => !rankedShopRuleset(id));
+  }
+
   private currentRuleset(now: number): StandingRuleset | null {
-    const ruleset = this.db.prepare(`SELECT id, scoring_version AS scoringVersion FROM rulesets
-      WHERE opens_at <= ? AND scoring_version = ? ORDER BY opens_at DESC, id LIMIT 1`).get(now, rankedDungeonV1.scoringVersion);
-    return ruleset?.scoringVersion === rankedDungeonV1.scoringVersion && typeof ruleset.id === 'string'
-      ? { id: ruleset.id, scoringVersion: ruleset.scoringVersion } : null;
+    const [id] = this.publicRulesets(now);
+    return id ? { id, scoringVersion: rankedDungeonV1.scoringVersion } : null;
   }
 
   hasOtherPublicAlias(key: string, playerId: string, now: number): boolean {
@@ -64,12 +71,11 @@ export class RankedStandings {
       .all(key, playerId, now, rankedDungeonV1.scoringVersion);
     if (!candidates.length) return false;
     const occupied = this.db.prepare(`SELECT 1 FROM (${publicRows}) WHERE alias = ? COLLATE NOCASE AND playerId <> ?`);
-    return candidates.some(board => occupied.get(board.id, dungeonStandingsLimit, key, playerId) !== undefined);
+    return candidates.some(board => !rankedShopRuleset(board.id) && occupied.get(board.id, dungeonStandingsLimit, key, playerId) !== undefined);
   }
 
   publicBoard(now = Date.now(), rulesetId?: string): DungeonStandings {
-    const rulesets = this.db.prepare(`SELECT id FROM rulesets WHERE opens_at <= ? AND scoring_version = ?
-      ORDER BY opens_at DESC, id`).all(now, rankedDungeonV1.scoringVersion).map(row => row.id as string);
+    const rulesets = this.publicRulesets(now);
     const id = rulesetId ?? rulesets[0];
     const ruleset = id && rulesets.includes(id) ? { id, scoringVersion: rankedDungeonV1.scoringVersion } : null;
     const rows = ruleset ? this.db.prepare(publicRows).all(ruleset.id, dungeonStandingsLimit) as unknown as PublicRow[] : [];

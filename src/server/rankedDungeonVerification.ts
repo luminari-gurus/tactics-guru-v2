@@ -34,7 +34,7 @@ export function createRankedDungeonVerificationWorker(secret: Uint8Array, workLi
   const key = Buffer.from(secret);
   const sign = (bytes: string) => createHmac('sha256', key).update('ranked-dungeon-checkpoint\0' + bytes).digest();
 
-  function loadCheckpoint(token: string, identity: string): RankedDungeonReplayProgress | null {
+  function loadCheckpoint(token: string, identity: string, shops: boolean): RankedDungeonReplayProgress | null {
     if (typeof token !== 'string' || token.length > rankedDungeonCheckpointLimits.bytes) return null;
     const separator = token.lastIndexOf('.');
     if (separator <= 0) return null;
@@ -49,7 +49,7 @@ export function createRankedDungeonVerificationWorker(secret: Uint8Array, workLi
       const checkpoint: unknown = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
       if (!hasShape(checkpoint, ['version', 'identity', 'progress']) ||
         checkpoint.version !== checkpointVersion || checkpoint.identity !== identity ||
-        !hasShape(checkpoint.progress, ['dungeon', 'inputIndex', 'decisionIndex', 'battle', 'commands', 'battles', 'reloads'])) return null;
+        !hasShape(checkpoint.progress, ['dungeon', 'inputIndex', 'decisionIndex', 'battle', 'commands', 'battles', 'reloads', ...(shops ? ['shopBalance'] : [])])) return null;
       return checkpoint.progress as unknown as RankedDungeonReplayProgress;
     } catch {
       return null;
@@ -61,7 +61,7 @@ export function createRankedDungeonVerificationWorker(secret: Uint8Array, workLi
     const prepared = prepareRankedDungeonReplay(text, attempt, playerId);
     if (!prepared.ok) return { status: 'complete', work: 0, result: prepared };
     const identity = checkpointIdentity(text, attempt);
-    const continuation = previous === undefined ? undefined : loadCheckpoint(previous, identity);
+    const continuation = previous === undefined ? undefined : loadCheckpoint(previous, identity, !!prepared.replay.shopOpening);
     if (continuation === null) return { status: 'complete', work: 0, result: { ok: false, reason: 'invalidCheckpoint' } };
     const slice = verifyRankedDungeonReplaySlice(prepared.replay, attempt, playerId, workLimit, continuation);
     if (slice.status === 'complete') return slice;

@@ -16,6 +16,9 @@ node --test scripts/d1-cd/*.test.mjs
 node scripts/d1-cd/check.mjs --package
 ```
 
+The tooling stage of `npm run verify:pr` runs `scripts/d1-cd/check.test.mjs`
+with the root install. The packaging tests and Worker build run separately.
+
 ## What the receipt proves
 
 The local command builds clean HEAD. Omit `--package` for the original

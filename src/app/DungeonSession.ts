@@ -3,7 +3,8 @@ import { SITE_LABELS, TRAP_HARM } from '../domain/explorationSites';
 import { freshDungeonTutorial, tutorialStorage } from './dungeonTutorial';
 import { levelUpFeedback, progressionLabel, type ProgressHero } from '../domain/progression';
 import { BattleSession } from './BattleSession';
-import { currentFloor, DUNGEON_GEAR_RARITY, discoveredSites, stepDungeon, type DungeonFloor, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItemWith, dungeonItem, freshDungeon, freshLocalDungeon, withMaterials, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
+import { MATERIAL_SHOP, tradeMaterial, type MaterialTrade, type TradeResult } from '../domain/materialTrade';
+import { atShop, currentFloor, DUNGEON_GEAR_RARITY, discoveredSites, stepDungeon, type DungeonFloor, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItemWith, dungeonItem, freshDungeon, freshLocalDungeon, withMaterials, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeonWithState as encodeDungeon } from '../persistence/playableDungeonSave';
 import { freshClassFeatLedger, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
 import { productionRoster } from '../domain/rankedProductionEncounter';
@@ -18,7 +19,7 @@ import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, ty
 import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
 import { isPlayableDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
-import { playableDungeonRuleset } from '../domain/rankedDungeonVersions';
+import { playableDungeonRuleset, rankedShopRuleset } from '../domain/rankedDungeonVersions';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
@@ -137,6 +138,57 @@ export class DungeonSession {
   /** Where collected crafting materials go. `resolve` must return the same storage while the player stays signed out,
    * and null otherwise. Without it, new dungeons hold no materials. */
   setMaterialAccount(resolve: (() => AccountStorage | null) | null) { this.materialAccount = resolve; }
+  /** Bind a quote to this visit and provider. Only the account changes, so there
+   * is no second save to reconcile after a crash, reload or run ending. */
+  refreshRankedStash() { return this.ranked?.loadIssuedGear(this.current); }
+  get rankedStash() { return this.ranked?.profileStash(this.current)?.gear; }
+  get hasRankedShop() { return this.ranked?.hasShop === true && this.savesProgress && this.mode !== 'tutorial'; }
+  materialShop() {
+    const storage = this.storage, serialize = this.serializeWrite, provider = this.materialAccount;
+    if (storage && this.hasRankedShop && atShop(this.current)) {
+      const state = this.current;
+      return this.ranked!.shopVisit(state, () => !this.disposed && this.started && !this.hasUnsavedProgress &&
+        this.current.id === state.id && this.current.revision === state.revision &&
+        this.current.depth === state.depth && !this.expectedBackup && storage.matchesRankedPrimary(this.expectedPrimary));
+    }
+    const account = provider?.(), visit = this.spatialBoundary;
+    if (!storage || !serialize || !account || account.source === 'profile' || this.ranked?.isActive ||
+        this.mode === 'tutorial' || this.current.shops !== MATERIAL_SHOP || !atShop(this.current)) return null;
+    const present = () => !this.disposed && this.started && this.savesProgress && !this.ranked?.isActive &&
+      this.current.id === visit.id && this.current.depth === visit.depth && this.current.revision === visit.revision &&
+      this.current.shops === MATERIAL_SHOP && atShop(this.current) && this.materialAccount === provider && provider?.() === account;
+    if (!present()) return null;
+    const changed = { ok: false, reason: 'changed' } as const;
+    const uncertain = { ok: false, reason: 'uncertain' } as const;
+    const exchange = (quote: MaterialTrade) => {
+      // Follow the same lock order as pickups. Recheck ownership after waiting for each lock.
+      const pending = new Promise<TradeResult | typeof uncertain>(resolve => {
+        serialize(async () => {
+          try {
+            const primary = this.expectedPrimary, reviewed = storage.inspect();
+            if (!present() || this.hasUnsavedProgress || this.expectedBackup !== undefined ||
+                inspectionIssue(reviewed) || reviewed.primary.status !== 'valid' || reviewed.primary.text !== primary ||
+                hashJson(reviewed.primary.state) !== hashJson(this.current)) return resolve(changed);
+            let result: TradeResult = changed;
+            const write = await account.mutate(inventory => {
+              const now = storage.inspect();
+              if (!present() || storage.accountStatus(visit.id) !== 'open' || this.expectedPrimary !== primary ||
+                  !sameDungeonSlot(now.primary, reviewed.primary) || !sameDungeonSlot(now.backup, reviewed.backup)) return inventory;
+              result = tradeMaterial(inventory, quote);
+              return result.ok ? result.inventory : inventory;
+            });
+            resolve(write.ok ? result : write.reason === 'changed' ? changed : uncertain);
+          } catch { resolve(uncertain); }
+        }, () => resolve(changed));
+      });
+      this.pendingWrite = pending;
+      return pending;
+    };
+    return { load: async () => {
+      const loaded = await account.load();
+      return loaded.ok && present() ? loaded.inventory : null;
+    }, exchange };
+  }
   private materialClaim: Promise<boolean> | null = null;
   onVictory: ((intent: DungeonAutoCollectIntent) => void) | null = null;
   completedBattle: unknown = null;
@@ -497,6 +549,42 @@ export class DungeonSession {
     // The step that got here may have picked up an item too.
     const pickedUp = this.lootMessage;
     const tell = (text: string) => { if (!this.disposed) this.report(this.message, [pickedUp, text].filter(Boolean).join(' ')); };
+    // A lost reply may already have credited this source. A signed-out
+    // continuation has no proof either way and must never offer it to a guest.
+    if (this.current.profileStash) {
+      if (!this.hasRankedShop || !this.serializeWrite || !storage) {
+        tell('Profile materials stay on the ground. Sign in as the dungeon owner and reload to check the pickup.');
+        return false;
+      }
+      const held = new Promise<boolean>(resolve => {
+        const unavailable = () => {
+          tell('Could not confirm profile materials. Return to this cell or reload to check the pickup.');
+          resolve(false);
+        };
+        this.serializeWrite!(async () => {
+          try {
+            const source = this.current, primary = this.expectedPrimary;
+            const owns = () => !this.disposed && this.hasRankedShop && this.current.id === source.id &&
+              this.current.revision === source.revision && this.current.depth === source.depth &&
+              typeof primary === 'string' && !this.expectedBackup && storage.matchesRankedPrimary(primary);
+            const visit = this.ranked?.shopVisit(source, owns);
+            const result = await visit?.collect(source);
+            if (!result || !owns()) return unavailable();
+            if (!result.claims.length) {
+              tell(materialPickupFeedback([], result.refused));
+              return resolve(false);
+            }
+            const settled = settleDungeonMaterialPickup(this.current, result.claims);
+            if (!settled.ok || !this.write(settled.state).ok) return unavailable();
+            this.current = settled.state;
+            tell(result.recovered ? 'Materials already reached your profile.' : materialPickupFeedback(result.accepted, result.refused));
+            resolve(true);
+          } catch { unavailable(); }
+        }, unavailable);
+      });
+      this.pendingWrite = held;
+      return held;
+    }
     const account = this.savesProgress && !this.ranked?.isActive ? provider?.() ?? null : null;
     if (!account || account.source === 'profile') {
       tell('Crafting materials stay on the ground: pickup is not available for this dungeon.');
@@ -696,6 +784,11 @@ export class DungeonSession {
   }
   private dispatchNow(command: DungeonItemCommand) {
     if (this.disposed || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
+    if (command.type === 'takeFromStash' && this.current.profileStash &&
+        (!this.ranked?.canBorrow(this.current, command.gear) || !this.storage?.matchesRankedPrimary(this.expectedPrimary))) {
+      this.report('This gear is unavailable for the saved ranked attempt.');
+      return false;
+    }
     const party = productionLedgers(this.current);
     const next = party ? dungeonItemWith(this.current, command, advanceProductionWorld(party, pins)) : dungeonItem(this.current, command);
     if (!next.ok) { this.report(`Choice refused: ${next.reason}. Nothing changed.`); return false; }
@@ -918,9 +1011,10 @@ export class DungeonSession {
       return false;
     }
     let next = this.mode === 'tutorial' ? freshDungeonTutorial(id)
-      : admission ? freshRankedDungeon(id, seed, playableDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
+      : admission ? freshRankedDungeon(id, seed, rankedShopRuleset(admission.rulesetId) ?? playableDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
     // Only a player with an account to keep them in finds materials and can use the gear stash.
-    if (this.mode !== 'tutorial' && !admission && this.materialAccount?.()) next = { ...withMaterials(next), gearRarity: DUNGEON_GEAR_RARITY };
+    const materialStore = this.mode !== 'tutorial' && !admission && this.materialAccount?.();
+    if (materialStore && materialStore.source !== 'profile') next = { ...withMaterials(next), gearRarity: DUNGEON_GEAR_RARITY, shops: MATERIAL_SHOP };
     if (admission?.rulesetId === pins.id) {
       const party = productionRoster(next, next.party.map(hero => freshClassFeatLedger(hero.heroId)), pins);
       if (!party) return false;

@@ -1,6 +1,6 @@
+import { showShop } from '../ui/dungeonShop';
 import { floorMusic, mountDungeonMusic } from '../ui/dungeonMusic';
 import { audioEnabled } from '../ui/audioPreferences';
-import { leaderboardAccess } from '../accounts/leaderboardFlag';
 import { AccountError, createPlayerAccount, type PlayerAccount } from '../accounts/playerAccount';
 import { rankedFinishMessage } from '../persistence/rankedFinishOutbox';
 import { watchRankedFinishes } from '../ui/rankedFinishes';
@@ -51,7 +51,7 @@ function newSeed(previous?: number) {
 }
 const tutorial = !!appEntry.tutorial;
 const ordinary = appEntry.persistent && !tutorial;
-const account = ordinary ? createPlayerAccount() : undefined;
+const account = ordinary ? createPlayerAccount(true) : undefined;
 await account?.ready();
 const ranked = account ? new RankedDungeonCapture(account) : undefined;
 const session = tutorial ? DungeonSession.tutorial(crypto.randomUUID(), serializeBrowserDungeonWrite)
@@ -60,7 +60,9 @@ const session = tutorial ? DungeonSession.tutorial(crypto.randomUUID(), serializ
 const storage = session.storage;
 const signedIn = () => account?.canConnect === true || account?.sessionUnavailable === true;
 const localMaterials = createLocalAccountStorage();
-const materialAccount = () => accountStorageForEntry(appEntry, { signedIn: signedIn() }, { local: () => localMaterials });
+const materialAccount = () => accountStorageForEntry(appEntry, { signedIn: signedIn() }, {
+ local: () => localMaterials, profile: () => account?.profileInventory() ?? null,
+});
 if (ordinary) session.setMaterialAccount(materialAccount);
 const restartLabel = tutorial ? 'Restart tutorial' : 'Start new dungeon';
 const cache = new FloorCache();
@@ -230,11 +232,34 @@ let stash: readonly KeptGear[] = [], stashReadFor = '';
 /** Bring in gear from dungeons that have ended, then list what the stash holds. */
 async function loadStash() {
  const store = materialAccount(), before = stash;
+ // A carried local game must not borrow profile gear or post device receipts.
+ if (store?.source === 'profile' || session.hasRankedShop) {
+  stash = [];
+  const restored = await session.refreshRankedStash();
+  if (live && (restored || before.length)) render();
+  return;
+ }
  try { if (store) await deliverDungeonGear(localStorage, store); } catch { /* It waits for the next dungeon. */ }
  const loaded = await store?.load();
  if (materialAccount() !== store) return;
  stash = loaded?.ok ? loaded.inventory.gear ?? [] : [];
  if (live && (stash.length || before.length)) render();
+}
+async function retryIssuedGear() {
+ if (live && session.hasRankedShop && await session.refreshRankedStash() && live) render();
+}
+if (ranked) {
+ window.addEventListener('online', retryIssuedGear, { signal: automaticStepEvents.signal });
+ window.addEventListener('focus', retryIssuedGear, { signal: automaticStepEvents.signal });
+}
+function openShop(launcher: HTMLButtonElement) {
+ if (dialogs.open || submittingStep) return;
+ void showShop(dialogs, launcher, async () => {
+  // Opening a modal pauses playtime and queues its clock checkpoint.
+  // Bind the visit only after that write has established the new primary.
+  await session.flushPlaytime();
+  return session.materialShop();
+ });
 }
 function openMaterials(launcher: HTMLButtonElement) {
  if (dialogs.open || submittingStep) return;
@@ -242,7 +267,8 @@ function openMaterials(launcher: HTMLButtonElement) {
 }
 const unwatchAccount = account?.onSessionChanged(() => {
  stashReadFor = '';
- if (dialogs.element.querySelector('#dungeon-materials-view')) dialogs.dismiss();
+ stash = [];
+ if (dialogs.element.querySelector('#dungeon-materials-view, #dungeon-shop-view')) dialogs.dismiss();
  ranked?.accountChanged();
  retryRetirements();
  void retryRankedFinishes?.();
@@ -301,7 +327,8 @@ function render(){
  }else {
   renderDungeon(screen,state,session,dialogs,{
    start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined,
-   materials:ordinary?openMaterials:undefined,stash,
+   materials:ordinary?openMaterials:undefined,shop:ordinary&&(!signedIn()||session.hasRankedShop)?openShop:undefined,
+   stash:state.profileStash ? session.rankedStash ?? [] : stash,
   },cache,mapView,explorationTools,session.hasRankedFeats ? featPicker : undefined);
   if(loadError){
    const error=el('p',storage?'Could not load the encounter. Reload the page to try again, or open Save recovery.':'Could not load the encounter. Reload the page to try again, or start a new dungeon.');
@@ -400,8 +427,6 @@ function startFailure(review: DungeonReview, request: RankedStart, error: unknow
   accountDeleted: 'Your leaderboard profile has been deleted.',
   sessionEnded: 'Your leaderboard session ended. Sign in again through the Hall of Records to start a ranked dungeon.',
   sessionStorageUnavailable: 'Leaderboard account storage is temporarily unavailable. Retry or explicitly choose a local dungeon.',
-  leaderboardUnavailable: 'Ranked play is unavailable for this account.',
-  leaderboardAccessUnknown: 'Could not check leaderboard access. Check your connection and retry.',
   rankedStartNotFound: 'No issued ranked attempt was found for this request.',
   admissionsClosed: 'The leaderboard is closed to new ranked attempts for this account.',
   publicLeaderboardClosed: 'The leaderboard is temporarily closed.',
@@ -516,15 +541,10 @@ async function replace(review: DungeonReview, request: StartRequest = 'new') {
    const currentSession = () => account.rankedOwner === owner && account.sessionRevision === revision
     && account.expiresAt !== undefined && account.expiresAt > Date.now();
    if (!owner || !currentSession()) throw new AccountError('sessionEnded');
-   const access = mode === 'recover' ? 'disabled' : await leaderboardAccess(account);
    if (!live) return;
-   if (!currentSession()) throw new AccountError('sessionEnded');
    const pending = account.pendingRankedStart(owner);
-   const recover = access !== 'enabled';
-   if (recover && !pending) {
-    throw new AccountError(mode === 'recover' ? 'rankedStartNotFound'
-     : access === 'unavailable' ? 'leaderboardAccessUnknown' : 'leaderboardUnavailable');
-   }
+   const recover = mode === 'recover';
+   if (recover && !pending) throw new AccountError('rankedStartNotFound');
    if (!recover) {
     const currentProfile = profile ?? await account.profile();
     if (!live) return;

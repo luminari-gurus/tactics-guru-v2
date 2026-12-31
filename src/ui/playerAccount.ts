@@ -230,6 +230,11 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     if (client.canConnect) {
       const revision = client.sessionRevision;
       if (profile) {
+        if (client.inventoryNeedsRetry) {
+          const retry = button('Retry inventory sync');
+          retry.onclick = () => void update(refreshProfile, 'Checking your saved inventory…');
+          controls.append(element('p', 'Guest inventory was not transferred. Reconnect and retry. To repair a damaged save, sign out and open Materials in your saved dungeon.'), retry);
+        }
         if (!manage) {
           if (profile.alias) {
             const change = element('a', 'Change alias');
