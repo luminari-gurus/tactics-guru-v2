@@ -41,12 +41,16 @@ export async function showMaterials(dialogs: BattleDialogs, launcher: HTMLButton
     list.scrollTop = 0;
     const owned = result?.ok ? result.inventory : null;
     if (!result) status.textContent = 'Loading materials…';
-    else if (!storage) status.textContent = 'Leaderboard materials are not available yet.';
+    else if (!storage) status.textContent = 'Reconnect your account to see its materials.';
     else if (!result.ok) status.textContent = result.reason === 'recoveryRequired'
       ? problem || 'Your saved materials cannot be read. Nothing has been changed.' : 'Material counts are unavailable. Reopen to retry.';
     else status.textContent = (result.from === 'backup' ? 'Showing backup. ' : '') +
       (result.inventory.materials.length ? `${result.inventory.materials.length} of ${materials.length} materials owned` : 'No materials owned yet.');
 
+    if (owned && result?.ok && result.from === 'profile') {
+      const summary = el('p', `Profile · ${owned.wallet?.silver ?? 0} silver · ${owned.progress?.xp ?? 0} crafting XP · ${owned.progress?.recipes.length ?? 0} recipes · ${owned.gear?.length ?? 0} stashed`);
+      list.append(summary);
+    }
     if (review) list.append(recovery(review));
     for (const origin of origins) {
       const group = materials.filter(item => item.origin === origin.id);

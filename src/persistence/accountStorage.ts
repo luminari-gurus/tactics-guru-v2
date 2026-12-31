@@ -159,8 +159,8 @@ export function createIsolatedAccountStorage(seed: AccountInventory = emptyAccou
 
 export interface AccountStorageFactories {
   readonly local: () => AccountStorage;
-  /** Leaderboard-profile provider (#899). Until it exists, signed-in sessions get no account storage. */
-  readonly profile?: () => AccountStorage;
+  /** An unavailable session has no writable provider. */
+  readonly profile?: () => AccountStorage | null;
 }
 /**
  * Non-persistent entries (`/map`, `/battle`, `/run`, `/dungeon`, the menu) never construct either provider.

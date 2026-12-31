@@ -230,6 +230,11 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     if (client.canConnect) {
       const revision = client.sessionRevision;
       if (profile) {
+        if (client.inventoryNeedsRetry) {
+          const retry = button('Retry inventory sync');
+          retry.onclick = () => void update(refreshProfile, 'Checking your saved inventory…');
+          controls.append(element('p', 'Your guest supplies are safe on this device. Reconnect to finish transferring them.'), retry);
+        }
         if (!manage) {
           if (profile.alias) {
             const change = element('a', 'Change alias');
