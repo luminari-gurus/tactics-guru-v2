@@ -149,3 +149,33 @@ cold load was 2813.1 ms after navigation, already beyond the 2500 ms budget.
 The application cannot render before that response. The original had three
 warnings. All 36 samples had valid captures. Keep the earlier trials intact.
 This comparison does not qualify software WebGL for release.
+
+### Idle-host recheck
+
+The Linux subsystem's one-minute load fell to 0.21 before the original,
+0.30 at the changeover and 0.59 after the candidate. Both runs recorded
+all 18 samples with zero capture errors. Neither qualified.
+
+| Shell | Pass | Worst usable | Cold code | Assets | Idle p50 / p95 | Raw | Evaluation |
+| --- | ---: | ---: | ---: | ---: | --- | --- | --- |
+| Original | 11/18 | 3902.0 | 395533 | 925620 | 18.3 / 25.2 | [raw](idle-base-soft.json.gz) | [gates](idle-base-soft-gates.json) |
+| Candidate | 8/18 | 1007.3 | 392179 | 1104972 | 16.7 / 20.0 | [raw](idle-review-soft.json.gz) | [gates](idle-review-soft-gates.json) |
+
+The candidate passed transfer, loading and pan limits. The highest p95 for
+the player-confirmed move fell from 31.9 to 21.7 ms. The remaining
+regression is in the complete sample count. Both builds missed the opening
+enemy move on all six desktop samples. Three cold mobile openings on the
+candidate also missed movement. Two candidate zoom windows missed p95
+(desktop 85 ms and portrait 61.3 ms). One initial mobile idle median
+exceeded the budget at 16.8 ms. The table uses the later idle window.
+Keep 4.1 open. Review the initial enemy movement and zoom traces separately
+from the confirmed move.
+
+Two local experiments used the same production sources at `ee48a5d6`
+on loopback with temporary variants in forward and reverse order.
+[Holding uploads until motion settled](settled.json) increased opening desktop
+p95 from about 51 to 63 ms and mobile from about 22 to 36 ms. Camera clipping
+did not recover the loss. [Reusing a contact texture and preparing the move
+mark early](contact-check.json) still missed every desktop opening, with no
+consistent mobile gain. Neither experiment ships. Keep the clock, geometry
+and measurements unchanged.

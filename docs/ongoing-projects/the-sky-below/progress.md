@@ -72,6 +72,18 @@ restored the exact active battle. The regional backdrop was absent on that
 deployment. The combined preview above is pinned before the forced-colours
 follow-up. Its gameplay verification does not cover that later border change.
 
+At `0ad4f004` (#1077), the public exploration map used engravings. A step
+from cell 89 to 90 took discovery from 10 to 14. New Game, Continue and restoring
+the stepped save in a separate fresh profile preserved the correct position
+and sight. A separate random Quarry encounter resumed command 3.
+
+At `2c5e7bf3` (#1078), another public [New Game](evidence/replacement/journeyResume-begin.webp)
+reached a Forest patrol in 11 steps. [Continue](evidence/replacement/journeyResume-continue.webp)
+preserved its accepted battle at command 1. The saved seed-44 automatic pickup
+journey and three additional reward, capacity and equipment cases passed
+against the public root. This build still lacks the later regional scenes
+and weather. For current merge state see [#1047](https://github.com/luminari-gurus/tactics-guru-v2/issues/1047).
+
 ### Review order
 
 The cumulative implementation is on `work/1047-finish` at `ee48a5d6`.
@@ -120,9 +132,9 @@ it before its child. Leave #1047 open through the public journey.
 1. The full candidate cleared 18/18 GPU samples. The software shell passed
    1/18 on the initial run. The back-to-back software control and candidate
    both passed 0/18 on the busy host. A [quieter reverse-order run](evidence/ordinary/README.md#reverse-order-repeat-with-less-competing-work)
-   passed 8/18 on the candidate and 7/18 on the control. Repeat
-   on an idle host before certifying the software workload. See [measured
-   costs and the comparison protocol](evidence/ordinary/README.md#complete-review-build).
+   passed 8/18 on the candidate and 7/18 on the control. The [idle-host recheck](evidence/ordinary/README.md#idle-host-recheck)
+   passed 8/18 and 11/18 respectively. Work on the opening enemy move and zoom
+   spikes. Preserve the raw traces and comparison protocol.
 2. After the remaining reviewed merges deploy, confirm the public served revision
    contains the last runtime change. Recheck New Game, a full first floor and
    Continue using prior progress at the public root. Record the commit and
