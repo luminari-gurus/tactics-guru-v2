@@ -4,7 +4,19 @@
 
 ## Current checkpoint
 
-The design and three studies merged in [#1048](https://github.com/luminari-gurus/tactics-guru-v2/pull/1048). [#1050](https://github.com/luminari-gurus/tactics-guru-v2/pull/1050) is now based on main. `feat/sky-orders` builds on its static landscape. See the [OpenSpec tasks](../../../openspec/changes/sky-below-battle-study/tasks.md).
+**Ready for the first player comparison.** [Playable preview](https://9119454e.tactics-guru-v2.pages.dev/?scene=battle&sky=1) · [Comparison instructions, measurements and original captures](review.md) · [OpenSpec tasks](../../../openspec/changes/sky-below-battle-study/tasks.md)
+
+| Review order | Branch | Increment |
+| --- | --- | --- |
+| [Merged #1048](https://github.com/luminari-gurus/tactics-guru-v2/pull/1048) | `docs/art-direction` | Design, three stills and offline sheet |
+| [#1050](https://github.com/luminari-gurus/tactics-guru-v2/pull/1050) | `feat/sky-valley` | Playable valley and dry control, now based on main |
+| [#1051](https://github.com/luminari-gurus/tactics-guru-v2/pull/1051) | `feat/sky-orders` | Signals and HUD, including the fixes for danger and short Radial |
+| [#1053](https://github.com/luminari-gurus/tactics-guru-v2/pull/1053) | `feat/sky-shower` | Weather, ambient light and motion controls |
+| [#1056](https://github.com/luminari-gurus/tactics-guru-v2/pull/1056) | `feat/sky-high-shot` | Ranger poses and feedback. This is the measured app at `00bb9b3d`. |
+| Evidence | `perf/sky-battle-study` | Review instructions and retained performance captures on top of #1056 |
+| [Independent #1059](https://github.com/luminari-gurus/tactics-guru-v2/pull/1059) | `fix/sky-battle-measure` | Repair the obsolete measurement control path on main |
+
+Recheck the live bases and current-head checks before review or retargeting. The app branches form one stack. The measurement tool is independent of it. No release tag. The public default remains unchanged.
 
 - **Outcome** — prove depth, a quieter decision interface and responsive weather on playable Forest Ruins. Use Desert as a dry control.
 - **Non-goals** — keep the existing isometric projection and authoritative preview, input, save, combat and replay paths. Avoid a renderer migration or a second combat HUD. Coordinate the left queue with [#1045](https://github.com/luminari-gurus/tactics-guru-v2/pull/1045).
@@ -63,4 +75,8 @@ The shipped Ranger remains the idle pose. See [strip production and prompt](batt
 
 The two focused browser commands with `-g "Sky Below previews"` passed on three Chromium and three WebKit profiles including restored asset, tile, size, origin and anchor checks. `npm run typecheck` and `npm run test:unit -- tests/unit/visualIdentity.test.ts tests/unit/combatPace.test.ts` passed 49 unit checks. A controlled Playwright clock on the same Dungeon fixture produced five matching final active battles by deep equality. Normal 560 ms, Fast 280 ms, reduced 180 ms, normal with the draw image blocked, and reload 76 ms into normal playback. The first interruption probe read before the resumed scene had data. Waiting for player readiness fixed the probe. There was no second action on reload.
 
-Next, measure costs on the same production build and present it for player review before wider adoption.
+## 5 · Next session
+
+The GPU study and control each passed 18/18 measured samples. The SwiftShader study passed 1/18 and its control 9/18. The Canvas experiment passed 2/18. Read [the evidence](review.md) before treating this as a rollout candidate. Keep the study opt-in. Resolve the constrained-rendering cost and collect the independent comparison on #1047. There are no player votes in this handoff.
+
+Continue from the latest branch containing the review record. Run `openspec instructions apply --change sky-below-battle-study --json` and check the one remaining player task. When the evidence supports expanding, open the next focused OpenSpec change for the title and save recovery, then exploration and reading surfaces, followed by region and ability families as described in the plan. Preserve the original comparison paths until that decision.
