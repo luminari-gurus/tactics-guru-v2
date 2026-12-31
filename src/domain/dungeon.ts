@@ -110,7 +110,7 @@ type HeroRecovery = { heroId: RunHero['heroId']; hp: number; revived: boolean };
 type DungeonBattleResult = DungeonResult & { readonly recovery?: readonly HeroRecovery[] };
 const fail = (reason: string): DungeonResult => ({ ok: false, reason });
 /** Versions of the rules only ordinary local dungeons use, or null. They need the current victory
- * recovery and no crafting, so ranked and feat dungeons, which have neither, never read them. */
+ * recovery, so ranked and feat dungeons never read them. */
 const LOCAL_RULES = { lessons: DUNGEON_LESSONS, lootTiers: DUNGEON_LOOT_TIERS, blessings: DUNGEON_BLESSINGS, classGear: DUNGEON_CLASS_GEAR,
   explorationSites: EXPLORATION_SITES } as const;
 export function localDungeonRules(s: Pick<DungeonState, keyof typeof LOCAL_RULES>): Partial<typeof LOCAL_RULES> | null {
@@ -273,10 +273,11 @@ export function freshRankedDungeon(id: string, seed: number, ruleset: { readonly
   const crafting = { ...ranked, materialLoot: ruleset.materialLoot };
   if (!ruleset.gathering) return crafting;
   if (!supportsOptionalVault(ruleset.encounterPolicy)) throw new RangeError('Gathering requires a vault-capable policy');
-  const [floor] = ranked.floors;
-  return { ...crafting, gathering: ruleset.gathering,
-    floors: [{ ...floor, nodes: dungeonGatherNodes(id, seed, floor.descriptor) }] };
+  return withMaterials(ranked);
 }
+/** Crafting materials and gathering nodes for a new dungeon. Add any exploration sites first. */
+export const withMaterials = (s: DungeonState): DungeonState => ({ ...s, materialLoot: DUNGEON_MATERIAL_LOOT, gathering: DUNGEON_GATHERING,
+  floors: s.floors.map(floor => ({ ...floor, nodes: dungeonGatherNodes(s.id, s.seed, floor.descriptor, floor.sites) })) });
 
 export function freshLocalDungeon(id: string, seed: number, startingLayout?: FloorDescriptor['generator'],
   policy: typeof CURRENT_DUNGEON_ENCOUNTER_POLICY | typeof OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY = CURRENT_DUNGEON_ENCOUNTER_POLICY): DungeonState {
@@ -342,12 +343,15 @@ function resolveTrap(s: DungeonState, trap: TrapSite, status: 'disarmed' | 'spru
 }
 /**
  * Deterministic gathering nodes for a floor, all unharvested. Never on either stair or an initial encounter cell.
- * Only vault-capable policies (whose encounters come from `safeEncounterPois`) support gathering.
+ * Exploration sites keep their cells too. Only vault-capable policies (whose encounters come from `safeEncounterPois`)
+ * support gathering.
  */
-export function dungeonGatherNodes(id: string, seed: number, descriptor: FloorDescriptor): DungeonGatherNode[] {
+export function dungeonGatherNodes(id: string, seed: number, descriptor: FloorDescriptor, sites: readonly ExplorationSite[] = []): DungeonGatherNode[] {
   const biome = BIOMES.find(entry => entry.version === descriptor.biome);
   if (!biome) throw new RangeError('Unknown floor biome');
-  return planGatheringNodes({ seed, depth: descriptor.depth, biome: biome.id, ...placementGround(descriptor) }).map(node => ({
+  const { cells, reserved } = placementGround(descriptor);
+  for (const site of sites) reserved.add(site.cell);
+  return planGatheringNodes({ seed, depth: descriptor.depth, biome: biome.id, cells, reserved }).map(node => ({
     id: `${id}:floor:${descriptor.depth}:node:${node.index}`, cell: node.cell,
     materials: node.materials.map(drop => ({ ...drop, remaining: drop.quantity })) }));
 }
@@ -510,7 +514,7 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
     ...(gathering ? ['gathering'] : []), ...(gearRarity ? ['gearRarity'] : []), ...Object.keys(rules ?? {})]) ||
     rules?.lootTiers && input.lootTiers !== DUNGEON_LOOT_TIERS || rules?.classGear && input.classGear !== DUNGEON_CLASS_GEAR ||
     rules?.explorationSites && (input.explorationSites !== EXPLORATION_SITES || !supportsOptionalVault(input.encounterPolicy as DungeonEncounterPolicy)) ||
-    rules && (input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY || materialLoot || !isSeededEncounterPolicy(input.encounterPolicy)) ||
+    rules && (input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY || gearRarity || !isSeededEncounterPolicy(input.encounterPolicy)) ||
     gearRarity && (input.gearRarity !== DUNGEON_GEAR_RARITY || !gathering || !recovery) ||
     gathering && (input.gathering !== DUNGEON_GATHERING || !materialLoot || !isSeededEncounterPolicy(input.encounterPolicy) ||
       !supportsOptionalVault(input.encounterPolicy)) ||
@@ -638,9 +642,10 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
     // and strictly increasing in-range ordinals require exactly one row per
     // completion, including fully collected rows.
     if (materialLoot && (loot?.length ?? 0) !== f.completed) return fail('invalidLoot');
+    const plannedSites = rules?.explorationSites ? freshSites(input.id, input.seed, descriptor).sites : [];
     let nodes: DungeonGatherNode[] | undefined;
     if (gathering) {
-      const planned = dungeonGatherNodes(input.id, input.seed, descriptor);
+      const planned = dungeonGatherNodes(input.id, input.seed, descriptor, plannedSites);
       if (!isDenseArray(f.nodes, planned.length) || f.nodes.length !== planned.length) return fail('invalidNodes');
       nodes = [];
       for (let n = 0; n < planned.length; n++) {
@@ -659,7 +664,7 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
     }
     let sites: Pick<DungeonFloor, 'sites' | 'scouted'> | undefined;
     if (rules?.explorationSites) {
-      const seed = input.seed, planned = freshSites(input.id, seed, descriptor).sites, rows = f.sites;
+      const seed = input.seed, planned = plannedSites, rows = f.sites;
       if (typeof f.scouted !== 'boolean' || !isDenseArray(rows, planned.length) || rows.length !== planned.length || !planned.every((site, n) => {
         const row = rows[n];
         if (!hasShape(row, Object.keys(site)) || canonical({ ...row, status: site.status }) !== canonical(site)) return false;
@@ -791,9 +796,10 @@ export function planDungeonStairArrival(s: DungeonStairWorld, direction: 'ascend
     const descriptor = floorDescriptor(s.seed, depth, undefined, s.encounterPolicy);
     const explore = supportsOptionalVault(s.encounterPolicy) ? freshSafeExploration : freshArrivalExploration;
     if ((s.gathering || s.explorationSites) && s.id === undefined) return { ok: false, reason: 'invalidCommand' };
-    const nodes = s.gathering ? { nodes: dungeonGatherNodes(s.id!, s.seed, descriptor) } : {};
+    const hidden = s.explorationSites && freshSites(s.id!, s.seed, descriptor);
+    const nodes = s.gathering ? { nodes: dungeonGatherNodes(s.id!, s.seed, descriptor, hidden?.sites) } : {};
     floors = [...floors, { descriptor, position: descriptor.upstairs, completed: 0, exploration: explore(descriptor.seed, descriptor.upstairs, floorMap(descriptor), descriptor.encounters.length), ...nodes,
-      ...(s.explorationSites ? freshSites(s.id!, s.seed, descriptor) : {}) }];
+      ...hidden }];
   }
   return { ok: true, patch: { depth, floors } };
 }
