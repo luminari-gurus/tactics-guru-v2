@@ -29,3 +29,21 @@ npx --no-install playwright test -c playwright.regression.config.ts -g 'warm max
 - Require 40 idle intervals, 20 accepted dispatch samples and every interval across 40 further accepted moves. Check the exact positions and revisions, final +60, primary equal to the published state, same document and single connected canvas, visible focused map and no page errors. Both dispatch and movement-frame p95 must pass per run. Report incomplete or failing samples separately.
 - Apply the [verification policy](../verification-policy.md) to the actual repair. For save changes exercise stale writers, quota refusal and reload. For map changes cover focus, scrolling, markers and touch. Include `npm run measure:fit`, typechecks, the affected legal Dungeon journeys, current-head PR verification, independent review and the [risk gate](../pr-risk-gate.md).
 - If the evidence cannot distinguish runner load from application cost, publish the comparison with the unresolved interval and keep #1152 open.
+
+## Implementation and measurements
+
+On VM 02 the [timing probes](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/53053010840) showed fast input, locks, validation and DOM updates on the desktop, followed by a much longer wait for the next rendered frame. A [first candidate](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/53052116896) that removed stacked lighting shadows passed locally but regressed on that VM. It was removed.
+
+[Separating controls, cells and status](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/53055496346) and [checking the real marker geometry](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/53056059093) isolated two sources of repaint. Changing the set of generated tile overlays was expensive. Redrawing the remote text summary in the same frame also widened the work. Keep the overlay in place on revealed tiles and update its paint. Update player position, map accessibility, saved revision, button state and hit targets immediately. Allow 100 ms of quiet before announcing the secondary cell and discovery totals. Immediate feedback replaces a queued announcement, and disposal cancels it.
+
+### Uninstrumented WebKit frame p95 in milliseconds
+
+| Build on VM 02 | Desktop | Portrait | Landscape |
+| --- | --- | --- | --- |
+| Control 9d70f0b2 | 52 / 53 | 46 / 48 | 56 / 58 |
+| Discarded fb1dc51a | 54 / 68 | 57 / 57 | 72 / 65 |
+| [Stable overlays afd3636c](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/53056246782) | 22 / 23 | 24 / 25 | 22 / **50** |
+
+Each sample completed 60 accepted moves. The second landscape recording retained five consecutive intervals of 49, 60, 50, 39 and 56 ms. Its idle p95 was 17 ms and dispatch p95 was 1 ms. No cause has been established for that burst. All six Chromium cases passed. Preserve the failure when comparing further measurements.
+
+The separate local Linux run passed all 12 cases on afd3636c. WebKit measured 20 / 19, 18 / 17 and 18 / 17 ms. The first exploratory baseline also had an incomplete Chromium landscape navigation while the preview was being rebuilt. A fresh isolated control completed all six Chromium cases and failed the WebKit desktop limit once at 35 ms. The VM comparison above uses its own control and build receipts.
