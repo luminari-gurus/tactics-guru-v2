@@ -56,7 +56,8 @@ test('PR units select each normal file once and serialize only the long replays'
   assert.deepEqual(files(pr), files(normal));
   assert.equal(new Set(files(pr)).size, pr.length);
   assert.deepEqual(files(pr.filter(row => row.group === 1)).map(file => basename(file)), [
-    'rankedDungeonFeatPicker.test.ts', 'rankedProductionEarned.test.ts', 'rankedProductionFinish.test.ts',
+    'rankedDrivingBash.test.ts', 'rankedDungeonFeatPicker.test.ts',
+    'rankedProductionEarned.test.ts', 'rankedProductionFinish.test.ts',
   ]);
   for (const row of pr) {
     assert.equal(row.workers, [4, 1][row.group], row.file);
