@@ -30,10 +30,35 @@ canvas { display: block; }
 #battle-persistence[hidden] { display: none; }
 
 /* Battle-only composition; diagnostic routes retain the original panel. */
-.battle-mode { background-color:var(--fog-deep); line-height:1.4; }
+.battle-mode { background:var(--shadow); line-height:1.4; font-variant-numeric:tabular-nums; }
+.battle-mode #battle-shell, #battle-radial {
+  --font-carved:var(--title); --font-plain:var(--reading);
+  --fog:var(--shadow); --fog-lift:var(--shadow); --fog-line:var(--ash);
+  --mist:var(--oyster); --mist-soft:var(--silver);
+  --tide-bright:var(--silver); --madder-bright:var(--clay);
+  --dawn:var(--oyster); --dawn-side:var(--silver);
+  color:var(--oyster); font-family:var(--reading);
+}
+.battle-mode :is(#fit-panel,#battle-actor,#battle-turn-order,#battle-dock), #battle-radial {
+  --ink:var(--oyster); --ink-soft:var(--silver); --chalk:var(--shadow);
+  --turf:var(--shadow); --turf-low:#393133; --madder:var(--clay);
+  --focus:var(--oyster); --focus-gap:var(--shadow);
+  color:var(--oyster); color-scheme:dark; border:0; clip-path:none;
+}
+.battle-mode :is(#battle-shell,#battle-radial) :is(button,select) {
+  border:1px solid #c3cbc25c; color:var(--oyster); background:#393133;
+  font-family:var(--reading); letter-spacing:0;
+}
+.battle-mode :is(#battle-shell,#battle-radial) button::before,
+.battle-mode :is(#battle-shell,#battle-radial) button::after { content:none; }
+.battle-mode :is(#battle-shell,#battle-radial) button:disabled { color:var(--ash); background:var(--shadow); border-style:dashed; }
+.battle-mode :is(#battle-shell,#battle-radial) button:is([aria-pressed=true],:enabled:hover) { color:var(--shadow); background:var(--oyster); }
+.battle-mode :is(#battle-shell,#battle-radial) :focus-visible {
+  outline:2px solid var(--oyster); outline-offset:1px; box-shadow:0 0 0 4px var(--shadow);
+}
 .battle-mode [hidden] { display:none !important; }
 .battle-mode #battle-shell { position:fixed; inset:0; display:grid; grid-template-columns:minmax(0,1fr) 352px; gap:12px; box-sizing:border-box; padding:max(12px,env(safe-area-inset-top),var(--safe-top,0px)) max(12px,env(safe-area-inset-right),var(--safe-right,0px)) max(12px,env(safe-area-inset-bottom),var(--safe-bottom,0px)) max(12px,env(safe-area-inset-left),var(--safe-left,0px)); pointer-events:none; }
-.battle-mode #battlefield { display:flex; flex-direction:column; min-width:0; min-height:0; border:3px solid var(--fog-lift); overflow:hidden; }
+.battle-mode #battlefield { display:flex; flex-direction:column; min-width:0; min-height:0; border:0; overflow:hidden; }
 .battle-mode #battle-heading { flex:0 1 auto; min-height:0; max-height:30%; overflow:auto; padding:14px 18px; background:var(--fog-lift); pointer-events:auto; }
 .battle-mode #battle-heading p { color:var(--mist-soft); font-size:.75rem; margin:0; }
 .battle-mode #battle-heading h1 { font-size:1.5rem; margin:2px 0 0; }
@@ -42,28 +67,27 @@ canvas { display: block; }
 .battle-mode #fit-panel { position:static; max-width:none; max-height:none; min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden; padding:0; pointer-events:auto; }
 /* Only the desktop layout gives the acting unit and queue a box of their own. */
 .battle-mode #battle-overview { display:contents; }
-/* Turn order is a route through the fog: one tile per turn, read left to right. */
-.battle-mode #battle-turn-order { flex:0 1 auto; grid-column:1 / -1; min-width:0; min-height:0; max-height:25%; padding:7px 10px 5px; background:var(--fog); color:var(--mist); box-sizing:border-box; overflow:auto; --focus:var(--chalk); }
+
+.battle-mode #battle-turn-order { flex:0 1 auto; grid-column:1 / -1; min-width:0; min-height:0; max-height:25%; padding:7px 10px 5px; background:var(--fog); color:var(--mist); box-sizing:border-box; overflow:auto; --focus:var(--oyster); }
 .battle-mode .battle-turn-heading { margin:0 0 4px; color:var(--mist-soft); font-size:.7rem; }
 .battle-mode #battle-turn-queue { display:flex; gap:14px; margin:0; padding:2px 2px 4px; list-style:none; overflow-x:auto; overscroll-behavior-x:contain; overscroll-behavior-y:auto; touch-action:pan-x pan-y; scrollbar-width:thin; scrollbar-color:var(--fog-line) var(--fog); }
-.battle-mode #battle-turn-queue li { --step:3px; position:relative; display:flex; align-items:center; flex:none; gap:7px; padding:4px 11px 4px 5px; border-bottom:4px solid var(--tide-bright); background:var(--chalk); color:var(--ink); white-space:nowrap; }
-.battle-mode #battle-turn-queue li[data-side=enemy] { border-bottom-color:var(--madder-bright); }
-.battle-mode #battle-turn-queue li + li::before { content:''; position:absolute; right:calc(100% + 2px); top:calc(50% - 1px); width:10px; height:6px; background:var(--dawn); clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%); }
-.battle-mode #battle-turn-queue li[aria-current=step] { background:var(--dawn); border-bottom-color:var(--dawn-side); }
+.battle-mode #battle-turn-queue li { display:flex; align-items:center; flex:none; gap:7px; padding:4px; position:relative; }
+.battle-mode #battle-turn-queue li[aria-current=step] { box-shadow:inset 0 -1px var(--oyster); }
+.battle-mode #battle-turn-queue li[data-side=enemy] img { border-bottom:3px solid var(--clay); }
+.battle-mode #battle-turn-queue li[data-side=player] img, .battle-mode .battle-portrait { border:1px solid var(--silver); border-radius:50%; }
 .battle-mode #battle-turn-queue img { width:30px; height:30px; object-fit:cover; }
 .battle-mode #battle-turn-queue small, .battle-mode #battle-turn-queue strong { display:block; line-height:1.3; }
 .battle-mode #battle-turn-queue small { font-size:.65rem; font-weight:500; }
 .battle-mode #battle-turn-queue strong { font:400 .85rem/1.2 var(--font-carved); letter-spacing:.02em; }
 .battle-mode #battle-turn-queue .battle-turn-boundary { border:0; padding:4px 0; background:none; color:var(--dawn); font:400 .8rem/1.2 var(--font-carved); }
-.battle-mode #battle-actor { flex:none; max-height:45%; min-height:0; box-sizing:border-box; padding:14px 16px; overflow:auto; box-shadow:inset 0 -3px 0 var(--cliff-lit); }
+.battle-mode #battle-actor { flex:none; max-height:45%; min-height:0; box-sizing:border-box; padding:14px 16px; overflow:auto; box-shadow:inset 0 -3px 0 #c3cbc24d; }
 .battle-mode #battle-active { font-size:.78rem; font-weight:700; margin:0 0 8px; }
 .battle-mode .battle-identity { display:grid; grid-template-columns:60px minmax(0,1fr); gap:12px; align-items:center; }
-.battle-mode .battle-portrait { width:60px; height:60px; object-fit:cover; border-bottom:4px solid var(--dawn-side); box-sizing:border-box; }
+.battle-mode .battle-portrait { width:60px; height:60px; object-fit:cover;  box-sizing:border-box; }
 .battle-mode #battle-actor-name { display:inline; font-size:1.5rem; margin:0; overflow-wrap:anywhere; }
 .battle-mode #battle-hp { display:inline; margin:0 0 0 8px; font:400 1.2rem/1.2 var(--font-carved); font-variant-numeric:tabular-nums; }
-/* Health is laid in blocks, so a loss reads as missing ground as well as missing colour. */
-.battle-mode .battle-health { height:10px; margin:5px 0 7px; border:2px solid var(--ink); background:var(--chalk); box-sizing:border-box; }
-.battle-mode .battle-health span { display:block; height:100%; background:repeating-linear-gradient(90deg,var(--ivy) 0 10px,var(--chalk) 10px 12px); }
+.battle-mode .battle-health { height:5px; margin:5px 0 7px; background:#625d56; }
+.battle-mode .battle-health span { display:block; height:100%; background:var(--lichen); }
 .battle-mode #battle-stats, .battle-mode #battle-status, .battle-mode #battle-haste-status { margin:0; font-size:.78rem; }
 .battle-mode #battle-budgets { font-size:.8rem; font-weight:700; margin:10px 0 0; }
 .battle-mode #battle-dock { display:flex; flex:1; min-height:0; min-width:0; }
@@ -73,7 +97,7 @@ canvas { display: block; }
 .battle-mode:has(canvas:focus-visible) #battle-board-region { outline:3px solid var(--dawn); outline-offset:-4px; }
 .battle-mode .battle-section-label { font:400 1.05rem/1.2 var(--font-carved); margin:0 0 8px; }
 .battle-mode #fit-panel fieldset { font-size:.8rem; }
-.battle-mode #battle-class-guidance { min-width:0; margin:0 0 10px; padding:10px 10px 10px 16px; background:var(--turf-low); box-shadow:inset 6px 0 0 var(--heather); font-size:.78rem; line-height:1.4; overflow-wrap:anywhere; }
+.battle-mode #battle-class-guidance { min-width:0; margin:0 0 10px; padding:10px 10px 10px 16px; background:var(--turf-low); border-left:2px solid var(--silver); font-size:.78rem; line-height:1.4; overflow-wrap:anywhere; }
 .battle-mode #battle-class-guidance:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr) 44px; gap:6px 8px; align-items:start; }
 .battle-mode #battle-class-tip-title { font:400 1rem/1.2 var(--font-carved); }
 .battle-mode #battle-class-tip { margin:3px 0 0; }
@@ -85,15 +109,13 @@ canvas { display: block; }
 .battle-mode button strong { font-weight:400; }
 .battle-mode button span { font-family:var(--font-plain); font-weight:500; letter-spacing:0; }
 .battle-mode .battle-actions button span { font-size:.75rem; margin-top:6px; }
-/* The seam and cliff name the kind of command: tide moves, madder harms, heather is an ability. */
-.battle-mode .battle-actions button { --side:var(--ink); --mark-at:right 8px bottom 4px / 25px 5px; }
-.battle-mode .battle-actions button::after { box-shadow:inset 7px 0 0 var(--side); }
-.battle-mode .battle-actions button[data-action=move] { --side:var(--tide); }
-.battle-mode .battle-actions button:is([data-action=basic],[data-action=haste-strike]) { --side:var(--madder); }
-.battle-mode .battle-actions button[data-action^="ability:"] { --side:var(--heather); }
-.battle-mode .battle-actions button:disabled::after { box-shadow:none; }
+.battle-mode #battle-shell .battle-actions button { border:0; border-bottom:1px solid #c3cbc254; background:none; font:1.1rem/1.2 var(--title); }
+.battle-mode #battle-shell .battle-actions button[aria-pressed=true] {
+  padding-inline-start:27px; border-color:var(--oyster); color:var(--oyster);
+  background:var(--fold) 3px center / 19px no-repeat,linear-gradient(90deg,#f5efdf1a,transparent);
+}
 .battle-mode #battle-availability { font-size:.8rem; margin:12px 0 14px; }
-.battle-mode .battle-decision { border-top:3px solid var(--cliff-lit); margin-top:12px; padding-top:11px; }
+.battle-mode .battle-decision { border-top:1px solid #c3cbc24d; margin-top:12px; padding-top:11px; }
 .battle-mode .battle-decision label { display:block; font-size:.78rem; font-weight:600; margin-bottom:5px; }
 /* WebKit needs an explicit height for this native select. */
 .battle-mode #battle-target { width:100%; min-width:0; height:46px; font-size:.9rem; }
@@ -101,8 +123,8 @@ canvas { display: block; }
 .battle-mode #battle-preview { font-size:.85rem; margin:12px 0; overflow-wrap:anywhere; }
 .battle-mode #battle-friendly-warning { display:none; }
 .battle-mode .battle-commit { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; }
-.battle-mode #battle-review:not(:disabled) { --face:var(--dawn); --side:var(--dawn-side); }
-.battle-mode .battle-tools { display:flex; gap:11px 8px; flex-wrap:wrap; border-top:3px solid var(--cliff-lit); padding-top:12px; margin-top:16px; }
+.battle-mode #battle-shell #battle-review:enabled { color:var(--shadow); background:var(--oyster); }
+.battle-mode .battle-tools { display:flex; gap:11px 8px; flex-wrap:wrap; border-top:1px solid #c3cbc24d; padding-top:12px; margin-top:16px; }
 .battle-mode #battle-overflow { min-width:0; max-width:100%; overflow-wrap:anywhere; }
 .battle-mode .battle-tools button { font-size:.95rem; padding-inline:12px; }
 .battle-mode #battle-persistence, .battle-mode #battle-scroll > .fit-controls { font-size:.8rem; }
@@ -171,14 +193,10 @@ canvas { display: block; }
   .battle-mode.battle-skin-radial #fit-panel { display:grid; grid-template-columns:minmax(220px,1fr) minmax(0,2fr); grid-template-rows:minmax(0,1fr); }
   .battle-mode.battle-skin-radial #fit-panel:has(#battle-turn-order:not([hidden])) { grid-template-rows:auto minmax(0,1fr); }
   .battle-mode.battle-skin-radial #battle-turn-order { max-height:none; }
-  .battle-mode.battle-skin-radial #battle-actor { max-height:none; box-shadow:inset -3px 0 0 var(--cliff-lit); }
+  .battle-mode.battle-skin-radial #battle-actor { max-height:none; box-shadow:inset -3px 0 0 #c3cbc24d; }
 }
 #battle-radial { position:fixed; z-index:6; width:280px; height:260px; transform:translate(-50%,-50%); pointer-events:none; overflow:visible; }
-#battle-radial .battle-radial-disk { position:absolute; inset:28px; border-radius:50%; pointer-events:auto; }
-/* The menu is one board tile, lifted out of the field under the target. */
-#battle-radial .battle-radial-disk::before, #battle-radial .battle-radial-disk::after { content:''; position:absolute; inset:-22px -30px; clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%); }
-#battle-radial .battle-radial-disk::before { translate:0 12px; background:linear-gradient(90deg,var(--cliff) 50%,var(--cliff-deep) 50%); }
-#battle-radial .battle-radial-disk::after { background:var(--turf); }
+#battle-radial .battle-radial-disk { position:absolute; inset:28px; border-radius:50%; pointer-events:auto; border:1px solid var(--silver); background:#271f22e8; }
 .battle-radial-slice, .battle-radial-plan, #battle-radial-sub button { position:absolute; z-index:2; box-sizing:border-box; width:64px; min-width:44px; min-height:44px; height:56px; max-width:64px; max-height:56px; display:flex; flex-direction:column; align-items:stretch; justify-content:center; padding:3px 2px; line-height:1.1; pointer-events:auto; overflow-wrap:normal; word-break:normal; hyphens:none; }
 .battle-radial-slice strong, .battle-radial-slice span, .battle-radial-plan strong, .battle-radial-plan span, #battle-radial-sub button strong, #battle-radial-sub button span, #battle-radial-hub strong, #battle-radial-hub span { display:block; flex:0 1 auto; align-self:stretch; width:100%; max-width:100%; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; overflow-wrap:normal; word-break:keep-all; hyphens:none; text-align:center; }
 #battle-radial-sub button strong, #battle-radial-sub button span { text-align:left; }
@@ -188,22 +206,19 @@ canvas { display: block; }
 .battle-radial-slice.s { left:50%; bottom:4px; transform:translate(-50%,0); }
 .battle-radial-slice.w { left:4px; top:50%; transform:translate(0,-50%); }
 .battle-radial-plan { left:50%; top:calc(100% + 12px); bottom:auto; transform:translate(-50%,0); width:auto; min-width:120px; max-width:min(220px,calc(100vw - 16px)); height:auto; max-height:none; }
-.battle-radial-slice[aria-pressed=true], .battle-radial-plan[aria-pressed=true], #battle-radial-sub button[aria-pressed=true] { --mark:none; }
-#battle-radial button { --step:3px; }
-.battle-radial-slice[data-slice=move] { --side:var(--tide); }
-.battle-radial-slice[data-slice=attack] { --side:var(--madder); }
-.battle-radial-slice[data-slice=special], #battle-radial-sub button { --side:var(--heather); }
-#battle-radial button[aria-pressed=true]:not(:disabled) { --side:var(--dawn-side); }
-#battle-radial-hub { position:absolute; z-index:3; left:50%; top:50%; transform:translate(-50%,-50%); width:92px; height:88px; overflow:hidden; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:10px 6px; box-sizing:border-box; background:var(--ink); color:var(--mist); clip-path:polygon(18px 0,calc(100% - 18px) 0,calc(100% - 18px) 9px,calc(100% - 9px) 9px,calc(100% - 9px) 18px,100% 18px,100% calc(100% - 18px),calc(100% - 9px) calc(100% - 18px),calc(100% - 9px) calc(100% - 9px),calc(100% - 18px) calc(100% - 9px),calc(100% - 18px) 100%,18px 100%,18px calc(100% - 9px),9px calc(100% - 9px),9px calc(100% - 18px),0 calc(100% - 18px),0 18px,9px 18px,9px 9px,18px 9px); font-size:.72rem; pointer-events:auto; overflow-wrap:normal; word-break:normal; }
+
+#battle-radial-hub { position:absolute; z-index:3; left:50%; top:50%; transform:translate(-50%,-50%); width:92px; height:88px; overflow:hidden; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:10px 6px; box-sizing:border-box; background:var(--shadow); color:var(--oyster); border-radius:50%; font-size:.72rem; pointer-events:auto; overflow-wrap:normal; word-break:normal; }
 #battle-radial-hub strong, #battle-radial-hub span { pointer-events:none; width:100%; }
 #battle-radial-hub strong { color:var(--dawn); font:400 .9rem/1.1 var(--font-carved); }
 #battle-radial[data-aim=hub] #battle-radial-hub { box-shadow:inset 0 0 0 3px var(--dawn); }
 #battle-radial[data-sub-open=true] .battle-radial-slice:not(.e), #battle-radial[data-sub-open=true] .battle-radial-plan { visibility:hidden; }
 #battle-radial-sub { position:absolute; left:calc(100% + 6px); top:8px; display:flex; flex-direction:column; gap:10px; }
 #battle-radial-sub button { position:relative; width:140px; height:auto; max-width:none; max-height:none; text-align:left; align-items:flex-start; padding:6px 8px; }
+@media (orientation:landscape) and (min-height:280px) and (max-height:500px) {
+  #battle-radial { height:218px; }
+  .battle-radial-plan { height:44px; }
+}
 @media (max-height:340px) {
-  /* Keep the wider Special slice clear of the central hub in short layouts. */
-  #battle-radial { height:220px; }
   .battle-radial-plan { height:44px; }
   .battle-radial-plan span { display:none; }
 }
@@ -317,16 +332,16 @@ canvas { display: block; }
    it, and the dock takes over the panel's frame. */
 @media (min-width:760px) and (min-height:501px) and (orientation:landscape) and (pointer:fine) {
   /* Ink glass: light enough to see the board, dark enough for mist text over any tile. */
-  .battle-mode #battle-shell { --card-glass:rgb(22 31 59 / .68); --queue-width:88px; grid-template-rows:auto minmax(0,1fr) auto; row-gap:0; }
+  .battle-mode #battle-shell { --card-glass:rgb(39 31 34 / .93); --queue-width:88px; grid-template-rows:auto minmax(0,1fr) auto; row-gap:0; }
   .battle-mode.battle-skin-radial #battle-shell { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto min(28%,220px); }
   .battle-mode #battlefield { grid-area:1 / 1 / span 3; display:grid; grid-template-rows:subgrid; }
   .battle-mode #battle-heading { max-height:30dvh; }
   .battle-mode #battle-board-caption { max-height:24dvh; }
   /* The queue has its own gutter, so it never hides a tile. */
-  .battle-mode #battle-board-region { margin-left:var(--queue-width); box-shadow:calc(-1 * var(--queue-width)) 0 0 #172033; }
+  .battle-mode #battle-board-region { margin-left:var(--queue-width);  }
 
   .battle-mode #fit-panel, .battle-mode.battle-skin-radial #fit-panel { display:contents; }
-  .battle-mode #battle-dock { grid-area:1 / 2 / span 3; box-sizing:border-box; background:inherit; border:inherit; border-image:inherit; clip-path:inherit; }
+  .battle-mode #battle-dock { grid-area:1 / 2 / span 3; box-sizing:border-box; background:var(--shadow); }
   .battle-mode.battle-skin-radial #battle-dock { grid-area:4 / 1; margin-top:12px; }
   .battle-mode.battle-skin-radial #battle-next { max-width:320px; }
 
@@ -345,7 +360,7 @@ canvas { display: block; }
 
   .battle-mode #battle-turn-order, .battle-mode.battle-skin-radial #battle-turn-order { display:flex; flex:0 1 auto; max-height:none; padding:0; background:none; overflow:visible; }
   .battle-mode .battle-turn-heading { display:none; }
-  .battle-mode #battle-turn-queue { counter-reset:turn 1; flex-direction:column; gap:6px; box-sizing:border-box; min-width:calc(var(--queue-width) - 14px); padding:3px; overflow:hidden auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-gutter:stable; scrollbar-color:var(--fog-line) transparent; }
+  .battle-mode #battle-turn-queue { background:var(--shadow); counter-reset:turn 1; flex-direction:column; gap:6px; box-sizing:border-box; min-width:calc(var(--queue-width) - 14px); padding:3px; overflow:hidden auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-gutter:stable; scrollbar-color:var(--fog-line) transparent; }
   .battle-mode #battle-turn-queue li { gap:5px; padding:0; border:0; background:none; clip-path:none; color:var(--mist); }
   /* The status card above already shows the acting unit as number 1. */
   .battle-mode #battle-turn-queue li[aria-current=step] { display:none; }
@@ -354,16 +369,15 @@ canvas { display: block; }
   .battle-mode #battle-turn-queue .battle-turn-boundary::before { content:none; }
   .battle-mode #battle-turn-queue .battle-turn-boundary { padding:0 0 0 4px; color:var(--dawn); }
   /* Allies stand on a solid bar and enemies on a broken one, so side never relies on colour. */
-  .battle-mode #battle-turn-queue img { box-sizing:border-box; width:38px; height:42px; padding-bottom:5px; background:linear-gradient(var(--tide-bright) 0 0) bottom / 100% 5px no-repeat; }
-  .battle-mode #battle-turn-queue li[data-side=enemy] img { background-image:repeating-linear-gradient(90deg,var(--madder-bright) 0 10px,transparent 10px 14px); }
+  .battle-mode #battle-turn-queue img { box-sizing:border-box; width:38px; height:38px; }
   /* Names stay in the accessibility tree and open beside the portraits on demand. */
   .battle-mode #battle-turn-queue li span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
   .battle-mode #battle-turn-order:is(:hover,:has(:focus-visible)) li span { position:static; width:auto; height:auto; clip-path:none; padding:3px 10px 4px 8px; background:var(--chalk); color:var(--ink); }
-  .battle-mode #battle-overview:has(> #battle-turn-order:not([hidden])) #battle-portraits::before { content:'1'; position:absolute; z-index:1; top:0; left:0; min-width:1.3em; padding:2px 0; background:var(--ink); color:var(--dawn); font:400 1.05rem/1 var(--font-carved); text-align:center; }
+  .battle-mode #battle-overview:has(> #battle-turn-order:not([hidden])) #battle-portraits::before { content:'1'; position:absolute; z-index:1; top:0; left:0; min-width:1.3em; padding:2px 0; background:var(--oyster); color:var(--shadow); border-radius:50%; font:400 1.05rem/1 var(--font-carved); text-align:center; }
 }
 /* A solid card hides the board, so it also stops the pointer from reaching tiles nobody can see. */
 @media (min-width:760px) and (min-height:501px) and (orientation:landscape) and (pointer:fine) and (prefers-reduced-transparency:reduce) {
-  .battle-mode #battle-shell { --card-glass:var(--ink); }
+  .battle-mode #battle-shell { --card-glass:var(--shadow); }
   .battle-mode #battle-actor { pointer-events:auto; }
 }
 /* Small Radial windows would fit tiles beneath it, so there the whole column stands beside the board. */

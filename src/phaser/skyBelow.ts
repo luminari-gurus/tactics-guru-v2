@@ -15,9 +15,7 @@ const art = {
   draw: new URL('./sky/draw.png', import.meta.url).href,
 };
 
-export function studyRegion(mapId: string): 'valley' | 'desert' | undefined {
-  const mode = new URLSearchParams(location.search).get('sky');
-  if (mode !== '1' && mode !== 'still') return;
+export function landscapeFor(mapId: string) {
   if (mapId === 'map:forest_ruins') return 'valley';
   if (mapId.startsWith('map:desert_')) return 'desert';
 }
@@ -75,17 +73,9 @@ function paintGround(texture: Phaser.Textures.Texture, surfaces: Picture[]) {
   }
 }
 
-export function mountLandscape(root: Phaser.GameObjects.Container, map: MapRecord, region: 'valley' | 'desert',
+export function mountLandscape(root: Phaser.GameObjects.Container, map: MapRecord, region: ReturnType<typeof landscapeFor>,
   surfaces: Picture[], trees: Picture[], reduced: MediaQueryList) {
   const scene = root.scene;
-  const base = scene.add.graphics().setDepth(-3);
-  const distance = scene.add.image(0, 0, '__WHITE').setVisible(false).setDepth(-2);
-  const fit = () => {
-    const {width, height} = scene.scale;
-    base.clear().fillStyle(region === 'valley' ? 0xa5a69d : 0xc6a886).fillRect(0, 0, width, height);
-    const bleed = region === 'valley' ? 1.11 : 1;
-    distance.setPosition(width / 2, height / 2).setScale(bleed * Math.max(width / distance.width, height / distance.height));
-  };
   // Never put discretionary art on the critical content-loader path. A lost
   // request leaves the ordinary playable surface and all picking intact.
   function load(name: keyof typeof art, ready: (texture: Phaser.Textures.Texture) => void) {
@@ -99,12 +89,21 @@ export function mountLandscape(root: Phaser.GameObjects.Container, map: MapRecor
     };
     source.src = art[name];
   }
-  load(region, texture => { distance.setTexture(texture.key).setVisible(true); fit(); });
   if (!reduced.matches && map.spawns.some(unit => unit.unitId === 'ranger')) {
     load('draw', texture => {
       if (!texture.has('raise')) ['raise','draw','release'].forEach((name,i) => texture.add(name,0,i*80,0,80,80));
     });
   }
+  if (!region) return;
+  const base = scene.add.graphics().setDepth(-3);
+  const distance = scene.add.image(0, 0, '__WHITE').setVisible(false).setDepth(-2);
+  const fit = () => {
+    const {width, height} = scene.scale;
+    base.clear().fillStyle(region === 'valley' ? 0xa5a69d : 0xc6a886).fillRect(0, 0, width, height);
+    const bleed = region === 'valley' ? 1.11 : 1;
+    distance.setPosition(width / 2, height / 2).setScale(bleed * Math.max(width / distance.width, height / distance.height));
+  };
+  load(region, texture => { distance.setTexture(texture.key).setVisible(true); fit(); });
   if (region === 'valley') {
     load('arch', texture => {
       arches(root, map, texture.getSourceImage() as HTMLImageElement);

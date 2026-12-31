@@ -371,6 +371,40 @@ test('main menu: read-only root, separate artwork and isolated loading',async({p
  expect(new Set(placements.map(({left}) => left)).size).toBe(1);
  expect(Math.min(...placements.map(({height}) => height))).toBeGreaterThanOrEqual(48);
 });
+test('main menu: Standalone battle loads the valley even across a restart during loading', async ({page, isMobile}) => {
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const requests = new Set<string>();
+  let release!: () => void;
+  const delay = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/(arch|valley|ground|pine|draw)(-[\w-]+)?\.(webp|png)$/, async route => {
+    const name = route.request().url().split('/').pop()!.split(/[-.]/)[0];
+    requests.add(name);
+    if (name === 'arch') await delay;
+    await route.continue();
+  });
+  await page.goto('./');
+  const link = page.getByRole('link',{name:'Standalone battle'});
+  if (isMobile) await link.tap(); else await link.press('Enter');
+  await expect(page).toHaveURL(/\?game=battle&entry=new$/);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const weather = page.locator('#battle-weather');
+  try {
+    await expect(page.locator('#battle-board-caption')).toContainText('Corners');
+    await expect.poll(() => [...requests].sort()).toEqual(['arch','draw','ground','pine','valley']);
+    const original = await weather.elementHandle();
+    await page.locator('#fit-restart').click();
+    await page.locator('#battle-confirm-restart').click();
+    await expect.poll(() => original!.evaluate(node => node.isConnected)).toBe(false);
+  } finally { release(); }
+  await expect(weather).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('#battle-turn-queue li:not([aria-current=step])').first()).toBeVisible();
+  await expect(page.locator('#battle-actor img:not([hidden])')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  await expect(weather).toHaveCount(1);
+  await expect(page.locator('#battle-board-caption')).toContainText('Corners');
+});
+
 test('main menu: legacy battle and run slots are ignored through launch and dungeon Continue', { tag: '@desktop-chromium-portrait-webkit' }, async({page,isMobile})=>{
   await page.goto('./?game=dungeon&entry=continue');
   await expect(page.locator('#main-menu')).toBeVisible();
