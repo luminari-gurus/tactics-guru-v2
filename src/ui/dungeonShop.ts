@@ -11,7 +11,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '') {
   return node;
 }
 
-export async function showShop(dialogs: BattleDialogs, launcher: HTMLButtonElement, shop: Shop | null) {
+export async function showShop(dialogs: BattleDialogs, launcher: HTMLButtonElement, visit: () => Promise<Shop | null>) {
   const body = el('div'), balance = el('p'), trade = el('div'), status = el('p', 'Checking your supplies…');
   body.id = 'dungeon-shop-view';
   status.setAttribute('role', 'status');
@@ -37,6 +37,8 @@ export async function showShop(dialogs: BattleDialogs, launcher: HTMLButtonEleme
     exit.focus();
   };
   select.disabled = true;
+  const shop = await visit().catch(() => null);
+  if (!alive()) return;
   const loaded = await shop?.load().catch(() => null);
   if (!alive()) return;
   if (!shop || !loaded) return unavailable('Trading needs a saved dungeon and an available account inventory. Check Materials and reopen the shop.');

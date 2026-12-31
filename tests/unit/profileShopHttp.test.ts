@@ -61,6 +61,13 @@ it('requires the owner over HTTP and binds the accepted history through the fini
     const proposal = rankedShopRequest(issued, [visit], sale)!;
     expect((await call(shop, 'other', proposal)).status).toBe(404);
     expect((await call(shop, 'one', rankedShopRequest(issued, [], sale)!)).status).toBe(422);
+    // An otherwise legal 42 → 62 → 42 → 62 visit split into two consecutive walk groups
+    // cannot survive outbox normalization. Reject it before committing any monetary change.
+    const split = JSON.stringify({ ...JSON.parse(proposal), inputs: [
+      { type: 'walk', cells: [62] }, { type: 'walk', cells: [42, 62] }, sale,
+    ] });
+    expect((await call(shop, 'one', split)).status).toBe(409);
+    expect(await (await call(shop, 'one')).json()).toMatchObject({ commands: [], balance: admission.shopOpening });
     expect((await call(shop, 'one', proposal)).status).toBe(200);
     expect((await call(shop, 'one', proposal)).status).toBe(409);
     const recovered = await (await call(shop, 'one')).json();
@@ -78,6 +85,16 @@ it('requires the owner over HTTP and binds the accepted history through the fini
     expect((await finish(recovered.commands)).status).toBe(202);
     expect((await finish(recovered.commands)).status).toBe(202);
     expect((await call(shop, 'one')).status).toBe(404);
+    // A closed attempt hides its shop and has no receipt. Only the submission names the reason.
+    const closed = api + '/' + admission.runId;
+    store.retireAttempt(owner, admission.runId, 'abandoned');
+    expect((await call(closed + '/shop', 'one')).status).toBe(404);
+    expect((await call(closed + '/finish', 'one')).status).toBe(404);
+    const late = freezeRankedFinish(admission, [visit]);
+    assert(late.status === 'pending' && late.replay);
+    const refused = await call(closed + '/finish', 'one', late.replay);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: 'attemptClosed' });
     const verify = createRankedDungeonVerificationWorker(new Uint8Array(32).fill(5));
     for (let count = 0; count < 20; count++) {
       const claim = store.finishes.claimForWorker();
