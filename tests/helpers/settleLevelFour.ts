@@ -1,9 +1,9 @@
 import { assert, expect, onTestFinished } from 'vitest';
 import { decodeProductionWorld } from '../../src/domain/rankedProductionSave';
-import type { rangerL4Pins, fighterL4Pins } from '../../src/domain/rankedDungeonProductionFeats';
+import type { rangerL4Pins, fighterL4Pins, mageRayPins } from '../../src/domain/rankedDungeonProductionFeats';
 import { window } from './rankedEarned';
 import { isPlayableDungeonAdmission } from '../../src/domain/rankedDungeonAdmission';
-import { rangerL4Board, fighterL4Board } from '../../src/domain/rankedDungeonVersions';
+import { rangerL4Board, fighterL4Board, mageRayBoard } from '../../src/domain/rankedDungeonVersions';
 import { verifyProductionFeatFinish } from '../../src/server/leaderboard/productionFeatFinish';
 import { LeaderboardStore } from '../../src/server/leaderboard/store';
 import { rmSync } from 'node:fs';
@@ -11,14 +11,23 @@ import { temporaryLeaderboardDirectory } from './temporaryLeaderboardDirectory';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-/** A fictional seventh-encounter loss. Only explicit internal claims may see it. */
-export function settleLevelFour(pins: typeof rangerL4Pins | typeof fighterL4Pins, runId: string, replay: string) {
-  const board = pins.id === rangerL4Board.id ? rangerL4Board : fighterL4Board;
+// Only explicit internal claims may see these fictional defeats.
+type LevelFourPins = typeof rangerL4Pins | typeof fighterL4Pins | typeof mageRayPins;
+
+export function settleLevelFour(pins: LevelFourPins, runId: string, replay: string) {
+  return checkpointLevelFour(pins, runId, replay, onTestFinished)();
+}
+
+// Long routes can run the two signed claims separately without skipping prefix verification.
+export function checkpointLevelFour(pins: LevelFourPins, runId: string, replay: string,
+  registerCleanup: (close: () => void) => void) {
+  const board = [rangerL4Board, fighterL4Board, mageRayBoard].find(row => row.id === pins.id);
+  assert(board);
   const dir = temporaryLeaderboardDirectory('ranked-l4-');
   const file = join(dir, 'fixture.sqlite');
   const store = new LeaderboardStore(file);
   const sql = new DatabaseSync(file);
-  onTestFinished(() => { sql.close(); store.close(); rmSync(dir, { recursive: true }); });
+  registerCleanup(() => { sql.close(); store.close(); rmSync(dir, { recursive: true }); });
   const { opensAt, closesAt, finishBy, seed } = window;
   store.publishRuleset({ ...board, opensAt, closesAt, finishBy });
   const owner = 'aaabaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -39,12 +48,15 @@ export function settleLevelFour(pins: typeof rangerL4Pins | typeof fighterL4Pins
   const restored = decodeProductionWorld(body.world, pins);
   assert(restored?.state.activeBattle);
   expect(store.finishes.complete(start, pending, 5)).toBe(true);
-  const next = store.finishes.claimRuleset(pins.id, 6)!;
-  const result = verifyProductionFeatFinish(next, key);
-  expect(result).toMatchObject({ status: 'verified', score: { floorsCleared: 1, battlesWon: 6 } });
-  expect(store.finishes.complete(next, result, 7)).toBe(true);
-  expect(store.finishes.complete(next, result, 8)).toBe(false);
-  expect(enqueue(9)).toEqual({ runId, status: 'verified' });
-  expect(sql.prepare('SELECT run_id, ruleset_id FROM ranked_results').all()).toEqual([{ run_id: runId, ruleset_id: pins.id }]);
-  return restored;
+  return () => {
+    const next = store.finishes.claimRuleset(pins.id, 6)!;
+    const result = verifyProductionFeatFinish(next, key);
+    expect(result).toMatchObject({ status: 'verified', score: pins.id === mageRayBoard.id
+      ? { floorsCleared: 2, battlesWon: 9 } : { floorsCleared: 1, battlesWon: 6 } });
+    expect(store.finishes.complete(next, result, 7)).toBe(true);
+    expect(store.finishes.complete(next, result, 8)).toBe(false);
+    expect(enqueue(9)).toEqual({ runId, status: 'verified' });
+    expect(sql.prepare('SELECT run_id, ruleset_id FROM ranked_results').all()).toEqual([{ run_id: runId, ruleset_id: pins.id }]);
+    return restored;
+  };
 }
