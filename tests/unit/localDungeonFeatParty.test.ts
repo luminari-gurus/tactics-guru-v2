@@ -126,7 +126,14 @@ it('mounts the real Party and chooser at the earned checkpoint, defers, reopens,
     expect(button('dungeon-feat-party')).toBeNull();
     expect(root.textContent).toContain('Saving the local Dungeon checkpoint');
     expect(await settling).toBe('committed');
+    if(kind==='elite') expect(root.textContent).not.toContain('Feat picks available');
   }
+  expect(root.textContent.match(/Feat picks available/g)).toHaveLength(1);
+  expect(host.refresh()).toBe(true);
+  expect(root.textContent).not.toContain('Feat picks available');
+  host.dispose();
+  host=mount(); assert(host);
+  expect(root.textContent).not.toContain('Feat picks available');
   const earned=read();
   expect(earned.heroes.map(hero=>hero.xp)).toEqual([85,85,85]);
   expect(root.textContent).toContain('3 pending feat picks');
@@ -255,6 +262,7 @@ it('revokes queued settlement and leaves a replacement Party mounted when the ol
       expect(await settling).toBe('failed');
       expect(read().text).toBe(before.text);
       expect(ui.root.textContent).toContain('Party');
+      expect(ui.root.textContent).not.toContain('Feat picks available');
       expect(old.refresh()).toBe(false);
       expect(ui.root.textContent).toContain('Party');
     } finally { replacement.dispose(); }
@@ -383,7 +391,8 @@ it.each([[WEAPON_SPECIALIZATION.id,'Weapon Specialization'],[TRIPPING_STRIKE_CAN
   expect(remount.beginEncounter(path)).toBeNull(); // The L8 checkpoint is inspect/choose-only.
   button('dungeon-hero-fighter')!.click();
   const text=dialog.querySelector('.dungeon-sheet')?.textContent, weapon=candidateId===WEAPON_SPECIALIZATION.id;
-  expect(text).toContain(weapon?'Passive feats: Cleave, Weapon Specialization':'tripping strike');
+  expect(text).toContain('Passive feats: Cleave: After you defeat');
+  expect(text).toContain(weapon?'Weapon Specialization:':'tripping strike');
   expect(text).not.toContain(weapon?'tripping strike':'Weapon Specialization');
   if (weapon) {
     expect(text).toContain('Add +2 damage to Fighter sword hits before critical and physical modifiers.');
@@ -607,8 +616,10 @@ it('atomically earns L4 then L5 on real floors and retains only the saved Fighte
   const abandoned=host.beginEncounter(cross); assert(abandoned);
   abandoned.discard();
   expect(await abandoned.finish([])).toBe('stale');
+  expect(ui.root.textContent).not.toContain('Feat picks available');
   const failed=host.beginEncounter(cross); assert(failed);
   expect(await failed.finish([])).toBe('invalidVictory');
+  expect(ui.root.textContent).not.toContain('Feat picks available');
   expect(target.inspectBytes()).toEqual(savedBytes);
 
   const racing=openLocalDungeonFeatTestEncounter(target.storage,scope,checkpoint,cross,grant); assert(racing);
@@ -643,6 +654,7 @@ it('atomically earns L4 then L5 on real floors and retains only the saved Fighte
     allow=false;
   } finally { release(); }
   expect(await settling).toBe('failed');
+  expect(ui.root.textContent).not.toContain('Feat picks available');
   expect(target.inspectBytes()).toEqual(savedBytes);
 
   allow=true; expect(host.refresh()).toBe(true);
@@ -666,11 +678,13 @@ it('atomically earns L4 then L5 on real floors and retains only the saved Fighte
   expect(second.snapshot.world).toMatchObject({depth:2,revision:before.snapshot.world.revision+1,phase:'ready',activeBattle:null,battlefield:null});
   expect(second.snapshot.world.floors.map(({completed})=>completed)).toEqual([4,1]);
   expect(second.heroes.map(({xp})=>xp)).toEqual([275,275,0]);
+  expect(ui.root.textContent).not.toContain('Feat picks available');
   expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(before.text);
   expect(decodeDungeon(second.text).ok).toBe(false);
   await win(previewNext('boss'));
   const earned=read();
   expect(earned.heroes.map(({level,xp})=>[level,xp])).toEqual([[4,365],[4,365],[1,0]]);
+  expect(ui.root.textContent.match(/Feat picks available/g)).toHaveLength(1);
   expect(earned.ledgers[0].picks).toEqual([{earnedTier:2,candidateId:'class-feat:fighter:second-wind'}]);
   button('dungeon-feat-party')!.click();
   expect(button('feat-entry-fighter')).not.toBeNull();
@@ -1013,7 +1027,7 @@ it.each([[MANYSHOT_CANDIDATE,'Manyshot',MANYSHOT.id],[ENTANGLE_CANDIDATE,'Entang
   const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
   const sheet=dialog.querySelector('.dungeon-sheet');assert(sheet);
   expect(sheet.textContent).toContain('Level 6 · XP 840/1080');
-  expect(sheet.textContent).toContain('Passive feats: Point Blank Shot');
+  expect(sheet.textContent).toContain('Passive feats: Point Blank Shot: Gain +1 accuracy');
   expect(sheet.textContent).not.toContain('manyshot');
   expect(sheet.textContent).not.toContain('entangle');
   const launch=sheet.querySelectorAll('button').find(node=>node.textContent==='Choose Ranger feat');assert(launch);
@@ -1051,7 +1065,7 @@ it.each([[MANYSHOT_CANDIDATE,'Manyshot',MANYSHOT.id],[ENTANGLE_CANDIDATE,'Entang
   button('dungeon-hero-ranger')!.click();
   const learned=dialog.querySelector('.dungeon-sheet')?.textContent;
   expect(learned).toContain(label.toLowerCase());
-  expect(learned).toContain('Passive feats: Point Blank Shot');
+  expect(learned).toContain('Passive feats: Point Blank Shot: Gain +1 accuracy');
   expect(learned).not.toContain(candidateId===MANYSHOT_CANDIDATE?'entangle':'manyshot');
   remount.dispose();
 
@@ -1249,7 +1263,8 @@ it.each([4,5,6])('checks staged floor %s crossings against the L8 witness bounds
     expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(earned.text);
     host.dispose(); host=mount(); assert(host);
     ui.button('dungeon-hero-fighter')!.click();
-    expect(ui.dialogs.element.querySelector('.dungeon-sheet')?.textContent).toContain('Passive feats: Cleave, Weapon Specialization');
+    expect(ui.dialogs.element.querySelector('.dungeon-sheet')?.textContent).toContain('Passive feats: Cleave: After you defeat');
+    expect(ui.dialogs.element.querySelector('.dungeon-sheet')?.textContent).toContain('Weapon Specialization:');
     ui.button('dungeon-sheet-close')!.click();
 
     // Part of the existing real floor-six victory witness: the Ranger also
@@ -1308,7 +1323,7 @@ it.each([[BARKSKIN_CANDIDATE,'Barkskin'],[SPIKE_GROWTH_CANDIDATE,'Spike Growth']
   const dialog=dialogs.element as unknown as InstanceType<typeof ui.ElementNode>;
   const sheet=dialog.querySelector('.dungeon-sheet');assert(sheet);
   expect(sheet.textContent).toContain('Level 8 · XP 1320/1560');
-  expect(sheet.textContent).toContain('Passive feats: Point Blank Shot');
+  expect(sheet.textContent).toContain('Passive feats: Point Blank Shot: Gain +1 accuracy');
   expect(sheet.textContent).not.toMatch(/barkskin|spike growth/i);
   const launch=sheet.querySelectorAll('button').find(node=>node.textContent==='Choose Ranger feat');assert(launch);
   launch.click();
