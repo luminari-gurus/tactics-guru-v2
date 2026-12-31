@@ -480,3 +480,35 @@ test('opening Materials in a stale tab leaves guest items for the player who is 
   expect(localStorage.getItem(ACCOUNT_INVENTORY_KEYS.primary)).toBeNull();
   expect(archive(originalOwner)).toBeNull();
 });
+
+test('a disabled build parks an interrupted import for its original owner and reopens guest storage', async () => {
+  vi.stubEnv('VITE_LEADERBOARD_API_ORIGIN', config.api);
+  vi.stubEnv('VITE_LEADERBOARD_SUPABASE_URL', config.provider);
+  vi.stubEnv('VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY', config.key);
+  vi.stubEnv('VITE_LEADERBOARD_INVENTORY', undefined);
+  seedSession(sessionKey(), originalOwner, 'original.session.token');
+  localStorage.setItem(ACCOUNT_INVENTORY_KEYS.primary, guestItems);
+  fetchAccount.mockImplementation(async () => reply(503, {}));
+  const original = new PlayerAccount(config, true);
+  await original.ready();
+  expect(await original.syncInventory(originalOwner)).toBe(false);
+  const { id } = JSON.parse(localStorage.getItem(GUEST_TRANSFER_KEY)!);
+  committed.set(sessionKey(), 'null');
+  const identityOnly = createPlayerAccount()!;
+  await identityOnly.ready();
+  expect(localStorage.getItem(GUEST_TRANSFER_KEY)).not.toBeNull();
+  const disabled = createPlayerAccount(true)!;
+  await disabled.ready();
+  await vi.waitFor(() => expect(localStorage.getItem(GUEST_TRANSFER_KEY)).toBeNull());
+  expect(archive(nextOwner)).toBeNull();
+  expect(JSON.parse(archive(originalOwner)!)).toEqual([{ id, snapshot: guestItems }]);
+  expect(localStorage.getItem(ACCOUNT_INVENTORY_KEYS.primary)).toBeNull();
+  expect(requestsTo(inventoryUrl)).toHaveLength(1);
+  seedSession(sessionKey(), originalOwner, 'restored.session.token');
+  fetchAccount.mockImplementation(async () => reply(200, { ok: true, owner: originalOwner, repeated: true, envelope: guestItems }));
+  const restored = new PlayerAccount(config, true);
+  await restored.ready();
+  expect(await restored.syncInventory(originalOwner)).toBe(true);
+  expect(JSON.parse(String(requestsTo(inventoryUrl).at(-1)![1]!.body))).toMatchObject({ id, snapshot: guestItems });
+  expect(archive(originalOwner)).toBeNull();
+});

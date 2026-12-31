@@ -755,6 +755,32 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     assert.equal(ids[0], ids[1]);
     await inspect(first, false, 6, /3 silver.*13 crafting XP.*1 recipe.*1 stashed/);
 
+    // The same signed-in context still owns a real profile. Direct test
+    // routes may initialize identity but must not inspect either inventory.
+    const sandbox = await first.context().newPage();
+    const inventoryRequests = [];
+    sandbox.on('request', request => {
+      if (request.url() === endpoint) inventoryRequests.push(request.method());
+    });
+    await sandbox.addInitScript(() => {
+      window.inventoryAccess = [];
+      for (const method of ['getItem', 'setItem', 'removeItem', 'clear']) {
+        const original = Storage.prototype[method];
+        Storage.prototype[method] = function (...args) {
+          if (this === localStorage && (method === 'clear' || String(args[0]).startsWith('tactics-guru:account:inventory:')))
+            window.inventoryAccess.push(method);
+          return original.apply(this, args);
+        };
+      }
+    });
+    for (const [route, target] of [['map', '#map-grid'], ['battle', '#battle-scroll'], ['run', '#run-start'], ['dungeon', '#dungeon-map']]) {
+      await sandbox.goto(home + route);
+      await expect(sandbox.locator(target)).toBeVisible();
+      assert.deepEqual(await sandbox.evaluate(() => window.inventoryAccess), [], route);
+      assert.deepEqual(inventoryRequests, [], route);
+    }
+    await sandbox.close();
+
     const writer = new LeaderboardStore(db);
     try {
       const effect = { spend: [{ materialId: 'material:arcane-dust', quantity: 2 }], grant: [{ materialId: 'material:leather-scrap', quantity: 3 }],
