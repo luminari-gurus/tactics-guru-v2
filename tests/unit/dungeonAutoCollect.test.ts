@@ -251,13 +251,15 @@ it('collects from a saved victory while a playtime checkpoint waits behind the p
 it('does not move automatically when the victory save failed', async () => {
   const { entry } = victory(), battle = entry.activeBattle!;
   const terminal = { ...entry, activeBattle: { ...battle, outcome: 'playerWin' as const,
-    units: battle.units.map(unit => unit.side === 'enemy' ? { ...unit, hp: 0 } : unit) } };
+    units: battle.units.map(unit => unit.side === 'enemy' ? { ...unit, hp: 0 } : unit) },
+    party: entry.party.map(hero => ({ ...hero, xp: 59 })) };
   const data = memory(), storage = createDungeonStorage(() => data); assert(storage.save(terminal).ok);
   const owner = new DungeonSession(terminal, storage); assert(owner.continue(owner.inspect()));
   let intent: ReturnType<typeof victoryAutoCollectIntent> = null; owner.onVictory = value => { intent = value; };
   data.setItem = () => { throw Object.assign(Error('full'), { name: 'QuotaExceededError' }); };
   expect(await owner.startEncounter()).toBeNull(); assert(intent); const settled = owner.snapshot;
   expect(owner.hasUnsavedProgress).toBe(true);
+  expect(owner.explorationStatus).toMatch(/fighter reached level 2: .*Progress unsaved: .*Open Save recovery/);
   expect(await owner.autoCollect(intent, () => true)).toBe(false);
   expect(owner.snapshot).toEqual(settled); expect(owner.status).toContain('Save recovery');
 });
