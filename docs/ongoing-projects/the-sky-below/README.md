@@ -1,16 +1,20 @@
 # The Sky Below
 
-**An art direction plan for Tactics Guru** · 30 December 2026 · Proposal against `114a063d`
+**Start with the [cleanup plan](cleanup-plan.md)** · [Implementation handoff](progress.md) · [Original artwork and prompts](art-notes.md)
+
+This page is the art direction from 30 December 2026. The cleanup plan supersedes its rollout sequence. The goal is one design throughout ordinary play.
 
 *The bridge you can barely see from the title screen is the ground beneath your boots in battle.*
 
-**Start with [the three visual studies](plates.html)**. Open the file locally, switch between Title, Exploration and Battle, then try Hide interface or Grayscale. In Exploration, Grid study reveals the structure under the drawing.
+[Historical Forest Ruins preview](https://9119454e.tactics-guru-v2.pages.dev/?scene=battle&sky=1) · [Original measurements](review.md)
+
+For the original concepts, open [the three visual studies](plates.html) locally, switch between Title, Exploration and Battle, then try Hide interface or Grayscale. In Exploration, Grid study reveals the structure under the drawing.
 
 [Depth](#give-the-battlefield-a-world-underneath-it) · [Weather](#make-the-weather-touch-something) · [Animation](#motion-direction) · [Interface](#a-quieter-interface-with-a-signature-of-its-own) · [Colour](#colour-comes-from-material-and-purpose) · [Screens](#carry-the-idea-through-a-run) · [First playable study](#build-one-encounter-before-commissioning-a-world) · [Review](#decide-whether-it-is-better)
 
 ![Battle concept. Three heroes and three goblins meet on a rain-wet aqueduct. Far below the playable surface, the arches catch the sun and a gust lifts silver leaves out of the gorge.](aqueduct.png)
 
-*Forest Ruins, after the shower.* [Art sources and prompts](art-notes.md) · [Current High Ground screens](../../qa/issue-962/overview.jpg)
+*Forest Ruins, after the shower.* [Art sources and prompts](art-notes.md) · [High Ground reference screens](../../qa/issue-962/overview.jpg)
 
 ## The first ten seconds
 
@@ -188,10 +192,10 @@ Use the [map's actual cell and marker logic](../../../src/ui/dungeonMap.ts), [si
 
 ### Battle composition
 
-- **Desktop** — Keep about four fifths of the picture clear of persistent controls. Follow the layout proposed in [#1043](https://github.com/luminari-gurus/tactics-guru-v2/issues/1043) for fine-pointer landscape at 760 × 501 and above. Actor 1 occupies the upper left once with portrait, stats, health, effects and move/action budgets. Run living portraits from 2 downwards, retain the round seam, names on focus and hover, assistive labels and independently scrollable overflow. Leave the Rail or Radial dock to orders. Coordinate with that issue separately. Its layout can land independently of this skin.
+- **Desktop** — Keep about four fifths of the picture clear of persistent controls. Keep the layout merged in [#1045](https://github.com/luminari-gurus/tactics-guru-v2/pull/1045) for fine-pointer landscape at 760 × 501 and above. Actor 1 occupies the upper left once with portrait, stats, health, effects and move/action budgets. Run living portraits from 2 downwards, retain the round seam, names on focus and hover, assistive labels and independently scrollable overflow. Leave the Rail or Radial dock to orders.
 - **Radial** — Leave north Attack, east Special, south Inspect and west Move. Use a thin cut in the selected sector and one lit label. Preserve aim thresholds, hub cancellation, hold, tap, submenus and Plan move. The pointer must still land where the finger expects.
 - **Portrait and short touch landscape** — Keep the current compact queue and actor treatment in the available dock, with contextual commands within thumb reach. Keep the phone centre open. Trade distant scenery and secondary descriptions for room before shrinking units, clipping the preview or covering corner cells. Respect safe areas, 48 px menu targets and at least 44 px touch targets for actions. Keep the expanded details reachable.
-- **Targeting** — Put the target's name and actual preview directly above Review and Cancel, distinct from the actor. Reserve space through hover changes. No moving the camera under a pointer. Preserve keyboard selection, pan/zoom, overlap cycling, long-press cancel, explicit confirmation, focus return and accessible result history.
+- **Targeting** — Put the target's name and actual preview directly above Confirm action and Cancel action, distinct from the actor. Reserve space through hover changes. No moving the camera under a pointer. Preserve keyboard selection, pan/zoom, overlap cycling, long-press cancel, explicit confirmation, focus return and accessible result history.
 
 ### The rest of the interface
 
@@ -206,7 +210,7 @@ Test these **without illustrations** as well. Drop artwork on failure and keep t
 
 ## Build one encounter before commissioning a world
 
-**First prototype** — make Forest Ruins playable in this style and produce a dry Desert still. Compare both with the existing game at identical scale. Keep the new presentation opt-in for review until the tactical and art questions below are answered.
+The first prototype shipped as an opt-in study. Its [results](review.md) inform the [replacement work](cleanup-plan.md). The first three rows below describe that initial experiment.
 
 **Where the studies take liberties** — the battle picture simplifies the nine-stone crown, positions figures for composition and hides the pennant under the desktop actor view. Transfer the crown from actual geometry, keep the updraft visible beyond the queue and test the pennant in the far gap above the ruins. The illustrated map shows more detail than will fit on many phones. Judge the real cell size before commissioning the rest. The studies are desktop stills. The touch layouts and motion described here still need a playable test.
 
@@ -219,13 +223,13 @@ Test these **without illustrations** as well. Drop artwork on failure and keep t
 5. **Make the art replaceable.** For the first scene commission a sky, two distant forest bands, an arch with two ends and a broken span, a wet/dry stone set with edge masks, three pine silhouettes, a cloth and spray sequence and the Ranger poses. Keep painted highlights out of tiling materials when they would fight the moving light. Record source, rights, dimensions, pivots, masks, hashes and exports following [the media rules](../../media-gen/README.md). Load only the current region. Keep the full paintings here in docs.
 6. **Budget the still before the storm.** Use shared textures, pooled particles and a bounded number of layer draws. Avoid per-tile work every frame, screen-wide live blur and separate animation loops. The full version has light, parallax, masks and sparse near weather. If pressured, drop near weather, then extra parallax, then use the precomposed sky and still shadows. A failed layer decode or Canvas fallback must leave every unit and action legible.
 
-### Small reviewable increments
+### Original study sequence
 
 | Order | Deliverable | Evidence before expanding |
 | --- | --- | --- |
 | 1 | Capture today's Forest Ruins and Desert with fixed inputs. Try a still sky, structural arches and contact shadows on one forest board. | Same crop with and without HUD, close and fitted views, all corners selectable. Check that the raised path and crown read without numbers. |
 | 2 | Introduce the decision colours and marks in the study, including hero, queue, Rail, Radial, legends and feedback. | One real move, a legal High Shot, a blocked preview and cancel. Read each in grayscale. Review the new hierarchy beside the current build. |
-| 3 | Add one shower, changing light and Ranger poses in separate small changes. | Record the ten-second opening and a whole turn at Normal, Fast and reduced motion. Compare dry Desert to catch effects that only work against green. **Pause expansion for player review here.** |
+| 3 | Add one shower, changing light and Ranger poses in separate small changes. | Record the ten-second opening and a whole turn at Normal, Fast and reduced motion. Compare dry Desert to catch effects that only work against green. [Results and remaining performance risk](review.md#measured-cost). |
 | 4 | Carry the chosen direction into title and recovery, then exploration, then the reading surfaces in separate PRs. | Start, resume, discover, scout, enter a battle, take a reward and return. Include dialogs, long names, account states and a failed art load. |
 | 5 | Add region families and ability families in bounded batches. Update [DESIGN](../../DESIGN.md) and [visual identity](../../visual-identity.md) when the chosen work ships. | Each region has a distinct still and one response. Review generated extremes and a complete Dungeon floor. Retain before/after shots and any failures. |
 
@@ -235,7 +239,7 @@ Keep PRs independently reversible. Track implementation and remaining acceptance
 
 - **Recognition** — Withhold the name and pitch. Show the doorway, the drawn map and the battle out of order among alternatives. Ask which belong together and where the fight takes place. Listen for the bridge, air, height, light or the turning leaf. If people only recognise a familiar genre or a brown menu, redraw the signature.
 - **Readability** — Counterbalance current and proposed captures from the same encounter. After five seconds ask who acts, who follows, which figure stands higher and what the focused order does. Then hand over control and have players find a legal tile, identify a blocked shot, preview a threat and cancel. Log time, errors and any false paths created by scenery.
-- **Preference** — Recruit a small mixed group including people who disliked High Ground. Ask separately which looks more cohesive with the portraits, which feels deeper, and which they would play for an hour. As a proposed first review threshold, aim for at least four of five choosing the new presentation on cohesion and depth, with no worse median task time or error count. Record dissent and repeat after changes. Five opinions guide iteration. They cannot prove superiority to another game.
+- **Preference** — When feedback is available, ask about cohesion, depth and sustained play separately. Record disagreement. Player research can run alongside implementation.
 - **Acceptance** — On desktop check 1280 × 800, 1280 × 720 and 1280 × 580, including the long queue and long statuses. Exercise both control styles, 200% text, keyboard, touch portrait and short landscape, resize, reload, reduced motion, mid-effect interruption and missing art. Verify identical commands, final state and replay with atmosphere on and off. Reject a build for a hidden legal target, misleading effect, blocked touch, invisible focus or information leak.
 - **Performance** — Measure a production build against the [existing limits](../../../scripts/measure-fit-evaluate.ts). Cold usable ≤ 2,500 ms, transferred code ≤ 400,000 bytes, cold assets ≤ 1,500,000 bytes, initial and final idle median ≤ 16.7 ms and p95 ≤ 20 ms, pan/zoom/move p95 ≤ 33.4 ms. Investigate repeated loads over 1,000 ms as warnings. Measure a storm during a turn as well as idle. Report both the starting cost and the change.
 - **Proof** — Follow the [verification policy](../../verification-policy.md) and [risk gate](../../pr-risk-gate.md) on each increment. Map shared consumers across Dungeon, standalone and run. Use affected units and full legal Dungeon browser journeys on the relevant Chromium and WebKit profiles. Playwright device emulation is sufficient. Bind captures to the build, map, input sequence, camera, visual clock and settings.

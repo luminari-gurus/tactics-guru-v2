@@ -362,12 +362,14 @@ test('main menu: read-only root, separate artwork and isolated loading',async({p
  await expect(privacy).toBeFocused();
  await page.keyboard.press('Escape');await expect(page.getByRole('button',{name:'Settings',exact:true})).toBeFocused();
  await page.screenshot({path:test.info().outputPath('menu.png'),fullPage:true});
- for(const art of ['dawn','midnight']){
-  await page.locator('.menu-backdrop').evaluate((node,name)=>{(node as HTMLImageElement).src=`${(node as HTMLImageElement).src.replace(/[^/]+$/,'')}${name}.webp`;},art);
-  await expect.poll(()=>page.locator('.menu-backdrop').evaluate(n=>(n as HTMLImageElement).complete&&(n as HTMLImageElement).naturalWidth>0)).toBe(true);
-  await page.screenshot({path:test.info().outputPath(`background-${art}.png`),fullPage:true});
-  await expect(page.locator('[data-menu-action]')).toHaveText(['Continue','New Game','Hall of Records','Settings']);
- }
+ const landscape = await page.evaluate(() => matchMedia('(orientation: landscape)').matches);
+ const painting = landscape ? 'doorway' : 'dawn';
+ expect(requests.filter(url => /\/menu\/.*\.webp/.test(url)).map(url => url.split('/').pop()).sort())
+   .toEqual([painting + '.webp', 'title.webp']);
+ const placements = await page.locator('[data-menu-action]').evaluateAll(nodes =>
+   nodes.map(node => node.getBoundingClientRect()));
+ expect(new Set(placements.map(({left}) => left)).size).toBe(1);
+ expect(Math.min(...placements.map(({height}) => height))).toBeGreaterThanOrEqual(48);
 });
 test('main menu: legacy battle and run slots are ignored through launch and dungeon Continue', { tag: '@desktop-chromium-portrait-webkit' }, async({page,isMobile})=>{
   await page.goto('./?game=dungeon&entry=continue');

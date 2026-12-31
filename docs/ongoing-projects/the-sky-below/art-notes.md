@@ -2,7 +2,7 @@
 
 [Design plan](README.md) · [Visual studies](plates.html)
 
-The three PNGs are concept paintings made on 30 December 2026 with the built-in ImageGen tool (`image_gen`, opaque output). They belong to the design review only. None is a runtime asset, a tested screenshot or a terrain source. The three Final Fantasy Tactics references supplied for discussion are excluded from the repository and from all image inputs.
+The three PNGs are concept paintings made on 30 December 2026 with the built-in ImageGen tool (`image_gen`, opaque output). The masters stay here. Only the doorway has a runtime export for the menu. From the repository root run `cwebp -quiet -q 84 -m 6 docs/ongoing-projects/the-sky-below/doorway.png -o public/menu/doorway.webp`. The 1672 × 941 export is 176,194 bytes, SHA-256 `69d5485668b48526524cc789b2abf1e7d9de94b9f21ca2d69d9579d47d70ad54`. The three Final Fantasy Tactics references supplied for discussion are excluded from the repository and from all image inputs.
 
 | File | Source | Pixels | Bytes | SHA-256 |
 | --- | --- | --- | ---: | --- |
