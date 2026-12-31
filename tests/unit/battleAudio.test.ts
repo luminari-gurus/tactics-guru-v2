@@ -50,17 +50,19 @@ function fixture(cached=true, html5=false, enabled=false) {
 beforeEach(()=>{vi.useFakeTimers();vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,arrayBuffer:async()=>new ArrayBuffer(1)})));});
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 const flush=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
-function loadedHtml5() {
+function loadedHtml5(autoLoad=true) {
+  const tags: Media[]=[];
   class Media extends EventTarget {
     dataset:Record<string,string>={};src='';muted=false;currentTime=0;preload='';ended=false;
     oncanplaythrough:(()=>void)|null=null;onerror:(()=>void)|null=null;
-    load(){queueMicrotask(()=>this.oncanplaythrough?.());}
+    constructor(){super();tags.push(this);}
+    load(){if(autoLoad)queueMicrotask(()=>this.oncanplaythrough?.());}
     pause=vi.fn();removeAttribute(){this.src='';}
     play(){return Promise.resolve();}
   }
   vi.stubGlobal('Audio',Media);
   const f=fixture(false,true);
-  return {...f,tag:(cue:BattleCue)=>(f.cache.get(BATTLE_CUES[cue].key) as Media[])[0]};
+  return {...f,tags,tag:(cue:BattleCue)=>(f.cache.get(BATTLE_CUES[cue].key) as Media[])[0]};
 }
 
 describe('scene audio lifetime',()=>{
@@ -137,6 +139,32 @@ describe('scene audio lifetime',()=>{
     f.window.dispatchEvent(new Event('focus'));f.audio.present(2,move);
     expect(f.audio.snapshot()).toMatchObject({active:null,started:1});f.audio.destroy();
     expect(f.sound.pauseOnBlur).toBe(true);
+  });
+  it('lets the native player load each MP3 directly and releases every tag on teardown',async()=>{
+    const f=loadedHtml5();await flush();
+    expect(f.tags.map(tag=>tag.src)).toEqual(Object.values(BATTLE_CUES).map(cue=>cue.url));
+    expect(fetch).not.toHaveBeenCalled();
+    f.audio.destroy();
+    expect(f.cache.size).toBe(0);
+    for(const tag of f.tags)expect(tag).toMatchObject({src:'',oncanplaythrough:null,onerror:null});
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it.each(['error','stall','shutdown'])('releases every pending HTML5 request on %s',async mode=>{
+    const f=loadedHtml5(false);await flush();
+    expect(f.tags).toHaveLength(Object.keys(BATTLE_CUES).length);
+    const late=f.tags.map(tag=>tag.oncanplaythrough!);
+    if(mode==='shutdown')f.audio.destroy();
+    else {
+      if(mode==='error')f.tags[0].onerror!();
+      else await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+      await flush();
+      expect(f.audio.snapshot().load).toBe('unavailable');
+    }
+    for(const tag of f.tags)expect(tag).toMatchObject({src:'',oncanplaythrough:null,onerror:null});
+    late.forEach(done=>done());await flush();
+    expect(f.cache.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    f.audio.destroy();
   });
   it('completes native HTML5 audio without a render tick and counts each cue only once',async()=>{
     const f=loadedHtml5();await flush();f.audio.setEnabled(true);await flush();
@@ -343,7 +371,7 @@ describe('scene audio lifetime',()=>{
     const f=fixture();
     f.sound.add.mockImplementation(()=>{const s=new Sound();s.duration=1.5;f.sounds.push(s);return s;});
     f.audio.setEnabled(true);await flush();
-    f.audio.present(1,move); // declared 120ms; the real audio runs 1500ms
+    f.audio.present(1,move); // the real audio runs 1500ms, longer than declared
     // Past declared+grace on both clocks while the cue legitimately plays on.
     f.time.advance(BATTLE_CUES.move.durationMs+600);
     await vi.advanceTimersByTimeAsync(BATTLE_CUES.move.durationMs+600);

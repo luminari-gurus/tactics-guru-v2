@@ -96,7 +96,9 @@ The ablation outcome is one pure mapper and one disposable scene adapter, reusin
 
 ## Cue recipe and mapping
 
-Run `python3 scripts/generate-battle-audio.py` (Python stdlib and ffmpeg/libmp3lame). Original mono synthesized PCM at 22,050 Hz, 32 kbit/s MP3 with fades and a peak envelope of 0.24; no external media or runtime dependency. `src/audio/battleCues.ts` defines logical durations and fixed URLs. Durations below are the values reported by ffprobe.
+The [replacement cue sheet](audio-masters.md) supersedes the files and generator below.
+The following measurements describe the original synthesized cues from #62,
+using 22,050 Hz mono PCM and 32 kbit/s MP3. Durations below are from ffprobe.
 
 Movement → move; recorded attack result → miss/hit/critical (including Guarded Strike/High Shot); Magic Missile ability kind → one magic; any defeats → one unit-defeat; battleEnded → victory/loss. Damage, missile rolls, turn and guard events add no cues. Maximum four; defeat/outcome retained at the end.
 

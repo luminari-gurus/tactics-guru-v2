@@ -48,7 +48,7 @@ export class BattleAudio {
   private unlockTimer?: Timer;
   private loadTimer?: Timer;
   private requests = new Map<AbortController, Timer>();
-  private media = new Map<string, {tag: HTMLAudioElement; url: string; cleanup: ()=>void; primed: boolean}>();
+  private media = new Map<string, {tag: HTMLAudioElement; cleanup: ()=>void; primed: boolean}>();
   private readonly priorPauseOnBlur?: boolean;
 
   constructor(private readonly host: Host, private readonly catalog: ContentCatalog, enabled: boolean,
@@ -233,29 +233,33 @@ export class BattleAudio {
     this.notify();
     try {
       const decoded=await Promise.all(pending.map(async cue=>{
+        const url=publicAssetUrl(cue.url);
+        const context=this.context();
+        // Native players can support HTTP MP3s while rejecting blob URLs.
+        // Let the tag own its request so each cue has only one load path.
+        if(!context) return {key:cue.key,data:await this.prepareMedia(cue.key,url)};
         const request=new AbortController();
         this.requests.set(request,setTimeout(()=>this.loadFailed('Audio request timed out.'),REQUEST_TIMEOUT_MS));
         let bytes: ArrayBuffer;
         try {
-          const response=await fetch(publicAssetUrl(cue.url),{signal:request.signal});
+          const response=await fetch(url,{signal:request.signal});
           if(!response.ok) throw Error('Missing audio');
           bytes=await response.arrayBuffer();
         } finally {clearTimeout(this.requests.get(request));this.requests.delete(request);}
         if(!this.live || this.load !== 'loading') return null;
-        const context=this.context();
-        const data=context ? await context.decodeAudioData(bytes) : await this.prepareMedia(cue.key,bytes);
-        return {key:cue.key,data};
+        return {key:cue.key,data:await context.decodeAudioData(bytes)};
       }));
       if(!this.live || this.load !== 'loading') return;
       for(const value of decoded) if(value) this.host.cache.audio.add(value.key,value.data);
       this.load='ready';clearTimeout(this.loadTimer);this.loadTimer=undefined;this.recover();this.notify();
     } catch {this.loadFailed('Could not load or decode battle audio.');}
   }
-  private prepareMedia(key: string, bytes: ArrayBuffer): Promise<HTMLAudioElement[]> {
+  private prepareMedia(key: string, url: string): Promise<HTMLAudioElement[]> {
     return new Promise((resolve,reject)=>{
-      const tag=new Audio(),url=URL.createObjectURL(new Blob([bytes],{type:'audio/mpeg'}));
-      const cleanup=()=>{tag.oncanplaythrough=null;tag.onerror=null;};
-      this.media.set(key,{tag,url,cleanup,primed:false});
+      const tag=new Audio();
+      const timer=setTimeout(()=>this.loadFailed('Audio request timed out.'),REQUEST_TIMEOUT_MS);
+      const cleanup=()=>{clearTimeout(timer);tag.oncanplaythrough=null;tag.onerror=null;};
+      this.media.set(key,{tag,cleanup,primed:false});
       tag.oncanplaythrough=()=>{cleanup();resolve([tag]);};
       tag.onerror=()=>{cleanup();reject(Error('Unsupported media'));};
       tag.preload='auto';tag.dataset.locked='false';tag.dataset.used='false';tag.src=url;tag.load();
@@ -267,8 +271,8 @@ export class BattleAudio {
     this.requests.clear();
   }
   private releaseMedia() {
-    for(const [key,{tag,url,cleanup}] of this.media) {
-      cleanup();tag.pause();tag.removeAttribute('src');tag.load();URL.revokeObjectURL(url);
+    for(const [key,{tag,cleanup}] of this.media) {
+      cleanup();tag.pause();tag.removeAttribute('src');tag.load();
       this.host.cache.audio.remove(key);
     }
     this.media.clear();

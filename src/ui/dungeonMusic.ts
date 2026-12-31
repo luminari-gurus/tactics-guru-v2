@@ -49,6 +49,7 @@ export function mountDungeonMusic(parent: HTMLElement, signal: AbortSignal) {
     timer = undefined;
     if (!audio) return;
     audio.onpause = null;
+    audio.onerror = unavailable;
     audio.pause();
     if (release) {
       audio.onerror = null;
@@ -65,32 +66,48 @@ export function mountDungeonMusic(parent: HTMLElement, signal: AbortSignal) {
     render();
   }
 
+  function unavailable() { fail('Music unavailable'); }
+
+  function start(voice: HTMLAudioElement) {
+    const attempt = ++generation;
+    timer = setTimeout(() => fail('Music timed out'), 6500);
+    void voice.play().then(() => {
+      if (generation !== attempt) return;
+      clearTimeout(timer);
+      timer = undefined;
+      const began = performance.now();
+      voice.onpause = () => { if (voice.paused && !interrupted()) fail('Music interrupted'); };
+      // WebKit repeats a long loop with a byte-range request. A host that sends
+      // the whole file instead ends playback, so load the same track again.
+      // A track that fails soon after starting is broken, not repeating.
+      voice.onerror = () => {
+        if (performance.now() - began < 3000) return unavailable();
+        voice.onpause = null;
+        voice.onerror = unavailable;
+        voice.load();
+        start(voice);
+      };
+      render();
+    }, error => {
+      if (generation === attempt) fail(error?.name === 'NotAllowedError' ? 'Music blocked by browser' : 'Music unavailable');
+    });
+  }
+
   function sync() {
     if (signal.aborted) return;
     if (!enabled || !track || !activated || interrupted() || failure) {
       stop(!enabled || !track);
     } else if (!audio || (audio.paused && !timer)) {
-      const attempt = ++generation;
       try {
         if (!audio) {
           audio = document.createElement('audio');
           audio.loop = true;
-          audio.onerror = () => fail('Music unavailable');
+          audio.onerror = unavailable;
           audio.src = publicAssetUrl('/audio/music/' + track + '.mp3');
           controls.append(audio);
         }
-        const voice = audio;
-        timer = setTimeout(() => fail('Music timed out'), 6500);
-        void voice.play().then(() => {
-          if (generation !== attempt) return;
-          clearTimeout(timer);
-          timer = undefined;
-          voice.onpause = () => { if (voice.paused && !interrupted()) fail('Music interrupted'); };
-          render();
-        }, error => {
-          if (generation === attempt) fail(error?.name === 'NotAllowedError' ? 'Music blocked by browser' : 'Music unavailable');
-        });
-      } catch { fail('Music unavailable'); }
+        start(audio);
+      } catch { unavailable(); }
     }
     render();
   }
