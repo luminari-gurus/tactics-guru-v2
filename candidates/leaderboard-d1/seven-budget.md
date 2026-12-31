@@ -113,11 +113,45 @@ These are fixture observations. The unit 634 world and progress fields also
 match the original Node prefix. The bound of 24 accepted actions per call
 does not bound CPU, decoding, signing or total elapsed time.
 
+## Local Worker and D1 restart
+
+Run `"$MF_ROOT/node_modules/.bin/tsx" --test sevenWorker.test.mjs` with
+the offline setup above. The [fixture consumer](sevenWorkerFixture.mjs)
+runs only in [these tests](sevenWorker.test.mjs), with a dedicated disposable
+D1 database containing one fictional seven-board job. It calls the signed
+reducer once per delivery. Only the run reference travels on the queue.
+The existing jobs Worker and ordinary verifier remain unchanged.
+
+The first 15 direct workerd queue events use a synthetic clock after cutoff
+and omit the producer so the harness controls redelivery. At revision 15
+(360 accepted transitions) the token holds queued enemy commands. Dispose
+Miniflare with an outstanding lease and reopen the same D1 directory.
+A duplicate cannot advance the busy job. A replacement lease at the same
+revision fences the previous holder even with a stale pre-expiry clock.
+
+Reopen again after simulated expiry with the real local clock and a
+Miniflare producer and consumer. A manually invoked scheduled sweep starts
+the remaining deliveries. Each new delivery authenticates the D1 token,
+restores the encounter and advances from the saved cursor. A test-only
+trigger records all 30 pending tokens for byte comparison with Node.
+Revision 31 settles the same score and state hash as the SQLite reference.
+After another restart, duplicate delivery and a late write leave the same
+terminal receipt, settlement ID and single result.
+
+The measured replay was 20,596 bytes. The revision 15 signed token was
+23,987 bytes and the peak was 44,236 bytes. Both independent limits remain
+262,144 bytes. The 24-transition budget does not bound CPU or wall time.
+
+A second test supplies a genuine legacy Node token. The fixture requests
+retry without replacing that progress. The harness explicitly selects the
+original jobs Worker after lease expiry and verifies the original result.
+This demonstrates separate readers, with no automatic dispatch by format.
+
 ## Remaining gates
 
-Next, exercise the token through a disposable local Worker restart and D1
-readback without changing the existing queue. Require compatibility handling
-for legacy tokens, key lifecycle, revision and lease fencing, duplicate
-settlement, [clean-target restore](restore.test.mjs), worst-case size and
-hosted capacity evidence before considering routing. A valid signature alone
-does not identify the latest committed revision.
+Next, copy a pending revision 15 token through the [clean-target restore](restore.test.mjs)
+path and prove the restored job resumes on a fresh local Worker. Before
+routing, establish trusted format selection, key lifecycle, worst-case
+artifact sizes and hosted capacity. Local tests do not establish concurrent
+hosted delivery or retry timing. A valid signature alone does not identify
+the latest committed revision.
