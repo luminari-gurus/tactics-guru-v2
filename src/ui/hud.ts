@@ -509,6 +509,7 @@ export class BattleHud {
       if (focused) inspectTarget.focus({preventScroll:true});
       this.classGuidance.place(this.root, this.desktop.matches ? dangerResults : actions);
       this.placeSecondaryControls();
+      this.turnQueue.place(this.desktop.matches);
     };
     this.desktop.addEventListener('change', layout, {signal});
     if (this.desktop.matches) layout();
@@ -570,7 +571,6 @@ export class BattleHud {
     const summary = overflow.querySelector('summary')!;
     const group = overflow.querySelector('.battle-secondary-controls')!;
     const tools = this.root.querySelector('.battle-tools')!;
-    const status = this.actorRoot.querySelector('#battle-status')!;
     const help = this.root.querySelector('#battle-shortcuts')!;
     const focused = document.activeElement;
     const title = desktop ? 'Battle tools' : 'More';
@@ -591,12 +591,10 @@ export class BattleHud {
     }
     if (desktop) {
       if (tools.firstElementChild !== overflow) tools.prepend(overflow);
-      move(this.stats, group, group.firstElementChild);
       move(help, group);
       move(this.root.querySelector('#battle-danger-info')!, group);
       move(this.root.querySelector('#battle-sound-status')!, group);
     } else {
-      move(this.stats, status.parentElement!, status);
       move(help, tools);
       if (overflow.nextElementSibling !== help) tools.insertBefore(overflow, help);
       const results = this.root.querySelector('#battle-danger-results')!;
@@ -686,15 +684,21 @@ export class BattleHud {
     if (enabled || s.state.outcome !== 'ongoing') this.openingEnemyTurn = false;
     const opening = this.openingEnemyTurn && displayActor.side === 'enemy';
     const turn = opening ? 'Enemy opening turn (initiative)' : actor.side === 'player' ? 'Your turn' : 'Enemy turn';
-    this.actorRoot.querySelector('#battle-active')!.textContent=presenting
+    const activeLine=this.actorRoot.querySelector('#battle-active')!;
+    activeLine.textContent=presenting
       ? `Round ${presentationStart?.round ?? s.state.round} · ${opening ? turn + ' · ' : ''}Resolving action (Animating)`
       : `${outcome}Round ${s.state.round} · ${turn}${s.phase==='error'?' · Battle stopped':''}`;
+    // Desktop shows the opening turn on one line: these details stay for assistive technology only.
+    if(opening) activeLine.replaceChildren(...activeLine.textContent.split(/( \(initiative\)| action \(Animating\))/).map((text,i)=>{
+      const part=document.createElement('span');part.textContent=text;part.className=i%2?'battle-turn-detail':'';return part;
+    }));
     this.actorRoot.querySelector('#battle-actor-name')!.textContent=displayInfo.name;
     this.actorRoot.querySelector('#battle-hp')!.textContent=`HP ${displayActor.hp}/${displayInfo.def.stats.maxHp}`;
     this.actorRoot.querySelectorAll<HTMLImageElement>('.battle-portrait').forEach(img=>{img.hidden=img.dataset.unitType!==displayActor.defId;});
     (this.actorRoot.querySelector('.battle-health span') as HTMLElement).style.width=`${100*displayActor.hp/displayInfo.def.stats.maxHp}%`;
     this.stats.textContent=`AC ${displayInfo.armorClass} · Accuracy ${displayInfo.accuracy>=0?'+':''}${displayInfo.accuracy}`;
     this.actorRoot.querySelector('#battle-status')!.textContent=displayInfo.status;
+    this.actorRoot.toggleAttribute('data-long-turn',presenting || opening);
     this.actorRoot.querySelector('#battle-budgets')!.textContent=presenting
       ? 'Move locked / Action locked'
       : `Move ${actor.hasMoved?'spent':'ready'} / Action ${actor.hasActed?'spent':'ready'}`;
