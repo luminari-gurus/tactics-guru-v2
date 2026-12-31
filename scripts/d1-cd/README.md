@@ -15,6 +15,8 @@ node --test scripts/d1-cd/check.test.mjs
 node scripts/d1-cd/check.mjs
 ```
 
+`npm run verify:pr` also runs the test, but not the build.
+
 The local command always builds HEAD. It uses Rolldown 1.2.15 from the existing
 Vite lock, with no Vite app config, env loading or public assets. The candidate
 tests separately install Miniflare and esbuild. Neither those tools nor a
