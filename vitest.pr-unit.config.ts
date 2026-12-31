@@ -5,6 +5,7 @@ import unit from './vitest.config.ts';
 // cannot be split without changing what it proves. Finish them one at a
 // time, after the normal pool, without increasing hook or test deadlines.
 const longReplays = [
+  'tests/unit/rankedDrivingBash.test.ts',
   'tests/unit/rankedDungeonFeatPicker.test.ts',
   'tests/unit/rankedProductionEarned.test.ts',
   'tests/unit/rankedProductionFinish.test.ts',

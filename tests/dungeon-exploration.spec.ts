@@ -1674,8 +1674,14 @@ test('warm maximum-size floor step responsiveness meets the established budget a
  expect((await readSession(page)).state).toEqual(witness.snapshot.activeBattle);
  await expect(page.locator('canvas')).toHaveCount(1);
  const canvas=await page.locator('#game canvas').elementHandle();if(!canvas)throw Error('Missing battle canvas');
- const canvasIdentity=()=>canvas.evaluate(node=>({connected:node.isConnected,sameCanvas:node===document.querySelector('#game canvas'),count:document.querySelectorAll('canvas').length,timeOrigin:performance.timeOrigin}));
- const originalCanvas=await canvasIdentity();
+ // A clock adjustment can shift WebKit's time origin without replacing the document.
+ const originalDocument=await page.evaluateHandle(()=>document);
+ const canvasIdentity=()=>canvas.evaluate((node,initial)=>({
+  sameDocument:document===initial,connected:node.isConnected,
+  sameCanvas:node===document.querySelector('#game canvas'),count:document.querySelectorAll('canvas').length,
+ }),originalDocument);
+ const originalCanvas={sameDocument:true,connected:true,sameCanvas:true,count:1};
+ expect(await canvasIdentity()).toEqual(originalCanvas);
  await playCommand(page,witness.command);
  await expect(page.getByRole('heading',{name:'Saved reward choice',exact:true})).toBeVisible({ timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
  const won=await dungeonSnapshot(page);
