@@ -4,9 +4,13 @@
 
 ## Current checkpoint
 
-**Next work — [Replace High Ground in ordinary play](cleanup-plan.md).** Use [OpenSpec `replace-high-ground`](../../../openspec/changes/replace-high-ground/tasks.md). The old `sky-below-battle-study` records the experiment. Its task 3.4 was never performed. It does not block implementation.
+### 1.1 · The doorway
 
-As of 31 December 2026 the [design](https://github.com/luminari-gurus/tactics-guru-v2/pull/1048), [valley](https://github.com/luminari-gurus/tactics-guru-v2/pull/1050), [orders](https://github.com/luminari-gurus/tactics-guru-v2/pull/1051), [weather](https://github.com/luminari-gurus/tactics-guru-v2/pull/1053), [Ranger poses](https://github.com/luminari-gurus/tactics-guru-v2/pull/1056), [measurements](https://github.com/luminari-gurus/tactics-guru-v2/pull/1061), [collector repair](https://github.com/luminari-gurus/tactics-guru-v2/pull/1059) and [desktop queue](https://github.com/luminari-gurus/tactics-guru-v2/pull/1045) are all on main. The public site still required the study flag on build `08a5eaf5`. Implementation of this cleanup is pending.
+Tested `ec814ab1` at the local preview root against [713d9685](evidence/replacement/old-menu.webp). [Landscape](evidence/replacement/menu1280.webp), [portrait](evidence/replacement/menu390.webp), [short landscape](evidence/replacement/menu844.webp), [saved](evidence/replacement/saved.webp) and [lost artwork](evidence/replacement/lost.webp). Removed the stepped composition. Each orientation requested one painting and the wordmark. Tab reached New Game, Escape cancelled replacement and returned focus, Continue resumed at `?game=dungeon`. Focused menu checks passed on Chromium (14) and WebKit (10) including touch, recovery and image failure. The battle link still showed the old caption at this revision. Next is normal battle entry.
+
+**Implementation plan — [Replace High Ground in ordinary play](cleanup-plan.md).** Use [OpenSpec `replace-high-ground`](../../../openspec/changes/replace-high-ground/tasks.md). The old `sky-below-battle-study` records the experiment. Its task 3.4 was never performed. It does not block implementation.
+
+As of 31 December 2026 the [design](https://github.com/luminari-gurus/tactics-guru-v2/pull/1048), [valley](https://github.com/luminari-gurus/tactics-guru-v2/pull/1050), [orders](https://github.com/luminari-gurus/tactics-guru-v2/pull/1051), [weather](https://github.com/luminari-gurus/tactics-guru-v2/pull/1053), [Ranger poses](https://github.com/luminari-gurus/tactics-guru-v2/pull/1056), [measurements](https://github.com/luminari-gurus/tactics-guru-v2/pull/1061), [collector repair](https://github.com/luminari-gurus/tactics-guru-v2/pull/1059) and [desktop queue](https://github.com/luminari-gurus/tactics-guru-v2/pull/1045) are all on main. The public site still required the study flag on build `08a5eaf5`. Use the entries above to distinguish branch results from delivered changes.
 
 ## Historical study evidence
 

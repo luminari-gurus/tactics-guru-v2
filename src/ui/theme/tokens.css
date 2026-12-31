@@ -4,6 +4,15 @@
 @font-face { font-family: "Kufam"; src: url("./fonts/kufam-latin-variable.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
 
 :root {
+  --title: Georgia, "Times New Roman", serif;
+  --reading: "Segoe UI", system-ui, sans-serif;
+  --shadow: #271f22;
+  --oyster: #f5efdf;
+  --silver: #c3cbc2;
+  --ash: #aba19c;
+  --clay: #f4a58b;
+  --fold: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 24'%3E%3Cpath fill='%23c3cbc2' d='M1 2Q12 2 30 12L9 13Z'/%3E%3Cpath fill='%23f5efdf' d='M10 15 30 12 6 23Z'/%3E%3C/svg%3E");
+
   /* Jaro is cut like stone: titles, commands and headline numbers. Kufam is for reading and tables. */
   --font-carved: "Jaro", "Arial Narrow", Impact, sans-serif;
   --font-plain: "Kufam", "Trebuchet MS", Verdana, sans-serif;

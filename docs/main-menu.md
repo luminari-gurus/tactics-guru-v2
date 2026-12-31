@@ -1,22 +1,16 @@
-# Portrait main menu (#153)
+# The doorway
 
-The menu is a native HTML surface with separate background, title-image and
-ordered control layers. Portrait layouts use one column of at most 512px. Landscape
-layouts at least 700px wide put the commands on the left and cut the background into
-steps on the right. Both scroll at short heights. Safe-area padding, visible focus and
-48px controls are retained. Frames, type and control states come from the shared theme
-in [the visual identity](visual-identity.md).
-Dawn Beyond the Ivy Ruins is the delivered composition. Midnight Strategist’s War
-Room is retained as an optimized alternative and compared in Playwright screenshots;
-there is no theme switch or randomized background. Dawn keeps the outdoor journey
-visible above the scrim while preserving readable controls.
+Open the root with or without a save. A single HTML picture picks the landscape
+[doorway](../public/menu/doorway.webp) or portrait [Dawn](../public/menu/dawn.webp)
+before download. The transparent [wordmark](../public/menu/title.webp) keeps
+its 3:1 aspect ratio. The first enabled command has the folded leaf until a player
+points or tabs to a choice. The command order, 48 px targets, secondary links,
+safe areas and natural vertical scroll survive rotation and enlarged text.
+A lost image leaves an HTML heading and operable buttons. Phaser stays unloaded.
 
-Runtime assets are derived from the caller-supplied originals in
-`docs/art/issue-153/source/`. The title keeps its transparent 3:1 aspect ratio and
-lettering. `public/menu/dawn.webp` is 269,424 bytes, `midnight.webp` is 234,010
-bytes and `title.webp` is 89,178 bytes (see the runtime manifest for exact sizes and
-hashes). The two requested WebP images total 358,602 bytes. The unused alternative is not requested during ordinary menu boot.
-Background and title failures leave readable fallback text and native controls.
+[Source and export notes](ongoing-projects/the-sky-below/art-notes.md) cover the wide painting.
+Dawn and the wordmark come from the [original menu masters](art/issue-153/source/).
+The two initial images total 265,372 bytes in landscape or 358,602 bytes in portrait.
 
 `src/app/routes.ts` is the base-aware route classifier and bounded intent builder.
 The production preload script applies the same route boundaries before requesting
