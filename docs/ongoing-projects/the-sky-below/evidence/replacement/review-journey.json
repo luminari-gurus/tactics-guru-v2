@@ -1,0 +1,55 @@
+[
+  {
+    "action": "base",
+    "commit": "ade8ac83f7487d68bdbb6f9e8750282a9d69619d",
+    "route": "?game=dungeon",
+    "depth": 1,
+    "cell": 109,
+    "known": 10,
+    "engraving": false
+  },
+  {
+    "action": "base-after-step",
+    "commit": "ade8ac83f7487d68bdbb6f9e8750282a9d69619d",
+    "route": "?game=dungeon",
+    "depth": 1,
+    "cell": 110,
+    "known": 14,
+    "engraving": false
+  },
+  {
+    "action": "new",
+    "commit": "ee48a5d666926a3b2146b798b07964ce7b321ae7",
+    "route": "?game=dungeon",
+    "depth": 1,
+    "cell": 51,
+    "known": 10,
+    "engraving": true
+  },
+  {
+    "action": "continue",
+    "commit": "ee48a5d666926a3b2146b798b07964ce7b321ae7",
+    "route": "?game=dungeon",
+    "depth": 1,
+    "cell": 51,
+    "known": 10,
+    "engraving": true
+  },
+  {
+    "action": "previous save",
+    "commit": "ee48a5d666926a3b2146b798b07964ce7b321ae7",
+    "route": "?game=dungeon",
+    "depth": 1,
+    "cell": 110,
+    "known": 14,
+    "engraving": true
+  },
+  {
+    "action": "battle move",
+    "route": "?game=battle&entry=new",
+    "commit": "ee48a5d666926a3b2146b798b07964ce7b321ae7",
+    "before": 2,
+    "after": 3,
+    "errors": []
+  }
+]

@@ -2,7 +2,123 @@
 
 [Tracking issue #1047](https://github.com/luminari-gurus/tactics-guru-v2/issues/1047) · [Art direction](README.md) · [Offline comparison](plates.html)
 
-## Current checkpoint
+## Review the combined build
+
+**[Play the full candidate](https://6cf785c7.tactics-guru-v2.pages.dev/)** · [Live site](https://tactics-guru-v2.pages.dev/) · [Implementation plan](cleanup-plan.md) · [OpenSpec](../../../openspec/changes/replace-high-ground/tasks.md)
+
+Start at the root. [The doorway](evidence/replacement/apex-home.webp) opens onto
+[Forest Ruins](evidence/replacement/apex-battle.webp) via **Standalone battle**.
+Choose Move, select a legal cell and confirm. The [result](evidence/replacement/apex-move.webp)
+advanced from command two to three. The weather control lives under Battle tools.
+Use New Game to see [a fresh floor](evidence/replacement/apex-fresh.webp), or
+Continue to [resume a prior save](evidence/replacement/apex-existing.webp).
+No theme selection is involved.
+
+### Start with New Game
+
+These two journeys used ordinary, random New Game starts in empty browser
+profiles. The driver used the existing keyboard walking helper to reach an
+encounter and the game’s own Confirm action. The second navigation began
+at the same root and selected Continue. Nothing selected a theme or chose
+a starting region.
+
+| Served version | First floor | After a real action |
+| --- | --- | --- |
+| Public `78564ea5` | [Wetlands](evidence/replacement/realpub-begin.webp), 13 steps to [the first encounter](evidence/replacement/realpub-battle.webp). The new orders are present. Regional scenery is missing here. | Command 7 → 8, [identical resumed battle](evidence/replacement/realpub-continue.webp) |
+| Review `ee48a5d6` | [Forest](evidence/replacement/real-begin.webp), 12 steps to [Woodland Crossing](evidence/replacement/real-battle.webp) with a rooted ledge, mist and weather control | Command 0 → 1, [identical resumed battle](evidence/replacement/real-continue.webp) |
+
+The two rolls differ. For all regions on matching inputs use the contact sheets below.
+
+### A full saved floor on the review deployment
+
+The existing `@full-first-floor` automatic pickup test passed on the [combined
+Cloudflare preview](https://6cf785c7.tactics-guru-v2.pages.dev/) in desktop Chromium.
+The test uses a reproducible first floor (seed 44), Rail, Normal pace and routine
+cutscenes off. It starts with the **New Game** button and dispatches real inputs.
+No pre-filled battle, saved checkpoint or design flag was used. The Playwright
+configuration pointed the extended suite at the hosted root without starting
+the local web server. The run took three minutes.
+
+| Wetlands encounter | Moves before / after pickup | Result |
+| --- | --- | --- |
+| [Normal](evidence/replacement/wetlands0.webp) | 17 / 18 | Victory, no remaining loot in the new pile |
+| [Elite](evidence/replacement/wetlands1.webp) | 36 / 37 | Victory, no remaining loot in the new pile |
+| [Lantern Hag](evidence/replacement/wetlands2.webp) | 44 / 45 | Victory, no remaining loot in the new pile |
+
+The party descended, returned to floor one and retained three clears. Totals were
+52 moves and eight defeated enemies. For local reproduction after a successful
+build run `npx playwright test -c playwright.extended.config.ts dungeon.spec.ts --project desktop -g "auto-collects loot across a complete first floor"`.
+
+### Production checkpoint · 31 December 2026
+
+I opened the bare public address in a fresh browser after the merge of #1075.
+The game reported clean build `5f8feefd`. [Title](evidence/replacement/prod-root.webp)
+→ Standalone battle → [Forest Ruins](evidence/replacement/prod-Standalone.webp)
+at `/?game=battle&entry=new` loaded the valley, arch, pine, ground and Ranger
+strip. The panel had one weather control and the shape legend. Choosing (0,9)
+and confirming advanced the encounter to [command 3](evidence/replacement/prod-moved.webp).
+New Game and [Continue](evidence/replacement/prod-Continue.webp) used
+`/?game=dungeon` and matched the Ember Wastes run at cell 24 after a step.
+That deployment includes the new title and battle. The earlier Dungeon interface
+is visible in the same capture. Keep 4.2 open until the remainder ships and the
+normal public journey passes again.
+
+### Review order
+
+The cumulative implementation is on `work/1047-finish` at `ee48a5d6`.
+The verification branch contains only further evidence. Each PR below
+owns its diff from the preceding increment. Check the live base on GitHub
+when reviewing after a merge. If a parent is still under review, integrate
+it before its child. Leave #1047 open through the public journey.
+
+| PR | Review this change |
+| --- | --- |
+| [#1074](https://github.com/luminari-gurus/tactics-guru-v2/pull/1074) | Title composition and image selection |
+| [#1075](https://github.com/luminari-gurus/tactics-guru-v2/pull/1075) | Ordinary battle, one set of orders and weather |
+| [#1076](https://github.com/luminari-gurus/tactics-guru-v2/pull/1076) | Shared controls, frames, system type and colour |
+| [#1077](https://github.com/luminari-gurus/tactics-guru-v2/pull/1077) | Exploration drawings and visibility boundaries |
+| [#1078](https://github.com/luminari-gurus/tactics-guru-v2/pull/1078) | Wearer, equipment comparison, capacity and reward decisions |
+| [#1079](https://github.com/luminari-gurus/tactics-guru-v2/pull/1079) | Measured framebuffer cost |
+| [#1080](https://github.com/luminari-gurus/tactics-guru-v2/pull/1080) | Region selection and nine new landscapes |
+| [#1083](https://github.com/luminari-gurus/tactics-guru-v2/pull/1083) | Baked cliff faces and paced uploads |
+| [#1084](https://github.com/luminari-gurus/tactics-guru-v2/pull/1084) | Local weather and older Bestiary settings |
+| [#1085](https://github.com/luminari-gurus/tactics-guru-v2/pull/1085) | Ability timing, target and hazard visibility |
+| [#1087](https://github.com/luminari-gurus/tactics-guru-v2/pull/1087) | Last styling references, browser frame and design guide |
+
+### Integration receipts
+
+- [Browser record](evidence/replacement/review-journey.json) from a disposable
+  Chromium profile. Production `ade8ac83` started a real game. Moving from cell
+  109 to 110 revealed four more cells. The candidate `ee48a5d6` resumed that test
+  save with its original run ID, floor, party, position and all 14 cells intact.
+  A separate New Game and Continue pair also matched. No player data or account
+  credentials were used. These are browser tests, with touch emulation where applicable.
+- `npm run verify:pr` passed in 316.3 s on the combined runtime `f09da175`,
+  including 2,952 unit cases, leaderboard integration, root and prefix builds,
+  both type checks and all five core journeys. Only docs and the OpenSpec checklist
+  changed between that runtime and the preview head. The earlier aggregate on
+  `ce0ebf98` failed on the test type error recorded below.
+- Reproduce the focused checks with `npx playwright test -c playwright.regression.config.ts main-menu.spec.ts dungeon.spec.ts dungeon-hazards.spec.ts -g 'Standalone battle loads|Regional horizon|Sky Below|hazard journey'`.
+  The regional fixture tags select the desktop wheel checks.
+  Use `playwright.device-acceptance.config.ts` for menu WebKit,
+  `playwright.exploration.config.ts` for Dungeon WebKit and
+  `playwright.ranked-finish-witness.config.ts` for the Fireball source fixture.
+- [All frame trials and failures](evidence/ordinary/README.md) use the existing
+  budgets. Browser readiness, merge and the public journey are separate checks.
+
+### Still open on #1047
+
+1. The full candidate cleared 18/18 GPU samples. The software shell passed
+   1/18 on the initial run. The back-to-back software control and candidate
+   both passed 0/18 on the busy host. Keep the failures visible and repeat
+   on an idle host before certifying the software workload. See [measured
+   costs and the comparison protocol](evidence/ordinary/README.md#complete-review-build).
+2. After the remaining reviewed merges deploy, confirm the public served revision
+   contains the last runtime change. Recheck New Game, a full first floor and
+   Continue using prior progress at the public root. Record the commit and
+   captures here. Leave the two delivery tasks open until verified.
+
+## Increment history
 
 ### 3.3 · Build and network inventory
 
