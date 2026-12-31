@@ -99,7 +99,7 @@ test('opting out mid-run stops further dungeon reports', async ({ page, context 
   await expect.poll(() => sent.filter(item => item.event === 'app_entered').length).toBe(1);
   const privacy = page.locator('#dungeon-screen .telemetry-preferences');
   await privacy.locator('summary').click();
-  const choice = privacy.getByRole('checkbox', { name: 'Allow anonymous analytics, error reports, and leaderboard access checks', exact: true });
+  const choice = privacy.getByRole('checkbox', { name: 'Allow anonymous analytics and error reports', exact: true });
   await choice.setChecked(false);
   const count = sent.length;
   const holder = await holdWriterLock(context);

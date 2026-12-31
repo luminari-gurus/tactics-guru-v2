@@ -34,7 +34,6 @@ export async function withOrdinaryRankedQueue(page: Page, origin: string, seed: 
       const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
       const reply = (json: unknown) => route.fulfill({ status: 200, headers, json });
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-      if (url.origin === 'https://us.i.posthog.com') return reply({ flags: { 'global-leaderboard': { enabled: true } } });
       if (url.origin !== 'https://api.example.com') return route.abort();
       if (url.pathname === '/leaderboard/account/session' || url.pathname === '/leaderboard/account/profile')
         return reply({ id: playerId, alias: 'Robin' });
