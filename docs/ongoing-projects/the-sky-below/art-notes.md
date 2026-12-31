@@ -49,7 +49,7 @@ out=../../../src/ui
 cwebp -resize 384 384 -q 85 -m 6 engravings.png -o "$out/engravings.webp"
 cwebp -crop 0 0 448 940 -q 72 -m 6 silverpoint.png -o "$out/ivy.webp"
 cwebp -crop 1260 0 410 810 -q 72 -m 6 silverpoint.png -o "$out/seeds.webp"
-cwebp -crop 40 270 320 320 -q 65 -m 6 silverpoint.png -o "$out/charcoal.webp"
+cwebp -crop 40 270 320 320 -q 94 -m 6 silverpoint.png -o "$out/charcoal.webp"
 ```
 
 Built-in ImageGen, opaque, 31 December 2026. No external input images. Final generation prompt follows.
