@@ -1231,4 +1231,26 @@ test('bundled trade worker verifies the private prefix outside the API with boun
   assert.equal(await verify(text, attempt, owner, async () => false), null);
   const hung = createTradeDispatch(join(process.cwd(), 'dist-leaderboard', 'trade-proof.mjs'), 1);
   await assert.rejects(hung(text, attempt, owner, async () => true), /timed out/);
+  // The slot is free again: a second try reaches its own time limit instead of finding the verifier busy.
+  await assert.rejects(hung(text, attempt, owner, async () => true), /timed out/);
+});
+
+test('profile shops start only in staging', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'leaderboard-shops-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const key = join(directory, 'token'), path = join(directory, 'board.sqlite');
+  await writeFile(key, 'leaderboard-isolated-test-token-000', { mode: 0o600 });
+  const env = { ...process.env, LEADERBOARD_DB_PATH: path, LEADERBOARD_HOST: '127.0.0.1', LEADERBOARD_PORT: '0',
+    LEADERBOARD_STAGING_TOKEN_FILE: key, LEADERBOARD_PROFILE_SHOPS: 'on' };
+  for (const LEADERBOARD_MODE of ['production', undefined]) {
+    const refused = spawnSync(process.execPath, [entry, 'api'], { env: { ...env, LEADERBOARD_MODE }, encoding: 'utf8', timeout: 20_000 });
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /Profile shops require explicit staging mode/);
+  }
+  const api = await startApi({ ...env, LEADERBOARD_MODE: 'staging' });
+  t.after(api.stop);
+  assert.equal((await api.fetch('/leaderboard/healthz')).status, 200);
+  const db = new DatabaseSync(path, { readOnly: true });
+  try { assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'ranked_shop_journals'").get()); }
+  finally { db.close(); }
 });
