@@ -3,7 +3,8 @@ import { SITE_LABELS, TRAP_HARM } from '../domain/explorationSites';
 import { freshDungeonTutorial, tutorialStorage } from './dungeonTutorial';
 import { levelUpFeedback, progressionLabel, type ProgressHero } from '../domain/progression';
 import { BattleSession } from './BattleSession';
-import { currentFloor, DUNGEON_GEAR_RARITY, discoveredSites, stepDungeon, type DungeonFloor, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItemWith, dungeonItem, freshDungeon, freshLocalDungeon, withMaterials, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
+import { MATERIAL_SHOP, tradeMaterial, type MaterialTrade, type TradeResult } from '../domain/materialTrade';
+import { atShop, currentFloor, DUNGEON_GEAR_RARITY, discoveredSites, stepDungeon, type DungeonFloor, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItemWith, dungeonItem, freshDungeon, freshLocalDungeon, withMaterials, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeonWithState as encodeDungeon } from '../persistence/playableDungeonSave';
 import { freshClassFeatLedger, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
 import { productionRoster } from '../domain/rankedProductionEncounter';
@@ -137,6 +138,48 @@ export class DungeonSession {
   /** Where collected crafting materials go. `resolve` must return the same storage while the player stays signed out,
    * and null otherwise. Without it, new dungeons hold no materials. */
   setMaterialAccount(resolve: (() => AccountStorage | null) | null) { this.materialAccount = resolve; }
+  /** Bind a quote to this visit and provider. Only the account changes, so there
+   * is no second save to reconcile after a crash, reload or run ending. */
+  materialShop() {
+    const storage = this.storage, serialize = this.serializeWrite, provider = this.materialAccount;
+    const account = provider?.(), visit = this.spatialBoundary;
+    if (!storage || !serialize || !account || account.source === 'profile' || this.ranked?.isActive ||
+        this.mode === 'tutorial' || this.current.shops !== MATERIAL_SHOP || !atShop(this.current)) return null;
+    const present = () => !this.disposed && this.started && this.savesProgress && !this.ranked?.isActive &&
+      this.current.id === visit.id && this.current.depth === visit.depth && this.current.revision === visit.revision &&
+      this.current.shops === MATERIAL_SHOP && atShop(this.current) && this.materialAccount === provider && provider?.() === account;
+    if (!present()) return null;
+    const changed = { ok: false, reason: 'changed' } as const;
+    const uncertain = { ok: false, reason: 'uncertain' } as const;
+    const exchange = (quote: MaterialTrade) => {
+      // Follow the same lock order as pickups. Recheck ownership after waiting for each lock.
+      const pending = new Promise<TradeResult | typeof uncertain>(resolve => {
+        serialize(async () => {
+          try {
+            const primary = this.expectedPrimary, reviewed = storage.inspect();
+            if (!present() || this.hasUnsavedProgress || this.expectedBackup !== undefined ||
+                inspectionIssue(reviewed) || reviewed.primary.status !== 'valid' || reviewed.primary.text !== primary ||
+                hashJson(reviewed.primary.state) !== hashJson(this.current)) return resolve(changed);
+            let result: TradeResult = changed;
+            const write = await account.mutate(inventory => {
+              const now = storage.inspect();
+              if (!present() || storage.accountStatus(visit.id) !== 'open' || this.expectedPrimary !== primary ||
+                  !sameDungeonSlot(now.primary, reviewed.primary) || !sameDungeonSlot(now.backup, reviewed.backup)) return inventory;
+              result = tradeMaterial(inventory, quote);
+              return result.ok ? result.inventory : inventory;
+            });
+            resolve(write.ok ? result : write.reason === 'changed' ? changed : uncertain);
+          } catch { resolve(uncertain); }
+        }, () => resolve(changed));
+      });
+      this.pendingWrite = pending;
+      return pending;
+    };
+    return { load: async () => {
+      const loaded = await account.load();
+      return loaded.ok && present() ? loaded.inventory : null;
+    }, exchange };
+  }
   private materialClaim: Promise<boolean> | null = null;
   onVictory: ((intent: DungeonAutoCollectIntent) => void) | null = null;
   completedBattle: unknown = null;
