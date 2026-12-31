@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { paint, studyHealth } from '../../src/phaser/skySignals';
+import { showerLight } from '../../src/phaser/skyWeather';
 
 const read = (path: string) => readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8');
 const tokens = Object.fromEntries([...read('ui/theme/tokens.css').matchAll(/--([\w-]+):\s*(#[0-9a-f]{6});/g)].map(([, name, value]) => [name, value]));
@@ -15,6 +17,21 @@ function contrast(first: string, second: string) {
   return (light + 0.05) / (dark + 0.05);
 }
 
+it('keeps study names, warnings and health readable on the matching cloth and slip', () => {
+  const luma = (value: number) => luminance('#' + value.toString(16).padStart(6,'0')) + .05;
+  for (const light of [paint.oyster, paint.silver, paint.ash, paint.clay, studyHealth(1), studyHealth(.5), studyHealth(.25)])
+    expect(luma(light) / luma(paint.ink)).toBeGreaterThanOrEqual(4.5);
+  expect(luma(paint.oyster) / luma(paint.oxide)).toBeGreaterThanOrEqual(4.5);
+});
+
+it('breaks the shower into an updraft and a long quiet sunlit interval', () => {
+  expect(showerLight(0)).toEqual({rain:1,sun:0,gust:0});
+  expect(showerLight(9).gust).toBe(1);
+  expect(showerLight(10).sun).toBeGreaterThan(0);
+  expect(showerLight(18)).toEqual({rain:0,sun:1,gust:0});
+  expect(showerLight(36)).toEqual(showerLight(0));
+});
+
 describe('High Ground palette', () => {
   it.each([
     // Text on fog
@@ -27,6 +44,12 @@ describe('High Ground palette', () => {
     ['tide', 'turf'], ['tide', 'turf-low'], ['madder', 'turf'], ['madder', 'chalk'],
   ])('keeps %s text on %s at 4.5:1 or better', (text, ground) => {
     expect(contrast(text, ground)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('keeps text on the translucent desktop card readable over any board colour', () => {
+    const [, r, g, b, alpha] = read('style.css').match(/--card-glass:rgb\((\d+) (\d+) (\d+) \/ (\.\d+)\)/)!.map(Number);
+    const overWhite = '#' + [r, g, b].map(channel => Math.round(channel * alpha + 255 * (1 - alpha)).toString(16).padStart(2, '0')).join('');
+    expect((luminance(tokens.mist) + 0.05) / (luminance(overWhite) + 0.05)).toBeGreaterThanOrEqual(4.5);
   });
 
   it.each([

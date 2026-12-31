@@ -13,6 +13,10 @@ export const rankedFeatCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' 
     effect:'Gain +4 dodge AC until your next turn.',
     kind:'Active', timing:'One action.', targeting:'Fighter only.', limits:'Uses your action instead of attacking.',
   },
+  'class-feat:mage:scorching-ray': {
+    effect:'Make a ranged attack for 4d6 fire damage on a hit.',
+    kind:'Active', timing:'One action.', targeting:'One living enemy 1–4 tiles away in line of sight.', limits:'Once per battle.',
+  },
   'class-feat:mage:shield': {
     effect:'Gain +4 shield armor class and block Magic Missile until the start of your second subsequent turn.',
     kind:'Active', timing:'One action.', targeting:'Mage only.', limits:'Once per battle; does not stack.',
