@@ -101,6 +101,12 @@ They cannot enter public standings or replace a public season.
 
 ## Rollout and rollback
 
+Use a build containing the staging Compose switch from #1111, the complete
+profile sequence #1112–#1115 and #1117, and the recovery work in #1116
+and #1118. In the rendered staging Compose configuration, check only the
+API's non-secret settings listed in the deployment guide. Keep public and
+private windows separate. A private successor cannot shorten a public season.
+
 1. Back up the database. Install the schema 11 API and matching worker
    bundles before enabling the browser switch. Confirm an unauthenticated
    request to `/leaderboard/account/inventory` returns 401 with the allowed
