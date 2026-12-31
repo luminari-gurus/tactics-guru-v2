@@ -100,7 +100,10 @@ rapid reload boundary, not the obsolete Continue UI or the original build.
 For a failure, compare the trace and JSON report's `startup-evidence` attachment:
 check the last main-frame route (a menu redirect is not a Loading shell), request
 failures, navigation timing, module element load/error, then dungeon screen/boot
-samples. Module load does not imply asynchronous startup completed. The 128-event
+samples. Module load does not imply asynchronous startup completed. Compare
+`boot` with `dungeonSnapshotPresent` for the two resume checks. The latter records
+only attribute presence, so it cannot validate the snapshot or its ID. `gameReady`
+tracks Phaser and can stay false during normal exploration. The 128-event
 window reserves up to 32 older navigation and failure events against unrelated
 noise; inspect dropped counts. A native WebKit request failure before module load
 and a later `glTexture` page error with a ready dungeon are different observations.

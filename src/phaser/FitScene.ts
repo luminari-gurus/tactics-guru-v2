@@ -4,7 +4,7 @@ import { FIT_MARKS, measurements, setBoardDiagnostics, setLifecycleDiagnostics, 
 import { AUDIO_LOAD_TIMEOUT_MS, PROOF_AUDIO, PROOF_IMAGES, PROOF_FIXTURES, type ProofFixture } from '../diagnostics/proofAssets';
 import { bindBoardInput } from './BoardInput';
 import { ProofBoardRenderer } from './ProofBoardRenderer';
-import { PROOF_AUDIO_KEYS, ProofAudio } from './ProofAudio';
+import { loadNativeProofAudio, PROOF_AUDIO_KEYS, ProofAudio } from './ProofAudio';
 import { publicAssetUrl } from '../ui/publicAssetUrl';
 
 export const FIT_SCENE_KEY = 'fit';
@@ -45,14 +45,15 @@ export class FitScene extends Phaser.Scene {
     const missing = PROOF_IMAGES.find(asset => !this.textures.exists(asset.key));
     if (missing) { this.error(`Could not load proof asset ${missing.key}`); return; }
     const board = new ProofBoardRenderer(this);
-    // The board never waits on audio: the tone and the OGG probe load in a second loader pass, each with an
-    // XHR timeout so a request that neither completes nor errors becomes a load error, and the audio control
-    // stays at Loading until that pass settles.
+    // The board never waits on audio. The tone and codec probe have their own load deadline.
     let audio: ProofAudio | undefined;
+    let releaseNative: (() => void) | undefined;
     let audioFiles: Phaser.Loader.File[] = [];
     const audioLoaded = (): void => { audio = new ProofAudio(this, this.audioLoadErrors); };
     const pendingAudio = PROOF_AUDIO.filter(asset => !this.cache.audio.exists(asset.key));
-    if (pendingAudio.length === 0) audioLoaded();
+    if (this.sound instanceof Phaser.Sound.HTML5AudioSoundManager) {
+      releaseNative = loadNativeProofAudio(this, this.audioLoadErrors, audioLoaded);
+    } else if (pendingAudio.length === 0) audioLoaded();
     else {
       for (const asset of pendingAudio) this.load.audio(asset.key, publicAssetUrl(asset.url), undefined, { responseType: 'arraybuffer', timeout: AUDIO_LOAD_TIMEOUT_MS });
       audioFiles = [...this.load.list].filter(file => PROOF_AUDIO_KEYS.has(file.key));
@@ -196,6 +197,7 @@ export class FitScene extends Phaser.Scene {
         xhr.abort();
       }
       audio?.destroy();
+      releaseNative?.();
       moveButton.removeEventListener('click', startMove);
       destination.removeEventListener('change', previewMove);
       removeBoardInput();

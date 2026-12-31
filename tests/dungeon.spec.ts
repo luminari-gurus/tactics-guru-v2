@@ -3142,3 +3142,42 @@ fixedSeedTest('dungeon music: refusal, missing media and stalled play never hold
  await page.evaluate(()=>window.dispatchEvent(new Event('test:late')));
  await expect(page.locator('#dungeon-screen audio')).toHaveCount(1);
 });
+
+fixedSeedTest('dungeon music: a track that fails at its repeat plays again, but not when broken or paused', {tag:'@desktop-chromium-portrait-webkit'}, async({page})=>{
+ await page.goto('./dungeon');
+ const status=page.locator('#dungeon-music-status'),voice=page.locator('#dungeon-screen audio');
+ const retry=page.getByRole('button',{name:'Retry music'});
+ // WebKit reports a failed repeat this way when the host ignores byte ranges.
+ const failTrack=()=>voice.evaluate(node=>{node.dispatchEvent(new Event('error'));});
+ const played=()=>expect.poll(()=>voice.evaluate(node=>(node as HTMLAudioElement).currentTime),{timeout:15000}).toBeGreaterThan(3.2);
+ const hide=async()=>{
+   await page.evaluate(()=>{
+     Object.defineProperty(document,'hidden',{value:true,configurable:true});
+     document.dispatchEvent(new Event('visibilitychange'));
+   });
+   await expect(voice).toHaveJSProperty('paused',true);
+ };
+ const show=()=>page.evaluate(()=>{
+   Reflect.deleteProperty(document,'hidden');
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
+ await page.locator('#dungeon-title').click();
+ await expect(status).toHaveText('Music playing');
+ for(let repeat=0;repeat<2;repeat++) {
+   await played();
+   if(repeat===1){await hide();await show();await expect(status).toHaveText('Music playing');}
+   await failTrack();
+   await expect.poll(()=>voice.evaluate(node=>(node as HTMLAudioElement).currentTime)).toBeLessThan(3);
+   await expect(status).toHaveText('Music playing');
+   await expect(voice).toHaveJSProperty('paused',false);
+ }
+ await failTrack();
+ await expect(status).toHaveText('Music unavailable');
+ await expect(voice).toHaveCount(0);
+ await retry.click();
+ await expect(status).toHaveText('Music playing');
+ await played();
+ await hide();
+ await failTrack();
+ await expect(voice).toHaveCount(0);
+});
