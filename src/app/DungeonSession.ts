@@ -548,6 +548,42 @@ export class DungeonSession {
     // The step that got here may have picked up an item too.
     const pickedUp = this.lootMessage;
     const tell = (text: string) => { if (!this.disposed) this.report(this.message, [pickedUp, text].filter(Boolean).join(' ')); };
+    // A lost reply may already have credited this source. A signed-out
+    // continuation has no proof either way and must never offer it to a guest.
+    if (this.current.profileStash) {
+      if (!this.hasRankedShop || !this.serializeWrite || !storage) {
+        tell('Profile materials stay on the ground. Sign in as the dungeon owner and reload to check the pickup.');
+        return false;
+      }
+      const held = new Promise<boolean>(resolve => {
+        const unavailable = () => {
+          tell('Could not confirm profile materials. Return to this cell or reload to check the pickup.');
+          resolve(false);
+        };
+        this.serializeWrite!(async () => {
+          try {
+            const source = this.current, primary = this.expectedPrimary;
+            const owns = () => !this.disposed && this.hasRankedShop && this.current.id === source.id &&
+              this.current.revision === source.revision && this.current.depth === source.depth &&
+              typeof primary === 'string' && !this.expectedBackup && storage.matchesRankedPrimary(primary);
+            const visit = this.ranked?.shopVisit(source, owns);
+            const result = await visit?.collect(source);
+            if (!result || !owns()) return unavailable();
+            if (!result.claims.length) {
+              tell(materialPickupFeedback([], result.refused));
+              return resolve(false);
+            }
+            const settled = settleDungeonMaterialPickup(this.current, result.claims);
+            if (!settled.ok || !this.write(settled.state).ok) return unavailable();
+            this.current = settled.state;
+            tell(result.recovered ? 'Materials already reached your profile.' : materialPickupFeedback(result.accepted, result.refused));
+            resolve(true);
+          } catch { unavailable(); }
+        }, unavailable);
+      });
+      this.pendingWrite = held;
+      return held;
+    }
     const account = this.savesProgress && !this.ranked?.isActive ? provider?.() ?? null : null;
     if (!account || account.source === 'profile') {
       tell('Crafting materials stay on the ground: pickup is not available for this dungeon.');

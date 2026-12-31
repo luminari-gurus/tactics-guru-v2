@@ -1,3 +1,5 @@
+import { dungeonMaterialSourcesHere, type DungeonState } from '../domain/dungeon';
+import { planRankedPickup } from '../domain/rankedShop';
 import { canonical } from '../domain/contentIdentity';
 import { isRankedDungeonAdmission, rankedInputLimits, type RankedDungeonAdmission } from '../domain/rankedDungeonAdmission';
 import { rankedShopRuleset } from '../domain/rankedDungeonVersions';
@@ -17,7 +19,7 @@ function restore(admission: RankedDungeonAdmission, local: readonly CapturedInpu
   const balance = readShopBalance(data.balance);
   if (!balance) return null;
   const prefix = data.commands as unknown as CapturedInput[];
-  const actions = prefix.filter(command => command.type !== 'trade');
+  const actions = prefix.filter(command => command.type !== 'trade' && command.type !== 'gather');
   if (canonical(actions) !== canonical(local.slice(0, actions.length))) return null;
   const inputs = [...prefix, ...local.slice(actions.length)];
   return { balance, inputs };
@@ -35,6 +37,26 @@ export function rankedShopVisit(admission: RankedDungeonAdmission, local: readon
     async load() {
       const ledger = await fetch();
       return ledger ? { ...ledger.balance, dungeons: [] } : null;
+    },
+    async collect(world: DungeonState) {
+      const ledger = await fetch();
+      if (!ledger || !world.profileStash) return null;
+      // The service may have committed while the browser lost the reply or
+      // failed its primary write. Settle the matching prior source just once.
+      const sources = dungeonMaterialSourcesHere(world);
+      const recovered = ledger.inputs.flatMap(input => input.type === 'gather' ? input.claims : [])
+        .filter(claim => sources.some(source => source.id === claim.lootId && canonical(source.materials) === canonical(claim.before)));
+      if (recovered.length) return { claims: recovered, accepted: [], refused: [], recovered: true };
+      const plan = planRankedPickup(world, ledger.balance);
+      if (!plan || !owns()) return null;
+      if (plan.accepted.length) {
+        const text = rankedShopRequest(admission, ledger.inputs, plan.action);
+        if (!text) return null;
+        const result = await request(playerId, runId, text);
+        if (!owns() || !isPlainRecord(result) || result.ok !== true ||
+            canonical(readShopBalance(result.balance)) !== canonical(plan.after)) return null;
+      }
+      return { claims: plan.action.claims, accepted: plan.accepted, refused: plan.refused, recovered: false };
     },
     async exchange(quote: MaterialTrade): Promise<TradeResult | { ok: false; reason: 'uncertain' }> {
       try {

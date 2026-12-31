@@ -63,6 +63,11 @@ export async function commitProfileTrade(
     const result = await owner.storage.mutate(inventory => {
       committed = false;
       if (!stillValid() || hashJson(shopBalance(inventory)) !== hashJson(verified.before)) return inventory;
+      if (verified.pickup) {
+        // Only quantities reconstructed from the server-generated floor are credited.
+        committed = true;
+        return { ...inventory, materials: verified.after.materials };
+      }
       const trade = tradeMaterial(inventory, verified.quote);
       if (!trade.ok || hashJson(shopBalance(trade.inventory)) !== hashJson(verified.after)) return inventory;
       committed = true;

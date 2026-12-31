@@ -1,5 +1,5 @@
 import type { RankedDungeonInput } from '../../domain/rankedDungeonAdmission';
-import type { RankedTrade } from '../../domain/rankedShop';
+import type { RankedAccountAction } from '../../domain/rankedShop';
 import type { DatabaseSync } from 'node:sqlite';
 import { encodeAccountInventory, type AccountInventory } from '../../domain/accountInventory';
 import { storedInventory as inventory } from './profileInventories';
@@ -62,11 +62,13 @@ interface History {
 
 /** Expand only an accepted prefix read from this owner's private ledger.
  * The resulting decisions can be fed straight back to the existing finish outbox. */
-function recoverCommands(history: History): (RankedDungeonInput | RankedTrade)[] | null {
+function recoverCommands(history: History): (RankedDungeonInput | RankedAccountAction)[] | null {
   if (history.accepted === null) return [];
   const parsed = prepareRankedDungeonReplay(history.accepted, history.admission, history.admission.playerId);
-  if (!parsed.ok || parsed.replay.inputs.at(-1)?.type !== 'trade') return null;
-  const commands: (RankedDungeonInput | RankedTrade)[] = [];
+  if (!parsed.ok) return null;
+  const last = parsed.replay.inputs.at(-1);
+  if (last?.type !== 'trade' && last?.type !== 'gather') return null;
+  const commands: (RankedDungeonInput | RankedAccountAction)[] = [];
   for (const group of parsed.replay.inputs) {
     if (group.type === 'walk') {
       for (const destination of group.cells) commands.push({ type: 'walk', destination });
@@ -127,8 +129,9 @@ export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, ru
     } catch { return false; }
     // A finish cannot introduce an uncommitted trade. An exchange can add exactly one at the end.
     const suffix = inputs.slice(previous.length);
-    return finish ? !suffix.some(input => input.type === 'trade')
-      : suffix.at(-1)?.type === 'trade' && !suffix.slice(0, -1).some(input => input.type === 'trade');
+    const changesAccount = (input?: { type: string }) => input?.type === 'trade' || input?.type === 'gather';
+    return finish ? !suffix.some(changesAccount)
+      : changesAccount(suffix.at(-1)) && !suffix.slice(0, -1).some(changesAccount);
   }
 
   return {
