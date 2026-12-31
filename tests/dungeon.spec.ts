@@ -887,6 +887,7 @@ test('Rail Magic Missile requires explicit confirmation before damaging an ally'
 });
 
 test('staged Mage Frost Snare cancels invalid casts and restores the active badge',async({page,browserName},info)=>{
+ test.setTimeout(60_000); // Keep targeting, reload and zoom checks in one uninterrupted journey.
  const abilityId='ability:frost_snare';
  // The level/position boundary is deliberately staged. The extended journey alone proves earned XP.
  const fixture=stagedMageAbility(abilityId),catalog=dungeonBattle(fixture.state)!.catalog;
