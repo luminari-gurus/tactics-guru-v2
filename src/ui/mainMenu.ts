@@ -155,7 +155,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
     });
   }
   const runHistory = new RunHistory('dungeon');
-  const account = createPlayerAccount();
+  const account = createPlayerAccount(true);
   await account?.ready();
   const readBoard = createDungeonStandingsReader();
   const rankedCapture = account && new RankedDungeonCapture(account);

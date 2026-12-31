@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { PlayerAccount } from '../../src/accounts/playerAccount';
+import { createPlayerAccount, PlayerAccount } from '../../src/accounts/playerAccount';
+import { encodeAccountInventory } from '../../src/domain/accountInventory';
+import { ACCOUNT_INVENTORY_KEYS, GUEST_TRANSFER_KEY } from '../../src/persistence/accountStorage';
 import { accountReturnUrl } from '../../src/accounts/links';
 import { changeStoredSession, sessionStorageTimeout } from '../../src/accounts/sessionStore';
 
@@ -46,9 +48,10 @@ beforeEach(() => {
   });
   const locks = new Map<string, Promise<unknown>>();
   vi.stubGlobal('navigator', { onLine: true, locks: {
-    request<T>(name: string, options: { signal: AbortSignal }, callback: () => T) {
+    request<T>(name: string, ...rest: [{ signal: AbortSignal }, () => T] | [() => T]) {
+      const [options, callback] = rest.length === 2 ? rest : [undefined, rest[0]];
       const next = (locks.get(name) ?? Promise.resolve()).then(() => {
-        if (options.signal.aborted) throw new Error('aborted');
+        if (options?.signal.aborted) throw new Error('aborted');
         return callback();
       });
       locks.set(name, next.catch(() => undefined));
@@ -66,6 +69,7 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 function seedSession(key: string, owner: string, token: string, lifetime = 60_000) {
@@ -389,4 +393,90 @@ test('a stale revision rejected inside an acquired lock is not a storage failure
   expect(account.sessionUnavailable).toBe(false);
   expect(account.rankedOwner).toBe(nextOwner);
   expect(fetchAccount).not.toHaveBeenCalled();
+});
+
+const guestItems = encodeAccountInventory({ materials: [{ materialId: 'material:arcane-dust', quantity: 6 }], dungeons: [] })!;
+const inventoryUrl = `${config.api}/leaderboard/account/inventory`;
+const archive = (owner: string) => localStorage.getItem(`${GUEST_TRANSFER_KEY}:guest:${sessionKey()}:${owner}`);
+const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+
+test.each([undefined, 'true'])('sends guest items to a profile only when the build enables it (%s)', async enabled => {
+  vi.stubEnv('VITE_LEADERBOARD_API_ORIGIN', config.api);
+  vi.stubEnv('VITE_LEADERBOARD_SUPABASE_URL', config.provider);
+  vi.stubEnv('VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY', config.key);
+  vi.stubEnv('VITE_LEADERBOARD_INVENTORY', enabled);
+  seedSession(sessionKey(), originalOwner, 'original.session.token');
+  localStorage.setItem(ACCOUNT_INVENTORY_KEYS.primary, guestItems);
+  fetchAccount.mockImplementation(async () => reply(404, { error: 'notFound' }));
+  const account = createPlayerAccount(true)!;
+  await account.ready();
+  expect(await account.syncInventory(originalOwner)).toBe(!enabled);
+  expect(account.profileInventory() === null).toBe(!enabled);
+  expect(requestsTo(inventoryUrl)).toHaveLength(enabled ? 1 : 0);
+  expect(localStorage.getItem(ACCOUNT_INVENTORY_KEYS.primary)).toBe(guestItems);
+});
+
+test('a failed inventory transfer does not stop a ranked start', async () => {
+  seedSession(sessionKey(), originalOwner, 'original.session.token');
+  localStorage.setItem(ACCOUNT_INVENTORY_KEYS.primary, guestItems);
+  fetchAccount.mockImplementation(async input => String(input) === inventoryUrl ? reply(404, { error: 'notFound' })
+    : reply(503, { error: 'admissionsClosed' }));
+  const account = new PlayerAccount(config, true);
+  await account.ready();
+  await expect(account.startRankedDungeon(originalOwner, 'start')).rejects.toMatchObject({ code: 'admissionsClosed' });
+  expect(requestsTo(inventoryUrl)).toHaveLength(1);
+  expect(account.inventoryNeedsRetry).toBe(true);
+});
+
+test('an expired session sets an unfinished transfer aside for its owner', async () => {
+  seedSession(sessionKey(), originalOwner, 'original.session.token');
+  localStorage.setItem(ACCOUNT_INVENTORY_KEYS.primary, guestItems);
+  fetchAccount.mockRejectedValue(new TypeError('offline'));
+  const account = new PlayerAccount(config, true);
+  await account.ready();
+  expect(await account.syncInventory(originalOwner)).toBe(false);
+  expect(localStorage.getItem(GUEST_TRANSFER_KEY)).not.toBeNull();
+  await vi.advanceTimersByTimeAsync(60_001);
+  await vi.waitFor(() => expect(localStorage.getItem(GUEST_TRANSFER_KEY)).toBeNull());
+  expect(localStorage.getItem(ACCOUNT_INVENTORY_KEYS.primary)).toBeNull();
+  expect(JSON.parse(archive(originalOwner)!)).toMatchObject([{ snapshot: guestItems }]);
+});
+
+test('signing out from a stale tab leaves the next player\'s guest items alone', async () => {
+  seedSession(sessionKey(), originalOwner, 'original.session.token');
+  const stale = new PlayerAccount(config, true);
+  await stale.ready();
+  const revision = stale.sessionRevision;
+  // Another tab changed players. This one has not heard about it.
+  seedSession(sessionKey(), nextOwner, 'next.session.token');
+  localStorage.setItem(ACCOUNT_INVENTORY_KEYS.primary, guestItems);
+  await expect(stale.signOut(revision)).rejects.toMatchObject({ code: 'sessionEnded' });
+  expect(localStorage.getItem(ACCOUNT_INVENTORY_KEYS.primary)).toBe(guestItems);
+  expect(archive(originalOwner)).toBeNull();
+  expect(fetchAccount).not.toHaveBeenCalled();
+});
+
+test('opening Materials in a stale tab leaves guest items for the player who is signed in', async () => {
+  seedSession(sessionKey(), originalOwner, 'original.session.token');
+  const stale = new PlayerAccount(config, true);
+  await stale.ready();
+  const materials = stale.profileInventory()!;
+  seedSession(sessionKey(), nextOwner, 'next.session.token');
+  localStorage.setItem(ACCOUNT_INVENTORY_KEYS.primary, guestItems);
+  fetchAccount.mockImplementation(async (_input, init) => {
+    const { owner } = JSON.parse(String(init?.body));
+    return reply(200, { ok: true, repeated: false, owner, envelope: guestItems });
+  });
+  expect(await materials.load()).toMatchObject({ ok: false });
+  expect(localStorage.getItem(GUEST_TRANSFER_KEY)).toBeNull();
+  expect(localStorage.getItem(ACCOUNT_INVENTORY_KEYS.primary)).toBe(guestItems);
+  expect(fetchAccount).not.toHaveBeenCalled();
+
+  const next = new PlayerAccount(config, true);
+  await next.ready();
+  expect(await next.syncInventory(nextOwner)).toBe(true);
+  const imports = requestsTo(inventoryUrl).map(([, init]) => JSON.parse(String(init?.body)));
+  expect(imports).toMatchObject([{ type: 'merge', owner: nextOwner, snapshot: guestItems }]);
+  expect(localStorage.getItem(ACCOUNT_INVENTORY_KEYS.primary)).toBeNull();
+  expect(archive(originalOwner)).toBeNull();
 });

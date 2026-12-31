@@ -51,7 +51,7 @@ function newSeed(previous?: number) {
 }
 const tutorial = !!appEntry.tutorial;
 const ordinary = appEntry.persistent && !tutorial;
-const account = ordinary ? createPlayerAccount() : undefined;
+const account = ordinary ? createPlayerAccount(true) : undefined;
 await account?.ready();
 const ranked = account ? new RankedDungeonCapture(account) : undefined;
 const session = tutorial ? DungeonSession.tutorial(crypto.randomUUID(), serializeBrowserDungeonWrite)
@@ -60,7 +60,9 @@ const session = tutorial ? DungeonSession.tutorial(crypto.randomUUID(), serializ
 const storage = session.storage;
 const signedIn = () => account?.canConnect === true || account?.sessionUnavailable === true;
 const localMaterials = createLocalAccountStorage();
-const materialAccount = () => accountStorageForEntry(appEntry, { signedIn: signedIn() }, { local: () => localMaterials });
+const materialAccount = () => accountStorageForEntry(appEntry, { signedIn: signedIn() }, {
+ local: () => localMaterials, profile: () => account?.profileInventory() ?? null,
+});
 if (ordinary) session.setMaterialAccount(materialAccount);
 const restartLabel = tutorial ? 'Restart tutorial' : 'Start new dungeon';
 const cache = new FloorCache();
@@ -230,6 +232,12 @@ let stash: readonly KeptGear[] = [], stashReadFor = '';
 /** Bring in gear from dungeons that have ended, then list what the stash holds. */
 async function loadStash() {
  const store = materialAccount(), before = stash;
+ // A carried local game must not borrow profile gear or post device receipts.
+ if (store?.source === 'profile') {
+  stash = [];
+  if (before.length) render();
+  return;
+ }
  try { if (store) await deliverDungeonGear(localStorage, store); } catch { /* It waits for the next dungeon. */ }
  const loaded = await store?.load();
  if (materialAccount() !== store) return;
@@ -251,6 +259,7 @@ function openMaterials(launcher: HTMLButtonElement) {
 }
 const unwatchAccount = account?.onSessionChanged(() => {
  stashReadFor = '';
+ stash = [];
  if (dialogs.element.querySelector('#dungeon-materials-view, #dungeon-shop-view')) dialogs.dismiss();
  ranked?.accountChanged();
  retryRetirements();
