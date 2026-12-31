@@ -707,7 +707,14 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
       !(input.depth === Number(m[1]) && input.phase === 'reward' && floor.completed === Number(m[2]) + 1);
   }, gearRarity ? 'required' : 'absent');
   if (!owned.ok) return owned;
+  const choices = new Set<string>();
   for (const equipment of owned.ownership.equipment) {
+    // A legacy reward gave one item, so its two options cannot both be owned.
+    const [reward, option] = equipment.instanceId.split(':option:');
+    if (option !== undefined) {
+      if (choices.has(reward)) return fail('invalidOwnership');
+      choices.add(reward);
+    }
     // Every instance accepted above was found in this dungeon, and found gear is Common.
     // The exception is gear from the account stash, which is Rare or better.
     if (gearRarity && (isStashGear(input.id, equipment.instanceId) ? !isKeptGear(equipment) : equipment.rarity !== FOUND_GEAR_RARITY))

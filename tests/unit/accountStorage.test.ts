@@ -1,6 +1,6 @@
 import { assert, describe, expect, it, vi } from 'vitest';
 import type { MaterialId } from '../../src/content/craftingMaterials';
-import { ACCOUNT_INVENTORY_FORMAT, claimMaterialPickup, emptyAccountInventory, encodeAccountInventory, grantMaterials, materialQuantity, spendMaterials, type AccountInventory } from '../../src/domain/accountInventory';
+import { ACCOUNT_INVENTORY_FORMAT, ACCOUNT_INVENTORY_MAX_CODE_UNITS, claimMaterialPickup, emptyAccountInventory, encodeAccountInventory, grantMaterials, materialQuantity, spendMaterials, type AccountInventory } from '../../src/domain/accountInventory';
 import { hashJson } from '../../src/domain/contentIdentity';
 import { resolveAppEntry } from '../../src/app/routes';
 import { ACCOUNT_INVENTORY_KEYS, accountStorageForEntry, createIsolatedAccountStorage, createLocalAccountStorage,
@@ -188,6 +188,36 @@ describe('local account storage', () => {
     expect(foreign.replacement).toBe('none');
     expect(await store.recover(foreign)).toEqual({ ok: false, reason: 'invalid' });
     expect(m.data.get(primary)).toBe(newer);
+  });
+
+  it('keeps an intact save it cannot read, however another version changed it', async () => {
+    const { primary, backup } = ACCOUNT_INVENTORY_KEYS;
+    const good = encodeAccountInventory(grant(4)(emptyAccountInventory()))!;
+    const seal = (body: Record<string, unknown>) => JSON.stringify({ ...body, digest: hashJson(body) });
+    const body = { kind: 'tactics-guru/account-inventory', format: ACCOUNT_INVENTORY_FORMAT, inventory: { materials: [], dungeons: [] } };
+    const intact = {
+      'new envelope field': seal({ ...body, format: ACCOUNT_INVENTORY_FORMAT + 1, gear: [] }),
+      'new envelope field, same format': seal({ ...body, gear: [] }),
+      'larger size limit': seal({ ...body, padding: 'x'.repeat(ACCOUNT_INVENTORY_MAX_CODE_UNITS) }),
+      'new material': seal({ ...body, inventory: { materials: [{ materialId: 'material:not-invented-yet', quantity: 1 }], dungeons: [] } }),
+      'new digest rule': JSON.stringify({ ...body, format: ACCOUNT_INVENTORY_FORMAT + 1, digest: 'another-hash' }),
+    };
+    for (const [change, text] of Object.entries(intact)) for (const other of [good, 'broken', null]) for (const slots of [[text, other], [other, text]]) {
+      const m = memory(), store = createLocalAccountStorage(() => m, direct);
+      if (slots[0] !== null) m.data.set(primary, slots[0]);
+      if (slots[1] !== null) m.data.set(backup, slots[1]);
+      const before = new Map(m.data), reviewed = await store.review();
+      // A readable main copy needs no recovery.
+      if (slots[0] === good) { expect(reviewed, change).toBeNull(); continue; }
+      assert(reviewed, change);
+      expect(reviewed.replacement, change).toBe('none');
+      expect(await store.recover(reviewed), change).toEqual({ ok: false, reason: 'invalid' });
+      expect(m.data, change).toEqual(before);
+    }
+    // The same bytes with a digest that no longer matches are damage, and can be replaced.
+    const m = memory(), store = createLocalAccountStorage(() => m, direct);
+    m.data.set(primary, good.replace('"quantity":4', '"quantity":5')); m.data.set(backup, good);
+    expect(await store.review()).toMatchObject({ replacement: 'backup' });
   });
 
   it('resolves one provider handle inside each lock and never mixes slot reads or writes',async()=>{
