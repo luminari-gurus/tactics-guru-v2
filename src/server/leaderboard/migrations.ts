@@ -109,6 +109,25 @@ export const leaderboardMigrations = [
   // Crafting pins (ranked-dungeon-v3, #890). Earlier rulesets keep NULL: no material drops or gathering.
   `ALTER TABLE rulesets ADD COLUMN material_loot TEXT;
   ALTER TABLE rulesets ADD COLUMN gathering TEXT CHECK (gathering IS NULL OR material_loot IS NOT NULL);`,
+  // #899 adopts the private shop inventory in place. Imports, trusted effects and
+  // user debits leave durable operation receipts, never a second inventory.
+  `CREATE TABLE IF NOT EXISTS profile_inventories (
+    player_id TEXT PRIMARY KEY REFERENCES player_profiles(id),
+    envelope TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE profile_inventory_receipts (
+    operation TEXT PRIMARY KEY,
+    player_id TEXT NOT NULL REFERENCES player_profiles(id),
+    fingerprint TEXT NOT NULL,
+    login TEXT UNIQUE
+  ) STRICT;
+  CREATE INDEX profile_receipts_owner ON profile_inventory_receipts(player_id);
+  CREATE TRIGGER scrub_profile_inventory AFTER UPDATE OF deleted_at ON player_profiles
+    WHEN NEW.deleted_at IS NOT NULL BEGIN
+      DELETE FROM profile_inventories WHERE player_id = NEW.id;
+      DELETE FROM profile_inventory_receipts WHERE player_id = NEW.id;
+    END;
+  DELETE FROM profile_inventories WHERE player_id IN (SELECT id FROM player_profiles WHERE deleted_at IS NOT NULL);`,
 ] as const;
 
 export function transaction<T>(db: DatabaseSync, callback: () => T): T {
