@@ -89,10 +89,18 @@ function retryDefeatHistory(history: RunHistory, record: RunRecord | null) {
 
 export async function startMainMenu(accountCallback: AccountCallback | null = null) {
   document.title = 'Tactics Guru';
-  document.body.classList.add('main-menu-page', 'terrain', 'fog-ground');
+  document.body.classList.add('main-menu-page', 'terrain');
   for (const id of ['game', 'battle-shell']) document.getElementById(id)!.hidden = true;
   const main = element('main'); main.id = 'main-menu';
-  const art = element('img'); art.className = 'menu-backdrop'; art.src = `${import.meta.env.BASE_URL}menu/dawn.webp`; art.alt = '';
+  const art = element('picture');
+  const wide = element('source');
+  wide.media = '(orientation: landscape)';
+  wide.srcset = `${import.meta.env.BASE_URL}menu/doorway.webp`;
+  const backdrop = element('img');
+  backdrop.className = 'menu-backdrop';
+  backdrop.alt = '';
+  art.append(wide, backdrop);
+  backdrop.src = `${import.meta.env.BASE_URL}menu/dawn.webp`;
   const content = element('div'); content.className = 'menu-content';
   const title = element('h1', 'Tactics Guru'); title.className = 'menu-title';
   const titleImage = element('img'); titleImage.src = `${import.meta.env.BASE_URL}menu/title.webp`; titleImage.alt = 'Tactics Guru'; titleImage.width = 2172; titleImage.height = 724;
@@ -366,7 +374,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
   for (const [route, label] of [['battle', 'Standalone battle'], ['run', 'Three-encounter run'], ['map', 'Map inspection']] as const) {
     const link = element('a', label); link.href = otherModeHref(route, import.meta.env.BASE_URL); secondary.append(link);
   }
-  content.append(title, nav, status, recovery, secondary, element('p', 'Choose your next adventure.'));
+  content.append(title, nav, status, recovery, secondary);
   main.append(art, content); document.body.append(main, dialog); refresh();
   void runHistory.reconcileDungeonDefeat(createDungeonStorage().inspect());
   runHistory.reconcileDungeonEnds();

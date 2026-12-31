@@ -1,68 +1,65 @@
-/* The front gate: four commands climb out of the valley as terraces of raised ground.
-   Frames and control states come from theme/. */
-.main-menu-page { margin:0; background-color:var(--fog-deep); color-scheme:dark; }
+/* The castle stays above the title on tall screens, across the valley on wide ones. */
+.main-menu-page { margin:0; background:var(--shadow); color-scheme:dark; }
 .main-menu-page [hidden] { display:none!important; }
-#main-menu { position:relative; isolation:isolate; container-type:inline-size; box-sizing:border-box; width:min(100%,512px); min-height:100svh; margin:auto; overflow:hidden; }
-.menu-backdrop { position:absolute; z-index:-2; inset:0; width:100%; height:100%; object-fit:cover; object-position:center; }
-/* The painting already fades to fog behind the commands. Deepen it only under the small print. */
-#main-menu::before { content:''; position:absolute; z-index:-1; inset:55% 0 0; background:linear-gradient(transparent, rgb(18 26 51 / 88%) 45%); }
-.menu-content { min-height:100svh; box-sizing:border-box; padding:max(1.5rem,env(safe-area-inset-top)) max(1.25rem,env(safe-area-inset-right)) max(1.25rem,env(safe-area-inset-bottom)) max(1.25rem,env(safe-area-inset-left)); display:flex; flex-direction:column; align-items:center; }
-.menu-title { width:100%; margin:.75rem 0 0; min-height:5rem; font-size:3.4rem; text-align:center; }
+#main-menu {
+  position:relative; isolation:isolate; min-height:100svh;
+  color:var(--oyster); font-family:var(--reading);
+  --focus:var(--oyster); --focus-gap:var(--shadow);
+}
+.menu-backdrop { position:absolute; z-index:-2; inset:0; width:100%; height:100svh; object-fit:cover; object-position:50% 25%; }
+#main-menu::before {
+  content:''; position:absolute; z-index:-1; inset:0;
+  background:linear-gradient(transparent 24svh, rgb(25 20 21 / 86%) 47svh, var(--shadow) 100svh);
+}
+.menu-content {
+  display:flex; flex-direction:column; align-items:center; box-sizing:border-box;
+  min-height:100svh; max-width:32rem; margin:auto;
+  padding:30svh max(1rem,env(safe-area-inset-right)) max(.875rem,env(safe-area-inset-bottom)) max(1rem,env(safe-area-inset-left));
+}
+.menu-title { width:100%; margin:0; font:normal clamp(2rem,8vw,3.2rem)/1.1 var(--title); text-align:center; }
 .menu-title img { display:block; width:100%; height:auto; }
-
-/* Each command stands one step further along the climb, and the route plots a way up through them. */
-.menu-content > nav[aria-label='Main menu'] { --climb:16px; position:relative; display:grid; gap:1.05rem; box-sizing:border-box; width:min(100%,23rem); margin-top:clamp(2rem,16svh,9rem); padding-inline:28px calc(3 * var(--climb)); }
-.menu-content > nav[aria-label='Main menu']::before {
-  content:''; position:absolute; inset:20px auto 12px 0; width:16px;
-  /* Leans by one climb per row: 16px across 73px. */
-  transform:skewX(-12.4deg); transform-origin:bottom left;
-  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpath d='M8 4l8 4-8 4-8-4z' fill='%23ffab4f' stroke='%23121a33'/%3E%3C/svg%3E") repeat-y;
+.menu-content > nav[aria-label='Main menu'] { display:grid; width:min(100%,20rem,512px); margin-block:1rem; }
+[data-menu-action] {
+  min-height:48px; padding:.5rem .4rem .5rem 2.7rem; text-align:start;
+  font:normal clamp(1.35rem,2.8svh,1.85rem)/1.2 var(--title); color:var(--oyster);
 }
-[data-menu-action] { --step:6px; --rise:6px; --mark-at:right 14px center / 40px 8px; min-height:56px; padding:10px 64px 10px 18px; font-size:1.55rem; text-align:start; }
-[data-menu-action]:nth-child(1) { left:calc(3 * var(--climb)); }
-[data-menu-action]:nth-child(2) { left:calc(2 * var(--climb)); }
-[data-menu-action]:nth-child(3) { left:var(--climb); }
-/* The stop you are standing on is lit and the route runs into it. */
-[data-menu-action]:not(:disabled):is(:hover,:focus-visible) {
-  --rise:9px; --face:var(--dawn); --side:var(--dawn-side);
-  --mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='8'%3E%3Cpath d='M4 2 8 4 4 6 0 4zM16 2l4 2-4 2-4-2zM32 0l8 4-8 4-8-4z' fill='%23161f3b'/%3E%3C/svg%3E");
+[data-menu-action]::before, [data-menu-action]::after { content:none; }
+[data-menu-action]:disabled { color:var(--ash); }
+[data-menu-action]:enabled:is(:hover,:focus-visible),
+nav:not(:has(:enabled:hover,:focus-visible)) > [data-menu-action]:nth-child(1 of :enabled) {
+  background:var(--fold) .35rem center / 1.75rem no-repeat,
+    linear-gradient(90deg, transparent, rgb(195 203 194 / 18%) 28%, transparent);
 }
+[data-menu-action]:enabled:active { color:var(--silver); }
+.menu-content :focus-visible { outline:2px solid var(--oyster); outline-offset:1px; box-shadow:0 0 0 4px var(--shadow); }
+.menu-save-summary { max-width:22rem; margin:0 0 1rem; color:var(--silver); text-align:center; text-wrap:balance; }
+.menu-secondary { display:grid; grid-template-columns:repeat(2,minmax(0,max-content)); justify-content:center; column-gap:1.25rem; max-width:100%; overflow-wrap:anywhere; margin-top:auto; padding-top:1rem; }
+.menu-secondary a { display:inline-flex; align-items:center; min-height:44px; color:var(--silver); font-size:.925rem; font-weight:500; text-decoration-thickness:1px; }
+.menu-secondary a:hover { color:var(--oyster); }
 
-/* No room to climb: on very narrow screens or with enlarged text, keep whole words instead. */
-@container (max-width:22rem) {
-  .menu-content > nav[aria-label='Main menu'] { --climb:0px; padding-inline-start:22px; }
-  .menu-content > nav[aria-label='Main menu']::before { transform:none; }
-  [data-menu-action] { padding-inline:14px 12px; }
-  [data-menu-action]:not(:disabled):is(:hover,:focus-visible) { --mark-at:right 10px bottom 4px / 25px 5px; }
-}
-
-.menu-save-summary { max-width:24rem; margin:1.6rem 0 .5rem; text-align:center; font-weight:500; }
-.menu-recovery { --side:var(--madder); }
-.menu-secondary { display:flex; flex-wrap:wrap; justify-content:center; gap:0 1.25rem; margin-top:auto; padding-top:1.5rem; }
-.menu-secondary a { display:inline-flex; align-items:center; min-height:44px; }
-.menu-content > p:last-child { margin:.25rem 0 0; color:var(--mist-soft); font-size:.8rem; }
-
-/* Wide screens: the painting becomes the high ground on the right, cut into the valley in steps. */
-@media (min-width:700px) and (orientation:landscape) {
-  #main-menu { width:100%; }
-  #main-menu::before { content:none; }
-  .menu-backdrop {
-    --cut:clamp(20px,3.2vw,52px);
-    inset:0 0 0 auto; width:56%; object-position:center 22%;
-    clip-path:polygon(calc(4 * var(--cut)) 0, 100% 0, 100% 100%, 0 100%, 0 78%, var(--cut) 78%, var(--cut) 59%, calc(2 * var(--cut)) 59%, calc(2 * var(--cut)) 40%, calc(3 * var(--cut)) 40%, calc(3 * var(--cut)) 21%, calc(4 * var(--cut)) 21%);
+@media (orientation:landscape) {
+  .menu-backdrop { object-position:78% 38%; }
+  #main-menu::before {
+    background:linear-gradient(90deg, rgb(21 17 17 / 90%), rgb(21 17 17 / 68%) 32%, transparent 54%),
+      linear-gradient(transparent 78svh, var(--shadow) 100svh);
   }
-  .menu-content { width:min(48%,36rem); margin-inline-start:clamp(0px,5vw,6rem); align-items:flex-start; padding-block:clamp(.75rem,5svh,3.5rem) 1rem; }
-  .menu-title { margin:0; text-align:start; min-height:3rem; }
-  .menu-content > nav[aria-label='Main menu'] { --climb:26px; width:min(100%,27rem,512px); margin-top:clamp(.75rem,5svh,3.5rem); }
-  .menu-content > nav[aria-label='Main menu']::before { transform:skewX(-19.6deg); }
+  .menu-content {
+    align-items:flex-start; margin:0; width:45%; max-width:42rem;
+    padding-block-start:clamp(1rem,12svh,9rem); padding-inline-start:max(5vw,env(safe-area-inset-left));
+  }
+  .menu-title { max-width:32rem; text-align:start; }
+  .menu-content > nav[aria-label='Main menu'] { margin-block:clamp(1rem,4svh,3rem); }
   .menu-save-summary { text-align:start; }
   .menu-secondary { justify-content:flex-start; }
 }
-@media (max-height:550px) {
-  .menu-content > nav[aria-label='Main menu'] { margin-top:1rem; gap:.8rem; }
-  .menu-title { max-width:19rem; margin-top:0; }
-  [data-menu-action] { min-height:48px; font-size:1.3rem; }
+@media (orientation:landscape) and (max-height:550px) {
+  .menu-content { padding-block:0 .5rem; width:50%; }
+  .menu-title { max-width:15rem; }
+  .menu-content > nav[aria-label='Main menu'] { margin-block:0 .5rem; }
+  .menu-secondary { padding-top:0; }
 }
+
+@media(max-width:22rem) { .menu-secondary { grid-template-columns:1fr; } }
 
 /* Dialogs over the menu. */
 .menu-dialog { width:min(calc(100% - 2rem),32rem); max-width:none; max-height:calc(100svh - 2rem); }
