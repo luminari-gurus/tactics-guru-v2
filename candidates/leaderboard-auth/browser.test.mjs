@@ -27,6 +27,7 @@ test('same-origin account controls with a parked lost guest acknowledgement', as
   const page = await browser.newPage();
   page.setDefaultTimeout(4000);
   const paths = [];
+  let truncatePending = false;
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
     if (url.origin !== origin) return route.abort();
@@ -47,7 +48,9 @@ test('same-origin account controls with a parked lost guest acknowledgement', as
       delete result.location;
       return route.fulfill({ status: 200, headers: result, contentType: 'text/html', body: '<!doctype html>' });
     }
-    await route.fulfill({ status: res.status, headers: result, body: Buffer.from(await res.arrayBuffer()) });
+    const body = Buffer.from(await res.arrayBuffer());
+    await route.fulfill({ status: res.status, headers: result,
+      body: truncatePending && res.status === 202 ? body.subarray(0, 1) : body });
   });
   const load = async () => {
     await page.addScriptTag({ content: bundle });
@@ -125,23 +128,27 @@ test('same-origin account controls with a parked lost guest acknowledgement', as
   });
   await button('Sign out');
   await page.getByText('Signed out. Enter an email address to sign in again.', { exact: true }).waitFor();
-  assert.equal(await login(email), alice);
-  await page.getByText('Finch', { exact: true }).waitFor();
-  // A normal browser consumes Set-Cookie even while the provider row remains.
-  await database.prepare(`CREATE TRIGGER refuse_logout BEFORE DELETE ON session
-    BEGIN SELECT RAISE(ABORT, 'fixture refuses session delete'); END`).run();
-  const pending = page.waitForResponse(res => res.url() === origin + '/leaderboard/account/session'
-    && res.request().method() === 'DELETE');
-  await button('Sign out');
-  assert.equal((await pending).status(), 202);
-  await page.getByLabel('Email address').waitFor();
-  assert.equal((await page.context().cookies(origin)).some(c => c.name.includes('session_token')), false);
-  const sessionCount = () => database.prepare('SELECT count(*) AS n FROM session').first('n');
-  assert.equal(await sessionCount(), 1);
-  await page.getByText('Signed out in this browser. The server could not confirm sign-out.', { exact: true }).waitFor();
-  await database.prepare('DROP TRIGGER refuse_logout').run();
-  assert.equal((await (await mf.getWorker()).scheduled({ cron: '* * * * *' })).outcome, 'ok');
-  assert.equal(await sessionCount(), 0);
+  // The status and cookie headers can arrive even when the JSON body is cut short.
+  for (const truncated of [false, true]) {
+    truncatePending = truncated;
+    assert.equal(await login(email), alice);
+    await page.getByText('Finch', { exact: true }).waitFor();
+    // A normal browser consumes Set-Cookie even while the provider row remains.
+    await database.prepare(`CREATE TRIGGER refuse_logout BEFORE DELETE ON session
+      BEGIN SELECT RAISE(ABORT, 'fixture refuses session delete'); END`).run();
+    const pending = page.waitForResponse(res => res.url() === origin + '/leaderboard/account/session'
+      && res.request().method() === 'DELETE');
+    await button('Sign out');
+    assert.equal((await pending).status(), 202);
+    await page.getByLabel('Email address').waitFor();
+    assert.equal((await page.context().cookies(origin)).some(c => c.name.includes('session_token')), false);
+    const sessionCount = () => database.prepare('SELECT count(*) AS n FROM session').first('n');
+    assert.equal(await sessionCount(), 1);
+    await page.getByText('Signed out in this browser. The server could not confirm sign-out.', { exact: true }).waitFor();
+    await database.prepare('DROP TRIGGER refuse_logout').run();
+    assert.equal((await (await mf.getWorker()).scheduled({ cron: '* * * * *' })).outcome, 'ok');
+    assert.equal(await sessionCount(), 0);
+  }
   const bob = await login('bob@example.invalid');
   assert.notEqual(bob, alice);
   await save('Robin');
