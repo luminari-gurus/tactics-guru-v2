@@ -1,5 +1,5 @@
 import { canonical } from '../domain/contentIdentity';
-import { decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, type AccountInventory } from '../domain/accountInventory';
+import { decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, mayBeOtherVersionSave, type AccountInventory } from '../domain/accountInventory';
 import type { AppEntry } from '../app/routes';
 import type { RunStorageAccess, RunStorageProvider } from './runStorage';
 
@@ -19,19 +19,30 @@ export interface AccountStorage {
   /** Read-modify-write under the provider's lock. `update` must be pure; returning the same value writes nothing.
    * An uncertain result may have committed: reload and reconcile before retrying a non-idempotent update. */
   mutate(update: (inventory: AccountInventory) => AccountInventory): Promise<AccountWrite>;
+  /** After `recoveryRequired`: what is stored, and what replacing it would leave. Null when nothing can be read. */
+  review(): Promise<AccountReview | null>;
+  /** Replace the main copy that was reviewed with the valid backup, or with an empty account when there is none. */
+  recover(reviewed: AccountReview): Promise<AccountWrite>;
+}
+export interface AccountReview {
+  readonly primary: string | null;
+  readonly backup: string | null;
+  /** `none` when another version of the game wrote a copy: it may be newer, so it must not be replaced. */
+  readonly replacement: 'backup' | 'empty' | 'none';
 }
 
 export const ACCOUNT_INVENTORY_KEYS = {
   primary: 'tactics-guru:account:inventory:primary:v1',
   backup: 'tactics-guru:account:inventory:backup:v1',
 } as const;
-export type AccountLock = (action: () => AccountWrite | AccountLoad) => Promise<AccountWrite | AccountLoad>;
+type AccountResult = AccountWrite | AccountLoad | AccountReview | null;
+export type AccountLock = (action: () => AccountResult) => Promise<AccountResult>;
 
 type Slot = { readonly status: 'missing' | 'unavailable'; readonly text: null }
-  | { readonly status: 'invalid'; readonly text: string }
+  | { readonly status: 'invalid'; readonly text: string; readonly foreign: boolean }
   | { readonly status: 'valid'; readonly text: string; readonly inventory: AccountInventory };
 
-async function browserLock(action: () => AccountWrite | AccountLoad): Promise<AccountWrite | AccountLoad> {
+async function browserLock(action: () => AccountResult): Promise<AccountResult> {
   try {
     if (typeof navigator === 'undefined' || !navigator.locks) return { ok: false, reason: 'unavailable' };
     return await navigator.locks.request(ACCOUNT_INVENTORY_KEYS.primary, action);
@@ -48,7 +59,7 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
     try {
       const text = storage.getItem(key); if (text === null) return { status: 'missing', text };
       const decoded = decodeAccountInventory(text);
-      return decoded.ok ? { status: 'valid', text, inventory: decoded.inventory } : { status: 'invalid', text };
+      return decoded.ok ? { status: 'valid', text, inventory: decoded.inventory } : { status: 'invalid', text, foreign: mayBeOtherVersionSave(text) };
     } catch { return { status: 'unavailable', text: null }; }
   };
   const inspect = (storage: RunStorageAccess) =>
@@ -65,7 +76,7 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
     if (review.backup.status === 'valid') return { ok: true, inventory: review.backup.inventory, from: 'backup' };
     return { ok: true, inventory: emptyAccountInventory(), from: 'empty' };
   }
-  const exclusive = async <T extends AccountWrite | AccountLoad>(action: (storage: RunStorageAccess) => T): Promise<T> => {
+  const exclusive = async <T extends AccountResult>(action: (storage: RunStorageAccess) => T): Promise<T> => {
     try {
       return await lock(() => {
         const storage = provider();
@@ -73,9 +84,27 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
       }) as T;
     } catch { return { ok: false, reason: 'unavailable' } as T; }
   };
+  /** Nothing to recover unless the main copy cannot be used. */
+  const reviewSlots = (review: Review): AccountReview | null => {
+    const loaded = select(review), { primary, backup } = review;
+    if (loaded.ok || loaded.reason !== 'recoveryRequired') return null;
+    return { primary: primary.text, backup: backup.text, replacement: [primary, backup].some(slot => slot.status === 'invalid' && slot.foreign) ? 'none'
+      : backup.status === 'valid' ? 'backup' : 'empty' };
+  };
   return {
     source,
     load: () => exclusive(storage => select(inspect(storage))),
+    review: () => exclusive(storage => reviewSlots(inspect(storage))).then(result => result && 'replacement' in result ? result : null),
+    recover: reviewed => exclusive((storage): AccountWrite => {
+      const current = reviewSlots(inspect(storage));
+      if (canonical(current) !== canonical(reviewed)) return { ok: false, reason: 'changed' };
+      const text = reviewed.replacement === 'backup' ? reviewed.backup : reviewed.replacement === 'empty' ? encodeAccountInventory(emptyAccountInventory()) : null;
+      if (text === null) return { ok: false, reason: 'invalid' };
+      try {
+        storage.setItem(ACCOUNT_INVENTORY_KEYS.primary, text);
+        return storage.getItem(ACCOUNT_INVENTORY_KEYS.primary) === text ? { ok: true } : { ok: false, reason: 'uncertain' };
+      } catch { return { ok: false, reason: 'uncertain' }; }
+    }),
     mutate: update => exclusive((storage): AccountWrite => {
       const review = inspect(storage), loaded = select(review);
       if (!loaded.ok) return loaded;
