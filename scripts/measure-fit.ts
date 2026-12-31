@@ -59,13 +59,12 @@ async function battleWorkload(page: Page) {
   await page.locator('#battle-target').selectOption({index:1});
   await page.waitForFunction(() => window.fitDiagnostics().interactions.some(i=>i.action==='selection'));
   await settleWorkloads(page);
-  await page.getByRole('button',{name:'Review action'}).click();
-  await page.getByRole('button',{name:'Confirm',exact:true}).click();
+  await page.getByRole('button',{name:'Confirm action',exact:true}).click();
   await page.locator('#game[data-phase="player"]').waitFor();
-  await page.waitForFunction(() => window.fitDiagnostics().workloads.some(w=>w.action==='move' && w.frames.count>0));
+  await page.waitForFunction(start => window.fitDiagnostics().workloads.slice(start).some(w=>w.action==='move' && w.frames.count>0), workloadStartIndex);
   await settleWorkloads(page);
   if (await canvas.count() !== 1) throw new Error('Unexpected battle canvas count');
-  return { workloadStartIndex, actions: ['zoom: wheel -100', 'pan: drag +40/-25 in eight steps', 'selection: legal Move target', 'move: Review and Confirm'] };
+  return { workloadStartIndex, actions: ['zoom: wheel -100', 'pan: drag +40/-25 in eight steps', 'selection: Rail legal Move target', 'move: Confirm action'] };
 }
 
 await withPreview(options, async signal => {
@@ -86,6 +85,11 @@ await withPreview(options, async signal => {
       for (const profile of profiles) {
         for (let repetition = 1; repetition <= 3; repetition++) {
           const context = await browser.newContext(profile.options);
+          // Compare the same picker workload on every profile. Touch defaults
+          // to Radial, where the destination selector is intentionally hidden.
+          if (options.scene === 'battle') await context.addInitScript(() => {
+            (window as Window & { __tacticsGuruCombatControls?: string }).__tacticsGuruCombatControls = 'rail';
+          });
           const page = await context.newPage();
           page.setDefaultTimeout(18000);
           page.setDefaultNavigationTimeout(30000);
