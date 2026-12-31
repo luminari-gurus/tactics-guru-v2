@@ -14,6 +14,7 @@ import { classGearCatalog } from '../src/content/items';
 import { canonical } from '../src/domain/contentIdentity';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
 import { ACCOUNT_INVENTORY_KEYS } from '../src/persistence/accountStorage';
+import { dungeonAccountClosedKey } from '../src/persistence/dungeonEndReceipt';
 import { encodeAccountInventory } from '../src/domain/accountInventory';
 import { endTurn, battleTool, readSession,playCommand } from './helpers/battlePolicy';
 import { installRailControls } from './helpers/forceRailControls';
@@ -1762,6 +1763,53 @@ test('Guardian-first reward, map and encounter state survive claim and reload at
  await page.reload();await expectDungeonResumed(page);await checkMap();
  await expect(rewardPanel).toHaveCount(0);
  await expect(accessibleMap).toHaveAccessibleDescription(/Guardian · Goblins at row \d+, column \d+\. Cleared\./);
+});
+
+test('gear stash: a kept piece is taken, survives a reload and the end of the run, and is there for the next dungeon', async ({ page, isMobile }, info) => {
+ const activate = (control: Locator) => isMobile ? control.tap() : control.click();
+ const [stored, waiting] = ([['older-run', 'item:warding_charm'], ['ended-run', 'item:aiming_charm']] as const)
+  .map(([run, itemId]) => ({ instanceId: `${run}:floor:2:reward:1:loot`, itemId, rarity: 'rare' as const }));
+ const text = encodeAccountInventory({ dungeons: [], materials: [], gear: [stored] });
+ if (!text) throw Error('Invalid stash fixture');
+ // The second piece is still waiting in the key its dungeon left behind.
+ await page.addInitScript(({ key, text, closed, gear }) => {
+  if (sessionStorage.getItem('test:stash')) return;
+  sessionStorage.setItem('test:stash', '1'); localStorage.setItem(key, text); localStorage.setItem(closed, gear);
+ }, { key: ACCOUNT_INVENTORY_KEYS.primary, text, closed: dungeonAccountClosedKey('ended-run'), gear: JSON.stringify([waiting]) });
+ const take = page.getByRole('button', { name: 'Take Warding Charm from stash', exact: true });
+ const held = page.locator(`[data-instance-id="${stored.instanceId}"]`);
+ await page.goto('./');
+ await activate(page.getByRole('button', { name: 'New Game', exact: true }));
+ const first = (await acceptedDungeonSnapshot(page, null)).id;
+ await openDungeonInventory(page);
+ await expect(page.locator('[data-stash-id]')).toHaveCount(2);
+ expect(await page.evaluate(key => localStorage.getItem(key), dungeonAccountClosedKey('ended-run'))).toBe('1');
+ await expect(page.locator('#dungeon-inventory')).toContainText('Rare · Charm · +1 armor class');
+ const box = (await take.boundingBox())!;
+ expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+ await page.locator('#dungeon-inventory').screenshot({ path: info.outputPath('stash.png') });
+
+ await activate(take);
+ await expect(held).toBeVisible();
+ await expect(take).toHaveCount(0);
+ await page.reload(); await expectDungeonResumed(page); await openDungeonInventory(page);
+ await expect(held).toBeVisible();
+ await page.locator('#dungeon-inventory').screenshot({ path: info.outputPath('stash-held.png') });
+ await activate(held.getByRole('button', { name: 'Return Warding Charm to stash', exact: true }));
+ await activate(page.getByRole('button', { name: 'Confirm', exact: true }));
+ await expect(held).toHaveCount(0);
+ await activate(take);
+ await expect(held).toBeVisible();
+
+ await activate(page.getByRole('button', { name: 'End Run', exact: true }));
+ await activate(page.getByRole('dialog', { name: 'End Run?' }).getByRole('button', { name: 'End Run', exact: true }));
+ await expect(page.locator('#main-menu')).toBeVisible();
+ await activate(page.getByRole('button', { name: 'New Game', exact: true }));
+ await expect(page.locator('#dungeon-map')).toBeVisible();
+ expect((await dungeonSnapshot(page)).id).not.toBe(first);
+ await openDungeonInventory(page);
+ await activate(take);
+ await expect(held).toBeVisible();
 });
 
 test('overworld materials: inventory and codex are read-only and return focus to the launcher', async ({ page, isMobile }) => {

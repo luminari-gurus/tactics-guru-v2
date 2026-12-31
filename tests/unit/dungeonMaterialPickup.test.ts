@@ -1,7 +1,7 @@
 import { assert, describe, expect, it, vi } from 'vitest';
 import { DungeonSession, materialPickupFeedback } from '../../src/app/DungeonSession';
 import { victoryAutoCollectIntent } from '../../src/domain/dungeonAutoCollect';
-import { acceptDungeonBattle, currentFloor, DUNGEON_GATHERING, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, dungeonGatherNodes,
+import { acceptDungeonBattle, currentFloor, DUNGEON_GATHERING, DUNGEON_GEAR_RARITY, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, dungeonGatherNodes,
   dungeonMaterialSourcesHere, floorMap, readDungeon, settleDungeonMaterialPickup, stepDungeon, freshLocalDungeon,
   startDungeonBattle, type DungeonResult, type DungeonState } from '../../src/domain/dungeon';
 import { emptyAccountInventory, grantMaterials, materialQuantity } from '../../src/domain/accountInventory';
@@ -401,11 +401,12 @@ describe('gathering source boundaries', () => {
     expect(currentFloor(good(settleDungeonMaterialPickup(atPile, [pileClaim]))).nodes).toEqual(wonFloor.nodes);
   });
 
-  it('puts materials in a new dungeon only when the player has somewhere to keep them', async () => {
+  it('puts materials and gear rarity in a new dungeon only when the player has somewhere to keep them', async () => {
     for (const account of [createIsolatedAccountStorage(), null]) {
       const { owner } = session(freshLocalDungeon('before-new-game', 3), memory(), account);
       expect(await owner.replace(owner.inspect(), 'new-game', 4)).toBe(true);
       expect(owner.snapshot.gathering).toBe(account ? DUNGEON_GATHERING : undefined);
+      expect(owner.snapshot.gearRarity).toBe(account ? DUNGEON_GEAR_RARITY : undefined);
       expect(owner.snapshot.materialLoot).toBe(account ? DUNGEON_MATERIAL_LOOT : undefined);
     }
   });

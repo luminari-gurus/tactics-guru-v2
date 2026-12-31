@@ -80,6 +80,11 @@ ID. So the stash can never hold one piece twice.
 Common and Uncommon gear and all consumables end with the dungeon. The game
 sets no limit on the stash.
 
+The stash is listed under Owned items, and only when it holds something. New
+ordinary dungeons can use it when the player is signed out at the start, and
+taking gear needs a free place among the six. Found gear is always Common, so
+the stash stays empty until crafting (#893) can make better gear.
+
 ## Who finds materials
 
 A new ordinary dungeon holds materials and gathering nodes when the player is
