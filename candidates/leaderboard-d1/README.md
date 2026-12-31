@@ -29,7 +29,7 @@ leaves private routes at 404.
 | account/profile | GET, PATCH, DELETE | Read self, normalize and claim alias, scrub profile and mark deletion |
 | account/records | GET | Own best and recent finishes, independent of public-read flag |
 | account/attempts and account/attempts/recover | POST | Issue or retry by owner and key, recover without issuing |
-| account/attempts/:id | GET, PATCH | Ownership and retirement HTTP pending |
+| account/attempts/:id | GET, PATCH | Read owned attempt, abandon or replace it |
 | account/attempts/:id/finish | POST, GET | Submission and receipt HTTP pending |
 | healthz | GET | Pending |
 
@@ -61,7 +61,15 @@ deletion writes recheck revocation in SQL. Deletion retains the digest and
 records the marker in the same transaction. Do not enable creation against
 unreconciled accounts. A missing mapping could otherwise issue a different ID.
 
-Next, expose owned attempt lookup and retirement, then finish and polling for new jobs.
+Owned GET and PATCH resolve the verified player before parsing a retirement
+body. Missing and other players’ attempts both return 404. The finish deadline
+does not prevent lookup or retirement. PATCH accepts `abandoned` or `replaced`
+and returns the full issued fields with the committed status. A matching retry
+succeeds. A different retirement or a finished attempt returns 409. The D1
+batch checks revocation on both writes and the retry read, rejects pending
+work and clears its replay, checkpoint and lease while retaining receipt time.
+
+Next, expose finish submission and polling for new jobs.
 Separately prove real provider verification, account mapping and recovery,
 origin configuration, revocation and deletion reconciliation, concurrency,
 moderation and hosted staging. No workflow or deployment is configured here.
