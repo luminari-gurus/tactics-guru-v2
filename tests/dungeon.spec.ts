@@ -45,6 +45,126 @@ const savedFirstFloorSeed = 44;
 const savedFirstFloorTest = test.extend({ pinDungeonSeed: savedFirstFloorSeed - 1 });
 async function snapshot(page:Page):Promise<DungeonState>{return JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);}
 const boardReport=async(page:Page)=>JSON.parse((await page.locator('#game').getAttribute('data-battle-report'))!);
+
+test('Sky Below keeps a raised destination playable across zoom and lost artwork', async ({page, hasTouch}) => {
+  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
+  expect(entry.activeBattle?.mapId).toBe('map:forest_ruins');
+  const art = /\/(valley|arch|pine|ground)(-[\w-]+)?\.webp/;
+  const requests = new Set<string>();
+  page.on('request', r => { if (art.test(r.url())) requests.add(r.url()); });
+  const game = page.locator('#game');
+  await openSavedDungeon(page, entry);
+  await expect(game).toHaveAttribute('data-phase','player');
+  const original = await boardReport(page);
+  expect(requests.size).toBe(0);
+  await page.goto('./?game=dungeon&sky=still');
+  await expect(game).toHaveAttribute('data-phase','player');
+  await expect.poll(() => requests.size).toBe(4);
+  const study = await boardReport(page);
+  expect(study.tiles).toEqual(original.tiles);
+  expect(study.activeId).toBe(original.activeId);
+  expect(study.reachable).toEqual(original.reachable);
+  expect(study.surfaceCornerError).toBeLessThan(.01);
+  const destination = {x:3, y:8, elevation:1};
+  const clickDestination = async () => {
+    const {transform:t} = await boardReport(page);
+    const x = t.x - 200 * t.scale, y = t.y + 196 * t.scale;
+    if (hasTouch) await page.touchscreen.tap(x,y);
+    else await page.mouse.click(x,y);
+    await expect.poll(async () => (await boardReport(page)).selected).toEqual(destination);
+    await expect(page.locator('#battle-review')).toBeEnabled();
+  };
+  if (!hasTouch) {
+    await page.mouse.move(study.transform.x,study.transform.y);
+    await page.mouse.wheel(0,-90);
+    await expect.poll(async () => (await boardReport(page)).transform.scale).toBeGreaterThan(study.transform.scale);
+  }
+  await clickDestination();
+  await page.locator('#battle-cancel').click();
+  await page.route(art, route => route.abort());
+  await page.reload();
+  await expect(game).toHaveAttribute('data-phase','player');
+  await clickDestination();
+  await page.locator('#battle-review').click();
+  await expect.poll(async () => (await boardReport(page)).commandCount).toBe(original.commandCount+1);
+  await expect(game).toHaveAttribute('data-phase','player');
+  const moved = (await boardReport(page)).units.find((u:{id:number}) => u.id === study.activeId);
+  expect(moved.tile).toEqual(destination);
+  expect(moved.anchorError).toBeLessThan(.01);
+});
+
+test('Sky Below weather can be stilled independently and honours live reduced motion', async ({page}) => {
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
+  await openSavedDungeon(page,entry,'./?game=dungeon&sky=1');
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const control = page.locator('#battle-weather');
+  await page.locator('#battle-overflow > summary').click();
+  await expect(control).toHaveAttribute('aria-pressed','true');
+  await control.click();
+  await expect(control).toHaveAttribute('aria-pressed','false');
+  await control.click();
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(control).toBeDisabled();
+  await expect(control).toHaveAttribute('aria-pressed','false');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await expect(control).toBeEnabled();
+  await expect(control).toHaveAttribute('aria-pressed','true');
+  expect((await boardReport(page)).commandCount).toBe(0);
+});
+
+test('Sky Below previews High Shot, withdraws and moves before a legal attack', async ({page,hasTouch}) => {
+  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
+  await openSavedDungeon(page,entry,'./?game=dungeon&sky=1');
+  const game = page.locator('#game');
+  await expect(game).toHaveAttribute('data-phase','player');
+  const picker = page.locator('#battle-target');
+  const confirm = page.locator('#battle-review');
+  const shot = page.locator('.battle-actions [data-action="ability:high_shot"]');
+  const press = (control: Locator) => hasTouch ? control.tap() : control.press('Enter');
+  await expect(page.locator('#battle-board-caption')).toContainText('Ticks');
+  await press(shot);
+  await expect(page.locator('#battle-board-caption')).toContainText('unavailable');
+  await picker.selectOption('8,5');
+  await expect(confirm).toBeDisabled();
+  await expect(page.locator('#battle-preview')).toContainText(/range/i);
+  await press(page.locator('#battle-cancel'));
+  expect((await boardReport(page)).targets).toEqual([]);
+  expect((await boardReport(page)).commandCount).toBe(0);
+  await press(page.locator('#battle-move'));
+  await picker.selectOption('5,7');
+  await press(confirm);
+  await expect.poll(async () => (await boardReport(page)).commandCount).toBe(1);
+  await expect(game).toHaveAttribute('data-phase','player');
+  await press(shot);
+  await picker.selectOption('8,5');
+  await expect(page.locator('#battle-preview')).toContainText(/Hit .*%/);
+  await expect(confirm).toBeEnabled();
+  const ranger = async () => (await boardReport(page)).units.find((u:{unitId:string}) => u.unitId === 'ranger');
+  const idle = await ranger();
+  await press(confirm);
+  await expect.poll(async () => (await boardReport(page)).commandCount).toBeGreaterThanOrEqual(2);
+  await expect(game).toHaveAttribute('data-phase','player');
+  expect(await ranger()).toMatchObject({assetId:idle.assetId, tile:idle.tile, origin:idle.origin, display:idle.display});
+  expect((await ranger()).anchorError).toBeLessThan(.01);
+});
+
+dungeonTest('Sky Below lets the player inspect and dismiss a radial order', async ({page,hasTouch}) => {
+  await page.addInitScript(key => localStorage.setItem(key,'radial'), COMBAT_CONTROLS_KEY);
+  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
+  await openSavedDungeon(page,entry,'./?game=dungeon&sky=still');
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const {transform:t} = await boardReport(page);
+  const x = t.x - 200*t.scale, y = t.y + 196*t.scale;
+  if (hasTouch) await page.touchscreen.tap(x,y);
+  else await page.mouse.click(x,y);
+  const hub = page.locator('#battle-radial-hub');
+  await expect(hub).toBeVisible();
+  if (hasTouch) await hub.tap();
+  else await page.keyboard.press('Escape');
+  await expect(hub).toBeHidden();
+  expect((await boardReport(page)).commandCount).toBe(0);
+});
 /** Observe the actual winning boundary before the natural timer, without holding or replacing it. */
 async function observeDungeonReturn(page:Page) {
  await page.evaluate(()=>{
