@@ -2,14 +2,14 @@ import type { ContentCatalog } from '../content/types';
 import type { BattleEvent } from '../domain/types';
 
 export const BATTLE_CUES = {
-  move: { key:'battle-move', url:'/audio/battle/move.mp3', durationMs:120 },
-  miss: { key:'battle-miss', url:'/audio/battle/miss.mp3', durationMs:140 },
-  hit: { key:'battle-hit', url:'/audio/battle/hit.mp3', durationMs:120 },
-  critical: { key:'battle-critical', url:'/audio/battle/critical.mp3', durationMs:220 },
-  magic: { key:'battle-magic', url:'/audio/battle/magic.mp3', durationMs:260 },
-  'unit-defeat': { key:'battle-unit-defeat', url:'/audio/battle/unit-defeat.mp3', durationMs:240 },
-  victory: { key:'battle-victory', url:'/audio/battle/victory.mp3', durationMs:420 },
-  loss: { key:'battle-loss', url:'/audio/battle/loss.mp3', durationMs:420 },
+  move: { key:'battle-move', url:'/audio/battle/move.mp3', durationMs:168 },
+  miss: { key:'battle-miss', url:'/audio/battle/miss.mp3', durationMs:180 },
+  hit: { key:'battle-hit', url:'/audio/battle/hit.mp3', durationMs:185 },
+  critical: { key:'battle-critical', url:'/audio/battle/critical.mp3', durationMs:272 },
+  magic: { key:'battle-magic', url:'/audio/battle/magic.mp3', durationMs:296 },
+  'unit-defeat': { key:'battle-unit-defeat', url:'/audio/battle/unit-defeat.mp3', durationMs:294 },
+  victory: { key:'battle-victory', url:'/audio/battle/victory.mp3', durationMs:495 },
+  loss: { key:'battle-loss', url:'/audio/battle/loss.mp3', durationMs:495 },
 } as const;
 export type BattleCue = keyof typeof BATTLE_CUES;
 export const MAX_BATCH_CUES = 4;
