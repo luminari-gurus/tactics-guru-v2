@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,12 +9,13 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { rankedIdPattern } from '../../src/domain/rankedDungeonAdmission.ts';
 import { isPersonalDungeonRecords } from '../../src/domain/rankedDungeonStandings.ts';
-import { productionFeatBoard } from '../../src/domain/rankedDungeonVersions.ts';
+import { productionFeatBoard, rankedDungeonV2 } from '../../src/domain/rankedDungeonVersions.ts';
 import { createLeaderboardApi } from '../../src/server/leaderboard/api.ts';
 import { IdentityProviderUnavailable } from '../../src/server/leaderboard/session.ts';
 import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
-import { deleteProfile, setAlias } from './lifecycle.mjs';
-import { fixture } from './dispatchFixture.mjs';
+import { deleteProfile, retireAttempt, setAlias } from './lifecycle.mjs';
+import { accountFixture, publish } from './accountFixture.mjs';
+import { getAttempt, startAttempt } from './issuance.mjs';
 
 const { buildSync } = createRequire(join(process.env.MF_ROOT, 'package.json'))('esbuild');
 const origin = 'https://game.invalid';
@@ -37,7 +38,8 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
   const file = join(dir, 'reference.sqlite');
   const store = new LeaderboardStore(file);
   const sql = new DatabaseSync(file);
-  const server = createLeaderboardApi(store, { origins: new Set([origin]), verifySession });
+  const options = { origins: new Set([origin]), verifySession };
+  const server = createLeaderboardApi(store, options);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
@@ -48,7 +50,7 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
   });
 
   // No verifier or credentials in the default public Worker.
-  const script = buildSync({ stdin: { resolveDir: import.meta.dirname, contents: `
+  const script = () => buildSync({ stdin: { resolveDir: import.meta.dirname, contents: `
     import { accountWorker } from './accountWorker.mjs';
     import { IdentityProviderUnavailable } from '../../src/server/leaderboard/session.ts';
     const sessions = ${JSON.stringify(sessions)};
@@ -57,13 +59,12 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
       if (token === 'malformed') return { ...sessions.alice, issuer: 'http://bad.invalid/auth/v1' };
       if (token === 'expired') return { ...sessions.alice, expiresAt: 1 };
       return Object.hasOwn(sessions, token) ? sessions[token] : undefined;
-    });` }, bundle: true, write: false, format: 'esm' }).outputFiles[0].text;
-  const f = await fixture(t, null, { script, bindings: { ORIGINS: [origin] } });
-  const migration = await readFile(new URL('./0009-accounts.sql', import.meta.url), 'utf8');
-  await f.db.batch(migration.split(/;(?=\s*$)/m).filter(s => s.trim()).map(s => f.db.prepare(s)));
+    }, ${JSON.stringify(options.admissions)});` }, bundle: true, write: false, format: 'esm' }).outputFiles[0].text;
+  const runtime = { script: script(), bindings: { ORIGINS: [origin] } };
+  const f = await accountFixture(t, runtime);
 
   const ids = new Map();
-  let count = 0;
+  let count = 0, referenceStart;
   async function compare(route, method, status, token = 'alice', body, extra = {}) {
     const headers = { Origin: origin, ...token && { Authorization: 'Bearer ' + token },
       ...body !== undefined && { 'Content-Type': 'application/json' }, ...extra };
@@ -88,6 +89,14 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
         ids.set(node.id, actual.id);
       }
       node.id = ids.get(node.id);
+    }
+    if (node.runId) {
+      // Each backend generates its own random ID, seed and issuance time.
+      assert.deepEqual(node, store.getAttempt(retained, node.runId));
+      assert.deepEqual(actual, await getAttempt(f.db, { trustedPlayerId: retained }, actual.runId));
+      referenceStart ??= { ...node };
+      assert.deepEqual(node, { ...referenceStart, status: actual.status });
+      for (const field of ['runId', 'seed', 'createdAt']) node[field] = actual[field];
     }
     assert.deepEqual(actual, node);
     if (route === 'records' && status === 200) assert.ok(isPersonalDungeonRecords(actual));
@@ -137,32 +146,70 @@ test('fictional verified account HTTP matches Node across sign-out and deletion'
   await compare('profile', 'GET', 200, 'bob', undefined, { 'X-Player-Id': a.id });
   // Seed a new pending receipt only for Alice. No private fixture endpoint.
   const runId = randomUUID();
-  const board = productionFeatBoard;
-  store.publishRuleset({ ...board, opensAt: 0, closesAt: 6000, finishBy: 6500 });
-  await f.db.prepare('INSERT INTO rulesets (id, opens_at, scoring_version) VALUES (?, 0, ?)')
-    .bind(board.id, board.scoringVersion).run();
+  const board = { ...rankedDungeonV2, opensAt: 0, closesAt: 6000, finishBy: 6500 };
+  store.publishRuleset(board);
+  await publish(f.db, board);
   const insert = `INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at, run_alias)
     VALUES (?, ?, 'start', ?, 1, 'open', 1000, 'Robin')`;
   const owner = store.getPlayer(alice.issuer, alice.subject).id;
   sql.prepare(insert).run(runId, owner, board.id);
   await f.db.prepare(insert).bind(runId, a.id, board.id).run();
+  const body = '{"startKey":"start"}';
+  for (const route of ['attempts', 'attempts/recover']) {
+    await compare(route, 'OPTIONS', 204, null, undefined, {
+      'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization, content-type' });
+    await compare(route, 'OPTIONS', 403, null, undefined, {
+      'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-player-id' });
+    await compare(route, 'GET', 405);
+    await compare(route, 'POST', 401, null, body);
+    await compare(route, 'POST', 410, 'gone', body);
+    await compare(route, 'POST', 415, 'alice', body, { 'Content-Type': 'text/plain' });
+    await compare(route, 'POST', 413, 'alice', 'é'.repeat(513));
+    await compare(route, 'POST', 400, 'alice', JSON.stringify({ startKey: 'start', playerId: b.id }));
+    await compare(route, 'POST', 400, 'alice', '{"startKey":"a b"}');
+    assert.equal((await compare(route, 'POST', 409, 'alice', body)).error, 'attemptExpired');
+  }
+  await compare('attempts/recover', 'POST', 404, 'bob', body, { 'X-Player-Id': a.id });
+  assert.equal((await compare('attempts', 'POST', 409, 'bob', body)).error, 'aliasRequired');
+  assert.equal((await compare('attempts', 'POST', 409, 'retained', body)).error, 'admissionsClosed');
   store.finishes.enqueue(owner, runId, '{}', undefined, 6400);
   await f.db.prepare(`INSERT INTO ranked_finish_jobs (run_id, status, received_at, replay)
     VALUES (?, 'pending', 6400, '{}')`).bind(runId).run();
   assert.equal((await compare('records', 'GET', 200, 'bob', undefined, { 'X-Player-Id': a.id })).recent.length, 0);
   await compare('session', 'DELETE', 204);
   await compare('session', 'DELETE', 204, 'refreshed');
+  options.admissions = 'open';
+  runtime.script = script();
   await f.restart();
+  await compare('attempts', 'POST', 401, 'refreshed', body);
+  assert.equal((await compare('attempts', 'POST', 409, 'retained', body)).error, 'noOpenRuleset');
+  const live = { ...productionFeatBoard, opensAt: 7000, closesAt: Date.now() + 60000, finishBy: Date.now() + 120000 };
+  store.publishRuleset(live);
+  await publish(f.db, live);
+  const issued = await compare('attempts', 'POST', 200, 'retained', body);
+  assert.deepEqual(issued.ruleset, live);
+  assert.deepEqual(await compare('attempts/recover', 'POST', 200, 'retained', body), issued);
   await compare('session', 'POST', 401, 'refreshed');
   await compare('profile', 'GET', 200, 'other');
   await compare('profile', 'GET', 200, 'next');
-  // Simulate revocation between resolution and either mutation.
+  // Simulate revocation between resolution and mutation.
   const trusted = { trustedPlayerId: a.id };
+  assert.equal(await startAttempt(f.db, trusted, 'revoked', { admit: true, session: alice }), undefined);
   assert.equal(await setAlias(f.db, trusted, 'Wrong', Date.now(), alice), null);
   assert.equal(await deleteProfile(f.db, trusted, Date.now(), alice), undefined);
   assert.equal((await compare('records', 'GET', 200, 'next')).recent[0].runId, runId);
   await compare('profile', 'DELETE', 204, 'next');
+  options.admissions = 'closed';
+  runtime.script = script();
   await f.restart();
+  await compare('attempts/recover', 'POST', 410, 'next', body);
+  assert.deepEqual(await compare('attempts', 'POST', 200, 'retained', body), issued);
+  assert.deepEqual(await compare('attempts/recover', 'POST', 200, 'retained', body), issued);
+  store.retireAttempt(retained, referenceStart.runId, 'replaced');
+  await retireAttempt(f.db, { trustedPlayerId: retained }, issued.runId, 'replaced');
+  for (const route of ['attempts', 'attempts/recover']) {
+    assert.deepEqual(await compare(route, 'POST', 200, 'retained', body), { ...issued, status: 'replaced' });
+  }
   await compare('profile', 'DELETE', 204, 'next');
   await compare('session', 'POST', 410, 'next');
   await compare('records', 'GET', 410, 'next');

@@ -30,7 +30,7 @@ export const revoked = 'SELECT 1 FROM revoked_provider_sessions WHERE issuer = ?
 
 // HTTP writes recheck revocation in the same statement or deletion batch.
 // Existing internal callers have no provider session or account migration.
-function guard(session) {
+export function sessionGuard(session) {
   return session ? { sql: ` AND NOT EXISTS (${revoked})`, args: [session.issuer, session.sessionId] }
     : { sql: '', args: [] };
 }
@@ -41,7 +41,7 @@ export async function setAlias(db, { trustedPlayerId }, input, now = Date.now(),
   const normalized = normalizeAlias(input);
   if (typeof normalized === 'string') return normalized;
   const { alias, key } = normalized;
-  const check = guard(session);
+  const check = sessionGuard(session);
   return db.prepare(`UPDATE player_profiles SET alias = ?
     WHERE id = ? AND deleted_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM player_profiles WHERE alias = ? COLLATE NOCASE AND id <> ?)
@@ -73,7 +73,7 @@ export async function retireAttempt(db, { trustedPlayerId }, runId, status) {
 // Project only the deletion effects represented in the local read tables.
 // Guard dependent writes before marking the profile so repeats are read-only.
 export async function deleteProfile(db, { trustedPlayerId }, now = Date.now(), session) {
-  const check = guard(session);
+  const check = sessionGuard(session);
   const active = 'SELECT id FROM player_profiles WHERE id = ? AND deleted_at IS NULL' + check.sql;
   const [, , , profile] = await db.batch([
     db.prepare(`UPDATE ranked_attempts SET run_alias = NULL,

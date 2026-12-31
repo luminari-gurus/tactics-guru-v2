@@ -1,3 +1,5 @@
+import { sessionGuard } from './lifecycle.mjs';
+
 // Internal storage only. The caller resolves the player and admission decision.
 export const issuedAttempts = `SELECT a.run_id AS runId, a.player_id AS playerId, a.seed,
     a.ruleset_id AS rulesetId, a.status, a.created_at AS createdAt,
@@ -37,11 +39,12 @@ export function validStartKey(key) {
   return typeof key === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(key);
 }
 
-export async function startAttempt(db, player, key, { admit, now = Date.now(), generate = identity }) {
+export async function startAttempt(db, player, key, { admit, now = Date.now(), generate = identity, session }) {
   if (!validStartKey(key)) throw new TypeError('Invalid start request key');
   if (admit !== true) return getAttemptByStartKey(db, player, key);
   const { trustedPlayerId } = player;
   const { runId, seed } = generate();
+  const guard = sessionGuard(session);
   // Only a fully published window can issue. A successor cuts admission short
   // without changing the predecessor's stored closesAt or finishBy.
   const [, result] = await db.batch([
@@ -51,10 +54,10 @@ export async function startAttempt(db, player, key, { admit, now = Date.now(), g
       FROM player_profiles p CROSS JOIN rulesets r
       LEFT JOIN ranked_admission_rollovers link ON link.predecessor_id = r.id
       LEFT JOIN rulesets successor ON successor.id = link.successor_id
-      WHERE p.id = ? AND p.deleted_at IS NULL AND p.alias IS NOT NULL
+      WHERE p.id = ? AND p.deleted_at IS NULL AND p.alias IS NOT NULL${guard.sql}
         AND r.closes_at IS NOT NULL AND r.opens_at <= ? AND ? < COALESCE(successor.opens_at, r.closes_at)
       ON CONFLICT(player_id, start_key) DO NOTHING`)
-      .bind(runId, key, seed, now, trustedPlayerId, now, now),
+      .bind(runId, key, seed, now, trustedPlayerId, ...guard.args, now, now),
     byKey(db, trustedPlayerId, key),
   ]);
   return stored(result.results[0]);
