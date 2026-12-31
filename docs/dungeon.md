@@ -102,6 +102,10 @@ Each hero can wear one weapon, one armor and one charm (#173). An equipment drop
 
 Putting on Traveling Garb does not heal. Taking it off can lower current HP. A hero's saved `maxHp` includes the bonus, and the save reader checks it against the worn equipment. Changing `classGearCatalog` needs a new class gear version. Dungeons started before class gear, feat dungeons and ranked dungeons drop only the original items.
 
+### Class stats
+
+In new local dungeons, heroes gain accuracy and Will as they level (#185). [Class stat progression](class-stat-progression.md) has the table and its sources. Dungeons started before this feature, feat dungeons, ranked dungeons and the tutorial keep level 1 accuracy and Will.
+
 ### Guardian blessings
 
 Each guardian beaten in a new local dungeon lets the party take one blessing (#174). It costs one consumable, or one piece of equipment nobody is wearing. The offer stays open between fights until it is used.

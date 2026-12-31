@@ -2,7 +2,7 @@ import { HERO_PROGRESSION } from '../content/progression';
 import { dungeonIdentity, previousDungeonIdentity } from '../content/dungeon';
 import { previousItemCatalog } from '../content/items';
 import { canonical, hashCanonical, hashJson } from './contentIdentity';
-import { DUNGEON_GATHERING, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, SURVIVOR_VICTORY_RECOVERY, localDungeonRules, readDungeon, type DungeonResult, type DungeonState } from './dungeon';
+import { DUNGEON_GATHERING, DUNGEON_GEAR_RARITY, DUNGEON_MATERIAL_LOOT, DUNGEON_VICTORY_RECOVERY, SURVIVOR_VICTORY_RECOVERY, localDungeonRules, readDungeon, type DungeonResult, type DungeonState } from './dungeon';
 import { reveal, WALL_SIGHT_VERSION } from './exploration';
 import { hasShape, isDenseArray } from './validation';
 export const DUNGEON_SAVE_MAX_BYTES = 1024 * 1024;
@@ -21,7 +21,7 @@ const VICTORY_RECOVERY_SAVE_FORMAT = 20;
 export const MATERIAL_LOOT_SAVE_FORMAT = 21;
 /** Format 21 plus gathering nodes on every floor (#890). */
 export const GATHERING_SAVE_FORMAT = 22;
-/** Format 20 plus rules that only local dungeons use. The identity names each rule in the payload. Format 23 is never admitted. */
+/** Format 20 plus rules that only local dungeons use, with or without materials and gear rarity. The identity names each rule in the payload. Format 23 is never admitted. */
 export const LOCAL_RULES_SAVE_FORMAT = 24;
 export const hasWallSight = (state: DungeonState) => state.floors.some(floor => floor.exploration.sightVersion !== undefined);
 export const hasGroundLoot = (state: DungeonState) => state.floors.some(floor => floor.loot !== undefined);
@@ -35,7 +35,9 @@ const recoveryIdentities = {
   [SURVIVOR_VICTORY_RECOVERY]: hashJson({ dungeon: GROUND_LOOT_IDENTITY, victoryRecovery: SURVIVOR_VICTORY_RECOVERY }),
   [DUNGEON_VICTORY_RECOVERY]: hashJson({ dungeon: GROUND_LOOT_IDENTITY, victoryRecovery: DUNGEON_VICTORY_RECOVERY }),
 };
-const localRulesIdentity = (rules: object) => hashJson({ dungeon: recoveryIdentities[DUNGEON_VICTORY_RECOVERY], rules });
+const localRulesIdentity = (rules: object, s: DungeonState) => hashJson({ dungeon: recoveryIdentities[DUNGEON_VICTORY_RECOVERY], rules,
+  ...(s.materialLoot && { materialLoot: DUNGEON_MATERIAL_LOOT }), ...(s.gathering && { gathering: DUNGEON_GATHERING }),
+  ...(s.gearRarity && { gearRarity: DUNGEON_GEAR_RARITY }) });
 /** Ranked v3 has crafting without victory recovery, so its material identities chain on ground loot directly. */
 const NO_RECOVERY = 'none';
 type CraftingRecovery = keyof typeof recoveryIdentities | typeof NO_RECOVERY;
@@ -63,11 +65,11 @@ export function encodeDungeonWithState(input: unknown): { ok: true; text: string
   const checked = readDungeon(input);
   if (!checked.ok) return checked;
   const { state } = checked;
-  // F23 is not an admitted local slot format; never strip the rating into F22.
-  if (state.gearRarity !== undefined) return { ok: false, reason: 'incompatible' };
   const draughts = state.activeBattle?.draughts;
   const groundLoot = hasGroundLoot(state);
   const rules = localDungeonRules(state);
+  // F23 is not an admitted local slot format; never strip the rating into F22.
+  if (state.gearRarity !== undefined && !rules) return { ok: false, reason: 'incompatible' };
   const format = rules ? LOCAL_RULES_SAVE_FORMAT
     : state.gathering ? GATHERING_SAVE_FORMAT
     : state.materialLoot ? MATERIAL_LOOT_SAVE_FORMAT
@@ -77,7 +79,7 @@ export function encodeDungeonWithState(input: unknown): { ok: true; text: string
     : state.stats ? (hasWallSight(state) ? WALL_SIGHT_STATS_SAVE_FORMAT : STATS_DUNGEON_SAVE_FORMAT)
     : hasWallSight(state) ? (draughts ? WALL_SIGHT_DRAUGHT_SAVE_FORMAT : WALL_SIGHT_DUNGEON_SAVE_FORMAT)
     : draughts ? DRAUGHT_DUNGEON_SAVE_FORMAT : DUNGEON_SAVE_FORMAT;
-  const identity = rules ? localRulesIdentity(rules)
+  const identity = rules ? localRulesIdentity(rules, state)
     : state.gathering ? dungeonGatheringSaveIdentity(state.victoryRecovery)
     : state.materialLoot ? materialLootIdentities[state.victoryRecovery ?? NO_RECOVERY]
     : state.victoryRecovery ? recoveryIdentities[state.victoryRecovery]
@@ -143,7 +145,7 @@ export function decodeDungeon(text: string): DungeonResult {
       const { digest, ...body } = input;
       // The rule versions come from the payload's own fields, so check them before trusting any value in it.
       const rules = input.payload !== null && typeof input.payload === 'object' ? localDungeonRules(input.payload as DungeonState) : null;
-      if (input.kind !== 'tactics-guru:dungeon' || !rules || input.identity !== localRulesIdentity(rules)) return { ok: false, reason: 'incompatible' };
+      if (input.kind !== 'tactics-guru:dungeon' || !rules || input.identity !== localRulesIdentity(rules, input.payload as DungeonState)) return { ok: false, reason: 'incompatible' };
       if (digest !== hashJson(body)) return { ok: false, reason: 'digest' };
       const read = readDungeon(input.payload);
       return read.ok && read.state.stats && (input.payload as { stats: { version: unknown } }).stats.version !== 2

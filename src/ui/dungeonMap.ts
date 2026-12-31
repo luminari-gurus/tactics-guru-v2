@@ -35,12 +35,17 @@ export function dungeonEncounterLabel(s: DungeonState, slot: number): string {
   return `Guardian · ${rosterName(leader.unitId)}`;
 }
 
-export function dungeonCellMarker(stair: '' | '↑' | '↓', encounter: EncounterKind | 'cleared' | undefined, hasLoot: boolean, site?: ExplorationSite['status']): string {
+/** A gathering node the party has seen. It never shares its cell with a site, stair or encounter. */
+interface SeenNode { readonly cell: number; readonly status: 'node' | 'gathered'; readonly materials: LootContent['materials'] }
+const GROUND_LABELS: Record<(ExplorationSite | SeenNode)['status'], string> = { ...SITE_LABELS, node: 'Gathering node', gathered: 'Emptied gathering node' };
+
+export function dungeonCellMarker(stair: '' | '↑' | '↓', encounter: EncounterKind | 'cleared' | undefined, hasLoot: boolean, site?: (ExplorationSite | SeenNode)['status']): string {
   if (encounter && encounter !== 'cleared') return encounterKinds[encounter][0];
   if (stair) return stair;
   if (site === 'armed') return '▲';
   if (hasLoot) return '◆';
   if (site === 'open') return '■';
+  if (site === 'node') return '✿';
   return encounter === 'cleared' || site ? '✓' : '';
 }
 
@@ -50,9 +55,9 @@ export interface StepWarning { readonly title: string; readonly message: string 
 const WASD_PREFERENCE_KEY = 'tactics-guru:dungeon-wasd';
 const lanternBands = ['source', 'near', 'rim'] as const;
 
-type LootContent = { readonly cell: number; readonly itemId: ItemId; readonly remaining: 0 | 1;
+type LootContent = { readonly cell: number; readonly itemId?: ItemId; readonly remaining?: 0 | 1;
   readonly materials?: readonly { readonly materialId: MaterialId; readonly remaining: number }[] };
-const hasContents = (loot: LootContent) => loot.remaining > 0 || !!loot.materials?.some(pile => pile.remaining > 0);
+const hasContents = (loot: LootContent) => !!loot.remaining || !!loot.materials?.some(pile => pile.remaining > 0);
 
 /** Presentation groups contents without changing encounter reward identities or pickup order. */
 export function dungeonLootPiles(floor: DungeonFloor & { readonly loot?: readonly LootContent[] }): Map<number, readonly LootContent[]> {
@@ -69,7 +74,7 @@ export function dungeonLootPiles(floor: DungeonFloor & { readonly loot?: readonl
 export function dungeonLootContents(contents: readonly LootContent[]): string {
   const quantities = new Map<ItemId, number>(), materials = new Map<MaterialId, number>();
   for (const loot of contents) {
-    if (loot.remaining) quantities.set(loot.itemId, (quantities.get(loot.itemId) ?? 0) + loot.remaining);
+    if (loot.itemId && loot.remaining) quantities.set(loot.itemId, (quantities.get(loot.itemId) ?? 0) + loot.remaining);
     for (const pile of loot.materials ?? []) if (pile.remaining) materials.set(pile.materialId, (materials.get(pile.materialId) ?? 0) + pile.remaining);
   }
   return [...[...quantities].sort(([a], [b]) => a.localeCompare(b)).map(([itemId, quantity]) => `${classGearCatalog[itemId].label} ×${quantity}`),
@@ -157,7 +162,6 @@ export class DungeonMap {
     this.adjacentEncounters.setAttribute('aria-label', 'Adjacent encounters');
     this.adjacentEncounters.hidden = true;
     this.lootGuide.className = 'dungeon-loot-guide';
-    this.lootGuide.textContent = '◆ Loot · Step onto it to collect what fits.';
     this.lootGuide.hidden = true;
     this.lootHere.className = 'dungeon-loot-here';
     this.lootHere.hidden = true;
@@ -392,15 +396,19 @@ export class DungeonMap {
     for (const [cell, contents] of shownLoot) {
       markerDescriptions.push(`Loot at ${location(cell)}: ${dungeonLootContents(contents)}.${cell === f.position ? ' Beneath the party.' : ''}`);
     }
-    const sites = new Map(discoveredSites(f).map(site => [site.cell, site]));
-    for (const [cell, site] of sites) markerDescriptions.push(`${SITE_LABELS[site.status]} at ${location(cell)}.`);
+    const nodes = (f.nodes ?? []).filter(node => revealed.has(node.cell)).map((node): SeenNode => ({ ...node, status: hasContents(node) ? 'node' : 'gathered' }));
+    const sites = new Map<number, ExplorationSite | SeenNode>([...discoveredSites(f), ...nodes].map(site => [site.cell, site]));
+    for (const [cell, site] of sites) markerDescriptions.push(`${GROUND_LABELS[site.status]} at ${location(cell)}${site.status === 'node' ? `: ${dungeonLootContents([site])}` : ''}.`);
     if (showDownstairs) markerDescriptions.push(`Downstairs at ${location(f.descriptor.downstairs)}.`);
     const description = markerDescriptions.join(' ') || 'No visible encounters, loot or discovered stairs.';
     if (this.markerDescription.textContent !== description) this.markerDescription.textContent = description;
     const siteHere = sites.get(f.position);
-    const cacheHere = siteHere?.kind === 'cache' && siteHere.status === 'open' ? [{ ...siteHere, remaining: 1 } as const] : [];
-    const beneathParty = cacheHere.length ? [...piles.get(f.position) ?? [], ...cacheHere] : piles.get(f.position);
-    this.lootGuide.toggleAttribute('hidden', shownLoot.size === 0 || !!beneathParty || !!this.lootStatus.textContent);
+    const groundHere: readonly LootContent[] = siteHere?.status === 'open' ? [{ ...siteHere, remaining: 1 }] : siteHere?.status === 'node' ? [siteHere] : [];
+    const beneathParty = groundHere.length ? [...piles.get(f.position) ?? [], ...groundHere] : piles.get(f.position);
+    const collectable = [...shownLoot.size ? ['◆ Loot'] : [], ...nodes.some(node => node.status === 'node') ? [`✿ ${GROUND_LABELS.node}`] : []];
+    const guide = `${collectable.join(' · ')} · Step onto it to collect what fits.`;
+    if (this.lootGuide.textContent !== guide) this.lootGuide.textContent = guide;
+    this.lootGuide.toggleAttribute('hidden', !collectable.length || !!beneathParty || !!this.lootStatus.textContent);
     this.lootHere.toggleAttribute('hidden', !beneathParty);
     const contentsHere = beneathParty ? `Loot here: ${dungeonLootContents(beneathParty)}. Items stay on the ground until they fit in your inventory.` : '';
     if (this.lootHere.textContent !== contentsHere) this.lootHere.textContent = contentsHere;

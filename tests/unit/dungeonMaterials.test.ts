@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { syntheticPartyDom } from '../helpers/syntheticPartyDom';
 import { MATERIAL_CATALOG } from '../../src/content/craftingMaterials';
 import { BIOMES } from '../../src/map/biomes';
-import { createIsolatedAccountStorage, type AccountLoad } from '../../src/persistence/accountStorage';
+import { ACCOUNT_INVENTORY_KEYS, createIsolatedAccountStorage, createLocalAccountStorage, type AccountLoad } from '../../src/persistence/accountStorage';
 import { BattleDialogs } from '../../src/ui/dialogs';
 import { showMaterials } from '../../src/ui/dungeonMaterials';
 
@@ -44,7 +44,7 @@ it('shows every capped stack under its origin without writing or losing textual 
   const materials = Object.values(MATERIAL_CATALOG).map(({id, stackMax}) => ({ materialId:id, quantity:stackMax }))
     .sort((a, b) => a.materialId < b.materialId ? -1 : 1);
   const isolated = createIsolatedAccountStorage({
-    materials, pickups: [{ key: 'fixture:codex', accepted: [materials[0]] }],
+    materials, dungeons: [{ id: 'codex', taken: { 'floor:1:node:0': [1] } }],
   });
   const before = isolated.inspectBytes();
   await open(isolated.storage);
@@ -63,10 +63,11 @@ it('shows every capped stack under its origin without writing or losing textual 
 
 it('does not present a missing profile, rejected load or corrupt save as an empty account', async () => {
   const { body, open, view } = setup();
-  for (const storage of [null, { load: async () => { throw Error(); } },
-    { load: async () => ({ ok: false, reason: 'recoveryRequired' } as const) }]) {
+  const { storage: isolated } = createIsolatedAccountStorage();
+  for (const storage of [null, { ...isolated, load: async () => { throw Error(); } },
+    { ...isolated, load: async () => ({ ok: false, reason: 'recoveryRequired' } as const) }]) {
     await open(storage);
-    expect(body.textContent).toMatch(/not available yet|unavailable|need recovery/);
+    expect(body.textContent).toMatch(/not available yet|unavailable|cannot be read/);
     view('Codex');
     expect(body.textContent).toContain('Unknown');
     expect(body.textContent).not.toContain('Not owned');
@@ -77,11 +78,45 @@ it('does not present a missing profile, rejected load or corrupt save as an empt
 it('ignores a late load after dismissal and reopening with another inventory', async () => {
   const { body, open, dialogs } = setup();
   let finish!: (value: AccountLoad) => void;
-  const pending = open({ load: () => new Promise(resolve => { finish = resolve; }) });
+  const pending = open({ ...createIsolatedAccountStorage().storage, load: () => new Promise(resolve => { finish = resolve; }) });
   dialogs.dismiss();
   await open(createIsolatedAccountStorage().storage);
-  finish({ ok: true, from: 'profile', inventory: { pickups: [], materials: [{ materialId: 'material:arcane-dust', quantity: 12 }] } });
+  finish({ ok: true, from: 'profile', inventory: { dungeons: [], materials: [{ materialId: 'material:arcane-dust', quantity: 12 }] } });
   await pending;
   expect(body.textContent).toContain('No materials owned yet.');
   expect(body.textContent).not.toContain('Arcane Dust');
+});
+
+const damaged = (primary: string, backup?: string) => {
+  const slots = new Map([[ACCOUNT_INVENTORY_KEYS.primary as string, primary], ...backup === undefined ? [] : [[ACCOUNT_INVENTORY_KEYS.backup, backup] as const]]);
+  return { slots, storage: createLocalAccountStorage(() => ({ getItem: key => slots.get(key) ?? null,
+    setItem: (key, text) => { slots.set(key, text); }, removeItem: key => { slots.delete(key); } }), async work => work()) };
+};
+const settled = () => new Promise(resolve => setTimeout(resolve));
+
+it('restores the previous copy of a damaged save when asked', async () => {
+  const { body, open, view } = setup(), good = createIsolatedAccountStorage({ dungeons: [], materials: [{ materialId: 'material:arcane-dust', quantity: 12 }] });
+  const backup = good.inspectBytes().get(ACCOUNT_INVENTORY_KEYS.primary)!, { slots, storage } = damaged('broken', backup);
+  await open(storage);
+  expect(body.textContent).toContain('The most recent pickup may be missing');
+  expect(slots.get(ACCOUNT_INVENTORY_KEYS.primary)).toBe('broken');
+  view('Restore the previous copy');
+  await settled();
+  expect(slots.get(ACCOUNT_INVENTORY_KEYS.primary)).toBe(backup);
+  expect(body.textContent).toContain('Arcane Dust');
+  expect(body.textContent).not.toContain('Restore');
+});
+
+it('starts empty only after a confirmation, and only when there is no readable copy', async () => {
+  const { body, open, view } = setup(), { slots, storage } = damaged('broken', 'also broken');
+  await open(storage);
+  view('Start empty');
+  expect(slots.get(ACCOUNT_INVENTORY_KEYS.primary)).toBe('broken');
+  view('Keep it');
+  expect(body.textContent).toContain('Start empty');
+  view('Start empty');
+  view('Yes, start empty');
+  await settled();
+  expect(body.textContent).toContain('No materials owned yet.');
+  expect((await storage.load()).ok).toBe(true);
 });
