@@ -42,13 +42,24 @@ The only input was an earlier rendering of the map diagram in [the study](plates
 
 ## Dungeon engravings
 
-[Master](engravings.png) · 1254 × 1254 · SHA-256 `b1e0d1654eb561367b493a2e7b4d32e9369e47e741de4801d93e895705f5bbb9`. Keep it outside the build. Four rows of four square cuts, three for impassable relief and one for paths. [Runtime atlas](../../../src/ui/engravings.webp) · 384 × 384 · 47,732 bytes · SHA-256 `895c4b21b286323fcb594219d44ef306f1bc382cf3d417b21a273d8722ffafda`. The three other exports are empty paper and marginal leaves from [silverpoint](silverpoint.png). They never cover the grid with the sample map. Reproduce from this directory.
+[Master](engravings.png) · 1254 × 1254 · SHA-256 `b1e0d1654eb561367b493a2e7b4d32e9369e47e741de4801d93e895705f5bbb9`. Keep it outside the build. Four rows of four square cuts, three for impassable relief and one for paths. [Runtime atlas](../../../src/ui/engravings.webp) · 384 × 384 · 94,248 bytes · SHA-256 `825b464350f7b1f3432c04a5ea4af00bbf6801e3e06792213e59bd553cb13bcb`. Its strokes sit on clear paper, which gives the same result over a tile as a screen blend. The live blend and masks pushed WebKit map steps past the 33.4 ms budget. The three other exports are empty paper and marginal leaves from [silverpoint](silverpoint.png). They never cover the grid with the sample map. Reproduce from this directory with ImageMagick 6 and cwebp.
 
 ```sh
 out=../../../src/ui
-cwebp -resize 384 384 -q 85 -m 6 engravings.png -o "$out/engravings.webp"
-cwebp -crop 0 0 448 940 -q 72 -m 6 silverpoint.png -o "$out/ivy.webp"
-cwebp -crop 1260 0 410 810 -q 72 -m 6 silverpoint.png -o "$out/seeds.webp"
+# Strokes are opaque, paper is clear, and the inner fades are part of the files.
+convert engravings.png -colorspace Gray -resize 384x384 cut.png
+convert -size 384x384 xc:white cut.png -alpha off -compose CopyOpacity -composite PNG32:cut.png
+cwebp -q 85 -m 6 -alpha_q 80 cut.png -o "$out/engravings.webp"
+side() { # name, crop, fade
+  convert \( -size "${2%%x*}x1" xc: -fx "$3" -scale "${2%%+*}!" \) \
+    \( silverpoint.png -crop "$2" +repage -colorspace Gray -level 9.8%,78.4% \) \
+    -compose Multiply -composite -alpha off cut.png
+  convert -size "${2%%+*}" xc:'#d4c8b4' cut.png -compose CopyOpacity -composite -resize 75% PNG32:cut.png
+  cwebp -q 85 -m 6 -alpha_q 60 cut.png -o "$out/$1.webp"
+}
+side ivy 448x940+0+0 'i/w<.64?1:(1-i/w)/.36'
+side seeds 410x810+1260+0 'i/w>.36?1:i/w/.36'
+rm cut.png
 cwebp -crop 40 270 320 320 -q 94 -m 6 silverpoint.png -o "$out/charcoal.webp"
 ```
 
