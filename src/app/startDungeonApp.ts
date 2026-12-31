@@ -1,5 +1,5 @@
 import { showShop } from '../ui/dungeonShop';
-import { floorMusic, mountDungeonMusic } from '../ui/dungeonMusic';
+import { floorMusic, mountMusic } from '../ui/music';
 import { audioEnabled } from '../ui/audioPreferences';
 import { AccountError, createPlayerAccount, type PlayerAccount } from '../accounts/playerAccount';
 import { rankedFinishMessage } from '../persistence/rankedFinishOutbox';
@@ -284,10 +284,10 @@ if(ordinary){
  explorationTools.append(lesson);
 }
 
-const music = mountDungeonMusic(explorationTools, automaticStepEvents.signal);
+const music = mountMusic(explorationTools, automaticStepEvents.signal, 'dungeon');
 function syncMusic(state = session.snapshot) {
  const exploring = live && !session.tutorialComplete && !playing && !loading && !loadError && !replacing && !startup && !defeatScreen && session.phase === 'ready';
- music(exploring ? floorMusic(state.seed, state.depth) : null, dialogs.open);
+ music.select(exploring ? `music/${floorMusic(state.seed, state.depth)}` : null, dialogs.open);
 }
 explorationTools.append(returnLink());
 mountTelemetryPreferences(explorationTools);
