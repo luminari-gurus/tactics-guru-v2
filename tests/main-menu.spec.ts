@@ -936,6 +936,12 @@ test('main menu: independent audio choices persist without loading music before 
  const voice = page.locator('#dungeon-screen audio');
  await expect(voice).toHaveJSProperty('paused',false);
  const src = await voice.getAttribute('src');
+ await expect(voice).toHaveJSProperty('loop',true);
+ // Native WebKit playback can bypass request events. Include the actual media
+ // source and reject additional track URLs, allowing repeated byte ranges.
+ const current = await voice.evaluate(node => (node as HTMLAudioElement).currentSrc);
+ expect([...new Set([current, ...requests])]).toEqual([new URL(src!, page.url()).href]);
+ expect(await voice.evaluate(node => (node as HTMLAudioElement).duration)).toBeGreaterThan(55);
  await activate(page.locator('#dungeon-recovery'));
  await expect(page.getByRole('dialog')).toBeVisible();
  await expect(voice).toHaveJSProperty('paused',true);
