@@ -1,5 +1,6 @@
+import { issuedGear, type ProfileOpening } from '../domain/shopBalance';
 import { rankedShopVisit, reconcileShopFinish } from './rankedShopClient';
-import { productionFeatBoard, rankedDungeonV4 } from '../domain/rankedDungeonVersions';
+import { productionFeatBoard, rankedShopRuleset } from '../domain/rankedDungeonVersions';
 import type { issuedFinishOutbox, replayIssuedFeatJournal } from './issuedFeatJournal';
 import type { RunStorageAccess } from './runStorage';
 import type { issuedRankedDungeonFeats } from '../domain/rankedDungeonFeatPolicy';
@@ -13,7 +14,7 @@ import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import { createDungeonStorage, DUNGEON_KEYS, serializeBrowserDungeonWrite } from './dungeonStorage';
 import { isDungeonEnded } from './dungeonEndReceipt';
 import { dungeonReplacementReceiptPrefix, readDungeonReplacement, stageDungeonReplacement } from './dungeonReplacementReceipt';
-import { isPlayableDungeonAdmission, rankedIdPattern, rankedInputLimits, rankedFloorLimit, rankedReloadLimit,
+import { capturedAdmission, isCapturedDungeonAdmission, isPlayableDungeonAdmission, isRankedDungeonAdmission, rankedIdPattern, rankedInputLimits, rankedFloorLimit, rankedReloadLimit,
   type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { isDenseArray, isPlainRecord } from '../domain/validation';
 
@@ -90,6 +91,7 @@ function cutChunks(chunks: readonly Chunk[], through: number): Chunk[] {
 
 export class RankedDungeonCapture {
   private active?: { key: string; text: string; journal: Journal; pending: CapturedInput[]; defeat?: DefeatEvidence };
+  private stash?: { key: string; digest: string; opening: ProfileOpening };
   private flushing?: Promise<void>;
   private retirementRetry?: ReturnType<typeof setTimeout>;
   private publishing?: Promise<void>;
@@ -100,8 +102,42 @@ export class RankedDungeonCapture {
   get status() { return this.active ? 'Ranked dungeon. Replay inputs are being saved on this device.' : this.notice; }
   get hasShop() {
     const issued = this.active?.journal.admission;
-    return issued?.rulesetId === rankedDungeonV4.id && issued.playerId === this.account.rankedOwner &&
+    return issued !== undefined && !!rankedShopRuleset(issued.rulesetId) && issued.playerId === this.account.rankedOwner &&
       !!this.account.rankedShop && Date.now() < issued.ruleset.finishBy;
+  }
+
+  profileStash(state: DungeonState) {
+    const active = this.active, admission = active?.journal.admission;
+    const opening = admission?.shopOpening;
+    if (!active || !admission || !opening || !('gear' in opening) || !this.hasShop ||
+        state.profileStash !== admission.rulesetId || state.id !== admission.runId) return;
+    if (!opening.gearRef) return opening;
+    if (this.stash?.key === active.key && this.stash.digest === opening.gearRef) return this.stash.opening;
+  }
+
+  /** Restore the original issue-time gear, never a later profile balance. */
+  async loadIssuedGear(state: DungeonState) {
+    const active = this.active, admission = active?.journal.admission, opening = admission?.shopOpening;
+    if (!active || !admission || !opening || !('gear' in opening) || !opening.gearRef || !this.hasShop ||
+        this.profileStash(state) || state.id !== admission.runId || state.profileStash !== admission.rulesetId) return false;
+    try {
+      const data = await this.account.rankedShop?.(admission.playerId, admission.runId);
+      if (active !== this.active || !this.hasShop || !isPlainRecord(data) ||
+          !isRankedDungeonAdmission(data.admission, admission.playerId) ||
+          hashJson(capturedAdmission(data.admission)) !== hashJson(admission)) return false;
+      const full = data.admission.shopOpening;
+      if (!full || !('gear' in full)) return false;
+      this.stash = { key: active.key, digest: opening.gearRef, opening: full };
+      return true;
+    } catch { return false; }
+  }
+
+  canBorrow(state: DungeonState, gear: unknown) {
+    const active = this.active;
+    try {
+      return !!active && !active.pending.length && matchesIssuedHead(active.journal, state) &&
+        this.storage().getItem(active.key) === active.text && issuedGear(this.profileStash(state), gear);
+    } catch { return false; }
   }
 
   shopVisit(state: DungeonState, current: () => boolean) {
@@ -311,6 +347,7 @@ export class RankedDungeonCapture {
   private get captureOwner() { return this.account.rankedOwner ?? this.account.expiredRankedOwner; }
 
   accountChanged() {
+    if (this.active?.journal.admission.playerId !== this.account.rankedOwner) this.stash = undefined;
     if (this.featBoundary?.owner !== this.account.rankedOwner) this.featBoundary = undefined;
     if (this.active && this.active.journal.admission.playerId !== this.captureOwner) this.active = undefined;
     this.notice = '';
@@ -337,7 +374,7 @@ export class RankedDungeonCapture {
 
   private read(owner: string, runId: string, skipMalformed = false) {
     const saved = this.readJournal(owner, runId, skipMalformed);
-    if (saved && isPlayableDungeonAdmission(saved.journal.admission, owner) && saved.journal.admission.runId === runId)
+    if (saved && isCapturedDungeonAdmission(saved.journal.admission, owner) && saved.journal.admission.runId === runId)
       return saved;
   }
 
@@ -354,7 +391,12 @@ export class RankedDungeonCapture {
       const head = { digest: digest(initial), through: 0 };
       if (existing && (existing.journal.retired || existing.journal.finish || existing.journal.head.digest !== head.digest
         || existing.journal.head.through !== 0)) return false;
-      if (!existing) storage.setItem(key, JSON.stringify({ admission, head, chunks: [] } satisfies Journal));
+      const captured = capturedAdmission(admission);
+      if (existing && hashJson(existing.journal.admission) !== hashJson(captured)) return false;
+      if (!existing) storage.setItem(key, JSON.stringify({ admission: captured, head, chunks: [] } satisfies Journal));
+      const opening = admission.shopOpening, saved = captured.shopOpening;
+      this.stash = opening && 'gear' in opening && saved && 'gear' in saved && saved.gearRef
+        ? { key, digest: saved.gearRef, opening } : undefined;
       return true;
     } catch { return false; }
   }
@@ -381,7 +423,7 @@ export class RankedDungeonCapture {
       const saved = this.readJournal(owner, state.id, false, storage);
       if (!saved) return;
       const { admission } = saved.journal;
-      if (!isPlayableDungeonAdmission(admission, owner)) {
+      if (!isCapturedDungeonAdmission(admission, owner)) {
         if (!this.resolveFeats || backup || owner !== this.account.rankedOwner || state.phase === 'defeat') return;
         const issued = this.resolveFeats(admission, owner, Date.now());
         if (this.replayFeats) {
@@ -670,7 +712,7 @@ export class RankedDungeonCapture {
         try {
           const submit = (body?: string) => send ? send(owner, runId, body) : this.account.rankedDungeonFinish(owner, runId, body);
           let upload = replay;
-          if (upload && 'journal' in saved && saved.journal.admission.rulesetId === rankedDungeonV4.id) {
+          if (upload && 'journal' in saved && rankedShopRuleset(saved.journal.admission.rulesetId)) {
             if (!this.account.rankedShop) continue;
             try {
               const history = await this.account.rankedShop(owner, runId);

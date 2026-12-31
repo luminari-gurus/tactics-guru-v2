@@ -1,6 +1,6 @@
 import { ProfileInventories } from './profileInventories.ts';
 import type { AttemptShops } from './attemptShops';
-import { rankedDungeonV4 } from '../../domain/rankedDungeonVersions.ts';
+import { rankedShopRuleset } from '../../domain/rankedDungeonVersions.ts';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { RankedDungeonAttempt } from '../../domain/rankedDungeon';
@@ -260,19 +260,19 @@ export class LeaderboardStore {
         LEFT JOIN ranked_admission_rollovers rollover ON rollover.predecessor_id = r.id
         LEFT JOIN rulesets successor ON successor.id = rollover.successor_id
         WHERE r.opens_at <= ? AND ? < COALESCE(successor.opens_at, r.closes_at)`).get(now, now);
-      if (!ruleset || (ruleset.id === rankedDungeonV4.id && !this.shops)) return undefined;
+      if (!ruleset || (rankedShopRuleset(ruleset.id) && !this.shops)) return undefined;
       const runId = randomUUID();
       this.db.prepare(`INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at, run_alias)
         VALUES (?, ?, ?, ?, ?, 'open', ?, (SELECT alias FROM player_profiles WHERE id = ?))`)
         .run(runId, playerId, startKey, ruleset.id as string, randomInt(2 ** 32), now, playerId);
-      if (ruleset.id === rankedDungeonV4.id) this.shops!.pin(runId);
+      if (rankedShopRuleset(ruleset.id)) this.shops!.pin(runId);
       return this.getAttemptByStartKey(playerId, startKey)!;
     });
   }
 
   private withOpening(row: unknown): StoredAttempt | undefined {
     const attempt = storedAttempt(row);
-    if (!attempt || attempt.rulesetId !== rankedDungeonV4.id) return attempt;
+    if (!attempt || !rankedShopRuleset(attempt.rulesetId)) return attempt;
     const shopOpening = this.shops?.opening(attempt.runId);
     return shopOpening ? { ...attempt, shopOpening } : undefined;
   }
