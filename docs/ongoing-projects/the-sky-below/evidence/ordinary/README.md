@@ -123,3 +123,29 @@ Both the multisample and opening-upload costs have measured remedies.
 The remaining software qualification needs an idle host. Preserve every
 run here and repeat the two URLs using the same collector on that host.
 Check all 18 individual evaluations before clearing this risk.
+
+### Reverse-order repeat with less competing work
+
+On the next quieter window, run the same two deployments in reverse order.
+No other Chromium jobs were visible in the Linux subsystem at the checks
+on either side of this pair. The one-minute load was 4.93 at the beginning,
+4.36 at the changeover and 4.02 at the end. Other work was still running.
+
+| Shell | Pass | Worst usable | Cold code | Assets | Idle p50 / p95 | Raw | Evaluation |
+| --- | ---: | ---: | ---: | ---: | --- | --- | --- |
+| Candidate first | 8/18 | 3796.9 | 392209 | 1104972 | 19.3 / 27.8 | [raw](lighter-review-soft.json.gz) | [gates](lighter-review-soft-gates.json) |
+| Original second | 7/18 | 1348.6 | 395537 | 925620 | 27.1 / 39.8 | [raw](lighter-base-soft.json.gz) | [gates](lighter-base-soft-gates.json) |
+
+The earlier desktop slowdown did not recur in this pair. All six desktop
+samples on both builds still missed idle and initial movement limits. The
+highest desktop idle median moved from 27.1 ms on the original to 19.3 ms
+on the candidate. The highest desktop opening movement p95 was 195.3 ms
+on the original and 105.2 ms on the candidate. The candidate had no pan
+or zoom violations. One selected desktop move reached 34.5 ms p95 against
+the 33.4 ms budget. Emulated mobile passed eight of twelve candidate samples.
+
+The candidate had four load warnings. First document response on the slow
+cold load was 2813.1 ms after navigation, already beyond the 2500 ms budget.
+The application cannot render before that response. The original had three
+warnings. All 36 samples had valid captures. Keep the earlier trials intact.
+This comparison does not qualify software WebGL for release.

@@ -63,6 +63,15 @@ That deployment includes the new title and battle. The earlier Dungeon interface
 is visible in the same capture. Keep 4.2 open until the remainder ships and the
 normal public journey passes again.
 
+After #1076 and its forced-colours follow-up, the public build
+`1eb7a6a9` served the shared controls. In a new Chromium profile
+[New Game](evidence/replacement/inkpublic-begin.webp) reached
+[Winter Tundra](evidence/replacement/inkpublic-battle.webp) in 20 steps.
+The action advanced command 3 to 4. [Continue](evidence/replacement/inkpublic-continue.webp)
+restored the exact active battle. The regional backdrop was absent on that
+deployment. The combined preview above is pinned before the forced-colours
+follow-up. Its gameplay verification does not cover that later border change.
+
 ### Review order
 
 The cumulative implementation is on `work/1047-finish` at `ee48a5d6`.
@@ -110,7 +119,8 @@ it before its child. Leave #1047 open through the public journey.
 
 1. The full candidate cleared 18/18 GPU samples. The software shell passed
    1/18 on the initial run. The back-to-back software control and candidate
-   both passed 0/18 on the busy host. Keep the failures visible and repeat
+   both passed 0/18 on the busy host. A [quieter reverse-order run](evidence/ordinary/README.md#reverse-order-repeat-with-less-competing-work)
+   passed 8/18 on the candidate and 7/18 on the control. Repeat
    on an idle host before certifying the software workload. See [measured
    costs and the comparison protocol](evidence/ordinary/README.md#complete-review-build).
 2. After the remaining reviewed merges deploy, confirm the public served revision
