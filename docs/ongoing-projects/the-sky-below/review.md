@@ -4,18 +4,18 @@
 
 [Play the shower](https://9119454e.tactics-guru-v2.pages.dev/?scene=battle&sky=1) · [Still](https://9119454e.tactics-guru-v2.pages.dev/?scene=battle&sky=still) · [Original](https://9119454e.tactics-guru-v2.pages.dev/?scene=battle)
 
-These links use one Cloudflare branch preview. Each starts a standalone Forest Ruins battle. The opening unit depends on initiative. The repeatable Dungeon tests start with the Ranger. The desktop left-hand queue remains a separate [layout PR](https://github.com/luminari-gurus/tactics-guru-v2/pull/1045).
+These links use one Cloudflare branch preview. Each starts a standalone Forest Ruins battle. The opening unit depends on initiative. The repeatable Dungeon tests start with the Ranger. These historical captures predate the merged [desktop queue](https://github.com/luminari-gurus/tactics-guru-v2/pull/1045).
 
-## Five-player comparison
+## Optional player feedback
 
-Player responses have **not been collected**. Keep the treatment opt-in. Use the same device, browser and controls for each player's two runs. Include critics of the last design. Alternate the starting version, using fresh pages. Avoid introducing the metaphor or highlighting a particular improvement first.
+No player responses were collected in this study. The [cleanup plan](cleanup-plan.md) retires the proposed vote and waiting period. These questions are available for future feedback. Use the same device, browser and controls for each player's two runs. Include critics of the last design. Alternate the starting version, using fresh pages. Avoid introducing the metaphor or highlighting a particular improvement first.
 
 1. Give each frame five seconds. Ask who acts, who goes next, which approach is higher and what the selected order does. Note wrong answers before giving hints.
 2. Ask for a reachable move, an unavailable target, a legal attack preview and a cancellation. Record seconds and incorrect inputs from the first actionable frame. Use the same fixture for both. Observe whether art suggests a false path.
 3. Let the player watch the weather break and try the still switch. Ask when the action felt finished and whether any motion distracted from a decision. Then ask which version feels deeper, which fits the portraits, and which they would play for an hour. Keep the actual reasons for dissent.
 4. Only after playing, mix the [title](doorway.png), [map](silverpoint.png) and [battle](aqueduct.png) with alternatives. Ask what belongs together and why. Keep conclusions about those drawings separate from feedback on live play.
 
-Record one anonymous row per player with device and order, task times/errors for both, depth choice, cohesion choice, preference over an hour and a short observation. Leave undecided votes undecided. The [proposed threshold](README.md#decide-whether-it-is-better) is four of five preferring the study for depth and cohesion, without higher median task time or more errors. Review the results and unresolved performance limits on #1047 before expansion.
+Record one anonymous row per player with device and order, task times/errors for both, depth choice, cohesion choice, preference over an hour and a short observation. Leave undecided votes undecided. Keep the performance findings below separate from preferences.
 
 ## Live checks
 
