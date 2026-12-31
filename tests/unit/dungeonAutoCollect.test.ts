@@ -213,6 +213,25 @@ it('emits one newly accepted victory event but leaves the party at origin until 
   expect(await owner.startEncounter()).toBeNull(); expect(received).toHaveLength(1);
 });
 
+it('keeps the level-up text through automatic collection until Continue', async () => {
+  const { entry } = victory(), battle = entry.activeBattle!, data = memory(), storage = createDungeonStorage(() => data);
+  const terminal = { ...entry, activeBattle: { ...battle, outcome: 'playerWin' as const,
+    units: battle.units.map(unit => unit.side === 'enemy' ? { ...unit, hp: 0 } : unit) },
+    party: entry.party.map(hero => ({ ...hero, xp: 59 })) };
+  assert(storage.save(terminal).ok);
+  const owner = new DungeonSession(terminal, storage), received: NonNullable<ReturnType<typeof victoryAutoCollectIntent>>[] = [];
+  owner.onVictory = intent => received.push(intent);
+  assert(owner.continue(owner.inspect()));
+  expect(await owner.startEncounter()).toBeNull();
+  const levelUp = 'fighter reached level 2: healed to 24 HP; learned Second Wind.';
+  expect(owner.explorationStatus).toContain(levelUp);
+  expect(await owner.autoCollect(received[0], () => true)).toBe(true);
+  expect(owner.explorationStatus).toContain(levelUp);
+  expect(owner.explorationStatus).toContain('Exploration saved on this device');
+  assert(owner.continue(owner.inspect()));
+  expect(owner.explorationStatus).not.toContain('reached level');
+});
+
 it('collects from a saved victory while a playtime checkpoint waits behind the pickup', async () => {
   const { won, intent } = victory(), data = memory(), storage = createDungeonStorage(() => data);
   assert(storage.save(won).ok);
@@ -232,13 +251,15 @@ it('collects from a saved victory while a playtime checkpoint waits behind the p
 it('does not move automatically when the victory save failed', async () => {
   const { entry } = victory(), battle = entry.activeBattle!;
   const terminal = { ...entry, activeBattle: { ...battle, outcome: 'playerWin' as const,
-    units: battle.units.map(unit => unit.side === 'enemy' ? { ...unit, hp: 0 } : unit) } };
+    units: battle.units.map(unit => unit.side === 'enemy' ? { ...unit, hp: 0 } : unit) },
+    party: entry.party.map(hero => ({ ...hero, xp: 59 })) };
   const data = memory(), storage = createDungeonStorage(() => data); assert(storage.save(terminal).ok);
   const owner = new DungeonSession(terminal, storage); assert(owner.continue(owner.inspect()));
   let intent: ReturnType<typeof victoryAutoCollectIntent> = null; owner.onVictory = value => { intent = value; };
   data.setItem = () => { throw Object.assign(Error('full'), { name: 'QuotaExceededError' }); };
   expect(await owner.startEncounter()).toBeNull(); assert(intent); const settled = owner.snapshot;
   expect(owner.hasUnsavedProgress).toBe(true);
+  expect(owner.explorationStatus).toMatch(/fighter reached level 2: .*Progress unsaved: .*Open Save recovery/);
   expect(await owner.autoCollect(intent, () => true)).toBe(false);
   expect(owner.snapshot).toEqual(settled); expect(owner.status).toContain('Save recovery');
 });

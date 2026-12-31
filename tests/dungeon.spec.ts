@@ -2745,13 +2745,13 @@ test('a level-up names its attack and Will gains, and the character sheet keeps 
  const seed = 52; // The second victory takes all three living heroes to level 2.
  const boundary = dungeonVictoryBoundary(seed, 1, true, freshLocalDungeon('class-stats-browser', seed));
  if (!boundary) throw Error('Missing legal level-up boundary');
- // Collecting loot moves the party, and that step's message replaces this one.
- await page.addInitScript(key => localStorage.setItem(key, 'off'), AUTO_COLLECT_LOOT_KEY);
  await openSavedDungeon(page, boundary.snapshot);
  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
  await playCommand(page, boundary.command);
  const status = page.locator('#dungeon-screen .dungeon-status');
- await expect(status).toContainText('fighter reached level 2: healed to 24 HP; accuracy +1; learned Second Wind', { timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
+ // Automatic collection moves the party onto the loot, and the level-up text outlasts that step.
+ await expect(status).toContainText('Exploration saved on this device', { timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
+ await expect(status).toContainText('fighter reached level 2: healed to 24 HP; accuracy +1; learned Second Wind');
  await expect(status).toContainText('mage reached level 2: healed to 15 HP; accuracy +1; Will +1');
  const mage = page.getByRole('region',{name:'Party',exact:true}).getByRole('button',{name:'Mage',exact:true});
  const facts = page.getByRole('dialog',{name:'Mage character sheet'}).locator('.dungeon-sheet > dl');

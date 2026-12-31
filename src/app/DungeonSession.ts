@@ -117,7 +117,7 @@ export class DungeonSession {
   private started = false;
   private readonly playtime: ActivePlaytime | null;
   /** The latest autosave waiting for exclusive access, if its lineage is still current. */
-  private queuedSave: { snapshot: DungeonState; quiet: boolean; feedback: string } | null = null;
+  private queuedSave: { snapshot: DungeonState; quiet: boolean } | null = null;
   readonly history: RunHistory | null;
   private message = 'Progress has not been saved';
   private lootMessage = '';
@@ -275,9 +275,6 @@ export class DungeonSession {
     this.lootMessage = loot;
     try { this.onChange?.(); } catch { /* Observers cannot undo state. */ }
   }
-  private reportSave(text: string, feedback: string) {
-    this.report(feedback ? `${text.replace(/\.$/, '')}. ${feedback}` : text);
-  }
   dispose() {
     if (this.disposed) return;
     void this.flushPlaytime();
@@ -345,38 +342,36 @@ export class DungeonSession {
     if (!this.disposed && !this.ended && !this.storage?.ended(this.current.id) && this.history)
       void this.history.record(dungeonRunRecord(this.current, this.history.now()));
   }
-  save(quiet = false, feedback = '') {
+  save(quiet = false) {
     if (this.ended) return Promise.resolve(false);
-    // A newer save of the same lineage settles its pending predecessor's status and feedback.
-    const previous = this.queuedSave;
-    const request = { snapshot: this.current, quiet: quiet && (previous?.quiet ?? true),
-      feedback: [previous?.feedback, feedback].filter(Boolean).join(' ') };
+    // A newer save of the same lineage settles its pending predecessor's status.
+    const request = { snapshot: this.current, quiet: quiet && (this.queuedSave?.quiet ?? true) };
     this.queuedSave = request;
     this.recordEnding();
     this.progressSaved = false;
-    if (!request.quiet) this.report(request.feedback ? `Saving dungeon… ${request.feedback}` : 'Saving dungeon…');
+    if (!request.quiet) this.report('Saving dungeon…');
     const settle = () => {
       if (this.queuedSave !== request) return false;
       this.queuedSave = null;
       return this.current === request.snapshot;
     };
     // Accepted progress stays durable after disposal; the storage compare-and-swap guards the write.
-    return this.mutate(() => settle() && this.saveNow({ quiet: request.quiet || this.disposed, feedback: request.feedback }), false, !this.unsaved, {
+    return this.mutate(() => settle() && this.saveNow({ quiet: request.quiet || this.disposed }), false, !this.unsaved, {
       finishAfterDispose: true,
-      reportUnavailable: message => { if (settle()) this.reportSave(message, request.feedback); },
+      reportUnavailable: message => { if (settle()) this.report(message); },
     });
   }
-  private saveNow({ quiet = false, feedback = '', retryUnsaved = false } = {}) {
+  private saveNow({ quiet = false, retryUnsaved = false } = {}) {
     if (this.disposed && !quiet) return false;
     // Accepted endings survive an independent active-save opt-out or conflict.
-    if (!this.storage) { this.reportSave('Testing dungeon. Progress resets on reload.', feedback); return false; }
-    if (this.unsaved && !retryUnsaved) { this.reportSave('Playing unsaved. Floor travel requires saving; open Save recovery.', feedback); return false; }
+    if (!this.storage) { this.report('Testing dungeon. Progress resets on reload.'); return false; }
+    if (this.unsaved && !retryUnsaved) { this.report('Playing unsaved. Floor travel requires saving; open Save recovery.'); return false; }
     const wasRanked = this.ranked?.isActive;
     const result = this.write(this.current);
     this.progressSaved = result.ok;
     if (result.ok) this.unsaved = false;
     if (!quiet || !result.ok || wasRanked !== this.ranked?.isActive || this.message.startsWith('Progress unsaved'))
-      this.reportSave(result.ok ? 'Dungeon saved on this device' : `Progress unsaved: ${result.reason}. Open Save recovery to retry or export.`, feedback);
+      this.report(result.ok ? 'Dungeon saved on this device' : `Progress unsaved: ${result.reason}. Open Save recovery to retry or export.`);
     return result.ok;
   }
   ownsRanked(state: DungeonState) { return this.ranked?.owns(state) ?? false; }
@@ -661,13 +656,13 @@ export class DungeonSession {
         this.report(this.message);
         return;
       }
-      const feedback = levelUpFeedback(this.current.party, next.state.party, next.state.classStats !== undefined);
       if (session.state.outcome === 'playerWin') {
+        const levelUp = levelUpFeedback(this.current.party, next.state.party, next.state.classStats !== undefined);
         const recovery = next.recovery?.map(({ heroId, hp, revived }) => {
           const name = heroId[0].toUpperCase() + heroId.slice(1);
           return revived ? `${name} revived at ${hp} HP.` : `${name} recovered ${hp} HP.`;
         }) ?? [];
-        this.victoryNotice = ['Victory! Encounter cleared.', ...recovery].join(' ');
+        this.victoryNotice = ['Victory! Encounter cleared.', ...recovery, ...(levelUp ? [`${levelUp}.`] : [])].join(' ');
       }
       const previous = this.current;
       this.current = this.storage && batch ? { ...next.state, stats: acceptBattleStats(
@@ -679,7 +674,7 @@ export class DungeonSession {
       if (session.state.outcome !== 'ongoing') this.completedBattle = { entry, selection: source.selection, state: session.state, replay: session.replay, continuation: session.continuation, events: session.events };
       const intent = victoryAutoCollectIntent(previous, this.current);
       if (intent) { try { this.onVictory?.(intent); } catch { /* Observers cannot undo an accepted victory. */ } }
-      this.save(false, feedback);
+      this.save();
     };
     // A persisted boundary resumes; fresh entry retains its canonical replay origin.
     try {
