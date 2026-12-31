@@ -6,7 +6,7 @@ import { stageEnvironment } from './verify-full.mjs';
 import { runCommand } from './verification-timings.mjs';
 
 const groups = [
-  [['tooling', ['exec', '--no', '--', 'node', '--test', 'tests/tooling/verify-pr.test.mjs', 'tests/tooling/verify-full.test.mjs']]],
+  [['tooling', ['exec', '--no', '--', 'node', '--test', 'tests/tooling/verify-pr.test.mjs', 'tests/tooling/verify-full.test.mjs', 'scripts/d1-cd/check.test.mjs']]],
   // Bundling copies public runtime assets. Let the CI disk absorb that write
   // during the units, so it cannot stall the time-limited browser journeys.
   [['build-integration', ['exec', '--no', '--', 'vitest', 'run', '--config', 'vitest.pr-build.config.ts', '--reporter=json']]],
