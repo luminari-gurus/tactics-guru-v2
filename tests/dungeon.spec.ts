@@ -2720,6 +2720,8 @@ test('a level-up names its attack and Will gains, and the character sheet keeps 
  const seed = 52; // The second victory takes all three living heroes to level 2.
  const boundary = dungeonVictoryBoundary(seed, 1, true, freshLocalDungeon('class-stats-browser', seed));
  if (!boundary) throw Error('Missing legal level-up boundary');
+ // Collecting loot moves the party, and that step's message replaces this one.
+ await page.addInitScript(key => localStorage.setItem(key, 'off'), AUTO_COLLECT_LOOT_KEY);
  await openSavedDungeon(page, boundary.snapshot);
  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
  await playCommand(page, boundary.command);
