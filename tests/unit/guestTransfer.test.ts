@@ -86,6 +86,24 @@ it('parks an interrupted import on sign-out and never transfers it to another pl
   } finally { f.close(); }
 });
 
+it('still imports everything once its owner returns after filling the offline archive', async () => {
+  const f = fixture();
+  try {
+    let found = 1; // The fixture starts with one guest inventory.
+    for (let visit = 0; visit < 40; visit++) {
+      // A refused sign-out leaves the last guest inventory in place, so nothing new can be found.
+      if (!f.data.has(keys.primary)) { f.data.set(keys.primary, snapshot); found++; }
+      else if (visit) expect(await f.bridge().detach('one', current)).toBe(false);
+      await f.bridge().merge('one', current, vi.fn().mockRejectedValue(Error('offline')));
+      await f.bridge().detach('one', current);
+    }
+    f.changeLogin('returning');
+    expect(await f.bridge().merge('one', current, f.request)).toBe(true);
+    expect(f.total('one')).toBe(found * stack.quantity);
+    expect(f.data.size).toBe(0);
+  } finally { f.close(); }
+});
+
 it('blocks stale sessions, unknown sources and replacements during transfer', async () => {
   const f = fixture();
   try {
