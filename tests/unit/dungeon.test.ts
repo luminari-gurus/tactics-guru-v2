@@ -1,4 +1,4 @@
-import { atEncounter, atDownstairs, atStairApproach, atCell, dungeonContactApproach, withLegacySight } from '../helpers/dungeonFixtures';
+import { format20Dungeon, atEncounter, atDownstairs, atStairApproach, atCell, dungeonContactApproach, withLegacySight } from '../helpers/dungeonFixtures';
 import { freshExploration, movableExploration, neighbors, poiCell } from '../../src/domain/exploration';
 import { generateMap } from '../../src/map/generate';
 import { applyBiome } from '../../src/map/biomes';
@@ -163,7 +163,7 @@ it('roundtrips versioned stats and rejects malformed, downgraded and future dung
 });
 
 it('binds the local recovery rule to its save format in both directions', () => {
-  const local = freshLocalDungeon('new-local-envelope', 13);
+  const local = format20Dungeon('new-local-envelope', 13);
   const { victoryRecovery: _, ...prior } = local;
   const survivorOnly = { ...prior, victoryRecovery: 'quarter-missing-hp-v1' } as const;
   const encoded = encodeDungeon(local), legacy = encodeDungeon(prior), oldLocal = encodeDungeon(survivorOnly);
@@ -687,7 +687,7 @@ describe('dungeon run history boundaries', () => {
     expect(history.bests.dungeon.movesTaken?.id).toBe(old.id);
     expect(history.bests.dungeon.activeMs).toBeUndefined();
     const next = JSON.parse(f.m.getItem(DUNGEON_KEYS.primary)!);
-    expect(next).toMatchObject({ format: 20, payload: {
+    expect(next).toMatchObject({ format: 24, payload: {
       id: 'timed-new-dungeon', victoryRecovery: DUNGEON_VICTORY_RECOVERY,
       stats: { version: 2, coverage: 'whole-run', timeCoverage: 'whole-run' },
     } });
@@ -884,6 +884,26 @@ describe('dungeon floors', () => {
     expect(next).toMatchObject({phase:'ready',offer:null,ownership:state.ownership});
     expect(dungeonItem(next,decline)).toEqual({ok:false,reason:'staleBoundary'});
     expect(startDungeonBattle(atEncounter(next)).ok).toBe(true);
+  });
+  it('accepts either equipment option from one legacy reward but not both', () => {
+    const won = win(freshDungeon('legacy', 28)), offer = won.offer; assert(offer);
+    const claims = offer.options.map(({ itemId }) => good(dungeonItem(won, {
+      ...dungeonBoundary(won), type: 'claimReward', offerId: offer.id, itemId,
+    })));
+    const pieces = claims.map(state => state.ownership.equipment[0]);
+    expect(pieces.map(piece => piece.instanceId)).toEqual([0, 1].map(option => `legacy:floor:1:reward:0:option:${option}`));
+    for (const state of claims) {
+      const saved = encodeDungeon(state); assert(saved.ok);
+      expect(decodeDungeon(saved.text)).toEqual({ ok: true, state });
+    }
+
+    const pair = { ...claims[0], ownership: { ...claims[0].ownership, equipment: pieces } };
+    expect(readDungeon(pair)).toEqual({ ok: false, reason: 'invalidOwnership' });
+    expect(encodeDungeon(pair)).toEqual({ ok: false, reason: 'invalidOwnership' });
+    // The encoder refuses the pair, so an imported file has to be signed by hand.
+    const single = encodeDungeon(claims[0]); assert(single.ok);
+    const { kind, format, identity } = JSON.parse(single.text), body = { kind, format, identity, payload: pair };
+    expect(decodeDungeon(canonical({ ...body, digest: hashJson(body) }))).toEqual({ ok: false, reason: 'invalidOwnership' });
   });
   it('owns saved reward data instead of retaining caller mutation aliases', () => {
     const original=win(fresh()),input=JSON.parse(JSON.stringify(original)),checked=good(readDungeon(input));
@@ -1718,9 +1738,8 @@ it.each(['blur', 'tick', 'storage refusal', 'lock refusal', 'dispose'] as const)
     assert(owner.continue(owner.inspect()));
     owner.setPlaytimeActive(true);
 
-    const feedback = 'Fighter reached level 2.';
-    const saving = owner.save(false, feedback);
-    expect(owner.status).toBe(`Saving dungeon… ${feedback}`);
+    const saving = owner.save();
+    expect(owner.status).toBe('Saving dungeon…');
     now = scenario === 'tick' ? 5000 : 1234;
     owner.setPlaytimeActive(scenario === 'tick');
     if (scenario === 'tick') {
@@ -1738,12 +1757,11 @@ it.each(['blur', 'tick', 'storage refusal', 'lock refusal', 'dispose'] as const)
 
     if (scenario === 'storage refusal' || scenario === 'lock refusal') {
       expect(owner.status).toContain('Progress unsaved:');
-      expect(owner.status).toContain(feedback);
       expect(await saving).toBe(false);
       expect(m.getItem(DUNGEON_KEYS.primary)).toBe(storedBefore);
       expect(owner.hasUnsavedProgress).toBe(true);
     } else {
-      if (scenario !== 'dispose') expect(owner.status).toBe(`Dungeon saved on this device. ${feedback}`);
+      if (scenario !== 'dispose') expect(owner.status).toBe('Dungeon saved on this device');
       expect(await saving).toBe(true);
       const durable = storage.inspect().primary;
       assert(durable.status === 'valid');
@@ -1760,7 +1778,7 @@ it('finishes accepted dungeon progress after disposal without a playtime sample'
  const owner=new DungeonSession(initial,storage,null,()=>0,task=>pending.push(task));
  assert(owner.continue(owner.inspect()));
  let writes=0;const set=m.setItem.bind(m);m.setItem=(key,value)=>{writes++;set(key,value);};
- const saving=owner.save(false,'Fighter reached level 2.');owner.dispose();
+ const saving=owner.save();owner.dispose();
  while(pending.length)pending.shift()!();
  expect(await saving).toBe(true);expect(writes).toBeGreaterThan(0);expect(owner.hasUnsavedProgress).toBe(false);
 });
@@ -1785,15 +1803,14 @@ describe('dungeon autosaves pending during battle commands', () => {
   return { storage, pending, owner, battle, act, advance: (ms: number) => { now += ms; } };
  };
 
- it('carries a superseded autosave feedback into the next accepted save', async () => {
+ it('settles a superseded autosave with the next accepted save', async () => {
   const { pending, owner, act } = await battleOwner(0);
-  const feedback = 'Fighter reached level 2.';
-  const first = owner.save(false, feedback);
+  const first = owner.save();
   act();
-  expect(owner.status).toBe(`Saving dungeon… ${feedback}`);
+  expect(owner.status).toBe('Saving dungeon…');
   while (pending.length) pending.shift()!();
   expect(await first).toBe(false);
-  expect(owner.status).toBe(`Dungeon saved on this device. ${feedback}`);
+  expect(owner.status).toBe('Dungeon saved on this device');
   expect(owner.explorationStatus).toBe(owner.status);
   expect(owner.lootStatus).toBe('');
   expect(owner.hasUnsavedProgress).toBe(false);
@@ -1934,7 +1951,7 @@ it.each([['primary','granted'],['primary','refused'],['backup','granted'],['back
  const primary={...initial,stats:{...initial.stats!,movesTaken:2}};assert(storage.save(primary).ok);
  const owner=new DungeonSession(primary,storage,null,()=>now,(grant,refuse)=>pending.push(lock==='granted'?grant:refuse));
  assert(owner.continue(owner.inspect()));owner.setPlaytimeActive(true);
- const save=owner.save(false,'Older action.');now=200;owner.setPlaytimeActive(false);
+ const save=owner.save();now=200;owner.setPlaytimeActive(false);
  const review=owner.inspect();assert(owner.continue(review,slot));
  const bytes=[m.getItem(DUNGEON_KEYS.primary),m.getItem(DUNGEON_KEYS.backup)],continued=owner.snapshot,status=owner.status;
  while(pending.length)pending.shift()!();expect(await save).toBe(false);

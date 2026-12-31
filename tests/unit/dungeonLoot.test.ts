@@ -1,16 +1,18 @@
 import { assert, describe, expect, it } from 'vitest';
+import { dungeonLootOdds } from '../../src/content/dungeonLootTiers';
+import { ENCOUNTER_KINDS } from '../../src/content/encounterKinds';
 import { dispatch } from '../../src/domain/turns';
 import { dungeonContent } from '../../src/content/dungeon';
 import { canonical, hashJson } from '../../src/domain/contentIdentity';
 import {
-  acceptDungeonBattle, dungeonBattle, collectableDungeonLoot, currentFloor, dungeonBoundary, dungeonItem, dungeonLootReward,
+  acceptDungeonBattle, dungeonBattle, collectableDungeonLoot, currentFloor, dungeonBoundary, dungeonItem, dungeonLootReward, freshLocalDungeon,
   dungeonOffer, floorMap, readDungeon, settleWonDungeonEncounter, startDungeonBattle, stepDungeon, type DungeonLoot, type DungeonState,
 } from '../../src/domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { neighbors } from '../../src/domain/exploration';
 import { freshRunStats } from '../../src/domain/runStats';
 import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
-import { atCell, atStairApproach, checkedDungeon, dungeonContactApproach, dungeonGroundPileFixture, dungeonGroundVictoryBoundary } from '../helpers/dungeonFixtures';
+import { atCell, atStairApproach, checkedDungeon, contactBattle, dungeonContactApproach, dungeonGroundPileFixture, dungeonGroundVictoryBoundary } from '../helpers/dungeonFixtures';
 
 const step = (state: DungeonState, destination: number) => checkedDungeon(stepDungeon(state, {
   id: state.id, depth: state.depth, revision: state.revision, destination,
@@ -252,5 +254,53 @@ describe('seeded dungeon ground loot', () => {
     const input = structuredClone(source), read = readDungeon(input); assert(read.ok);
     (currentFloor(input).loot as DungeonLoot[])[0] = { ...loot[0], remaining: 0 };
     expect(currentFloor(read.state).loot).toEqual(loot);
+  });
+});
+
+describe('loot by encounter kind (#174)', () => {
+  it('gives every current item a chance that totals 100 for each kind', () => {
+    for (const kind of ENCOUNTER_KINDS) {
+      expect(Object.keys(dungeonLootOdds[kind]).sort()).toEqual(Object.keys(dungeonContent.items).sort());
+      expect(Object.values(dungeonLootOdds[kind]).reduce((sum, percent) => sum + percent)).toBe(100);
+    }
+  });
+
+  it.each(ENCOUNTER_KINDS)('draws %s rewards at close to their listed odds', kind => {
+    const counts: Record<string, number> = {}, draws = 2000;
+    for (let seed = 0; seed < draws; seed++) {
+      const { itemId } = dungeonLootReward({ id: 'odds', seed, depth: 1 }, 0, 0, 0, kind);
+      counts[itemId] = (counts[itemId] ?? 0) + 1;
+    }
+    for (const [itemId, percent] of Object.entries(dungeonLootOdds[kind])) {
+      expect(Math.abs((counts[itemId] ?? 0) / draws * 100 - percent)).toBeLessThan(4);
+      if (!percent) expect(counts).not.toHaveProperty(itemId);
+    }
+  });
+
+  it('uses the beaten encounter in new local dungeons, and only there', () => {
+    let changed = 0;
+    for (let seed = 0; seed < 12; seed++) {
+      const { lootTiers: _, ...evenOdds } = freshLocalDungeon(`tiers-${seed}`, seed);
+      const [tiered, even] = [freshLocalDungeon(`tiers-${seed}`, seed), evenOdds].map(state => {
+        const battle = contactBattle(state, 2);
+        return { battle, won: win(battle) };
+      });
+      const [drop, old] = [tiered, even].map(({ won }) => currentFloor(won).loot![0]);
+      expect(drop).toEqual(dungeonLootReward(tiered.won, 0, 2, drop.cell, 'boss'));
+      expect(old).toEqual(dungeonLootReward(even.won, 0, 2, old.cell));
+      // The same floor and fight: only the drop can differ.
+      expect(tiered.battle.floors).toEqual(even.battle.floors);
+      expect(tiered.battle.activeBattle).toEqual(even.battle.activeBattle);
+      const saved = encodeDungeon(tiered.won);
+      assert(saved.ok);
+      expect(decodeDungeon(saved.text)).toEqual({ ok: true, state: tiered.won });
+      if (drop.itemId === old.itemId) continue;
+      changed++;
+      // A saved drop is only valid under the odds that produced it.
+      expect(readDungeon({ ...even.won, floors: tiered.won.floors })).toEqual({ ok: false, reason: 'invalidLoot' });
+      expect(readDungeon({ ...tiered.won, floors: even.won.floors })).toEqual({ ok: false, reason: 'invalidLoot' });
+    }
+    expect(changed).toBeGreaterThan(0);
+    expect(readDungeon({ ...freshLocalDungeon('unknown-tiers', 1), lootTiers: 'loot-tiers-v2' })).toEqual({ ok: false, reason: 'invalidState' });
   });
 });

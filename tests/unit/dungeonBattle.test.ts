@@ -6,8 +6,8 @@ import { DungeonSession } from '../../src/app/DungeonSession';
 import { showsSnareBadge } from '../../src/phaser/abilityPresentation';
 import { HERO_PROGRESSION } from '../../src/content/progression';
 import { progressHero } from '../../src/domain/progression';
-import { atDownstairs, atStairApproach, atEncounter, checkedDungeon, guardianFirstRewardFixture, savedBiomeEncounter, snaredDefeatBoundary, stagedMageAbility, withLegacySight } from '../helpers/dungeonFixtures';
-import { freshDungeon, freshLocalDungeon, floorDescriptor, floorMap, startDungeonBattle, readDungeon, travelDungeon, stepDungeon } from '../../src/domain/dungeon';
+import { format20Dungeon, atDownstairs, atStairApproach, atEncounter, checkedDungeon, guardianFirstRewardFixture, savedBiomeEncounter, snaredDefeatBoundary, stagedMageAbility, withLegacySight } from '../helpers/dungeonFixtures';
+import { freshDungeon, floorDescriptor, floorMap, startDungeonBattle, readDungeon, travelDungeon, stepDungeon } from '../../src/domain/dungeon';
 import { guardedBoundary } from '../helpers/guardedBoundary';
 import { combatStats } from '../../src/domain/effects';
 import { assert,expect,it } from 'vitest';
@@ -90,7 +90,8 @@ it.each([
 });
 
 it('keeps a local Mage standing for XP without changing a saved v10 fight on the same seed', () => {
-  const local = freshLocalDungeon('mage-armor', 2);
+  // The original drops give this seed the Warding Charm the Mage equips below.
+  const local = format20Dungeon('mage-armor', 2);
   const prior: DungeonState = { ...freshDungeon(local.id, local.seed, HAZARD_ENCOUNTER_POLICY, true), victoryRecovery: DUNGEON_VICTORY_RECOVERY };
   expect(local.encounterPolicy).toBe(MAGE_ARMOR_ENCOUNTER_POLICY);
   const finish = (start: DungeonState, armor: number) => {

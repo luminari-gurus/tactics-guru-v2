@@ -10,7 +10,7 @@ import { encodeLocalDungeonFeatSnapshot, freshLocalDungeonFeatSnapshot } from '.
 import { CLASS_FEAT_PROGRESSION_VERSION } from '../../src/domain/classFeatProgression';
 import { OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY } from '../../src/domain/dungeonEncounters';
 import { createDungeonStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
-import { atCell, ratedLocalDungeon } from '../helpers/dungeonFixtures';
+import { format20Dungeon, atCell, ratedLocalDungeon } from '../helpers/dungeonFixtures';
 import { decodeDungeonGearRarityTestOnly, encodeDungeonGearRarityTestOnly, GEAR_RARITY_SAVE_FORMAT } from '../helpers/dungeonGearRarityTestCodec';
 
 const good = (result: DungeonResult) => { assert(result.ok, result.ok ? '' : result.reason); return result.state; };
@@ -61,7 +61,7 @@ describe('dungeon gear rarity', () => {
     const alternate = freshLocalDungeon('feat-run', 3, undefined, OPTIONAL_VAULT_DUNGEON_ENCOUNTER_POLICY);
     const { party: _, ...ratedWorld } = ratedFixture({ ...alternate, victoryRecovery: SURVIVOR_VICTORY_RECOVERY });
     expect(encodeLocalDungeonFeatSnapshot({ ...feat, world: { ...ratedWorld, phase: 'ready' } }, scoped)).toBeNull();
-    expect(encodeDungeon(ratedFixture(ordinary))).toEqual({ ok: false, reason: 'incompatible' });
+    expect(encodeDungeon(ratedFixture(format20Dungeon('unrated', 3)))).toEqual({ ok: false, reason: 'incompatible' });
   });
 
   it('found equipment is Common; found consumables have no rarity', () => {
@@ -86,7 +86,7 @@ describe('dungeon gear rarity', () => {
   });
 
   it('keeps F20–22 exact and keeps the pre-F23 writer from replacing either F23 slot', () => {
-    const fresh = freshLocalDungeon('shared-slot-format-test', 13);
+    const fresh = format20Dungeon('shared-slot-format-test', 13);
     for (const [expected, state] of [[20, fresh], [MATERIAL_LOOT_SAVE_FORMAT, materialFixture(fresh)],
       [GATHERING_SAVE_FORMAT, gatheringFixture(fresh)]] as const) {
       const saved = encodeDungeon(state); assert(saved.ok);

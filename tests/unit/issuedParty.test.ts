@@ -8,6 +8,7 @@ import { reviveMage } from '../../src/domain/issuedDungeonEncounter';
 import { dungeonProgressStats } from '../../src/domain/runStats';
 import type { Command } from '../../src/domain/types';
 import { replayIssuedFeatJournal } from '../../src/persistence/issuedFeatJournal';
+import { attack, end, floorTwoBoss, floorTwoElite, missile, move, shot } from '../helpers/partyFloorTwo';
 import opening from '../fixtures/replays/ranked-dungeon-v2-vault.json';
 import { partyElite } from '../helpers/issuedPartyElite';
 import { pick, setupSecondWind } from './rankedDungeonReplayFixture';
@@ -34,27 +35,6 @@ vi.mock(import('../../src/domain/contentIdentity'), async importOriginal => {
 
 const suite = setupSecondWind();
 const ids = ['class-feat:mage:frost-snare', pick.candidateId, 'class-feat:ranger:mark-target'];
-
-// Floor two. Close on the hermit first, then take the southern route to the boss.
-const move = (unitId: number, x: number, y: number): Command => ({ type: 'move', unitId, to: { x, y } });
-const end = (unitId: number): Command => ({ type: 'endTurn', unitId });
-const attack = (unitId: number, abilityId: Extract<Command, { type: 'useAbility' }>['abilityId'], target: number): Command =>
-  ({ type: 'useAbility', unitId, abilityId, target: { unitId: target } });
-const missile = (target: number) => attack(3, 'ability:magic_missile', target);
-const strike = (target: number) => attack(1, 'ability:guarded_strike', target);
-const shot = (target: number) => attack(2, 'ability:high_shot', target);
-const floorTwoElite = [
-  move(3, 4, 7), missile(4), end(3), move(1, 5, 5), strike(4), end(1), move(2, 6, 5), shot(4), end(2),
-  missile(4), end(3), strike(4), end(1), shot(4), end(2),
-  missile(5), end(3), move(1, 7, 4), strike(5), end(1), attack(2, 'ability:basic_attack', 5), end(2), missile(5),
-];
-const melee = attack(2, 'ability:basic_attack', 4);
-const floorTwoBoss = [
-  shot(5), end(2), move(3, 7, 8), missile(5), end(3), strike(4), end(1),
-  shot(4), end(2), missile(4), end(3), move(1, 6, 7), strike(4), end(1),
-  melee, end(2), missile(4), end(3), strike(4), end(1),
-  melee, end(2), missile(4), end(3), strike(4), end(1), melee,
-];
 
 it('replays earned party feats and Mage revivals through three floor bosses', async () => {
   const { resume, bytes, key, state } = suite.scenario();

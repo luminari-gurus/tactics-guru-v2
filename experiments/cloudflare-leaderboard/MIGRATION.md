@@ -1,7 +1,7 @@
 # Acceptance plan for replacing the VPS leaderboard
 
 This is a proposed destination and test plan. The [prototype](README.md) proves
-only fictional standings and terminal receipts locally. It contains no release
+fictional standings and a local D1 dispatch and verifier restart path. It contains no release
 automation. Each phase below needs its own reviewed change and evidence.
 
 ## Definition of done
@@ -67,8 +67,30 @@ or accepting unchecked claims cannot satisfy this gate.
    Test duplicate deliveries, crash at each boundary, poison jobs, dead-letter
    recovery and expiry with no duplicate results or rewards.
 
-   **Future acceptance test (not yet run).** Use a valid fictional replay and
-   a valid verifier checkpoint for that run, each larger than the
+   **Local milestone.** The [D1 restart test](README.md#large-signed-checkpoint)
+   reclaims a 131,730-byte signed checkpoint from a 204,845-byte legal
+   replay. Duplicate delivery leaves one pinned result matching uninterrupted
+   verification. Keep the original 140,725-byte replay, 34-byte reference,
+   33,875-byte peak and separate two-job failed-send case as regression checks.
+
+   **Grant ownership remains open for ranked play.** For local material
+   pickups, [DungeonSession](../../src/app/DungeonSession.ts) excludes active
+   ranked runs and calls [claimMaterialPickup](../../src/domain/accountInventory.ts)
+   under [AccountStorage.mutate](../../src/persistence/accountStorage.ts).
+   The account inventory stores the accepted quantities and pickup receipt
+   together. Its key uses the source ID and remaining quantity.
+   [Ranked finish jobs](../../src/server/leaderboard/finishJobs.ts) store a
+   result only. Neither score nor in-run XP is a durable account grant.
+   Define a separate authoritative ranked grant owner and operation before
+   claiming reward parity. Reconcile its ledger by run ID after redelivery.
+
+   **Future candidate integration.** Use immutable `job.receivedAt` for
+   decode, open and every advance, including resumes after `finishBy`.
+   Use the current worker clock for leases and retention. The local witness
+   does not integrate that candidate.
+
+   **Hosted acceptance.** Require both the valid fictional replay and
+   its signed checkpoint to exceed 131,072 UTF-8 bytes each, above the
    [Queues message limit](https://developers.cloudflare.com/queues/platform/limits/)
    of 128 KB (128,000 bytes including metadata). Preserve the existing 256 KiB
    limits for both [replays](../../src/domain/rankedDungeonReplay.ts) and

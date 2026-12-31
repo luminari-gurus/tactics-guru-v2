@@ -11,6 +11,7 @@ import { activeSolidFogCast, solidFogCells } from '../domain/solidFog';
 import { activeIceStormCells } from '../domain/iceStorm';
 import { activeSpikeGrowthCells, SPIKE_GROWTH, spikeGrowthActive } from '../domain/spikeGrowth';
 import type { Threat } from '../domain/threat';
+import { lessonCatalog } from '../content/lessons';
 import { combatStats, formationAccuracy, guardedEffect, markSource, movementBlockSource, tauntSource, weakenedSource, weakenedImmune } from '../domain/effects';
 import { saveFaceCounts } from '../domain/combat';
 import type { Ability, AbilityId, CellPosition, ContentCatalog } from '../content/types';
@@ -65,6 +66,7 @@ const attackModifierLabels: Record<AttackModifier['kind'], string> = {
   elevation: 'High ground',
   mark: 'Mark',
   formation: 'Formation',
+  opening: 'Exploit Opening',
   bloodFrenzy: 'Blood Frenzy',
   powerAttack: 'Power Attack',
   pointBlankShot: 'Point-Blank Shot',
@@ -267,7 +269,7 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
   const source=tauntSource(unit,session.state.units);
   const marker=markSource(unit,session.state.units), pinner=movementBlockSource(unit,session.state.units);
   const weakener=weakenedSource(unit,session.state.units);
-  const formation=formationAccuracy(unit,session.state.units);
+  const formation=formationAccuracy(unit,session.state.units,session.catalog);
   const barkskin=barkskinArmor(unit,session.catalog);
   const haste=activeHaste(unit,session.catalog);
   const shield=session.state.outcome==='ongoing'?activeMageShield(unit,session.catalog):null;
@@ -302,6 +304,8 @@ export function unitFeedback(session:BattleSession, unit:UnitState) {
     response === 'resistant' ? `Takes half ${type} damage.` : `Takes double ${type} damage.`);
   if (def.immunities?.includes('weakened')) traits.push('Immune to Weakened.');
   if (def.immunities?.includes('debuff')) traits.push('Immune to debuff-tagged statuses.');
+  if (unit.side==='player') for (const lesson of Object.values(lessonCatalog))
+    if (session.catalog.heroes[unit.defId].tactics?.includes(lesson.tactic)) traits.push(`${lesson.label}: ${lesson.effect}`);
   const weapon = Object.values(session.catalog.abilities).find(a => a.kind === 'attack' && a.damageType && a.owners.includes(unit.defId));
   if (weapon?.kind === 'attack') traits.unshift(`${displayName(weapon.id)} deals ${weapon.damageType} damage at range ${weapon.rangeMin}–${weapon.rangeMax} with clear line of sight.`);
   const stats=combatStats(unit,session.catalog);
@@ -505,6 +509,7 @@ export class BattleHud {
       if (focused) inspectTarget.focus({preventScroll:true});
       this.classGuidance.place(this.root, this.desktop.matches ? dangerResults : actions);
       this.placeSecondaryControls();
+      this.turnQueue.place(this.desktop.matches);
     };
     this.desktop.addEventListener('change', layout, {signal});
     if (this.desktop.matches) layout();
@@ -566,7 +571,6 @@ export class BattleHud {
     const summary = overflow.querySelector('summary')!;
     const group = overflow.querySelector('.battle-secondary-controls')!;
     const tools = this.root.querySelector('.battle-tools')!;
-    const status = this.actorRoot.querySelector('#battle-status')!;
     const help = this.root.querySelector('#battle-shortcuts')!;
     const focused = document.activeElement;
     const title = desktop ? 'Battle tools' : 'More';
@@ -587,12 +591,10 @@ export class BattleHud {
     }
     if (desktop) {
       if (tools.firstElementChild !== overflow) tools.prepend(overflow);
-      move(this.stats, group, group.firstElementChild);
       move(help, group);
       move(this.root.querySelector('#battle-danger-info')!, group);
       move(this.root.querySelector('#battle-sound-status')!, group);
     } else {
-      move(this.stats, status.parentElement!, status);
       move(help, tools);
       if (overflow.nextElementSibling !== help) tools.insertBefore(overflow, help);
       const results = this.root.querySelector('#battle-danger-results')!;
@@ -682,15 +684,21 @@ export class BattleHud {
     if (enabled || s.state.outcome !== 'ongoing') this.openingEnemyTurn = false;
     const opening = this.openingEnemyTurn && displayActor.side === 'enemy';
     const turn = opening ? 'Enemy opening turn (initiative)' : actor.side === 'player' ? 'Your turn' : 'Enemy turn';
-    this.actorRoot.querySelector('#battle-active')!.textContent=presenting
+    const activeLine=this.actorRoot.querySelector('#battle-active')!;
+    activeLine.textContent=presenting
       ? `Round ${presentationStart?.round ?? s.state.round} · ${opening ? turn + ' · ' : ''}Resolving action (Animating)`
       : `${outcome}Round ${s.state.round} · ${turn}${s.phase==='error'?' · Battle stopped':''}`;
+    // Desktop shows the opening turn on one line: these details stay for assistive technology only.
+    if(opening) activeLine.replaceChildren(...activeLine.textContent.split(/( \(initiative\)| action \(Animating\))/).map((text,i)=>{
+      const part=document.createElement('span');part.textContent=text;part.className=i%2?'battle-turn-detail':'';return part;
+    }));
     this.actorRoot.querySelector('#battle-actor-name')!.textContent=displayInfo.name;
     this.actorRoot.querySelector('#battle-hp')!.textContent=`HP ${displayActor.hp}/${displayInfo.def.stats.maxHp}`;
     this.actorRoot.querySelectorAll<HTMLImageElement>('.battle-portrait').forEach(img=>{img.hidden=img.dataset.unitType!==displayActor.defId;});
     (this.actorRoot.querySelector('.battle-health span') as HTMLElement).style.width=`${100*displayActor.hp/displayInfo.def.stats.maxHp}%`;
     this.stats.textContent=`AC ${displayInfo.armorClass} · Accuracy ${displayInfo.accuracy>=0?'+':''}${displayInfo.accuracy}`;
     this.actorRoot.querySelector('#battle-status')!.textContent=displayInfo.status;
+    this.actorRoot.toggleAttribute('data-long-turn',presenting || opening);
     this.actorRoot.querySelector('#battle-budgets')!.textContent=presenting
       ? 'Move locked / Action locked'
       : `Move ${actor.hasMoved?'spent':'ready'} / Action ${actor.hasActed?'spent':'ready'}`;

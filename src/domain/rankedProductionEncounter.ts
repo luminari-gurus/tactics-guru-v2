@@ -1,3 +1,6 @@
+import { bindFalseLifeCatalog, FALSE_LIFE, FALSE_LIFE_CANDIDATE } from './falseLife';
+import { withRankedMagePair } from './mageL4Scope';
+import { bindMageShieldCatalog, MAGE_SHIELD, MAGE_SHIELD_CANDIDATE } from './mageShield';
 import { dungeonContent } from '../content/dungeon';
 import { draughtHealing, matchesDraughtStock } from './draughts';
 import { encounterHpLimit } from './effects';
@@ -7,33 +10,48 @@ import { projectQualifiedL10Roster } from './classFeatL10PlaytestProjection';
 import type { ClassFeatLedger } from './classFeatProgression';
 import { hashJson } from './contentIdentity';
 import { activeDungeonSlot, currentFloor, initializeDungeonBattle, resolveDungeonEncounterGeometry, type DungeonState } from './dungeon';
-import { LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
+import { bindFighterL4Catalog, LOCAL_CLASS_FEAT_BATTLE_PREVIEW } from './fighterL4Scope';
 import { projectOwnedCatalog } from './items';
 import { POINT_BLANK_SHOT } from './pointBlankShot';
+import { RAPID_SHOT_CANDIDATE } from './rapidShot';
 import { bindRangerL4Catalog } from './rangerL4Scope';
-import { readRankedDungeonProductionFeats } from './rankedDungeonProductionFeats';
+import { bindScorchingRayCatalog, SCORCHING_RAY, SCORCHING_RAY_CANDIDATE } from './scorchingRay';
+import { allowsPick, fighterL4Pins, magePairPins, mageRayPins, playerFeatPins, rangerL4Pins, rankedDungeonProductionFeats, readRankedDungeonProductionFeats, type Pins } from './rankedDungeonProductionFeats';
 import { reduceProductionFeats } from './rankedProductionLedger';
 import type { BattleState } from './types';
 
 export const productionEncounterVersion = 'ranked-feat-encounter-v1';
 
-export function productionRoster(entry: DungeonState, earned: readonly ClassFeatLedger[]) {
+export function productionRoster(entry: DungeonState, earned: readonly ClassFeatLedger[], pins: Pins = rankedDungeonProductionFeats) {
   const rows = entry.party.map(({ heroId, hp, xp }) => ({ heroId, hp, xp }));
   const roster = projectQualifiedL10Roster(earned, rows, dungeonContent.catalog);
-  if (!roster || roster.some(hero => hero.selected.some(pick =>
-    pick.candidateId !== POINT_BLANK_SHOT.id && !(pick.kind === 'action' &&
-      ['secondWind','taunt','pinningShot','markTarget','frostSnare'].includes(pick.profile.kind))))) return null;
+  if (!roster) return null;
+  for (const hero of roster) for (const pick of hero.selected) {
+    if (!allowsPick(pins, pick.candidateId, pick.earnedTier)) return null;
+    if (pick.candidateId === POINT_BLANK_SHOT.id) continue;
+    if (pins === magePairPins && pick.candidateId === FALSE_LIFE_CANDIDATE) continue;
+    if ((pins === mageRayPins || pins === magePairPins) && pick.candidateId === SCORCHING_RAY_CANDIDATE) continue;
+    if ((pins === playerFeatPins || pins === rangerL4Pins || pins === fighterL4Pins || pins === mageRayPins || pins === magePairPins) &&
+        pick.candidateId === MAGE_SHIELD_CANDIDATE) continue;
+    if ((pins === rangerL4Pins || pins === fighterL4Pins || pins === mageRayPins || pins === magePairPins) && pick.candidateId === RAPID_SHOT_CANDIDATE) continue;
+    if ((pins === fighterL4Pins || pins === mageRayPins || pins === magePairPins) && pick.kind === 'action' &&
+        (pick.profile.kind === 'powerAttack' || pick.profile.kind === 'totalDefense')) continue;
+    if (pick.kind !== 'action' ||
+        !['secondWind','taunt','pinningShot','markTarget','frostSnare'].includes(pick.profile.kind)) return null;
+  }
   return roster;
 }
 
 /** Internal projection from an already verified contact. Never adopt the legacy
  * battle, learned list or level. The caller owns replay provenance and limits. */
 export function projectProductionEncounter(ruleset: unknown, entry: DungeonState, earned: readonly ClassFeatLedger[]) {
-  const pins = readRankedDungeonProductionFeats(ruleset);
+  const pins = readRankedDungeonProductionFeats(ruleset) ?? readRankedDungeonProductionFeats(ruleset, playerFeatPins)
+    ?? readRankedDungeonProductionFeats(ruleset, rangerL4Pins) ?? readRankedDungeonProductionFeats(ruleset, fighterL4Pins)
+    ?? readRankedDungeonProductionFeats(ruleset, mageRayPins) ?? readRankedDungeonProductionFeats(ruleset, magePairPins);
   if (!pins || entry.phase !== 'battle' || entry.encounterPolicy !== pins.encounterPolicy ||
       entry.materialLoot || entry.gathering || entry.victoryRecovery || entry.gearRarity) return null;
   const rows = entry.party.map(({ heroId, hp, xp }) => ({ heroId, hp, xp }));
-  const roster = productionRoster(entry, earned);
+  const roster = productionRoster(entry, earned, pins);
   if (!roster) return null;
   // Keep victory tied to the same choices even if a caller reuses its input buffers.
   const ledgers = earned.map(hero => ({ ...hero, picks: hero.picks.map(pick => ({ ...pick })) }));
@@ -45,25 +63,44 @@ export function projectProductionEncounter(ruleset: unknown, entry: DungeonState
   const { map, baseline, seed, selection } = geometry;
   const projected = projectOwnedCatalog(entry.ownership, roster, baseline, dungeonContent.items);
   const abilities = { ...projected.abilities };
-  let pointBlank = false;
+  let fighterL4 = false, pointBlank = false, rapidShot = false, shield = false, ray = false, life = false;
   for (const hero of roster) for (const pick of hero.selected) {
-    // Only the five ordinary control/healing actions and one scoped passive.
-    // Refuse other selections until their combat scopes are supported.
     if (pick.candidateId === POINT_BLANK_SHOT.id) pointBlank = true;
-    else if (pick.kind === 'action')
+    else if (pick.candidateId === MAGE_SHIELD_CANDIDATE) {
+      // The binder and self-target UI require the canonical frozen profile.
+      shield = true;
+      abilities[MAGE_SHIELD.id] = MAGE_SHIELD;
+    } else if (pick.candidateId === SCORCHING_RAY_CANDIDATE) {
+      ray = true;
+      abilities[SCORCHING_RAY.id] = SCORCHING_RAY;
+    } else if (pick.candidateId === FALSE_LIFE_CANDIDATE) {
+      life = true;
+      abilities[FALSE_LIFE.id] = FALSE_LIFE;
+    } else if (pick.kind === 'action') {
+      if (pick.profile.kind === 'powerAttack' || pick.profile.kind === 'totalDefense') fighterL4 = true;
+      if (pick.candidateId === RAPID_SHOT_CANDIDATE) rapidShot = true;
       abilities[pick.profile.id] = pick.profile;
-    else return null;
+    } else return null;
   }
   const identity = hashJson({ version: productionEncounterVersion, pins, run: entry.id, revision: entry.revision,
     depth: entry.depth, slot, seed, rows, ledgers, ownership: entry.ownership });
   const base = { ...projected, abilities: Object.freeze(abilities),
     maps: { ...projected.maps, [map.id]: map }, productionEncounter: identity };
-  // Reuse only the Ranger combat capability. The run identity above is distinct
+  // Reuse only the selected combat capabilities. The run identity above is distinct
   // from every local preview, including one with identical selected actions.
-  const scoped = pointBlank ? Object.freeze({ ...base, classFeatPassive: POINT_BLANK_SHOT,
+  const selected = fighterL4 || pointBlank || rapidShot || shield || ray || life ? Object.freeze({ ...base,
+    ...(ray !== life && { classFeatMageL4: Object.freeze({
+      abilityId: ray ? SCORCHING_RAY.id : FALSE_LIFE.id, checkpointDigest: identity,
+    }) }),
+    ...(pointBlank && { classFeatPassive: POINT_BLANK_SHOT }),
     classFeatBattle: Object.freeze({ version: LOCAL_CLASS_FEAT_BATTLE_PREVIEW, mode: 'local-dungeon',
       runId: entry.id, revision: entry.revision }) }) : null;
-  if (scoped) bindRangerL4Catalog(scoped);
+  const scoped = selected && ray && life ? withRankedMagePair(selected) : selected;
+  if (scoped && fighterL4) bindFighterL4Catalog(scoped);
+  if (scoped && (pointBlank || rapidShot)) bindRangerL4Catalog(scoped);
+  if (scoped && life) bindFalseLifeCatalog(scoped);
+  if (scoped && ray) bindScorchingRayCatalog(scoped);
+  if (scoped && shield) bindMageShieldCatalog(scoped);
   const catalog = scoped ?? Object.freeze(base);
   const initial = initializeDungeonBattle(map.id, seed, catalog, roster, entry.ownership, true);
   if (!initial) return null;

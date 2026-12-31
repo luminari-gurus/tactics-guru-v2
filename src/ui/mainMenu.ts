@@ -1,5 +1,4 @@
 import { rosterName } from './rosterName';
-import { leaderboardAccess, leaderboardConfiguredForBrowser } from '../accounts/leaderboardFlag';
 import { inspectMenuSave } from '../app/menuSaves';
 import { RunHistory } from '../app/RunHistory';
 import { readRunRecord, type RunRecord } from '../domain/runRecords';
@@ -17,9 +16,8 @@ import { mountCombatPacePreference } from './combatPacePreference';
 import { mountDungeonStartingLayoutPreference } from './dungeonStartingLayoutPreference';
 import type { AccountCallback } from '../accounts/links';
 import { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
-import { createDungeonStandingsReader, createPlayerAccount, type PlayerProfile } from '../accounts/playerAccount';
+import { createDungeonStandingsReader, createPlayerAccount } from '../accounts/playerAccount';
 import { mountPlayerAccount } from './playerAccount';
-import { setNotice } from './notice';
 import { showRankedFinishReceipts, watchRankedFinishes } from './rankedFinishes';
 import { mountDungeonStandings } from './dungeonStandings';
 import { mountRunRecords } from './runRecords';
@@ -89,10 +87,18 @@ function retryDefeatHistory(history: RunHistory, record: RunRecord | null) {
 
 export async function startMainMenu(accountCallback: AccountCallback | null = null) {
   document.title = 'Tactics Guru';
-  document.body.classList.add('main-menu-page', 'terrain', 'fog-ground');
+  document.body.classList.add('main-menu-page', 'terrain');
   for (const id of ['game', 'battle-shell']) document.getElementById(id)!.hidden = true;
   const main = element('main'); main.id = 'main-menu';
-  const art = element('img'); art.className = 'menu-backdrop'; art.src = `${import.meta.env.BASE_URL}menu/dawn.webp`; art.alt = '';
+  const art = element('picture');
+  const wide = element('source');
+  wide.media = '(orientation: landscape)';
+  wide.srcset = `${import.meta.env.BASE_URL}menu/doorway.webp`;
+  const backdrop = element('img');
+  backdrop.className = 'menu-backdrop';
+  backdrop.alt = '';
+  art.append(wide, backdrop);
+  backdrop.src = `${import.meta.env.BASE_URL}menu/dawn.webp`;
   const content = element('div'); content.className = 'menu-content';
   const title = element('h1', 'Tactics Guru'); title.className = 'menu-title';
   const titleImage = element('img'); titleImage.src = `${import.meta.env.BASE_URL}menu/title.webp`; titleImage.alt = 'Tactics Guru'; titleImage.width = 2172; titleImage.height = 724;
@@ -149,7 +155,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
     });
   }
   const runHistory = new RunHistory('dungeon');
-  const account = createPlayerAccount();
+  const account = createPlayerAccount(true);
   await account?.ready();
   const readBoard = createDungeonStandingsReader();
   const rankedCapture = account && new RankedDungeonCapture(account);
@@ -181,11 +187,9 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       const local = element('div');
       const global = element('section');
       const accountHeader = element('div');
-      const accessStatus = element('p');
-      accessStatus.setAttribute('role', 'status');
       const rankings = element('div');
       rankings.hidden = true;
-      global.append(accessStatus, accountHeader, rankings);
+      global.append(accountHeader, rankings);
       const standings = readBoard && mountDungeonStandings(rankings, readBoard, account);
       const tabs = element('div');
       let eligible = false;
@@ -240,10 +244,6 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       };
       const unsubscribeRankedRecovery = account?.onSessionChanged(refreshRankedRecovery);
       refreshRankedRecovery();
-      let evaluatedOwner: string | undefined;
-      let evaluatedRevision: number | undefined = account?.sessionRevision;
-      let flagRequest = 0;
-      let currentProfile: PlayerProfile | undefined;
       local.append(recoverRanked);
       if (account) {
         finishReceipts = element('div');
@@ -253,50 +253,19 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
         local.append(finishReceipts);
         refreshFinishes();
       }
-      const configured = leaderboardConfiguredForBrowser();
-      // A restored, verified owner lets the independent flag request overlap
-      // profile loading. Never expose rankings until the profile also succeeds.
-      const restoredOwner = account?.rankedOwner;
-      const restoredRevision = account?.sessionRevision;
-      let earlyAccess = configured && restoredOwner ? leaderboardAccess(account) : undefined;
-      const disposeAccount = mountPlayerAccount(accountHeader, configured || callback ? account : undefined, callback, profile => {
-        currentProfile = profile;
-        const revision = account?.sessionRevision;
-        if (profile?.id !== evaluatedOwner || revision !== evaluatedRevision) {
-          evaluatedOwner = profile?.id;
-          evaluatedRevision = revision;
-          const request = ++flagRequest;
-          eligible = false;
-          rankings.hidden = true;
+      const disposeAccount = mountPlayerAccount(accountHeader, account, callback, profile => {
+        // The account view clears its profile synchronously on every session change.
+        // Only the matching, current owner can open personal records.
+        const verified = profile && profile.id === account?.rankedOwner && (account.expiresAt ?? 0) > Date.now()
+          ? profile : undefined;
+        eligible = !!verified;
+        rankings.hidden = !eligible;
+        if (!eligible) {
           standings?.setVisible(false);
-          standings?.updateProfile();
           finishReceipts?.replaceChildren();
-          accountHeader.hidden = !!profile;
-          setNotice(accessStatus, profile ? 'Checking leaderboard access…' : '');
-          const accessCheck = profile && earlyAccess && profile.id === restoredOwner
-            && account?.sessionRevision === restoredRevision ? earlyAccess : undefined;
-          earlyAccess = undefined;
-          const profileRevision = account?.sessionRevision;
-          if (profile) void (async () => {
-            const access = await (accessCheck ?? leaderboardAccess(account));
-            if (accessCheck && access === 'unavailable' && request === flagRequest
-              && account?.rankedOwner === profile.id && account.sessionRevision === profileRevision) {
-              return leaderboardAccess(account);
-            }
-            return access;
-          })().then(access => {
-            if (request !== flagRequest || account?.rankedOwner !== profile.id
-              || account?.sessionRevision !== profileRevision) return;
-            eligible = access === 'enabled';
-            accountHeader.hidden = !eligible;
-            setNotice(accessStatus, eligible ? '' : access === 'disabled'
-              ? 'Global leaderboards are unavailable for this player.'
-              : 'Could not check leaderboard access. Reopen the Hall of Records to retry.', access === 'unavailable');
-            rankings.hidden = !eligible;
-            standings?.updateProfile(eligible ? currentProfile : undefined);
-            standings?.setVisible(globalSelected && eligible);
-          });
-        } else if (eligible) standings?.updateProfile(profile);
+        }
+        standings?.updateProfile(verified);
+        standings?.setVisible(globalSelected && eligible);
         refreshFinishes();
         if (profile) retryRankedRetirements();
         void retryFinishes?.();
@@ -305,7 +274,6 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       device.append(history);
       const disposeRecords = mountRunRecords(history, runHistory.store, runHistory.whenIdle());
       disposeContent = () => {
-        flagRequest++;
         finishReceipts = undefined;
         unsubscribeRankedRecovery?.();
         disposeRecords();
@@ -366,7 +334,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
   for (const [route, label] of [['battle', 'Standalone battle'], ['run', 'Three-encounter run'], ['map', 'Map inspection']] as const) {
     const link = element('a', label); link.href = otherModeHref(route, import.meta.env.BASE_URL); secondary.append(link);
   }
-  content.append(title, nav, status, recovery, secondary, element('p', 'Choose your next adventure.'));
+  content.append(title, nav, status, recovery, secondary);
   main.append(art, content); document.body.append(main, dialog); refresh();
   void runHistory.reconcileDungeonDefeat(createDungeonStorage().inspect());
   runHistory.reconcileDungeonEnds();

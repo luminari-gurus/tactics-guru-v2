@@ -1,36 +1,92 @@
+import { dormantFeatBoard, productionFeatBoard, rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard } from './rankedDungeonVersions.ts';
 import type { HeroId } from '../content/types';
 import type { qualifiedL10Ids } from './classFeatL10Qualification';
 import type { RankedDungeonReplayInput } from './rankedDungeonReplay';
-import { hasShape } from './validation';
+import { hasShape } from './validation.ts';
 
-// Dormant v2 successor. Never register this descriptor for issuance or verification
-// until the entire run can be saved, resumed and replayed under these pins.
+// The immutable board ID binds the additional mechanics and progression pins.
 // Change identity for any semantic change, including behavior outside recipe data.
 export const rankedDungeonProductionFeats = Object.freeze({
-  id: 'ranked-dungeon-production-feats-l10-v2',
-  encounterPolicy: 'dungeon-encounters-v7',
-  replayVersion: 3,
-  rulesVersion: 6,
-  rngVersion: 1,
-  contentVersion: 'sha256:d47619aa3feb502d1470776cd34a9a04276aa281a1e69b02a6e23de6f14d65dc',
-  scoringVersion: 'floors-then-battles-v1',
+  ...dormantFeatBoard,
   mechanicsVersion: 'sha256:e885bbabcf8b99c3e2c284567b3cff5e4b852c65742aee7dd25afb48938ee060',
   progressionVersion: 'sha256:96e9ad0c1b844ce0ddf93b81bbf4ea152af6dc0845140a5545ffa94b24a09e01',
   offerThrough: 10,
 } as const);
 
-type Pins = typeof rankedDungeonProductionFeats;
+export const rankedOfferIds = Object.freeze([
+  'class-feat:fighter:second-wind', 'class-feat:fighter:taunt',
+  'class-feat:ranger:mark-target', 'class-feat:ranger:pinning-shot', 'class-feat:ranger:point-blank-shot',
+  'class-feat:mage:frost-snare', 'class-feat:mage:shield',
+] as const satisfies readonly (typeof qualifiedL10Ids)[number][]);
+
+// Deferred picks can spend earlier options. Ranger can spend a third entitlement at level 6.
+export const playerFeatPins = Object.freeze({
+  ...productionFeatBoard,
+  mechanicsVersion: 'sha256:81e4358a5dcbbad43ce0ef91e351b77c18dc11a1877483360dfa7451d00dfc32',
+  progressionVersion: 'sha256:551cea814f0a943e8b24125735d29310ce22f1a2b1fd467e46d83d5977a6eab3',
+  offerThrough: 6,
+} as const);
+
+export const rangerL4OfferIds = Object.freeze([...rankedOfferIds, 'class-feat:ranger:rapid-shot'] as const);
+export const rangerL4Pins = Object.freeze({
+  ...rangerL4Board,
+  mechanicsVersion: 'sha256:90f2b3a309ecaf82187725b24837443842658349bee7abf852a8d18eb58a62f7',
+  progressionVersion: 'sha256:369f348a1ff43c281999628314571f9bf9c98a0d0ef783ac07d9d2285d47e240',
+  offerThrough: 6,
+} as const);
+
+export const fighterL4OfferIds = Object.freeze([...rangerL4OfferIds,
+  'class-feat:fighter:power-attack', 'class-feat:fighter:total-defense'] as const);
+export const fighterL4Pins = Object.freeze({
+  ...fighterL4Board,
+  mechanicsVersion: 'sha256:3e005788bf67b2e7f49f58a433c5d17c6fe161764333e60a63230feb4930ef78',
+  progressionVersion: 'sha256:71146f2f5e7793698e8c3f5fd3e7adb6c83eb37e4a0a1687948763feb0db07ba',
+  offerThrough: 6,
+} as const);
+
+export const mageRayOfferIds = Object.freeze([...fighterL4OfferIds, 'class-feat:mage:scorching-ray'] as const);
+export const mageRayPins = Object.freeze({
+  ...mageRayBoard,
+  mechanicsVersion: 'sha256:2026c04dfdd8cf0f88563b597b5a4fd10e334addf8c3000eea2742d108c24c89',
+  progressionVersion: 'sha256:be20c6f2d5ca499a14c307fb433012138a2e4957023063170819341750eb7f34',
+  offerThrough: 6,
+} as const);
+
+export const magePairOfferIds = Object.freeze([...mageRayOfferIds, 'class-feat:mage:false-life'] as const);
+export const magePairPins = Object.freeze({
+  ...magePairBoard,
+  mechanicsVersion: 'sha256:e31312dec223b6c3f0e88d47fe0f874a4d5ea3db33d442d640ad0512025ba3d0',
+  progressionVersion: 'sha256:0a94f39eb30b64ddc3926fc531c57218929e6b013240ac033c28510bc7277aa7',
+  offerThrough: 6,
+} as const);
+
+export type OfferPins = typeof playerFeatPins | typeof rangerL4Pins | typeof fighterL4Pins | typeof mageRayPins | typeof magePairPins;
+export type Pins = typeof rankedDungeonProductionFeats | OfferPins;
+export function featPins(id: string | undefined) {
+  if (id === magePairPins.id) return magePairPins;
+  if (id === mageRayPins.id) return mageRayPins;
+  if (id === fighterL4Pins.id) return fighterL4Pins;
+  if (id === rangerL4Pins.id) return rangerL4Pins;
+  return id === playerFeatPins.id ? playerFeatPins : rankedDungeonProductionFeats;
+}
+export function allowsPick(pins: Pins, id: string, tier: number) {
+  if (pins === magePairPins) return tier <= pins.offerThrough && magePairOfferIds.some(option => option === id);
+  if (pins === mageRayPins) return tier <= pins.offerThrough && mageRayOfferIds.some(option => option === id);
+  const options = pins === fighterL4Pins ? fighterL4OfferIds : pins === rangerL4Pins ? rangerL4OfferIds : rankedOfferIds;
+  return tier <= pins.offerThrough && (pins.id === dormantFeatBoard.id || options.some(option => option === id));
+}
 
 /** Exact descriptor comparison only. No session, admission or replay authority. */
-export function readRankedDungeonProductionFeats(value: unknown): Pins | null {
-  const pins = rankedDungeonProductionFeats;
+export function readRankedDungeonProductionFeats(value: unknown, pins: Pins = rankedDungeonProductionFeats): Pins | null {
+  if (pins !== magePairPins && pins !== mageRayPins && pins !== fighterL4Pins && pins !== rangerL4Pins &&
+      pins !== playerFeatPins && pins !== rankedDungeonProductionFeats) return null;
   return hasShape(value, Object.keys(pins)) && Object.entries(pins).every(([key, pin]) => value[key] === pin)
     ? pins : null;
 }
 
 // A choice spends the oldest pending tier for that hero. Earlier unchosen
 // options remain available. Derive eligibility and XP from replayed victories.
-// Levels continue through 20 but no further picks accrue after level 10.
+// Levels continue through 20. Each board limits its own choices.
 export type RankedFeatDecision = {
   readonly type: 'feat';
   readonly heroId: HeroId;

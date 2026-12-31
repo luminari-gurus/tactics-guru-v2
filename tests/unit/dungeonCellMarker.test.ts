@@ -21,6 +21,19 @@ it('resolves encounter and loot markers away from stairs', () => {
   expect(dungeonCellMarker('', undefined, false)).toBe('');
 });
 
+it('shows exploration sites under encounters, stairs and loot, except that an armed trap hides loot', () => {
+  expect(dungeonCellMarker('', 'normal', false, 'armed')).toBe('N');
+  expect(dungeonCellMarker('', 'cleared', true, 'armed')).toBe('▲');
+  expect(dungeonCellMarker('', undefined, true, 'open')).toBe('◆');
+  expect(dungeonCellMarker('', 'cleared', false, 'open')).toBe('■');
+  for (const done of ['taken', 'disarmed', 'sprung'] as const) expect(dungeonCellMarker('', undefined, false, done)).toBe('✓');
+});
+
+it('shows a gathering node until it is emptied', () => {
+  expect(dungeonCellMarker('', undefined, false, 'node')).toBe('✿');
+  expect(dungeonCellMarker('', undefined, false, 'gathered')).toBe('✓');
+});
+
 it('derives the contact name from the selected encounter and roster', () => {
   const floor = freshDungeon('contact-label', 13).floors[0];
   expect(dungeonContactLabel(floor, 0)).toMatch(/^Normal · Goblin /);

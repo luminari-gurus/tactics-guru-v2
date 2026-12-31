@@ -24,7 +24,7 @@ if (battle) {
   }
   document.querySelector<HTMLElement>('#battle-controls')!.hidden = false;
   document.querySelector<HTMLElement>('#fit-panel')!.setAttribute('aria-label', 'Battle controls');
-  document.querySelector<HTMLElement>('#board-caption')!.textContent = 'Gold: active · White: selected · Teal: reachable · Tap to select · Drag to pan · Wheel/pinch to zoom · Keyboard: arrows, Enter selects, Escape cancels';
+  document.querySelector<HTMLElement>('#board-caption')!.textContent = 'Tap to select · Drag to pan · Wheel/pinch to zoom · Keyboard: arrows, Enter selects, Escape cancels';
   restartButton.textContent = 'Restart battle';
   if (appEntry.practice) document.querySelector<HTMLElement>('#battle-heading h1')!.textContent = 'Bestiary practice';
   if (qbert) document.querySelector<HTMLElement>('#battle-heading h1')!.textContent = 'Q*bert Pyramid';
@@ -84,7 +84,7 @@ try {
     back.href = bestiaryHref(appEntry.practice!, import.meta.env.BASE_URL);
     back.textContent = 'Back to Bestiary';
     back.className = 'run-entry-link';
-    document.querySelector('#fit-panel')!.append(back);
+    document.querySelector('#battle-scroll')!.append(back);
   } else {
     const { startProof } = await import('../phaser/start');
     restart = startProof(setStatus, showError, variant);

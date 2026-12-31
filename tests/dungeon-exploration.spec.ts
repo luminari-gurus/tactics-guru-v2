@@ -8,17 +8,19 @@ import { DUNGEON_OUTCOME_TIMEOUT_MS, confirmDungeonContact, openSavedDungeon, op
 import { currentSight, neighbors, poiCell } from '../src/domain/exploration';
 import { generateMap } from '../src/map/generate';
 import { currentFloor, freshDungeon, freshLocalDungeon, floorDescriptor, floorMap, dungeonSeed, type DungeonState } from '../src/domain/dungeon';
+import { DISARM_ROLL, disarmRoll } from '../src/domain/explorationSites';
 import { VAULT_DUNGEON_SLOT } from '../src/domain/dungeonEncounters';
-import { dungeonContent } from '../src/content/dungeon';
+import { classGearCatalog } from '../src/content/items';
 import { canonical } from '../src/domain/contentIdentity';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
 import { ACCOUNT_INVENTORY_KEYS } from '../src/persistence/accountStorage';
+import { dungeonAccountClosedKey } from '../src/persistence/dungeonEndReceipt';
 import { encodeAccountInventory } from '../src/domain/accountInventory';
 import { endTurn, battleTool, readSession,playCommand } from './helpers/battlePolicy';
 import { installRailControls } from './helpers/forceRailControls';
 import { playerDecision } from './helpers/playerPolicy';
-import { dungeonBattle } from '../src/domain/dungeon';
-import { adjacentDungeonContacts, atCell, atEncounter, atStairApproach, dungeonCapacityFixture, dungeonContactApproach, dungeonVictoryBoundary, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
+import { dungeonBattle, dungeonLootReward } from '../src/domain/dungeon';
+import { adjacentDungeonContacts, atCell, atEncounter, atStairApproach, besideCell, clearedCompositionDungeon, clearedLocalDungeon, dungeonCapacityFixture, dungeonContactApproach, dungeonVictoryBoundary, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
 import { freshExploration } from '../src/domain/exploration';
 import { decodeDungeon, encodeDungeon, utf8Bytes } from '../src/domain/dungeonSaveEnvelope';
 import { holdFinalRecordsWrite } from './helpers/recordsWriteGate';
@@ -54,7 +56,7 @@ test('ground loot: legal victory saves one item at contact and a manual pickup s
  expect(won.ownership).toEqual(before.ownership);
  await expect(page.getByRole('region',{name:'Rewards',exact:true})).toHaveCount(0);
  await expect(page.getByRole('button',{name:/^(Claim|Collect|Open loot)/})).toHaveCount(0);
- const tile=page.locator(`#dungeon-map [data-cell="${entry.contact}"]`),label=dungeonContent.items[loot[0].itemId].label;
+ const tile=page.locator(`#dungeon-map [data-cell="${entry.contact}"]`),label=classGearCatalog[loot[0].itemId].label;
  await expect(tile).toHaveAttribute('data-loot','1');await expect(tile).toHaveText('◆');
  await expect(page.locator('.dungeon-loot-guide')).toBeVisible();
  await expect(page.locator('#dungeon-map')).toHaveAccessibleDescription(new RegExp(`Loot at row .*${label}`));
@@ -114,7 +116,7 @@ test('ground loot: full capacity keeps same-cell rewards and retries on discard 
   const discard=page.locator(`[data-instance-id="${state.ownership.equipment[index].instanceId}"]`).getByRole('button',{name:'Discard Warding Charm',exact:true});
   if(isMobile)await discard.tap();else await discard.click();
   await page.locator('#dungeon-discard-confirm').click();
-  await expect(page.locator('.dungeon-loot-status')).toContainText(`Picked up ${dungeonContent.items[pending.itemId].label}`);
+  await expect(page.locator('.dungeon-loot-status')).toContainText(`Picked up ${classGearCatalog[pending.itemId].label}`);
   if(index===0){
    await expect(tile).toHaveAttribute('data-loot','1');
    await expect(tile).toHaveAttribute('data-loot-overlay','true');
@@ -266,6 +268,9 @@ test('live markers follow current sight across movement, art changes and reload'
   if (remembered === undefined) throw Error('Missing remembered cell');
   const rememberedCell = page.locator(`#dungeon-map [data-cell="${remembered}"]`);
   await expect(rememberedCell).toHaveClass(/explore-remembered/);
+  await expect(rememberedCell).toHaveCSS('background-image', /engravings/);
+  expect(await rememberedCell.evaluate(cell => getComputedStyle(cell, '::before').backgroundImage)).toContain('repeating-linear-gradient');
+  await expect(page.locator('#dungeon-map .explore-hidden').first()).toHaveCSS('background-image', 'none');
   const treatment = await floorTreatment(page);
   const saved = await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary);
   await page.locator('#dungeon-art').selectOption('legacy-8bit');
@@ -592,9 +597,9 @@ test('Desert 8-bit dungeon markers have a dark edge over sand', async ({ page })
   for (const marker of [player, encounter]) {
     await expect(marker).toHaveAttribute('data-terrain', 'desert-open');
     await expect(marker).toHaveCSS('background-image', /\/desert-open\.png/);
-    await expect(marker).toHaveCSS('text-shadow', /rgb\(17, 26, 36\)/);
+    await expect(marker).toHaveCSS('text-shadow', /rgb\(39, 31, 34\)/);
   }
-  await expect(player).toHaveCSS('box-shadow', /rgb\(17, 26, 36\).*inset/);
+  await expect(player).toHaveCSS('box-shadow', /rgb\(39, 31, 34\).*inset/);
 });
 
 fixedSeedTest('real traversal, art independence, keyboard locks, active battle and exact reload',async({page,isMobile})=>{
@@ -670,7 +675,7 @@ test('map input stays inert while hidden and retains discovery through resize an
  const player=page.locator('#dungeon-map [data-player]');
  await expect(player).toHaveAttribute('data-light','source');
  await expect(player).toHaveCSS('background-image','none');
- expect(await player.evaluate(cell=>getComputedStyle(cell).boxShadow)).toContain('255, 194, 99');
+ expect(await player.evaluate(cell=>getComputedStyle(cell).boxShadow)).toContain('255, 229, 178');
  await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:true}));await page.locator('#dungeon-map').focus();await page.keyboard.press('ArrowRight');expect(await dungeonSnapshot(page)).toEqual(before);
  await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:false}));const size=page.viewportSize()!;await page.setViewportSize({width:size.height,height:size.width});expect(await dungeonSnapshot(page)).toEqual(before);
  await page.screenshot({path:test.info().outputPath('exploration-rotated-fallback.png'),fullPage:true});
@@ -1155,6 +1160,156 @@ test('optional vault contact can be declined and resumes the selected battle aft
  expect((await dungeonSnapshot(page)).encounterEntry).toEqual({ origin, contact: target, slot: VAULT_DUNGEON_SLOT });
 });
 
+test('a hero learns an earned lesson once and keeps it after reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }) => {
+ await openSavedDungeon(page, clearedCompositionDungeon('forest_ruins_shaman_v1', 1));
+ const press = (name: string) => {
+  const target = page.getByRole('button', { name, exact: true });
+  return isMobile ? target.tap() : target.click();
+ };
+ const learn = page.getByRole('button', { name: 'Learn Exploit Opening', exact: true });
+ const dialog = page.getByRole('dialog', { name: 'Learn Exploit Opening?' });
+ await press('Learn Exploit Opening');
+ await expect(dialog).toContainText('Taunted, Pinned or Snared');
+ await expect(dialog.getByRole('button')).toHaveText(['Teach Fighter', 'Teach Ranger', 'Later']);
+ await press('Later');
+ await expect(dialog).toBeHidden();
+ expect((await dungeonSnapshot(page)).lessons).toEqual([]);
+ await press('Learn Exploit Opening');
+ await press('Teach Ranger');
+ await expect(learn).toHaveCount(0);
+ const lessons = [{ id: 'lesson:exploit_opening', heroId: 'ranger' }];
+ expect((await dungeonSnapshot(page)).lessons).toEqual(lessons);
+ await page.reload();
+ await expectDungeonResumed(page);
+ expect((await dungeonSnapshot(page)).lessons).toEqual(lessons);
+ await expect(learn).toHaveCount(0);
+ await press('Ranger');
+ await expect(page.getByRole('dialog', { name: 'Ranger character sheet' })).toContainText('Lesson: Exploit Opening');
+});
+
+test('a beaten guardian trades one item for a blessing that survives reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }) => {
+ const cleared = clearedLocalDungeon(4, [[2]]);
+ await openSavedDungeon(page, { ...cleared, ownership: { ...cleared.ownership, consumables: [{ itemId: 'item:healing_draught', quantity: 2 }] } });
+ const press = (name: string) => {
+  const target = page.getByRole('button', { name, exact: true });
+  return isMobile ? target.tap() : target.click();
+ };
+ const offer = page.getByRole('button', { name: 'Take a blessing', exact: true });
+ await press('Take a blessing');
+ const dialog = page.getByRole('dialog', { name: 'Guardian’s blessing' });
+ // Nobody is hurt, so Field Medicine is not offered.
+ await expect(dialog.getByRole('button')).toHaveText(['Blessing of Aim', 'Blessing of Warding', 'Not now']);
+ await press('Not now');
+ await expect(dialog).toBeHidden();
+ expect((await dungeonSnapshot(page)).blessings).toEqual([]);
+ await press('Take a blessing');
+ await press('Blessing of Aim');
+ await expect(page.getByRole('dialog', { name: 'Trade for Blessing of Aim?' })).toContainText('+1 accuracy');
+ await press('Trade Healing Draught ×2');
+ await expect(offer).toHaveCount(0);
+ await page.reload();
+ await expectDungeonResumed(page);
+ const saved = await dungeonSnapshot(page);
+ expect(saved.blessings).toEqual(['blessing:aim']);
+ expect(saved.ownership.consumables).toEqual([{ itemId: 'item:healing_draught', quantity: 1 }]);
+ await expect(offer).toHaveCount(0);
+ await press('Mage');
+ await expect(page.getByRole('dialog', { name: 'Mage character sheet' })).toContainText('Blessing of Aim');
+});
+
+test('a hero wears a weapon and armor together, replaces one and keeps both after reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }) => {
+ // This seed drops the cuirass and both swords in its three required fights.
+ const cleared = clearedLocalDungeon(2350, [[0, 1, 2]]);
+ const floor = currentFloor(cleared), map = floorMap(floor.descriptor);
+ const loot = [0, 1, 2].map(slot => ({ ...dungeonLootReward(cleared, slot, slot,
+   poiCell(floor.exploration.pois[slot], map.width), floor.descriptor.encounters[slot].selection.kind), remaining: 0 as const }));
+ const equipment = loot.map(({ itemId, id }) => ({ itemId, instanceId: id }));
+ await openSavedDungeon(page, { ...cleared, floors: [{ ...floor, loot }], ownership: { ...cleared.ownership, equipment } });
+ const press = (name: string) => {
+  const target = page.getByRole('button', { name, exact: true });
+  return isMobile ? target.tap() : target.click();
+ };
+ const review = page.getByRole('dialog', { name: 'Review item choice' });
+ const equip = async (label: string, message: string) => {
+  const { revision } = await dungeonSnapshot(page);
+  await press(`Equip ${label}`);
+  await expect(review.locator('#battle-dialog-message')).toHaveText(message);
+  await press('Confirm');
+  await expect.poll(async () => (await dungeonSnapshot(page)).revision).toBe(revision + 1);
+ };
+ await openDungeonInventory(page);
+ await expect(page.locator('#dungeon-inventory')).toContainText('Weapon · +2 power');
+ await equip('Training Blade', 'Equip Training Blade?');
+ await equip('Padded Cuirass', 'Equip Padded Cuirass?');
+ const sword = page.getByRole('button', { name:'Equip Iron Sword', exact:true }).locator('..');
+ await expect(sword).toContainText('Replaces Training Blade');
+ await expect(page.getByText('Equipped by Fighter', {exact:true})).toHaveCount(2);
+ await equip('Iron Sword', 'Equip Iron Sword? It replaces Training Blade.');
+ await page.reload();
+ await expectDungeonResumed(page);
+ await press('Fighter');
+ await expect(page.getByRole('dialog', { name: 'Fighter character sheet' }).getByRole('region', { name: 'Equipment' }).locator('dd'))
+  .toHaveText(['Iron Sword · +2 power', 'Padded Cuirass · +1 armor class', 'Empty']);
+});
+
+test('scouting marks a cache and traps, and the player chooses how to deal with each', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }) => {
+ const fresh = Array.from({ length: 64 }, (_, seed) => freshLocalDungeon(`sites-${seed}`, seed)).find(state => {
+  const { sites } = currentFloor(state), traps = sites!.filter(site => site.kind === 'trap');
+  return sites!.length === 3 && disarmRoll(state.seed, 1, traps[0]) >= DISARM_ROLL;
+ })!;
+ const [cache, first, second] = currentFloor(fresh).sites!;
+ const press = (name: string) => {
+  const target = page.getByRole('button', { name, exact: true });
+  return isMobile ? target.tap() : target.click();
+ };
+ const map = page.locator('#dungeon-map'), notes = page.locator('.dungeon-scouting-notes'), status = page.locator('.dungeon-loot-status');
+ const hps = async () => (await dungeonSnapshot(page)).party.map(hero => hero.hp);
+ /** Step onto the tile the party was staged beside. */
+ const step = async (cell: number) => {
+  const { position, descriptor } = currentFloor(await dungeonSnapshot(page)), width = floorMap(descriptor).width;
+  await press({ [-width]: 'North', 1: 'East', [width]: 'South', [-1]: 'West' }[cell - position]!);
+ };
+
+ await openSavedDungeon(page, besideCell(fresh, first.cell));
+ await press('Scout floor');
+ await expect(notes).toHaveText('Scouting notes: ■ Item cache · ▲ Armed trap ×2');
+ await expect(page.getByRole('button', { name: 'Scout floor' })).toHaveCount(0);
+ // Marked even where the party has not been.
+ await expect(map.locator('[data-site]')).toHaveCount(3);
+ const scouted = map.locator('.explore-hidden[data-site]');
+ expect(await scouted.count()).toBeGreaterThan(0);
+ expect(await scouted.evaluateAll(cells => cells.every(cell =>
+   !cell.matches('[data-terrain],[data-patch],[data-light],[data-poi]') && getComputedStyle(cell).backgroundImage === 'none'
+ ))).toBe(true);
+ const before = await hps();
+ await page.getByRole('button', { name: /^Disarm trap/ }).first().click();
+ await expect(page.getByRole('dialog', { name: 'Disarm the trap?' })).toContainText('needs 7 or more');
+ await press('Disarm');
+ await expect(status).toContainText('Trap disarmed.');
+ expect(await hps()).toEqual(before);
+
+ await openSavedDungeon(page, besideCell(await dungeonSnapshot(page), second.cell));
+ const { revision } = await dungeonSnapshot(page);
+ await step(second.cell);
+ const warning = page.getByRole('dialog', { name: 'Step on the trap?' });
+ await expect(warning).toContainText('Each living hero loses 2 HP but keeps at least 1.');
+ await press('Cancel');
+ await expect(warning).toHaveCount(0);
+ expect((await dungeonSnapshot(page)).revision).toBe(revision);
+ await step(second.cell);
+ await press('Confirm');
+ await expect(status).toContainText('The trap went off.');
+ expect(await hps()).toEqual(before.map(hp => hp - 2));
+
+ await openSavedDungeon(page, besideCell(await dungeonSnapshot(page), cache.cell));
+ await step(cache.cell);
+ await expect(status).toContainText('Picked up');
+ await page.reload();
+ await expectDungeonResumed(page);
+ await expect(notes).toHaveText('Scouting notes: ✓ Empty cache · ✓ Disarmed trap · ✓ Sprung trap');
+ expect(currentFloor(await dungeonSnapshot(page)).sites!.map(site => site.status)).toEqual(['taken', 'disarmed', 'sprung']);
+});
+
 test('closing on the guardian first holds contact and resumes its battle', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile})=>{
  const slot=2;
  const {state,approach,target}=dungeonContactApproach(slot);
@@ -1621,6 +1776,53 @@ test('Guardian-first reward, map and encounter state survive claim and reload at
  await expect(accessibleMap).toHaveAccessibleDescription(/Guardian · Goblins at row \d+, column \d+\. Cleared\./);
 });
 
+test('gear stash: a kept piece is taken, survives a reload and the end of the run, and is there for the next dungeon', async ({ page, isMobile }, info) => {
+ const activate = (control: Locator) => isMobile ? control.tap() : control.click();
+ const [stored, waiting] = ([['older-run', 'item:warding_charm'], ['ended-run', 'item:aiming_charm']] as const)
+  .map(([run, itemId]) => ({ instanceId: `${run}:floor:2:reward:1:loot`, itemId, rarity: 'rare' as const }));
+ const text = encodeAccountInventory({ dungeons: [], materials: [], gear: [stored] });
+ if (!text) throw Error('Invalid stash fixture');
+ // The second piece is still waiting in the key its dungeon left behind.
+ await page.addInitScript(({ key, text, closed, gear }) => {
+  if (sessionStorage.getItem('test:stash')) return;
+  sessionStorage.setItem('test:stash', '1'); localStorage.setItem(key, text); localStorage.setItem(closed, gear);
+ }, { key: ACCOUNT_INVENTORY_KEYS.primary, text, closed: dungeonAccountClosedKey('ended-run'), gear: JSON.stringify([waiting]) });
+ const take = page.getByRole('button', { name: 'Take Warding Charm from stash', exact: true });
+ const held = page.locator(`[data-instance-id="${stored.instanceId}"]`);
+ await page.goto('./');
+ await activate(page.getByRole('button', { name: 'New Game', exact: true }));
+ const first = (await acceptedDungeonSnapshot(page, null)).id;
+ await openDungeonInventory(page);
+ await expect(page.locator('[data-stash-id]')).toHaveCount(2);
+ expect(await page.evaluate(key => localStorage.getItem(key), dungeonAccountClosedKey('ended-run'))).toBe('1');
+ await expect(page.locator('#dungeon-inventory')).toContainText('Rare · Charm · +1 armor class');
+ const box = (await take.boundingBox())!;
+ expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+ await page.locator('#dungeon-inventory').screenshot({ path: info.outputPath('stash.png') });
+
+ await activate(take);
+ await expect(held).toBeVisible();
+ await expect(take).toHaveCount(0);
+ await page.reload(); await expectDungeonResumed(page); await openDungeonInventory(page);
+ await expect(held).toBeVisible();
+ await page.locator('#dungeon-inventory').screenshot({ path: info.outputPath('stash-held.png') });
+ await activate(held.getByRole('button', { name: 'Return Warding Charm to stash', exact: true }));
+ await activate(page.getByRole('button', { name: 'Confirm', exact: true }));
+ await expect(held).toHaveCount(0);
+ await activate(take);
+ await expect(held).toBeVisible();
+
+ await activate(page.getByRole('button', { name: 'End Run', exact: true }));
+ await activate(page.getByRole('dialog', { name: 'End Run?' }).getByRole('button', { name: 'End Run', exact: true }));
+ await expect(page.locator('#main-menu')).toBeVisible();
+ await activate(page.getByRole('button', { name: 'New Game', exact: true }));
+ await expect(page.locator('#dungeon-map')).toBeVisible();
+ expect((await dungeonSnapshot(page)).id).not.toBe(first);
+ await openDungeonInventory(page);
+ await activate(take);
+ await expect(held).toBeVisible();
+});
+
 test('overworld materials: inventory and codex are read-only and return focus to the launcher', async ({ page, isMobile }) => {
  const activate = (control: Locator) => isMobile ? control.tap() : control.press('Enter');
  if (!isMobile) await page.setViewportSize({ width: 1280, height: 800 });
@@ -1632,6 +1834,7 @@ test('overworld materials: inventory and codex are read-only and return focus to
  expect(Math.min(launchBox.width, launchBox.height)).toBeGreaterThanOrEqual(44);
  await expectDungeonMovementVisible(page);
  const before = await dungeonSnapshot(page);
+ expect([before.materialLoot, before.gathering]).toEqual(['material-loot-v1', 'gathering-v1']);
  const dialog = page.getByRole('dialog', { name: 'Materials' });
  const close = dialog.getByRole('button', { name: 'Close' });
  const codex = dialog.getByRole('button', { name: 'Codex' });
@@ -1642,7 +1845,7 @@ test('overworld materials: inventory and codex are read-only and return focus to
  await expect(launcher).toBeFocused();
 
  // Seed the real account provider after dismissal; reopening must refresh the snapshot.
- const text = encodeAccountInventory({ pickups: [], materials: [
+ const text = encodeAccountInventory({ dungeons: [], materials: [
   { materialId: 'material:forest-spirit-moss', quantity: 99 },
   { materialId: 'material:leather-scrap', quantity: 2 },
  ] });
@@ -1685,13 +1888,13 @@ test('overworld materials: inventory and codex are read-only and return focus to
  if (isMobile) await close.tap(); else await page.keyboard.press('Escape');
  await expect(launcher).toBeFocused();
  expectSameProgress(await dungeonSnapshot(page), before);
- expect(await page.evaluate(keys => [localStorage.getItem(keys.primary), localStorage.getItem(keys.backup), localStorage.getItem(keys.receiptFence)], ACCOUNT_INVENTORY_KEYS)).toEqual([text, null, null]);
+ expect(await page.evaluate(keys => [localStorage.getItem(keys.primary), localStorage.getItem(keys.backup)], ACCOUNT_INVENTORY_KEYS)).toEqual([text, null]);
 });
 
 test('overworld materials: testing and tutorial do not access material storage', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page }) => {
  await page.addInitScript(keys => {
   const report = (key: string) => {
-   if (key === keys.primary || key === keys.backup || key === keys.receiptFence) document.documentElement.dataset.inventoryAccess = 'true';
+   if (key === keys.primary || key === keys.backup) document.documentElement.dataset.inventoryAccess = 'true';
   };
   const { getItem, setItem, removeItem } = Storage.prototype;
   Storage.prototype.getItem = function(key) { report(key); return getItem.call(this, key); };

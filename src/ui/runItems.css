@@ -5,5 +5,5 @@
 .run-items section > div { margin: 10px 0; }
 .run-items section > div > p:first-child { margin: 0 0 6px; font-weight: 600; }
 .run-items button, .run-items select { margin: 4px 10px 8px 0; }
-.run-items > [role=status] { border-left: 6px solid var(--dawn); padding: 10px 12px; background: var(--fog-lift); }
+.run-items > [role=status] { border-left: 6px solid var(--oyster); padding: 10px 12px; background: var(--cloth); }
 @media (max-width: 400px) { .run-items { padding-inline: 12px; } .run-items button, .run-items select { margin-inline: 0; display: block; width: 100%; } }

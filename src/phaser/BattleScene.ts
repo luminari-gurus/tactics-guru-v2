@@ -9,6 +9,7 @@ import { progressionLabel } from '../domain/progression';
 import { standaloneBattleCatalog } from '../content/standaloneCatalog';
 import Phaser from 'phaser';
 import { battleCatalog } from '../content/catalog';
+import type { BattlefieldSource } from '../content/battlefieldTypes';
 import type { AbilityId, CellPosition, ContentCatalog, MapId } from '../content/types';
 import { BattleSession, type Presentation } from '../app/BattleSession';
 import { previewMove, previewMovement } from '../domain/grid';
@@ -33,6 +34,7 @@ import { BattleRadial, clientPointFromCanvas } from '../ui/battleRadial';
 import { resolveCombatControlsSkin, watchCombatControls, type CombatSkin } from '../ui/combatControls';
 import { lightHaptic, type RadialSliceId } from '../ui/radialGesture';
 import { BoardRenderer, type BoardStyle } from './BoardRenderer';
+import { battleLegend } from './skySignals';
 import { bindBoardInput } from './BoardInput';
 import { contentLoadPlan, loadContentAssets } from './contentLoading';
 import { audioEnabled, setAudioEnabled } from '../ui/audioPreferences';
@@ -58,6 +60,7 @@ function focusBattlePanel(): void {
 export interface BattleVariant {
   readonly catalog: unknown;
   readonly mapId: MapId;
+  readonly battlefield?: BattlefieldSource;
   readonly practice?: { readonly id: string; readonly initial: BattleState };
   readonly style?: BoardStyle & { readonly background?: string };
 }
@@ -175,10 +178,10 @@ export class BattleScene extends Phaser.Scene {
       const spikes=spikeGrowthNotice(shownState,catalog);
       const fog=activeSolidFogCast(shownState,catalog);
       const fogSlots=fog ? solidFogSlotsRemaining(shownState,fog) : 0;
-      const captionText=board.pickingHint+(spikes?`${spikes} · `:'')+(session.phase==='player' && action && action!=='move' && (!session.active.hasActed || action==='haste-strike')
-        ? 'Gold: active · ✓ valid target · × unavailable · Double outline: selected'
-        : 'Gold: active · White: selected · Teal: reachable')+' · Purple dots: ability reach · Pink +: target in reach · Ring: preview origin'
-        +(selection.showDanger && session.phase==='player'?' · Orange triangle: hero potentially threatened':'')
+      const targeting = session.phase==='player' && !!action && action!=='move' && (!session.active.hasActed || action==='haste-strike');
+      const legend = battleLegend(targeting) + terrainKey;
+      const captionText=board.pickingHint+(spikes?`${spikes} · `:'')+legend
+        +(selection.showDanger && session.phase==='player'?' · Triangle · threatened hero':'')
         +(activeIceStormCells(presentationStart??session.state,catalog).length?' · Ice crosses: entering costs double movement':'')
         +(fogSlots?` · Fog bands: double entry cost and sight blocked beyond adjacent tiles. Expires in ${fogSlots} caster initiative ${fogSlots===1?'slot':'slots'}`:'');
       if(caption.textContent!==captionText)caption.textContent=captionText;
@@ -256,7 +259,9 @@ export class BattleScene extends Phaser.Scene {
       refresh();
       if(changed)measurements.interaction('selection',inputMs);
     };
-    const board=new BoardRenderer(this,catalog,session.state.mapId,select,this.host?undefined:this.variant?.style);
+    const terrainKey = catalog.maps[session.state.mapId].cells.some(cell => catalog.terrains[cell.terrainId].hazard)
+      ? ' · Jagged edge · damaging terrain' : '';
+    const board=new BoardRenderer(this,catalog,session.state.mapId,select,this.host?undefined:this.variant?.style, session.battlefield ?? this.variant?.battlefield);
     const radial=new BattleRadial(selection,{
       preview:refresh,
       commit:(cell,slice,abilityId)=>commitSlice(cell,slice,abilityId),
@@ -485,6 +490,8 @@ ${selection.message}`,[
       },
       retrySound:()=>audio.unlock(),
     },this.host?.guidance);
+    const weather = board.landscape?.weather;
+    if (weather) hud.root.querySelector('#battle-overflow')!.append(weather.button);
     const audio=new BattleAudio(this,catalog,this.soundEnabled,snapshot=>hud.renderSound(snapshot));
     setBattleAudioDiagnostics(()=>audio.snapshot());
     applySkin();

@@ -1,3 +1,4 @@
+import { rankedShopJourney } from './helpers/shopJourney';
 import opening from './fixtures/replays/ranked-dungeon-v2-vault.json' with { type: 'json' };
 import { journalKey, playerId, runId } from './helpers/issuedDungeonStart';
 import { endTurn, playCommand, readSession } from './helpers/battlePolicy';
@@ -15,7 +16,7 @@ import { railTest as test, expect } from './helpers/dungeonEntropy';
 import { atEncounter } from './helpers/dungeonFixtures';
 import { dungeonSnapshot, expectDungeonResumed, expectSameProgress, walkDungeon, collectDungeonEncounterLoot, openSavedDungeon, DUNGEON_OUTCOME_TIMEOUT_MS } from './helpers/dungeonTraversal';
 import { freshDungeon, startDungeonBattle, dungeonBattle } from '../src/domain/dungeon';
-import { rankedDungeonV2 } from '../src/domain/rankedDungeonVersions';
+import { productionFeatBoard, rankedDungeonV2 } from '../src/domain/rankedDungeonVersions';
 import { BattleSession } from '../src/app/BattleSession';
 import { hashJson } from '../src/domain/contentIdentity';
 
@@ -88,7 +89,6 @@ test('ranked defeat screen updates automatically and Hall Global retains verifie
     const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
     const reply = (json: unknown) => route.fulfill({ status: 200, headers, json });
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    if (url.origin === 'https://us.i.posthog.com') return reply({ flags: { 'global-leaderboard': { enabled: true } } });
     if (url.origin !== 'https://api.example.com') return route.abort();
     if (url.pathname === '/leaderboard/account/session' || url.pathname === '/leaderboard/account/profile')
       return reply({ id: owner, alias: 'QA fixture' });
@@ -261,7 +261,9 @@ test('issued party uses all three picks after enrollment closes and settles once
   expect(await checkpoint()).toEqual({ phase: 'defeat', wins: 2, xp: [125, 125, 125] });
 });
 
-test('ordinary ranked New Game earns the vault opening through combat controls', async ({ page, baseURL }, info) => {
+for (const board of [rankedDungeonV2, productionFeatBoard]) test(board === rankedDungeonV2
+  ? 'ordinary ranked New Game earns the vault opening through combat controls'
+  : 'ordinary ranked New Game learns and uses Second Wind and Shield after reload', async ({ page, baseURL }, info) => {
   test.skip(info.project.name !== 'desktop');
   test.setTimeout(120_000);
   await withOrdinaryRankedQueue(page, new URL(baseURL!).origin, opening.seed, async closeEnrollment => {
@@ -274,7 +276,7 @@ test('ordinary ranked New Game earns the vault opening through combat controls',
     await page.getByRole('button', { name: 'New Game', exact: true }).click();
     await expect(page.locator('#dungeon-map')).toBeVisible();
     const start = await journal();
-    expect(start.admission).toMatchObject({ playerId, runId, seed: opening.seed, rulesetId: rankedDungeonV2.id });
+    expect(start.admission).toMatchObject({ playerId, runId, seed: opening.seed, rulesetId: board.id });
     expect(start.head.through).toBe(0);
     expect(await walkDungeon(page)).toEqual(opening.inputs[0].cells);
     const entry = await dungeonSnapshot(page);
@@ -307,18 +309,43 @@ test('ordinary ranked New Game earns the vault opening through combat controls',
         return { type: 'combat', decision: targets ? { ...decision, target: { unitId: targets[0] } } : decision };
       }),
     ]);
-    // Read-only compatibility check. No feat admission or picks are written into the v2 run.
-    const earned = replayFirstRankedVictory(runId, opening.seed, rankedDungeonFeatsL10, inputs);
-    if (!earned) throw Error('Opening did not replay');
-    expectSameProgress(victory, earned);
-    const policy = rankedDungeonFeatPolicy(rankedDungeonFeatsL10)!;
-    const candidates = [['fighter', 'second-wind'], ['ranger', 'mark-target'], ['mage', 'frost-snare']] as const;
-    for (const [id, feat] of candidates) {
-      const xp = earned.party.find(hero => hero.heroId === id)!.xp;
-      expect(xp).toBe(70);
-      const offer = policy[id](xp)?.offer;
-      expect(offer?.earnedTier).toBe(2);
-      expect(offer?.options.map(option => option.id)).toContain('class-feat:' + id + ':' + feat);
+    if (board === productionFeatBoard) {
+      expect(victory.party.map(hero => hero.xp)).toEqual([70, 70, 70]);
+      await page.locator('#dungeon-feat-party').click();
+      await page.locator('#feat-entry-mage').click();
+      await page.getByRole('radio', { name: /Shield/ }).check();
+      await page.locator('#feat-picker-confirm').click();
+      await expect(page.locator('.feat-picker')).toContainText('Learned Shield.');
+      await page.locator('#feat-picker-defer').click();
+      await page.locator('#dungeon-feat-party').click();
+      await page.locator('#feat-entry-fighter').click();
+      await page.getByRole('radio', { name: /Second Wind/ }).check();
+      await page.locator('#feat-picker-confirm').click();
+      await expect(page.locator('.feat-picker')).toContainText('Learned Second Wind.');
+      await page.locator('#feat-picker-defer').click();
+      await page.reload();
+      await expect(page.locator('#dungeon-map')).toBeVisible();
+      await page.locator('#dungeon-hero-fighter').click();
+      await expect(page.locator('.dungeon-sheet')).toContainText('Second Wind');
+      await page.locator('#dungeon-sheet-close').click();
+      expect((await journal()).chunks.flatMap((chunk: { inputs: unknown[] }) => chunk.inputs)).toEqual([...inputs,
+        { type: 'feat', heroId: 'mage', earnedTier: 2, candidateId: 'class-feat:mage:shield' },
+        { type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: 'class-feat:fighter:second-wind' }]);
+    } else {
+      await expect(page.locator('#dungeon-feat-party')).toHaveCount(0);
+      // Read-only compatibility check. No feat admission or picks are written into the v2 run.
+      const earned = replayFirstRankedVictory(runId, opening.seed, rankedDungeonFeatsL10, inputs);
+      if (!earned) throw Error('Opening did not replay');
+      expectSameProgress(victory, earned);
+      const policy = rankedDungeonFeatPolicy(rankedDungeonFeatsL10)!;
+      const candidates = [['fighter', 'second-wind'], ['ranger', 'mark-target'], ['mage', 'frost-snare']] as const;
+      for (const [id, feat] of candidates) {
+        const xp = earned.party.find(hero => hero.heroId === id)!.xp;
+        expect(xp).toBe(70);
+        const offer = policy[id](xp)?.offer;
+        expect(offer?.earnedTier).toBe(2);
+        expect(offer?.options.map(option => option.id)).toContain('class-feat:' + id + ':' + feat);
+      }
     }
     const loot = { instanceId: runId + ':floor:1:reward:0:loot', itemId: 'item:warding_charm' };
     expect(victory.floors[0].loot).toEqual([expect.objectContaining({ id: loot.instanceId, remaining: 1 })]);
@@ -332,12 +359,23 @@ test('ordinary ranked New Game earns the vault opening through combat controls',
     await expect(page.locator('#dungeon-map')).toBeVisible();
     expectSameProgress(await dungeonSnapshot(page), collected);
     expect(await walkDungeon(page)).toEqual(opening.inputs[4].cells);
+    let healed = false, shielded = false;
     for (let turns = 0; turns < 100; turns++) {
       await expect.poll(async () => (await dungeonSnapshot(page)).phase === 'defeat' ||
         await page.locator('#game').getAttribute('data-phase') === 'player').toBe(true);
       const state = await dungeonSnapshot(page);
       if (state.phase === 'defeat') break;
-      await endTurn(page);
+      const battle = state.activeBattle!;
+      if (board === productionFeatBoard && !shielded && battle.initiative[battle.activeIndex] === 3) {
+        await playCommand(page, { type: 'useAbility', unitId: 3, abilityId: 'ability:shield', target: { unitId: 3 } }, battle);
+        await expect.poll(async () => (await dungeonSnapshot(page)).activeBattle?.units.find(unit => unit.id === 3)?.mageShield?.remaining).toBe(2);
+        shielded = true;
+      } else if (board === productionFeatBoard && !healed && battle.initiative[battle.activeIndex] === 1) {
+        const hp = battle.units.find(unit => unit.id === 1)!.hp;
+        await playCommand(page, { type: 'useAbility', unitId: 1, abilityId: 'ability:second_wind', target: { unitId: 1 } }, battle);
+        await expect.poll(async () => (await dungeonSnapshot(page)).activeBattle?.units.find(unit => unit.id === 1)?.hp).toBeGreaterThan(hp);
+        healed = true;
+      } else await endTurn(page);
       await expect.poll(async () => (await dungeonSnapshot(page)).activeBattle?.commandCount).not.toBe(state.activeBattle!.commandCount);
     }
     await expect(page.getByRole('heading', { name: 'Dungeon defeat', exact: true })).toBeVisible();
@@ -346,5 +384,25 @@ test('ordinary ranked New Game earns the vault opening through combat controls',
     expect(final.ownership.equipment).toEqual([loot]);
     expect(final.floors[0].loot).toEqual(collected.floors[0].loot);
     expect(dungeonProgressStats(final).battlesWon).toBe(1);
-  });
+    if (board === productionFeatBoard) {
+      expect(healed).toBe(true);
+      expect(shielded).toBe(true);
+    }
+  }, board);
+});
+
+test('ranked shop reconciles a lost response with the owner profile across reload', async ({ page, baseURL, isMobile }) => {
+  await rankedShopJourney(page, new URL(baseURL!).origin, isMobile);
+});
+
+test('ranked profile preserves issued gear and account exchanges after reload', async ({ page, baseURL, isMobile }) => {
+  await rankedShopJourney(page, new URL(baseURL!).origin, isMobile, true);
+});
+
+test('ranked materials recover a verified gathering grant after a lost response', async ({ page, baseURL, isMobile }) => {
+  await rankedShopJourney(page, new URL(baseURL!).origin, isMobile, true, true);
+});
+
+test('ranked materials recover one unit at 98 of 99 and preserve the surplus after sign-out', async ({ page, baseURL, isMobile }) => {
+  await rankedShopJourney(page, new URL(baseURL!).origin, isMobile, true, 'partial');
 });

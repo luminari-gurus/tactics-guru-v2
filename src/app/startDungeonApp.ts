@@ -1,6 +1,6 @@
+import { showShop } from '../ui/dungeonShop';
 import { floorMusic, mountDungeonMusic } from '../ui/dungeonMusic';
 import { audioEnabled } from '../ui/audioPreferences';
-import { leaderboardAccess } from '../accounts/leaderboardFlag';
 import { AccountError, createPlayerAccount, type PlayerAccount } from '../accounts/playerAccount';
 import { rankedFinishMessage } from '../persistence/rankedFinishOutbox';
 import { watchRankedFinishes } from '../ui/rankedFinishes';
@@ -39,7 +39,10 @@ import type { RunBattleHost } from '../phaser/BattleScene';
 import { mountBattleLayout } from '../ui/battleLayout';
 import { diagnosticsSnapshot } from '../diagnostics/browser';
 import { observeActivePlaytime } from './ActivePlaytime';
+import { deliverDungeonGear } from '../persistence/dungeonEndReceipt';
+import type { KeptGear } from '../domain/keptGear';
 import { readAutoCollectLootPreference } from '../ui/autoCollectLootPreference';
+import { rankedDungeonFeatPicker } from './rankedDungeonFeatPicker';
 import { readDungeonStartingLayout } from '../ui/dungeonStartingLayoutPreference';
 import { dismissClassGuidanceTip, watchClassGuidancePreferences } from '../ui/classGuidancePreferences';
 import type { ClassGuidanceRun } from '../ui/classGuidance';
@@ -48,13 +51,19 @@ function newSeed(previous?: number) {
 }
 const tutorial = !!appEntry.tutorial;
 const ordinary = appEntry.persistent && !tutorial;
-const account = ordinary ? createPlayerAccount() : undefined;
+const account = ordinary ? createPlayerAccount(true) : undefined;
 await account?.ready();
 const ranked = account ? new RankedDungeonCapture(account) : undefined;
 const session = tutorial ? DungeonSession.tutorial(crypto.randomUUID(), serializeBrowserDungeonWrite)
  : new DungeonSession((ordinary ? freshLocalDungeon : freshDungeon)(crypto.randomUUID(), newSeed()),
    ordinary ? createDungeonStorage() : null, ordinary ? new RunHistory('dungeon') : null, undefined, serializeBrowserDungeonWrite, ranked);
 const storage = session.storage;
+const signedIn = () => account?.canConnect === true || account?.sessionUnavailable === true;
+const localMaterials = createLocalAccountStorage();
+const materialAccount = () => accountStorageForEntry(appEntry, { signedIn: signedIn() }, {
+ local: () => localMaterials, profile: () => account?.profileInventory() ?? null,
+});
+if (ordinary) session.setMaterialAccount(materialAccount);
 const restartLabel = tutorial ? 'Restart tutorial' : 'Start new dungeon';
 const cache = new FloorCache();
 let guidanceScope: { id: string; run: ClassGuidanceRun; persistent: boolean } | null = null;
@@ -97,6 +106,7 @@ const dialogs=new BattleDialogs(()=>{
  if(!playing||reviewing)cancelAutomaticStep();
  playtime?.pause();host?.modalTransition();queueMicrotask(()=>{syncMusic();playtime?.sync();deferredStart?.();});
 },()=>requestNew(),()=>screen.querySelector<HTMLElement>('h1')?.focus());
+const featPicker = ranked ? rankedDungeonFeatPicker(session, dialogs) : undefined;
 const playtime=storage?observeActivePlaytime(active=>session.setPlaytimeActive(active),()=>live&&!session.tutorialComplete&&!reviewing&&!startup&&!loading&&!loadError&&!replacing&&!dialogs.open&&(playing?container.dataset.ready==='true'&&host?.session.state.outcome==='ongoing':session.phase==='ready'),async()=>await pauseForReview() && confirmMenuDeparture(()=>!startup&&session.hasUnsavedProgress,recovery)):null;
 async function pauseForReview() {
  cancelAutomaticStep();
@@ -128,12 +138,12 @@ async function submitMapStep(command: ExplorationCommand) {
   submittingStep=false;
  }
 }
-const mapView=new DungeonMap((command,invoker,label)=>{
+const mapView=new DungeonMap((command,invoker,warning)=>{
  cancelAutomaticStep();
  if(!activeExploration())return;
- if(!label){void submitMapStep(command);return;}
+ if(!warning){void submitMapStep(command);return;}
  const cancel=()=>{};
- dialogs.showChoices('Enter encounter?',label,[
+ dialogs.showChoices(warning.title,warning.message,[
   {id:'dungeon-confirm-encounter',label:'Confirm',run:()=>void submitMapStep(command)},
   {id:'dungeon-cancel-encounter',label:'Cancel',run:cancel},
  ],cancel,{focusTitle:true,returnFocus:()=>invoker});
@@ -218,14 +228,47 @@ function refreshDefeatRankedStatus() {
  if (defeatRankedStatus.textContent !== text) defeatRankedStatus.textContent = text;
 }
 const retryRankedFinishes = ranked && watchRankedFinishes(ranked, refreshDefeatRankedStatus, automaticStepEvents.signal);
+let stash: readonly KeptGear[] = [], stashReadFor = '';
+/** Bring in gear from dungeons that have ended, then list what the stash holds. */
+async function loadStash() {
+ const store = materialAccount(), before = stash;
+ // A carried local game must not borrow profile gear or post device receipts.
+ if (store?.source === 'profile' || session.hasRankedShop) {
+  stash = [];
+  const restored = await session.refreshRankedStash();
+  if (live && (restored || before.length)) render();
+  return;
+ }
+ try { if (store) await deliverDungeonGear(localStorage, store); } catch { /* It waits for the next dungeon. */ }
+ const loaded = await store?.load();
+ if (materialAccount() !== store) return;
+ stash = loaded?.ok ? loaded.inventory.gear ?? [] : [];
+ if (live && (stash.length || before.length)) render();
+}
+async function retryIssuedGear() {
+ if (live && session.hasRankedShop && await session.refreshRankedStash() && live) render();
+}
+if (ranked) {
+ window.addEventListener('online', retryIssuedGear, { signal: automaticStepEvents.signal });
+ window.addEventListener('focus', retryIssuedGear, { signal: automaticStepEvents.signal });
+}
+function openShop(launcher: HTMLButtonElement) {
+ if (dialogs.open || submittingStep) return;
+ void showShop(dialogs, launcher, async () => {
+  // Opening a modal pauses playtime and queues its clock checkpoint.
+  // Bind the visit only after that write has established the new primary.
+  await session.flushPlaytime();
+  return session.materialShop();
+ });
+}
 function openMaterials(launcher: HTMLButtonElement) {
  if (dialogs.open || submittingStep) return;
- const signedIn = account?.canConnect === true || account?.sessionUnavailable === true;
- const provider = accountStorageForEntry(appEntry, { signedIn }, { local: createLocalAccountStorage });
- void showMaterials(dialogs, launcher, provider);
+ void showMaterials(dialogs, launcher, materialAccount());
 }
 const unwatchAccount = account?.onSessionChanged(() => {
- if (dialogs.element.querySelector('#dungeon-materials-view')) dialogs.dismiss();
+ stashReadFor = '';
+ stash = [];
+ if (dialogs.element.querySelector('#dungeon-materials-view, #dungeon-shop-view')) dialogs.dismiss();
  ranked?.accountChanged();
  retryRetirements();
  void retryRankedFinishes?.();
@@ -249,7 +292,9 @@ function syncMusic(state = session.snapshot) {
 explorationTools.append(returnLink());
 mountTelemetryPreferences(explorationTools);
 function render(){
- if(!live)return;const state=session.snapshot;guidanceForRun(state.id);evidence(state);syncMusic(state);
+ if(!live)return;const state=session.snapshot;guidanceForRun(state.id);
+ if(ordinary&&stashReadFor!==state.id){stashReadFor=state.id;void loadStash();}
+ evidence(state);syncMusic(state);
  if(playing){persistence.querySelector('span')!.textContent=session.status;playtime?.sync();return;}
  if(!shell.hidden)shell.hidden=true;
  if(!panel.hidden)panel.hidden=true;
@@ -282,8 +327,9 @@ function render(){
  }else {
   renderDungeon(screen,state,session,dialogs,{
    start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined,
-   materials:ordinary?openMaterials:undefined,
-  },cache,mapView,explorationTools);
+   materials:ordinary?openMaterials:undefined,shop:ordinary&&(!signedIn()||session.hasRankedShop)?openShop:undefined,
+   stash:state.profileStash ? session.rankedStash ?? [] : stash,
+  },cache,mapView,explorationTools,session.hasRankedFeats ? featPicker : undefined);
   if(loadError){
    const error=el('p',storage?'Could not load the encounter. Reload the page to try again, or open Save recovery.':'Could not load the encounter. Reload the page to try again, or start a new dungeon.');
    error.id='dungeon-load-error';error.tabIndex=-1;error.setAttribute('role','alert');
@@ -381,8 +427,6 @@ function startFailure(review: DungeonReview, request: RankedStart, error: unknow
   accountDeleted: 'Your leaderboard profile has been deleted.',
   sessionEnded: 'Your leaderboard session ended. Sign in again through the Hall of Records to start a ranked dungeon.',
   sessionStorageUnavailable: 'Leaderboard account storage is temporarily unavailable. Retry or explicitly choose a local dungeon.',
-  leaderboardUnavailable: 'Ranked play is unavailable for this account.',
-  leaderboardAccessUnknown: 'Could not check leaderboard access. Check your connection and retry.',
   rankedStartNotFound: 'No issued ranked attempt was found for this request.',
   admissionsClosed: 'The leaderboard is closed to new ranked attempts for this account.',
   publicLeaderboardClosed: 'The leaderboard is temporarily closed.',
@@ -497,15 +541,10 @@ async function replace(review: DungeonReview, request: StartRequest = 'new') {
    const currentSession = () => account.rankedOwner === owner && account.sessionRevision === revision
     && account.expiresAt !== undefined && account.expiresAt > Date.now();
    if (!owner || !currentSession()) throw new AccountError('sessionEnded');
-   const access = mode === 'recover' ? 'disabled' : await leaderboardAccess(account);
    if (!live) return;
-   if (!currentSession()) throw new AccountError('sessionEnded');
    const pending = account.pendingRankedStart(owner);
-   const recover = access !== 'enabled';
-   if (recover && !pending) {
-    throw new AccountError(mode === 'recover' ? 'rankedStartNotFound'
-     : access === 'unavailable' ? 'leaderboardAccessUnknown' : 'leaderboardUnavailable');
-   }
+   const recover = mode === 'recover';
+   if (recover && !pending) throw new AccountError('rankedStartNotFound');
    if (!recover) {
     const currentProfile = profile ?? await account.profile();
     if (!live) return;
@@ -771,8 +810,7 @@ if(!storage){
    if(text)approved=JSON.parse(text);
   } catch { /* Inspect the current saves when the menu handoff is unavailable. */ }
   const action=newDungeonEntryAction(review,approved);
-  const signedIn = account?.canConnect === true || account?.sessionUnavailable === true;
-  if(action==='unsaved'&&!signedIn)playUnsavedDungeon();
+  if(action==='unsaved'&&!signedIn())playUnsavedDungeon();
   else if(action==='replace')void replace(review);
   else void requestNew();
  }else if(entryIntent==='recovery')void recovery();

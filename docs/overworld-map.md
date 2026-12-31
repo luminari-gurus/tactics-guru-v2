@@ -36,7 +36,7 @@ The same layout and seed reproduce positions. Biome and artwork never affect the
 All terrain versions and outputs are preserved; placement changes require their own version.
 Modulo bias is accepted for these prototype spawns, with no distance or center-spawn rule.
 
-The view retains this complete state. A cyan circle marks the player; coral diamonds numbered 1–3 mark
+The view retains this complete state. An oyster circle marks the player. Clay diamonds numbered 1–3 mark
 individual enemies with matching numbered legend keys, with dark borders and light edging above the existing terrain. The matching legend
 wraps on narrow displays. The grid's accessible name includes occupant counts and its associated
 description lists IDs at one-based row/column. Markers are noninteractive and add no tab stops.

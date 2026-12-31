@@ -27,8 +27,9 @@ Completion phase/revision checks prevent repeated callbacks, reward claims, relo
 and backtracking from awarding twice. No award consumes battle RNG.
 
 Projection starts from immutable baseline definitions, applies progression, then
-existing equipment once. Preparation healing uses progressed max HP. Levels do
-not grant power, accuracy, AC, Dexterity, Will, movement or extra actions. Equipment
+existing equipment once. Preparation healing uses progressed max HP. In new local
+dungeons, levels also raise accuracy and Will ([class stat progression](class-stat-progression.md)).
+They never grant power, AC, Dexterity, movement or extra actions. Equipment
 and Guarded retain their rules. Mage level becomes Magic Missile caster level:
 the approved capped `floor((casterLevel + 1) / 2)` formula yields 1/2/3 missiles at
 levels 1/3/5, with the existing individual damage rolls and range.
@@ -40,8 +41,8 @@ Second Wind unlocks at Fighter level 2 and Taunt at level 3 under #163; see
 [their rules](signature-abilities.md#fighter-progression-163). Ranger level 2
 unlocks Mark Target and level 3 unlocks Pinning Shot under #164; see
 [their rules](signature-abilities.md#ranger-progression-164). Mage level 3 unlocks Frost Snare under #165; Arc Bolt is consolidated into level-1
-Magic Missile, without a separate level-2 skill. See [Mage rules](signature-abilities.md#mage-progression-165). Broader non-HP class
-advancement remains #185.
+Magic Missile, without a separate level-2 skill. See [Mage rules](signature-abilities.md#mage-progression-165). Attack and
+Will gains are described in [class stat progression](class-stat-progression.md).
 
 The HP increments and level boundaries adapt the
 [pinned legacy table](https://github.com/luminari-gurus/tactics-guru/blob/e9433f6b608ae6b2d95418615cce9cf17dadcf74/scripts/run/UnitProgressionService.gd).

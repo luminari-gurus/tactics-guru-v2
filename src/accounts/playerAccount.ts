@@ -1,4 +1,7 @@
-import { isRankedDungeonAdmission, rankedIdPattern } from '../domain/rankedDungeonAdmission';
+import { GuestTransfer } from '../persistence/guestTransfer';
+import { createProfileAccountStorage, type InventoryRequest } from '../persistence/profileAccountStorage';
+import type { AccountStorage } from '../persistence/accountStorage';
+import { isPlayableDungeonAdmission, rankedIdPattern } from '../domain/rankedDungeonAdmission';
 import { rankedFinishRejections, type RankedFinishReceipt } from '../domain/rankedDungeonFinish';
 import { isDungeonStandings, isPersonalDungeonRecords } from '../domain/rankedDungeonStandings';
 import { isPlainRecord } from '../domain/validation';
@@ -50,17 +53,25 @@ function leaderboardOrigin(): string | undefined {
   return exactOrigin(import.meta.env.VITE_LEADERBOARD_API_ORIGIN, true);
 }
 
-export function createPlayerAccount(): PlayerAccount | undefined {
+/** The site deploys on every merge and the leaderboard API does not. Leave this
+ * unset until the API at this origin serves `account/inventory`. */
+const profileInventoryEnabled = () => import.meta.env.VITE_LEADERBOARD_INVENTORY === 'true';
+
+export function createPlayerAccount(inventory = false): PlayerAccount | undefined {
   const api = leaderboardOrigin();
   const provider = exactOrigin(import.meta.env.VITE_LEADERBOARD_SUPABASE_URL);
   const key: string | undefined = import.meta.env.VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY;
-  if (api && provider && key?.match(/^sb_publishable_[\w-]+$/)) return new PlayerAccount({ api, provider, key });
+  if (api && provider && key?.match(/^sb_publishable_[\w-]+$/)) return new PlayerAccount({ api, provider, key }, inventory && profileInventoryEnabled(), inventory);
 }
 
-async function accountFetch(url: string | URL, init: RequestInit): Promise<Response> {
+const requestWait = 6500;
+/** The API replays the run so far before it accepts a trade. Outlast its own 30 s limit. */
+const tradeWait = 35_000;
+
+async function accountFetch(url: string | URL, init: RequestInit, wait = requestWait): Promise<Response> {
   try {
     return await fetch(url, { ...init, cache: 'no-store', credentials: 'omit', redirect: 'error',
-      referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(6500) });
+      referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(wait) });
   } catch {
     throw new AccountError('unavailable');
   }
@@ -197,9 +208,18 @@ export class PlayerAccount {
   private readonly linkKey: string;
   private readonly sessionChanged = new Set<(source: 'local' | 'shared') => void>();
 
-  constructor(private readonly config: AccountConfig) {
+  private readonly transfer?: GuestTransfer;
+  private readonly transferRecovery?: GuestTransfer;
+  private inventoryProvider?: { owner: string; revision: number; storage: AccountStorage };
+  private failedTransfer?: string;
+
+  constructor(private readonly config: AccountConfig, inventory = false, recoverInventory = inventory) {
     const namespace = `tactics-guru:account:${config.provider}:${accountReturnUrl().pathname}:${config.api}`;
     this.sessionKey = `${namespace}:session`;
+    // A rollback can disable API calls with an import still in flight. Only
+    // ordinary routes may release that claim back to its original owner.
+    if (recoverInventory || inventory) this.transferRecovery = new GuestTransfer(this.sessionKey);
+    if (inventory) this.transfer = this.transferRecovery;
     this.linkKey = `${namespace}:pending-link`;
     // Notifications carry no credentials. Every recipient rereads IndexedDB.
     try {
@@ -218,7 +238,7 @@ export class PlayerAccount {
       void this.reconcile().then(() => { if (!this.accessReady) this.visit(); }).catch(() => {});
     });
     window.addEventListener('online', () => this.revisit());
-    this.initialization = this.reconcile().catch(() => {}).then(() => { this.initialized = true; });
+    this.initialization = this.reconcile().catch(() => {}).then(() => { this.initialized = true; this.releaseTransfer(); });
     void this.initialization.then(() => this.visit());
   }
 
@@ -289,6 +309,12 @@ export class PlayerAccount {
     if (!changed) return;
     this.revision++;
     for (const listener of this.sessionChanged) listener(source);
+    this.releaseTransfer();
+  }
+
+  private releaseTransfer() {
+    const signedOut = () => !this.session && !this.storageFailed;
+    if (signedOut()) void this.transferRecovery?.release(signedOut);
   }
 
   private scheduleExpiry() {
@@ -575,14 +601,14 @@ export class PlayerAccount {
     if (!this.accessReady) throw new AccountError(this.sessionOpen ? 'unavailable' : 'sessionEnded');
   }
 
-  private fetchAccount(path: string, method: string, token: string, body?: object | string) {
+  private fetchAccount(path: string, method: string, token: string, body?: object | string, wait?: number) {
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     return accountFetch(`${this.config.api}/leaderboard/account/${path}`,
-      { method, headers, body: typeof body === 'string' || body === undefined ? body : JSON.stringify(body) });
+      { method, headers, body: typeof body === 'string' || body === undefined ? body : JSON.stringify(body) }, wait);
   }
 
-  private async request(path: string, method: string, body?: object | string, target?: { owner?: string; revision?: number }): Promise<unknown> {
+  private async request(path: string, method: string, body?: object | string, target?: { owner?: string; revision?: number; wait?: number }): Promise<unknown> {
     this.expire();
     await this.ready();
     const id = loginId(this.session);
@@ -596,7 +622,7 @@ export class PlayerAccount {
       return !this.storageFailed && this.accessReady && loginId(this.session) === id && matchesTarget();
     };
     if (!session || !sessionIsCurrent()) throw new AccountError('sessionEnded');
-    const response = await this.fetchAccount(path, method, session.token, body);
+    const response = await this.fetchAccount(path, method, session.token, body, target?.wait);
     await this.reconcile();
     if (!sessionIsCurrent()) throw new AccountError('sessionEnded');
     if (response.status === 401) {
@@ -626,12 +652,48 @@ export class PlayerAccount {
       throw new AccountError('unavailable');
     }
     const profile = { id: data.id, alias: data.alias };
-    return this.changeSession(() => {
+    await this.changeSession(() => {
       if (!this.accessReady || !this.session || loginId(this.session) !== id
         || (revision !== undefined && revision !== this.revision)) throw new AccountError('sessionEnded');
       if (this.session.owner !== profile.id) this.remember({ ...this.session, owner: profile.id });
-      return profile;
     });
+    // Complete the session write before waiting on the inventory lock. The
+    // transfer uses its own authenticated requests and may need to reconcile.
+    await this.syncInventory(profile.id);
+    if (this.rankedOwner !== profile.id || loginId(this.session) !== id) throw new AccountError('sessionEnded');
+    return profile;
+  }
+
+  private readonly inventoryRequest: InventoryRequest = (owner, command) =>
+    this.request('inventory', command ? 'POST' : 'GET', command, { owner });
+
+  get inventoryNeedsRetry() {
+    return !!this.failedTransfer && this.failedTransfer === this.rankedOwner;
+  }
+
+  async syncInventory(owner: string): Promise<boolean> {
+    if (!this.transfer) return true;
+    const revision = this.sessionRevision;
+    const current = () => this.rankedOwner === owner && this.sessionRevision === revision;
+    if (!current()) return false;
+    const ok = await this.transfer.merge(owner, current, this.inventoryRequest, () => this.reconcile());
+    if (current()) this.failedTransfer = ok ? undefined : owner;
+    return ok && current();
+  }
+
+  /** Stable per verified login. A view retained by an earlier login cannot
+   * redirect a write into the next player's inventory. */
+  profileInventory(): AccountStorage | null {
+    const owner = this.rankedOwner, revision = this.sessionRevision;
+    if (!owner || !this.transfer) return null;
+    if (this.inventoryProvider?.owner === owner && this.inventoryProvider.revision === revision) return this.inventoryProvider.storage;
+    const current = () => this.rankedOwner === owner && this.sessionRevision === revision;
+    const storage = createProfileAccountStorage(owner, current, async (player, command) => {
+      if (!current() || !await this.syncInventory(owner) || !current()) throw new AccountError('unavailable');
+      return this.inventoryRequest(player, command);
+    });
+    this.inventoryProvider = { owner, revision, storage };
+    return storage;
   }
 
   rankedStartStorageKey(owner: string) {
@@ -647,8 +709,11 @@ export class PlayerAccount {
   }
 
   async startRankedDungeon(owner: string, startKey: string, mode: 'start' | 'recover' = 'start') {
+    // Recover or start with the server's committed profile even when a
+    // separate guest source needs repair. Never borrow the unconfirmed copy.
+    if (mode === 'start') await this.syncInventory(owner);
     const data = await this.request(mode === 'recover' ? 'attempts/recover' : 'attempts', 'POST', { startKey }, { owner });
-    if (!isRankedDungeonAdmission(data, owner)) {
+    if (!isPlayableDungeonAdmission(data, owner)) {
       if (isPlainRecord(data) && data.playerId === owner && ['abandoned', 'replaced', 'finished'].includes(String(data.status)))
         throw new AccountError('rankedAttemptClosed');
       throw new AccountError('rankedAdmissionUnavailable');
@@ -658,6 +723,12 @@ export class PlayerAccount {
 
   async retireRankedDungeon(owner: string, runId: string, status: 'abandoned' | 'replaced') {
     await this.request(`attempts/${runId}`, 'PATCH', { status }, { owner });
+  }
+
+  async rankedShop(owner: string, runId: string, proposal?: string) {
+    if (!/^[a-f0-9-]{36}$/.test(runId)) throw new AccountError('unavailable');
+    return this.request(`attempts/${runId}/shop`, proposal === undefined ? 'GET' : 'POST', proposal,
+      { owner, ...(proposal !== undefined && { wait: tradeWait }) });
   }
 
   async rankedDungeonFinish(owner: string, runId: string, replay?: string): Promise<RankedFinishReceipt> {
@@ -690,6 +761,9 @@ export class PlayerAccount {
 
   async signOut(revision: number): Promise<boolean> {
     await this.ready();
+    const owner = this.session?.owner;
+    if (owner && this.transfer)
+      await this.transfer.detach(owner, () => this.session?.owner === owner && revision === this.revision, () => this.reconcile());
     const session = await this.changeSession(() => {
       if (!this.session || revision !== this.revision) throw new AccountError('sessionEnded');
       const current = this.session;

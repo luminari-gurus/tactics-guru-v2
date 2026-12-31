@@ -1,10 +1,11 @@
-import { DUNGEON_SAVE_MAX_BYTES, decodeDungeon, encodeDungeonRollback, encodeDungeonWithState, hasGroundLoot, hasWallSight, requiresFinalRewardSupport, restoreDungeonRollback } from '../domain/dungeonSaveEnvelope';
+import { decodeDungeon, encodeDungeonWithState } from './playableDungeonSave';
+import { DUNGEON_SAVE_MAX_BYTES, encodeDungeonRollback, hasGroundLoot, hasWallSight, requiresFinalRewardSupport, restoreDungeonRollback } from '../domain/dungeonSaveEnvelope';
 import type { DungeonState } from '../domain/dungeon';
 import { hobgoblinEncounterIdentity } from '../content/dungeonEncounters';
 import { hashJson } from '../domain/contentIdentity';
 import { preserveDungeonReplacement } from './dungeonReplacementReceipt';
 import type { RunStorageAccess, RunStorageProvider } from './runStorage';
-import { dungeonEndKey, isDungeonEnded } from './dungeonEndReceipt';
+import { dungeonAccountClosedKey, dungeonEndKey, isDungeonAccountClosed, isDungeonEnded, keepDungeonGear } from './dungeonEndReceipt';
 import type { RunRecord } from '../domain/runRecords';
 export const DUNGEON_KEYS = { primary: 'tactics-guru:phaser:dungeon:primary:v1', backup: 'tactics-guru:phaser:dungeon:backup:v1' } as const;
 export const DUNGEON_BACKUP_CHECKPOINT_KEY = 'tactics-guru:phaser:dungeon:backup-sight:v1';
@@ -206,8 +207,11 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       if (expectedBackup && !sameDungeonSlot(reviewed.backup, expectedBackup)) return { ok: false, reason: 'changed' };
       if (state.phase !== 'defeat' && hasSavedDungeonDefeat(reviewed, state.id))
         return { ok: false, reason: 'this dungeon has ended in defeat' };
-      if (old.primary.status === 'valid' && old.primary.state.id !== state.id)
+      if (old.primary.status === 'valid' && old.primary.state.id !== state.id) {
+        if (!keepDungeonGear(storage, old.primary.state)) return { ok: false, reason: 'gear could not be kept' };
         preserveDungeonReplacement(storage, old.primary.state.id);
+      }
+      if (state.phase === 'defeat' && !keepDungeonGear(storage, state)) return { ok: false, reason: 'gear could not be kept' };
       let backup = old.primary.status === 'valid' ? old.primary.text : old.backup.status === 'missing' ? encoded.text : null;
       let backupState: DungeonState | undefined = old.primary.status === 'valid' ? old.primary.state
         : old.backup.status === 'valid' ? old.backup.state : encoded.state;
@@ -344,6 +348,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
         if (storage.getItem(DUNGEON_KEYS.primary) !== expected) return { ok: false, reason: 'changed' };
         if (expected !== null) {
           const current = read(expected);
+          if (current.ok && !keepDungeonGear(storage, current.state)) return { ok: false, reason: 'gear could not be kept' };
           if (current.ok) preserveDungeonReplacement(storage, current.state.id);
         }
         if (expected !== null && storage.getItem(DUNGEON_RECENT_BACKUP_KEY) !== null) {
@@ -375,6 +380,8 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       const storage = provider();
       if (!storage) return { ok: false, reason: 'unavailable' };
       if (isDungeonEnded(storage, state.id)) return { ok: false, reason: 'this dungeon has ended' };
+      const replaced = [review.primary, review.backup].find(slot => slot.status === 'valid');
+      if (replaced?.status === 'valid' && !keepDungeonGear(storage, replaced.state)) return { ok: false, reason: 'gear could not be kept' };
       if (review.primary.status === 'valid') preserveDungeonReplacement(storage, review.primary.state.id);
       if (prepare && !prepare()) return { ok: false, reason: 'could not prepare to close the previous ranked attempt' };
       const first = review.primary.status === 'valid' ? DUNGEON_KEYS.backup : DUNGEON_KEYS.primary;
@@ -454,6 +461,19 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
       return access ? isDungeonEnded(access, id) ? 'ended' : 'missing' : 'unavailable';
     } catch { return 'unavailable'; }
   }
+  function accountStatus(id: string): 'open' | 'closed' | 'unavailable' {
+    try {
+      const storage = provider();
+      return storage ? isDungeonAccountClosed(storage, id) ? 'closed' : 'open' : 'unavailable';
+    } catch { return 'unavailable'; }
+  }
+  /** Permanent. True only when the key is confirmed on this device. */
+  function closeAccount(id: string): boolean {
+    try {
+      const storage = provider();
+      return !!storage && (isDungeonAccountClosed(storage, id) || writeAndVerify(storage, dungeonAccountClosedKey(id), '1'));
+    } catch { return false; }
+  }
 
   /** Called under the existing dungeon writer lock after checking for an existing receipt. The receipt is the commit point;
    * both slots and every future writer must honor it even if cleanup is interrupted. */
@@ -468,6 +488,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
           expectedBackup && !sameDungeonSlot(review.backup, expectedBackup) ||
           expectedPrimary === undefined && [review.primary, review.backup].some(slot => slot.status === 'valid' && slot.state.id === state.id) ||
           hasSavedDungeonDefeat(review, state.id)) return { status: 'refused', reason: 'changed' };
+      if (!keepDungeonGear(storage, state)) return { status: 'refused', reason: 'gear could not be kept' };
       if (review.primary.status === 'valid' && review.primary.state.id === state.id)
         preserveDungeonReplacement(storage, state.id);
       const key = dungeonEndKey(state.id), receipt = record ? JSON.stringify(record) : '1';
@@ -612,7 +633,7 @@ export function createDungeonStorage(provider: RunStorageProvider = () => window
     return { read, commit, initialize };
   }
 
-  return { inspect, save, replace, remove, end, ended, endReceiptStatus, acknowledgeEndRecord, acknowledge, matchesRankedPrimary,
+  return { inspect, save, replace, remove, end, ended, endReceiptStatus, accountStatus, closeAccount, acknowledgeEndRecord, acknowledge, matchesRankedPrimary,
     clockCheckpoint, tryClockCheckpoint, clearClockCheckpoint, encodedRevisions, lastSavedText: () => lastWritten };
 }
 

@@ -102,7 +102,7 @@ export type RejectionReason = 'malformedCommand' | 'invalidState' | 'battleOver'
 export type Rejection = { readonly ok: false; readonly reason: RejectionReason };
 export type CommandPreview = { readonly ok: true; readonly command: Command } | Rejection;
 export type AttackModifier = {
-  readonly kind: 'guardedStrike' | 'weakened' | 'elevation' | 'mark' | 'formation' | 'bloodFrenzy' |
+  readonly kind: 'guardedStrike' | 'weakened' | 'elevation' | 'mark' | 'formation' | 'opening' | 'bloodFrenzy' |
     'powerAttack' | 'pointBlankShot' | 'haste' | 'rapidShot' | 'manyshot';
   readonly amount: number;
 };

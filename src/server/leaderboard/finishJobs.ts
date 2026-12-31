@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { rankedFloorLimit } from '../../domain/rankedDungeonAdmission.ts';
-import { issuedFeatFixtureId, rankedDungeonV2 } from '../../domain/rankedDungeonVersions.ts';
+import { dormantFeatBoard, issuedFeatFixtureId, productionFeatBoard, rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard, rankedDungeonV2, rankedShopRuleset } from '../../domain/rankedDungeonVersions.ts';
 import type { RankedDungeonScore } from '../../domain/rankedDungeon';
 import type { RankedFinishReceipt, RankedFinishRejection } from '../../domain/rankedDungeonFinish';
 import { transaction } from './migrations.ts';
@@ -53,7 +53,7 @@ export class RankedFinishJobs {
     return row.status === 'rejected' ? { runId, status: row.status, reason: row.reason! } : { runId, status: row.status };
   }
 
-  enqueue(playerId: string, runId: string, replay: string, invalid?: RankedFinishRejection, now = Date.now()):
+  enqueue(playerId: string, runId: string, replay: string, invalid?: RankedFinishRejection, now = Date.now(), acceptsShopHistory?: () => boolean):
     RankedFinishReceipt | { readonly error: SubmissionError } {
     const digest = createHash('sha256').update(replay, 'utf8').digest('hex');
     return transaction(this.db, () => {
@@ -65,6 +65,8 @@ export class RankedFinishJobs {
       if (attempt.status !== 'open') return { error: 'attemptClosed' };
       if (attempt.createdAt > now || now >= attempt.ruleset.finishBy) return { error: 'finishWindowClosed' };
       if (invalid) return { error: invalid };
+      // Recheck the accepted prefix under the same writer as the first finish receipt.
+      if (rankedShopRuleset(attempt.rulesetId) && !acceptsShopHistory?.()) return { error: 'submissionConflict' };
       const pending = this.db.prepare(`SELECT count(*) AS count FROM ranked_finish_jobs j JOIN ranked_attempts a USING (run_id)
         WHERE j.status = 'pending' AND a.player_id = ?`).get(playerId);
       if (Number(pending?.count) >= maxPendingPerPlayer) return { error: 'queueFull' };
@@ -92,18 +94,24 @@ export class RankedFinishJobs {
     return lease;
   }
 
+  claimForWorker(now = Date.now()) {
+    return this.claimNext(now, undefined, true);
+  }
+
   claimRuleset(rulesetId: string, now = Date.now()) {
     return this.claimNext(now, rulesetId);
   }
 
-  private claimNext(now: number, rulesetId?: string) {
+  private claimNext(now: number, rulesetId?: string, includeProductionFeats = false) {
     return transaction(this.db, () => {
       this.expire(now);
+      const internal = [issuedFeatFixtureId, dormantFeatBoard.id, rangerL4Board.id, fighterL4Board.id, mageRayBoard.id, magePairBoard.id];
+      const boards = rulesetId !== undefined ? [rulesetId] : includeProductionFeats ? internal : [...internal, productionFeatBoard.id];
       const row = this.db.prepare(`SELECT j.run_id AS runId, a.player_id AS playerId, j.replay, j.checkpoint, j.revision, j.received_at AS receivedAt
         FROM ranked_finish_jobs j JOIN ranked_attempts a USING (run_id)
         WHERE a.status = 'open' AND j.status = 'pending' AND (j.lease_until IS NULL OR j.lease_until <= ?)
-        AND a.ruleset_id ${rulesetId === undefined ? '<>' : '='} ?
-        ORDER BY j.received_at, j.run_id LIMIT 1`).get(now, rulesetId ?? issuedFeatFixtureId) as {
+        AND a.ruleset_id ${rulesetId === undefined ? 'NOT IN (' + boards.map(() => '?').join(', ') + ')' : '= ?'}
+        ORDER BY j.received_at, j.run_id LIMIT 1`).get(now, ...boards) as {
         runId: string; playerId: string; replay: string; checkpoint: string | null; revision: number; receivedAt: number;
       } | undefined;
       if (!row) return;

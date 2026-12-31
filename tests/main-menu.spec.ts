@@ -341,6 +341,12 @@ test('main menu: read-only root, separate artwork and isolated loading',async({p
  await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeDisabled();
  const image=page.getByRole('img',{name:'Tactics Guru'});await expect(image).toBeVisible();
  expect(await image.evaluate(n=>(n as HTMLImageElement).naturalWidth/(n as HTMLImageElement).naturalHeight)).toBe(3);
+ // Check the boot requests before opening dialogs or taking a full-page capture.
+ await page.locator('.menu-backdrop').evaluate(node => (node as HTMLImageElement).decode());
+ const landscape = await page.evaluate(() => matchMedia('(orientation: landscape)').matches);
+ const painting = landscape ? 'doorway' : 'dawn';
+ expect(requests.filter(url => /\/menu\/.*\.webp/.test(url)).map(url => url.split('/').pop()).sort())
+   .toEqual([painting + '.webp', 'title.webp']);
  await expect(page.locator('canvas')).toHaveCount(0);
  expect(requests.some(url=>/\/start-[^/]+\.js|\.mp3|\.ogg|\/battle\/audio/.test(url))).toBe(false);
   const invoker = page.getByRole('button', { name: 'Hall of Records', exact: true });
@@ -362,13 +368,45 @@ test('main menu: read-only root, separate artwork and isolated loading',async({p
  await expect(privacy).toBeFocused();
  await page.keyboard.press('Escape');await expect(page.getByRole('button',{name:'Settings',exact:true})).toBeFocused();
  await page.screenshot({path:test.info().outputPath('menu.png'),fullPage:true});
- for(const art of ['dawn','midnight']){
-  await page.locator('.menu-backdrop').evaluate((node,name)=>{(node as HTMLImageElement).src=`${(node as HTMLImageElement).src.replace(/[^/]+$/,'')}${name}.webp`;},art);
-  await expect.poll(()=>page.locator('.menu-backdrop').evaluate(n=>(n as HTMLImageElement).complete&&(n as HTMLImageElement).naturalWidth>0)).toBe(true);
-  await page.screenshot({path:test.info().outputPath(`background-${art}.png`),fullPage:true});
-  await expect(page.locator('[data-menu-action]')).toHaveText(['Continue','New Game','Hall of Records','Settings']);
- }
+ const placements = await page.locator('[data-menu-action]').evaluateAll(nodes =>
+   nodes.map(node => node.getBoundingClientRect()));
+ expect(new Set(placements.map(({left}) => left)).size).toBe(1);
+ expect(Math.min(...placements.map(({height}) => height))).toBeGreaterThanOrEqual(48);
 });
+test('main menu: Standalone battle loads the valley even across a restart during loading', async ({page, isMobile}) => {
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const requests = new Set<string>();
+  let release!: () => void;
+  const delay = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/(arch|valley|ground|pine|draw)(-[\w-]+)?\.(webp|png)$/, async route => {
+    const name = route.request().url().split('/').pop()!.split(/[-.]/)[0];
+    requests.add(name);
+    if (name === 'arch') await delay;
+    await route.continue();
+  });
+  await page.goto('./');
+  const link = page.getByRole('link',{name:'Standalone battle'});
+  if (isMobile) await link.tap(); else await link.press('Enter');
+  await expect(page).toHaveURL(/\?game=battle&entry=new$/);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const weather = page.locator('#battle-weather');
+  try {
+    await expect(page.locator('#battle-board-caption')).toContainText('Corners');
+    await expect.poll(() => [...requests].sort()).toEqual(['arch','draw','ground','pine','valley']);
+    const original = await weather.elementHandle();
+    await page.locator('#fit-restart').click();
+    await page.locator('#battle-confirm-restart').click();
+    await expect.poll(() => original!.evaluate(node => node.isConnected)).toBe(false);
+  } finally { release(); }
+  await expect(weather).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('#battle-turn-queue li:not([aria-current=step])').first()).toBeVisible();
+  await expect(page.locator('#battle-actor img:not([hidden])')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  await expect(weather).toHaveCount(1);
+  await expect(page.locator('#battle-board-caption')).toContainText('Corners');
+});
+
 test('main menu: legacy battle and run slots are ignored through launch and dungeon Continue', { tag: '@desktop-chromium-portrait-webkit' }, async({page,isMobile})=>{
   await page.goto('./?game=dungeon&entry=continue');
   await expect(page.locator('#main-menu')).toBeVisible();
@@ -639,8 +677,8 @@ test('main menu: unavailable storage and failed artwork keep native actions usab
  await expect(layout).toHaveValue('rooms-v1');
  await expect(page.getByRole('dialog')).toContainText('could not save the starting floor layout');
  await page.getByText('Privacy & analytics', {exact:true}).click();
- await expect(page.getByRole('dialog')).toContainText('sends your stable Leaderboard player ID to PostHog');
- await expect(page.getByRole('dialog').locator('[data-telemetry-status]')).toBeVisible();await page.getByRole('checkbox',{name:'Allow anonymous analytics, error reports, and leaderboard access checks',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('could not save your preference');
+ await expect(page.getByRole('dialog')).toContainText('This choice does not affect leaderboard access.');
+ await expect(page.getByRole('dialog').locator('[data-telemetry-status]')).toBeVisible();await page.getByRole('checkbox',{name:'Allow anonymous analytics and error reports',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('could not save your preference');
  await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
  const newGame=page.getByRole('button',{name:'New Game',exact:true});
  if(isMobile)await newGame.tap();else await newGame.click();
@@ -660,6 +698,13 @@ test('main menu: portrait composition scrolls at narrow, short and enlarged text
   // Landscape puts the commands beside the painting; the command column itself stays narrow.
   const commands=(await page.getByRole('navigation',{name:'Main menu'}).boundingBox())!;
   expect(commands.width).toBeLessThanOrEqual(512);expect(commands.x+commands.width).toBeLessThanOrEqual(width);
+  // The leaf stays small when text grows. Continue still fits on one line.
+  const lines = await page.locator('[data-menu-action=continue]').evaluate(button => {
+    const range = document.createRange();
+    range.selectNodeContents(button);
+    return range.getClientRects().length;
+  });
+  expect(lines).toBe(1);
   const heights=await page.locator('[data-menu-action]').evaluateAll(buttons=>buttons.map(button=>button.getBoundingClientRect().height));
   expect(heights).toHaveLength(4);
   for(const height of heights)expect(height).toBeGreaterThanOrEqual(44);
@@ -891,6 +936,12 @@ test('main menu: independent audio choices persist without loading music before 
  const voice = page.locator('#dungeon-screen audio');
  await expect(voice).toHaveJSProperty('paused',false);
  const src = await voice.getAttribute('src');
+ await expect(voice).toHaveJSProperty('loop',true);
+ // Native WebKit playback can bypass request events. Include the actual media
+ // source and reject additional track URLs, allowing repeated byte ranges.
+ const current = await voice.evaluate(node => (node as HTMLAudioElement).currentSrc);
+ expect([...new Set([current, ...requests])]).toEqual([new URL(src!, page.url()).href]);
+ expect(await voice.evaluate(node => (node as HTMLAudioElement).duration)).toBeGreaterThan(55);
  await activate(page.locator('#dungeon-recovery'));
  await expect(page.getByRole('dialog')).toBeVisible();
  await expect(voice).toHaveJSProperty('paused',true);
@@ -943,6 +994,7 @@ test('main menu: Bestiary practice returns to the discovered formation without t
   await page.screenshot({path:info.outputPath('bestiary.png')});
   await activate(fight);
   await expect(game).toHaveAttribute('data-phase', 'player');
+  await expect(page.locator('#battle-weather')).toHaveCount(1);
   const first = (await readSession(page)).state;
   expect(first.units.filter(unit=>unit.side==='enemy').map(unit=>unit.defId)).toEqual(['hobgoblin_warrior','hobgoblin_warrior']);
   await page.screenshot({path:info.outputPath('practice.png')});
@@ -951,6 +1003,7 @@ test('main menu: Bestiary practice returns to the discovered formation without t
   await page.reload();
   await expect(game).toHaveAttribute('data-phase', 'player');
   expect((await readSession(page)).state).toEqual(first);
+  await expect(page.locator('#battle-weather')).toHaveCount(1);
   expect(await stored()).toEqual(before);
   await activate(back);
   await expect(fight).toBeFocused();

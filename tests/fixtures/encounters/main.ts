@@ -30,7 +30,7 @@ class EncounterScene extends Phaser.Scene {
         if(!reach.ok) throw Error('Invalid movement preview');
         let selected: {x:number;y:number}|null=null;
         const render=()=>board.present(state,reach.cells.map(c=>c.cell),selected);
-        const board=new BoardRenderer(this,catalog,mapId,cell=>{selected=cell;render();});
+        const board=new BoardRenderer(this,catalog,mapId,cell=>{selected=cell;render();},undefined,generated?.ok?generated.descriptor:undefined);
         render();
         const fit=()=>{const y=document.querySelector('#fit-panel')!.getBoundingClientRect().bottom;board.fit(this.scale.width,this.scale.height,{x:0,y,width:this.scale.width,height:this.scale.height-y});};
         fit();
@@ -45,4 +45,4 @@ class EncounterScene extends Phaser.Scene {
     },fail);
   }
 }
-new Phaser.Game({type:Phaser.AUTO,parent:'game',backgroundColor:'#172033',scale:{mode:Phaser.Scale.RESIZE,width:window.innerWidth,height:window.innerHeight},scene:EncounterScene});
+new Phaser.Game({type:Phaser.AUTO,antialiasGL:false,parent:'game',backgroundColor:'#271f22',scale:{mode:Phaser.Scale.RESIZE,width:window.innerWidth,height:window.innerHeight},scene:EncounterScene});

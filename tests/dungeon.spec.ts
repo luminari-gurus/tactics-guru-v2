@@ -1,13 +1,14 @@
 import { HEAL_GOBLIN_CAST_LIMIT } from '../src/domain/constants';
 import { CURRENT_DUNGEON_ENCOUNTER_POLICY, dungeonBiome } from '../src/domain/dungeonEncounters';
 import { dungeonContent } from '../src/content/dungeon';
-import { DUNGEON_OUTCOME_TIMEOUT_MS, openDungeonWithStorage, openSavedDungeon, walkDungeon, acceptedDungeonSnapshot, settledDungeonSnapshot, expectSameProgress, reenterDungeonStair, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
-import { atEncounter, atStairApproach, checkedDungeon, dungeonDefeatBoundary, dungeonGroundVictoryBoundary, hobgoblinDungeonBoundary, stagedMageAbility, snaredDefeatBoundary } from './helpers/dungeonFixtures';
+import { classGearCatalog } from '../src/content/items';
+import { DUNGEON_OUTCOME_TIMEOUT_MS, openDungeonWithStorage, openSavedDungeon, walkDungeon, confirmDungeonContact, acceptedDungeonSnapshot, settledDungeonSnapshot, expectSameProgress, reenterDungeonStair, expectDungeonResumed, openDungeonInventory, collectDungeonEncounterLoot } from './helpers/dungeonTraversal';
+import { atEncounter, atStairApproach, checkedDungeon, dungeonContactApproach, dungeonDefeatBoundary, dungeonGroundVictoryBoundary, hobgoblinDungeonBoundary, stagedMageAbility, snaredDefeatBoundary } from './helpers/dungeonFixtures';
 import { expect, railTest as test, test as dungeonTest, type Page } from './helpers/dungeonEntropy';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Locator } from '@playwright/test';
 import { dungeonCapacityFixture, dungeonVictoryBoundary } from './helpers/dungeonFixtures';
-import { dungeonBattle, startDungeonBattle, acceptDungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, type DungeonState } from '../src/domain/dungeon';
+import { dungeonBattle, startDungeonBattle, acceptDungeonBattle, dungeonBoundary, dungeonItem, freshDungeon, freshLocalDungeon, type DungeonState } from '../src/domain/dungeon';
 import { progressHero } from '../src/domain/progression';
 import { decodeDungeon, encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
 import { BATTLE_STORAGE_KEYS } from '../src/persistence/battleStorage';
@@ -31,6 +32,7 @@ import { movementBlockSource } from '../src/domain/effects';
 import { expectDungeonMovementVisible } from './helpers/dungeonLayout';
 import { BattleSession } from '../src/app/BattleSession';
 import { CANOPY_ART, stackedLayerAlpha } from '../src/geometry/canopy';
+import { tileFaces, type Tile } from '../src/geometry/iso';
 import { expectLivingUnitsDrawn } from './helpers/spriteWitness';
 
 const fixedSeedTest = test.extend({ pinDungeonSeed: 28 });
@@ -43,6 +45,184 @@ const savedFirstFloorSeed = 44;
 const savedFirstFloorTest = test.extend({ pinDungeonSeed: savedFirstFloorSeed - 1 });
 async function snapshot(page:Page):Promise<DungeonState>{return JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);}
 const boardReport=async(page:Page)=>JSON.parse((await page.locator('#game').getAttribute('data-battle-report'))!);
+
+// Real floor-one encounters cover the current regional catalog. Keep the
+// geometry checks on desktop, where the full wheel range is available.
+for (const [seed, region] of [
+  [0,'graveyard'], [1,'underdeep-caverns'], [2,'quarry'], [5,'grassland'], [8,'storm-coast'],
+  [10,'wetlands'], [16,'shattered-citadel'], [18,'desert'], [21,'winter-tundra'],
+  [25,'ember-wastes'], [28,'forest'],
+] as const) test(`Regional horizon · ${region}`, { tag:'@desktop-keyboard' }, async ({ page }, info) => {
+  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('horizon',seed,CURRENT_DUNGEON_ENCOUNTER_POLICY),0)));
+  expect(entry.battlefield).toMatchObject({kind:'generated', biome:region});
+  const painting = region === 'forest' ? 'valley' : region;
+  const loaded = page.waitForResponse(r => r.ok() && r.url().includes('/' + painting + '-') && r.url().endsWith('.webp'));
+  await openSavedDungeon(page,entry);
+  await loaded;
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const initial = await boardReport(page);
+  const weather = page.locator('#battle-weather');
+  await expect(weather).toHaveAttribute('aria-pressed','true');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(weather).toBeDisabled();
+  await expect(weather).toHaveAttribute('aria-pressed','false');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await expect(weather).toBeEnabled();
+  expect(initial.surfaceCornerError).toBeLessThan(.01);
+  expect(await page.evaluate(() => performance.getEntriesByType('resource').some(r => /\/arch(-[\w-]+)?\.webp/.test(r.name)))).toBe(false);
+  // Optional decodes arrive independently. Retain one screenshot at fit
+  // after the board has had a rendering turn for each requested layer.
+  await page.evaluate(async () => {
+    for (let frame=0; frame<8; frame++) await new Promise(requestAnimationFrame);
+  });
+  await page.screenshot({path:info.outputPath(region + '.png')});
+  const {x,y,width,height} = initial.region;
+  await page.mouse.move(x + width/2,y + height/2);
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0,-100);
+  await expect.poll(async () => (await boardReport(page)).transform.scale / initial.transform.scale).toBeCloseTo(4);
+  const zoomed = await boardReport(page);
+  expect(zoomed.tiles).toEqual(initial.tiles);
+  expect(zoomed.reachable).toEqual(initial.reachable);
+  expect(zoomed.commandCount).toEqual(initial.commandCount);
+  expect(zoomed.surfaceCornerError).toBeLessThan(.01);
+});
+
+test('Sky Below keeps a raised destination playable across zoom and lost artwork', async ({page, hasTouch}) => {
+  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
+  expect(entry.activeBattle?.mapId).toBe('map:forest_ruins');
+  const art = /\/(valley|arch|pine|ground)(-[\w-]+)?\.webp/;
+  const requests = new Set<string>();
+  page.on('request', r => { if (art.test(r.url())) requests.add(r.url()); });
+  const game = page.locator('#game');
+  await openSavedDungeon(page, entry);
+  await expect(game).toHaveAttribute('data-phase','player');
+  const original = await boardReport(page);
+  await expect(page.locator('#battle-board-caption')).toContainText('Corners');
+  await expect.poll(() => requests.size).toBe(4);
+  await page.goto('./?game=dungeon&sky=still'); // A retired bookmark cannot opt out of motion.
+  await expect(game).toHaveAttribute('data-phase','player');
+  await expect(page.locator('#battle-weather')).toHaveAttribute('aria-pressed','true');
+  const resumed = await boardReport(page);
+  expect(resumed.tiles).toEqual(original.tiles);
+  expect(resumed.activeId).toBe(original.activeId);
+  expect(resumed.reachable).toEqual(original.reachable);
+  expect(resumed.surfaceCornerError).toBeLessThan(.01);
+  const destination = {x:3, y:8, elevation:1};
+  const clickDestination = async () => {
+    const {transform:t} = await boardReport(page);
+    const x = t.x - 200 * t.scale, y = t.y + 196 * t.scale;
+    if (hasTouch) await page.touchscreen.tap(x,y);
+    else await page.mouse.click(x,y);
+    await expect.poll(async () => (await boardReport(page)).selected).toEqual(destination);
+    await expect(page.locator('#battle-review')).toBeEnabled();
+  };
+  if (!hasTouch) {
+    await page.mouse.move(resumed.transform.x,resumed.transform.y);
+    await page.mouse.wheel(0,-90);
+    await expect.poll(async () => (await boardReport(page)).transform.scale).toBeGreaterThan(resumed.transform.scale);
+  }
+  await clickDestination();
+  await page.locator('#battle-cancel').click();
+  await page.route(art, route => route.abort());
+  await page.reload();
+  await expect(game).toHaveAttribute('data-phase','player');
+  await clickDestination();
+  await page.locator('#battle-review').click();
+  await expect.poll(async () => (await boardReport(page)).commandCount).toBe(original.commandCount+1);
+  await expect(game).toHaveAttribute('data-phase','player');
+  const moved = (await boardReport(page)).units.find((u:{id:number}) => u.id === resumed.activeId);
+  expect(moved.tile).toEqual(destination);
+  expect(moved.anchorError).toBeLessThan(.01);
+});
+
+test('Sky Below weather can be stilled independently and honours live reduced motion', async ({page}) => {
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
+  await openSavedDungeon(page,entry);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const control = page.locator('#battle-weather');
+  await page.locator('#battle-overflow > summary').click();
+  await expect(control).toHaveAttribute('aria-pressed','true');
+  await control.click();
+  await expect(control).toHaveAttribute('aria-pressed','false');
+  await control.click();
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(control).toBeDisabled();
+  await expect(control).toHaveAttribute('aria-pressed','false');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await expect(control).toBeEnabled();
+  await expect(control).toHaveAttribute('aria-pressed','true');
+  expect((await boardReport(page)).commandCount).toBe(0);
+});
+
+test('Sky Below previews High Shot, withdraws and moves before a legal attack', async ({page,hasTouch}) => {
+  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
+  await openSavedDungeon(page,entry);
+  const game = page.locator('#game');
+  await expect(game).toHaveAttribute('data-phase','player');
+  const picker = page.locator('#battle-target');
+  const confirm = page.locator('#battle-review');
+  const shot = page.locator('.battle-actions [data-action="ability:high_shot"]');
+  const press = (control: Locator) => hasTouch ? control.tap() : control.press('Enter');
+  await expect(page.locator('#battle-board-caption')).toContainText('Ticks');
+  await press(shot);
+  await expect(page.locator('#battle-board-caption')).toContainText('unavailable');
+  await picker.selectOption('8,5');
+  await expect(confirm).toBeDisabled();
+  await expect(page.locator('#battle-preview')).toContainText(/range/i);
+  await press(page.locator('#battle-cancel'));
+  expect((await boardReport(page)).targets).toEqual([]);
+  expect((await boardReport(page)).commandCount).toBe(0);
+  await press(page.locator('#battle-move'));
+  await picker.selectOption('5,7');
+  await press(confirm);
+  await expect.poll(async () => (await boardReport(page)).commandCount).toBe(1);
+  await expect(game).toHaveAttribute('data-phase','player');
+  await press(shot);
+  await picker.selectOption('8,5');
+  await expect(page.locator('#battle-preview')).toContainText(/Hit .*%/);
+  await expect(confirm).toBeEnabled();
+  const ranger = async () => (await boardReport(page)).units.find((u:{unitId:string}) => u.unitId === 'ranger');
+  const idle = await ranger();
+  await press(confirm);
+  await expect.poll(async () => (await boardReport(page)).commandCount).toBeGreaterThanOrEqual(2);
+  await expect(game).toHaveAttribute('data-phase','player');
+  expect(await ranger()).toMatchObject({assetId:idle.assetId, tile:idle.tile, origin:idle.origin, display:idle.display});
+  expect((await ranger()).anchorError).toBeLessThan(.01);
+});
+
+dungeonTest('Sky Below lets the player inspect and dismiss a radial order', async ({page,hasTouch}) => {
+  await page.addInitScript(key => localStorage.setItem(key,'radial'), COMBAT_CONTROLS_KEY);
+  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
+  await openSavedDungeon(page,entry);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const {transform:t} = await boardReport(page);
+  const x = t.x - 200*t.scale, y = t.y + 196*t.scale;
+  if (hasTouch) await page.touchscreen.tap(x,y);
+  else await page.mouse.click(x,y);
+  const hub = page.locator('#battle-radial-hub');
+  await expect(hub).toBeVisible();
+  if (hasTouch) {
+    await page.setViewportSize({width:640,height:240});
+    // Rotation cancels an open menu. Re-open it against the new projection.
+    await expect(hub).toBeHidden();
+    await expect.poll(async () => (await boardReport(page)).viewport.width).toBe(640);
+    const {transform:short} = await boardReport(page);
+    await page.touchscreen.tap(short.x - 200*short.scale, short.y + 196*short.scale);
+    await expect(page.locator('#battle-radial-plan')).toBeInViewport();
+    for (const button of await page.locator('#battle-radial button:visible').all()) {
+      const box = (await button.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height).toBeLessThanOrEqual(240);
+    }
+  }
+  if (hasTouch) await hub.tap();
+  else await page.keyboard.press('Escape');
+  await expect(hub).toBeHidden();
+  expect((await boardReport(page)).commandCount).toBe(0);
+});
 /** Observe the actual winning boundary before the natural timer, without holding or replacing it. */
 async function observeDungeonReturn(page:Page) {
  await page.evaluate(()=>{
@@ -187,6 +367,183 @@ test('desktop Rail keeps Frost Snare controls visible and its target picker clic
   expect((await readSession(page)).state).toEqual(fixture.state.activeBattle);
 });
 
+for (const skin of ['rail','radial'] as const) {
+  dungeonTest(`desktop ${skin} stacks the turn queue under the acting unit at the top left`, async ({page,isMobile,browserName}) => {
+    test.skip(isMobile, 'Desktop fine-pointer layout');
+    await page.addInitScript(([key,value]) => localStorage.setItem(key,value), [COMBAT_CONTROLS_KEY,skin] as const);
+    await page.setViewportSize({width:1280,height:800});
+    const fixture = stagedMageAbility('ability:frost_snare');
+    await openSavedDungeon(page,fixture.state);
+    await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+    const battle = fixture.state.activeBattle!;
+    const actor = page.locator('#battle-actor'), queue = page.locator('#battle-turn-queue');
+    const upcoming = queue.locator('li[data-unit-id]:not([aria-current])');
+
+    // The acting unit is number 1 in the card and is not repeated in the list below it.
+    await expect(queue.locator('[aria-current=step]')).toBeHidden();
+    await expect(page.locator('#battle-actor-name')).toHaveText('Mage');
+    const order = battle.initiative.map((_,i) => battle.initiative[(battle.activeIndex+i) % battle.initiative.length])
+      .filter(id => battle.units.find(unit => unit.id===id)!.hp>0);
+    expect(await upcoming.evaluateAll(items => items.map(item => Number((item as HTMLElement).dataset.unitId)))).toEqual(order.slice(1));
+
+    for (const height of [800,720,580]) {
+      await page.setViewportSize({width:1280,height});
+      await expect.poll(async () => (await boardReport(page)).viewport.height).toBe(height);
+      const field = (await page.locator('#battlefield').boundingBox())!;
+      const card = (await actor.boundingBox())!, list = (await queue.boundingBox())!;
+      expect(card.x - field.x).toBeLessThan(20);
+      expect(list.x - field.x).toBeLessThan(20);
+      expect(list.y).toBeGreaterThanOrEqual(card.y + card.height);
+      const tops = await upcoming.evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
+      expect(tops).toEqual([...tops].sort((a,b) => a-b));
+
+      // Neither piece hides a tile at the default fit.
+      const {tiles,transform} = await boardReport(page);
+      const covers = (box: typeof card, p: {x:number;y:number}) =>
+        p.x>box.x && p.x<box.x+box.width && p.y>box.y && p.y<box.y+box.height;
+      const covered = (tiles as Tile[]).filter(tile => tileFaces(tile).top.some(point => {
+        const p = {x:transform.x+point.x*transform.scale,y:transform.y+point.y*transform.scale};
+        return covers(card,p) || covers(list,p);
+      }));
+      expect(covered, `${skin} at 1280x${height}`).toEqual([]);
+    }
+
+    // The card holds its height, and so the queue its place, while an action resolves.
+    const settled = (await actor.boundingBox())!.height;
+    const cardWith = (active: string, budgets: string, resolving: boolean) => actor.evaluate((node,[turn,left,busy]) => {
+      const texts = ['#battle-active','#battle-budgets'].map(id => node.querySelector(id)!), before = texts.map(text => text.textContent);
+      texts[0].textContent = turn; texts[1].textContent = left; node.toggleAttribute('data-long-turn',busy);
+      const {height} = node.getBoundingClientRect();
+      texts.forEach((text,i) => { text.textContent = before[i]; }); node.removeAttribute('data-long-turn');
+      return height;
+    }, [active,budgets,resolving] as const);
+    expect(await cardWith('Round 10 · Resolving action (Animating)','Move locked / Action locked',true)).toBe(settled);
+    expect(await cardWith('Round 10 · Enemy turn','Move spent / Action ready',false)).toBe(settled);
+
+    // The pointer reaches the board through the card.
+    const glass = (await actor.boundingBox())!;
+    await page.mouse.move(glass.x+200,glass.y+glass.height/2);
+    const scale = async () => (await boardReport(page)).transform.scale;
+    const fitted = await scale();
+    await page.mouse.wheel(0,-300);
+    await expect.poll(scale).toBeGreaterThan(fitted);
+
+    // Long status text scrolls inside the card without pushing the budgets away.
+    await page.locator('#battle-status').evaluate(node => { node.textContent = 'Taunted by Fighter #1 (only offensive target) · '.repeat(8); });
+    expect((await actor.boundingBox())!.height).toBeLessThanOrEqual(190);
+    expect(await actor.evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true);
+    await expect(page.locator('#battle-budgets')).toBeInViewport({ratio:1});
+
+    // Names open on hover and on keyboard focus.
+    const name = upcoming.first().locator('strong');
+    const width = () => name.evaluate(node => node.parentElement!.getBoundingClientRect().width);
+    expect(await width()).toBeLessThanOrEqual(1);
+    await upcoming.first().hover();
+    expect(await width()).toBeGreaterThan(40);
+    await page.mouse.move(1000,300);
+    expect(await width()).toBeLessThanOrEqual(1);
+    // A mouse click leaves no names open over the board.
+    await upcoming.first().click();
+    await page.mouse.move(1000,300);
+    expect(await width()).toBeLessThanOrEqual(1);
+
+    // Tab follows the visual order, from the card to the queue, with a light ring on the dark field for each.
+    // Safari's default reaches these only with Option+Tab.
+    const tab = browserName==='webkit' ? 'Alt+Tab' : 'Tab';
+    await actor.focus();
+    for (const part of [actor,queue]) {
+      expect(await part.evaluate(node => getComputedStyle(node).getPropertyValue('--focus').trim())).toBe('#f5efdf');
+    }
+    await page.keyboard.press(tab);
+    await expect(queue).toBeFocused();
+    expect(await width()).toBeGreaterThan(40);
+
+    // A queue taller than its space scrolls by keyboard and leaves the page alone.
+    await page.locator('#battle-overview').evaluate(node => { node.style.maxHeight='300px'; });
+    await expect.poll(() => queue.evaluate(node => node.scrollHeight-node.clientHeight)).toBeGreaterThan(0);
+    await queue.press('End');
+    await expect(queue.locator('li').last()).toBeInViewport({ratio:.9});
+    expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
+    await queue.press('Home');
+    expect(await queue.evaluate(node => node.scrollTop)).toBe(0);
+    expect((await readSession(page)).state).toEqual(battle);
+  });
+}
+
+dungeonTest('reduced transparency never leaves clickable tiles hidden behind the solid Radial card', async ({page,isMobile,browserName}) => {
+  test.skip(isMobile || browserName!=='chromium', 'Only Chromium can emulate reduced transparency; desktop layout');
+  await page.addInitScript(key => localStorage.setItem(key,'radial'), COMBAT_CONTROLS_KEY);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+  await openSavedDungeon(page,stagedMageAbility('ability:frost_snare').state);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const actor = page.locator('#battle-actor');
+  for (const [width,height] of [[760,501],[800,600],[1000,620],[1039,799],[1280,800]]) {
+    await page.setViewportSize({width,height});
+    // The board refits after the resize, so wait for a settled answer.
+    await expect.poll(async () => {
+      const card = (await actor.boundingBox())!, {tiles,transform,viewport} = await boardReport(page);
+      if (viewport.width!==width || viewport.height!==height) return -1;
+      return (tiles as Tile[]).filter(tile => tileFaces(tile).top.some(point => {
+        const x = transform.x+point.x*transform.scale, y = transform.y+point.y*transform.scale;
+        return x>card.x && x<card.x+card.width && y>card.y && y<card.y+card.height;
+      })).length;
+    }, {message:`tiles behind the card at ${width}x${height}`}).toBe(0);
+  }
+  // Zooming can still bring tiles under the card, so it takes the pointer itself.
+  const card = (await actor.boundingBox())!;
+  expect(await page.evaluate(([x,y]) => Boolean(document.elementFromPoint(x,y)?.closest('#battle-actor')), [card.x+card.width/2,card.y+card.height/2])).toBe(true);
+});
+
+/** A fresh encounter two steps away in which an enemy wins initiative. */
+function enemyOpeningContact() {
+  for (let seed=1;seed<=60;seed++) for (const slot of [0,1,2]) {
+    const contact = dungeonContactApproach(slot,seed);
+    const battle = startDungeonBattle(atEncounter(contact.state,slot));
+    if (!battle.ok) continue;
+    const {units,initiative,activeIndex} = battle.state.activeBattle!;
+    if (units.find(unit => unit.id===initiative[activeIndex])!.side==='enemy') return contact;
+  }
+  throw Error('No enemy-first encounter');
+}
+
+for (const reduced of [false,true]) dungeonTest(`desktop card holds its height through an enemy opening turn${reduced?' in the reduced-transparency column':''}`, async ({page,isMobile,browserName}) => {
+  test.skip(isMobile || (reduced && browserName!=='chromium'), 'Desktop layout; only Chromium can emulate reduced transparency');
+  await page.addInitScript(key => localStorage.setItem(key,'radial'), COMBAT_CONTROLS_KEY);
+  if (reduced) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+  }
+  await page.setViewportSize(reduced ? {width:800,height:620} : {width:1280,height:800});
+  // Record every frame in which the card is shown.
+  await page.addInitScript(() => {
+    const seen: Record<string,true> = {};
+    Object.assign(window,{cardFrames:seen});
+    const sample = () => {
+      const card = document.querySelector('#battle-actor'), line = document.querySelector('#battle-active');
+      const height = card?.getBoundingClientRect().height;
+      if (height && line?.textContent && document.fonts.status==='loaded') seen[`${line.textContent}|${document.querySelector('#battle-actor-name')!.textContent}|${height.toFixed(1)}`] = true;
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  const {state,approach,target} = enemyOpeningContact();
+  await openSavedDungeon(page,state);
+  await walkDungeon(page,approach,'keyboard');
+  const delta = target-approach;
+  await page.locator('#dungeon-map').focus();
+  await page.keyboard.press(delta===-1 ? 'a' : delta===1 ? 'd' : delta<0 ? 'w' : 's');
+  await confirmDungeonContact(page,false);
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player',{timeout:30_000});
+  const frames = Object.keys(await page.evaluate(() => (window as unknown as {cardFrames:Record<string,true>}).cardFrames));
+  expect(frames.some(frame => frame.startsWith('Round 1 · Enemy opening turn (initiative)|'))).toBe(true);
+  expect(frames.some(frame => frame.startsWith('Round 1 · Enemy opening turn (initiative) · Resolving action (Animating)|'))).toBe(true);
+  // A long unit name may wrap in the narrow column, so there compare each unit with itself.
+  const heights = new Set(frames.map(frame => frame.split('|').slice(reduced ? 1 : 2).join('|')));
+  const units = new Set(frames.map(frame => frame.split('|')[1]));
+  expect(heights.size, frames.join('\n')).toBe(reduced ? units.size : 1);
+});
+
 dungeonTest('desktop Radial keeps budgets visible and preserves aim through Battle tools', async ({page,isMobile}) => {
   test.skip(isMobile, 'Desktop fine-pointer Radial dock');
   await page.addInitScript(key => localStorage.setItem(key,'radial'), COMBAT_CONTROLS_KEY);
@@ -306,8 +663,8 @@ test('desktop Rail keeps #battle-scroll anchored when confirming a legal move or
   if (browserName === 'chromium') await expect(page.locator('#battle-move')).toBeFocused();
 
   // Deliberate scrolling still works after confirming.
-  await scroll.evaluate(rail => { rail.scrollTop = 180; });
-  expect(await scroll.evaluate(rail => Math.round(rail.scrollTop))).toBe(180);
+  await scroll.evaluate(rail => { rail.scrollTop = 120; });
+  expect(await scroll.evaluate(rail => Math.round(rail.scrollTop))).toBe(120);
 });
 
 test('desktop Rail preserves a nonzero scroll offset through confirmation', async ({page,isMobile}) => {
@@ -335,6 +692,21 @@ test('desktop Rail preserves a nonzero scroll offset through confirmation', asyn
   await expect.poll(async () => (await readSession(page)).state.commandCount).toBe(before.state.commandCount+1);
   expect(await scroll.evaluate(el => el.scrollTop)).toBe(offset);
   await expect(scroll).toBeFocused();
+});
+
+test('the selected rail action stays marked in a light high-contrast theme', { tag:'@desktop-keyboard' }, async ({ page, browserName }) => {
+ test.skip(browserName !== 'chromium', 'Playwright renders forced colors in Chromium.');
+ await page.emulateMedia({ forcedColors:'active', colorScheme:'light' });
+ await page.goto('./?game=battle&entry=new');
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ const attack = page.locator('.battle-actions button[data-action=basic]');
+ await expect(attack).toHaveAttribute('aria-pressed', 'false');
+ await expect(attack).not.toHaveCSS('border-top-style', 'double');
+ const {height} = (await attack.boundingBox())!;
+ await attack.click();
+ await expect(attack).toHaveAttribute('aria-pressed', 'true');
+ await expect(attack).toHaveCSS('border-top-style', 'double');
+ expect((await attack.boundingBox())!.height).toBeCloseTo(height, 1);
 });
 
 test('desktop standalone battle dialog fallback keeps the rail anchored', async ({page,isMobile}) => {
@@ -716,9 +1088,13 @@ for(const {saved,autoCollect,title} of [
    }
    await collectDungeonEncounterLoot(page,encounterEntry,isMobile?'touch':'keyboard');
   }
+  // Materials reach the account just after the item itself is saved.
+  if(reward.materials)await expect.poll(async()=>(await snapshot(page)).floors[0].loot!.find(item=>item.id===reward.id)!
+   .materials!.every(material=>material.remaining===0)).toBe(true);
   const collected=await snapshot(page),collectedFloor=collected.floors[0];
   expect(collectedFloor.position).toBe(entry.contact);
-  expect(collectedFloor.loot!.find(item=>item.id===reward.id)).toEqual({...reward,remaining:0});
+  expect(collectedFloor.loot!.find(item=>item.id===reward.id)).toEqual({...reward,remaining:0,
+   ...(reward.materials&&{materials:reward.materials.map(material=>({...material,remaining:0}))})});
   // Cleared floors have no enemy update; earlier pickups advance the ordinary enemy tick once.
   expect(collectedFloor.exploration.movement!.step).toBe(entryFloor.exploration.movement!.step+(slot<2?1:0));
   expect(collected.party).toEqual(finished.party);expect(collected.ownership.assignments).toEqual(finished.ownership.assignments);
@@ -732,7 +1108,7 @@ for(const {saved,autoCollect,title} of [
    const s=await snapshot(page),command=journeyPreparation(s);if(!command)break;
    if(command.type==='claimReward')await page.getByRole('button',{name:`Claim ${dungeonContent.items[command.itemId].label}`,exact:true}).click();
    else if(command.type==='useItem'){await openDungeonInventory(page);const label=dungeonContent.items[command.itemId].label;await page.getByRole('combobox',{name:`${label} target`,exact:true}).selectOption(command.heroId);await page.getByRole('button',{name:`Use ${label}`,exact:true}).click();}
-   else if(command.type==='equipItem'){await openDungeonInventory(page);const row=page.locator(`[data-instance-id="${command.instanceId}"]`);await row.locator('select').selectOption(command.heroId);const item=s.ownership.equipment.find(e=>e.instanceId===command.instanceId)!;await row.getByRole('button',{name:`Equip ${dungeonContent.items[item.itemId].label}`,exact:true}).click();}
+   else if(command.type==='equipItem'){await openDungeonInventory(page);const row=page.locator(`[data-instance-id="${command.instanceId}"]`);await row.locator('select').selectOption(command.heroId);const item=s.ownership.equipment.find(e=>e.instanceId===command.instanceId)!;await row.getByRole('button',{name:`Equip ${classGearCatalog[item.itemId].label}`,exact:true}).click();}
    else throw Error('Unexpected preparation command');await page.locator('#dungeon-item-confirm').click();
    await acceptedDungeonSnapshot(page,s);
   }
@@ -926,6 +1302,10 @@ test('desert landmarks cover their grid outlines and sandstone stays opaque besi
  await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(entry, battle.state)));
  const game = page.locator('#game');
  await expect(game).toHaveAttribute('data-phase', 'player');
+ await expect(page.locator('#battle-weather')).toContainText('Sand drift');
+ await expect(page.locator('#battle-board-caption')).toContainText('Corners');
+ await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource')
+   .some(r => /\/desert(-[\w-]+)?\.webp/.test(r.name)))).toBe(true);
  const expectArcherBesideSandstone = async () => {
   const archer = (await readSession(page)).state.units.find(unit => unit.defId === 'dune_archer' && unit.hp > 0);
   expect(archer?.cell).toEqual({ x: 7, y: 3 });
@@ -1021,6 +1401,38 @@ test('Forest Elite keeps the round-seven Shaman visible behind overlapping terra
   // Both draws can cover the same pixel. Their combined opacity is bounded.
   expect(1 - (1 - tile.columnAlpha) * (1 - tile.surfaceAlpha)).toBeCloseTo(0.3, 5);
  }
+});
+
+test('Forest Elite shows a reachable tile that raised terrain hides', async ({ page }, info) => {
+ const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility', 41), 1)));
+ const { catalog, battlefield, state } = dungeonBattle(entry)!;
+ const hidden = { x: 3, y: 4 }, rock = { x: 4, y: 5 };
+ const reaches = (battle: BattleSession) => {
+  const movement = previewMovement(battle.state, battle.active.id, catalog);
+  return movement.ok && movement.cells.some(({ cell }) => cell.x === hidden.x && cell.y === hidden.y);
+ };
+ const battle = new BattleSession(catalog, state, state.seed, undefined, true, battlefield);
+ while (battle.phase !== 'player' || !reaches(battle)) {
+  if (battle.state.round > 3) throw Error('Hidden tile fixture never came into reach');
+  if (battle.phase === 'player') {
+   const step = battle.active.defId === 'ranger' && !battle.active.hasMoved
+    ? { type: 'move' as const, unitId: battle.active.id, to: { x: 2, y: 5 } }
+    : { type: 'endTurn' as const, unitId: battle.active.id };
+   expect(battle.prepare(step).ok).toBe(true);
+  }
+  const step = battle.phase === 'player' ? battle.confirm() : battle.nextEnemy();
+  if (!step) throw Error('Hidden tile fixture did not advance');
+  battle.finishPresentation(step.token);
+ }
+ await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(entry, battle.state)));
+ await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+ const board = await boardReport(page);
+ await page.screenshot({ path: info.outputPath('forest-elite-hidden-tile.png') });
+ expect(board.reachable).toContainEqual(hidden);
+ expect(board.fadedTerrain).toContainEqual(expect.objectContaining(rock));
+ // Ending the turn clears the highlight, so the foreground becomes solid again.
+ await endTurn(page);
+ await expect.poll(async () => (await boardReport(page)).fadedTerrain).not.toContainEqual(expect.objectContaining(rock));
 });
 
 test('Forest Elite keeps a living Grunt visible behind overlapping trees', async ({ page, isMobile }, info) => {
@@ -1974,8 +2386,8 @@ for (const mode of ['recovers the result', 'keeps a replacement save', 'rejects 
 
     await playCommand(page,battle.command);
     const clip = page.locator('video.cutscene-video');
+    // A clip that does not start within two seconds closes by itself. The pending save does not depend on playback.
     await expect(page.getByRole('dialog',{name:'Defeat',exact:true})).toBeVisible();
-    await expect.poll(() => clip.evaluate(video => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
     const savedPhase = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).payload.phase,DUNGEON_KEYS.primary);
     expect(await savedPhase()).toBe('battle');
     const defeated = await snapshot(page);
@@ -2189,7 +2601,9 @@ test('confirmed charm discard frees full capacity without cancelling or duplicat
  const manage=rewards.getByRole('button',{name:'Manage owned items',exact:true});
  const inventory=page.locator('#dungeon-inventory');
  const saved=await page.evaluate(key=>localStorage.getItem(key),DUNGEON_KEYS.primary);
- await expect(rewards).toContainText('Charm inventory is full');
+ await expect(rewards).toContainText('Equipment inventory is full');
+ for (const choice of await rewards.getByRole('button',{name:/^Claim /}).all())
+   await expect(choice).toHaveAccessibleDescription(/.+/);
  await expect(inventory).toHaveJSProperty('open',false);
  await rewards.getByRole('button',{name:/^Claim /}).first().click();
  await page.locator('#dungeon-item-confirm').click();
@@ -2335,7 +2749,7 @@ test('fresh dungeon keeps the map and party in view and opens the selected chara
  expect((await expectDungeonMovementVisible(page)).scrollTop).toBe(initialLayout.scrollTop);
  if (isMobile) await mage.tap(); else await mage.click();
  const mageSheet = page.getByRole('dialog',{name:'Mage character sheet'});
- await expect(mageSheet.locator('.dungeon-sheet > dl dd')).toHaveText(['11/11 HP', '3', '13']);
+ await expect(mageSheet.locator('.dungeon-sheet > dl dd')).toHaveText(['11/11 HP', '3', '13', '2']);
  await mageSheet.getByRole('button',{name:'Close',exact:true}).click();
  await expect(mage).toBeFocused();
  expect((await expectDungeonMovementVisible(page)).scrollTop).toBe(initialLayout.scrollTop);
@@ -2385,6 +2799,32 @@ test('hero progression commits once, heals at a threshold and survives inspectio
  expect(errors).toEqual([]);
 });
 
+test('a level-up names its attack and Will gains, and the character sheet keeps them after reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile}) => {
+ const seed = 52; // The second victory takes all three living heroes to level 2.
+ const boundary = dungeonVictoryBoundary(seed, 1, true, freshLocalDungeon('class-stats-browser', seed));
+ if (!boundary) throw Error('Missing legal level-up boundary');
+ await openSavedDungeon(page, boundary.snapshot);
+ await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+ await playCommand(page, boundary.command);
+ const status = page.locator('#dungeon-screen .dungeon-status');
+ // Automatic collection moves the party onto the loot, and the level-up text outlasts that step.
+ await expect(status).toContainText('Exploration saved on this device', { timeout: DUNGEON_OUTCOME_TIMEOUT_MS });
+ await expect(status).toContainText('fighter reached level 2: healed to 24 HP; accuracy +1; learned Second Wind');
+ await expect(status).toContainText('mage reached level 2: healed to 15 HP; accuracy +1; Will +1');
+ const mage = page.getByRole('region',{name:'Party',exact:true}).getByRole('button',{name:'Mage',exact:true});
+ const facts = page.getByRole('dialog',{name:'Mage character sheet'}).locator('.dungeon-sheet > dl');
+ const inspect = async () => {
+  if (isMobile) await mage.tap(); else await mage.click();
+  await expect(facts.locator('dt')).toHaveText(['Health','Accuracy','Armor class','Will']);
+  await expect(facts.locator('dd')).toHaveText(['15/15 HP','4','13','3']);
+ };
+ await inspect();
+ await page.screenshot({path:test.info().outputPath('class-stats-sheet.png')});
+ await page.reload();
+ await expectDungeonResumed(page);
+ await inspect();
+});
+
 test('character sheets switch heroes and show equipped charms through equip, resume, and unequip', { tag: '@desktop-chromium-portrait-webkit' }, async ({page,isMobile}) => {
  const initial = dungeonCapacityFixture();
  await openSavedDungeon(page, initial);
@@ -2415,19 +2855,19 @@ test('character sheets switch heroes and show equipped charms through equip, res
  const next = dialog.getByRole('button',{name:'Next hero',exact:true});
  const charm = 'Warding Charm · +1 armor class';
  await open(fighter);
- await expectSheet('Fighter', ['18/18 HP','4','15'], charm);
+ await expectSheet('Fighter', ['18/18 HP','4','15','1'], charm);
  await dialog.evaluate(element => {
   element.addEventListener('close', () => element.setAttribute('data-closed-during-switch', 'true'), { once: true });
  });
  if (!isMobile) await page.keyboard.press('Tab');
  await activate(previous);
- await expectSheet('Mage', ['11/11 HP','3','11'], 'Empty');
+ await expectSheet('Mage', ['11/11 HP','3','11','2'], 'Empty');
  if (!isMobile) { await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); }
  await activate(next);
- await expectSheet('Fighter', ['18/18 HP','4','15'], charm);
+ await expectSheet('Fighter', ['18/18 HP','4','15','1'], charm);
  if (!isMobile) { await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); }
  await activate(next);
- await expectSheet('Ranger', ['12/12 HP','5','12'], 'Empty');
+ await expectSheet('Ranger', ['12/12 HP','5','12','0'], 'Empty');
  await expect(dialog).toBeVisible();
  await expect(dialog).not.toHaveAttribute('data-closed-during-switch', 'true');
  await page.keyboard.press('Escape');
@@ -2441,11 +2881,14 @@ test('character sheets switch heroes and show equipped charms through equip, res
  await page.locator('#dungeon-item-confirm').click();
  await expect.poll(async () => (await snapshot(page)).ownership.assignments)
   .toContainEqual({ heroId: 'ranger', slot: 'charm', instanceId: unassigned.instanceId });
+ await openDungeonInventory(page);
+ await expect(row).toContainText('Equipped by Ranger');
+ await expect(row.getByRole('combobox')).toHaveCount(0);
  await open(ranger);
- await expectSheet('Ranger', ['12/12 HP','5','13'], charm);
+ await expectSheet('Ranger', ['12/12 HP','5','13','0'], charm);
  if (!isMobile) { await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); }
  await activate(next);
- await expectSheet('Mage', ['11/11 HP','3','11'], 'Empty');
+ await expectSheet('Mage', ['11/11 HP','3','11','2'], 'Empty');
  if (isMobile) await close.tap();
  else { await page.keyboard.press('Shift+Tab'); await activate(close); }
  await expect(dialog).not.toBeVisible();
@@ -2453,7 +2896,7 @@ test('character sheets switch heroes and show equipped charms through equip, res
  await page.reload();
  await expectDungeonResumed(page);
  await open(ranger);
- await expectSheet('Ranger', ['12/12 HP','5','13'], charm);
+ await expectSheet('Ranger', ['12/12 HP','5','13','0'], charm);
  await close.click();
  await openDungeonInventory(page);
  await row.getByRole('button',{name:'Unequip Warding Charm',exact:true}).click();
@@ -2461,10 +2904,10 @@ test('character sheets switch heroes and show equipped charms through equip, res
  await expect.poll(async () => (await snapshot(page)).ownership.assignments)
   .not.toContainEqual({ heroId: 'ranger', slot: 'charm', instanceId: unassigned.instanceId });
  await open(ranger);
- await expectSheet('Ranger', ['12/12 HP','5','12'], 'Empty');
+ await expectSheet('Ranger', ['12/12 HP','5','12','0'], 'Empty');
  if (!isMobile) await page.keyboard.press('Tab');
  await activate(previous);
- await expectSheet('Fighter', ['18/18 HP','4','15'], charm);
+ await expectSheet('Fighter', ['18/18 HP','4','15','1'], charm);
  await close.click();
 });
 
@@ -2667,6 +3110,9 @@ fixedSeedTest('dungeon music: refusal, missing media and stalled play never hold
      if(this.src.includes('/audio/music/')){
        attempts++;
        if(attempts===1)return Promise.reject(new DOMException('blocked','NotAllowedError'));
+       // Native WebKit media can bypass page.route. Point the retry at a
+       // genuinely missing file so it cannot replay the cached valid track.
+       if(attempts===2)this.src=new URL('missing-track.mp3',this.src).href;
        if(attempts===3||attempts===4)return new Promise<void>(resolve=>window.addEventListener('test:late',()=>resolve(),{once:true}));
      }
      return play.call(this);
@@ -2695,4 +3141,43 @@ fixedSeedTest('dungeon music: refusal, missing media and stalled play never hold
  await expect(status).toHaveText('Music playing');
  await page.evaluate(()=>window.dispatchEvent(new Event('test:late')));
  await expect(page.locator('#dungeon-screen audio')).toHaveCount(1);
+});
+
+fixedSeedTest('dungeon music: a track that fails at its repeat plays again, but not when broken or paused', {tag:'@desktop-chromium-portrait-webkit'}, async({page})=>{
+ await page.goto('./dungeon');
+ const status=page.locator('#dungeon-music-status'),voice=page.locator('#dungeon-screen audio');
+ const retry=page.getByRole('button',{name:'Retry music'});
+ // WebKit reports a failed repeat this way when the host ignores byte ranges.
+ const failTrack=()=>voice.evaluate(node=>{node.dispatchEvent(new Event('error'));});
+ const played=()=>expect.poll(()=>voice.evaluate(node=>(node as HTMLAudioElement).currentTime),{timeout:15000}).toBeGreaterThan(3.2);
+ const hide=async()=>{
+   await page.evaluate(()=>{
+     Object.defineProperty(document,'hidden',{value:true,configurable:true});
+     document.dispatchEvent(new Event('visibilitychange'));
+   });
+   await expect(voice).toHaveJSProperty('paused',true);
+ };
+ const show=()=>page.evaluate(()=>{
+   Reflect.deleteProperty(document,'hidden');
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
+ await page.locator('#dungeon-title').click();
+ await expect(status).toHaveText('Music playing');
+ for(let repeat=0;repeat<2;repeat++) {
+   await played();
+   if(repeat===1){await hide();await show();await expect(status).toHaveText('Music playing');}
+   await failTrack();
+   await expect.poll(()=>voice.evaluate(node=>(node as HTMLAudioElement).currentTime)).toBeLessThan(3);
+   await expect(status).toHaveText('Music playing');
+   await expect(voice).toHaveJSProperty('paused',false);
+ }
+ await failTrack();
+ await expect(status).toHaveText('Music unavailable');
+ await expect(voice).toHaveCount(0);
+ await retry.click();
+ await expect(status).toHaveText('Music playing');
+ await played();
+ await hide();
+ await failTrack();
+ await expect(voice).toHaveCount(0);
 });

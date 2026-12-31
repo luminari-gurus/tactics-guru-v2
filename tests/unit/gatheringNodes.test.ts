@@ -3,16 +3,16 @@ import { MATERIAL_CATALOG } from '../../src/content/craftingMaterials';
 import { BIOMES } from '../../src/map/biomes';
 import { hashJson } from '../../src/domain/contentIdentity';
 import { acceptDungeonBattle, currentFloor, DUNGEON_GATHERING, DUNGEON_MATERIAL_LOOT, dungeonGatherNodes, dungeonLootReward,
-  dungeonMaterialLoot, floorMap, freshLocalDungeon, readDungeon, startDungeonBattle, travelDungeon, type DungeonResult, type DungeonState } from '../../src/domain/dungeon';
-import { decodeDungeon, encodeDungeon, GATHERING_SAVE_FORMAT, MATERIAL_LOOT_SAVE_FORMAT } from '../../src/domain/dungeonSaveEnvelope';
+  dungeonMaterialLoot, floorMap, freshLocalDungeon, readDungeon, startDungeonBattle, travelDungeon, withMaterials, type DungeonResult, type DungeonState } from '../../src/domain/dungeon';
+import { decodeDungeon, encodeDungeon, GATHERING_SAVE_FORMAT, LOCAL_RULES_SAVE_FORMAT, MATERIAL_LOOT_SAVE_FORMAT } from '../../src/domain/dungeonSaveEnvelope';
 import { dungeonSeed } from '../../src/domain/dungeon';
 import { GATHERING_MAX_NODES, gatheringSeed, planGatheringNodes } from '../../src/domain/gatheringNodes';
 import { materialLootSeed } from '../../src/domain/materialLoot';
 import { neighbors, poiCell } from '../../src/domain/exploration';
-import { atCell } from '../helpers/dungeonFixtures';
+import { format20Dungeon, atCell, contactBattle } from '../helpers/dungeonFixtures';
 
 const good = (result: DungeonResult) => { assert(result.ok, result.ok ? '' : result.reason); return result.state; };
-const materialOnly = (seed:number,id:string) => good(readDungeon({...freshLocalDungeon(id,seed),materialLoot:DUNGEON_MATERIAL_LOOT}));
+const materialOnly = (seed:number,id:string) => good(readDungeon({...format20Dungeon(id,seed),materialLoot:DUNGEON_MATERIAL_LOOT}));
 const gathered = (seed = 13, id = `gather-${seed}`) => {
   // Explicit synthetic fixture. Ordinary production starts do not set gathering.
   const state=materialOnly(seed,id), [floor]=state.floors;
@@ -161,7 +161,7 @@ describe('dungeon gathering nodes', () => {
 
 describe('dungeon save format 22', () => {
   it('round-trips genuine formats 20, 21 and 22 byte-for-byte, without promotion', () => {
-    exactRoundtrip(freshLocalDungeon('no-materials',5),20);
+    exactRoundtrip(format20Dungeon('no-materials',5),20);
     exactRoundtrip(materialOnly(5,'materials-only'),MATERIAL_LOOT_SAVE_FORMAT);
     exactRoundtrip(gathered(5),GATHERING_SAVE_FORMAT);
   });
@@ -188,5 +188,53 @@ describe('dungeon save format 22', () => {
     expect(decodeDungeon(resign({ format: MATERIAL_LOOT_SAVE_FORMAT }))).toEqual({ ok: false, reason: 'incompatible' });
     const { gathering: _g, ...rest } = state;
     expect(decodeDungeon(resign({ payload: { ...rest, floors: rest.floors.map(({ nodes: _n, ...f }) => f) } })).ok).toBe(false);
+  });
+});
+
+describe('materials beside the local rules', () => {
+  const local = (seed: number) => good(readDungeon(withMaterials(freshLocalDungeon(`local-${seed}`, seed))));
+
+  it('never places a node on a cache or trap', () => {
+    // Without the reservation, a node would land on a site on each of these floors.
+    for (const seed of [104, 177, 374]) {
+      const state = withMaterials(freshLocalDungeon(`local-${seed}`, seed)), floor = currentFloor(state);
+      const sites = new Set(floor.sites!.map(site => site.cell));
+      expect(dungeonGatherNodes(state.id, seed, floor.descriptor).some(node => sites.has(node.cell))).toBe(true);
+      expect(floor.nodes!.filter(node => sites.has(node.cell))).toEqual([]);
+    }
+  });
+
+  it('keeps every rule and its materials through a victory, a descent and a reload', () => {
+    const start = local(13), entered = contactBattle(start, 0);
+    exactRoundtrip(entered, LOCAL_RULES_SAVE_FORMAT);
+    const battle = entered.activeBattle!;
+    const won = good(acceptDungeonBattle(entered, { ...battle, outcome: 'playerWin',
+      units: battle.units.map(unit => unit.side === 'enemy' ? { ...unit, hp: 0 } : unit) }));
+    expect(currentFloor(won).loot![0].materials).toEqual(dungeonMaterialLoot(won, currentFloor(won).descriptor, 0));
+    exactRoundtrip(won, LOCAL_RULES_SAVE_FORMAT);
+
+    const floor = currentFloor(start), { encounters, downstairs } = floor.descriptor, map = floorMap(floor.descriptor);
+    const loot = encounters.map(({ selection }, slot) => ({
+      ...dungeonLootReward(start, slot, slot, poiCell(floor.exploration.pois[slot], map.width), selection.kind),
+      materials: dungeonMaterialLoot(start, floor.descriptor, slot),
+    }));
+    const ready = good(readDungeon(atCell(floorWith(start, { completed: loot.length, loot,
+      exploration: { ...floor.exploration, cleared: loot.map(({ slot }) => slot), active: null } }), downstairs)));
+    const second = good(travelDungeon(ready, 'descend', ready.revision)), arrived = currentFloor(second);
+    expect(arrived.nodes).toEqual(dungeonGatherNodes(second.id, second.seed, arrived.descriptor, arrived.sites));
+    exactRoundtrip(second, LOCAL_RULES_SAVE_FORMAT);
+  });
+
+  it('keeps the identity of saves without materials, and gives saves with them another', () => {
+    // Leave out rules added later: this pins a save that already exists.
+    const existing: DungeonState & { classStats?: unknown } = freshLocalDungeon('local-13', 13);
+    delete existing.classStats;
+    const plain = JSON.parse(exactRoundtrip(existing, LOCAL_RULES_SAVE_FORMAT));
+    const { digest: _, ...body } = JSON.parse(exactRoundtrip(local(13), LOCAL_RULES_SAVE_FORMAT));
+    expect(plain.identity).toBe('sha256:c05a35edc55d74f0ba09ccc16069e84f99b963265da911bdcdf32791b903f709');
+    expect(body.identity).not.toBe(plain.identity);
+    // A build that does not know about materials would compute the plain identity and refuse this save.
+    const relabelled = { ...body, identity: plain.identity };
+    expect(decodeDungeon(JSON.stringify({ ...relabelled, digest: hashJson(relabelled) }))).toEqual({ ok: false, reason: 'incompatible' });
   });
 });

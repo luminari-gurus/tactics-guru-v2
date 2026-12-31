@@ -1,11 +1,16 @@
-import { projectProductionEncounter } from '../../src/domain/rankedProductionEncounter';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { decodeProductionWorld, encodeProductionWorld, productionBattle, stepProductionWorld } from '../../src/domain/rankedProductionSave';
+import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
+import { productionRoster, projectProductionEncounter } from '../../src/domain/rankedProductionEncounter';
 import { pointBlankShotBonus } from '../../src/domain/pointBlankShot';
-import { dungeonBattle } from '../../src/domain/dungeon';
+import { dungeonBattle, freshRankedDungeon } from '../../src/domain/dungeon';
 
-import { decodeProductionFeatReplay, reduceProductionFeats, replayProductionFeats } from '../../src/domain/rankedProductionFeatReplay';
+import { advanceProductionCheckpoint, openProductionCheckpoint, playProductionCombat, decodeProductionFeatReplay, reduceProductionFeats, replayProductionFeats } from '../../src/domain/rankedProductionFeatReplay';
 import vault from '../fixtures/replays/ranked-dungeon-v2-vault.json';
 import skip from '../fixtures/replays/ranked-dungeon-v2-skip.json';
-import { assert, expect, it } from 'vitest';
+import { assert, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CLASS_FEAT_CANDIDATE_VERSION, CLASS_FEAT_TIERS, classFeatCandidates } from '../../src/content/classFeatCandidates';
 import { HERO_IDS } from '../../src/content/constants';
 import { progressHero } from '../../src/domain/progression';
@@ -16,7 +21,7 @@ import { L10_OFFER_CEILING, qualifiedL10Ids, qualifiedL10Offers } from '../../sr
 import { CLASS_FEAT_MAX_XP, CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS,
   freshClassFeatLedger, type ClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { RNG_VERSION, RULES_VERSION } from '../../src/domain/constants';
-import { hashJson } from '../../src/domain/contentIdentity';
+import { canonical, hashJson } from '../../src/domain/contentIdentity';
 import { isRankedDungeonAdmission } from '../../src/domain/rankedDungeonAdmission';
 import { rankedDungeonFeatPolicy, rankedDungeonFeatsL10 } from '../../src/domain/rankedDungeonFeatPolicy';
 import { rankedDungeonProductionFeats as pins, readRankedDungeonProductionFeats as read,
@@ -33,9 +38,9 @@ const progression = hashJson({
     .map(({ id, heroId, tier }) => ({ id, heroId, tier })),
 });
 
-it('pins v2 plus the qualified recipes and full XP curve independently of the private issuer', () => {
+it('pins the dormant v3 successor to published v2 plus the qualified recipes and full XP curve independently of the private issuer', () => {
   expect(pins).toEqual({
-    ...rankedDungeonV2, id: 'ranked-dungeon-production-feats-l10-v2', replayVersion: 3,
+    ...rankedDungeonV2, id: 'ranked-dungeon-production-feats-l10-v3', replayVersion: 3,
     rulesVersion: RULES_VERSION, rngVersion: RNG_VERSION,
     contentVersion: hashJson({ dungeonIdentity, progression: HERO_PROGRESSION }),
     mechanicsVersion: CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID, progressionVersion: progression,
@@ -112,6 +117,38 @@ const record = (inputs: unknown[], fixture = vault) => JSON.stringify({
 const fighter = { type: 'feat', heroId: 'fighter', earnedTier: 2, candidateId: 'class-feat:fighter:taunt' } as const;
 const play = (inputs: unknown[]) => replayProductionFeats(record(inputs), window, 3);
 
+it('rejects the earlier dormant 600 XP identity in both formats', () => {
+  const previousId = 'ranked-dungeon-production-feats-l10-v2';
+  const previous = { ...JSON.parse(record([])), rulesetId: previousId };
+  expect(decodeProductionFeatReplay(JSON.stringify(previous), window, 3)).toBeNull();
+
+  const ready = play([])!;
+  const body = JSON.parse(encodeProductionWorld(ready.dungeon, ready.party)!);
+  delete body.digest;
+  body.pins.id = previousId;
+  expect(decodeProductionWorld(canonical({ ...body, digest: hashJson(body) }))).toBeNull();
+});
+
+it('rejects matching recordings and checkpoints when the running mechanics change', async () => {
+  const ready = play([])!;
+  const text = encodeProductionWorld(ready.dungeon, ready.party)!;
+  expect(decodeProductionWorld(text)?.boundary).toBe('ready');
+  vi.resetModules();
+  vi.doMock(import('../../src/domain/classFeatL10PlaytestProjection'), async original => ({
+    ...await original(), CLASS_FEAT_L10_PLAYTEST_MECHANICS_ID: 'changed',
+  }));
+  try {
+    const replayReader = await import('../../src/domain/rankedProductionFeatReplay');
+    const codec = await import('../../src/domain/rankedProductionSave');
+    expect(replayReader.decodeProductionFeatReplay(record([]), window, 3)).toBeNull();
+    expect(codec.decodeProductionWorld(text)).toBeNull();
+    expect(codec.encodeProductionWorld(ready.dungeon, ready.party)).toBeNull();
+  } finally {
+    vi.doUnmock(import('../../src/domain/classFeatL10PlaytestProjection'));
+    vi.resetModules();
+  }
+});
+
 it('counts choices alongside individual steps and accepts deferred play only until finishBy', () => {
   const cells = Array(rankedDungeonReplayLimits.inputs - 1).fill(1);
   const text = record([{ type: 'walk', cells }, fighter]);
@@ -119,6 +156,32 @@ it('counts choices alongside individual steps and accepts deferred play only unt
   expect(decodeProductionFeatReplay(text, window, 4)).toBeNull();
   expect(decodeProductionFeatReplay(text, { ...window, createdAt: 2 }, 3)).toBeNull();
   expect(decodeProductionFeatReplay(record([{ type: 'walk', cells }, fighter, ...replay.inputs]), window, 3)).toBeNull();
+});
+
+function vaultDefeat() {
+  const [walk, combat, ...rest] = vault.inputs;
+  const frost = { type: 'feat', heroId: 'mage', earnedTier: 2, candidateId: 'class-feat:mage:frost-snare' };
+  const history = [walk, combat, secondWind, ...rest.slice(0, 4), frost, ...rest.slice(4)];
+  return { frost, history };
+}
+
+it('settles the forced enemy defeat after a final reload at command 43 without another player decision', () => {
+  const decisions = vault.inputs.at(-1)!.decisions!;
+  const inputs = [...vaultDefeat().history.slice(0, -1),
+    { type: 'combat', decisions: [...decisions, { type: 'reload', atCommand: 43 }] }];
+  const direct = play(inputs);
+  assert(direct);
+  expect(direct.phase).toBe('defeat');
+  expect(direct.dungeon.stats?.boundary).toEqual({ battle: 4, command: 44 });
+  const bytes = advanceProductionCheckpoint(null, record(inputs), window, 3);
+  assert(bytes);
+  const reopened = openProductionCheckpoint(bytes, window, 3);
+  assert(reopened);
+  expect(reopened.progress.dungeon.phase).toBe('defeat');
+  expect(reopened.replay.inputs).toEqual(inputs);
+  expect(reopened.progress).toMatchObject({ inputIndex: inputs.length, decisionIndex: 0,
+    battles: direct.battles, reloads: direct.reloads, dungeon: direct.dungeon });
+  expect(reopened.party).toEqual(direct.party);
 });
 
 it('earns choices at the victory boundary, preserving survivor XP and the order of later items and combat', () => {
@@ -130,8 +193,7 @@ it('earns choices at the victory boundary, preserving survivor XP and the order 
   expect(play([walk, combat, { ...fighter, earnedTier: 4 }])).toBeNull();
   expect(play([walk, combat, ...replay.inputs])).toBeNull(); // Shield is unavailable.
   expect(play([walk, combat, ...rest.slice(0, 4)])).toBeNull(); // Unselected Second Wind.
-  const frost = { type: 'feat', heroId: 'mage', earnedTier: 2, candidateId: 'class-feat:mage:frost-snare' };
-  const history = [walk, combat, secondWind, ...rest.slice(0, 4), frost, ...rest.slice(4)];
+  const { frost, history } = vaultDefeat();
   const result = play(history);
   assert(result);
   expect(result.phase).toBe('defeat');
@@ -180,27 +242,32 @@ it.each([
   expect(deferred.catalog.abilities['ability:second_wind']).toBeUndefined();
   const decisions = vault.inputs[5].decisions!;
   const progress: RankedDungeonReplayProgress = {
-    dungeon: { ...dungeon, activeBattle: encounter.initial }, inputIndex: 0, decisionIndex: 0,
-    commands: 0, battle: null, battles: [], reloads: [],
+    dungeon: { ...dungeon, party: encounter.roster, activeBattle: encounter.initial }, inputIndex: 0, decisionIndex: 0,
+    commands: 0, battle: null, battles: [...prefix.battles], reloads: [],
   };
   let source = encounter;
   let reloaded = false;
   while (progress.inputIndex === 0) {
     const before = progress.dungeon.activeBattle!;
     const failure = advanceReplayCombat(progress, { ...source, state: source.initial }, decisions,
-      (state, activeBattle) => ({ ok: true, state: { ...state, activeBattle } }));
+      (state, activeBattle) => ({ ok: true, state: { ...state, activeBattle, revision: state.revision + 1 } }));
     expect(failure).toBeUndefined();
     const after = progress.dungeon.activeBattle!;
     const healed = after.units.find(u => u.defId === 'fighter')!;
     if (!reloaded && healed.secondWindUsed) {
       expect(healed.hp).toBeGreaterThan(before.units.find(u => u.defId === 'fighter')!.hp);
-      const rebuilt = projectProductionEncounter(pins, dungeon, JSON.parse(JSON.stringify(party)));
+      const saved = encodeProductionWorld(progress.dungeon, party);
+      assert(saved);
+      const restored = decodeProductionWorld(saved);
+      assert(restored?.boundary === 'active');
+      expect(restored.state).toEqual(progress.dungeon);
+      expect(restored.party).toEqual(party);
+      const rebuilt = productionBattle(restored.state, restored.party);
       assert(rebuilt);
       expect(deferred.resume(after)).toBeNull();
-      const restored = rebuilt.resume(JSON.parse(JSON.stringify(after)));
-      assert(restored);
-      expect(restored).toEqual(after);
-      progress.dungeon = { ...progress.dungeon, activeBattle: restored };
+      expect(rebuilt.resume(restored.state.activeBattle)).toEqual(after);
+      expect(encodeProductionWorld({ ...progress.dungeon, revision: progress.dungeon.revision + 1 }, party)).toBeNull();
+      progress.dungeon = restored.state;
       source = rebuilt;
       reloaded = true;
     }
@@ -296,4 +363,204 @@ it('continues through a projected victory and the next contact', () => {
   expect(continued.party).toEqual(direct.party);
   expect(continued.dungeon.party.map(h => h.xp)).toEqual([155, 155, 125]);
   expect(continued.dungeon.party[2].hp).toBe(0);
+});
+
+it.each([[785, 840, 6], [4145, 4200, 20], [4200, 4200, 20]])(
+  'settles recorded combat from synthetic fighter XP %i through active reload, ready and another contact', (xp, expected, level) => {
+    const prefix = secondContact();
+    const party = prefix.party.map(h => h.heroId === 'fighter' ? { ...h, xp } : h);
+    const entry = { ...prefix.dungeon, party: prefix.dungeon.party.map(h => h.heroId === 'fighter' ? { ...h, xp } : h) };
+    const source = productionBattle(entry, party)!;
+    const progress: RankedDungeonReplayProgress = {
+      dungeon: { ...entry, party: source.roster, activeBattle: source.initial },
+      inputIndex: 0, decisionIndex: 0, commands: 0, battle: null, battles: [...prefix.battles], reloads: [],
+    };
+    const decisions = vault.inputs[5].decisions!;
+    const afterHeal = decisions.findIndex(d => d.abilityId === 'ability:second_wind') + 1;
+    const won = playProductionCombat(progress, party, [
+      ...decisions.slice(0, afterHeal), { type: 'reload' }, ...decisions.slice(afterHeal),
+    ]);
+    assert(won);
+    expect(progress.reloads).toHaveLength(1);
+    expect(won[0]).toMatchObject({ xp: expected, picks: party[0].picks });
+    const saved = encodeProductionWorld(progress.dungeon, won)!;
+    const ready = decodeProductionWorld(saved)!;
+    expect(ready.boundary).toBe('ready');
+    expect(ready.state.party[0]).toMatchObject({ xp: expected, level });
+    if (xp !== 4200) expect(ready.state.party[0].hp).toBe(ready.state.party[0].maxHp);
+    expect(ready.state.floors[0].loot).toHaveLength(2);
+    expect(ready.state.ownership.assignments).toEqual(entry.ownership.assignments);
+    let state = ready.state;
+    for (const destination of vault.inputs.slice(6, 8).flatMap(g => g.cells!)) {
+      const result = stepProductionWorld(state, ready.party, destination);
+      assert(result.ok);
+      state = result.state;
+    }
+    const contact = decodeProductionWorld(encodeProductionWorld(state, ready.party)!)!;
+    expect(contact.boundary).toBe('contact');
+    const next = productionBattle(contact.state, contact.party)!;
+    expect(next.selection.kind).toBe('normal');
+    expect(next.initial.units.find(u => u.defId === 'fighter')!.hp).toBe(ready.state.party[0].hp);
+    expect(next.catalog.abilities['ability:second_wind']).toBeDefined();
+    expect(next.catalog.abilities['ability:taunt']).toBeUndefined();
+  });
+
+it('keeps published saves separate and enforces the original 600 XP limit', () => {
+  for (const rules of [rankedDungeonV1, rankedDungeonV2]) {
+    const initial = freshRankedDungeon('fictional', 10, rules);
+    const at = (xp: number) => encodeDungeon({ ...initial, party: initial.party.map(hero =>
+      progressHero(hero.heroId, xp, hero.hp, dungeonContent.catalog)) });
+    const old = at(600);
+    assert(old.ok);
+    expect(decodeDungeon(old.text).ok).toBe(true);
+    expect(decodeProductionWorld(old.text)).toBeNull();
+    expect(at(601).ok).toBe(false);
+  }
+  const ready = play([])!;
+  expect(decodeDungeon(encodeProductionWorld(ready.dungeon, ready.party)!).ok).toBe(false);
+});
+
+it('binds projected checkpoints to pins, contact, validated world, earned choices and initial combat', () => {
+  const { dungeon, party } = secondContact();
+  const text = encodeProductionWorld(dungeon, party)!;
+  expect(decodeProductionWorld(text)?.state).toEqual(dungeon);
+  expect(encodeProductionWorld({ ...dungeon, party: productionRoster(dungeon, party.map(h => ({ ...h, picks: [] })))! }, party)).toBeNull();
+  const { digest, ...body } = JSON.parse(text);
+  expect(decodeProductionWorld(canonical({ ...body, digest: digest + 'x' }))).toBeNull();
+  for (const edit of [
+    (d: typeof body) => d.format++,
+    (d: typeof body) => d.pins.rulesVersion++,
+    (d: typeof body) => d.boundary = 'active',
+    (d: typeof body) => d.world.revision++,
+    (d: typeof body) => d.world.encounterEntry.slot++,
+    (d: typeof body) => d.world.activeBattle.rng.cursor++,
+    (d: typeof body) => d.world.party[0].hp++,
+    (d: typeof body) => d.world.party[0].learned = [],
+    (d: typeof body) => d.party[0].xp++,
+    (d: typeof body) => d.party[0].picks = [],
+    (d: typeof body) => d.world.ownership.assignments[0].instanceId = 'missing',
+    (d: typeof body) => d.world.floors[0].loot = [],
+    (d: typeof body) => d.world.stats.boundary.battle++,
+  ]) {
+    const edited = structuredClone(body);
+    edit(edited);
+    expect(decodeProductionWorld(canonical({ ...edited, digest: hashJson(edited) }))).toBeNull();
+  }
+});
+
+function interruptedElite() {
+  const decisions = vault.inputs[5].decisions!;
+  const cut = decisions.findIndex(d => d.abilityId === 'ability:second_wind') + 1;
+  assert(cut > 0);
+  const before = [...vault.inputs.slice(0, 2), secondWind, ...vault.inputs.slice(2, 5)];
+  const consumed = [...decisions.slice(0, cut), { type: 'reload' }];
+  const remaining = decisions.slice(cut);
+  const prefix = [...before, { type: 'combat', decisions: consumed }];
+  const suffix = [{ type: 'combat', decisions: remaining }];
+  const full = [...before, { type: 'combat', decisions: [...consumed, ...remaining] }, ...vault.inputs.slice(6, 9)];
+  return { prefix, suffix, full, consumed };
+}
+
+describe('persisted Second Wind checkpoint', () => {
+  const { prefix, suffix, full, consumed } = interruptedElite();
+  let active: string, ready: string, final: string;
+
+  // Share only immutable bytes. Each append verifies the prefix from disk
+  // in a fresh module graph, with no cursor or combat state passed separately.
+  beforeAll(async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ranked-feat-'));
+    const slot = join(directory, 'checkpoint.json');
+    async function persistAndReopen(bytes: string | null) {
+      assert(bytes);
+      writeFileSync(slot, bytes);
+      vi.resetModules();
+      const engine = await import('../../src/domain/rankedProductionFeatReplay');
+      return { engine, bytes: readFileSync(slot, 'utf8') };
+    }
+    try {
+      const first = await persistAndReopen(advanceProductionCheckpoint(null, record(prefix), window, 2));
+      active = first.bytes;
+      const second = await persistAndReopen(first.engine.advanceProductionCheckpoint(active, record(suffix), window, 3));
+      ready = second.bytes;
+      const result = second.engine.advanceProductionCheckpoint(ready, record(vault.inputs.slice(6, 9)), window, 3);
+      assert(result);
+      final = result;
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }, 5000);
+
+  it('retains the earned pick and exact cursor after healing', () => {
+    const paused = openProductionCheckpoint(active, window, 3);
+    assert(paused);
+    expect(paused.replay.inputs).toEqual(prefix);
+    expect(paused.progress).toMatchObject({ inputIndex: prefix.length - 1, decisionIndex: consumed.length,
+      dungeon: { phase: 'battle' }, battles: [{ kind: 'vault' }] });
+    expect(paused.progress.reloads).toHaveLength(2);
+    expect(paused.party[0]).toMatchObject({ xp: 70, picks: [{ earnedTier: 2, candidateId: secondWind.candidateId }] });
+  });
+
+  it('settles the elite once and rejects a repeated combat suffix', () => {
+    const settled = openProductionCheckpoint(ready, window, 3);
+    assert(settled);
+    expect(settled.progress).toMatchObject({ inputIndex: prefix.length, decisionIndex: 0,
+      battles: [{ kind: 'vault' }, { kind: 'elite' }], dungeon: { phase: 'ready' } });
+    expect(settled.party.map(h => h.xp)).toEqual([125, 125, 125]);
+    expect(settled.progress.dungeon.floors[0].loot).toMatchObject([
+      { itemId: 'item:warding_charm', remaining: 0 }, { itemId: 'item:revive_kit', remaining: 1 },
+    ]);
+    expect(advanceProductionCheckpoint(ready, record(suffix), window, 3)).toBeNull();
+  });
+
+  it('matches uninterrupted checkpoint bytes and complete replay after both reopens', () => {
+    expect(final).toBe(advanceProductionCheckpoint(null, record(full), window, 3));
+    const resumed = openProductionCheckpoint(final, window, 3)!;
+    const direct = play(full)!;
+    expect(resumed.replay.inputs).toEqual(full);
+    expect(resumed.progress).toMatchObject({ dungeon: direct.dungeon, battles: direct.battles, reloads: direct.reloads });
+    expect(resumed.party).toEqual(direct.party);
+    expect(resumed.party.map(h => h.xp)).toEqual([155, 155, 125]);
+  });
+
+  it('rejects incomplete combat, expired reopens and invalid continuations', () => {
+    const bytes = active;
+    const data = JSON.parse(bytes);
+    expect(openProductionCheckpoint(bytes, window, 4)).toBeNull();
+    expect(openProductionCheckpoint(bytes, { ...window, seed: window.seed + 1 }, 3)).toBeNull();
+    expect(openProductionCheckpoint(data.world, window, 3)).toBeNull();
+    expect(decodeProductionWorld(bytes)).toBeNull();
+    expect(play(prefix)).toBeNull();
+    expect(advanceProductionCheckpoint(null, record([...prefix.slice(0, -1),
+      { type: 'combat', decisions: consumed.slice(0, -1) }]), window, 3)).toBeNull();
+    expect(advanceProductionCheckpoint(bytes, record([fighter]), window, 3)).toBeNull();
+    expect(advanceProductionCheckpoint(bytes, record([{ type: 'combat', decisions: [{ type: 'reload' }] }]), window, 3)).toBeNull();
+  });
+
+  it.each(['commands', 'inputIndex', 'decisionIndex', 'battles', 'reloads', 'world', 'replay'] as const)(
+    'rejects mismatched checkpoint field %s', field => {
+      const data = JSON.parse(active);
+      const replacement = {
+        commands: 0, inputIndex: 0, decisionIndex: 0, battles: [], reloads: [],
+        get world() { return JSON.parse(advanceProductionCheckpoint(null, record([]), window, 3)!).world; },
+        replay: { ...data.replay, inputs: prefix.filter(group => group !== secondWind) },
+      };
+      expect(openProductionCheckpoint(canonical({ ...data, [field]: replacement[field] }), window, 3)).toBeNull();
+    });
+});
+
+it('keeps a nonterminal enemy reload at its recorded command until more decisions arrive', () => {
+  const [walk, combat] = vault.inputs;
+  const decisions = combat.decisions!;
+  const prefix = [...decisions.slice(0, 3), { type: 'reload', atCommand: 3 }];
+  const group = (decisions: unknown[]) => ({ type: 'combat', decisions });
+  const bytes = advanceProductionCheckpoint(null, record([walk, group(prefix)]), window, 3);
+  assert(bytes);
+  const paused = openProductionCheckpoint(bytes, window, 3)!;
+  const battle = paused.progress.dungeon.activeBattle!;
+  expect(battle.commandCount).toBe(3);
+  expect(battle.units.find(unit => unit.id === battle.initiative[battle.activeIndex])?.side).toBe('enemy');
+  const suffix = decisions.slice(3);
+  const resumed = advanceProductionCheckpoint(bytes, record([group(suffix)]), window, 3);
+  assert(resumed);
+  expect(resumed).toBe(advanceProductionCheckpoint(null, record([walk, group([...prefix, ...suffix])]), window, 3));
 });

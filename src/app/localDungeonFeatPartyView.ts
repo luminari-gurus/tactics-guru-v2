@@ -1,4 +1,4 @@
-import { fighterFirstFeatCards } from '../ui/fighterFirstFeatCards';
+import { rankedFeatCards } from '../ui/rankedFeatCards';
 import { consumeMageL10PartyMount } from '../persistence/localDungeonFeatEncounter';
 import { CONE_OF_COLD_RULES, CONE_OF_COLD_CANDIDATE } from '../domain/coneOfCold';
 import { DIMENSION_DOOR, DIMENSION_DOOR_CANDIDATE } from '../domain/dimensionDoor';
@@ -21,7 +21,6 @@ import { decodeClassFeatSave } from '../domain/classFeatSaveEnvelope';
 import { DRIVING_BASH_CANDIDATE } from '../domain/drivingBash';
 import { ENTANGLE_CANDIDATE } from '../domain/entangle';
 import { MANYSHOT_CANDIDATE } from '../domain/manyshot';
-import { POINT_BLANK_SHOT } from '../domain/pointBlankShot';
 import { RAPID_SHOT_CANDIDATE } from '../domain/rapidShot';
 import { FloorCache, type DungeonState } from '../domain/dungeon';
 import { progressionLabel } from '../domain/progression';
@@ -93,7 +92,7 @@ const mageL10Name=(id:string)=>id===CONE_OF_COLD_CANDIDATE?'Cone of Cold':'Dimen
 
 
 const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' | 'tier'>>> = Object.freeze({
-  ...fighterFirstFeatCards,
+  ...rankedFeatCards,
   'class-feat:fighter:power-attack': {
     effect:'Trade −2 accuracy for +2 melee damage on one strike.',
     kind:'Active', timing:'One action.', targeting:'One adjacent living enemy.', limits:'The penalty applies before the roll.',
@@ -121,18 +120,6 @@ const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' 
     kind:'Active', timing:'One action, once per battle. A legal attempt spends the use even if resisted.',
     targeting:'One adjacent living enemy in line of sight. Debuff-immune enemies cannot be tripped.',
     limits:'Your Power vs the better of its Power or Dexterity. Ties resist. No damage.',
-  },
-  'class-feat:ranger:mark-target': {
-    effect:'The next player attack roll against this enemy gains +2 accuracy and consumes the mark, even on a miss.',
-    kind:'Active', timing:'One action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'Does not affect automatic hits.',
-  },
-  'class-feat:ranger:pinning-shot': {
-    effect:'Stop the enemy’s ordinary movement until its next turn ends.',
-    kind:'Active', timing:'One action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
-  },
-  [POINT_BLANK_SHOT.id]: {
-    effect:'Gain +1 accuracy and +1 damage per arrow on approved bow shots 2–3 tiles away.',
-    kind:'Passive', timing:'Automatic on qualifying bow attacks.', targeting:'Nearby living enemies.', limits:'Does not change minimum range or line of sight.',
   },
   [RAPID_SHOT_CANDIDATE]: {
     effect:'Fire two arrows with separate attack rolls at −2 accuracy each.',
@@ -186,10 +173,6 @@ const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' 
     targeting:`The Mage or one living ally up to ${HASTE.rangeMax} tiles away in line of sight.`,
     limits:'After a basic attack, give up unused movement for a second basic attack. No additional spells or specials.',
   },
-  'class-feat:mage:frost-snare': {
-    effect:'Stop the enemy’s ordinary movement until its next turn ends.',
-    kind:'Active', timing:'One action.', targeting:'One living enemy 2–4 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
-  },
   [SCORCHING_RAY_CANDIDATE]: {
     effect:'Deal 4d6 fire damage on a hit, doubled on a critical.',
     kind:'Active', timing:'One action, once per battle. A miss spends the cast.',
@@ -199,10 +182,6 @@ const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' 
     effect:'Gain 1d10 + Mage level temporary HP (level bonus capped at +10). Absorbs damage before normal HP.',
     kind:'Active', timing:'One action, once per battle.', targeting:'Mage only.',
     limits:'Temporary HP cannot be healed. It lasts until depleted or the battle ends.',
-  },
-  'class-feat:mage:shield': {
-    effect:'Gain +4 shield armor class and block Magic Missile until the start of your second subsequent turn.',
-    kind:'Active', timing:'One action.', targeting:'Mage only.', limits:'Once per battle; does not stack.',
   },
 });
 const { catalog } = dungeonContent;

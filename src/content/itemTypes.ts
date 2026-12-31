@@ -2,8 +2,11 @@ import type { GearRarity } from './gearRarity.ts';
 import type { HeroId } from './types.ts';
 
 export type ItemId = `item:${string}`;
-export const EQUIPMENT_SLOTS = { charm: 'Charm' } as const;
+export const EQUIPMENT_SLOTS = { weapon: 'Weapon', armor: 'Armor', charm: 'Charm' } as const;
 export type EquipmentSlot = keyof typeof EQUIPMENT_SLOTS;
+/** Stats equipment can raise, with the words players see. */
+export const EQUIPMENT_STATS = { accuracy: 'accuracy', armorClass: 'armor class', power: 'power', move: 'movement', maxHp: 'max HP' } as const;
+export type EquipmentStat = keyof typeof EQUIPMENT_STATS;
 export function isEquipmentSlot(value: unknown): value is EquipmentSlot {
   return typeof value === 'string' && Object.hasOwn(EQUIPMENT_SLOTS, value);
 }
@@ -20,7 +23,7 @@ export interface EquipmentDef extends ItemBase {
   readonly kind: 'equipment';
   readonly context: 'betweenEncounters';
   readonly slot: EquipmentSlot;
-  readonly effect: { readonly kind: 'statBonus'; readonly stat: 'accuracy' | 'armorClass'; readonly amount: number };
+  readonly effect: { readonly kind: 'statBonus'; readonly stat: EquipmentStat; readonly amount: number };
 }
 export type ItemDef = ConsumableDef | EquipmentDef;
 export type ItemCatalog = Readonly<Record<ItemId, ItemDef>>;

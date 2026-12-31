@@ -167,10 +167,13 @@ interface UnitTraits {
   readonly damageTraits?: Readonly<Partial<Record<PhysicalDamageType, DamageResponse>>>;
   readonly immunities?: readonly EffectImmunity[];
 }
+/** Learned for one run and projected onto the battle catalog; authored heroes have none. */
+export type HeroTactic = 'formationFighting' | 'exploitOpening';
 export interface HeroRecord extends UnitArt, UnitTraits {
   readonly id: HeroId;
   readonly kind: 'hero';
   readonly stats: UnitStats;
+  readonly tactics?: readonly HeroTactic[];
 }
 export interface EnemyRecord extends UnitArt, UnitTraits {
   readonly id: EnemyId;

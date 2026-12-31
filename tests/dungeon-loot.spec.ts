@@ -1,9 +1,13 @@
+import { MATERIAL_SHOP } from '../src/domain/materialTrade';
+import { encodeAccountInventory } from '../src/domain/accountInventory';
 import type { Page } from '@playwright/test';
 import { expect, railTest as test } from './helpers/startupDiagnostics';
 import { battleTool, playCommand, readSession } from './helpers/battlePolicy';
-import { checkedDungeon, dungeonGroundVictoryBoundary } from './helpers/dungeonFixtures';
+import { atCell, checkedDungeon, dungeonGroundVictoryBoundary, dungeonVictoryBoundary } from './helpers/dungeonFixtures';
 import { DUNGEON_OUTCOME_TIMEOUT_MS, expectDungeonResumed, dungeonSnapshot, openDungeonInventory, walkDungeon } from './helpers/dungeonTraversal';
-import { currentFloor, floorMap, readDungeon, stepDungeon, type DungeonState } from '../src/domain/dungeon';
+import { currentFloor, floorMap, freshLocalDungeon, shopLocation, readDungeon, stepDungeon, withMaterials, type DungeonState } from '../src/domain/dungeon';
+import { MATERIAL_CATALOG } from '../src/content/craftingMaterials';
+import { ACCOUNT_INVENTORY_KEYS } from '../src/persistence/accountStorage';
 import { neighbors, poiCell } from '../src/domain/exploration';
 import { encodeDungeon } from '../src/domain/dungeonSaveEnvelope';
 import { freshRunStats } from '../src/domain/runStats';
@@ -72,8 +76,8 @@ async function expectSavedProgress(page: Page, expected: DungeonState) {
   expect(progress(stored)).toEqual(progress(expected));
 }
 
-async function loadBoundary(page: Page, seed = 28, reviveStock?: number) {
-  const witness = dungeonGroundVictoryBoundary(seed);
+async function loadBoundary(page: Page, seed = 28, reviveStock?: number, initial?: DungeonState) {
+  const witness = initial ? dungeonVictoryBoundary(seed, 0, true, initial) : dungeonGroundVictoryBoundary(seed);
   if (!witness) throw Error(`Missing real contact/victory boundary for seed ${seed}`);
   // The optional starting stock is structural capacity/preparation evidence. The
   // spatial entry and terminal attack are still the actual legal domain witness.
@@ -238,4 +242,144 @@ test('reload before the pending step restores the ground pile without surprise m
   await expectProgress(page, won); await expectSavedProgress(page, won);
   expect(await heldCount(page)).toBe(0);
   expect(currentFloor(await dungeonSnapshot(page)).loot![0].remaining).toBe(1);
+});
+
+test('crafting materials: a win and a gathering node reach the account once, across a reload', { tag: '@desktop-chromium-portrait-webkit' }, async ({ page, isMobile }, info) => {
+  const mode = isMobile ? 'touch' : 'keyboard';
+  const witness = await loadBoundary(page, 13, undefined, withMaterials(freshLocalDungeon('material-journey', 13)));
+  const won = await finishVictory(page, witness), [node] = currentFloor(won).nodes!, [pile] = currentFloor(won).loot!;
+  await releaseAutomaticStep(page);
+  await expect(page.locator('.dungeon-loot-status')).toContainText('Gathered');
+  const taken = (ground: 'loot' | 'nodes') => expect.poll(async () => currentFloor(await dungeonSnapshot(page))[ground]![0].materials!
+    .every(stack => stack.remaining === 0)).toBe(true);
+  await taken('loot');
+
+  await walkDungeon(page, node.cell, mode);
+  await taken('nodes');
+  await expect(page.locator('#dungeon-map-markers')).toContainText('Emptied gathering node at');
+  await page.locator('#dungeon-screen').screenshot({ path: info.outputPath('gathered-node.png') });
+
+  const owned = new Map<string, number>();
+  for (const { materialId, quantity } of [...pile.materials!, ...node.materials]) owned.set(materialId, (owned.get(materialId) ?? 0) + quantity);
+  const account = () => page.evaluate(key => localStorage.getItem(key), ACCOUNT_INVENTORY_KEYS.primary);
+  const saved = await account();
+  expect(JSON.parse(saved!).inventory.dungeons.map(({ id }: { id: string }) => id)).toEqual([won.id]);
+  await page.reload(); await expectDungeonResumed(page); await settleBrowser(page);
+  expect(await account()).toBe(saved);
+
+  await openDungeonInventory(page);
+  await page.getByRole('button', { name: 'Materials', exact: true }).click();
+  const rows = page.getByRole('dialog', { name: 'Materials' }).getByRole('listitem');
+  await expect(rows).toHaveCount(owned.size);
+  for (const [id, quantity] of owned)
+    await expect(rows.filter({ hasText: MATERIAL_CATALOG[id as keyof typeof MATERIAL_CATALOG].label })).toContainText(`${quantity} / 99`);
+});
+
+test('shop: walk to the merchant, confirm both prices and recover the balance after reload', async ({ page, isMobile }, info) => {
+  const state = { ...withMaterials(freshLocalDungeon('shop-journey', 7)), shops: MATERIAL_SHOP } as const;
+  const cell = shopLocation(currentFloor(state));
+  expect(cell).toBe(62);
+  const save = encodeDungeon(state);
+  if (!save.ok) throw Error(save.reason);
+  const inventory = encodeAccountInventory({ materials: [{ materialId: 'material:arcane-dust', quantity: 2 }], dungeons: [] })!;
+  await page.addInitScript(({ primary, key, inventory, text }) => {
+    if (window !== window.top || sessionStorage.getItem('shop-fixture')) return;
+    localStorage.setItem(primary, text);
+    localStorage.setItem(key, inventory);
+    sessionStorage.setItem('shop-fixture', 'ready');
+  }, { primary: DUNGEON_KEYS.primary, key: ACCOUNT_INVENTORY_KEYS.primary, inventory, text: save.text });
+  await page.goto('./?game=dungeon');
+  await expectDungeonResumed(page);
+  const launch = page.getByRole('button', { name: 'Trade at shop' });
+  await expect(launch).toHaveCount(0);
+  await expect(page.locator('#dungeon-map [data-site=shop]')).toHaveText('S');
+  await walkDungeon(page, cell!, isMobile ? 'touch' : 'keyboard');
+  const activate = async (name: string) => {
+    const control = page.getByRole('button', { name, exact: true });
+    if (isMobile) await control.tap();
+    else { await control.focus(); await page.keyboard.press('Enter'); }
+  };
+  await activate('Trade at shop');
+  const shop = page.getByRole('dialog', { name: 'Material shop' });
+  await expect(shop.getByLabel('Material', { exact: true })).toHaveValue('material:arcane-dust');
+  await expect(shop).toContainText('0 silver · 2 / 99 owned');
+  await expect(shop.getByRole('button', { name: 'Buy 1 · 8 silver' })).toBeDisabled();
+  await activate('Sell 1 · 4 silver');
+  await activate('Cancel');
+  expect(await page.evaluate(key => localStorage.getItem(key), ACCOUNT_INVENTORY_KEYS.primary)).toBe(inventory);
+  for (const silver of [4, 8]) {
+    await activate('Sell 1 · 4 silver');
+    await activate('Confirm sale');
+    await expect(shop).toContainText(`${silver} silver ·`);
+  }
+  await activate('Buy 1 · 8 silver');
+  await expect(shop).toContainText('Buy 1 Arcane Dust for 8 silver?');
+  await expect.poll(() => shop.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  await page.screenshot({ path: info.outputPath('merchant.png') });
+  await activate('Confirm purchase');
+  await expect(shop).toContainText('0 silver · 1 / 99 owned');
+  await activate('Close');
+  await expect(launch).toBeFocused();
+  await page.reload();
+  await expectDungeonResumed(page);
+  await activate('Trade at shop');
+  await expect(shop).toContainText('0 silver · 1 / 99 owned');
+  const stored = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), ACCOUNT_INVENTORY_KEYS.primary);
+  expect(stored.inventory.wallet).toEqual({ silver: 0, revision: 3 });
+});
+
+test('shop: stale tabs and lost confirmation cannot credit a sale twice', async ({ page, context, browserName, isMobile }) => {
+  test.skip(browserName !== 'chromium' || isMobile, 'Two independent desktop writers exercise the shared account lock.');
+  const initial = { ...withMaterials(freshLocalDungeon('shop-race', 7)), shops: MATERIAL_SHOP } as const;
+  const save = encodeDungeon(atCell(initial, shopLocation(currentFloor(initial))!));
+  if (!save.ok) throw Error(save.reason);
+  const inventory = encodeAccountInventory({
+    materials: [{ materialId: 'material:leather-scrap', quantity: 2 }], dungeons: [],
+    gear: [{ instanceId: 'kept:floor:2:reward:1:loot', itemId: 'item:warding_charm', rarity: 'rare' }],
+  })!;
+  expect(JSON.parse(inventory).format).toBe(4);
+  await page.goto('./');
+  await page.evaluate(({ primary, key, inventory, text }) => {
+    localStorage.setItem(primary, text);
+    localStorage.setItem(key, inventory);
+  }, { primary: DUNGEON_KEYS.primary, key: ACCOUNT_INVENTORY_KEYS.primary, inventory, text: save.text });
+
+  const other = await context.newPage();
+  const visit = async (tab: Page) => {
+    await tab.goto('./?game=dungeon');
+    await expectDungeonResumed(tab);
+    await tab.getByRole('button', { name: 'Trade at shop' }).click();
+    await tab.getByRole('button', { name: 'Sell 1 · 1 silver' }).click();
+  };
+  await visit(page);
+  await visit(other);
+  const confirm = (tab: Page) => tab.getByRole('button', { name: 'Confirm sale' }).click();
+  await Promise.all([confirm(page), confirm(other)]);
+  const outcomes = await Promise.all([page, other].map(async tab => {
+    const status = tab.locator('#dungeon-shop-view [role=status]');
+    await expect(status).toHaveText(/Sold 1|offer changed/);
+    return status.innerText();
+  }));
+  expect(outcomes.filter(text => text.startsWith('Sold'))).toHaveLength(1);
+  const account = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).inventory, ACCOUNT_INVENTORY_KEYS.primary);
+  expect(await account()).toMatchObject({ gear: JSON.parse(inventory).inventory.gear, wallet: { silver: 1, revision: 1 } });
+  await other.close();
+  await visit(page);
+  await page.evaluate(key => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(k, value) {
+      set.call(this, k, value);
+      if (this === localStorage && k === key) {
+        Storage.prototype.setItem = set;
+        throw Error('Simulate losing acknowledgement after persistence');
+      }
+    };
+  }, ACCOUNT_INVENTORY_KEYS.primary);
+  await confirm(page);
+  await expect(page.locator('#dungeon-shop-view')).toContainText('Could not confirm');
+  await page.reload();
+  await expectDungeonResumed(page);
+  await page.getByRole('button', { name: 'Trade at shop' }).click();
+  await expect(page.locator('#dungeon-shop-view')).toContainText('2 silver');
+  expect(await account()).toMatchObject({ materials: [], gear: JSON.parse(inventory).inventory.gear, wallet: { silver: 2, revision: 2 } });
 });

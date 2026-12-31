@@ -1,8 +1,9 @@
+import { classGearCatalog } from '../content/items';
 import { rosterName } from './rosterName';
 import { DUNGEON_ENCOUNTER_POLICY, LEGACY_ENCOUNTER_POLICY, VAULT_DUNGEON_SLOT, type EncounterSelection } from '../domain/dungeonEncounters';
 import type { DungeonFloor, DungeonState, ExplorationCommand } from '../domain/dungeon';
-import { currentFloor, clearedDungeonSlots, dungeonContactAt, dungeonStairStatus } from '../domain/dungeon';
-import { dungeonContent } from '../content/dungeon';
+import { shopLocation, armedTrapAt, currentFloor, clearedDungeonSlots, discoveredSites, dungeonContactAt, dungeonStairStatus } from '../domain/dungeon';
+import { SITE_LABELS, TRAP_HARM, type ExplorationSite } from '../domain/explorationSites';
 import type { ItemId } from '../content/itemTypes';
 import { MATERIAL_CATALOG, type MaterialId } from '../content/craftingMaterials';
 import { currentSight, neighbors, poiCell } from '../domain/exploration';
@@ -34,19 +35,31 @@ export function dungeonEncounterLabel(s: DungeonState, slot: number): string {
   return `Guardian · ${rosterName(leader.unitId)}`;
 }
 
-export function dungeonCellMarker(stair: '' | '↑' | '↓', encounter: EncounterKind | 'cleared' | undefined, hasLoot: boolean): string {
+/** A gathering node the party has seen. It never shares its cell with a site, stair or encounter. */
+interface SeenNode { readonly cell: number; readonly status: 'node' | 'gathered'; readonly materials: LootContent['materials'] }
+type MapSite = ExplorationSite | SeenNode | { readonly status: 'shop'; readonly cell: number };
+const GROUND_LABELS: Record<MapSite['status'], string> = { ...SITE_LABELS, shop: 'Material shop', node: 'Gathering node', gathered: 'Emptied gathering node' };
+
+export function dungeonCellMarker(stair: '' | '↑' | '↓', encounter: EncounterKind | 'cleared' | undefined, hasLoot: boolean, site?: MapSite['status']): string {
   if (encounter && encounter !== 'cleared') return encounterKinds[encounter][0];
   if (stair) return stair;
+  if (site === 'armed') return '▲';
   if (hasLoot) return '◆';
-  return encounter === 'cleared' ? '✓' : '';
+  if (site === 'open') return '■';
+  if (site === 'shop') return 'S';
+  if (site === 'node') return '✿';
+  return encounter === 'cleared' || site ? '✓' : '';
 }
+
+/** What the player must confirm before a step. */
+export interface StepWarning { readonly title: string; readonly message: string }
 
 const WASD_PREFERENCE_KEY = 'tactics-guru:dungeon-wasd';
 const lanternBands = ['source', 'near', 'rim'] as const;
 
-type LootContent = { readonly cell: number; readonly itemId: ItemId; readonly remaining: 0 | 1;
+type LootContent = { readonly cell: number; readonly itemId?: ItemId; readonly remaining?: 0 | 1;
   readonly materials?: readonly { readonly materialId: MaterialId; readonly remaining: number }[] };
-const hasContents = (loot: LootContent) => loot.remaining > 0 || !!loot.materials?.some(pile => pile.remaining > 0);
+const hasContents = (loot: LootContent) => !!loot.remaining || !!loot.materials?.some(pile => pile.remaining > 0);
 
 /** Presentation groups contents without changing encounter reward identities or pickup order. */
 export function dungeonLootPiles(floor: DungeonFloor & { readonly loot?: readonly LootContent[] }): Map<number, readonly LootContent[]> {
@@ -63,10 +76,10 @@ export function dungeonLootPiles(floor: DungeonFloor & { readonly loot?: readonl
 export function dungeonLootContents(contents: readonly LootContent[]): string {
   const quantities = new Map<ItemId, number>(), materials = new Map<MaterialId, number>();
   for (const loot of contents) {
-    if (loot.remaining) quantities.set(loot.itemId, (quantities.get(loot.itemId) ?? 0) + loot.remaining);
+    if (loot.itemId && loot.remaining) quantities.set(loot.itemId, (quantities.get(loot.itemId) ?? 0) + loot.remaining);
     for (const pile of loot.materials ?? []) if (pile.remaining) materials.set(pile.materialId, (materials.get(pile.materialId) ?? 0) + pile.remaining);
   }
-  return [...[...quantities].sort(([a], [b]) => a.localeCompare(b)).map(([itemId, quantity]) => `${dungeonContent.items[itemId].label} ×${quantity}`),
+  return [...[...quantities].sort(([a], [b]) => a.localeCompare(b)).map(([itemId, quantity]) => `${classGearCatalog[itemId].label} ×${quantity}`),
     ...[...materials].sort(([a], [b]) => a.localeCompare(b)).map(([id, quantity]) => `${MATERIAL_CATALOG[id].label} ×${quantity}`)].join(', ');
 }
 
@@ -113,7 +126,7 @@ export class DungeonMap {
   } | null = null;
   private readonly treatment = createMapArt(() => { if (this.live) this.paintArt(); });
   constructor(
-    private readonly move: (command: ExplorationCommand, invoker: HTMLElement, label: string | undefined) => void,
+    private readonly move: (command: ExplorationCommand, invoker: HTMLElement, warning: StepWarning | undefined) => void,
     private readonly locked: () => boolean,
     persistKeyboardPreference = true,
   ) {
@@ -151,7 +164,6 @@ export class DungeonMap {
     this.adjacentEncounters.setAttribute('aria-label', 'Adjacent encounters');
     this.adjacentEncounters.hidden = true;
     this.lootGuide.className = 'dungeon-loot-guide';
-    this.lootGuide.textContent = '◆ Loot · Step onto it to collect what fits.';
     this.lootGuide.hidden = true;
     this.lootHere.className = 'dungeon-loot-here';
     this.lootHere.hidden = true;
@@ -220,7 +232,9 @@ export class DungeonMap {
     },{signal});
   }
   dispose() { this.live = false; this.abort.abort(); this.resize.disconnect(); cancelAnimationFrame(this.layoutFrame); }
-  render(state: DungeonState, map: GeneratedMap, lootStatus: string) {
+  private rankedShop = false;
+  render(state: DungeonState, map: GeneratedMap, lootStatus: string, rankedShop = false) {
+    this.rankedShop = rankedShop;
     const moved = !this.state || this.map !== map || currentFloor(this.state).position !== currentFloor(state).position;
     const refit = !this.state || this.map !== map || this.state.phase !== state.phase || this.layoutParent !== this.root.parentElement;
     this.layoutParent = this.root.parentElement;
@@ -333,7 +347,9 @@ export class DungeonMap {
   private requestStep(state: DungeonState, width: number, destination: number, invoker: HTMLElement) {
     const { id, depth, revision } = state;
     const floor = currentFloor(state), contact = dungeonContactAt(floor, destination, width);
-    this.move({ id, depth, revision, destination }, invoker, contact && dungeonContactLabel(floor, contact.encounterSlot));
+    this.move({ id, depth, revision, destination }, invoker,
+      contact ? { title: 'Enter encounter?', message: dungeonContactLabel(floor, contact.encounterSlot) }
+        : armedTrapAt(floor, destination) && { title: 'Step on the trap?', message: TRAP_HARM });
   }
   private updateKeyboardLabel() {
     if (!this.state || !this.map) return;
@@ -384,11 +400,24 @@ export class DungeonMap {
     for (const [cell, contents] of shownLoot) {
       markerDescriptions.push(`Loot at ${location(cell)}: ${dungeonLootContents(contents)}.${cell === f.position ? ' Beneath the party.' : ''}`);
     }
+    const nodes = (f.nodes ?? []).filter(node => revealed.has(node.cell)).map((node): SeenNode => ({ ...node, status: hasContents(node) ? 'node' : 'gathered' }));
+    const sites = new Map<number, MapSite>([...discoveredSites(f), ...nodes].map(site => [site.cell, site]));
+    const shop = s.shops || this.rankedShop ? shopLocation(f) : null;
+    const seenShop = shop !== null && revealed.has(shop);
+    if (seenShop) sites.set(shop, { status: 'shop', cell: shop });
+    for (const [cell, site] of sites) markerDescriptions.push(`${GROUND_LABELS[site.status]} at ${location(cell)}${site.status === 'node' ? `: ${dungeonLootContents([site])}` : ''}.`);
     if (showDownstairs) markerDescriptions.push(`Downstairs at ${location(f.descriptor.downstairs)}.`);
     const description = markerDescriptions.join(' ') || 'No visible encounters, loot or discovered stairs.';
     if (this.markerDescription.textContent !== description) this.markerDescription.textContent = description;
-    const beneathParty = piles.get(f.position);
-    this.lootGuide.toggleAttribute('hidden', shownLoot.size === 0 || !!beneathParty || !!this.lootStatus.textContent);
+    const siteHere = sites.get(f.position);
+    const groundHere: readonly LootContent[] = siteHere?.status === 'open' ? [{ ...siteHere, remaining: 1 }] : siteHere?.status === 'node' ? [siteHere] : [];
+    const beneathParty = groundHere.length ? [...piles.get(f.position) ?? [], ...groundHere] : piles.get(f.position);
+    const collectable = [...shownLoot.size ? ['◆ Loot'] : [], ...nodes.some(node => node.status === 'node') ? [`✿ ${GROUND_LABELS.node}`] : []];
+    const guide = [collectable.length ? `${collectable.join(' · ')} · Step onto it to collect what fits.` : '',
+      seenShop ? (shop === f.position ? 'Shop here · Choose Trade at shop.' : 'S · Step onto the shop to trade materials.') : '']
+      .filter(Boolean).join(' ');
+    if (this.lootGuide.textContent !== guide) this.lootGuide.textContent = guide;
+    this.lootGuide.toggleAttribute('hidden', !guide || !!beneathParty || !!this.lootStatus.textContent);
     this.lootHere.toggleAttribute('hidden', !beneathParty);
     const contentsHere = beneathParty ? `Loot here: ${dungeonLootContents(beneathParty)}. Items stay on the ground until they fit in your inventory.` : '';
     if (this.lootHere.textContent !== contentsHere) this.lootHere.textContent = contentsHere;
@@ -414,10 +443,10 @@ export class DungeonMap {
     }
     const rebuild = remount || !prior || prior.map !== map || prior.biome !== biome.id;
     const patchSeed = rebuild ? floorPatchSeed(map.seed, biome.version) : prior.patchSeed;
-    const markers=[f.position,f.descriptor.upstairs,f.descriptor.downstairs,...pois.keys(),...shownLoot.keys()];
+    const markers=[f.position,f.descriptor.upstairs,f.descriptor.downstairs,...pois.keys(),...shownLoot.keys(),...sites.keys()];
     const dirty=new Set<number>(),artDirty=new Set<HTMLElement>();
     if(rebuild) {
-      if (sparse) for (const i of revealed) dirty.add(i);
+      if (sparse) for (const i of [...revealed, ...sites.keys()]) dirty.add(i);
       else for(let i=0;i<total;i++)dirty.add(i);
     }
     else if(prior) {
@@ -432,7 +461,9 @@ export class DungeonMap {
     for(const i of dirty) {
       const known = revealed.has(i), open = map.cells[i] === 1;
       let cell = this.cells[i];
-      if (sparse && !known) {
+      const site = sites.get(i);
+      // Scouting can mark a tile the party has not seen.
+      if (sparse && !known && !site) {
         if (cell) {
           this.terrainCells.delete(cell);
           this.fallbackCells.delete(cell);
@@ -466,10 +497,15 @@ export class DungeonMap {
         poi = marker?.id;
         const encounter = marker && (cleared.includes(marker.encounterSlot)
           ? 'cleared' : f.descriptor.encounters[marker.encounterSlot].selection.kind);
-        text = dungeonCellMarker(stair, encounter, Boolean(loot));
+        text = dungeonCellMarker(stair, encounter, Boolean(loot), site?.status);
       } else if(cell.dataset.terrain!==undefined) {
         delete cell.dataset.terrain;cell.style.backgroundImage='';this.terrainCells.delete(cell);this.fallbackCells.delete(cell);
         delete cell.dataset.patch;
+      }
+      if (!known && site) text = dungeonCellMarker('', undefined, false, site.status);
+      if (cell.dataset.site !== site?.status) {
+        if (site) cell.dataset.site = site.status;
+        else delete cell.dataset.site;
       }
       const distance = Math.abs(i % map.width - f.position % map.width)
         + Math.abs(Math.floor(i / map.width) - Math.floor(f.position / map.width));

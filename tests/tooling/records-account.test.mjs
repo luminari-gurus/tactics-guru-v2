@@ -1,3 +1,4 @@
+import { encodeAccountInventory } from '../../src/domain/accountInventory.ts';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
@@ -19,9 +20,17 @@ const webOrigin = 'http://127.0.0.1:4175';
 const home = webOrigin + base;
 const key = 'sb_publishable_records_fixture';
 const telemetryOrigin = 'https://us.i.posthog.com';
-const flagEndpoint = telemetryOrigin + '/flags/?v=2';
 const captureEndpoint = telemetryOrigin + '/i/v0/e/';
-const acceptCapture = route => route.fulfill({ json: { status: 1 } });
+// Production builds may report anonymous events. No account access request
+// should reach the analytics host, even when analytics is enabled.
+async function observeAnalytics(context, sub) {
+  const unexpected = [];
+  await context.route(telemetryOrigin + '/**', route => {
+    if (!route.request().url().startsWith(captureEndpoint)) unexpected.push(route.request().url());
+    return route.fulfill({ json: { status: 1 } });
+  });
+  sub.after(() => assert.deepEqual(unexpected, []));
+}
 const firstEmail = 'first@example.invalid';
 const secondEmail = 'second@example.invalid';
 
@@ -29,7 +38,7 @@ function json(response, status, body) {
   response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
 }
 
-async function provider(t, directory) {
+async function provider(defer, directory) {
   const certFile = join(directory, 'provider.pem');
   const keyFile = join(directory, 'provider.key');
   await exec('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
@@ -136,7 +145,7 @@ async function provider(t, directory) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = `https://127.0.0.1:${server.address().port}`;
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  defer(() => new Promise(resolve => server.close(resolve)));
   return { origin, certFile, flags, messages, users, sessions, refreshTokens, refreshes,
     mailUrl: email => `${origin}/mail?id=${messages.get(email).id}` };
 }
@@ -147,7 +156,7 @@ async function fromStream(stream) {
   return Buffer.concat(chunks);
 }
 
-async function startApi(t, db, auth, tokenFile) {
+async function startApi(defer, db, auth, tokenFile) {
   const child = spawn(process.execPath, ['dist-leaderboard/leaderboard.mjs', 'api'], {
     env: { ...process.env, LEADERBOARD_MODE: 'production', LEADERBOARD_DB_PATH: db, LEADERBOARD_PORT: '0',
       LEADERBOARD_HOST: '127.0.0.1', LEADERBOARD_ALLOWED_ORIGINS: webOrigin, LEADERBOARD_SUPABASE_URL: auth.origin,
@@ -156,9 +165,9 @@ async function startApi(t, db, auth, tokenFile) {
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   const exited = once(child, 'exit');
-  t.after(async () => {
+  defer(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-    assert.equal((await exited)[0], 0);
+    assert.deepEqual(await exited, process.platform === 'win32' ? [null, 'SIGTERM'] : [0, null]);
   });
   for await (const chunk of child.stdout.iterator({ destroyOnReturn: false })) {
     const port = /listening on port (\d+)/.exec(chunk.toString())?.[1];
@@ -263,7 +272,7 @@ function profileRequest(page) {
     && response.request().method() === 'POST');
 }
 
-async function verifyRankedJourney(page, api, owner, authorization, setTesterEnabled) {
+async function verifyRankedJourney(page, api, owner, authorization) {
   const scripts = await createVite({ configFile: false, publicDir: false, server: { middlewareMode: true, ws: false } });
   const { dungeonSnapshot, walkDungeon, settledDungeonSnapshot } = await scripts.ssrLoadModule('/tests/helpers/dungeonTraversal.ts');
   const { playUndo, endTurn } = await scripts.ssrLoadModule('/tests/helpers/battlePolicy.ts');
@@ -310,7 +319,6 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     await startNewDungeon(page);
     await expect(page.getByRole('heading', { name: 'Ranked dungeon unavailable' })).toBeVisible();
     assert.equal(await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary), savedBeforeStart);
-    setTesterEnabled(false);
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await openRecords(page, false);
     await expect(page.getByRole('button', { name: 'Ranked dungeon', exact: true })).toHaveCount(0);
@@ -318,7 +326,7 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     await unrelatedTab.goto(home);
     await openRecords(unrelatedTab, false);
     await openGlobal(unrelatedTab, false);
-    await expect(recordsPanel(unrelatedTab)).toContainText('unavailable for this player');
+    await expect(recordsPanel(unrelatedTab)).toContainText('Your rank on the current board');
     await unrelatedTab.getByRole('tab', { name: 'Local' }).click();
     await expect(unrelatedTab.getByRole('button', { name: 'Recover ranked start', exact: true })).toHaveCount(0);
     await unrelatedTab.close();
@@ -327,7 +335,7 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     await page.reload();
     await openRecords(page, false);
     await openGlobal(page, false);
-    await expect(recordsPanel(page)).toContainText('unavailable for this player');
+    await expect(recordsPanel(page)).toContainText('Your rank on the current board');
     await page.getByRole('tab', { name: 'Local' }).click();
     await page.getByRole('button', { name: 'Recover ranked start', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Recover ranked start?' })).toBeVisible();
@@ -433,7 +441,6 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
     assert.equal((await getAttempt(started.id)).status, 'finished');
     await page.getByRole('button', { name: 'Close', exact: true }).click();
 
-    setTesterEnabled(true);
     // Finish a second ranked run started from inside the dungeon.
     await startNewDungeon(page);
     await expect(page.locator('#dungeon-map')).toBeVisible();
@@ -645,33 +652,156 @@ async function verifyRankedJourney(page, api, owner, authorization, setTesterEna
 }
 
 test('production Records account through an HTTPS provider fixture', { timeout: 360_000 }, async t => {
+  // Windows holds the SQLite handles until the server exits. Release resources
+  // in reverse order and keep cleaning up even if one shutdown assertion fails.
+  const cleanup = [];
+  const defer = action => cleanup.unshift(action);
+  t.after(async () => {
+    const errors = [];
+    for (const action of cleanup) {
+      try { await action(); } catch (error) { errors.push(error); }
+    }
+    if (errors.length) throw new AggregateError(errors, 'Account fixture shutdown failed');
+  });
   const directory = await mkdtemp(join(tmpdir(), 'tactics-records-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const auth = await provider(t, directory);
+  defer(() => rm(directory, { recursive: true, force: true }));
+  const auth = await provider(defer, directory);
   const db = join(directory, 'accounts.sqlite');
   const tokenFile = join(directory, 'worker.token');
   const keyFile = join(directory, 'checkpoint.key');
   await writeFile(tokenFile, randomBytes(32).toString('hex'), { mode: 0o600 });
   await writeFile(keyFile, randomBytes(32), { mode: 0o600 });
-  const api = await startApi(t, db, auth, tokenFile);
+  const api = await startApi(defer, db, auth, tokenFile);
   const worker = spawn(process.execPath, ['dist-leaderboard/leaderboard.mjs', 'replay-queue-worker'], {
     env: { LEADERBOARD_WORKER_API_URL: api, LEADERBOARD_WORKER_TOKEN_FILE: tokenFile, LEADERBOARD_CHECKPOINT_KEY_FILE: keyFile },
     stdio: ['ignore', 'ignore', 'inherit'],
   });
   const workerExit = once(worker, 'exit');
-  t.after(async () => { worker.kill('SIGTERM'); assert.equal((await workerExit)[0], 0); });
+  defer(async () => { worker.kill('SIGTERM'); assert.deepEqual(await workerExit, process.platform === 'win32' ? [null, 'SIGTERM'] : [0, null]); });
   const initial = new LeaderboardStore(db);
   initial.publishRuleset({ ...rankedDungeonV1, id: 'previous-board', opensAt: 10, closesAt: 100, finishBy: 100 });
   initial.publishRuleset({ ...rankedDungeonV1, opensAt: 100, closesAt: Date.now() + 600_000, finishBy: Date.now() + 900_000 });
   initial.close();
   const outDir = join(directory, 'web');
-  await exec('npm', ['run', 'build:bundle', '--', `--base=${base}`, `--outDir=${outDir}`], {
+  const npm = process.env.npm_execpath;
+  await exec(npm ? process.execPath : 'npm', [...(npm ? [npm] : []), 'run', 'build:bundle', '--', `--base=${base}`, `--outDir=${outDir}`], {
     env: { ...process.env, VITE_LEADERBOARD_API_ORIGIN: api, VITE_LEADERBOARD_SUPABASE_URL: auth.origin,
-      VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: key, VITE_POSTHOG_KEY: 'phc_local663',
+      VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: key, VITE_LEADERBOARD_INVENTORY: 'true', VITE_POSTHOG_KEY: 'phc_local676',
       VITE_POSTHOG_HOST: telemetryOrigin, VITE_POSTHOG_ENABLED: 'true', VITE_POSTHOG_TEST_OPT_IN: 'true' },
   });
   const web = await preview({ base, configLoader: 'bundle', build: { outDir }, preview: { host: '127.0.0.1', port: 4175, strictPort: true } });
-  t.after(() => web.close());
+  defer(() => web.close());
+
+  await t.test('profile inventory merges once across owners, lost replies and browser engines', async sub => {
+    const address = 'supplies@example.invalid';
+    const endpoint = api + '/leaderboard/account/inventory';
+    const slots = ['tactics-guru:account:inventory:primary:v1','tactics-guru:account:inventory:backup:v1'];
+    const guest = encodeAccountInventory({ materials: [{ materialId: 'material:arcane-dust', quantity: 6 }], dungeons: [],
+      gear: [{ instanceId: 'earlier:reward:1', itemId: 'item:warding_charm', rarity: 'rare' }],
+      wallet: { silver: 3, revision: 2 }, progress: { xp: 13, recipes: ['recipe:revive-kit'] } });
+    const seed = (page, text) => page.evaluate(({ slots, text }) => {
+      for (const key of slots) localStorage.setItem(key, text);
+    }, { slots, text });
+    const local = page => page.evaluate(keys => keys.map(key => localStorage.getItem(key)), slots);
+    const browserPage = async (engine, device) => {
+      const browser = await engine.launch(engine === chromium ? { channel: 'chromium' } : {});
+      sub.after(() => browser.close());
+      const { defaultBrowserType: _, screen: __, ...options } = devices[device];
+      const context = await browser.newContext({ ...options, ignoreHTTPSErrors: true });
+      await observeAnalytics(context, sub);
+      const page = await context.newPage();
+      await page.goto(home);
+      await startNewDungeon(page, !!options.hasTouch);
+      await expect(page.locator('#dungeon-map')).toBeVisible();
+      await page.goto(home);
+      return page;
+    };
+    async function login(page, email, touch) {
+      await openRecords(page, touch);
+      await openGlobal(page, touch);
+      await send(page, email, touch);
+      await expect(account(page).getByRole('status')).toContainText('Check your email.');
+      const signedIn = profileRequest(page);
+      await page.goto(auth.mailUrl(email));
+      await expect(account(page).getByLabel('Public alias')).toBeVisible();
+      return (await signedIn).json();
+    }
+    async function inspect(page, touch, amount, summary) {
+      await page.goto(home + '?game=dungeon');
+      await expect(page.locator('#dungeon-map')).toBeVisible();
+      await activateButton(page.getByRole('button', { name: 'Materials', exact: true }), touch);
+      const panel = page.getByRole('dialog', { name: 'Materials' });
+      await expect(panel).toContainText(summary);
+      await expect(panel.getByRole('listitem').filter({ hasText: 'Arcane Dust' })).toContainText(amount + ' / 99');
+      assert.deepEqual(await local(page), [null, null]);
+    }
+    const first = await browserPage(chromium, 'Desktop Chrome');
+    await seed(first, guest);
+    const ids = [];
+    await first.route(endpoint, async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      ids.push(route.request().postDataJSON().id);
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      if (ids.length === 1) return route.abort();
+      return route.fulfill({ response });
+    });
+    const profile = await login(first, address, false);
+    await expect(first.getByRole('button', { name: 'Retry inventory sync' })).toBeVisible();
+    assert.deepEqual(await local(first), [guest, guest]);
+    await first.getByRole('button', { name: 'Retry inventory sync' }).click();
+    await expect.poll(() => local(first)).toEqual([null, null]);
+    assert.equal(ids.length, 2);
+    assert.equal(ids[0], ids[1]);
+    await inspect(first, false, 6, /3 silver.*13 crafting XP.*1 recipe.*1 stashed/);
+
+    // The same signed-in context still owns a real profile. Direct test
+    // routes may initialize identity but must not inspect either inventory.
+    const sandbox = await first.context().newPage();
+    const inventoryRequests = [];
+    sandbox.on('request', request => {
+      if (request.url() === endpoint) inventoryRequests.push(request.method());
+    });
+    await sandbox.addInitScript(() => {
+      window.inventoryAccess = [];
+      for (const method of ['getItem', 'setItem', 'removeItem', 'clear']) {
+        const original = Storage.prototype[method];
+        Storage.prototype[method] = function (...args) {
+          if (this === localStorage && (method === 'clear' || String(args[0]).startsWith('tactics-guru:account:inventory:')))
+            window.inventoryAccess.push(method);
+          return original.apply(this, args);
+        };
+      }
+    });
+    for (const [route, target] of [['map', '#map-grid'], ['battle', '#battle-scroll'], ['run', '#run-start'], ['dungeon', '#dungeon-map']]) {
+      await sandbox.goto(home + route);
+      await expect(sandbox.locator(target)).toBeVisible();
+      assert.deepEqual(await sandbox.evaluate(() => window.inventoryAccess), [], route);
+      assert.deepEqual(inventoryRequests, [], route);
+    }
+    await sandbox.close();
+
+    const writer = new LeaderboardStore(db);
+    try {
+      const effect = { spend: [{ materialId: 'material:arcane-dust', quantity: 2 }], grant: [{ materialId: 'material:leather-scrap', quantity: 3 }],
+        learn: ['recipe:aiming-charm'], xp: 8, remove: [], deposit: [{ instanceId: 'second:reward:1', itemId: 'item:aiming_charm', rarity: 'epic' }] };
+      assert.equal(writer.inventories.applyVerified(profile.id, 'fixture:craft', effect).ok, true);
+      assert.equal(writer.inventories.applyVerified(profile.id, 'fixture:craft', effect).repeated, true);
+    } finally { writer.close(); }
+    const second = await browserPage(webkit, 'iPhone 13');
+    assert.equal((await login(second, address, true)).id, profile.id);
+    await inspect(second, true, 4, /3 silver.*21 crafting XP.*2 recipes.*2 stashed/);
+    await first.goto(home);
+    await first.getByRole('button', { name: 'Settings', exact: true }).click();
+    await account(first).getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(account(first).getByRole('status')).toContainText('Signed out');
+    assert.deepEqual(await local(first), [null, null]);
+    await first.goto(home);
+    await seed(first, guest);
+    assert.notEqual((await login(first, 'next-owner@example.invalid', false)).id, profile.id);
+    await inspect(first, false, 6, /3 silver.*13 crafting XP.*1 recipe.*1 stashed/);
+    await inspect(second, true, 4, /3 silver.*21 crafting XP.*2 recipes.*2 stashed/);
+  });
 
   const profiles = [
     ['desktop Chromium', chromium, 'Desktop Chrome'],
@@ -688,9 +818,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     sub.after(() => browser.close());
     const context = await browser.newContext({ ...device, ignoreHTTPSErrors: true });
     const returning = await context.newPage();
-    await context.route(captureEndpoint, acceptCapture);
-    // This account needs no feature-flag access to use the Settings sign-out control.
-    await context.route(flagEndpoint, route => route.fulfill({ json: { flags: {} } }));
+    await observeAnalytics(context, sub);
     const email = `renew-${name.replaceAll(' ', '-').toLowerCase()}@example.invalid`;
     await returning.goto(home);
     await openRecords(returning, touch);
@@ -698,7 +826,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await send(returning, email, touch);
     await expect(account(returning).getByRole('status')).toContainText('Check your email.');
     await returning.goto(auth.mailUrl(email));
-    await expect(recordsPanel(returning)).toContainText('unavailable for this player');
+    await expect(account(returning).getByLabel('Public alias')).toBeVisible();
 
     const stored = () => returning.evaluate(async () => {
       const db = await new Promise((resolve, reject) => {
@@ -759,7 +887,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
       await send(returning, email, touch);
       await expect(account(returning).getByRole('status')).toContainText('Check your email.');
       await returning.goto(auth.mailUrl(email));
-      await expect(recordsPanel(returning)).toContainText('unavailable for this player');
+      await expect(account(returning).getByLabel('Public alias')).toBeVisible();
       await showSettings(returning, touch);
       await expect(account(returning).getByRole('button', { name: 'Delete leaderboard profile' })).toBeVisible();
       const lateTab = await context.newPage();
@@ -802,18 +930,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     sub.after(() => browser.close());
     const first = await browser.newContext({ ...device, ignoreHTTPSErrors: true });
     const second = await browser.newContext({ ...device, ignoreHTTPSErrors: true });
-    let testerId;
-    let flagUnavailable = false;
-    for (const context of [first, second]) {
-      await context.route(captureEndpoint, acceptCapture);
-      await context.route(flagEndpoint, async route => {
-        const input = route.request().postDataJSON();
-        assert.deepEqual(Object.keys(input).sort(), ['distinct_id', 'flag_keys_to_evaluate', 'token']);
-        assert.deepEqual(input.flag_keys_to_evaluate, ['global-leaderboard']);
-        if (flagUnavailable) return route.abort();
-        return route.fulfill({ json: { flags: { 'global-leaderboard': { enabled: input.distinct_id === testerId } } } });
-      });
-    }
+    for (const context of [first, second]) await observeAnalytics(context, sub);
     const a = await first.newPage();
     const b = await second.newPage();
     const mailA = name.replaceAll(' ', '-').toLowerCase() + '-' + firstEmail;
@@ -917,8 +1034,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     assert.deepEqual(Object.keys(firstProfile).sort(), ['alias', 'id']);
     assert.equal(firstProfile.alias, null);
     await expect(returning).toHaveURL(home);
-    await expect(recordsPanel(returning)).toContainText('unavailable for this player');
-    testerId = firstProfile.id;
+    await expect(account(returning).getByLabel('Public alias')).toBeVisible();
     await activateButton(returning.getByRole('button', { name: 'Close', exact: true }), touch);
     await activateButton(returning.getByRole('button', { name: 'Settings', exact: true }), touch);
     const settings = returning.getByRole('dialog', { name: 'Settings' });
@@ -954,7 +1070,6 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     let releaseProfile;
     const profileGate = new Promise(resolve => { releaseProfile = resolve; });
     const delayedProfile = freshTab.waitForRequest(request => request.url() === sessionUrl && request.method() === 'POST');
-    const overlappingFlag = freshTab.waitForResponse(response => response.url() === flagEndpoint);
     await freshTab.route(sessionUrl, async route => {
       await profileGate;
       await route.continue();
@@ -963,7 +1078,6 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
       await openRecords(freshTab, touch);
       await openGlobal(freshTab, touch);
       await delayedProfile;
-      await overlappingFlag; // The flag must complete before the profile is released.
       await expect(account(freshTab).getByRole('status')).toContainText('Connecting to your account');
       await expect(account(freshTab).getByRole('button', { name: 'Retry account connection' })).toHaveCount(0);
     } finally { releaseProfile(); }
@@ -1019,33 +1133,6 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await expect(account(freshTab)).toContainText(alias);
     await expect(retry).toHaveCount(0);
 
-    // A failed speculative flag check must not poison a later successful profile.
-    await activateButton(freshTab.getByRole('button', { name: 'Close', exact: true }), touch);
-    const flagFailed = freshTab.waitForEvent('requestfailed', { predicate: request => request.url() === flagEndpoint });
-    await freshTab.route(flagEndpoint, route => route.abort(), { times: 1 });
-    // Delay delivery to the app while letting the browser complete the actual request.
-    await freshTab.evaluate(url => {
-      const fetchProfile = window.fetch;
-      const release = new Promise(resolve => window.addEventListener('fixture:release-profile', resolve, { once: true }));
-      window.fetch = async (...args) => {
-        const response = await fetchProfile.apply(window, args);
-        if (response.url === url) {
-          window.fetch = fetchProfile;
-          await release;
-        }
-        return response;
-      };
-    }, sessionUrl);
-    try {
-      await openRecords(freshTab, touch);
-      await openGlobal(freshTab, touch);
-      await flagFailed;
-      await expect(account(freshTab).getByRole('status')).toContainText('Connecting to your account');
-    } finally {
-      await freshTab.evaluate(() => window.dispatchEvent(new Event('fixture:release-profile')));
-    }
-    await expect(account(freshTab)).toContainText(alias);
-    await expect(retry).toHaveCount(0);
     await freshTab.close();
     await observing.close();
     assert.equal(await returning.evaluate(email => JSON.stringify({ ...localStorage, ...sessionStorage }).includes(email), mailA), false);
@@ -1085,14 +1172,21 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     assert.equal(exchanges.length, 0);
 
     await activateButton(returning.getByRole('button', { name: 'Close', exact: true }), touch);
-    flagUnavailable = true;
+    // Refusals are independent. The account and personal records remain usable.
+    await returning.route(api + '/leaderboard/account/attempts', intercept => intercept.fulfill({
+      status: 409, json: { error: 'admissionsClosed' }, headers: { 'Access-Control-Allow-Origin': webOrigin },
+    }), { times: 1 });
     await startNewDungeon(returning, touch);
-    await expect(returning.getByRole('dialog')).toContainText('Could not check leaderboard access');
+    await expect(returning.getByRole('dialog')).toContainText('closed to new ranked attempts');
     await activateButton(returning.getByRole('button', { name: 'Cancel', exact: true }), touch);
     await expect(returning).toHaveURL(home);
-    flagUnavailable = false;
+    await returning.route(route, intercept => intercept.fulfill({
+      status: 503, json: { error: 'publicLeaderboardClosed' }, headers: { 'Access-Control-Allow-Origin': webOrigin },
+    }), { times: 1 });
     await openRecords(returning, touch);
     await openGlobal(returning, touch);
+    await expect(recordsPanel(returning)).toContainText('Public standings are currently closed.');
+    await expect(recordsPanel(returning)).toContainText('Your rank on the current board');
     await expect(account(returning)).toContainText(alias);
 
     const edit = account(returning).getByRole('link', { name: 'Change alias' });
@@ -1175,7 +1269,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     assert.equal((await secondProfileResp.json()).id, firstProfile.id);
     await expect(account(b)).toContainText(alias);
 
-    const captured = isChromium ? await verifyRankedJourney(returning, api, firstProfile.id, firstToken, enabled => { testerId = enabled ? firstProfile.id : undefined; }) : undefined;
+    const captured = isChromium ? await verifyRankedJourney(returning, api, firstProfile.id, firstToken) : undefined;
     if (captured) {
       await returning.goto(home);
       await openRecords(returning, touch);
@@ -1258,8 +1352,9 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     const switched = await different;
     const switchedId = (await switched.json()).id;
     assert.notEqual(switchedId, firstProfile.id);
-    await expect(recordsPanel(a)).toContainText('unavailable for this player');
-    await expect(account(a)).toBeHidden();
+    await expect(account(a).getByLabel('Public alias')).toBeVisible();
+    await expect(account(a)).not.toContainText(alias);
+    await expect(recordsPanel(a)).not.toContainText('Rank 1 ·');
     await expect(a.getByRole('tab', { name: 'Global' })).toBeVisible();
     if (captured) {
       assert.deepEqual(await captured.readJournal(), captured.retained);
@@ -1277,11 +1372,10 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     assert.equal((await readAttempt(await switched.request().headerValue('authorization'))).status, 404);
     await activateButton(returning.getByRole('button', { name: 'Close', exact: true }), touch);
     await startNewDungeon(returning, touch);
-    await expect(returning.getByRole('dialog')).toContainText('Ranked play is unavailable for this account');
+    await expect(returning.getByRole('dialog')).toContainText('Choose a public alias');
     await activateButton(returning.getByRole('button', { name: 'Start local dungeon', exact: true }), touch);
     await expect(returning.locator('#dungeon-map')).toBeVisible();
     await returning.goto(home);
-    testerId = switchedId;
     await openRecords(returning, touch);
     await openGlobal(returning, touch);
 
@@ -1299,7 +1393,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     await send(returning, disposableEmail, touch);
     await expect(account(returning).getByRole('status')).toContainText('Check your email.');
     await returning.goto(auth.mailUrl(disposableEmail));
-    await expect(recordsPanel(returning)).toContainText('unavailable for this player');
+    await expect(account(returning).getByLabel('Public alias')).toBeVisible();
     await showSettings(returning, touch);
     await expect(account(returning).getByRole('button', { name: 'Delete leaderboard profile' })).toBeVisible();
     await activateButton(account(returning).getByRole('button', { name: 'Delete leaderboard profile' }), touch);
