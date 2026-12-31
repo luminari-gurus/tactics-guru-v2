@@ -696,6 +696,13 @@ test('main menu: portrait composition scrolls at narrow, short and enlarged text
   // Landscape puts the commands beside the painting; the command column itself stays narrow.
   const commands=(await page.getByRole('navigation',{name:'Main menu'}).boundingBox())!;
   expect(commands.width).toBeLessThanOrEqual(512);expect(commands.x+commands.width).toBeLessThanOrEqual(width);
+  // The leaf stays small when text grows. Continue still fits on one line.
+  const lines = await page.locator('[data-menu-action=continue]').evaluate(button => {
+    const range = document.createRange();
+    range.selectNodeContents(button);
+    return range.getClientRects().length;
+  });
+  expect(lines).toBe(1);
   const heights=await page.locator('[data-menu-action]').evaluateAll(buttons=>buttons.map(button=>button.getBoundingClientRect().height));
   expect(heights).toHaveLength(4);
   for(const height of heights)expect(height).toBeGreaterThanOrEqual(44);

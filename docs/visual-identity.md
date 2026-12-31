@@ -1,101 +1,72 @@
-# Visual identity: High Ground (#962)
+# The Sky Below
 
-In Tactics Guru, height wins fights. Raised tiles block and reveal, and High Shot
-deals +2 damage from above. The interface follows the same rule: **height is state**.
-Panels are slabs of terrain cut from the board, commands are raised tiles, and the
-thing you have chosen stands highest.
-
-![High Ground across four screens](qa/issue-962/overview.jpg)
+The first light falls across the arch, the map and the battlefield. Look for the same
+folded silver leaf beside New Game and the active order. A clear silhouette carries a
+decision even with the colour turned down. [Direction](ongoing-projects/the-sky-below/README.md)
+and [current evidence](ongoing-projects/the-sky-below/progress.md) track the work through review.
 
 ## What makes it Tactics Guru
 
-| Detail | Where it comes from |
-| --- | --- |
-| Slabs with stepped corners and a two-tone cliff along the lower edge | The side faces of raised board tiles |
-| Tiles that rise when ready, drop when pressed and lie flat when disabled | Board elevation |
-| A dotted route ending in a diamond waypoint, under titles and on chosen commands | The planned path of a move |
-| The main menu climbing in four steps, with the title painting cut into the same steps | The castle on its cliff in the title art |
-| The radial menu as one 2:1 diamond lifted out of the field | A single board tile |
-| Diamond radio buttons, disclosure marks and background grid | The isometric grid |
-| Turn order as tiles linked by waypoints | A route read left to right |
-| Desktop turn order as a numbered column of portraits | Ranks standing below the acting unit's card. Allies stand on a solid bar, enemies on a broken one |
-| Desktop acting unit's card as translucent ink with light text | The board stays visible beneath the unit's status. When the system asks for reduced transparency it turns solid, stops clicks to hidden tiles, and stands beside the board in small Radial windows |
-| Health laid in blocks | Lost health reads as missing ground, not only as a colour change |
+Use the original wordmark. Keep the doorway open to the valley on wide screens. In
+portrait leave room for the castle over the wordmark. The four real HTML actions
+occupy one edge. [Menu behaviour](main-menu.md) covers fallback and recovery.
 
-Type is **Jaro** for titles, commands and headline numbers, and **Kufam** for
-instructions, tables and small text. Jaro is cut in blunt slabs that match the
-stepped corners. Kufam stays open at small sizes. Both are self-hosted Latin
-subsets (48 KB together) under the SIL Open Font License; the licences sit beside
-the files in `src/ui/theme/fonts/`.
+The board sits above a landscape. The inner edge of a path picks up the light.
+Corners identify the actor, short strokes identify movement, an inset line identifies
+the selected square. Each valid or invalid target carries a check or cross on its right.
+A danger triangle can coexist on the left. The two never trade places. Allies have a
+flat foot mark and circular portraits. Enemies have a pointed foot mark and a cut
+beneath their portrait. See [the capture](ongoing-projects/the-sky-below/evidence/replacement/normalBattle.webp).
 
 ## Colour meanings
 
-Each signal has one meaning on every screen, and always comes with a shape, a
-position or a word. `tests/unit/visualIdentity.test.ts` checks contrast: 4.5:1 for
-text, 3:1 for marks and focus rings.
+Use [the shared palette](../src/ui/theme/tokens.css) and [board pigments](../src/phaser/skySignals.ts).
+The contrast suite in [visualIdentity.test.ts](../tests/unit/visualIdentity.test.ts)
+checks each opaque pair, the darkest text over a light selection and the actor strip
+over a white background. Recheck the composited picture whenever transparency changes.
 
-| Token | Meaning | Also shown by |
+| Role | Material | Meaning |
 | --- | --- | --- |
-| `--fog-*`, `--mist` | The ground everything stands on, and text on it | |
-| `--turf`, `--turf-low`, `--chalk` | Panels, sunken groups, and the face of a control | Cliff edge, inner shadow |
-| `--dawn` | The active unit or your current choice | Extra height, route marks, `Now` |
-| `--tide` | Movement, navigation and allies | `Move`, `Ally`, arrows |
-| `--madder` | Harm, enemies, errors and permanent loss | `Enemy`, warning diamond, the command's words |
-| `--ivy` | Health | HP numbers |
-| `--heather` | Abilities, feats and magic | Ability name |
+| Backing | Shadow `#271F22`, cloth `#332B2D`, raised `#3C3335` | Land text on an opaque field |
+| Reading | Oyster `#F5EFDF`, silver `#C3CBC2` | First and second reading levels |
+| Unavailable | Ash `#ABA19C` | Native disabled state and a dashed line |
+| Harm | Clay `#F4A58B`, oxide `#8B3726` | Name what will be lost and cut the leading edge |
+| Health | Lichen `#ABB28B` | Always pair with numbers or length |
 
 ## Control states
 
-| State | Height | Other cue |
-| --- | --- | --- |
-| Normal | 4px | Chalk face |
-| Hover | 6px | White face |
-| Focused | 6px | 3px ring outside a contrasting gap: chalk on fog, ink on slabs |
-| Pressed | 0 | Shadow along the top edge |
-| Selected | 6px | Dawn face and route marks |
-| Disabled | 0 | Diagonal hatching, like remembered terrain on the dungeon map |
-| Error | unchanged | Madder border on the field, warning diamond and text in the notice |
-| Permanent loss | as the command's state | Madder left and lower edge, and words that say what is lost |
-
-The cliff turns transparent during a press but keeps its hit area, so a press on the
-lower edge still counts. Forced-colours mode restores native borders.
+Use a light face and underline for a selected tab. Use the folded leaf beside an
+active order. A two-tone outline belongs to keyboard focus, independent of either.
+A press changes the contact line without moving the hit area. Use 48 px minimum
+for main menu commands and 44 px for touch actions. Native radios and checkboxes
+sit inside full-height labels. Keep forced colours and reduced motion usable.
+Every permanent action names the consequence before confirmation. Escape or Cancel
+returns to the invoker without committing anything.
 
 ## Using the shared styles
 
-Import `src/ui/theme/theme.css` and put `terrain` on the root of a screen.
+Import [theme.css](../src/ui/theme/theme.css). Use `.terrain` at the screen root,
+`.slab` for an opaque reading surface, `.hollow` for a related group and
+`.tile-harm` on the final destructive control. The font family for headings and
+orders is Georgia with local serif fallbacks. Controls and prose use Segoe UI
+with system fallbacks and tabular numbers. No scene owns these styles.
 
-- `slab`: a panel. Dialogs with `terrain` become slabs by themselves.
-- `hollow`: a sunken group inside a slab.
-- `routed`: a heading with the plotted route beneath it.
-- `fog-ground`: the page background with the faint grid.
-- `tile`: gives a link the look of a button.
-- `tile-harm`: a command that ends, discards or replaces progress for good. In a
-  battle or dungeon dialog, set `harm: true` on the choice. Put it on the step that
-  opens the review only when its own words already name the loss, such as
-  `Remove primary save`.
-- `setNotice()` in `src/ui/notice.ts`: status text that may turn into a failure. It
-  adds the warning diamond and madder edge without changing how the text is announced.
+The [screen inventory](../tests/visual-identity.probe.ts) runs against fixed data,
+including mock services. It checks destructive edges, narrow text and focus alongside
+the separate [gameplay verification](verification-policy.md).
 
-The theme sits in a cascade layer, so a screen's own stylesheet always wins. Set
-`--side` to give a command its meaning. Never put `clip-path` on a focusable
-element: it would cut off the focus ring. Tiles clip their pseudo-elements instead.
+```sh
+IDENTITY_OUT=tmp/identity/now npx --no-install playwright test -c playwright.identity.config.ts
+```
 
 ## Directions compared
 
-All three were rendered on the same main menu and the same busy battle: Forest Elite,
-round 2, three heroes and three goblins.
+The [earlier study](qa/issue-962/overview.jpg) connected elevation with raised
+buttons. It competed with the paintings and obscured the ordinary route into the
+new battle. The old screenshots below are an archive. Compare Git revisions for
+before/after views.
 
-![Three directions on the main menu and the busy battle](qa/issue-962/directions.jpg)
-
-- **High Ground (chosen).** Built from the board, so it explains itself in play. The
-  sage panels keep the brightest colours for the active unit and the current choice.
-- **Pennant Row.** Heraldic cloth in azure, gules and bone, with swallowtail ends. It
-  is bold, but the tails eat label width and cut off focus rings, and heraldry would
-  suit any fantasy game.
-- **Chalk Plan.** A strategist's slate in dashed chalk. It has charm, but when every
-  edge is dashed the control states blur together, and small text suffers.
-
-## Coverage
+## Coverage from #962 (historical)
 
 Before and after images were taken from identical saves in Playwright's Chromium at
 1280×800, an emulated Pixel 7 portrait, and 915×412 landscape.
@@ -130,21 +101,4 @@ request leaves the machine.
 
 ## Reviewing the screens together
 
-All the screens above were compared side by side for consistency and originality. The
-slabs, plotted routes, stepped menu and diamond controls carry the identity on every
-screen with the logo out of view. The comparison found these mismatches, now fixed:
-
-- Account and leaderboard failures were plain text, without the warning notice.
-- Only discarding a charm looked like a permanent loss. Starting over, ending a run,
-  removing or replacing a save, abandoning a ranked attempt, resetting records and
-  deleting a leaderboard profile now share the same mark.
-- The invalid-seed message on the map had no warning notice.
-- The cutscene setting was the only one outside a sunken group.
-- With 200% text at 320px, the leaderboard's columns ran into each other. Each player
-  is now a short labelled block at that size.
-
-To photograph every group again:
-
-```sh
-IDENTITY_OUT=tmp/identity/now npx --no-install playwright test -c playwright.identity.config.ts
-```
+Use the current inventory above. Retain older pictures as build-specific evidence.

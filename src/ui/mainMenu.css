@@ -19,13 +19,13 @@
 .menu-title img { display:block; width:100%; height:auto; }
 .menu-content > nav[aria-label='Main menu'] { display:grid; width:min(100%,20rem,512px); margin-block:1rem; }
 [data-menu-action] {
-  background:none; border:0; min-height:48px; padding:.5rem .4rem .5rem 2.7rem; text-align:start;
+  background:none; border:0; min-height:48px; padding:.5rem 6px .5rem 42px; text-align:start;
   font:normal clamp(1.35rem,2.8svh,1.85rem)/1.2 var(--title); color:var(--oyster);
 }
 [data-menu-action]:disabled { color:var(--ash); }
 [data-menu-action]:enabled:is(:hover,:focus-visible),
 nav:not(:has(:enabled:hover,:focus-visible)) > [data-menu-action]:nth-child(1 of :enabled) {
-  background:var(--fold) .35rem center / 1.75rem no-repeat,
+  background:var(--fold) 5px center / 28px no-repeat,
     linear-gradient(90deg, transparent, rgb(195 203 194 / 18%) 28%, transparent);
 }
 [data-menu-action]:enabled:active { color:var(--silver); }
@@ -56,7 +56,14 @@ nav:not(:has(:enabled:hover,:focus-visible)) > [data-menu-action]:nth-child(1 of
   .menu-secondary { padding-top:0; }
 }
 
-@media(max-width:22rem) { .menu-secondary { grid-template-columns:1fr; } }
+@media (max-width:22rem) {
+  .menu-secondary { grid-template-columns:1fr; }
+  .menu-content { padding-inline:max(16px,env(safe-area-inset-left)) max(16px,env(safe-area-inset-right)); }
+}
+@media (forced-colors:active) {
+  .menu-backdrop { visibility:hidden; }
+  [data-menu-action] { border:1px solid ButtonBorder; }
+}
 
 /* Dialogs over the menu. */
 .menu-dialog { width:min(calc(100% - 2rem),32rem); max-width:none; max-height:calc(100svh - 2rem); }
