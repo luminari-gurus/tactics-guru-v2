@@ -677,8 +677,8 @@ test('main menu: unavailable storage and failed artwork keep native actions usab
  await expect(layout).toHaveValue('rooms-v1');
  await expect(page.getByRole('dialog')).toContainText('could not save the starting floor layout');
  await page.getByText('Privacy & analytics', {exact:true}).click();
- await expect(page.getByRole('dialog')).toContainText('sends your stable Leaderboard player ID to PostHog');
- await expect(page.getByRole('dialog').locator('[data-telemetry-status]')).toBeVisible();await page.getByRole('checkbox',{name:'Allow anonymous analytics, error reports, and leaderboard access checks',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('could not save your preference');
+ await expect(page.getByRole('dialog')).toContainText('This choice does not affect leaderboard access.');
+ await expect(page.getByRole('dialog').locator('[data-telemetry-status]')).toBeVisible();await page.getByRole('checkbox',{name:'Allow anonymous analytics and error reports',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('could not save your preference');
  await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
  const newGame=page.getByRole('button',{name:'New Game',exact:true});
  if(isMobile)await newGame.tap();else await newGame.click();
