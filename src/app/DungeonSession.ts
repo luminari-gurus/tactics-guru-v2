@@ -140,6 +140,7 @@ export class DungeonSession {
   setMaterialAccount(resolve: (() => AccountStorage | null) | null) { this.materialAccount = resolve; }
   /** Bind a quote to this visit and provider. Only the account changes, so there
    * is no second save to reconcile after a crash, reload or run ending. */
+  get rankedStash() { return this.ranked?.profileStash(this.current)?.gear; }
   get hasRankedShop() { return this.ranked?.hasShop === true && this.savesProgress && this.mode !== 'tutorial'; }
   materialShop() {
     const storage = this.storage, serialize = this.serializeWrite, provider = this.materialAccount;
@@ -746,6 +747,11 @@ export class DungeonSession {
   }
   private dispatchNow(command: DungeonItemCommand) {
     if (this.disposed || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
+    if (command.type === 'takeFromStash' && this.current.profileStash &&
+        (!this.ranked?.canBorrow(this.current, command.gear) || !this.storage?.matchesRankedPrimary(this.expectedPrimary))) {
+      this.report('This gear is unavailable for the saved ranked attempt.');
+      return false;
+    }
     const party = productionLedgers(this.current);
     const next = party ? dungeonItemWith(this.current, command, advanceProductionWorld(party, pins)) : dungeonItem(this.current, command);
     if (!next.ok) { this.report(`Choice refused: ${next.reason}. Nothing changed.`); return false; }

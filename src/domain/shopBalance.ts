@@ -1,3 +1,4 @@
+import { isKeptGear } from './keptGear.ts';
 import { type AccountInventory, readAccountInventory } from './accountInventory.ts';
 import { rankedDungeonV4, rankedDungeonV5 } from './rankedDungeonVersions.ts';
 import { hasShape, isDenseArray, isPlainRecord } from './validation.ts';
@@ -32,4 +33,9 @@ export function readIssuedOpening(id: unknown, input: unknown): ShopBalance | Pr
   const { gear, ...rest } = input;
   const account = readAccountInventory({ ...rest, dungeons: [], ...(gear.length && { gear }) });
   return account && profileOpening(account);
+}
+
+export function issuedGear(opening: ShopBalance | ProfileOpening | undefined, gear: unknown) {
+  return !!opening && 'gear' in opening && isKeptGear(gear) && opening.gear.some(piece =>
+    piece.instanceId === gear.instanceId && piece.itemId === gear.itemId && piece.rarity === gear.rarity);
 }

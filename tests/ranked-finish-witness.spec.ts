@@ -394,3 +394,7 @@ for (const board of [rankedDungeonV2, productionFeatBoard]) test(board === ranke
 test('ranked shop reconciles a lost response with the owner profile across reload', async ({ page, baseURL, isMobile }) => {
   await rankedShopJourney(page, new URL(baseURL!).origin, isMobile);
 });
+
+test('ranked profile preserves issued gear and account exchanges after reload', async ({ page, baseURL, isMobile }) => {
+  await rankedShopJourney(page, new URL(baseURL!).origin, isMobile, true);
+});
