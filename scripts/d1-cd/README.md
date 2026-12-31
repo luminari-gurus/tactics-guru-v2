@@ -25,7 +25,7 @@ build run separately.
 ## What the receipt proves
 
 The local command builds clean HEAD. Omit `--package` for the original
-Rolldown 1.2.15 probe using only the root install. The managed job adds
+Rolldown 1.2.19 probe using only the root install. The managed job adds
 `--ci` for the main-only detector. Only a build packages the actual candidate.
 Both paths probe the same single standings module under Node for closed reads
 (503) and absent health (404). Neither proves hosted health.
