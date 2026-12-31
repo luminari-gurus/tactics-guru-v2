@@ -97,7 +97,13 @@ test('dungeon startup evidence retains failed boundaries with bounded private da
         assert.equal(evidence.events.length,128,'noisy errors must remain bounded');
         assert.ok(evidence.dropped.events>0);
         assert.deepEqual(evidence.events.filter(e=>e.kind==='navigation').map(e=>e.route),['dungeon','dungeon']);
-        assert.ok(evidence.events.some(e=>e.kind==='requestfailed'&&e.type==='script'&&e.path==='/assets/index-12345678.js'));
+        assert.deepEqual(evidence.events.filter(e=>e.kind==='navigation').map(e=>e.sequence),[1,2]);
+        // Both documents load the same stylesheet. Its request events have
+        // rolled out of the window, but the two failures remain attributable.
+        const failures=evidence.events.filter(e=>e.kind==='requestfailed');
+        assert.deepEqual(failures.filter(e=>e.path==='/assets/style-12345678.css')
+          .map(e=>e.startedAfterNavigation).sort(),[1,2]);
+        assert.ok(failures.some(e=>e.type==='script'&&e.path==='/assets/index-12345678.js'&&e.startedAfterNavigation===2));
         assert.ok(evidence.events.some(e=>e.kind==='console-error'&&e.error==='WebKit encountered an internal error'));
         assert.ok(evidence.events.some(e=>e.kind==='pageerror'&&e.error==='glTexture'));
         assert.equal(evidence.browser.navigation.type,'reload');
