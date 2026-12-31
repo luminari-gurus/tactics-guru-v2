@@ -1,4 +1,5 @@
 import type Phaser from 'phaser';
+import { paint } from './skySignals';
 import type { BattleEvent } from '../domain/types';
 
 type DoorMarkRole='departure'|'arrival';
@@ -10,7 +11,7 @@ export function dimensionDoorMarks(events:readonly BattleEvent[]) {
 }
 
 export function drawDimensionDoorMark(graphics:Phaser.GameObjects.Graphics,role:DoorMarkRole) {
-  for (const [width,color] of [[5,0x241733],[2,0xe8ccff]] as const) {
+  for (const [width,color] of [[5,paint.ink],[2,paint.oyster]] as const) {
     graphics.lineStyle(width,color).strokeEllipse(0,0,34,16);
     // Hollow departure, nested arrival. These read without color or motion.
     if (role==='arrival') graphics.strokeEllipse(0,0,24,10);

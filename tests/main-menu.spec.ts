@@ -988,6 +988,7 @@ test('main menu: Bestiary practice returns to the discovered formation without t
   await page.screenshot({path:info.outputPath('bestiary.png')});
   await activate(fight);
   await expect(game).toHaveAttribute('data-phase', 'player');
+  await expect(page.locator('#battle-weather')).toHaveCount(1);
   const first = (await readSession(page)).state;
   expect(first.units.filter(unit=>unit.side==='enemy').map(unit=>unit.defId)).toEqual(['hobgoblin_warrior','hobgoblin_warrior']);
   await page.screenshot({path:info.outputPath('practice.png')});
@@ -996,6 +997,7 @@ test('main menu: Bestiary practice returns to the discovered formation without t
   await page.reload();
   await expect(game).toHaveAttribute('data-phase', 'player');
   expect((await readSession(page)).state).toEqual(first);
+  await expect(page.locator('#battle-weather')).toHaveCount(1);
   expect(await stored()).toEqual(before);
   await activate(back);
   await expect(fight).toBeFocused();

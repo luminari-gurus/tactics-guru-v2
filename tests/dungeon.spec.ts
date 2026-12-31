@@ -46,6 +46,47 @@ const savedFirstFloorTest = test.extend({ pinDungeonSeed: savedFirstFloorSeed - 
 async function snapshot(page:Page):Promise<DungeonState>{return JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);}
 const boardReport=async(page:Page)=>JSON.parse((await page.locator('#game').getAttribute('data-battle-report'))!);
 
+// Real floor-one encounters cover the current regional catalog. Keep the
+// geometry checks on desktop, where the full wheel range is available.
+for (const [seed, region] of [
+  [0,'graveyard'], [1,'underdeep-caverns'], [2,'quarry'], [5,'grassland'], [8,'storm-coast'],
+  [10,'wetlands'], [16,'shattered-citadel'], [18,'desert'], [21,'winter-tundra'],
+  [25,'ember-wastes'], [28,'forest'],
+] as const) test(`Regional horizon · ${region}`, { tag:'@desktop-keyboard' }, async ({ page }, info) => {
+  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('horizon',seed,CURRENT_DUNGEON_ENCOUNTER_POLICY),0)));
+  expect(entry.battlefield).toMatchObject({kind:'generated', biome:region});
+  const painting = region === 'forest' ? 'valley' : region;
+  const loaded = page.waitForResponse(r => r.ok() && r.url().includes('/' + painting + '-') && r.url().endsWith('.webp'));
+  await openSavedDungeon(page,entry);
+  await loaded;
+  await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
+  const initial = await boardReport(page);
+  const weather = page.locator('#battle-weather');
+  await expect(weather).toHaveAttribute('aria-pressed','true');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(weather).toBeDisabled();
+  await expect(weather).toHaveAttribute('aria-pressed','false');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await expect(weather).toBeEnabled();
+  expect(initial.surfaceCornerError).toBeLessThan(.01);
+  expect(await page.evaluate(() => performance.getEntriesByType('resource').some(r => /\/arch(-[\w-]+)?\.webp/.test(r.name)))).toBe(false);
+  // Optional decodes arrive independently. Retain one screenshot at fit
+  // after the board has had a rendering turn for each requested layer.
+  await page.evaluate(async () => {
+    for (let frame=0; frame<8; frame++) await new Promise(requestAnimationFrame);
+  });
+  await page.screenshot({path:info.outputPath(region + '.png')});
+  const {x,y,width,height} = initial.region;
+  await page.mouse.move(x + width/2,y + height/2);
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0,-100);
+  await expect.poll(async () => (await boardReport(page)).transform.scale / initial.transform.scale).toBeCloseTo(4);
+  const zoomed = await boardReport(page);
+  expect(zoomed.tiles).toEqual(initial.tiles);
+  expect(zoomed.reachable).toEqual(initial.reachable);
+  expect(zoomed.commandCount).toEqual(initial.commandCount);
+  expect(zoomed.surfaceCornerError).toBeLessThan(.01);
+});
+
 test('Sky Below keeps a raised destination playable across zoom and lost artwork', async ({page, hasTouch}) => {
   const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
   expect(entry.activeBattle?.mapId).toBe('map:forest_ruins');
@@ -1261,7 +1302,7 @@ test('desert landmarks cover their grid outlines and sandstone stays opaque besi
  await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(entry, battle.state)));
  const game = page.locator('#game');
  await expect(game).toHaveAttribute('data-phase', 'player');
- await expect(page.locator('#battle-weather')).toHaveCount(0);
+ await expect(page.locator('#battle-weather')).toContainText('Sand drift');
  await expect(page.locator('#battle-board-caption')).toContainText('Corners');
  await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource')
    .some(r => /\/desert(-[\w-]+)?\.webp/.test(r.name)))).toBe(true);
