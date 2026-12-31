@@ -63,6 +63,14 @@ function preparationError(replay, attempt, owner) {
 
 export function accountWorker(verifySession, admissions = 'closed', generate) {
   if (typeof verifySession !== 'function') return publicWorker;
+  return accountRoutes(request => {
+    const token = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
+    return token ? verifySession(token) : undefined;
+  }, admissions, generate);
+}
+
+// Trusted server composition only. Each transport verifies its own credentials.
+export function accountRoutes(resolveSession, admissions = 'closed', generate) {
   return { async fetch(request, env) {
     const url = new URL(request.url);
     const attempt = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})(\/finish)?$/.exec(url.pathname);
@@ -102,9 +110,7 @@ export function accountWorker(verifySession, admissions = 'closed', generate) {
       return fail(405, 'methodNotAllowed');
     }
     try {
-      const token = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
-      if (!token) return unauthorized();
-      const session = await verifySession(token);
+      const session = await resolveSession(request);
       if (!validSession(session)) return unauthorized();
       const db = env.DB;
       const sessionPath = url.pathname.endsWith('/session');
