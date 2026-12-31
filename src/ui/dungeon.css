@@ -101,10 +101,45 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
 .dungeon-secondary summary { padding: 10px 14px; }
 .dungeon-secondary details[open] { padding: 0 14px 12px; }
 .dungeon-secondary details[open] summary { margin-inline: -14px; }
-.dungeon-secondary .dungeon-item { margin: 10px 0; }
-.dungeon-item > p:first-child { margin: 0 0 6px; font: 400 1.1rem/1.2 var(--title); }
-#dungeon-screen .dungeon-rewards { padding: 14px 16px 10px; }
-.dungeon-rewards > .routed { font-size: 1.4rem; }
+.dungeon-secondary .dungeon-item { margin: 10px 0; border-inline-start: 2px solid var(--rule); }
+.dungeon-item[data-stash-id] { border-inline-start-color: var(--lichen); }
+.dungeon-item > strong { display: block; color: var(--lichen); margin-bottom: 6px; }
+.dungeon-item p { color: var(--silver); }
+#dungeon-screen .dungeon-item select { width: min(15rem, 100%); margin-right: 0; }
+.dungeon-rewards .reward-option {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  padding-block: 4px;
+  border-bottom: 1px solid #c3cbc242;
+}
+.reward-option p { flex: 1 1 13rem; margin: 0 0 4px; color: var(--silver); overflow-wrap: anywhere; }
+#dungeon-screen .reward-option button { flex: 0 1 16rem; padding-inline-start: 36px; text-align: left; margin-inline-end: 0; }
+#dungeon-screen .reward-option button:enabled:is(:hover,:focus-visible) {
+  background: var(--fold) 8px center / 20px no-repeat var(--shadow);
+  color: var(--oyster);
+}
+.dungeon-item > p:first-child { color: var(--oyster); margin: 0 0 6px; font: 400 1.1rem/1.2 var(--title); }
+#dungeon-screen .dungeon-rewards {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 10px 14px;
+}
+.dungeon-rewards > .routed { flex-basis: 100%; font-size: 1.4rem; margin-bottom: 0; padding-bottom: 6px; }
+.dungeon-rewards > .reward-option { flex: 1 1 16rem; min-width: 0; }
+#dungeon-screen .dungeon-rewards button { margin: 0; }
+.dungeon-rewards > .notice { flex: 1 1 18rem; padding: 4px 10px; margin: 0; font-size: .9rem; }
+@media (orientation: landscape) and (max-height: 480px) {
+  #dungeon-screen .dungeon-rewards { margin: 8px 0; gap: 4px 8px; font-size: .9rem; }
+  .dungeon-rewards > .notice { flex-basis: 14rem; }
+  #dungeon-screen .dungeon-rewards button { padding-inline: 10px; }
+  #dungeon-screen .reward-option button { flex: 1 1 100%; padding-inline: 10px; }
+  #dungeon-screen .reward-option button:enabled:is(:hover,:focus-visible) { background-image: none; }
+  .reward-option p { font-size: .9rem; margin-block: 2px; }
+}
 .dungeon-secondary details p { margin: 8px 0; }
 /* Leave room for a 36-column floor, its edge controls, and the party column. */
 @container (min-width: 956px) {
@@ -119,6 +154,7 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
   #dungeon-screen .dungeon-header h1 { font-size: 1.2rem; }
   #dungeon-screen .dungeon-header .dungeon-status { margin: 6px 0; padding: 6px 8px; font-size: .8rem; }
   #dungeon-screen .dungeon-header > p:not(.dungeon-status) { margin: 4px 0; font-size: .8rem; }
+  #dungeon-screen .dungeon-hero button { font-size: .875rem; padding-inline: 0; }
   /* Floor and biome are already named in the header. */
   #dungeon-screen .dungeon-play > section > h2 { display: none; }
   @container (520px <= width < 956px) {

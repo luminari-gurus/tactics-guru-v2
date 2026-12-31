@@ -1,6 +1,11 @@
 #run-screen { position:fixed; inset:0; z-index:2; overflow:auto; padding-bottom:env(safe-area-inset-bottom); }
 #run-screen[hidden] { display:none; }
 #run-screen .run-items { margin-inline:auto; }
+#run-screen > div:not(.run-items) > h1 { max-width:900px; margin:clamp(1rem,9svh,5rem) auto .5rem; padding-inline:16px; box-sizing:border-box; font-size:clamp(1.6rem,5vw,2.5rem); }
+#run-screen #run-start, #run-screen #run-start-encounter {
+  font:1.25rem var(--title); color:var(--oyster); padding-inline-start:44px;
+  background:var(--fold) 10px center / 25px no-repeat var(--raised);
+}
 .run-actions { max-width:900px; margin:auto; padding:12px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left)); display:flex; flex-wrap:wrap; gap:14px 12px; box-sizing:border-box; }
 .run-entry-link { display:inline-flex; align-items:center; justify-content:center; min-height:44px; min-width:44px; padding:10px 12px; box-sizing:border-box; touch-action:manipulation; }
 #run-progress { font-size:14px; margin:0 0 8px; }
