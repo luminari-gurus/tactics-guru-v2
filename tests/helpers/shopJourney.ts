@@ -11,11 +11,14 @@ import { createProfileShopStore, pinShopOpening } from '../../src/server/leaderb
 import { encodeAccountInventory } from '../../src/domain/accountInventory';
 import { ACCOUNT_INVENTORY_KEYS } from '../../src/persistence/accountStorage';
 import { freshRankedDungeon } from '../../src/domain/dungeon';
-import { rankedDungeonV4 } from '../../src/domain/rankedDungeonVersions';
+import { rankedDungeonV4, rankedDungeonV5 } from '../../src/domain/rankedDungeonVersions';
 import { digest } from '../../src/persistence/rankedDungeonCapture';
-import { expectDungeonResumed, openSavedDungeon, walkDungeon } from './dungeonTraversal';
+import { dungeonSnapshot, expectDungeonResumed, openDungeonInventory, openSavedDungeon, walkDungeon } from './dungeonTraversal';
 
-export async function rankedShopJourney(page: Page, origin: string, touch: boolean) {
+export async function rankedShopJourney(page: Page, origin: string, touch: boolean, profile = false, pickup = false) {
+  const seed = pickup ? 57 : 7;
+  const board = profile ? rankedDungeonV5 : rankedDungeonV4;
+  const gear = { instanceId: 'earlier:reward:2', itemId: 'item:warding_charm', rarity: 'epic' } as const;
   const directory = mkdtempSync(join(tmpdir(), 'shop-journey-'));
   const path = join(directory, 'shop.sqlite');
   const store = new LeaderboardStore(path, createProfileShopStore);
@@ -29,13 +32,14 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
   const stashKey = ACCOUNT_INVENTORY_KEYS.primary;
   try {
     store.setAlias(owner, 'Iris', 'iris');
-    store.publishRuleset({ ...rankedDungeonV4, opensAt: now - 1000, closesAt: now + 60_000, finishBy: now + 90_000 });
+    store.publishRuleset({ ...board, opensAt: now - 1000, closesAt: now + 60_000, finishBy: now + 90_000 });
     const db = new DatabaseSync(path);
     try {
-      const inventory = encodeAccountInventory({ materials: [{ materialId: 'material:arcane-dust', quantity: 2 }], dungeons: [] });
+      const inventory = encodeAccountInventory({ materials: [{ materialId: 'material:arcane-dust', quantity: 2 }], dungeons: [],
+        ...(profile && { gear: [gear], progress: { xp: 19, recipes: ['recipe:revive-kit'] } }) });
       db.prepare('INSERT INTO profile_inventories VALUES (?, ?)').run(owner, inventory);
       transaction(db, () => {
-        db.prepare("INSERT INTO ranked_attempts VALUES (?, ?, 'fixture', ?, 7, 'open', ?, 'Iris')").run(runId, owner, rankedDungeonV4.id, now);
+        db.prepare("INSERT INTO ranked_attempts VALUES (?, ?, 'fixture', ?, ?, 'open', ?, 'Iris')").run(runId, owner, board.id, seed, now);
         pinShopOpening(db, runId);
       });
     } finally { db.close(); }
@@ -44,6 +48,8 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
     const address = service.address();
     if (!address || typeof address === 'string') throw Error('Expected a loopback port');
     let loseReply = true;
+    let confirmLoss!: () => void;
+    const lost = new Promise<void>(resolve => { confirmLoss = resolve; });
     await page.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url());
       if (url.origin === origin) return route.continue();
@@ -52,11 +58,12 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       if (url.pathname.endsWith('/shop') && request.method() === 'POST' && loseReply) {
         expect(response.status()).toBe(200);
         loseReply = false;
+        confirmLoss();
         return route.abort();
       }
       return route.fulfill({ response });
     });
-    const state = freshRankedDungeon(runId, 7, rankedDungeonV4);
+    const state = freshRankedDungeon(runId, seed, board);
     const journal = JSON.stringify({ admission: store.getAttempt(owner, runId), head: { digest: digest(state), through: 0 }, chunks: [] });
     await page.addInitScript(({ owner, namespace, runId, journal, stashKey }) => {
       if (sessionStorage.getItem('market-seeded')) return;
@@ -72,6 +79,49 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       if (touch) await button.tap();
       else await button.click();
     };
+    if (pickup) {
+      await walkDungeon(page, 35, touch ? 'touch' : 'keyboard');
+      await lost;
+      await expect(page.locator('.dungeon-loot-status')).toContainText('Could not confirm profile materials');
+      // Model another tab signing out before the lost confirmation can be recovered.
+      // An empty guest inventory could accept the entire pile a second time.
+      const changeOwner = (signedIn: boolean) => page.evaluate(({ namespace, owner, signedIn, stashKey }) =>
+        new Promise<void>((resolve, reject) => {
+          if (!signedIn) localStorage.removeItem(stashKey);
+          const open = indexedDB.open('tactics-guru:accounts', 1);
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result, tx = db.transaction('sessions', 'readwrite');
+            tx.oncomplete = () => { db.close(); resolve(); };
+            tx.onabort = () => { db.close(); reject(tx.error); };
+            tx.objectStore('sessions').put(JSON.stringify(signedIn ?
+              { token: 'fixture.session.token', owner, expiresAt: Date.now() + 120_000 } : null), namespace);
+          };
+        }), { namespace, owner, signedIn, stashKey });
+      await changeOwner(false);
+      await page.reload();
+      await expectDungeonResumed(page);
+      await expect(page.locator('.dungeon-loot-status')).toContainText('Sign in as the dungeon owner');
+      expect((await dungeonSnapshot(page)).floors[0].nodes![0].materials[0].remaining).toBeGreaterThan(0);
+      expect(await page.evaluate(key => localStorage.getItem(key), stashKey)).toBeNull();
+      await changeOwner(true);
+      await page.reload();
+      await expectDungeonResumed(page);
+      await expect.poll(async () => (await dungeonSnapshot(page)).floors[0].nodes![0].materials[0].remaining).toBe(0);
+      const recovered = store.shops!.forSession(session, runId).recover()!;
+      expect(recovered.commands.map(c => c.type)).toEqual(['walk', 'gather']);
+      expect(recovered.balance.materials).toContainEqual({ materialId: 'material:wetlands-leech-oil', quantity: 1 });
+      expect(await page.evaluate(key => localStorage.getItem(key), stashKey)).toBeNull();
+      return;
+    }
+    if (profile) {
+      await openDungeonInventory(page);
+      await press('Take Warding Charm from stash');
+      await expect.poll(async () => (await dungeonSnapshot(page)).ownership.equipment).toEqual([gear]);
+      await page.reload();
+      await expectDungeonResumed(page);
+      expect((await dungeonSnapshot(page)).ownership.equipment).toEqual([gear]);
+    }
     await walkDungeon(page, 62, touch ? 'touch' : 'keyboard');
     await press('Trade at shop');
     await expect(page.getByRole('dialog')).toContainText('0 silver');
@@ -87,7 +137,7 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
     await expect(page.getByRole('dialog')).toContainText('8 silver · 0 / 99 owned');
     await press('Close');
     expect(await page.evaluate(key => localStorage.getItem(key), stashKey)).toBe('untouched-signed-out-inventory');
-    expect(store.shops!.forSession(session, runId).recover()!.commands.map(c => c.type)).toEqual(['walk', 'trade', 'trade']);
+    expect(store.shops!.forSession(session, runId).recover()!.commands.map(c => c.type)).toEqual([...(profile ? ['item'] : []), 'walk', 'trade', 'trade']);
   } finally {
     service.closeAllConnections();
     if (service.listening) await new Promise(resolve => service.close(resolve));

@@ -1,4 +1,6 @@
-import type { ShopBalance } from './rankedShop';
+import { rankedDungeonV5 } from './rankedDungeonVersions.ts';
+import { GEAR_RARITY_VERSION } from '../content/gearRarity.ts';
+import type { ShopBalance, ProfileOpening } from './shopBalance';
 import type { DungeonState } from './dungeon';
 import type { DungeonEncounterPolicy } from './dungeonEncounters';
 import { dungeonProgressStats } from './runStats.ts';
@@ -26,9 +28,11 @@ export interface RankedDungeonRuleset {
 }
 
 /** The dungeon's rule flags are exactly those its ranked ruleset pins. */
-export function matchesRankedRuleset(state: Pick<DungeonState, 'encounterPolicy' | 'materialLoot' | 'gathering' | 'victoryRecovery' | 'gearRarity'>,
-  ruleset: Omit<RankedDungeonRuleset, 'id'>): boolean {
-  return state.victoryRecovery === undefined && state.gearRarity === undefined &&
+export function matchesRankedRuleset(state: Pick<DungeonState, 'encounterPolicy' | 'materialLoot' | 'gathering' | 'victoryRecovery' | 'gearRarity' | 'profileStash'>,
+  ruleset: Omit<RankedDungeonRuleset, 'id'> & { id?: string }): boolean {
+  const profile = ruleset.id === rankedDungeonV5.id;
+  return state.victoryRecovery === undefined && state.gearRarity === (profile ? GEAR_RARITY_VERSION : undefined) &&
+    state.profileStash === (profile ? rankedDungeonV5.id : undefined) &&
     state.encounterPolicy === ruleset.encounterPolicy && state.materialLoot === (ruleset.materialLoot ?? undefined) &&
     state.gathering === (ruleset.gathering ?? undefined);
 }
@@ -36,7 +40,7 @@ export function matchesRankedRuleset(state: Pick<DungeonState, 'encounterPolicy'
 /** An issued attempt binds a fresh dungeon identity for its whole lifetime. */
 export interface RankedDungeonAttempt {
   /** Immutable from the issuing profile. Present only on the material shop board. */
-  readonly shopOpening?: ShopBalance;
+  readonly shopOpening?: ShopBalance | ProfileOpening;
   readonly playerId: string;
   readonly runId: string;
   readonly seed: number;

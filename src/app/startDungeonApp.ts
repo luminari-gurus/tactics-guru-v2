@@ -319,7 +319,8 @@ function render(){
  }else {
   renderDungeon(screen,state,session,dialogs,{
    start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined,
-   materials:ordinary?openMaterials:undefined,shop:ordinary&&(!signedIn()||session.hasRankedShop)?openShop:undefined,stash,
+   materials:ordinary?openMaterials:undefined,shop:ordinary&&(!signedIn()||session.hasRankedShop)?openShop:undefined,
+   stash:state.profileStash ? session.rankedStash ?? [] : stash,
   },cache,mapView,explorationTools,session.hasRankedFeats ? featPicker : undefined);
   if(loadError){
    const error=el('p',storage?'Could not load the encounter. Reload the page to try again, or open Save recovery.':'Could not load the encounter. Reload the page to try again, or start a new dungeon.');

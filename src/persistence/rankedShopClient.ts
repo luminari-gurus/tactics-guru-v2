@@ -1,6 +1,8 @@
+import { dungeonMaterialSourcesHere, type DungeonState } from '../domain/dungeon';
+import { planRankedPickup } from '../domain/rankedShop';
 import { canonical } from '../domain/contentIdentity';
 import { isRankedDungeonAdmission, rankedInputLimits, type RankedDungeonAdmission } from '../domain/rankedDungeonAdmission';
-import { rankedDungeonV4 } from '../domain/rankedDungeonVersions';
+import { rankedShopRuleset } from '../domain/rankedDungeonVersions';
 import { readShopBalance } from '../domain/shopBalance';
 import { tradeMaterial, type MaterialTrade, type TradeResult } from '../domain/materialTrade';
 import { isDenseArray, isPlainRecord } from '../domain/validation';
@@ -11,13 +13,13 @@ export type ShopTransport = (owner: string, runId: string, proposal?: string) =>
 /** The server alone journals account changes. Recover them before the next exchange
  * or finish, including a commit whose reply was lost. A different walk cannot be spliced in. */
 function restore(admission: RankedDungeonAdmission, local: readonly CapturedInput[], data: unknown) {
-  if (admission.rulesetId !== rankedDungeonV4.id || !isPlainRecord(data) ||
+  if (!rankedShopRuleset(admission.rulesetId) || !isPlainRecord(data) ||
       !isRankedDungeonAdmission(data.admission, admission.playerId) || canonical(data.admission) !== canonical(admission) ||
       !isDenseArray(data.commands, rankedInputLimits.inputs) || !data.commands.every(isPlainRecord)) return null;
   const balance = readShopBalance(data.balance);
   if (!balance) return null;
   const prefix = data.commands as unknown as CapturedInput[];
-  const actions = prefix.filter(command => command.type !== 'trade');
+  const actions = prefix.filter(command => command.type !== 'trade' && command.type !== 'gather');
   if (canonical(actions) !== canonical(local.slice(0, actions.length))) return null;
   const inputs = [...prefix, ...local.slice(actions.length)];
   return { balance, inputs };
@@ -35,6 +37,26 @@ export function rankedShopVisit(admission: RankedDungeonAdmission, local: readon
     async load() {
       const ledger = await fetch();
       return ledger ? { ...ledger.balance, dungeons: [] } : null;
+    },
+    async collect(world: DungeonState) {
+      const ledger = await fetch();
+      if (!ledger || !world.profileStash) return null;
+      // The service may have committed while the browser lost the reply or
+      // failed its primary write. Settle the matching prior source just once.
+      const sources = dungeonMaterialSourcesHere(world);
+      const recovered = ledger.inputs.flatMap(input => input.type === 'gather' ? input.claims : [])
+        .filter(claim => sources.some(source => source.id === claim.lootId && canonical(source.materials) === canonical(claim.before)));
+      if (recovered.length) return { claims: recovered, accepted: [], refused: [], recovered: true };
+      const plan = planRankedPickup(world, ledger.balance);
+      if (!plan || !owns()) return null;
+      if (plan.accepted.length) {
+        const text = rankedShopRequest(admission, ledger.inputs, plan.action);
+        if (!text) return null;
+        const result = await request(playerId, runId, text);
+        if (!owns() || !isPlainRecord(result) || result.ok !== true ||
+            canonical(readShopBalance(result.balance)) !== canonical(plan.after)) return null;
+      }
+      return { claims: plan.action.claims, accepted: plan.accepted, refused: plan.refused, recovered: false };
     },
     async exchange(quote: MaterialTrade): Promise<TradeResult | { ok: false; reason: 'uncertain' }> {
       try {
@@ -58,7 +80,7 @@ export function rankedShopVisit(admission: RankedDungeonAdmission, local: readon
  * the device's saved replay. Poll a previously submitted receipt separately. */
 export function reconcileShopFinish(admission: RankedDungeonAdmission, replay: string, data: unknown) {
   const parsed: unknown = JSON.parse(replay);
-  if (!isPlainRecord(parsed) || parsed.runId !== admission.runId || parsed.rulesetId !== rankedDungeonV4.id ||
+  if (!isPlainRecord(parsed) || parsed.runId !== admission.runId || parsed.rulesetId !== admission.rulesetId ||
       !isDenseArray(parsed.inputs, rankedInputLimits.inputs)) return null;
   const local: CapturedInput[] = [];
   for (const group of parsed.inputs) {
