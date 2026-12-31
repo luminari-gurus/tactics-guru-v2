@@ -4,6 +4,10 @@
 
 ## Current checkpoint
 
+### 3.1 · Projected edges and surfaces
+
+[Eleven edge treatments](evidence/replacement/stone.webp) and [the bridge](evidence/replacement/bridge.webp) at `a91ce37c`. After reviewing them I restored Grassland's path and kept ash visibly different from rubble in [these two maps](evidence/replacement/grassash.webp) at `6e5673c2`. Both type scopes, 29 Chromium and 26 WebKit cases passed. Both corrected maps passed again in both engines. [Offline export](art-notes.md#cut-stone) replaces the two live arch canvases. Only one optional upload runs per frame. [Opening movement measurements](evidence/ordinary/README.md#isolate-the-first-move) include a remaining local miss and the full #1079 preview results. Regional air, ability effects and final measurements follow.
+
 ### 3.1 · Horizons and cliff colours
 
 [All eleven real generated maps](evidence/replacement/horizons.webp) on `00e44b25`. Current first-floor seeds are in [the browser cases](../../../tests/dungeon.spec.ts). The actual battlefield descriptor selects the painting. The two older authored boards share the forest and citadel views. [Source record](art-notes.md#regional-landscapes). Chromium and WebKit desktop each exercised the eleven generated encounters, checking the regional request, absence of misplaced arches, reachability, command count and corner projection through 4× zoom. Both type scopes and 16 focused units passed. This increment covers the distant plane. The generated edges, ground and regional motion still need work, particularly the bright blue water and flat board edges.
