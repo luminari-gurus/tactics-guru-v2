@@ -402,3 +402,7 @@ test('ranked profile preserves issued gear and account exchanges after reload', 
 test('ranked materials recover a verified gathering grant after a lost response', async ({ page, baseURL, isMobile }) => {
   await rankedShopJourney(page, new URL(baseURL!).origin, isMobile, true, true);
 });
+
+test('ranked materials recover one unit at 98 of 99 and preserve the surplus after sign-out', async ({ page, baseURL, isMobile }) => {
+  await rankedShopJourney(page, new URL(baseURL!).origin, isMobile, true, 'partial');
+});

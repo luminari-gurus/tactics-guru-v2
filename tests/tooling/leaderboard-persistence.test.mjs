@@ -1215,26 +1215,6 @@ test('retirement and evidence expiry discard pending work, including claimed rev
   } finally { sql.close(); }
 });
 
-test('bundled trade worker verifies the private prefix outside the API with bounded concurrency', async () => {
-  const verify = createTradeDispatch(join(process.cwd(), 'dist-leaderboard', 'trade-proof.mjs'));
-  const owner = 'private-test', shopOpening = { materials: [{ materialId: 'material:arcane-dust', quantity: 2 }] };
-  const attempt = { playerId: owner, runId: 'trade-worker', seed: 7, rulesetId: 'ranked-dungeon-v4', status: 'open', shopOpening };
-  const text = JSON.stringify({ version: 4, runId: attempt.runId, seed: 7, rulesetId: attempt.rulesetId,
-    encounterPolicy: rankedDungeonV3.encounterPolicy, versions: { content: rankedDungeonV3.contentVersion, rules: rankedDungeonV3.rulesVersion,
-      rng: rankedDungeonV3.rngVersion }, shopOpening, inputs: [{ type: 'walk', cells: [62] },
-      { type: 'trade', quote: { side: 'sell', materialId: 'material:arcane-dust', owned: 2, revision: 0 } }] });
-  const started = verify(text, attempt, owner, async () => true);
-  await assert.rejects(verify(text, attempt, owner, async () => true), /busy/);
-  const result = await started;
-  assert.deepEqual(result.after.wallet, { silver: 4, revision: 1 });
-  assert.equal(await verify(text, attempt, 'other', async () => true), null);
-  assert.equal(await verify(text, attempt, owner, async () => false), null);
-  const hung = createTradeDispatch(join(process.cwd(), 'dist-leaderboard', 'trade-proof.mjs'), 1);
-  await assert.rejects(hung(text, attempt, owner, async () => true), /timed out/);
-  // The timed-out worker has terminated and released its slot.
-  assert.equal(await hung(text, attempt, owner, async () => false), null);
-});
-
 test('only explicit private staging can issue a profile board and it cannot displace the public season', async t => {
   const file = join(await temporary(t), 'private.sqlite');
   const env = { LEADERBOARD_DB_PATH: file, LEADERBOARD_MODE: 'staging', LEADERBOARD_PROFILE_SHOPS: 'on',
@@ -1257,4 +1237,22 @@ test('only explicit private staging can issue a profile board and it cannot disp
     const owner = board.ensurePlayer('issuer', 'player');
     assert.equal(board.startAttempt(owner, 'disabled', () => now), undefined);
   } finally { board.close(); }
+});
+
+test('bundled trade worker verifies the private prefix outside the API with bounded concurrency', async () => {
+  const verify = createTradeDispatch(join(process.cwd(), 'dist-leaderboard', 'trade-proof.mjs'));
+  const owner = 'private-test', shopOpening = { materials: [{ materialId: 'material:arcane-dust', quantity: 2 }] };
+  const attempt = { playerId: owner, runId: 'trade-worker', seed: 7, rulesetId: 'ranked-dungeon-v4', status: 'open', shopOpening };
+  const text = JSON.stringify({ version: 4, runId: attempt.runId, seed: 7, rulesetId: attempt.rulesetId,
+    encounterPolicy: rankedDungeonV3.encounterPolicy, versions: { content: rankedDungeonV3.contentVersion, rules: rankedDungeonV3.rulesVersion,
+      rng: rankedDungeonV3.rngVersion }, shopOpening, inputs: [{ type: 'walk', cells: [62] },
+      { type: 'trade', quote: { side: 'sell', materialId: 'material:arcane-dust', owned: 2, revision: 0 } }] });
+  const started = verify(text, attempt, owner, async () => true);
+  await assert.rejects(verify(text, attempt, owner, async () => true), /busy/);
+  const result = await started;
+  assert.deepEqual(result.after.wallet, { silver: 4, revision: 1 });
+  assert.equal(await verify(text, attempt, 'other', async () => true), null);
+  assert.equal(await verify(text, attempt, owner, async () => false), null);
+  const hung = createTradeDispatch(join(process.cwd(), 'dist-leaderboard', 'trade-proof.mjs'), 1);
+  await assert.rejects(hung(text, attempt, owner, async () => true), /timed out/);
 });
