@@ -24,6 +24,8 @@ import { readCombatPacePreference } from '../ui/combatPacePreference';
 import { displayName } from '../ui/hud';
 import { drawDesertLandmark } from './desertLandmark';
 import { tintedTerrainSurface } from './terrainSurface';
+import { mountLandscape, shadeLedge, studyRegion } from './skyBelow';
+import { drawSide, drawStudyMark, paint, rangerDraw, studyHealth } from './skySignals';
 
 const REACHABLE_COLOR = 0x46d7c7;
 const ACTIVE_COLOR = 0xffd36a;
@@ -54,6 +56,8 @@ type FeedbackLabel = {
 /** Draws snapshots and sends selection intent; combat state belongs to BattleScene. */
 export class BoardRenderer {
   private readonly root: Phaser.GameObjects.Container;
+  readonly study;
+  readonly landscape?: ReturnType<typeof mountLandscape>;
   private readonly board;
   /** Drawn, pickable tiles: `void` cells exist for the rules but are open air. */
   private readonly solidTiles;
@@ -111,7 +115,9 @@ export class BoardRenderer {
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   /** Absolute offsets from the authoritative tile anchor never accumulate across refreshes. */
-  private readonly updateBob = (_time: number, delta: number): void => {
+  private readonly updateIdle = (_time: number, delta: number): void => {
+    this.landscape?.weather?.update(_time, this.view, this.idle && !this.animatedSnapshot,
+      this.targets.length > 0 || !!this.hoverPreview || !!this.selected);
     if (this.bobId === null) return;
     this.bobElapsed = (this.bobElapsed + delta) % BOB_CYCLE_MS;
     this.bobOffset = -BOB_HEIGHT * (1 - Math.cos(2 * Math.PI * this.bobElapsed / BOB_CYCLE_MS)) / 2;
@@ -133,6 +139,7 @@ export class BoardRenderer {
     game.dataset.battleReport = JSON.stringify(report);
   };
   private readonly motionChanged = (): void => {
+    this.landscape?.weather?.reset();
     this.syncBob();
     this.publish();
   };
@@ -146,7 +153,7 @@ export class BoardRenderer {
     const snapshot = this.snapshot;
     const activeId = snapshot?.initiative[snapshot.activeIndex];
     const active = snapshot?.units.find(unit => unit.id === activeId);
-    const next = this.idle && !this.animatedSnapshot && !this.reducedMotion.matches
+    const next = !this.study && this.idle && !this.animatedSnapshot && !this.reducedMotion.matches
       && snapshot?.outcome === 'ongoing' && active && active.hp > 0 ? active.id : null;
     if (next !== this.bobId) {
       if (this.bobId !== null) {
@@ -178,8 +185,11 @@ export class BoardRenderer {
     this.solidTiles = this.board.tiles.filter(tile => tile.terrain !== 'void');
     this.byCell = new Map(this.board.tiles.map(tile => [cellKey(tile), tile]));
     this.root = scene.add.container();
-    const colors = style?.columnColors ?? DEFAULT_COLUMN_COLORS;
-    const columnPrefix = style?.columnColors ? `column-${style.id}` : 'column';
+    this.study = studyRegion(mapId);
+    const colors = this.study === 'valley' ? {left:0x908470,right:0x5e5548,top:0x777049}
+      : this.study === 'desert' ? {left:0xab7145,right:0x845035,top:0xd8ab76}
+      : style?.columnColors ?? DEFAULT_COLUMN_COLORS;
+    const columnPrefix = this.study ?? (style?.columnColors ? `column-${style.id}` : 'column');
     for (const tile of orderTiles(this.board.tiles)) {
       const point = projectTile(tile);
       if (tile.terrain === 'void') {
@@ -197,6 +207,10 @@ export class BoardRenderer {
         graphics.translateCanvas(0, tile.elevation * ELEVATION_STEP);
         for (const [points,color] of [[local.left,colors.left],[local.right,colors.right],[local.top,colors.top]] as const)
           graphics.fillStyle(color).fillPoints(points.map(p=>new Phaser.Math.Vector2(p.x,p.y)),true);
+        if (this.study) {
+          shadeLedge(graphics, local.left, tile.elevation);
+          shadeLedge(graphics, local.right, tile.elevation);
+        }
       });
       const column = scene.add.image(point.x + columnBounds.left, point.y + columnBounds.top, columnKey)
         .setOrigin(0).setDisplaySize(TILE_WIDTH, columnBounds.bottom - columnBounds.top).setDepth(tile.depth);
@@ -228,7 +242,9 @@ export class BoardRenderer {
       }
       if (tile.terrain === 'forest') {
         const trunk = scene.add.graphics().setDepth(tile.depth + OCCUPANT_LAYER);
-        trunk.fillStyle(0x63452d).fillRect(point.x - 4, point.y - 40, 8, 40);
+        if (this.study) trunk.fillStyle(0x221e17, .45).fillEllipse(point.x + 6,point.y,31,11)
+          .fillStyle(0x4e3928).fillRect(point.x - 2, point.y - 28, 5, 28);
+        else trunk.fillStyle(0x63452d).fillRect(point.x - 4, point.y - 40, 8, 40);
         // Vector foliage shares the pure occlusion bounds and needs no new art assets.
         // Flatten it into one image: fading a Graphics object fades each ellipse
         // separately, and the overlaps hide a unit that the fade should reveal.
@@ -244,6 +260,7 @@ export class BoardRenderer {
         this.canopies.push({ tile, image: foliage });
       }
     }
+    if (this.study) this.landscape = mountLandscape(this.root, catalog.maps[mapId], this.study, this.surfaces, this.canopies, this.reducedMotion);
     const raised = this.raisedTerrain.map(({ tile }) => tile);
     for (const tile of this.board.tiles) {
       const hiding = terrainHidingTile(tile, raised);
@@ -262,13 +279,13 @@ export class BoardRenderer {
       this.healthBars.set(occupant.id, health);
       const badge = scene.add.graphics().setVisible(false);
       const shield = [[-7,-8],[7,-8],[6,2],[0,8],[-6,2]].map(([x,y])=>new Phaser.Math.Vector2(x,y));
-      badge.fillStyle(0x172033).fillPoints(shield,true);
-      badge.lineStyle(2,0xa9f3e6).strokePoints(shield,true);
+      badge.fillStyle(this.study ? paint.ink : 0x172033).fillPoints(shield,true);
+      badge.lineStyle(2,this.study ? paint.silver : 0xa9f3e6).strokePoints(shield,true);
       badge.lineStyle(2,0xffffff).lineBetween(0,-4,0,4).lineBetween(-3,0,3,0);
       this.guardBadges.set(occupant.id, badge);
       const snare = scene.add.graphics().setVisible(false);
-      snare.fillStyle(0x172033).fillEllipse(0,0,14,16);
-      snare.lineStyle(1,0xa9f3e6).strokeEllipse(0,0,14,16);
+      snare.fillStyle(this.study ? paint.ink : 0x172033).fillEllipse(0,0,14,16);
+      snare.lineStyle(1,this.study ? paint.silver : 0xa9f3e6).strokeEllipse(0,0,14,16);
       snare.lineStyle(1.5,0xffffff);
       for(let arm=0;arm<6;arm++) {
         const angle=arm*Math.PI/3-Math.PI/2,dx=Math.cos(angle),dy=Math.sin(angle);
@@ -291,13 +308,13 @@ export class BoardRenderer {
           unitArtSize(asset));
       }))];
     this.reducedMotion.addEventListener('change', this.motionChanged);
-    scene.events.on(Phaser.Scenes.Events.UPDATE, this.updateBob);
+    scene.events.on(Phaser.Scenes.Events.UPDATE, this.updateIdle);
     scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.idle = false;
       this.presentation = null;
       this.bobId = null;
       this.bobOffset = 0;
-      scene.events.off(Phaser.Scenes.Events.UPDATE, this.updateBob);
+      scene.events.off(Phaser.Scenes.Events.UPDATE, this.updateIdle);
       this.reducedMotion.removeEventListener('change', this.motionChanged);
     });
     this.bounds = {
@@ -324,48 +341,51 @@ export class BoardRenderer {
   }
 
   private highlightTexture(flags:number):string {
-    return this.shapeTexture(`highlight-${flags}`,{left:-44,top:-24,right:44,bottom:24},graphics=>{
-      const vertices=tileFaces({x:0,y:0,elevation:0}).top.map(p=>new Phaser.Math.Vector2(p.x,p.y));
-      graphics.lineStyle(0.8,0x17291f,0.6).strokePoints(vertices,true);
-      if(flags&1024) {
-        graphics.lineStyle(3,0xff9c42).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.65,p.y*0.65)),true);
-        graphics.fillStyle(0xff9c42).fillTriangle(-4,12,4,12,0,5);
-      }
-      if(flags&1) {
-        graphics.fillStyle(REACHABLE_COLOR,0.26).fillPoints(vertices,true);
-        graphics.lineStyle(1.5,REACHABLE_COLOR,0.85).strokePoints(vertices,true);
-      }
-      if(flags&2) graphics.lineStyle(3,ACTIVE_COLOR).strokePoints(vertices,true);
-      if(flags&4) graphics.lineStyle(2.5,0xb9b1ff).strokePoints(vertices,true);
-      if(flags&8) graphics.lineStyle(2.5,SELECTED_COLOR).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.78,p.y*0.78)),true);
-      if(flags&128) {
-        graphics.fillStyle(0xb48aff,0.25).fillPoints(vertices,true);
-        graphics.lineStyle(1.5,0xd3b7ff).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.9,p.y*0.9)),true);
-        graphics.fillStyle(0xffffff).fillCircle(-3,13,1.3).fillCircle(3,13,1.3);
-      }
-      if(flags&256) graphics.lineStyle(2.5,0xffffff).strokeEllipse(0,0,18,9);
-      if(flags&512) {
-        graphics.fillStyle(0xff82c4,0.4).fillPoints(vertices,true);
-        graphics.lineStyle(2.5,0xffb9df).strokePoints(vertices,true);
-        graphics.lineStyle(4,0x172033).lineBetween(-5,13,5,13).lineBetween(0,9,0,17);
-        graphics.lineStyle(2,0xffffff).lineBetween(-5,13,5,13).lineBetween(0,9,0,17);
-      }
-      if(flags&48) {
-        const valid=!!(flags&16),color=valid?0x63eba0:0xff867c;
-        graphics.fillStyle(color,0.32).fillPoints(vertices,true);
-        graphics.lineStyle(flags&64?3.5:2,color).strokePoints(vertices,true);
-        // A check / X at the front edge stays clear of the unit's feet and reads without color.
-        graphics.lineStyle(4,0x172033).lineBetween(-5,10,valid?-1:5,16).lineBetween(valid?-1:-5,16,6,8);
-        graphics.lineStyle(2,0xffffff).lineBetween(-5,10,valid?-1:5,16).lineBetween(valid?-1:-5,16,6,8);
-        if(flags&64) graphics.lineStyle(2,0xffffff).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.82,p.y*0.82)),true);
+    return this.shapeTexture(`${this.study ? 'silver' : 'highlight'}-${flags}`,{left:-44,top:-24,right:44,bottom:24},graphics=>{
+      if (this.study) drawStudyMark(graphics, flags);
+      else {
+        const vertices=tileFaces({x:0,y:0,elevation:0}).top.map(p=>new Phaser.Math.Vector2(p.x,p.y));
+        graphics.lineStyle(0.8,0x17291f,0.6).strokePoints(vertices,true);
+        if(flags&1024) {
+          graphics.lineStyle(3,0xff9c42).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.65,p.y*0.65)),true);
+          graphics.fillStyle(0xff9c42).fillTriangle(-4,12,4,12,0,5);
+        }
+        if(flags&1) {
+          graphics.fillStyle(REACHABLE_COLOR,0.26).fillPoints(vertices,true);
+          graphics.lineStyle(1.5,REACHABLE_COLOR,0.85).strokePoints(vertices,true);
+        }
+        if(flags&2) graphics.lineStyle(3,ACTIVE_COLOR).strokePoints(vertices,true);
+        if(flags&4) graphics.lineStyle(2.5,0xb9b1ff).strokePoints(vertices,true);
+        if(flags&8) graphics.lineStyle(2.5,SELECTED_COLOR).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.78,p.y*0.78)),true);
+        if(flags&128) {
+          graphics.fillStyle(0xb48aff,0.25).fillPoints(vertices,true);
+          graphics.lineStyle(1.5,0xd3b7ff).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.9,p.y*0.9)),true);
+          graphics.fillStyle(0xffffff).fillCircle(-3,13,1.3).fillCircle(3,13,1.3);
+        }
+        if(flags&256) graphics.lineStyle(2.5,0xffffff).strokeEllipse(0,0,18,9);
+        if(flags&512) {
+          graphics.fillStyle(0xff82c4,0.4).fillPoints(vertices,true);
+          graphics.lineStyle(2.5,0xffb9df).strokePoints(vertices,true);
+          graphics.lineStyle(4,0x172033).lineBetween(-5,13,5,13).lineBetween(0,9,0,17);
+          graphics.lineStyle(2,0xffffff).lineBetween(-5,13,5,13).lineBetween(0,9,0,17);
+        }
+        if(flags&48) {
+          const valid=!!(flags&16),color=valid?0x63eba0:0xff867c;
+          graphics.fillStyle(color,0.32).fillPoints(vertices,true);
+          graphics.lineStyle(flags&64?3.5:2,color).strokePoints(vertices,true);
+          // A check / X at the front edge stays clear of the unit's feet and reads without color.
+          graphics.lineStyle(4,0x172033).lineBetween(-5,10,valid?-1:5,16).lineBetween(valid?-1:-5,16,6,8);
+          graphics.lineStyle(2,0xffffff).lineBetween(-5,10,valid?-1:5,16).lineBetween(valid?-1:-5,16,6,8);
+          if(flags&64) graphics.lineStyle(2,0xffffff).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.82,p.y*0.82)),true);
+        }
       }
       if(flags&8192) drawSolidFogMarker(graphics);
       if(flags&4096) drawIceStormMark(graphics,7);
       if(flags&2048) {
         // A thorn shape distinct from movement, target checks, and the danger triangle.
         for(const x of [-8,0,8]){
-          graphics.lineStyle(4,0x351443).lineBetween(x-3,0,x,-7).lineBetween(x,-7,x+3,0);
-          graphics.lineStyle(2,0xffb9df).lineBetween(x-3,0,x,-7).lineBetween(x,-7,x+3,0);
+          graphics.lineStyle(4,this.study ? paint.ink : 0x351443).lineBetween(x-3,0,x,-7).lineBetween(x,-7,x+3,0);
+          graphics.lineStyle(2,this.study ? paint.clay : 0xffb9df).lineBetween(x-3,0,x,-7).lineBetween(x,-7,x+3,0);
         }
       }
     });
@@ -416,7 +436,10 @@ export class BoardRenderer {
       this.snareBadges.get(unit.id)!.setVisible(showsSnareBadge(unit, snapshot.units));
       this.placeBadges(unit.id, position, unitDepth);
       const ring = this.rings.get(unit.id)!.clear().setDepth(depth + 2.25).setVisible(unit.hp > 0);
-      ring.lineStyle(unit.id === activeId ? 3 : 2, unit.id === activeId ? ACTIVE_COLOR : unit.side === 'player' ? 0x6ddbf5 : 0xf17a73)
+      if (this.study) ring.setPosition(0, 0).fillStyle(0x241915, .32).fillEllipse(point.x + 5, point.y, 34, 12)
+        .fillStyle(0x241915, .42).fillEllipse(point.x, point.y, 20, 8);
+      if (this.study) drawSide(ring,point.x,point.y,unit.side==='player');
+      else ring.lineStyle(unit.id === activeId ? 3 : 2, unit.id === activeId ? ACTIVE_COLOR : unit.side === 'player' ? 0x6ddbf5 : 0xf17a73)
         .strokeEllipse(point.x, point.y, 26, 12);
     }
     this.updateCanopies(snapshot);
@@ -508,13 +531,18 @@ export class BoardRenderer {
       const offsets=unitOverlayOffsets(artHeight);
       const y=p.y+(item.kind==='guard'?16:item.kind==='defeat'?offsets.defeat:offsets.damage);
       const text=this.scene.add.text(p.x,y,item.text,{fontFamily:'sans-serif',fontSize:'18px',fontStyle:'bold',
-        color:item.kind==='guard'?'#a9f3e6':'#ffffff',backgroundColor:'#172033',padding:{x:4,y:2},align:'center'})
+        color:this.study?'#'+paint.oyster.toString(16):item.kind==='guard'?'#a9f3e6':'#ffffff',
+        backgroundColor:this.study?'#'+paint.ink.toString(16):'#172033',padding:{x:4,y:2},align:'center'})
         .setResolution(2).setOrigin(0.5).setDepth(10001).setVisible(!signature || timing.reducedMotion);
       this.root.add(text);labels.push(text);
       const unitName=displayName(before.units.find(unit=>unit.id===item.unitId)!.defId);
       this.effectLabels.push({text,anchor:p,kind:item.kind,unitId:item.unitId,unitName,message:item.text,artHeight});
     }
     const graphics=signature && !timing.reducedMotion ? this.scene.add.graphics().setDepth(10000) : null;
+    const pose = this.study && graphics && signature?.kind === 'high_shot' && this.scene.textures.exists('sky-draw')
+      ? rangerDraw(this.images.get(signature.actorId)!, anchor(signature.targetId).x > anchor(signature.actorId).x)
+      : undefined;
+    pose?.(0);
     if(graphics && signature){
       this.root.add(graphics);
       const a=anchor(signature.actorId),b=anchor(signature.targetId);
@@ -563,6 +591,7 @@ export class BoardRenderer {
     let tween:Phaser.Tweens.Tween | undefined;
     const finish=()=>{
       if(finished)return;finished=true;tween?.stop();
+      pose?.(1);
       labels.forEach(l=>{if(l.scene)l.destroy();});if(graphics?.scene)graphics.destroy();
       if(this.criticalGraphics?.scene)this.criticalGraphics.destroy();
       this.criticalGraphics=null;this.criticalEffects=[];
@@ -597,7 +626,9 @@ export class BoardRenderer {
       }
       if(graphics && signature && this.effect){
         const {from:a,to:b}=this.effect,p=marker.progress;
-        const travel=Math.min(1,p/0.45),impact=Math.max(0,(p-0.45)/0.55);
+        const release = pose ? .18 : 0;
+        pose?.(this.reducedMotion.matches ? 1 : p);
+        const travel=Math.min(1,(p-release)/(.45-release)),impact=Math.max(0,(p-0.45)/0.55);
         const angle=Math.atan2(b.y-a.y,b.x-a.x),dx=Math.cos(angle),dy=Math.sin(angle);
         const size=Math.max(1,0.65/this.view.scale);
         graphics.clear();
@@ -612,11 +643,11 @@ export class BoardRenderer {
           if(signature.guarded){
             const x=a.x-22*size,y=a.y+4;
             const shield=[[-12,-13],[12,-13],[10,3],[0,14],[-10,3]].map(([dx,dy])=>new Phaser.Math.Vector2(x+dx*size,y+dy*size));
-            graphics.fillStyle(0x163d3b,0.9).fillPoints(shield,true);
-            graphics.lineStyle(3*size,0x86ead6).strokePoints(shield,true);
+            graphics.fillStyle(this.study ? paint.ink : 0x163d3b,0.9).fillPoints(shield,true);
+            graphics.lineStyle(3*size,this.study ? paint.silver : 0x86ead6).strokePoints(shield,true);
             graphics.lineStyle(2*size,0xffffff).lineBetween(x,y-8*size,x,y+7*size);
           }
-        }else if(p<0.45){
+        }else if(p>=release && p<0.45){
           const x=a.x+(b.x-a.x)*travel,y=a.y+(b.y-a.y)*travel;
           if(signature.kind==='scorching_ray'){
             // A continuous white-hot beam, not a travelling arrow or orb.
@@ -624,19 +655,20 @@ export class BoardRenderer {
             graphics.lineStyle(9*size,0xff5b24,0.8).lineBetween(a.x,a.y,x,y);
             graphics.lineStyle(3*size,0xfff4cc).lineBetween(a.x,a.y,x,y);
           }else if(signature.kind==='high_shot'){
-            graphics.lineStyle(3*size,0xffe3a0).lineBetween(x-dx*28*size,y-dy*28*size,x,y);
+            if (this.study) graphics.lineStyle(5*size,paint.ink).lineBetween(x-dx*28*size,y-dy*28*size,x,y);
+            graphics.lineStyle(3*size,this.study ? paint.oyster : 0xffe3a0).lineBetween(x-dx*28*size,y-dy*28*size,x,y);
             graphics.fillStyle(0xffffff).fillTriangle(x+dx*5*size,y+dy*5*size,x-(dx*7+dy*5)*size,y-(dy*7-dx*5)*size,x-(dx*7-dy*5)*size,y-(dy*7+dx*5)*size);
             graphics.lineStyle(2*size,0xffe3a0).lineBetween(x-(dx*25+dy*5)*size,y-(dy*25-dx*5)*size,x-dx*18*size,y-dy*18*size);
           }else{
-            graphics.lineStyle(7*size,0x9c85ff,0.35).lineBetween(x-dx*32*size,y-dy*32*size,x,y);
-            graphics.fillStyle(0x9c85ff,0.3).fillCircle(x,y,12*size);
-            graphics.fillStyle(0xb9adff).fillCircle(x,y,7*size);
+            graphics.lineStyle(7*size,this.study ? paint.silver : 0x9c85ff,0.35).lineBetween(x-dx*32*size,y-dy*32*size,x,y);
+            graphics.fillStyle(this.study ? paint.ink : 0x9c85ff,0.3).fillCircle(x,y,12*size);
+            graphics.fillStyle(this.study ? paint.oyster : 0xb9adff).fillCircle(x,y,7*size);
             graphics.fillStyle(0xffffff).fillCircle(x+2*size,y-2*size,3*size);
           }
         }
         if(p>=0.45 && !signature.missed && !criticalTargets.has(signature.targetId)){
           const radius=(8+impact*19)*size;
-          graphics.lineStyle(3*size,signature.kind==='magic_missile'?0xc4b9ff:0xffe3a0,1-impact).strokeCircle(b.x,b.y,radius);
+          graphics.lineStyle(3*size,this.study ? paint.oyster : signature.kind==='magic_missile'?0xc4b9ff:0xffe3a0,1-impact).strokeCircle(b.x,b.y,radius);
           for(let i=0;i<4;i++){
             const theta=i*Math.PI/2+Math.PI/4;
             graphics.lineStyle(2*size,0xffffff,1-impact).lineBetween(b.x+Math.cos(theta)*radius,b.y+Math.sin(theta)*radius,
@@ -664,6 +696,10 @@ export class BoardRenderer {
       const point = {x:p.x+(q.x-p.x)*t,y:p.y+(q.y-p.y)*t}, depth = (t<0.5?a:b).depth;
       this.moving = {unitId:move.unitId,point,depth};
       this.images.get(move.unitId)!.setPosition(point.x,point.y).setDepth(depth+OCCUPANT_LAYER);
+      if (this.study) {
+        const start = projectTile(this.byCell.get(cellKey(move.path[0]))!);
+        this.rings.get(move.unitId)!.setPosition(point.x - start.x, point.y - start.y).setDepth(depth + 2.25);
+      }
       this.placeHealth(move.unitId,point,depth);
       this.placeBadges(move.unitId,point,depth);
       const movingTile={x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,elevation:a.elevation+(b.elevation-a.elevation)*t};
@@ -698,6 +734,7 @@ export class BoardRenderer {
     // Saved intent can exceed a temporary layout's cap; center using the bounded zoom.
     const zoom = Math.max(1, Math.min(MAX_ZOOM, this.navigationView.scale / this.fitScale));
     this.viewport = { width, height };
+    this.landscape?.fit();
     this.region = region;
     this.fitScale = layout.scale;
     // A temporary HUD expansion must not become a permanent zoom or pan.
@@ -760,8 +797,9 @@ export class BoardRenderer {
       for(const p of points.slice(1))bar.lineTo(p.x,p.y);
       bar.strokePath();
     };
-    stroke(1,HEALTH_BAR.track,HEALTH_COLORS.background);
-    if(ratio>0)stroke(ratio,HEALTH_BAR.fill,healthColor(ratio));
+    stroke(1,HEALTH_BAR.track,this.study ? paint.ink : HEALTH_COLORS.background);
+    if(ratio>0)stroke(ratio,HEALTH_BAR.fill,this.study ? studyHealth(ratio) : healthColor(ratio));
+    if(this.study && ratio <= .25) bar.lineStyle(2,paint.clay).lineBetween(0,0,0,6);
   }
 
   private measureFeedback(messages: readonly string[]): FeedbackStack[] {
@@ -983,7 +1021,7 @@ export class BoardRenderer {
           const definition=unit.side==='player'?this.catalog.heroes[unit.defId]:this.catalog.enemies[unit.defId];
           const ratio=healthFraction(unit.hp,definition.stats.maxHp);
           const screen=matrix.transformPoint(bar.x,bar.y);
-          return {hp:unit.hp,maxHp:definition.stats.maxHp,ratio,color:healthColor(ratio),visible:bar.visible,
+          return {hp:unit.hp,maxHp:definition.stats.maxHp,ratio,color:this.study ? studyHealth(ratio) : healthColor(ratio),visible:bar.visible,
             position:{x:bar.x,y:bar.y},screen:{x:screen.x,y:screen.y},depth:bar.depth,scale:bar.scaleX,
             interactive:!!bar.input};
         })(),
