@@ -61,6 +61,7 @@ function park(storage: RunStorageAccess, claim: Claim) {
   if (claim.phase !== 'offered') return finish(storage, claim);
   const previous = parked(storage, claim.owner);
   const snapshot = source(storage, claim);
+  if (!decodeAccountInventory(snapshot).ok) throw Error('Repair the device inventory before transfer');
   const same = previous.find(item => item.id === claim.id);
   if (same && same.snapshot !== snapshot || !same && previous.length >= 32) throw Error('Guest archive conflict');
   if (!same) set(storage, parkedKey(claim.owner), JSON.stringify([...previous, { id: claim.id, snapshot }]));
@@ -95,6 +96,9 @@ export class GuestTransfer {
         if (!claim) {
           const primary = storage.getItem(keys.primary), backup = storage.getItem(keys.backup);
           if (primary !== null || backup !== null) {
+            // Never reserve or archive a corrupt primary. The device recovery
+            // view needs both original slots to offer its reviewed backup.
+            if (!decodeAccountInventory((primary ?? backup)!).ok) return false;
             claim = { owner: identity, id: crypto.randomUUID(), primary: hashJson(primary), backup: hashJson(backup), phase: 'offered' };
             set(storage, marker, JSON.stringify(claim));
           }
