@@ -84,7 +84,7 @@ try {
     back.href = bestiaryHref(appEntry.practice!, import.meta.env.BASE_URL);
     back.textContent = 'Back to Bestiary';
     back.className = 'run-entry-link';
-    document.querySelector('#fit-panel')!.append(back);
+    document.querySelector('#battle-scroll')!.append(back);
   } else {
     const { startProof } = await import('../phaser/start');
     restart = startProof(setStatus, showError, variant);

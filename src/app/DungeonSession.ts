@@ -533,6 +533,8 @@ export class DungeonSession {
           // Close every dungeon that no longer has a save, so its ledger can go with the next grant.
           const saved = [reviewed.primary, reviewed.backup].flatMap(slot => slot.status === 'valid' ? [slot.state.id] : []);
           const loaded = await account.load();
+          // The account lock can be queued while auth or the tab changes. Closing is permanent, so check again first.
+          if (!stillOwned()) return resolve(false);
           const closed = loaded.ok ? loaded.inventory.dungeons.map(ledger => ledger.id)
             .filter(id => id !== source.id && !saved.includes(id) && storage.closeAccount(id)) : [];
           const claims: DungeonMaterialClaim[] = [], accepted: MaterialAmount[] = [], refused: MaterialAmount[] = [];

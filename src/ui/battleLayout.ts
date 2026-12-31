@@ -17,5 +17,9 @@ export function mountBattleLayout(): void {
   actor.id = 'battle-actor'; actor.tabIndex = 0;
   actor.setAttribute('aria-label', 'Acting unit information; scroll for details');
   actor.hidden = true;
-  panel.append(actor, dock);
+  // Desktop lifts this group onto the battlefield; elsewhere it lays out as part of the panel.
+  const overview = document.createElement('div');
+  overview.id = 'battle-overview';
+  overview.append(actor);
+  panel.append(overview, dock);
 }

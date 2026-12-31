@@ -1,4 +1,5 @@
-// Local in-memory experiment. No persisted cursor input or settlement authority.
+// No production caller or settlement authority.
+import { continuationCodec } from './sevenContinuation.mjs';
 import { HERO_IDS } from '../../src/content/constants.ts';
 import { freshClassFeatLedger } from '../../src/domain/classFeatProgression.ts';
 import { canonical } from '../../src/domain/contentIdentity.ts';
@@ -30,19 +31,33 @@ function finalCheckpoint(replay, party, progress) {
   return utf8Bytes(text) <= DUNGEON_SAVE_MAX_BYTES ? text : null;
 }
 
-export function startSevenSlices({ attempt, replay: text, receivedAt, checkpoint }) {
-  if (checkpoint !== undefined || typeof text !== 'string') return null;
+export function startSevenSlices({ attempt, replay: text, receivedAt, checkpoint }, key) {
+  if ((checkpoint !== undefined && key === undefined) || typeof text !== 'string') return null;
   if (attempt?.rulesetId !== pins.id || !isPlayableDungeonAdmission(attempt, attempt.playerId)) return null;
   const { runId, seed, createdAt, rulesetId, ruleset } = attempt;
   const replay = decodeProductionFeatReplay(text, { ...ruleset, runId, seed, createdAt, rulesetId }, receivedAt);
   if (!replay) return null;
-  let party = HERO_IDS.map(freshClassFeatLedger);
-  const initial = freshRankedDungeon(runId, seed, pins);
-  const roster = productionRoster(initial, party, pins);
-  if (!roster) return null;
-  const progress = { dungeon: { ...initial, party: roster }, inputIndex: 0, decisionIndex: 0,
-    battle: null, commands: 0, battles: [], reloads: [] };
+  const codec = key === undefined ? null : continuationCodec(key, attempt, receivedAt, text);
+  let party, progress;
   let source = null;
+  if (checkpoint !== undefined) {
+    const restored = codec.open(checkpoint);
+    if (!restored) return null;
+    ({ party, progress } = restored);
+    // Rebuild the encounter at contact revision, retaining the current battle
+    // and its transient verifier state. This is not a gameplay reload.
+    if (progress.battle) {
+      source = productionBattle(progress.dungeon, party, pins);
+      if (!source) return null;
+    }
+  } else {
+    party = HERO_IDS.map(freshClassFeatLedger);
+    const initial = freshRankedDungeon(runId, seed, pins);
+    const roster = productionRoster(initial, party, pins);
+    if (!roster) return null;
+    progress = { dungeon: { ...initial, party: roster }, inputIndex: 0, decisionIndex: 0,
+      battle: null, commands: 0, battles: [], reloads: [] };
+  }
   let ended = false;
 
   function accept(state, battle) {
@@ -119,9 +134,10 @@ export function startSevenSlices({ attempt, replay: text, receivedAt, checkpoint
     ended = true;
     while (progress.inputIndex < replay.inputs.length) {
       if (work === budget) {
+        const saved = codec ? { checkpoint: codec.save(progress, party) } : {};
         ended = false;
         const { inputIndex, decisionIndex, commands, battle } = progress;
-        return { status: 'pending', work, cursor: { inputIndex, decisionIndex, commands,
+        return { status: 'pending', work, ...saved, cursor: { inputIndex, decisionIndex, commands,
           reloads: progress.reloads.length, queued: battle?.enemyQueue.length ?? 0, hasPreviousMove: !!battle?.previousMove } };
       }
       if (!step(replay.inputs[progress.inputIndex])) return { status: 'invalid', work };
