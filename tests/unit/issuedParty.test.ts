@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { assert, expect, it, vi } from 'vitest';
+import { assert, beforeAll, expect, it, vi } from 'vitest';
 import { clearedDungeonSlots, currentFloor } from '../../src/domain/dungeon';
 import { CLASS_FEAT_XP_THRESHOLDS, freshClassFeatLedger } from '../../src/domain/classFeatProgression';
 import { rankedDungeonFeatPolicy, rankedDungeonFeatsL10 } from '../../src/domain/rankedDungeonFeatPolicy';
@@ -36,7 +36,7 @@ vi.mock(import('../../src/domain/contentIdentity'), async importOriginal => {
 const suite = setupSecondWind();
 const ids = ['class-feat:mage:frost-snare', pick.candidateId, 'class-feat:ranger:mark-target'];
 
-it('replays earned party feats and Mage revivals through three floor bosses', async () => {
+async function throughSecondBoss() {
   const { resume, bytes, key, state } = suite.scenario();
   const { runId, playerId } = suite.fixture;
   expect(state.party.map(hero => hero.xp)).toEqual([70, 70, 70]);
@@ -162,6 +162,17 @@ it('replays earned party feats and Mage revivals through three floor bosses', as
   }
   expect(openIssuedDungeonCombat(session, [512, 513, 514])).toBeNull();
 
+  return { session, resume, bytes, key, playerId, runId, reload, policy };
+}
+
+// Continue the very same saved run. The final four encounters repeatedly
+// validate the entire journal, including the six victories earned above.
+let earned: Awaited<ReturnType<typeof throughSecondBoss>>;
+beforeAll(async () => { earned = await throughSecondBoss(); }, 60_000);
+
+it('replays earned party feats and Mage revivals through three floor bosses', async () => {
+  const { resume, bytes, key, playerId, runId, reload, policy } = earned;
+  let { session } = earned;
   const seventhPath = [512, 513, 489];
   expect(openIssuedDungeonCombat(session, seventhPath)).toBeNull();
   const sixth = session.snapshot;
