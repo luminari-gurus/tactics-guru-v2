@@ -89,7 +89,7 @@ for (const [biome, hazardTerrain] of [['quarry', 'spikes'], ['ember-wastes', 'la
     if (!isMobile) {
       const mono = await page.addStyleTag({content:'canvas { filter: grayscale(1); }'});
       await page.screenshot({path:test.info().outputPath(`hazard-grey-${biome}.png`)});
-      await mono.evaluate(node => node.remove());
+      await mono.evaluate(node => node.parentNode?.removeChild(node));
     }
     await expect(page.getByRole('button', { name: 'Confirm action', exact: true })).toBeEnabled();
     await activate('#battle-review');

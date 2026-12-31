@@ -279,10 +279,10 @@ export class BoardRenderer {
       // Terrain persists independently of spell overlays. Keep this cut on
       // the rear rim, clear of danger, target checks and reach on the front.
       if (flags & 16384) {
-        for (const [width,colour] of [[5,paint.ink],[2,paint.clay]] as const) {
+        for (const [width,colour] of [[6,paint.ink],[2.5,paint.clay]] as const) {
           graphics.lineStyle(width,colour).beginPath()
-            .moveTo(-11,-9).lineTo(-7,-13).lineTo(-3,-9)
-            .lineTo(1,-13).lineTo(5,-9).lineTo(9,-13).strokePath();
+            .moveTo(-10,-13).lineTo(-5,-19).lineTo(0,-13)
+            .lineTo(5,-19).lineTo(10,-13).strokePath();
         }
       }
       if(flags&8192) drawSolidFogMarker(graphics);
