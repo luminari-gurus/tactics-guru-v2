@@ -57,6 +57,15 @@ test('dungeon startup evidence retains failed boundaries with bounded private da
             setTimeout(()=>{ throw new TypeError('texture __DEFAULT glTexture private-error-sentinel'); },0);
           });
           await textureError;
+        } else {
+          // Keep the deliberate visibility failure. Publish a snapshot in a separate
+          // mutation after boot, without mounting a Phaser scene.
+          await page.evaluate(()=>{
+            document.body.insertAdjacentHTML('beforeend','<main id="game" data-ready="false"></main><section hidden id="dungeon-screen" data-boot="ready"></section>');
+          });
+          await page.evaluate(()=>{
+            document.querySelector('#game').setAttribute('data-dungeon-snapshot','private-save-sentinel');
+          });
         }
         await page.evaluate(noisy=>{localStorage.setItem('private-save','private-save-sentinel');if(noisy)for(let i=0;i<300;i++)console.error('private-console-sentinel');},noisy);
         await expect(page.locator('#dungeon-screen')).toBeVisible({timeout:100});
@@ -94,7 +103,13 @@ test('dungeon startup evidence retains failed boundaries with bounded private da
         assert.equal(evidence.browser.navigation.type,'reload');
         assert.ok(evidence.browser.navigation.loadEndMs>0);
         assert.ok(evidence.browser.samples.some(s=>s.moduleError&&!s.moduleLoaded));
-      } else assert.ok(evidence.browser.samples.some(s=>s.moduleLoaded&&!s.moduleError));
+      } else {
+        const samples=evidence.browser.samples;
+        assert.ok(samples.some(s=>s.moduleLoaded&&!s.moduleError));
+        const boot=samples.findIndex(s=>s.boot&&s.game&&!s.gameReady&&s.dungeonSnapshotPresent===false);
+        assert.ok(boot>=0,'boot can precede snapshot publication');
+        assert.ok(samples.slice(boot+1).some(s=>s.boot&&!s.gameReady&&s.dungeonSnapshotPresent===true));
+      }
     }
     verified = true;
   } finally { finishStartupFixture(fixture, verified); }
