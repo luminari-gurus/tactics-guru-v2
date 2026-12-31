@@ -2,7 +2,8 @@ import { generatedBattlefieldMapId } from '../content/battlefieldTypes';
 import { awardHero, progressHero, projectClassStats, readProgressHero } from './progression';
 import { HERO_PROGRESSION } from '../content/progression';
 import { freshArrivalExploration, freshExploration, readExploration, movableExploration, visit, poiCell, neighbors, type Exploration } from './exploration';
-import { freshSafeExploration, safeEncounterPois, vaultFloorGeometry } from './dungeonSpawn';
+import { MATERIAL_SHOP } from './materialTrade';
+import { planShop, freshSafeExploration, safeEncounterPois, vaultFloorGeometry } from './dungeonSpawn';
 import { HERO_IDS } from '../content/constants';
 import { dungeonContent, DUNGEON_TEMPLATE } from '../content/dungeon';
 import type { ContentCatalog, HeroId, MapId, MapRecord } from '../content/types';
@@ -102,6 +103,8 @@ export interface DungeonState {
   readonly explorationSites?: typeof EXPLORATION_SITES;
   /** Heroes gain accuracy and Will with their class level (#185). Absent when only HP grows. */
   readonly classStats?: typeof DUNGEON_CLASS_STATS;
+  /** Local shop policy. Ranked shops are authorized separately by the issued ruleset. */
+  readonly shops?: typeof MATERIAL_SHOP;
   readonly encounterPolicy: DungeonEncounterPolicy;
   readonly id: string; readonly seed: number; readonly revision: number; readonly depth: number;
   readonly floors: readonly DungeonFloor[]; readonly party: readonly RunHero[]; readonly ownership: ItemOwnership;
@@ -117,7 +120,7 @@ const fail = (reason: string): DungeonResult => ({ ok: false, reason });
 /** Versions of the rules only ordinary local dungeons use, or null. They need the current victory
  * recovery, so ranked and feat dungeons never read them. */
 const LOCAL_RULES = { lessons: DUNGEON_LESSONS, lootTiers: DUNGEON_LOOT_TIERS, blessings: DUNGEON_BLESSINGS, classGear: DUNGEON_CLASS_GEAR,
-  explorationSites: EXPLORATION_SITES, classStats: DUNGEON_CLASS_STATS } as const;
+  explorationSites: EXPLORATION_SITES, classStats: DUNGEON_CLASS_STATS, shops: MATERIAL_SHOP } as const;
 export function localDungeonRules(s: Pick<DungeonState, keyof typeof LOCAL_RULES>): Partial<typeof LOCAL_RULES> | null {
   const rules = Object.entries(LOCAL_RULES).filter(([field]) => s[field as keyof typeof LOCAL_RULES]);
   return rules.length ? Object.fromEntries(rules) : null;
@@ -320,6 +323,22 @@ function placementGround(descriptor: FloorDescriptor) {
   const encounters = safeEncounterPois(descriptor.seed, descriptor.upstairs, map, descriptor.encounters.length);
   return { cells: map.cells, reserved: new Set([descriptor.upstairs, descriptor.downstairs, ...encounters.map(poi => poiCell(poi, map.width))]) };
 }
+const shopLocations = new WeakMap<FloorDescriptor, { reservations: string; cell: number | null }>();
+/** Shared placement for local games and versioned replay. No mutable positions or quantities enter the draw. */
+export function shopLocation(floor: DungeonFloor): number | null {
+  const fixed = [...floor.sites ?? [], ...floor.nodes ?? []].map(site => site.cell);
+  const reservations = fixed.join(',');
+  const cached = shopLocations.get(floor.descriptor);
+  if (cached?.reservations === reservations) return cached.cell;
+  const { reserved } = placementGround(floor.descriptor);
+  for (const cell of fixed) reserved.add(cell);
+  const cell = planShop(floorMap(floor.descriptor), floor.descriptor.upstairs, reserved);
+  shopLocations.set(floor.descriptor, { reservations, cell });
+  return cell;
+}
+export function atShop(state: DungeonState): boolean {
+  return state.phase === 'ready' && currentFloor(state).position === shopLocation(currentFloor(state));
+}
 const freshSites = (id: string, seed: number, descriptor: FloorDescriptor) => ({ scouted: false,
   sites: planExplorationSites({ id, seed, depth: descriptor.depth, ...placementGround(descriptor) }) });
 /** Hide exploration sites on the first floor of a new dungeon. Later floors get theirs on arrival. */
@@ -520,6 +539,7 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
     ...(gathering ? ['gathering'] : []), ...(gearRarity ? ['gearRarity'] : []), ...Object.keys(rules ?? {})]) ||
     rules?.lootTiers && input.lootTiers !== DUNGEON_LOOT_TIERS || rules?.classGear && input.classGear !== DUNGEON_CLASS_GEAR ||
     rules?.classStats && input.classStats !== DUNGEON_CLASS_STATS ||
+    rules?.shops && (input.shops !== MATERIAL_SHOP || !gathering) ||
     rules?.explorationSites && (input.explorationSites !== EXPLORATION_SITES || !supportsOptionalVault(input.encounterPolicy as DungeonEncounterPolicy)) ||
     rules && (input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY || !isSeededEncounterPolicy(input.encounterPolicy)) ||
     gearRarity && (input.gearRarity !== DUNGEON_GEAR_RARITY || !gathering || !recovery) ||
