@@ -1,6 +1,6 @@
 # Issue #641 — Learn a run-only tactic from unique enemies
 
-[Issue #641](https://github.com/luminari-gurus/tactics-guru-v2/issues/641) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/641#issuecomment-8219638007) · [Previous handoff (#928)](plan.md)
+[Issue #641](https://github.com/luminari-gurus/tactics-guru-v2/issues/641) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/641#issuecomment-8219638007) · [Previous handoff (#928)](issue-928-reuse-encounter-geometry-plan.md)
 
 Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-641-enemy-lessons`
 
