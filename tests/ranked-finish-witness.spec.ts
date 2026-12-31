@@ -394,3 +394,15 @@ for (const board of [rankedDungeonV2, productionFeatBoard]) test(board === ranke
 test('ranked shop reconciles a lost response with the owner profile across reload', async ({ page, baseURL, isMobile }) => {
   await rankedShopJourney(page, new URL(baseURL!).origin, isMobile);
 });
+
+test('ranked profile preserves issued gear and account exchanges after reload', async ({ page, baseURL, isMobile }) => {
+  await rankedShopJourney(page, new URL(baseURL!).origin, isMobile, true);
+});
+
+test('ranked materials recover a verified gathering grant after a lost response', async ({ page, baseURL, isMobile }) => {
+  await rankedShopJourney(page, new URL(baseURL!).origin, isMobile, true, true);
+});
+
+test('ranked materials recover one unit at 98 of 99 and preserve the surplus after sign-out', async ({ page, baseURL, isMobile }) => {
+  await rankedShopJourney(page, new URL(baseURL!).origin, isMobile, true, 'partial');
+});

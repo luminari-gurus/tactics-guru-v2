@@ -1,3 +1,4 @@
+import { rankedDungeonV5 } from './rankedDungeonVersions';
 import { HERO_PROGRESSION } from '../content/progression';
 import { dungeonIdentity, previousDungeonIdentity } from '../content/dungeon';
 import { previousItemCatalog } from '../content/items';
@@ -49,6 +50,11 @@ const gatheringIdentities = Object.fromEntries(Object.entries(materialLootIdenti
 /** Canonical format-22 identity, also used to pin disposable successor fixtures. */
 export const dungeonGatheringSaveIdentity = (recovery: DungeonState['victoryRecovery']) => gatheringIdentities[recovery ?? NO_RECOVERY];
 
+/** Explicit world identity. The account itself never lives in this slot. */
+export const PROFILE_STASH_FORMAT = 25;
+const profileIdentity = hashJson({ base: dungeonGatheringSaveIdentity(undefined), ruleset: rankedDungeonV5,
+  gearRarity: DUNGEON_GEAR_RARITY });
+
 export function requiresFinalRewardSupport(state: DungeonState): boolean {
   return (state.phase === 'reward' && state.floors[state.depth - 1].completed >= 3) ||
     state.ownership.equipment.some(({ instanceId }) => /:reward:[23]:option:[01]$/.test(instanceId));
@@ -69,8 +75,8 @@ export function encodeDungeonWithState(input: unknown): { ok: true; text: string
   const groundLoot = hasGroundLoot(state);
   const rules = localDungeonRules(state);
   // F23 is not an admitted local slot format; never strip the rating into F22.
-  if (state.gearRarity !== undefined && !rules) return { ok: false, reason: 'incompatible' };
-  const format = rules ? LOCAL_RULES_SAVE_FORMAT
+  if (state.gearRarity !== undefined && !rules && !state.profileStash) return { ok: false, reason: 'incompatible' };
+  const format = state.profileStash ? PROFILE_STASH_FORMAT : rules ? LOCAL_RULES_SAVE_FORMAT
     : state.gathering ? GATHERING_SAVE_FORMAT
     : state.materialLoot ? MATERIAL_LOOT_SAVE_FORMAT
     : state.victoryRecovery ? VICTORY_RECOVERY_SAVE_FORMAT
@@ -79,7 +85,7 @@ export function encodeDungeonWithState(input: unknown): { ok: true; text: string
     : state.stats ? (hasWallSight(state) ? WALL_SIGHT_STATS_SAVE_FORMAT : STATS_DUNGEON_SAVE_FORMAT)
     : hasWallSight(state) ? (draughts ? WALL_SIGHT_DRAUGHT_SAVE_FORMAT : WALL_SIGHT_DUNGEON_SAVE_FORMAT)
     : draughts ? DRAUGHT_DUNGEON_SAVE_FORMAT : DUNGEON_SAVE_FORMAT;
-  const identity = rules ? localRulesIdentity(rules, state)
+  const identity = state.profileStash ? profileIdentity : rules ? localRulesIdentity(rules, state)
     : state.gathering ? dungeonGatheringSaveIdentity(state.victoryRecovery)
     : state.materialLoot ? materialLootIdentities[state.victoryRecovery ?? NO_RECOVERY]
     : state.victoryRecovery ? recoveryIdentities[state.victoryRecovery]
@@ -140,6 +146,14 @@ export function decodeDungeon(text: string): DungeonResult {
   try {
     const input: unknown = JSON.parse(text);
     if (!hasShape(input, ['kind','format','identity','payload','digest'])) return { ok: false, reason: 'invalidEnvelope' };
+    if (input.format === PROFILE_STASH_FORMAT) {
+      const { digest, ...body } = input;
+      if (input.kind !== 'tactics-guru:dungeon' || input.identity !== profileIdentity) return { ok: false, reason: 'incompatible' };
+      if (digest !== hashJson(body)) return { ok: false, reason: 'digest' };
+      const result = readDungeon(input.payload);
+      return result.ok && result.state.profileStash === rankedDungeonV5.id &&
+        (input.payload as DungeonState).stats?.version === 2 ? result : { ok: false, reason: 'invalidState' };
+    }
     if (input.format === 23) return { ok: false, reason: 'incompatible' };
     if (input.format === LOCAL_RULES_SAVE_FORMAT) {
       const { digest, ...body } = input;

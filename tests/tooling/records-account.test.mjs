@@ -1,3 +1,4 @@
+import { encodeAccountInventory } from '../../src/domain/accountInventory.ts';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
@@ -685,11 +686,122 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
   const npm = process.env.npm_execpath;
   await exec(npm ? process.execPath : 'npm', [...(npm ? [npm] : []), 'run', 'build:bundle', '--', `--base=${base}`, `--outDir=${outDir}`], {
     env: { ...process.env, VITE_LEADERBOARD_API_ORIGIN: api, VITE_LEADERBOARD_SUPABASE_URL: auth.origin,
-      VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: key, VITE_POSTHOG_KEY: 'phc_local676',
+      VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: key, VITE_LEADERBOARD_INVENTORY: 'true', VITE_POSTHOG_KEY: 'phc_local676',
       VITE_POSTHOG_HOST: telemetryOrigin, VITE_POSTHOG_ENABLED: 'true', VITE_POSTHOG_TEST_OPT_IN: 'true' },
   });
   const web = await preview({ base, configLoader: 'bundle', build: { outDir }, preview: { host: '127.0.0.1', port: 4175, strictPort: true } });
   defer(() => web.close());
+
+  await t.test('profile inventory merges once across owners, lost replies and browser engines', async sub => {
+    const address = 'supplies@example.invalid';
+    const endpoint = api + '/leaderboard/account/inventory';
+    const slots = ['tactics-guru:account:inventory:primary:v1','tactics-guru:account:inventory:backup:v1'];
+    const guest = encodeAccountInventory({ materials: [{ materialId: 'material:arcane-dust', quantity: 6 }], dungeons: [],
+      gear: [{ instanceId: 'earlier:reward:1', itemId: 'item:warding_charm', rarity: 'rare' }],
+      wallet: { silver: 3, revision: 2 }, progress: { xp: 13, recipes: ['recipe:revive-kit'] } });
+    const seed = (page, text) => page.evaluate(({ slots, text }) => {
+      for (const key of slots) localStorage.setItem(key, text);
+    }, { slots, text });
+    const local = page => page.evaluate(keys => keys.map(key => localStorage.getItem(key)), slots);
+    const browserPage = async (engine, device) => {
+      const browser = await engine.launch(engine === chromium ? { channel: 'chromium' } : {});
+      sub.after(() => browser.close());
+      const { defaultBrowserType: _, screen: __, ...options } = devices[device];
+      const context = await browser.newContext({ ...options, ignoreHTTPSErrors: true });
+      await observeAnalytics(context, sub);
+      const page = await context.newPage();
+      await page.goto(home);
+      await startNewDungeon(page, !!options.hasTouch);
+      await expect(page.locator('#dungeon-map')).toBeVisible();
+      await page.goto(home);
+      return page;
+    };
+    async function login(page, email, touch) {
+      await openRecords(page, touch);
+      await openGlobal(page, touch);
+      await send(page, email, touch);
+      await expect(account(page).getByRole('status')).toContainText('Check your email.');
+      const signedIn = profileRequest(page);
+      await page.goto(auth.mailUrl(email));
+      await expect(account(page).getByLabel('Public alias')).toBeVisible();
+      return (await signedIn).json();
+    }
+    async function inspect(page, touch, amount, summary) {
+      await page.goto(home + '?game=dungeon');
+      await expect(page.locator('#dungeon-map')).toBeVisible();
+      await activateButton(page.getByRole('button', { name: 'Materials', exact: true }), touch);
+      const panel = page.getByRole('dialog', { name: 'Materials' });
+      await expect(panel).toContainText(summary);
+      await expect(panel.getByRole('listitem').filter({ hasText: 'Arcane Dust' })).toContainText(amount + ' / 99');
+      assert.deepEqual(await local(page), [null, null]);
+    }
+    const first = await browserPage(chromium, 'Desktop Chrome');
+    await seed(first, guest);
+    const ids = [];
+    await first.route(endpoint, async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      ids.push(route.request().postDataJSON().id);
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      if (ids.length === 1) return route.abort();
+      return route.fulfill({ response });
+    });
+    const profile = await login(first, address, false);
+    await expect(first.getByRole('button', { name: 'Retry inventory sync' })).toBeVisible();
+    assert.deepEqual(await local(first), [guest, guest]);
+    await first.getByRole('button', { name: 'Retry inventory sync' }).click();
+    await expect.poll(() => local(first)).toEqual([null, null]);
+    assert.equal(ids.length, 2);
+    assert.equal(ids[0], ids[1]);
+    await inspect(first, false, 6, /3 silver.*13 crafting XP.*1 recipe.*1 stashed/);
+
+    // The same signed-in context still owns a real profile. Direct test
+    // routes may initialize identity but must not inspect either inventory.
+    const sandbox = await first.context().newPage();
+    const inventoryRequests = [];
+    sandbox.on('request', request => {
+      if (request.url() === endpoint) inventoryRequests.push(request.method());
+    });
+    await sandbox.addInitScript(() => {
+      window.inventoryAccess = [];
+      for (const method of ['getItem', 'setItem', 'removeItem', 'clear']) {
+        const original = Storage.prototype[method];
+        Storage.prototype[method] = function (...args) {
+          if (this === localStorage && (method === 'clear' || String(args[0]).startsWith('tactics-guru:account:inventory:')))
+            window.inventoryAccess.push(method);
+          return original.apply(this, args);
+        };
+      }
+    });
+    for (const [route, target] of [['map', '#map-grid'], ['battle', '#battle-scroll'], ['run', '#run-start'], ['dungeon', '#dungeon-map']]) {
+      await sandbox.goto(home + route);
+      await expect(sandbox.locator(target)).toBeVisible();
+      assert.deepEqual(await sandbox.evaluate(() => window.inventoryAccess), [], route);
+      assert.deepEqual(inventoryRequests, [], route);
+    }
+    await sandbox.close();
+
+    const writer = new LeaderboardStore(db);
+    try {
+      const effect = { spend: [{ materialId: 'material:arcane-dust', quantity: 2 }], grant: [{ materialId: 'material:leather-scrap', quantity: 3 }],
+        learn: ['recipe:aiming-charm'], xp: 8, remove: [], deposit: [{ instanceId: 'second:reward:1', itemId: 'item:aiming_charm', rarity: 'epic' }] };
+      assert.equal(writer.inventories.applyVerified(profile.id, 'fixture:craft', effect).ok, true);
+      assert.equal(writer.inventories.applyVerified(profile.id, 'fixture:craft', effect).repeated, true);
+    } finally { writer.close(); }
+    const second = await browserPage(webkit, 'iPhone 13');
+    assert.equal((await login(second, address, true)).id, profile.id);
+    await inspect(second, true, 4, /3 silver.*21 crafting XP.*2 recipes.*2 stashed/);
+    await first.goto(home);
+    await first.getByRole('button', { name: 'Settings', exact: true }).click();
+    await account(first).getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(account(first).getByRole('status')).toContainText('Signed out');
+    assert.deepEqual(await local(first), [null, null]);
+    await first.goto(home);
+    await seed(first, guest);
+    assert.notEqual((await login(first, 'next-owner@example.invalid', false)).id, profile.id);
+    await inspect(first, false, 6, /3 silver.*13 crafting XP.*1 recipe.*1 stashed/);
+    await inspect(second, true, 4, /3 silver.*21 crafting XP.*2 recipes.*2 stashed/);
+  });
 
   const profiles = [
     ['desktop Chromium', chromium, 'Desktop Chrome'],

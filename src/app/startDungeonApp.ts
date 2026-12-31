@@ -51,7 +51,7 @@ function newSeed(previous?: number) {
 }
 const tutorial = !!appEntry.tutorial;
 const ordinary = appEntry.persistent && !tutorial;
-const account = ordinary ? createPlayerAccount() : undefined;
+const account = ordinary ? createPlayerAccount(true) : undefined;
 await account?.ready();
 const ranked = account ? new RankedDungeonCapture(account) : undefined;
 const session = tutorial ? DungeonSession.tutorial(crypto.randomUUID(), serializeBrowserDungeonWrite)
@@ -60,7 +60,9 @@ const session = tutorial ? DungeonSession.tutorial(crypto.randomUUID(), serializ
 const storage = session.storage;
 const signedIn = () => account?.canConnect === true || account?.sessionUnavailable === true;
 const localMaterials = createLocalAccountStorage();
-const materialAccount = () => accountStorageForEntry(appEntry, { signedIn: signedIn() }, { local: () => localMaterials });
+const materialAccount = () => accountStorageForEntry(appEntry, { signedIn: signedIn() }, {
+ local: () => localMaterials, profile: () => account?.profileInventory() ?? null,
+});
 if (ordinary) session.setMaterialAccount(materialAccount);
 const restartLabel = tutorial ? 'Restart tutorial' : 'Start new dungeon';
 const cache = new FloorCache();
@@ -230,11 +232,25 @@ let stash: readonly KeptGear[] = [], stashReadFor = '';
 /** Bring in gear from dungeons that have ended, then list what the stash holds. */
 async function loadStash() {
  const store = materialAccount(), before = stash;
+ // A carried local game must not borrow profile gear or post device receipts.
+ if (store?.source === 'profile' || session.hasRankedShop) {
+  stash = [];
+  const restored = await session.refreshRankedStash();
+  if (live && (restored || before.length)) render();
+  return;
+ }
  try { if (store) await deliverDungeonGear(localStorage, store); } catch { /* It waits for the next dungeon. */ }
  const loaded = await store?.load();
  if (materialAccount() !== store) return;
  stash = loaded?.ok ? loaded.inventory.gear ?? [] : [];
  if (live && (stash.length || before.length)) render();
+}
+async function retryIssuedGear() {
+ if (live && session.hasRankedShop && await session.refreshRankedStash() && live) render();
+}
+if (ranked) {
+ window.addEventListener('online', retryIssuedGear, { signal: automaticStepEvents.signal });
+ window.addEventListener('focus', retryIssuedGear, { signal: automaticStepEvents.signal });
 }
 function openShop(launcher: HTMLButtonElement) {
  if (dialogs.open || submittingStep) return;
@@ -251,6 +267,7 @@ function openMaterials(launcher: HTMLButtonElement) {
 }
 const unwatchAccount = account?.onSessionChanged(() => {
  stashReadFor = '';
+ stash = [];
  if (dialogs.element.querySelector('#dungeon-materials-view, #dungeon-shop-view')) dialogs.dismiss();
  ranked?.accountChanged();
  retryRetirements();
@@ -310,7 +327,8 @@ function render(){
  }else {
   renderDungeon(screen,state,session,dialogs,{
    start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined,
-   materials:ordinary?openMaterials:undefined,shop:ordinary&&(!signedIn()||session.hasRankedShop)?openShop:undefined,stash,
+   materials:ordinary?openMaterials:undefined,shop:ordinary&&(!signedIn()||session.hasRankedShop)?openShop:undefined,
+   stash:state.profileStash ? session.rankedStash ?? [] : stash,
   },cache,mapView,explorationTools,session.hasRankedFeats ? featPicker : undefined);
   if(loadError){
    const error=el('p',storage?'Could not load the encounter. Reload the page to try again, or open Save recovery.':'Could not load the encounter. Reload the page to try again, or start a new dungeon.');

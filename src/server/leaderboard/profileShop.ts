@@ -3,9 +3,9 @@ import { hashJson } from '../../domain/contentIdentity.ts';
 import { tradeMaterial } from '../../domain/materialTrade.ts';
 import { verifyRankedShopRequest } from '../../domain/rankedDungeonReplay';
 import { matchesIssuedDungeon, type RankedDungeonAdmission } from '../../domain/rankedDungeonAdmission.ts';
-import { rankedDungeonV4 } from '../../domain/rankedDungeonVersions.ts';
+import { rankedShopRuleset } from '../../domain/rankedDungeonVersions.ts';
 import { readShopBalance, shopBalance, type ShopBalance } from '../../domain/rankedShop.ts';
-import type { AccountStorage } from '../../persistence/accountStorage';
+import type { AccountStorage } from '../../domain/accountStorageContract';
 
 /** Issuer-side only. The profile adapter and ownership check come from the
  * authenticated service. Neither is deserialized from a browser command. */
@@ -36,10 +36,11 @@ type ShopCommit =
  */
 export async function commitProfileTrade(
   owner: ShopOwner, issued: () => RankedDungeonAdmission | null, text: string, now: () => number = Date.now,
+  verify: typeof verifyRankedShopRequest = verifyRankedShopRequest,
 ): Promise<ShopCommit> {
   if (owner.storage.source !== 'profile' || owner.storage.owner !== owner.playerId || !owner.authorized()) return { ok: false, reason: 'unavailable' };
   const attempt = issued();
-  if (!matchesIssuedDungeon(attempt, owner.playerId, rankedDungeonV4) ||
+  if (!matchesIssuedDungeon(attempt, owner.playerId, rankedShopRuleset(attempt?.rulesetId)) ||
       attempt.createdAt < attempt.ruleset.opensAt || attempt.createdAt >= attempt.ruleset.closesAt ||
       attempt.ruleset.closesAt > attempt.ruleset.finishBy || attempt.createdAt > now() || now() >= attempt.ruleset.finishBy)
     return { ok: false, reason: 'invalid' };
@@ -48,10 +49,13 @@ export async function commitProfileTrade(
     const latest = issued();
     return owner.authorized() && latest !== null && now() < latest.ruleset.finishBy && hashJson(latest) === identity;
   };
-  const verified = await verifyRankedShopRequest(text, attempt, owner.playerId, async () => {
-    await yieldToWorker();
-    return stillValid();
-  });
+  let verified;
+  try {
+    verified = await verify(text, attempt, owner.playerId, async () => {
+      await yieldToWorker();
+      return stillValid();
+    });
+  } catch { return { ok: false, reason: 'unavailable' }; }
   if (!verified) return { ok: false, reason: 'invalid' };
 
   let committed = false;
@@ -59,6 +63,11 @@ export async function commitProfileTrade(
     const result = await owner.storage.mutate(inventory => {
       committed = false;
       if (!stillValid() || hashJson(shopBalance(inventory)) !== hashJson(verified.before)) return inventory;
+      if (verified.pickup) {
+        // Only quantities reconstructed from the server-generated floor are credited.
+        committed = true;
+        return { ...inventory, materials: verified.after.materials };
+      }
       const trade = tradeMaterial(inventory, verified.quote);
       if (!trade.ok || hashJson(shopBalance(trade.inventory)) !== hashJson(verified.after)) return inventory;
       committed = true;

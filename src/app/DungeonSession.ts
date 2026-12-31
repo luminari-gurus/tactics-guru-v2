@@ -19,7 +19,7 @@ import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, ty
 import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
 import { isPlayableDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
-import { playableDungeonRuleset, rankedDungeonV4 } from '../domain/rankedDungeonVersions';
+import { playableDungeonRuleset, rankedShopRuleset } from '../domain/rankedDungeonVersions';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
@@ -140,6 +140,8 @@ export class DungeonSession {
   setMaterialAccount(resolve: (() => AccountStorage | null) | null) { this.materialAccount = resolve; }
   /** Bind a quote to this visit and provider. Only the account changes, so there
    * is no second save to reconcile after a crash, reload or run ending. */
+  refreshRankedStash() { return this.ranked?.loadIssuedGear(this.current); }
+  get rankedStash() { return this.ranked?.profileStash(this.current)?.gear; }
   get hasRankedShop() { return this.ranked?.hasShop === true && this.savesProgress && this.mode !== 'tutorial'; }
   materialShop() {
     const storage = this.storage, serialize = this.serializeWrite, provider = this.materialAccount;
@@ -547,6 +549,42 @@ export class DungeonSession {
     // The step that got here may have picked up an item too.
     const pickedUp = this.lootMessage;
     const tell = (text: string) => { if (!this.disposed) this.report(this.message, [pickedUp, text].filter(Boolean).join(' ')); };
+    // A lost reply may already have credited this source. A signed-out
+    // continuation has no proof either way and must never offer it to a guest.
+    if (this.current.profileStash) {
+      if (!this.hasRankedShop || !this.serializeWrite || !storage) {
+        tell('Profile materials stay on the ground. Sign in as the dungeon owner and reload to check the pickup.');
+        return false;
+      }
+      const held = new Promise<boolean>(resolve => {
+        const unavailable = () => {
+          tell('Could not confirm profile materials. Return to this cell or reload to check the pickup.');
+          resolve(false);
+        };
+        this.serializeWrite!(async () => {
+          try {
+            const source = this.current, primary = this.expectedPrimary;
+            const owns = () => !this.disposed && this.hasRankedShop && this.current.id === source.id &&
+              this.current.revision === source.revision && this.current.depth === source.depth &&
+              typeof primary === 'string' && !this.expectedBackup && storage.matchesRankedPrimary(primary);
+            const visit = this.ranked?.shopVisit(source, owns);
+            const result = await visit?.collect(source);
+            if (!result || !owns()) return unavailable();
+            if (!result.claims.length) {
+              tell(materialPickupFeedback([], result.refused));
+              return resolve(false);
+            }
+            const settled = settleDungeonMaterialPickup(this.current, result.claims);
+            if (!settled.ok || !this.write(settled.state).ok) return unavailable();
+            this.current = settled.state;
+            tell(result.recovered ? 'Materials already reached your profile.' : materialPickupFeedback(result.accepted, result.refused));
+            resolve(true);
+          } catch { unavailable(); }
+        }, unavailable);
+      });
+      this.pendingWrite = held;
+      return held;
+    }
     const account = this.savesProgress && !this.ranked?.isActive ? provider?.() ?? null : null;
     if (!account || account.source === 'profile') {
       tell('Crafting materials stay on the ground: pickup is not available for this dungeon.');
@@ -746,6 +784,11 @@ export class DungeonSession {
   }
   private dispatchNow(command: DungeonItemCommand) {
     if (this.disposed || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
+    if (command.type === 'takeFromStash' && this.current.profileStash &&
+        (!this.ranked?.canBorrow(this.current, command.gear) || !this.storage?.matchesRankedPrimary(this.expectedPrimary))) {
+      this.report('This gear is unavailable for the saved ranked attempt.');
+      return false;
+    }
     const party = productionLedgers(this.current);
     const next = party ? dungeonItemWith(this.current, command, advanceProductionWorld(party, pins)) : dungeonItem(this.current, command);
     if (!next.ok) { this.report(`Choice refused: ${next.reason}. Nothing changed.`); return false; }
@@ -968,9 +1011,10 @@ export class DungeonSession {
       return false;
     }
     let next = this.mode === 'tutorial' ? freshDungeonTutorial(id)
-      : admission ? freshRankedDungeon(id, seed, admission.rulesetId === rankedDungeonV4.id ? rankedDungeonV4 : playableDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
+      : admission ? freshRankedDungeon(id, seed, rankedShopRuleset(admission.rulesetId) ?? playableDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
     // Only a player with an account to keep them in finds materials and can use the gear stash.
-    if (this.mode !== 'tutorial' && !admission && this.materialAccount?.()) next = { ...withMaterials(next), gearRarity: DUNGEON_GEAR_RARITY, shops: MATERIAL_SHOP };
+    const materialStore = this.mode !== 'tutorial' && !admission && this.materialAccount?.();
+    if (materialStore && materialStore.source !== 'profile') next = { ...withMaterials(next), gearRarity: DUNGEON_GEAR_RARITY, shops: MATERIAL_SHOP };
     if (admission?.rulesetId === pins.id) {
       const party = productionRoster(next, next.party.map(hero => freshClassFeatLedger(hero.heroId)), pins);
       if (!party) return false;
