@@ -10,7 +10,9 @@ export interface MaterialAmount { readonly materialId: MaterialId; readonly quan
 export interface DungeonLedger { readonly id: string; readonly taken: Readonly<Record<string, readonly number[]>> }
 export interface AccountInventory { readonly materials: readonly MaterialStack[]; readonly dungeons: readonly DungeonLedger[];
   /** The stash of Rare or better gear (#892). Absent while it is empty. */
-  readonly gear?: readonly KeptGear[] }
+  readonly gear?: readonly KeptGear[];
+  /** Written at the first exchange. Keep the revision even after spending the last silver. */
+  readonly wallet?: { readonly silver: number; readonly revision: number } }
 
 const DUNGEON_ID = /^[A-Za-z0-9-]{1,64}$/;
 const SOURCE_KEY = /^floor:[1-9][0-9]*:(?:reward|node):[0-9]+(?::loot)?$/;
@@ -77,9 +79,17 @@ function readAccountInventoryV1(input: unknown, catalog: MaterialCatalog): Accou
 /** Strict current reader. Returns null for anything but valid stacks, ledgers and gear. */
 export function readAccountInventory(input: unknown, catalog: MaterialCatalog = MATERIAL_CATALOG): AccountInventory | null {
   const stashed = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gear');
-  if (!hasShape(input, ['materials', 'dungeons', ...(stashed ? ['gear'] : [])])) return null;
+  const traded = typeof input === 'object' && input !== null && Object.hasOwn(input, 'wallet');
+  if (!hasShape(input, ['materials', 'dungeons', ...(stashed ? ['gear'] : []), ...(traded ? ['wallet'] : [])])) return null;
+  let wallet: AccountInventory['wallet'];
+  if (traded) {
+    const value = input.wallet;
+    if (!hasShape(value, ['silver','revision']) || !positive(value.revision, Number.MAX_SAFE_INTEGER) ||
+      value.silver !== 0 && !positive(value.silver, Number.MAX_SAFE_INTEGER)) return null;
+    wallet = { silver: value.silver, revision: value.revision };
+  }
   const materials = readStacks(input.materials, catalog), dungeons = readLedgers(input.dungeons), gear = stashed ? readKeptGear(input.gear) : undefined;
-  return materials && dungeons && gear !== null ? { materials, dungeons, ...(gear && { gear }) } : null;
+  return materials && dungeons && gear !== null ? { materials, dungeons, ...(gear && { gear }), ...(wallet && { wallet }) } : null;
 }
 
 /** Sum a request by id, rejecting unknown ids, non-positive/unsafe quantities and unsafe per-id totals. */
@@ -179,9 +189,9 @@ export function spendMaterials(inventory: AccountInventory, costs: readonly Mate
 // ---- Versioned save envelope (pattern of runRecords/runRecordsStorage) ----
 
 export const ACCOUNT_INVENTORY_SAVE_KIND = 'tactics-guru/account-inventory';
-/** 4 adds the gear stash (#892), and is written only once there is gear. 3 adds dungeon ledgers (#890).
+/** 5 adds the silver wallet only after a trade. 4 adds the gear stash (#892), and is written only once there is gear. 3 adds dungeon ledgers (#890).
  * Only development builds ever wrote format 2, so it is not read. */
-export const ACCOUNT_INVENTORY_FORMAT = 4;
+export const ACCOUNT_INVENTORY_FORMAT = 5;
 /** Fits a ledger for every floor a dungeon save can hold, and more than 2,000 pieces of gear. */
 export const ACCOUNT_INVENTORY_MAX_CODE_UNITS = 400_000;
 export type AccountInventoryDecode = { readonly ok: true; readonly inventory: AccountInventory }
@@ -191,13 +201,14 @@ export type AccountInventoryDecode = { readonly ok: true; readonly inventory: Ac
 const READERS: Readonly<Record<number, (body: unknown, catalog: MaterialCatalog) => AccountInventory | null>> = {
   1: readAccountInventoryV1,
   3: (body, catalog) => hasShape(body, ['materials', 'dungeons']) ? readAccountInventory(body, catalog) : null,
+  5: (body, catalog) => isPlainRecord(body) && Object.hasOwn(body, 'wallet') ? readAccountInventory(body, catalog) : null,
   4: (body, catalog) => hasShape(body, ['materials', 'dungeons', 'gear']) ? readAccountInventory(body, catalog) : null,
 };
 
 export function encodeAccountInventory(inventory: AccountInventory, catalog: MaterialCatalog = MATERIAL_CATALOG): string | null {
   const checked = readAccountInventory(inventory, catalog);
   if (!checked) return null;
-  const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: checked.gear ? ACCOUNT_INVENTORY_FORMAT : 3, inventory: checked };
+  const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: checked.wallet ? ACCOUNT_INVENTORY_FORMAT : checked.gear ? 4 : 3, inventory: checked };
   const text = canonical({ ...body, digest: hashJson(body) });
   return text.length <= ACCOUNT_INVENTORY_MAX_CODE_UNITS ? text : null;
 }
