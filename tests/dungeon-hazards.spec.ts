@@ -69,6 +69,7 @@ for (const [biome, hazardTerrain] of [['quarry', 'spikes'], ['ember-wastes', 'la
 
     // The hazard battlefield renders its terrain hazard cells on the board.
     await expect.poll(async () => (await page.locator('#game').getAttribute('data-battle-report')) !== null, { timeout: 60_000 }).toBe(true);
+    await expect(page.locator('#battle-board-caption')).toContainText('Jagged edge');
     const report = await boardReport(page);
     expect(report.tiles.some((tile: { terrain: string }) => tile.terrain === hazardTerrain)).toBe(true);
 
@@ -85,6 +86,11 @@ for (const [biome, hazardTerrain] of [['quarry', 'spikes'], ['ember-wastes', 'la
     await expect(preview).toContainText('terrain hazard');
     if (biome==='ember-wastes') await expect(preview).toContainText('3 additional terrain hazard damage');
     await page.screenshot({ path: test.info().outputPath(`hazard-preview-${biome}.png`), fullPage: true });
+    if (!isMobile) {
+      const mono = await page.addStyleTag({content:'canvas { filter: grayscale(1); }'});
+      await page.screenshot({path:test.info().outputPath(`hazard-grey-${biome}.png`)});
+      await mono.evaluate(node => node.remove());
+    }
     await expect(page.getByRole('button', { name: 'Confirm action', exact: true })).toBeEnabled();
     await activate('#battle-review');
     // The hazard warning gate requires an explicit hazardous-move confirmation.
