@@ -85,7 +85,7 @@ export class GuestTransfer {
     this.lock = lock;
   }
 
-  private async run(owner: string, current: () => boolean, request?: InventoryRequest): Promise<boolean> {
+  private async run(owner: string, current: () => boolean, request?: InventoryRequest, refresh?: () => Promise<void>): Promise<boolean> {
     try {
       if (!this.lock) {
         // No lock is needed to establish that there is nothing to transfer.
@@ -95,6 +95,7 @@ export class GuestTransfer {
           .every(key => storage.getItem(key) === null);
       }
       return await this.lock(async () => {
+        await refresh?.();
         if (!current()) return false;
         const storage = this.access();
         const identity = this.namespace + ':' + owner;
@@ -138,5 +139,20 @@ export class GuestTransfer {
   }
 
   merge(owner: string, current: () => boolean, request: InventoryRequest) { return this.run(owner, current, request); }
-  detach(owner: string, current: () => boolean) { return this.run(owner, current); }
+  /** `refresh` rereads the session under the lock, because another tab may have changed players. */
+  detach(owner: string, current: () => boolean, refresh?: () => Promise<void>) { return this.run(owner, current, undefined, refresh); }
+
+  /** The session ended without a sign-out. Set an unfinished import aside for its
+   * owner, or the device inventory would stay closed to guest play. */
+  async release(signedOut: () => boolean): Promise<boolean> {
+    if (!this.lock) return false;
+    try {
+      return await this.lock(async () => {
+        if (!signedOut()) return false;
+        const storage = this.access(), claim = readClaim(storage.getItem(marker));
+        if (claim) park(storage, claim);
+        return true;
+      });
+    } catch { return false; }
+  }
 }

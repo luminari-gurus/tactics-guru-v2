@@ -104,6 +104,23 @@ it('still imports everything once its owner returns after filling the offline ar
   } finally { f.close(); }
 });
 
+it('reopens guest play when a session ends without a sign-out', async () => {
+  const f = fixture();
+  try {
+    const local = createLocalAccountStorage(() => f.disk, async task => task());
+    const found = () => local.mutate(value => ({ ...value, materials: [stack] }));
+    expect(await f.bridge().merge('one', current, vi.fn().mockRejectedValue(Error('offline')))).toBe(false);
+    expect((await found()).ok).toBe(false);
+    expect(await f.bridge().release(() => false)).toBe(false);
+    expect(f.data.get(keys.primary)).toBe(snapshot);
+    expect(await f.bridge().release(() => true)).toBe(true);
+    expect((await found()).ok).toBe(true);
+    f.changeLogin('returning');
+    expect(await f.bridge().merge('one', current, f.request)).toBe(true);
+    expect(f.total('one')).toBe(6);
+  } finally { f.close(); }
+});
+
 it('blocks stale sessions, unknown sources and replacements during transfer', async () => {
   const f = fixture();
   try {
