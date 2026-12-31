@@ -10,9 +10,9 @@ export const TERRAIN_MATERIALS = MATERIAL_IDS.map(id => ({
   sourceUrl: `/textures/terrain/${id}-top-down-v1.png`,
 }));
 export const regionalTerrainTints: Partial<Record<TerrainId, number>> = {
-  snow: 0xd8ecff,
-  ice: 0x9adfff,
-  crystal: 0xae8dff,
+  snow: 0xeeeae1,
+  ice: 0x99aead,
+  crystal: 0xc1b79c,
 };
 
 export function terrainTextureKey(id: TerrainId = 'grass'): string {

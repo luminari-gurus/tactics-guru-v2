@@ -106,6 +106,7 @@ export class BoardRenderer {
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   private readonly updateIdle = (_time: number): void => {
+    this.landscape?.uploadNext();
     this.landscape?.weather?.update(_time, this.view, this.idle && !this.animatedSnapshot,
       this.targets.length > 0 || !!this.hoverPreview || !!this.selected);
   };

@@ -63,6 +63,11 @@ for (const [seed, region] of [
   const initial = await boardReport(page);
   expect(initial.surfaceCornerError).toBeLessThan(.01);
   expect(await page.evaluate(() => performance.getEntriesByType('resource').some(r => /\/arch(-[\w-]+)?\.webp/.test(r.name)))).toBe(false);
+  // Optional decodes arrive independently. Retain one screenshot at fit
+  // after the board has had a rendering turn for each requested layer.
+  await page.evaluate(async () => {
+    for (let frame=0; frame<8; frame++) await new Promise(requestAnimationFrame);
+  });
   await page.screenshot({path:info.outputPath(region + '.png')});
   const {x,y,width,height} = initial.region;
   await page.mouse.move(x + width/2,y + height/2);
