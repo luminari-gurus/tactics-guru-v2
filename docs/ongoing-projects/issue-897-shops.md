@@ -33,9 +33,10 @@ repeat a command on the strength of a missing response.
 
 ## Ranked integration
 
-The separate `ranked-dungeon-v4` contract is unpublished. The live admission
-resolver still excludes it. Versions 1–3 accept neither trade groups nor a shop
-opening. No deployment, schema or enrollment change accompanies this work.
+The separate `ranked-dungeon-v4` contract is unpublished. The client can
+play a fully pinned, privately issued attempt with an opening balance. The
+production CLI still excludes v4. Versions 1–3 accept neither trade groups nor
+a shop opening. No live deployment, migration or enrollment accompanied this work.
 
 1. The trusted issuer must bind the player's verified session and profile
    storage from #899. Freeze the result of `captureShopOpening` with the
@@ -48,9 +49,9 @@ opening. No deployment, schema or enrollment change accompanies this work.
    the issued attempt, window and authoritative balance inside the provider
    transaction. A retry with an already spent revision cannot credit again.
    Only confirmed inputs belong in the finish journal.
-3. Before enrollment, connect the actual authenticated provider and request
-   transport. The private SQLite ledger below supplies the atomic trade and
-   recovery operations. Deployment still requires #899 for cross-browser accounts, sign-in merging,
+3. The browser uses its authenticated API session and the private SQLite
+   ledger below for atomic trading and recovery. Public enrollment still
+   requires #899 for cross-browser accounts, sign-in merging,
    sign-out and authenticated grants. Keep #893 responsible for additional
    crafting inputs and #895 responsible for a shared recipe ledger.
 4. Verify a funded account through the published client and worker, including
@@ -102,3 +103,21 @@ The [HTTP exercise](../../tests/unit/profileShopHttp.test.ts) uses loopback,
 fictional verified identities and a disposable profile. Before a public
 release, provision the full profile provider, isolate prefix verification
 from the request handler and qualify latency, quota and recovery under load.
+
+### Browser verification
+
+The [shop journey](../../tests/helpers/shopJourney.ts) opens a real v4 save and
+journal for an issued test account, walks onto the shop and deliberately loses
+the HTTP response after a committed sale. After reload the browser reads the
+profile balance and sells a second unit. The local signed-out inventory stays
+byte-identical. Both development and production bundles passed on desktop,
+portrait and landscape in Chromium and WebKit. The account, verified session
+fixture and SQLite database were local. There was no live pilot.
+
+The first browser check exposed an ownership race. Opening the dialog pauses
+playtime, so the visit now waits for its clock checkpoint before reading the
+primary. A separate HTTP regression reproduced acceptance of two adjacent
+walk groups that the outbox would merge during recovery. The API now refuses
+that request before moving any funds. Recovery checks the gameplay prefix
+before adding accepted trades to a fresh finish upload. A previously queued
+finish is polled without spending again.

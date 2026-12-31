@@ -101,6 +101,10 @@ export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, ru
     const prior = accepted === null ? null : prepareRankedDungeonReplay(accepted, admission, admission.playerId);
     if (prior !== null && !prior.ok) return false;
     const inputs = parsed.replay.inputs, previous = prior?.replay.inputs ?? [];
+    // A recovered prefix is expanded to decisions, then grouped by the outbox.
+    // Refuse alternate group boundaries before they can strand a paid trade.
+    if (inputs.some((group, i) => (group.type === 'walk' || group.type === 'combat') &&
+        inputs[i - 1]?.type === group.type)) return false;
     // Ranked capture always records an exact reload position. Do not accept
     // an older, unpositioned marker that cannot be reconstructed on recovery.
     if (inputs.some(group => group.type === 'combat' &&

@@ -19,7 +19,7 @@ import { acceptBattleStats, boundedStat, dungeonProgressStats, freshRunStats, ty
 import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
 import { isPlayableDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
-import { playableDungeonRuleset } from '../domain/rankedDungeonVersions';
+import { playableDungeonRuleset, rankedDungeonV4 } from '../domain/rankedDungeonVersions';
 import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
@@ -140,8 +140,15 @@ export class DungeonSession {
   setMaterialAccount(resolve: (() => AccountStorage | null) | null) { this.materialAccount = resolve; }
   /** Bind a quote to this visit and provider. Only the account changes, so there
    * is no second save to reconcile after a crash, reload or run ending. */
+  get hasRankedShop() { return this.ranked?.hasShop === true && this.savesProgress && this.mode !== 'tutorial'; }
   materialShop() {
     const storage = this.storage, serialize = this.serializeWrite, provider = this.materialAccount;
+    if (storage && this.hasRankedShop && atShop(this.current)) {
+      const state = this.current;
+      return this.ranked!.shopVisit(state, () => !this.disposed && this.started && !this.hasUnsavedProgress &&
+        this.current.id === state.id && this.current.revision === state.revision &&
+        this.current.depth === state.depth && !this.expectedBackup && storage.matchesRankedPrimary(this.expectedPrimary));
+    }
     const account = provider?.(), visit = this.spatialBoundary;
     if (!storage || !serialize || !account || account.source === 'profile' || this.ranked?.isActive ||
         this.mode === 'tutorial' || this.current.shops !== MATERIAL_SHOP || !atShop(this.current)) return null;
@@ -961,7 +968,7 @@ export class DungeonSession {
       return false;
     }
     let next = this.mode === 'tutorial' ? freshDungeonTutorial(id)
-      : admission ? freshRankedDungeon(id, seed, playableDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
+      : admission ? freshRankedDungeon(id, seed, admission.rulesetId === rankedDungeonV4.id ? rankedDungeonV4 : playableDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
     // Only a player with an account to keep them in finds materials and can use the gear stash.
     if (this.mode !== 'tutorial' && !admission && this.materialAccount?.()) next = { ...withMaterials(next), gearRarity: DUNGEON_GEAR_RARITY, shops: MATERIAL_SHOP };
     if (admission?.rulesetId === pins.id) {

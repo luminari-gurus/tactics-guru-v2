@@ -1,3 +1,4 @@
+import { rankedShopJourney } from './helpers/shopJourney';
 import opening from './fixtures/replays/ranked-dungeon-v2-vault.json' with { type: 'json' };
 import { journalKey, playerId, runId } from './helpers/issuedDungeonStart';
 import { endTurn, playCommand, readSession } from './helpers/battlePolicy';
@@ -388,4 +389,8 @@ for (const board of [rankedDungeonV2, productionFeatBoard]) test(board === ranke
       expect(shielded).toBe(true);
     }
   }, board);
+});
+
+test('ranked shop reconciles a lost response with the owner profile across reload', async ({ page, baseURL, isMobile }) => {
+  await rankedShopJourney(page, new URL(baseURL!).origin, isMobile);
 });
