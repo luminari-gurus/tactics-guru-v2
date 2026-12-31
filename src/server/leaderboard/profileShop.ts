@@ -5,7 +5,7 @@ import { verifyRankedShopRequest } from '../../domain/rankedDungeonReplay';
 import { matchesIssuedDungeon, type RankedDungeonAdmission } from '../../domain/rankedDungeonAdmission.ts';
 import { rankedDungeonV4 } from '../../domain/rankedDungeonVersions.ts';
 import { readShopBalance, shopBalance, type ShopBalance } from '../../domain/rankedShop.ts';
-import type { AccountStorage } from '../../persistence/accountStorage';
+import type { AccountStorage } from '../../domain/accountStorageContract';
 
 /** Issuer-side only. The profile adapter and ownership check come from the
  * authenticated service. Neither is deserialized from a browser command. */
