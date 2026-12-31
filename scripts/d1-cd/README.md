@@ -59,9 +59,24 @@ standings artifact. Packaging those roles needs separate entry point review.
 ## How the workflow decides
 
 The [workflow](../../.github/workflows/d1-candidate.yml) runs on GitHub-hosted
-Linux for canonical main pushes and every three hours. The low-risk merge job
+Linux for canonical main pushes, after the low-risk merge workflow finishes
+on main and every three hours. The [merge job](../../.github/workflows/auto-merge-low-risk.yml)
 uses the [repository token](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow),
-so a merge can miss the push trigger. [Schedules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+so a merge can miss the push trigger. Its
+[completion event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)
+wakes the same detector even if a later step failed after merging. GitHub sets
+the receiving workflow's SHA and ref to the default branch. Only canonical
+main qualifies. Never check out the upstream run's head, download its files
+or accept its digest. No dispatch or new permission is required.
+
+Many merge evaluations do nothing. Under the shared lock, completion runs
+check live main and the newest successful D1 check on main. An exact SHA
+match from an eligible event skips checkout, installs and builds. The final
+live check still runs. Any other result follows the normal comparison.
+The isolated auth proof in #1121 is outside the packaged graph. A missing
+push and an unchanged package are separate decisions.
+
+[Schedules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 can also be delayed or dropped. Check Actions for failures and missing runs.
 One [concurrency group](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
 serializes checks. Pending runs may be replaced. Each surviving run checks
@@ -81,12 +96,34 @@ directories, selected map and terrain modules, root npm and build inputs, this h
 workflow. Markdown, unrelated UI, art and experiment edits skip. Conservative
 directories can overselect. The focused tests use TypeScript's file list for
 the same entry points to catch type-only dependencies erased by bundling.
-The runtime graph audit still runs on skips, resolving
+The runtime graph audit still runs for distinct revisions with unchanged inputs, resolving
 candidate modules and the Node reference including lazy imports. It rejects
 undeclared modules and computed imports. Keep new binding declarations and SQL
 under the candidate, and add any new generators, non-imported inputs and
 entry points to the manifest and fixtures in the same change. A graph check
 cannot infer arbitrary runtime file reads.
+
+## Proposed protected build evidence
+
+This dry run grants only read access. A future reviewed workflow should:
+
+1. Require protected canonical main, trusted workflow changes and a successful
+   build at the still-current SHA. Record repository ID, workflow path and SHA,
+   run ID and attempt, source SHA, input and lock digests, tool versions,
+   module and exact multipart hashes. No skip or upstream success creates proof.
+2. Store the original bytes and receipt together as an immutable artifact with
+   a unique run and attempt. Record its immutable ID and archive digest. In an
+   isolated signing job verify the downloaded bytes, then issue [GitHub build
+   provenance](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
+   for both files. That job alone would require `id-token: write` and
+   `attestations: write` alongside read access. Restrict its identity to avoid
+   granting arbitrary code signing or cloud access. Verify plan support first.
+3. Before any separately authorized staging operation, verify the attestation
+   issuer, repository, signer workflow, protected ref, revision and subjects
+   against independent policy. Pin the exact run, attempt and artifact ID,
+   recompute both digests, run `verifyPackage` and recheck main under lock.
+   Reject missing, expired, mismatched or superseded evidence. Never select
+   by artifact name alone or trust a digest supplied by a triggering workflow.
 
 ## Separate review checkpoints
 

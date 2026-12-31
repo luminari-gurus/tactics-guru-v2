@@ -46,6 +46,23 @@ test('missed bot push and superseded pending run converge from last success', ()
   assert.equal(decide({ ...push, base: 'bootstrap', previous: null }), 'build');
 });
 
+test('merge completion compares canonical main, then becomes a deduplication baseline', () => {
+  const event = 'workflow_run';
+  const current = hash(file('candidates/leaderboard-d1/worker-helper.mjs'));
+  assert.equal(decide({ ...push, event, current }), 'build');
+  assert.equal(decide({ ...push, event, current: hash(file('candidates/leaderboard-auth/worker.mjs')) }), 'skip');
+  const run = { event, head_repository: { full_name: push.repository }, head_sha: head };
+  const base = baseline({ total_count: 2, workflow_runs: [
+    { ...run, head_repository: { full_name: 'fork/repo' }, head_sha: 'bad' }, run,
+  ] });
+  assert.equal(base, head);
+  for (const next of ['push', 'schedule', event]) {
+    assert.equal(decide({ ...push, event: next, base, previous: current, current }), 'skip');
+  }
+  assert.throws(() => decide({ ...push, event, ref: 'refs/heads/topic' }));
+  assert.throws(() => decide({ ...push, event, head: push.base }));
+});
+
 test('reject stale, incomplete, inconsistent and untrusted comparisons', () => {
   for (const override of [{ ref: 'refs/tags/main' }, { ref: 'refs/heads/topic' },
     { repository: 'fork/repo' }, { event: 'pull_request' }, { event: 'workflow_dispatch' },
@@ -67,8 +84,15 @@ test('main-only, serialized, read-only workflow has no promotion switch', () => 
   const yaml = readFileSync('.github/workflows/d1-candidate.yml', 'utf8');
   assert.match(yaml, /branches: \[main\]/);
   assert.match(yaml, /schedule:/);
+  const upstream = readFileSync('.github/workflows/auto-merge-low-risk.yml', 'utf8').split('\n')[0].slice(6);
+  assert(yaml.includes(`workflow_run:\n    workflows: ["${upstream}"]\n    branches: [main]\n    types: [completed]`));
+  assert.match(yaml, /ref: \$\{\{ github\.sha \}\}/);
+  assert.doesNotMatch(yaml, /github\.event\.workflow_run|download-artifact|workflow_dispatch/);
+  assert.match(yaml, /if: github\.event_name == 'workflow_run'/);
+  assert.match(yaml, /if \[\[ "\$previous" == "\$GITHUB_SHA" \]\]/);
+  assert.equal(yaml.match(/if: steps\.prior\.outputs\.duplicate != 'true'/g)?.length, 4);
   assert.match(yaml, /group: d1-candidate-main\s+cancel-in-progress: false/);
-  assert.equal(yaml.match(/git\/ref\/heads\/main/g)?.length, 2);
+  assert.equal(yaml.match(/git\/ref\/heads\/main/g)?.length, 3);
   assert.match(yaml, /runs\?branch=main&status=success/);
   assert.match(yaml, /persist-credentials: false/);
   assert.doesNotMatch(yaml, /self-hosted|pull_request|secrets\b|environment:|: write|wrangler|deploy/i);
