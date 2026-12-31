@@ -2,7 +2,7 @@ import type Phaser from 'phaser';
 import { BASE_THICKNESS, TILE_HEIGHT, TILE_WIDTH, projectTile, type Tile, type Point } from '../geometry/iso';
 import type { MapRecord } from '../content/types';
 import type { BattlefieldSource, GeneratedBattlefieldSource } from '../content/battlefieldTypes';
-import { forestShower } from './skyWeather';
+import { landscapeWeather } from './skyWeather';
 
 type Image = Phaser.GameObjects.Image;
 type Picture = {tile: Tile; image: Image};
@@ -140,12 +140,10 @@ export function mountLandscape(root: Phaser.GameObjects.Container, map: MapRecor
   const fit = () => {
     const {width, height} = scene.scale;
     base.clear().fillStyle(palette.air).fillRect(0, 0, width, height);
-    const bleed = region === 'valley' ? 1.11 : 1;
-    distance.setPosition(width / 2, height / 2).setScale(bleed * Math.max(width / distance.width, height / distance.height));
+    distance.setPosition(width / 2, height / 2).setScale(1.11 * Math.max(width / distance.width, height / distance.height));
   };
   load(region === 'forest' ? 'valley' : region, texture => {
     distance.setTexture(texture.key).setVisible(true);
-    if (region !== 'valley' && region !== 'desert') distance.setAlpha(.65);
     fit();
   });
   load(facing[region], texture => support(root, map, texture));
@@ -160,7 +158,7 @@ export function mountLandscape(root: Phaser.GameObjects.Container, map: MapRecor
     });
   }
   fit();
-  const weather = region === 'valley' ? forestShower(root, map, distance, surfaces, reduced) : undefined;
+  const weather = landscapeWeather(region, root, map, distance, surfaces, reduced);
   return {fit, weather, uploadNext: () => uploads.shift()?.()};
 }
 
