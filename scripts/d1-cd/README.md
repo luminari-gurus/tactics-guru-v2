@@ -47,7 +47,10 @@ credentials, account and session routes stay closed (404), public standings
 stay closed (503) and health remains absent (404). This checks startup and
 closed behavior only. See the [separate auth fixture](../../candidates/leaderboard-auth/auth.test.mjs)
 for sessions, revocation and deletion. The receipt hashes the Better Auth
-lock, its compiled empty-DB schema with UUID IDs and the nine game SQL inputs.
+lock, its compiled empty-DB schema with UUID IDs and the exact game SQL inputs.
+The original nine migrations are required. A Worker that includes the
+provider logout handler must also include 0010-provider-logout.sql.
+The dry run rejects either half on its own and unexpected migrations.
 No schema is applied. Binding and secret names describe local expectations
 only. The package contains no bindings, target IDs or secret values.
 
