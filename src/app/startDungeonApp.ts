@@ -1,3 +1,4 @@
+import { showShop } from '../ui/dungeonShop';
 import { floorMusic, mountDungeonMusic } from '../ui/dungeonMusic';
 import { audioEnabled } from '../ui/audioPreferences';
 import { leaderboardAccess } from '../accounts/leaderboardFlag';
@@ -236,13 +237,17 @@ async function loadStash() {
  stash = loaded?.ok ? loaded.inventory.gear ?? [] : [];
  if (live && (stash.length || before.length)) render();
 }
+function openShop(launcher: HTMLButtonElement) {
+ if (dialogs.open || submittingStep) return;
+ void showShop(dialogs, launcher, session.materialShop());
+}
 function openMaterials(launcher: HTMLButtonElement) {
  if (dialogs.open || submittingStep) return;
  void showMaterials(dialogs, launcher, materialAccount());
 }
 const unwatchAccount = account?.onSessionChanged(() => {
  stashReadFor = '';
- if (dialogs.element.querySelector('#dungeon-materials-view')) dialogs.dismiss();
+ if (dialogs.element.querySelector('#dungeon-materials-view, #dungeon-shop-view')) dialogs.dismiss();
  ranked?.accountChanged();
  retryRetirements();
  void retryRankedFinishes?.();
@@ -301,7 +306,7 @@ function render(){
  }else {
   renderDungeon(screen,state,session,dialogs,{
    start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined,
-   materials:ordinary?openMaterials:undefined,stash,
+   materials:ordinary?openMaterials:undefined,shop:ordinary&&!signedIn()?openShop:undefined,stash,
   },cache,mapView,explorationTools,session.hasRankedFeats ? featPicker : undefined);
   if(loadError){
    const error=el('p',storage?'Could not load the encounter. Reload the page to try again, or open Save recovery.':'Could not load the encounter. Reload the page to try again, or start a new dungeon.');

@@ -1,3 +1,4 @@
+import { MATERIAL_SHOP } from '../../src/domain/materialTrade';
 import { assert, describe, expect, it, vi } from 'vitest';
 import { DungeonSession, materialPickupFeedback } from '../../src/app/DungeonSession';
 import { victoryAutoCollectIntent } from '../../src/domain/dungeonAutoCollect';
@@ -406,6 +407,7 @@ describe('gathering source boundaries', () => {
       const { owner } = session(freshLocalDungeon('before-new-game', 3), memory(), account);
       expect(await owner.replace(owner.inspect(), 'new-game', 4)).toBe(true);
       expect(owner.snapshot.gathering).toBe(account ? DUNGEON_GATHERING : undefined);
+      expect(owner.snapshot.shops).toBe(account ? MATERIAL_SHOP : undefined);
       expect(owner.snapshot.gearRarity).toBe(account ? DUNGEON_GEAR_RARITY : undefined);
       expect(owner.snapshot.materialLoot).toBe(account ? DUNGEON_MATERIAL_LOOT : undefined);
     }

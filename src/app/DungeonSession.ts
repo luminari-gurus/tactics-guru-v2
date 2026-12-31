@@ -963,7 +963,7 @@ export class DungeonSession {
     let next = this.mode === 'tutorial' ? freshDungeonTutorial(id)
       : admission ? freshRankedDungeon(id, seed, playableDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
     // Only a player with an account to keep them in finds materials and can use the gear stash.
-    if (this.mode !== 'tutorial' && !admission && this.materialAccount?.()) next = { ...withMaterials(next), gearRarity: DUNGEON_GEAR_RARITY };
+    if (this.mode !== 'tutorial' && !admission && this.materialAccount?.()) next = { ...withMaterials(next), gearRarity: DUNGEON_GEAR_RARITY, shops: MATERIAL_SHOP };
     if (admission?.rulesetId === pins.id) {
       const party = productionRoster(next, next.party.map(hero => freshClassFeatLedger(hero.heroId)), pins);
       if (!party) return false;

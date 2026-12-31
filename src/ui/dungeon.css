@@ -375,3 +375,16 @@ body:has(#dungeon-screen) #battle-dialog-message { margin-bottom:16px; white-spa
   #battle-dialog:has(#dungeon-materials-view) > .fit-controls { margin-top: 6px; }
   .materials-list { margin-top: 4px; }
 }
+
+#dungeon-map [data-site='shop'] { color: var(--gold, #ffdc95); outline: 2px solid currentColor; outline-offset: -2px; }
+#dungeon-shop { width: 100%; margin-bottom: 8px; }
+#battle-dialog[open]:has(#dungeon-shop-view) {
+  box-sizing: border-box; width: min(26rem, calc(100vw - 24px)); max-width: none;
+  max-height: calc(100dvh - 16px); overflow-y: auto;
+}
+#dungeon-shop-view { display: grid; gap: 8px; text-align: start; }
+#dungeon-shop-view p { margin: 0; }
+#dungeon-shop-view > p:first-child { font-variant-numeric: tabular-nums; font-weight: bold; }
+#dungeon-shop-view select { color: inherit; background: var(--cloth); border: 1px solid var(--rule); font: inherit; min-height: 44px; width: 100%; }
+.shop-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.shop-actions button { flex: 1 1 9rem; min-height: 44px; }

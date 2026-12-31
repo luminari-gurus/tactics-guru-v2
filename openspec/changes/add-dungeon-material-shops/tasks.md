@@ -7,7 +7,7 @@
 ## 2. Dungeon and map
 
 - [x] 2.1 Implement deterministic placement and eligibility. Test prior worlds, reachability and reserved tiles.
-- [ ] 2.2 Show the discovered shop and confirm atomic exchanges. Test keyboard, touch, persistence, stale states and route isolation.
+- [x] 2.2 Show the discovered shop and confirm atomic exchanges. Test keyboard, touch, persistence, stale states and route isolation.
 
 ## 3. Ranked support
 
