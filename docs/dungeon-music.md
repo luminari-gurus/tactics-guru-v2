@@ -5,15 +5,15 @@
 Settings stores independent `tactics-guru:audio:music` and `tactics-guru:audio:sfx`
 keys outside saves. Both channels are on until the player turns one off. On write failure Settings reports
 tab storage or, if that also fails, a page-only change. An enabled channel
-does not unlock media by itself. Music waits for a map gesture and SFX still uses the
+does not unlock media by itself. Exploration music waits for a map gesture and SFX still uses the
 existing Phaser unlock, Retry sound and no-backlog path.
 
 On the exploration map, odd `(run seed XOR floor depth)` selects **Lantern**;
 even selects **Hollow**. Adjacent floors alternate, and revisiting or resuming
 uses the same track. No RNG calls or persisted variant fields. Dialogs, hidden
 pages and blur pause the loop. Leaving exploration releases it, including during
-loading, battles, rewards and page teardown. Menu, map inspection, standalone
-battles and short runs have no music. Failure or a 6.5-second startup timeout
+loading, battles, rewards and page teardown. The [menu and battle score](battlefield-music.md) shares the music setting.
+Map inspection remains silent. Failure or a 6.5-second startup timeout
 offers a gesture retry rather than blocking play.
 
 ## Exploration score (#1122)

@@ -7,6 +7,7 @@ import { createDungeonStorage, resumableDungeonSlot } from '../persistence/dunge
 import { captureMenuDungeonReview } from '../app/newDungeonEntry';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
 import { mountCombatControlsPreference } from './combatControls';
+import { mountMusic } from './music';
 import { mountAudioPreferences } from './audioPreferences';
 import { mountCutscenePreference } from './cutscenePreference';
 import { mountAutoCollectLootPreference } from './autoCollectLootPreference';
@@ -308,7 +309,7 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
     },
     records: () => showRecords(),
     settings: () => show('Settings', () => {
-      mountAudioPreferences(body);
+      mountAudioPreferences(body, music.preferenceChanged);
       mountCombatControlsPreference(body);
       mountCutscenePreference(body);
       const disposePace = mountCombatPacePreference(body);
@@ -335,7 +336,12 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
     const link = element('a', label); link.href = otherModeHref(route, import.meta.env.BASE_URL); secondary.append(link);
   }
   content.append(title, nav, status, recovery, secondary);
-  main.append(art, content); document.body.append(main, dialog); refresh();
+  main.append(art, content);
+  const lifetime = new AbortController();
+  const music = mountMusic(main, lifetime.signal, 'menu');
+  window.addEventListener('pagehide', event => { if (!event.persisted) lifetime.abort(); });
+  music.select('themes/menu');
+  document.body.append(main, dialog); refresh();
   void runHistory.reconcileDungeonDefeat(createDungeonStorage().inspect());
   runHistory.reconcileDungeonEnds();
   let record: RunRecord | null = null;

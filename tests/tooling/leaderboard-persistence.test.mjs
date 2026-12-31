@@ -507,8 +507,12 @@ function startService(command, env, stderr) {
   let diagnostics = '';
   child.stderr?.setEncoding('utf8').on('data', chunk => { diagnostics += chunk; });
   const exited = once(child, 'exit');
+  // Both services announce startup on stdout. In particular the queue worker
+  // installs SIGTERM before that first write, after asynchronous setup.
+  const started = once(child.stdout, 'data');
   let stopping;
   const stop = () => stopping ??= (async () => {
+    await Promise.race([started, exited]);
     if (child.exitCode === null && child.signalCode === null) {
       if (windows) child.send('stop');
       else child.kill('SIGTERM');
@@ -537,6 +541,26 @@ async function startApi(files, environment) {
     stop,
   };
 }
+
+test('an immediate teardown waits for the replay queue worker to handle shutdown', async t => {
+  const files = await temporary(t);
+  const token = join(files.directory, 'worker.token');
+  const key = join(files.directory, 'checkpoint.key');
+  await writeFile(token, randomBytes(32).toString('base64url'), { mode: 0o600 });
+  await writeFile(key, randomBytes(32), { mode: 0o600 });
+  const api = await startApi(files, {
+    LEADERBOARD_DB_PATH: join(files.directory, 'early-stop.sqlite'),
+    LEADERBOARD_HOST: '127.0.0.1', LEADERBOARD_PORT: '0', LEADERBOARD_WORKER_TOKEN_FILE: token,
+  });
+  const { child, stop } = startService('replay-queue-worker', {
+    LEADERBOARD_WORKER_API_URL: api.origin, LEADERBOARD_WORKER_TOKEN_FILE: token,
+    LEADERBOARD_CHECKPOINT_KEY_FILE: key,
+  }, 'pipe');
+  files.defer(stop);
+  // A lost shutdown message must fail this test instead of hanging its after hook.
+  const guard = setTimeout(() => child.kill('SIGKILL'), 10_000);
+  try { await stop(); } finally { clearTimeout(guard); }
+});
 
 test('worker completion applies the attempt’s pinned battle-win limit', async t => {
   const files = await temporary(t);

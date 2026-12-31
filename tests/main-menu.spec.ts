@@ -904,9 +904,56 @@ test('guest starts a dungeon with only the static game origin available', async 
   expect(unavailable).toEqual([]);
 });
 
+test('main menu: title music is on demand, recoverable and shares the music preference', async ({page,isMobile}) => {
+ const activate = (control: Locator) => isMobile ? control.tap() : control.press('Space');
+ const requests: string[] = [];
+ page.on('request', r => { if (r.url().includes('/audio/')) requests.push(new URL(r.url()).pathname); });
+ // WebKit's native player can bypass request interception. Refuse only the
+ // first play, then exercise native decoding and playback on retry.
+ await page.addInitScript(() => {
+   const play = HTMLMediaElement.prototype.play;
+   HTMLMediaElement.prototype.play = function () {
+     if (!this.src.endsWith('/audio/themes/menu.mp3')) return play.call(this);
+     HTMLMediaElement.prototype.play = play;
+     return Promise.reject(new DOMException('blocked','NotAllowedError'));
+   };
+ });
+ await page.goto('./');
+ const play = page.getByRole('button',{name:'Play music',exact:true});
+ const status = page.locator('#menu-music-status');
+ await expect(play).toBeInViewport();
+ expect(requests).toEqual([]);
+ await activate(play);
+ await expect(status).toHaveText('Music blocked by browser');
+ await activate(page.getByRole('button',{name:'Retry music'}));
+ await expect(status).toHaveText('Music playing');
+ const voice = page.locator('#main-menu audio');
+ await expect(voice).toHaveJSProperty('loop',true);
+ await expect.poll(() => voice.evaluate(node => (node as HTMLAudioElement).currentTime)).toBeGreaterThan(.1);
+ const current = await voice.evaluate(node => new URL((node as HTMLAudioElement).currentSrc).pathname);
+ expect([...new Set([current,...requests])]).toEqual(['/audio/themes/menu.mp3']);
+ const mute = page.getByRole('button',{name:'Mute music'});
+ if (!isMobile) await expect(mute).toBeFocused();
+ await activate(page.getByRole('button',{name:'Settings',exact:true}));
+ const choice = page.getByRole('checkbox',{name:'Music',exact:true});
+ await activate(choice);
+ await expect(voice).toHaveCount(0);
+ await expect(page.getByRole('checkbox',{name:'Battle sound effects'})).toBeChecked();
+ await activate(choice);
+ await expect(status).toHaveText('Music playing');
+ await activate(page.getByRole('button',{name:'Close',exact:true}));
+ await activate(mute);
+ await expect(voice).toHaveCount(0);
+ await page.reload();
+ await expect(page.getByRole('button',{name:'Enable music'})).toBeVisible();
+ await activate(page.getByRole('button',{name:'New Game',exact:true}));
+ await expect(page.locator('#dungeon-music-status')).toHaveText('Music off');
+ await expect(page.locator('audio')).toHaveCount(0);
+});
+
 test('main menu: independent audio choices persist without loading music before interaction', async ({page,isMobile}) => {
  const settings = page.getByRole('button',{name:'Settings',exact:true});
- const music = page.getByRole('checkbox',{name:'Dungeon music'});
+ const music = page.getByRole('checkbox',{name:'Music',exact:true});
  const sfx = page.getByRole('checkbox',{name:'Battle sound effects'});
  const activate = async (control:Locator) => {
    if (isMobile) await control.tap();
@@ -998,6 +1045,10 @@ test('main menu: Bestiary practice returns to the discovered formation without t
   const first = (await readSession(page)).state;
   expect(first.units.filter(unit=>unit.side==='enemy').map(unit=>unit.defId)).toEqual(['hobgoblin_warrior','hobgoblin_warrior']);
   await page.screenshot({path:info.outputPath('practice.png')});
+  await activate(page.locator('#battle-overflow > summary'));
+  await expect(page.locator('#battle-music-status')).toHaveText('Music playing');
+  await expect(page.locator('#battle-controls audio')).toHaveAttribute('src','/audio/themes/woodland-crossing.mp3');
+  await activate(page.locator('#battle-overflow > summary'));
   await endTurn(page, selector => activate(page.locator(selector)));
   await expect.poll(async () => (await readSession(page)).state.commandCount).toBeGreaterThan(first.commandCount);
   await page.reload();

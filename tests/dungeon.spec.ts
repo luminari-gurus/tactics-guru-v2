@@ -770,7 +770,7 @@ dungeonTest('mobile touch battle controls keep 44px tap targets in Auto Radial a
   };
 
   // Default Auto (Radial): Undo move and Show enemy danger stay top-level;
-  // Inspect party, Battle log, and Mute sit inside the More overflow.
+  // Inspect party, Battle log, and audio controls sit inside the More overflow.
   const overflow = page.locator('#battle-overflow');
   await expect(overflow).not.toHaveAttribute('open', '');
   for (const selector of ['#battle-party', '#battle-log-open', '#battle-sound']) {
@@ -785,8 +785,9 @@ dungeonTest('mobile touch battle controls keep 44px tap targets in Auto Radial a
   await expect(overflow).toHaveAttribute('open', '');
   await expect(page.getByRole('button', { name: 'Inspect party', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Battle log', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
-  await expectTargetsFit(['#battle-party', '#battle-log-open', '#battle-sound']);
+  await expect(page.getByRole('button', { name: 'Mute effects', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Mute music', exact: true })).toBeVisible();
+  await expectTargetsFit(['#battle-party', '#battle-log-open', '#battle-sound', '.music-controls button[aria-pressed]']);
 
   // Switch to explicit Rail through the real preference control.
   await page.locator('[data-combat-controls]').getByText('Rail', { exact: true }).tap();
@@ -2105,6 +2106,10 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
  await expectPlayerBattle();
  expect(await mounts()).not.toContain('continuation');
  const shortcutEntry=await snapshot(page);
+ const theme = page.locator('#battle-controls audio');
+ await expect(page.locator('#dungeon-screen audio')).toHaveCount(0);
+ await expect(theme).toHaveAttribute('src','/audio/themes/wetlands.mp3');
+ await expect(page.locator('#battle-music-status')).toHaveText('Music playing');
  expect(shortcutEntry.battlefield).toMatchObject({ kind: 'generated', biome: 'wetlands', profileVersion: 'wetlands-v1' });
  await page.locator('canvas').focus();await page.keyboard.press('a');
  await expect(page.locator('[data-action=basic]')).toHaveAttribute('aria-pressed','true');
@@ -2112,7 +2117,9 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
  expect(await snapshot(page)).toEqual(shortcutEntry);
  await (await battleTool(page, '#battle-party')).focus();
  if(isMobile)await page.locator('#fit-restart').tap();else await page.locator('#fit-restart').click();
+ await expect(theme).toHaveJSProperty('paused',true);
  await page.locator('#dungeon-cancel-new').click();await expect(page.locator('#fit-restart')).toBeFocused();
+ await expect(theme).toHaveJSProperty('paused',false);
  const before=await snapshot(page),cmd=playerDecision((await readSession(page)).state,dungeonBattle(before)!.catalog);
  await playCommand(page,cmd);await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
  const saved=await snapshot(page);
@@ -2124,6 +2131,16 @@ savedWetlandsTest('read-only entry, keyboard new dungeon, real action and active
  expect(await mounts()).toEqual([]);
  expect((await readSession(page)).state).toEqual(saved.activeBattle);expect((await readSession(page)).events).toEqual([]);
  await page.screenshot({path:test.info().outputPath('battle-resumed.png')});expect(errors).toEqual([]);
+ await expect(theme).toHaveCount(0);
+ const control = page.locator('#battle-overflow > summary');
+ if (isMobile) await control.tap(); else await control.press('Space');
+ await expect(theme).toHaveAttribute('src','/audio/themes/wetlands.mp3');
+ await expect(page.locator('#battle-music-status')).toHaveText('Music playing');
+ const mute = page.getByRole('button',{name:'Mute music'});
+ if (isMobile) await mute.tap(); else await mute.press('Space');
+ await expect(theme).toHaveCount(0);
+ await expect(page.locator('#battle-sound')).toHaveAttribute('aria-pressed','true');
+ expect((await readSession(page)).state).toEqual(saved.activeBattle);
 });
 const cutsceneTest = test.extend({ routineCutscenes: true });
 function watchCutsceneRequests(page: Page) {
@@ -2191,6 +2208,13 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
   } else await openSavedDungeon(page,battle.snapshot);
   await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
   const autoCollect = mode === 'skip';
+  if (mode === 'skip') {
+   const tools = page.locator('#battle-overflow > summary');
+   const toggle = () => isMobile ? tools.tap() : tools.press('Space');
+   await toggle();
+   await expect(page.locator('#battle-music-status')).toHaveText('Music playing');
+   await toggle();
+  }
   await page.evaluate(({cutsceneKey,lootKey,enabled,autoCollect}) => {
    if (enabled !== null) localStorage.setItem(cutsceneKey,enabled ? 'on' : 'off');
    localStorage.setItem(lootKey,autoCollect ? 'on' : 'off');
@@ -2243,6 +2267,7 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
   }
   if (mode === 'skip' || mode === 'complete' || mode === 'slow') {
    await expect(skip).toBeFocused();
+   await expect(page.locator('.music-controls audio')).toHaveCount(0);
    await expect(page.locator('html')).toHaveAttribute('data-cutscene-initial-source',/^blob:/);
    await expect.poll(() => clip.evaluate(video => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
    await expect(page.locator('#dungeon-map')).toBeHidden();
@@ -2265,6 +2290,10 @@ for (const mode of ['skip', 'complete', 'disabled', 'reduced', 'missing', 'autop
   }
   if (mode === 'stalled') await page.screenshot({path:cutsceneTest.info().outputPath('stalled-cutscene-result.png')});
   expect([...requests]).toEqual(mode === 'disabled' || mode === 'reduced' || mode === 'tab preference' ? [] : ['victory.mp4']);
+  if (mode === 'skip') {
+   await expect(page.locator('#dungeon-music-status')).toHaveText('Music playing');
+   await expect(page.locator('.music-controls audio')).toHaveCount(1);
+  }
   const entry = battle.snapshot.encounterEntry!;
   await expect.poll(async () => (await snapshot(page)).floors[0]).toMatchObject({
    completed:1,position:autoCollect ? entry.contact : entry.origin,
