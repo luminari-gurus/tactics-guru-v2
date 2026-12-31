@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { extname } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PROOF_ART, PROOF_ASSETS, PROOF_COLD_ASSET_BUDGET_BYTES, PROOF_EXPORT, PROOF_IMAGES } from '../../src/diagnostics/proofAssets';
+import { PROOF_ART, PROOF_ASSETS, PROOF_AUDIO, PROOF_COLD_ASSET_BUDGET_BYTES, PROOF_EXPORT, PROOF_IMAGES } from '../../src/diagnostics/proofAssets';
 import { TILE_WIDTH } from '../../src/geometry/iso';
 
 // Image and audio extensions on the release allowlist (restart plan §5.1, tech design §7.2).
@@ -30,6 +30,12 @@ const exportSize = (logicalPx: number, densityCap: number) => Math.ceil(logicalP
 describe('proof asset exports (#35, restart plan §5.1)', () => {
   it('ships only release-allowlisted formats', () => {
     for (const asset of PROOF_ASSETS) expect(RELEASE_EXTENSIONS, asset.url).toContain(extname(asset.url));
+  });
+
+  it('ships only the played unlock tone and its codec probe for diagnostics', () => {
+    const audio = readdirSync('public/proof').filter(name => /\.(mp3|ogg|wav)$/i.test(name));
+    expect(audio.map(name => '/proof/' + name).sort()).toEqual(PROOF_AUDIO.map(asset => asset.url).sort());
+    for (const asset of PROOF_AUDIO) expect(publicFile(asset.url).length).toBeGreaterThan(0);
   });
 
   it('exports the tree at its largest drawn size × maximum board zoom × canvas density cap', () => {
