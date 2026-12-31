@@ -100,6 +100,10 @@ canvas { display: block; }
   .battle-actions button[aria-pressed=true]::before { animation:turn-leaf .11s ease-out; }
 }
 @keyframes turn-leaf { from { transform:scaleY(.18) rotate(14deg); } }
+/* The pale leaf alone disappears on a light high-contrast theme. */
+@media (forced-colors:active) {
+  .battle-mode #battle-shell .battle-actions button[aria-pressed=true] { border:3px double Highlight; }
+}
 .battle-mode #battle-availability { font-size:.8rem; margin:12px 0 14px; }
 .battle-mode .battle-decision { border-top:1px solid #c3cbc24d; margin-top:12px; padding-top:11px; }
 .battle-mode .battle-decision label { display:block; font-size:.78rem; font-weight:600; margin-bottom:5px; }
