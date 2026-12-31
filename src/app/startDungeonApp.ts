@@ -233,9 +233,10 @@ let stash: readonly KeptGear[] = [], stashReadFor = '';
 async function loadStash() {
  const store = materialAccount(), before = stash;
  // A carried local game must not borrow profile gear or post device receipts.
- if (store?.source === 'profile') {
+ if (store?.source === 'profile' || session.hasRankedShop) {
   stash = [];
-  if (before.length) render();
+  const restored = await session.refreshRankedStash();
+  if (live && (restored || before.length)) render();
   return;
  }
  try { if (store) await deliverDungeonGear(localStorage, store); } catch { /* It waits for the next dungeon. */ }
@@ -243,6 +244,13 @@ async function loadStash() {
  if (materialAccount() !== store) return;
  stash = loaded?.ok ? loaded.inventory.gear ?? [] : [];
  if (live && (stash.length || before.length)) render();
+}
+async function retryIssuedGear() {
+ if (live && session.hasRankedShop && await session.refreshRankedStash() && live) render();
+}
+if (ranked) {
+ window.addEventListener('online', retryIssuedGear, { signal: automaticStepEvents.signal });
+ window.addEventListener('focus', retryIssuedGear, { signal: automaticStepEvents.signal });
 }
 function openShop(launcher: HTMLButtonElement) {
  if (dialogs.open || submittingStep) return;

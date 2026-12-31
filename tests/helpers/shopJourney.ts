@@ -1,3 +1,4 @@
+import { capturedAdmission, isRankedDungeonAdmission } from '../../src/domain/rankedDungeonAdmission';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -36,7 +37,8 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
     const db = new DatabaseSync(path);
     try {
       const inventory = encodeAccountInventory({ materials: [{ materialId: 'material:arcane-dust', quantity: 2 }], dungeons: [],
-        ...(profile && { gear: [gear], progress: { xp: 19, recipes: ['recipe:revive-kit'] } }) });
+        ...(profile && { gear: [gear, ...Array.from({ length: 64 }, (_, i) => ({
+          ...gear, instanceId: 'extra:reward:' + i, itemId: 'item:aiming_charm' as const }))], progress: { xp: 19, recipes: ['recipe:revive-kit'] } }) });
       db.prepare('INSERT INTO profile_inventories VALUES (?, ?)').run(owner, inventory);
       transaction(db, () => {
         db.prepare("INSERT INTO ranked_attempts VALUES (?, ?, 'fixture', ?, ?, 'open', ?, 'Iris')").run(runId, owner, board.id, seed, now);
@@ -47,13 +49,20 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
     await once(service, 'listening');
     const address = service.address();
     if (!address || typeof address === 'string') throw Error('Expected a loopback port');
-    let loseReply = true;
+    let loseReply = true, blockStash = profile && !pickup;
+    let stashFailure!: () => void;
+    const disconnected = new Promise<void>(resolve => { stashFailure = resolve; });
     let confirmLoss!: () => void;
     const lost = new Promise<void>(resolve => { confirmLoss = resolve; });
     await page.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url());
       if (url.origin === origin) return route.continue();
       if (url.origin !== 'https://api.example.com') return route.abort();
+      if (blockStash && request.method() === 'GET' && url.pathname.endsWith('/shop')) {
+        await route.abort();
+        stashFailure();
+        return;
+      }
       const response = await route.fetch({ url: 'http://127.0.0.1:' + address.port + url.pathname });
       if (url.pathname.endsWith('/shop') && request.method() === 'POST' && loseReply) {
         expect(response.status()).toBe(200);
@@ -64,7 +73,9 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       return route.fulfill({ response });
     });
     const state = freshRankedDungeon(runId, seed, board);
-    const journal = JSON.stringify({ admission: store.getAttempt(owner, runId), head: { digest: digest(state), through: 0 }, chunks: [] });
+    const issued = store.getAttempt(owner, runId);
+    if (!isRankedDungeonAdmission(issued, owner)) throw Error('Expected a ranked admission');
+    const journal = JSON.stringify({ admission: capturedAdmission(issued), head: { digest: digest(state), through: 0 }, chunks: [] });
     await page.addInitScript(({ owner, namespace, runId, journal, stashKey }) => {
       if (sessionStorage.getItem('market-seeded')) return;
       localStorage.setItem(namespace, JSON.stringify({ token: 'fixture.session.token', owner, expiresAt: Date.now() + 120_000 }));
@@ -115,6 +126,11 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       return;
     }
     if (profile) {
+      await disconnected;
+      blockStash = false;
+      const recovered = page.waitForResponse(response => response.url().endsWith('/shop') && response.status() === 200);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await recovered;
       await openDungeonInventory(page);
       await press('Take Warding Charm from stash');
       await expect.poll(async () => (await dungeonSnapshot(page)).ownership.equipment).toEqual([gear]);

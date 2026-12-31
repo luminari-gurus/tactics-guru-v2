@@ -1,12 +1,12 @@
 import { dungeonMaterialSourcesHere, type DungeonState } from '../domain/dungeon';
 import { planRankedPickup } from '../domain/rankedShop';
 import { canonical } from '../domain/contentIdentity';
-import { isRankedDungeonAdmission, rankedInputLimits, type RankedDungeonAdmission } from '../domain/rankedDungeonAdmission';
+import { capturedAdmission, isRankedDungeonAdmission, rankedInputLimits, type RankedDungeonAdmission } from '../domain/rankedDungeonAdmission';
 import { rankedShopRuleset } from '../domain/rankedDungeonVersions';
 import { readShopBalance } from '../domain/shopBalance';
 import { tradeMaterial, type MaterialTrade, type TradeResult } from '../domain/materialTrade';
 import { isDenseArray, isPlainRecord } from '../domain/validation';
-import { freezeRankedFinish, rankedShopRequest, type CapturedInput } from './rankedFinishOutbox';
+import { freezeRankedFinish, matchesFrozenShopFinish, rankedShopRequest, type CapturedInput } from './rankedFinishOutbox';
 
 export type ShopTransport = (owner: string, runId: string, proposal?: string) => Promise<unknown>;
 
@@ -14,7 +14,7 @@ export type ShopTransport = (owner: string, runId: string, proposal?: string) =>
  * or finish, including a commit whose reply was lost. A different walk cannot be spliced in. */
 function restore(admission: RankedDungeonAdmission, local: readonly CapturedInput[], data: unknown) {
   if (!rankedShopRuleset(admission.rulesetId) || !isPlainRecord(data) ||
-      !isRankedDungeonAdmission(data.admission, admission.playerId) || canonical(data.admission) !== canonical(admission) ||
+      !isRankedDungeonAdmission(data.admission, admission.playerId) || canonical(capturedAdmission(data.admission)) !== canonical(capturedAdmission(admission)) ||
       !isDenseArray(data.commands, rankedInputLimits.inputs) || !data.commands.every(isPlainRecord)) return null;
   const balance = readShopBalance(data.balance);
   if (!balance) return null;
@@ -100,8 +100,7 @@ export function reconcileShopFinish(admission: RankedDungeonAdmission, replay: s
     if (local.length > rankedInputLimits.inputs) return null;
   }
   // Enforce exact original grouping, identity and version before adding receipts.
-  const original = freezeRankedFinish(admission, local);
-  if (original.status !== 'pending' || original.replay !== replay) return null;
+  if (!matchesFrozenShopFinish(admission, local, replay)) return null;
   const merged = restore(admission, local, data);
   if (!merged) return null;
   // A local finish may fit by itself but overflow when server trades are restored.
