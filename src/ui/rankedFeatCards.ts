@@ -13,6 +13,10 @@ export const rankedFeatCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' 
     effect:'Gain +4 dodge AC until your next turn.',
     kind:'Active', timing:'One action.', targeting:'Fighter only.', limits:'Uses your action instead of attacking.',
   },
+  'class-feat:fighter:driving-bash': {
+    effect:'Push an enemy one tile away without damage. Both roll d20 + Power. You must beat their total.',
+    kind:'Active', timing:'One action.', targeting:'One adjacent enemy.', limits:'Requires a legal landing tile. Ties resist.',
+  },
   'class-feat:mage:false-life': {
     effect:'Gain 1d10 temporary HP plus your Mage level (up to +10).',
     kind:'Active', timing:'One action.', targeting:'Mage only.', limits:'Once per battle. Remaining temporary HP expires after combat.',

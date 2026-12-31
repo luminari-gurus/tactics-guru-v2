@@ -52,6 +52,7 @@ function samples(value: unknown): Record<string, unknown>[] {
     at: number(entry.at), ready: choice(entry.ready, ['loading', 'interactive', 'complete']),
     moduleLoaded: entry.moduleLoaded === true, moduleError: entry.moduleError === true,
     screen: entry.screen === true, boot: entry.boot === true,
+    dungeonSnapshotPresent: entry.dungeonSnapshotPresent === true,
     game: entry.game === true, gameReady: entry.gameReady === true,
     phase: choice(entry.phase, ['absent', ...phases]),
     status: choice(entry.status, ['error', 'ready', 'loading', 'other']),
@@ -155,6 +156,7 @@ export async function startStartupDiagnostics(page: Page, info: TestInfo, buildF
         const game = document.querySelector<HTMLElement>('#game');
         const phase = game?.dataset.phase;
         const state = { ready: document.readyState, moduleLoaded, moduleError, screen: !!dungeon, boot: dungeon?.dataset.boot === 'ready',
+          dungeonSnapshotPresent: game?.hasAttribute('data-dungeon-snapshot') === true,
           game: !!game, gameReady: game?.dataset.ready === 'true',
           phase: phase === undefined ? 'absent' : phases.includes(phase) ? phase : 'other',
           status: /error/i.test(text) ? 'error' : /ready/i.test(text) ? 'ready' : /loading/i.test(text) ? 'loading' : 'other',
@@ -166,7 +168,7 @@ export async function startStartupDiagnostics(page: Page, info: TestInfo, buildF
         samples.push({ at: performance.now(), ...state });
       };
       new MutationObserver(sample).observe(document, { subtree: true, childList: true, characterData: true,
-        attributes: true, attributeFilter: ['data-boot', 'data-ready', 'data-phase'] });
+        attributes: true, attributeFilter: ['data-boot', 'data-dungeon-snapshot', 'data-ready', 'data-phase'] });
       // A module element's load event is not proof that asynchronous dungeon boot finished.
       const moduleEvent = (event: Event) => {
         if (!(event.target instanceof HTMLScriptElement) || event.target.type !== 'module' || !event.target.src) return;
