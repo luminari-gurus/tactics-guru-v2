@@ -6,9 +6,9 @@
 
 ## 2. Orders and intent
 
-- [ ] 2.1 Align the HUD, queue and both control styles with the portraits and the ink and silver palette.
-- [ ] 2.2 Coordinate board marks, health and text legends without changing legal actions.
-- [ ] 2.3 Verify keyboard and touch, move, valid and blocked preview, cancel and grayscale.
+- [x] 2.1 Align the HUD, queue and both control styles with the portraits and the ink and silver palette.
+- [x] 2.2 Coordinate board marks, health and text legends without changing legal actions.
+- [x] 2.3 Verify keyboard and touch, move, valid and blocked preview, cancel and grayscale.
 
 ## 3. Life and review
 
