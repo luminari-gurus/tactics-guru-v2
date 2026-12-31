@@ -24,12 +24,17 @@ function read(): AccountInventory {
   return decoded.inventory;
 }
 
-beforeEach(() => {
+/** The deployed schema before this table was adopted, as a private shop database left it. */
+function previousSchema() {
   db = new DatabaseSync(':memory:');
   for (const migration of leaderboardMigrations.slice(0,10)) db.exec(migration);
   db.exec(`PRAGMA user_version = 10;
     INSERT INTO player_profiles(id,issuer,subject,created_at) VALUES ('one','first','one',1), ('two','first','two',1);
     CREATE TABLE profile_inventories(player_id TEXT PRIMARY KEY REFERENCES player_profiles(id), envelope TEXT NOT NULL) STRICT;`);
+}
+
+beforeEach(() => {
+  previousSchema();
   migrate(db);
   store = new ProfileInventories(db);
 });
@@ -45,6 +50,18 @@ it('shares existing shop balances and preserves receipts across provider replace
   expect(store.merge('one', session, randomUUID(), envelope).ok).toBe(false);
   expect(store.merge('one', session, id, encodeAccountInventory({ materials: [], dungeons: [] })!).ok).toBe(false);
   expect(store.merge('two', { ...session, sessionId: 'other', subject: 'two' }, id, envelope).ok).toBe(false);
+});
+
+it('keeps a balance saved before the upgrade and drops one left by a deleted player', () => {
+  db.close();
+  previousSchema();
+  db.prepare("INSERT INTO profile_inventories VALUES ('one', ?), ('two', ?)").run(envelope, envelope);
+  db.exec("UPDATE player_profiles SET deleted_at = 5 WHERE id = 'two'");
+  migrate(db);
+  migrate(db); // A restart must not repeat the upgrade.
+  store = new ProfileInventories(db);
+  expect(read()).toEqual(known);
+  expect(db.prepare('SELECT player_id FROM profile_inventories').all()).toEqual([{ player_id: 'one' }]);
 });
 
 it('posts server rewards once and refuses stale spends, wrong owners and revoked sessions', () => {
