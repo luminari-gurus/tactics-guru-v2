@@ -1,0 +1,82 @@
+# D1 candidate dry run
+
+Milestone 1 of the [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md#3-later-ci-increments)
+covers detection and a local closed-route smoke test. **Delivery is disabled.**
+There is no credential input for Cloudflare, environment, upload, deploy,
+migration, resource lookup or route change. No flag can enable one. The
+[Node backend and Pages Git build](../../deploy/leaderboard/README.md) stay independent
+and unchanged. The [candidate](../../candidates/leaderboard-d1/README.md) is incomplete.
+
+From a clean checkout with Node 26.12.1, run
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+node --test scripts/d1-cd/check.test.mjs
+node scripts/d1-cd/check.mjs
+```
+
+The local command always builds HEAD. It uses Rolldown 1.2.15 from the existing
+Vite lock, with no Vite app config, env loading or public assets. The candidate
+tests separately install Miniflare and esbuild. Neither those tools nor a
+Cloudflare CLI/config is required here. The JSON log identifies the checkout,
+input digest and exact in-memory Worker bytes exercised under Node. Expect
+closed standings (503) and missing health (404). Neither proves hosted health.
+No deployable artifact or release record is retained.
+
+## How the workflow decides
+
+The [workflow](../../.github/workflows/d1-candidate.yml) runs on GitHub-hosted
+Linux for canonical main pushes and every three hours. The low-risk merge job
+uses the [repository token](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow),
+so a merge can miss the push trigger. [Schedules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+can also be delayed or dropped. Check Actions for failures and missing runs.
+One [concurrency group](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+serializes checks. Pending runs may be replaced. Each surviving run checks
+live main before and after, verifies its checkout SHA and compares cumulative
+inputs against the latest [successful main dry run](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow).
+A failed or superseded check cannot advance that baseline. A later unrelated
+push still catches a missed change. A duplicate or unchanged digest skips
+the standalone Worker build. No previous retained success means a fresh dry
+build only. API failures and [truncated trees](https://docs.github.com/en/rest/git/trees#get-a-tree)
+fail the job. Actions history is a convenience for dry runs only and can expire
+or lag, so redundant computation is possible.
+
+Both Git trees use the same ordered path, mode and blob identity manifest.
+This includes the entire candidate (including SQL and tests), shared logic
+directories, selected map modules, root npm and build inputs, this harness and
+workflow. Markdown, unrelated UI, art and experiment edits skip. Conservative
+directories can overselect. The graph audit still runs on skips, resolving
+candidate modules and the Node reference including lazy imports. It rejects
+undeclared modules and computed imports. Keep new binding declarations and SQL
+under the candidate, and add any new generators, non-imported inputs and
+entry points to the manifest and fixtures in the same change. A graph check
+cannot infer arbitrary runtime file reads.
+
+## Separate review checkpoints
+
+1. Observe a real push, suppressed bot merge, duplicate, failure and unrelated
+   skip after review on main. Qualify managed full verification under the
+   [verification policy](../../docs/verification-policy.md). Complete and test
+   Worker, consumer, scheduler and health entry points before packaging those
+   artifacts. Require an approved initial baseline and durable, protected
+   last-healthy ledger keyed by environment, revision and input digest.
+   Recheck main under the promotion lock, reject stale or mismatched evidence,
+   quarantine failures and retry only after explicit clearance or a fix.
+2. Authorize hosted staging separately. Use isolated accounts, Workers, D1,
+   queues, secrets, origins and protected GitHub environments with distinct
+   [scoped credentials](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/).
+   Verify binding identities against an allowlist before writes. Reject missing,
+   shared or unexpected targets. Keep credentials out of builds and PR jobs.
+   Bind immutable artifact hashes, rule pins, schema and binding manifest to
+   the verified main SHA. Exercise private staging with fictional data.
+3. Require separate production review and authorization. Promote identical
+   verified bytes with approved production bindings only. Check each active
+   [version ID](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/)
+   against the recorded release, health endpoint, schema, read-only standings,
+   consumer heartbeat, sweep progress and backlog before marking healthy.
+   On failure halt admission, alert and use only a rehearsed compatible
+   [code rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/).
+   D1 state and queued jobs survive code rollback. Review additive migrations
+   separately, preserve adjacent-version compatibility, and reconcile writes
+   and jobs before reopening. Never automatically migrate, restore or switch
+   back to stale SQLite. VPS retirement still requires the complete cutover drill.
