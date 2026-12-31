@@ -222,6 +222,10 @@ export class LeaderboardStore {
         return;
       }
       if (predecessorId) {
+        // A private pilot must never shorten an existing public season. With
+        // shops disabled after a restart that would also strand normal starts.
+        if (rankedShopRuleset(ruleset.id) && !rankedShopRuleset(predecessorId))
+          throw Error('A private profile board cannot replace a public season');
         const predecessor = this.db.prepare(`SELECT 1 FROM rulesets r WHERE r.id = ?
           AND r.opens_at < ? AND ? < r.closes_at
           AND NOT EXISTS (SELECT 1 FROM ranked_admission_rollovers WHERE predecessor_id = r.id)`)

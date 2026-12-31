@@ -1215,6 +1215,37 @@ test('retirement and evidence expiry discard pending work, including claimed rev
   } finally { sql.close(); }
 });
 
+test('only explicit private staging can issue a profile board and it cannot displace the public season', async t => {
+  const file = join(await temporary(t), 'private.sqlite');
+  const env = { LEADERBOARD_DB_PATH: file, LEADERBOARD_MODE: 'staging', LEADERBOARD_PROFILE_SHOPS: 'on',
+    LEADERBOARD_BOARD_RULESET: 'ranked-dungeon-v5', LEADERBOARD_BOARD_OPENS_AT: '2026-06-01T00:00:00Z',
+    LEADERBOARD_BOARD_CLOSES_AT: '2026-06-02T00:00:00Z', LEADERBOARD_BOARD_FINISH_BY: '2026-06-03T00:00:00Z' };
+  const configure = overrides => command(process.execPath, [entry, 'migrate'], { env: { ...env, ...overrides } });
+  await assert.rejects(configure({ LEADERBOARD_MODE: 'production' }), /explicit staging/);
+  await assert.rejects(configure({ LEADERBOARD_PROFILE_SHOPS: 'off' }), /Unknown LEADERBOARD_BOARD_RULESET/);
+  await assert.rejects(configure({ LEADERBOARD_ADMISSIONS: 'open' }), /private admissions/);
+  await assert.rejects(configure({ LEADERBOARD_PUBLIC_READS: 'on' }), /disabled public reads/);
+  const previous = new LeaderboardStore(file);
+  try { previous.publishRuleset({ ...rankedDungeonV1, opensAt: 100, closesAt: 2000, finishBy: 3000 }); }
+  finally { previous.close(); }
+  await assert.rejects(configure({ LEADERBOARD_BOARD_SUCCESSOR_OF: rankedDungeonV1.id,
+    LEADERBOARD_BOARD_OPENS_AT: '1970-01-01T00:00:01Z' }), /cannot replace a public season/);
+  const resumed = new LeaderboardStore(file);
+  try {
+    const owner = resumed.ensurePlayer('issuer', 'ordinary');
+    assert.equal(resumed.startAttempt(owner, 'after-restart', () => 1500).rulesetId, rankedDungeonV1.id);
+  } finally { resumed.close(); }
+  await configure({ LEADERBOARD_ADMISSIONS: 'closed' });
+  const now = Date.parse(env.LEADERBOARD_BOARD_OPENS_AT) + 1000;
+  const board = new LeaderboardStore(file);
+  try {
+    assert.equal(board.standings.publicBoard(now).ruleset.id, rankedDungeonV1.id);
+    assert.equal(board.standings.publicBoard(now, env.LEADERBOARD_BOARD_RULESET).ruleset, null);
+    const owner = board.ensurePlayer('issuer', 'player');
+    assert.equal(board.startAttempt(owner, 'disabled', () => now), undefined);
+  } finally { board.close(); }
+});
+
 test('bundled trade worker verifies the private prefix outside the API with bounded concurrency', async () => {
   const verify = createTradeDispatch(join(process.cwd(), 'dist-leaderboard', 'trade-proof.mjs'));
   const owner = 'private-test', shopOpening = { materials: [{ materialId: 'material:arcane-dust', quantity: 2 }] };
