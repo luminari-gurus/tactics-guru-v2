@@ -30,7 +30,7 @@ leaves private routes at 404.
 | account/records | GET | Own best and recent finishes, independent of public-read flag |
 | account/attempts and account/attempts/recover | POST | Issue or retry by owner and key, recover without issuing |
 | account/attempts/:id | GET, PATCH | Read owned attempt, abandon or replace it |
-| account/attempts/:id/finish | POST, GET | Submission and receipt HTTP pending |
+| account/attempts/:id/finish | POST, GET | Submit exact replay bytes and poll the owned receipt |
 | healthz | GET | Pending |
 
 Implemented private paths also handle OPTIONS. The [HTTP test](accountWorker.test.mjs) compares Node and
@@ -69,7 +69,25 @@ succeeds. A different retirement or a finished attempt returns 409. The D1
 batch checks revocation on both writes and the retry read, rejects pending
 work and clears its replay, checkpoint and lease while retaining receipt time.
 
-Next, expose finish submission and polling for new jobs.
+Finish POST checks ownership before reading up to 262,144 UTF-8 bytes.
+Ordinary boards use the shared replay preparation function. The seven-choice
+board checks issuance pins and defers decoding to the jobs Worker. The D1
+batch checks revocation on expiry, insertion and receipt readback. A committed
+pending receipt returns 202 even if dispatch fails. A retry or the scheduled
+sweep can send the run ID again. Terminal retries and GET return 200.
+
+The [finish HTTP test](finishHttp.test.mjs) creates the fictional profile,
+alias and attempt through workerd. Its trusted generator fixes the recording
+seed and creates a fresh UUID. The request cannot supply either field.
+With no initial producer, the test restarts on persisted D1 and resubmits
+the exact replay to a local Miniflare queue. The existing [jobs Worker](jobs.mjs)
+processes the seven-choice reload checkpoint and settles once. The test
+compares the score and state hash with Node verification of the same issuance,
+bytes and receipt time, then repeats delivery. This uses the existing reload
+split. It does not select the experimental arbitrary-pause reducer or prove
+a hosted CPU budget. The separate HTTP comparison uses seeded rows for edge
+cases including the queue cap and exact byte limit.
+
 Separately prove real provider verification, account mapping and recovery,
 origin configuration, revocation and deletion reconciliation, concurrency,
 moderation and hosted staging. No workflow or deployment is configured here.
@@ -178,17 +196,16 @@ after the original finish deadline. Expiry leaves the stored row intact.
 `canFinish` compares the open attempt's creation time (inclusive) and original
 finish deadline (exclusive) with the first receipt time. It does no job writes.
 The tests use fixed clocks, compare directly with Node SQLite for storage and
-eligibility, and assert handler error names from explicit examples. They do
-not call private HTTP routes. The Worker imports none of these operations.
-Profile reads and issuance are separate. Concurrent changes, publication,
-session checks, metrics and HTTP mapping remain unverified.
+eligibility, and assert handler error names from explicit examples. The opt-in account Worker uses `resolveStart` after authentication.
+Profile reads and issuance are separate. Concurrent changes, publication
+and pilot metrics need separate verification.
 
 ## Internal finish submission
 
 [enqueue](finish.mjs) mirrors [Node storage](../../src/server/leaderboard/finishJobs.ts)
 for a resolved active player. Supply the original size-checked text and any
 preparation error. The caller owns replay validation. Storage also enforces
-the 256 KiB UTF-8 input limit. The Worker does not import this module.
+the 256 KiB UTF-8 input limit. The opt-in account Worker calls it through `submit`.
 
 One batch expires pending evidence, conditionally inserts and reads back the
 receipt. Only a new job needs a fully issued open attempt within
@@ -213,8 +230,7 @@ UTF-8 storage. The payload is not a verifier fixture.
 
 [Migration 0007](0007-processing.sql) starts existing submissions at revision
 zero. Historical receipts without replay bytes and digest remain unclaimable.
-Older results retain a null state hash. [Processing](processing.mjs) has no
-HTTP caller. The jobs Worker claims individual deliveries. Only trusted internal code supplies verifier outputs.
+Older results retain a null state hash. [Processing](processing.mjs) dispatches after HTTP admission commits. The jobs Worker claims individual deliveries. Only trusted internal code supplies verifier outputs.
 
 `claim` selects the oldest eligible submission by receipt time then run ID,
 for v1, v2, v3 crafting and the seven-feat board only. The same batch reads the original
@@ -241,7 +257,7 @@ checkpoint each reach 256 KiB of synthetic UTF-8 text.
 
 [Processing](processing.mjs) builds on #1015, #1017 and #1018 at main
 `f48f1e5779d835a499e9553d8c1f6e79ce9747eb`. No extra migration is needed.
-For a prepared submission, call `submit(db, player, runId, replay, invalid, send, now)`.
+For a prepared submission, call `submit(db, player, runId, replay, invalid, send, now, session)`.
 It waits for the admission batch to commit before passing the injected sender
 only canonical JSON `{"runId":"…"}` (at most 76 bytes). A pending row doubles
 as its dispatch record. The returned `receipt` survives a failed send.
@@ -420,7 +436,7 @@ Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
   export MF_ROOT="$(mktemp -d)"
   trap 'rm -rf "$MF_ROOT"' EXIT
   npm install --offline --prefix "$MF_ROOT" --no-save --no-audit --no-fund miniflare@4.20260730.0 esbuild@0.28.2 tsx@4.23.15
-  "$MF_ROOT/node_modules/.bin/tsx" --test accountWorker.test.mjs
+  "$MF_ROOT/node_modules/.bin/tsx" --test accountWorker.test.mjs finishHttp.test.mjs
   # One tab using repository Playwright and Chromium (or set PLAYWRIGHT_CHROMIUM_EXECUTABLE)
   "$MF_ROOT/node_modules/.bin/tsx" --test returningStart.test.mjs
   node --test finish.test.mjs
