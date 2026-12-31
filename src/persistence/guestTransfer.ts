@@ -138,8 +138,10 @@ export class GuestTransfer {
     } catch { return false; }
   }
 
-  merge(owner: string, current: () => boolean, request: InventoryRequest) { return this.run(owner, current, request); }
   /** `refresh` rereads the session under the lock, because another tab may have changed players. */
+  merge(owner: string, current: () => boolean, request: InventoryRequest, refresh?: () => Promise<void>) {
+    return this.run(owner, current, request, refresh);
+  }
   detach(owner: string, current: () => boolean, refresh?: () => Promise<void>) { return this.run(owner, current, undefined, refresh); }
 
   /** The session ended without a sign-out. Set an unfinished import aside for its
