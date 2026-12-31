@@ -1,0 +1,59 @@
+name: D1 candidate dry run
+on:
+  push:
+    branches: [main]
+  # Repository-token merges may emit no Actions push run.
+  schedule:
+    - cron: '23 */3 * * *'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: d1-candidate-main
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: >-
+      github.repository == 'luminari-gurus/tactics-guru-v2' &&
+      github.ref == 'refs/heads/main' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '26.12.1'
+          package-manager-cache: false
+      - name: Read previous successful dry run and check freshness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          runs="$repo/actions/workflows/d1-candidate.yml/runs?branch=main&status=success&per_page=100"
+          base=$(gh api "$runs" | env -u GH_TOKEN node scripts/d1-cd/history.mjs)
+          case "$base" in
+            incomplete) echo "Incomplete history, no eligible run on first page. Forcing fresh dry build." ;;
+            bootstrap) echo "No eligible retained dry run. Forcing fresh dry build." ;;
+            *)
+              [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+              echo "Previous dry run $base"
+              gh api "$repo/git/trees/$base?recursive=1" > "$RUNNER_TEMP/previous.json"
+              ;;
+          esac
+          echo "D1_BASE=$base" >> "$GITHUB_ENV"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test scripts/d1-cd/check.test.mjs
+      - run: node scripts/d1-cd/check.mjs --ci
+      - name: Reject superseded evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
