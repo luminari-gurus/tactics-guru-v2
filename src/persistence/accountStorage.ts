@@ -35,6 +35,8 @@ export const ACCOUNT_INVENTORY_KEYS = {
   primary: 'tactics-guru:account:inventory:primary:v1',
   backup: 'tactics-guru:account:inventory:backup:v1',
 } as const;
+export const GUEST_TRANSFER_KEY = 'tactics-guru:account:inventory:transfer:v1';
+
 type AccountResult = AccountWrite | AccountLoad | AccountReview | null;
 export type AccountLock = (action: () => AccountResult) => Promise<AccountResult>;
 
@@ -80,6 +82,7 @@ function createAccountStorage(source: Exclude<AccountStorageSource, 'profile'>, 
     try {
       return await lock(() => {
         const storage = provider();
+        if (source === 'local' && storage?.getItem(GUEST_TRANSFER_KEY) != null) return { ok: false, reason: 'unavailable' };
         return storage ? action(storage) : { ok:false, reason:'unavailable' };
       }) as T;
     } catch { return { ok: false, reason: 'unavailable' } as T; }

@@ -172,6 +172,10 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
     if (hasShape(input, ['type', 'owner', 'id', 'snapshot']) && input.type === 'merge' &&
         input.owner === profile.id && typeof input.id === 'string' && typeof input.snapshot === 'string')
       return reply(store.inventories.merge(profile.id, session, input.id, input.snapshot));
+    if (hasShape(input, ['type', 'owner', 'transfers']) && input.type === 'resume' && input.owner === profile.id &&
+        isDenseArray(input.transfers, 32) && input.transfers.every(t => hasShape(t, ['id','snapshot']) &&
+          typeof t.id === 'string' && typeof t.snapshot === 'string'))
+      return reply(store.inventories.importGuest(profile.id, session, input.transfers as { id: string; snapshot: string }[]));
     if (hasShape(input, ['type', 'owner', 'id', 'expected', 'costs']) && input.type === 'spend' &&
         input.owner === profile.id && typeof input.id === 'string' && typeof input.expected === 'string' &&
         /^sha256:[a-f0-9]{64}$/.test(input.expected) && isDenseArray(input.costs, 256) && input.costs.every(cost =>

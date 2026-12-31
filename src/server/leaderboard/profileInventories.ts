@@ -43,11 +43,22 @@ export class ProfileInventories {
   /** The explicit import boundary accepts a validated guest snapshot, never a replacement profile.
    * Each verified login admits at most one new import. Retrying an older receipt remains safe. */
   merge(player: string, session: VerifiedSession, id: string, text: string): InventoryReply {
-    if (!session || !transferId.test(id)) return { ok: false, reason: 'invalid' };
-    const incoming = decodeAccountInventory(text);
-    if (!incoming.ok) return { ok: false, reason: 'invalid' };
-    return this.commit(player, 'guest:' + id, hashJson(incoming.inventory),
-      current => mergeProfileInventory(current, incoming.inventory), session, hashJson([session.issuer, session.sessionId]));
+    return this.importGuest(player, session, [{ id, snapshot: text }]);
+  }
+
+  /** A return after an offline sign-out can include both a parked transfer
+   * and a new guest generation. Validate the entire batch before writing it. */
+  importGuest(player: string, session: VerifiedSession, items: readonly { id: string; snapshot: string }[]): InventoryReply {
+    if (!session || !items.length || items.length > 32 || new Set(items.map(item => item.id)).size !== items.length)
+      return { ok: false, reason: 'invalid' };
+    const transfers = [];
+    for (const { id, snapshot } of items) {
+      const incoming = decodeAccountInventory(snapshot);
+      if (!transferId.test(id) || !incoming.ok) return { ok: false, reason: 'invalid' };
+      transfers.push({ operation: 'guest:' + id, fingerprint: hashJson(incoming.inventory),
+        change: (current: AccountInventory) => mergeProfileInventory(current, incoming.inventory) });
+    }
+    return this.write(player, transfers, session, hashJson([session.issuer, session.sessionId]));
   }
 
   /** Browsers can only surrender owned materials against a reviewed version.
@@ -68,26 +79,39 @@ export class ProfileInventories {
   }
 
   private commit(player: string, operation: string, fingerprint: string, change: Change,
+    session?: VerifiedSession): InventoryReply {
+    return this.write(player, [{ operation, fingerprint, change }], session);
+  }
+
+  private write(player: string, changes: readonly { operation: string; fingerprint: string; change: Change }[],
     session?: VerifiedSession, login?: string): InventoryReply {
     try {
       return transaction(this.db, (): InventoryReply => {
         if (!this.owns(player, session)) return { ok: false, reason: 'denied' };
-        const receipt = this.db.prepare('SELECT player_id, fingerprint FROM profile_inventory_receipts WHERE operation = ?').get(operation);
-        if (receipt && (receipt.player_id !== player || receipt.fingerprint !== fingerprint)) return { ok: false, reason: 'conflict' };
-        if (!receipt && login && this.db.prepare('SELECT 1 FROM profile_inventory_receipts WHERE login = ?').get(login))
+        const fresh = [];
+        let next = storedInventory(this.db, player);
+        for (const { operation, fingerprint, change } of changes) {
+          const receipt = this.db.prepare('SELECT player_id, fingerprint FROM profile_inventory_receipts WHERE operation = ?').get(operation);
+          if (receipt) {
+            if (receipt.player_id !== player || receipt.fingerprint !== fingerprint) return { ok: false, reason: 'conflict' };
+            continue;
+          }
+          const updated = change(next);
+          if (!updated) return { ok: false, reason: 'conflict' };
+          next = updated;
+          fresh.push({ operation, fingerprint });
+        }
+        if (fresh.length && login && this.db.prepare('SELECT 1 FROM profile_inventory_receipts WHERE login = ?').get(login))
           return { ok: false, reason: 'conflict' };
-        const current = storedInventory(this.db, player);
-        const next = receipt ? current : change(current);
-        if (!next) return { ok: false, reason: 'conflict' };
         const envelope = encodeAccountInventory(next);
         if (!envelope) return { ok: false, reason: 'invalid' };
-        if (!receipt) {
+        if (fresh.length) {
           this.db.prepare(`INSERT INTO profile_inventories(player_id, envelope) VALUES (?, ?)
             ON CONFLICT(player_id) DO UPDATE SET envelope = excluded.envelope`).run(player, envelope);
-          this.db.prepare('INSERT INTO profile_inventory_receipts(operation, player_id, fingerprint, login) VALUES (?, ?, ?, ?)')
-            .run(operation, player, fingerprint, login ?? null);
+          const insert = this.db.prepare('INSERT INTO profile_inventory_receipts(operation, player_id, fingerprint, login) VALUES (?, ?, ?, ?)');
+          fresh.forEach(({ operation, fingerprint }, i) => insert.run(operation, player, fingerprint, i === 0 ? login ?? null : null));
         }
-        return { ok: true, envelope, repeated: !!receipt };
+        return { ok: true, envelope, repeated: !fresh.length };
       });
     } catch { return { ok: false, reason: 'unavailable' }; }
   }
