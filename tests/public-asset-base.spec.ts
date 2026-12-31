@@ -1,5 +1,5 @@
 import { expect, railTest as test } from './helpers/startupDiagnostics';
-import { battleTool } from './helpers/battlePolicy';
+import { battleTool, readSession } from './helpers/battlePolicy';
 import { walkDungeon } from './helpers/dungeonTraversal';
 
 const fixedSeedTest = test.extend({ pinDungeonSeed: 28 });
@@ -25,6 +25,12 @@ for (const backend of ['Web Audio', 'HTML5']) {
   await walkDungeon(page, undefined, test.info().project.use.hasTouch ? 'touch' : 'keyboard');
   await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
   expect(await voice!.evaluate(node => (node as HTMLAudioElement).paused && !node.isConnected)).toBe(true);
+  const theme = page.locator('#battle-controls audio');
+  await expect(page.locator('#battle-music-status')).toHaveText('Music playing');
+  // This Forest floor uses a named board with its own theme.
+  expect((await readSession(page)).state.mapId).toBe('map:forest_ruins');
+  await expect(theme).toHaveAttribute('src',new URL(baseURL!).pathname+'audio/themes/forest-ruins.mp3');
+  await expect(theme).toHaveJSProperty('paused',false);
   await expect.poll(() => page.evaluate(() => window.fitDiagnostics().battleAudio!.load)).toBe('ready');
   // HTML5 media needs its own gesture once loaded; Web Audio is already unlocked.
   if (backend === 'HTML5') await (await battleTool(page, '#battle-sound-retry')).click();

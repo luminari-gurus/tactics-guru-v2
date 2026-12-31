@@ -1045,6 +1045,10 @@ test('main menu: Bestiary practice returns to the discovered formation without t
   const first = (await readSession(page)).state;
   expect(first.units.filter(unit=>unit.side==='enemy').map(unit=>unit.defId)).toEqual(['hobgoblin_warrior','hobgoblin_warrior']);
   await page.screenshot({path:info.outputPath('practice.png')});
+  await activate(page.locator('#battle-overflow > summary'));
+  await expect(page.locator('#battle-music-status')).toHaveText('Music playing');
+  await expect(page.locator('#battle-controls audio')).toHaveAttribute('src','/audio/themes/woodland-crossing.mp3');
+  await activate(page.locator('#battle-overflow > summary'));
   await endTurn(page, selector => activate(page.locator(selector)));
   await expect.poll(async () => (await readSession(page)).state.commandCount).toBeGreaterThan(first.commandCount);
   await page.reload();

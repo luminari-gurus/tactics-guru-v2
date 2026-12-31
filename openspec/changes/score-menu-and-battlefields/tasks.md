@@ -10,4 +10,4 @@
 
 ## 3. Battle handoff
 
-- [ ] 3.1 Wire all BattleScene hosts to the active board, document controls and verify selection, interruptions, restarts, handoffs and base paths through browser journeys.
+- [x] 3.1 Wire all BattleScene hosts to the active board, document controls and verify selection, interruptions, restarts, handoffs and base paths through browser journeys.

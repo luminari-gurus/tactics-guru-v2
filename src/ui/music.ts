@@ -1,9 +1,10 @@
+import type { battleMusic } from '../phaser/battleMusic';
 import { audioEnabled, setAudioEnabled } from './audioPreferences';
 
 // Kept only for this document. Every new media element can still be refused.
 let activated = false;
 
-type Track = `music/${ReturnType<typeof floorMusic>}` | 'themes/menu';
+type Track = `music/${ReturnType<typeof floorMusic>}` | `themes/${'menu' | NonNullable<ReturnType<typeof battleMusic>>}`;
 
 /** Stable on revisit and reload, without spending a gameplay RNG draw. */
 export function floorMusic(seed: number, depth: number) {
@@ -11,7 +12,7 @@ export function floorMusic(seed: number, depth: number) {
 }
 
 /** A surface owns its controls and releases its voice before handing off. */
-export function mountMusic(parent: HTMLElement, signal: AbortSignal, surface: 'menu' | 'dungeon') {
+export function mountMusic(parent: HTMLElement, signal: AbortSignal, surface: 'menu' | 'dungeon' | 'battle') {
   const controls = document.createElement('div');
   const toggle = document.createElement('button');
   const retry = document.createElement('button');
@@ -151,6 +152,10 @@ export function mountMusic(parent: HTMLElement, signal: AbortSignal, surface: 'm
   window.addEventListener('pageshow', event => {
     if (event.persisted) { away = blurred = false; refreshPreference(); }
   }, {signal});
+  // Touch controls on the board may consume the synthetic click.
+  if (surface === 'battle') document.addEventListener('pointerup', event => {
+    if (event.target instanceof HTMLCanvasElement) gesture(event);
+  }, {capture:true, signal});
   document.addEventListener('click', gesture, {signal});
   document.addEventListener('keydown', gesture, {signal});
   document.addEventListener('visibilitychange', sync, {signal});
