@@ -118,3 +118,16 @@ it('recognizes a restored guest snapshot before its transfer ID existed and dist
   expect(store.merge('one', later, randomUUID(), other)).toMatchObject({ ok: true, repeated: false });
   expect(read()).toMatchObject({ materials: [{ quantity: 4 }], wallet: { silver: 12 } });
 });
+
+it('combines previously deposited gear with new earnings without reversing an intervening spend', () => {
+  const gearOnly = { materials: [], dungeons: [], gear: reward.deposit };
+  const snapshot = encodeAccountInventory(gearOnly)!;
+  expect(store.merge('one', session, randomUUID(), snapshot).ok).toBe(true);
+  expect(store.applyVerified('one', 'earned', { ...reward, deposit: [] }).ok).toBe(true);
+  expect(store.spend('one', session, randomUUID(), hashJson(read()), [{ ...stack, quantity: 10 }]).ok).toBe(true);
+  const later = encodeAccountInventory({ ...gearOnly, materials: [{ ...stack, quantity: 3 }],
+    dungeons: [{ id: 'new-dungeon', taken: { 'floor:1:node:0': [3] } }] })!;
+  expect(store.importGuest('one', { ...session, sessionId: 'return' },
+    [{ id: randomUUID(), snapshot }, { id: randomUUID(), snapshot: later }]).ok).toBe(true);
+  expect(read()).toMatchObject({ gear: reward.deposit, materials: [{ quantity: 53 }] });
+});

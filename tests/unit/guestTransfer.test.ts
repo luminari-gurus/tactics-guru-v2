@@ -190,3 +190,29 @@ it('allows an empty device without Web Locks and refuses a transfer with no writ
     expect(request).not.toHaveBeenCalled();
   } finally { f.close(); }
 });
+
+it('keeps a lost response recoverable across quota failure, release and a change of player', async () => {
+  const f = fixture();
+  try {
+    expect(await f.bridge().merge('one', current, async (...args) => { await f.request(...args); throw Error('offline'); })).toBe(false);
+    const marker = f.data.get(GUEST_TRANSFER_KEY);
+    const write = f.disk.setItem;
+    f.disk.setItem = (key, value) => {
+      if (key.startsWith(GUEST_TRANSFER_KEY + ':guest:')) throw new DOMException('full', 'QuotaExceededError');
+      write(key, value);
+    };
+    expect(await f.bridge().release(current)).toBe(false);
+    expect(f.data.get(keys.primary)).toBe(snapshot);
+    expect(f.data.get(GUEST_TRANSFER_KEY)).toBe(marker);
+    f.disk.setItem = write;
+    expect(await f.bridge().release(current)).toBe(true);
+    expect(f.data.has(keys.primary)).toBe(false);
+    f.changeLogin('different-owner');
+    expect(await f.bridge().merge('two', current, f.request)).toBe(true);
+    expect(f.total('two')).toBe(0);
+    f.changeLogin('original-owner');
+    expect(await f.bridge().merge('one', current, f.request)).toBe(true);
+    expect(f.total('one')).toBe(3);
+    expect(f.data.size).toBe(0);
+  } finally { f.close(); }
+});
