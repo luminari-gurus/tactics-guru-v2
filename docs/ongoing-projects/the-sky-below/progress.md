@@ -4,6 +4,10 @@
 
 ## Current checkpoint
 
+### 2.2 · Silverpoint exploration
+
+At `6de508cf` open Dungeon tutorial from the title and step east. [The lantern moved](evidence/replacement/silver.webp), four of sixteen known cells fell into memory, and [switching the art](evidence/replacement/legacy.webp) kept position and sight. [Former floor style](evidence/replacement/old-map.webp) on a different floor at 713d9685. A seam in the first paper export led to a softer margin and a single cover texture. The desktop, portrait and landscape selections passed 24 Chromium and 11 WebKit checks including real traversal, marker visibility, scouting, armed sites, loot capacity, materials, art failure, keyboard, touch, stairs and save restoration. The shared controls change is required. Next is the progression and result flow.
+
 ### 2.1 · Shared controls and reading screens
 
 On `1350c2dc` the shared theme owns type, focus, disabled states, selection, radio controls and permanent-loss warnings. The battle dock only owns its layout and order marks. The two old webfonts, alternative menu download and unused queue class have no runtime consumers. Original masters and font licences remain. [Settings, account, standings and records](evidence/replacement/reading.webp) and [log, defeat, item and feat review](evidence/replacement/progression.webp) use fixtures with fake services.
