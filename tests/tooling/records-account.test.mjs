@@ -686,7 +686,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
   const npm = process.env.npm_execpath;
   await exec(npm ? process.execPath : 'npm', [...(npm ? [npm] : []), 'run', 'build:bundle', '--', `--base=${base}`, `--outDir=${outDir}`], {
     env: { ...process.env, VITE_LEADERBOARD_API_ORIGIN: api, VITE_LEADERBOARD_SUPABASE_URL: auth.origin,
-      VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: key, VITE_POSTHOG_KEY: 'phc_local676',
+      VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY: key, VITE_LEADERBOARD_INVENTORY: 'true', VITE_POSTHOG_KEY: 'phc_local676',
       VITE_POSTHOG_HOST: telemetryOrigin, VITE_POSTHOG_ENABLED: 'true', VITE_POSTHOG_TEST_OPT_IN: 'true' },
   });
   const web = await preview({ base, configLoader: 'bundle', build: { outDir }, preview: { host: '127.0.0.1', port: 4175, strictPort: true } });
