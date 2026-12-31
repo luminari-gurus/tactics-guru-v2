@@ -121,6 +121,26 @@ it('reopens guest play when a session ends without a sign-out', async () => {
   } finally { f.close(); }
 });
 
+it.each(['the archive', 'the marker'])('keeps an unfinished import for its owner when a full device refuses %s', async refused => {
+  const f = fixture();
+  try {
+    expect(await f.bridge().merge('one', current, async () => { throw Error('offline'); })).toBe(false);
+    const write = f.disk.setItem;
+    f.disk.setItem = (key, value) => {
+      if ((key === GUEST_TRANSFER_KEY) === (refused === 'the marker')) throw Error('full');
+      write(key, value);
+    };
+    expect(await f.bridge().release(() => true)).toBe(false);
+    expect([f.data.get(keys.primary), f.data.get(keys.backup)]).toEqual([snapshot, snapshot]);
+    f.disk.setItem = write;
+    expect(await f.bridge().release(() => true)).toBe(true);
+    expect(f.data.get(GUEST_TRANSFER_KEY)).toBeUndefined();
+    expect(await f.bridge().merge('two', current, f.request)).toBe(true);
+    expect(await f.bridge().merge('one', current, f.request)).toBe(true);
+    expect([f.total('one'), f.total('two')]).toEqual([3, 0]);
+  } finally { f.close(); }
+});
+
 it('blocks stale sessions, unknown sources and replacements during transfer', async () => {
   const f = fixture();
   try {

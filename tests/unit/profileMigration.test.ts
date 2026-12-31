@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 import { encodeAccountInventory } from '../../src/domain/accountInventory';
 import { backupLeaderboard } from '../../src/server/leaderboard/backup';
 import { leaderboardMigrations, migrate } from '../../src/server/leaderboard/migrations';
-import { storedInventory } from '../../src/server/leaderboard/profileInventories';
+import { ProfileInventories, storedInventory } from '../../src/server/leaderboard/profileInventories';
 
 it('adopts populated private shop rows, survives reopening and leaves the schema 10 recovery copy readable', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'profile-adoption-'));
@@ -29,6 +29,18 @@ it('adopts populated private shop rows, survives reopening and leaves the schema
     expect(storedInventory(db, 'existing')).toEqual(balance);
     expect(db.prepare('SELECT envelope FROM profile_inventories').get()?.envelope).toBe(text);
     expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(leaderboardMigrations.length);
+    // A rollback after any new writes must preserve both the balance and its
+    // receipt. Reopen a fresh post-upgrade backup with a compatible reader.
+    const live = join(directory, 'with-writes.sqlite');
+    const effect = { grant: [{ materialId: 'material:leather-scrap', quantity: 4 }],
+      xp: 7, spend: [], learn: [], deposit: [], remove: [] } as const;
+    expect(new ProfileInventories(db).applyVerified('existing', 'craft:1', effect)).toMatchObject({ ok: true, repeated: false });
+    await backupLeaderboard(file, live);
+    db.close();
+    db = new DatabaseSync(live);
+    migrate(db);
+    expect(new ProfileInventories(db).applyVerified('existing', 'craft:1', effect)).toMatchObject({ ok: true, repeated: true });
+    expect(storedInventory(db, 'existing')).toMatchObject({ materials: [{ quantity: 39 }], progress: { xp: 7 } });
     db.close();
     db = new DatabaseSync(recovery, { readOnly: true });
     expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(10);
