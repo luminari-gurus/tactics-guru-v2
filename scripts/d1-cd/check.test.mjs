@@ -5,7 +5,7 @@ import { baseline } from './history.mjs';
 import { readFileSync, realpathSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { auditSource, decide, entryPoints, manifest, relevant } from './check.mjs';
+import { auditSource, decide, entryPoints, manifest, relevant, workflowIdentity } from './check.mjs';
 
 const base = 'a'.repeat(40);
 const head = 'b'.repeat(40);
@@ -134,4 +134,15 @@ test('distinguish bounded history from empty history and never skip on either', 
   }
   assert.throws(() => page([{ ...eligible, head_sha: null }]));
   assert.throws(() => baseline({}));
+});
+
+test('CI binds the receipt to the exact main workflow and run attempt', () => {
+  const env = {
+    GITHUB_WORKFLOW_REF: push.repository + '/.github/workflows/d1-candidate.yml@refs/heads/main',
+    GITHUB_WORKFLOW_SHA: head, GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '2',
+  };
+  assert.equal(workflowIdentity(env, head).attempt, '2');
+  assert.throws(() => workflowIdentity(env, base));
+  assert.throws(() => workflowIdentity({ ...env, GITHUB_WORKFLOW_REF: 'fork/topic' }, head));
+  assert.throws(() => workflowIdentity({ ...env, GITHUB_RUN_ID: '' }, head));
 });

@@ -63,14 +63,15 @@ export async function combined(paths, auditSource) {
     entryPoints: [entry], format: 'esm', bundle: true, write: false, metafile: true,
     platform: 'node', external: ['node:*'], conditions: ['workerd'],
     // Fold the adapter's constant nodeSqlite specifier before auditing dynamic imports.
-    minifySyntax: true, logLevel: 'silent', logOverride: { 'could-not-resolve': 'error' },
+    minifySyntax: true,
   });
   assert.equal(outputFiles.length, 1);
   checkInputs(metafile, paths, packages);
   const code = outputFiles[0].text;
   auditSource(entry, code);
   const migrations = [...paths].filter(path => path.startsWith(game) && path.endsWith('.sql'));
-  assert(migrations.includes(game + '0009-accounts.sql'));
+  assert.deepEqual(migrations.map(path => path.slice(game.length, game.length + 4)),
+    ['0001', '0002', '0003', '0004', '0005', '0006', '0007', '0008', '0009']);
   const runtime = {
     entry, betterAuth, lock: sha(lock), esbuild: version, conditions: ['workerd'],
     gameSchema: migrations.map(path => [path, sha(readFileSync(path))]),

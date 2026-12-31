@@ -95,6 +95,16 @@ async function bundle(input, paths) {
   }
 }
 
+export function workflowIdentity(env, head) {
+  const { GITHUB_WORKFLOW_REF: workflow, GITHUB_WORKFLOW_SHA: revision,
+    GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt } = env;
+  assert.equal(workflow, 'luminari-gurus/tactics-guru-v2/.github/workflows/d1-candidate.yml@refs/heads/main');
+  assert.equal(revision, head, 'Workflow must match the checked-out revision');
+  assert.match(run, /^[1-9]\d*$/);
+  assert.match(attempt, /^[1-9]\d*$/);
+  return { workflow, revision, run, attempt };
+}
+
 async function main() {
   assert.equal(process.version, 'v26.12.1');
   assert.equal(VERSION, '1.2.15');
@@ -105,15 +115,16 @@ async function main() {
     return { mode, type, sha, path: entry.slice(entry.indexOf('\t') + 1) };
   });
   const { hash: current, paths } = manifest({ tree, truncated: false });
-  let action = 'build';
+  let action = 'build', provenance = null;
   if (process.argv.includes('--ci')) {
     const { GITHUB_REPOSITORY: repository, GITHUB_REF: ref, GITHUB_EVENT_NAME: event,
       GITHUB_SHA: sha, D1_BASE: base, RUNNER_TEMP } = process.env;
+    provenance = workflowIdentity(process.env, head);
     const previous = freshBuild(base) ? null :
       manifest(JSON.parse(readFileSync(join(RUNNER_TEMP, 'previous.json'), 'utf8'))).hash;
     action = decide({ repository, ref, event, sha, head, base, previous, current });
   }
-  const receipt = { action, head, inputs: current, delivery: 'disabled' };
+  const receipt = { action, head, provenance, inputs: current, delivery: 'disabled' };
   // Audit even on skips, so a new resolution outside the boundary fails closed.
   await bundle(entryPoints(paths), paths);
   if (action === 'build') {
