@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { HEALTH_BAR, HEALTH_COLORS, healthArc, healthBarScale, healthColor, healthFraction } from '../../src/phaser/healthBar';
+import { HEALTH_BAR, healthArc, healthBarScale, healthColor, healthFraction } from '../../src/phaser/healthBar';
+
+import { paint } from '../../src/phaser/skySignals';
 
 describe('board health display', () => {
   it.each([[-2,20,0],[0,20,0],[5,20,0.25],[10,20,0.5],[20,20,1],[30,20,1]])('clamps %s/%s', (hp,max,ratio) => {
     expect(healthFraction(hp,max)).toBe(ratio);
   });
-  it.each([[0,'red'],[0.249,'red'],[0.25,'red'],[0.251,'yellow'],[0.499,'yellow'],[0.5,'yellow'],[0.501,'green'],[1,'green']] as const)('colors ratio %s', (ratio,color) => {
-    expect(healthColor(ratio)).toBe(HEALTH_COLORS[color]);
+  it.each([[0,'clay'],[0.249,'clay'],[0.25,'clay'],[0.251,'oyster'],[0.499,'oyster'],[0.5,'oyster'],[0.501,'lichen'],[1,'lichen']] as const)('colors ratio %s', (ratio,color) => {
+    expect(healthColor(ratio)).toBe(paint[color]);
   });
   it('sweeps a lower half ellipse proportionally without exceeding the track', () => {
     for (const ratio of [-1,0,0.25,0.5,0.75,1,2]) {

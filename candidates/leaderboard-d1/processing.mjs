@@ -34,9 +34,9 @@ async function sendRows(rows, send) {
   return failures;
 }
 
-export async function submit(db, player, runId, replay, invalid, send, now = Date.now()) {
+export async function submit(db, player, runId, replay, invalid, send, now = Date.now(), session) {
   reference(runId);
-  const receipt = await enqueue(db, player, runId, replay, invalid, now);
+  const receipt = await enqueue(db, player, runId, replay, invalid, now, session);
   if (receipt.status !== 'pending') return { receipt, failures: [] };
   const rows = await db.prepare(`SELECT j.run_id ${eligible} AND j.run_id = ?`).bind(now, ...supported, runId).all();
   return { receipt, failures: await sendRows(rows.results, send) };

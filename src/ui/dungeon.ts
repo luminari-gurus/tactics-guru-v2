@@ -10,9 +10,11 @@ import { blessingCatalog, type BlessingDef } from '../content/blessings';
 import { canDisarmTraps, discoveredSites, trapsInReach, availableBlessings, availableLessons, dungeonBoundary, projectDungeonHeroes, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
 import type { DungeonSession } from '../app/DungeonSession';
 import { otherModeHref } from '../app/routes';
-import { EQUIPMENT_SLOTS, ITEM_BOUNDS } from '../content/itemTypes';
+import { EQUIPMENT_SLOTS, ITEM_BOUNDS, type ItemDef } from '../content/itemTypes';
 import type { HeroId } from '../content/types';
 import { preparationItemTarget } from '../domain/items';
+import { isStashGear, type KeptGear } from '../domain/keptGear';
+import { GEAR_RARITY_LABELS, type GearRarity } from '../content/gearRarity';
 import { BattleDialogs } from './dialogs';
 import { itemEffectText } from './itemEffectText';
 import { publicAssetUrl } from './publicAssetUrl';
@@ -51,8 +53,10 @@ export type DungeonPresentationSession = Pick<DungeonSession, 'explorationStatus
 };
 export type DungeonPresentationMap = Pick<DungeonMap, 'root' | 'controlsRoot' | 'render' | 'fitPendingViewport'>;
 type DungeonPresentationActions =
-  | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never; materials?: never }
-  | { inspectOnly?: false; tutorial?: boolean; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void; materials?: (button: HTMLButtonElement) => void };
+  | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never; materials?: never; stash?: never }
+  | { inspectOnly?: false; tutorial?: boolean; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void; materials?: (button: HTMLButtonElement) => void;
+      /** Everything in the account stash, including gear this dungeon already holds. */
+      stash?: readonly KeptGear[] };
 // Derive the next lesson from the saved world, including automatic pickup and reload.
 function tutorialHint(s: DungeonState): string {
   const floor = currentFloor(s), cleared = clearedDungeonSlots(floor);
@@ -226,6 +230,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
       el('dt', 'Health'), el('dd', condition ? `${hpLabel} · ${condition}` : hpLabel),
       el('dt', 'Accuracy'), el('dd', String(stats.accuracy)),
       el('dt', 'Armor class'), el('dd', String(stats.armorClass)),
+      el('dt', 'Will'), el('dd', String(stats.will)),
     );
     sheet.append(portrait(name, sheetPortraits[heroId], 96), details, el('p', session.describeProgression?.(hero) ?? progressionLabel(hero)));
     const learned = featEntry?.learnedLabel?.(heroId);
@@ -343,7 +348,7 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     const payments = [
       ...s.ownership.consumables.map(({ itemId, quantity }) => ({ payment: itemId as string, label: `${items[itemId].label} ×${quantity}` })),
       // Identical spare equipment needs only one button.
-      ...s.ownership.equipment.filter(({ instanceId }) => !worn.has(instanceId))
+      ...s.ownership.equipment.filter(({ instanceId }) => !worn.has(instanceId) && !(s.gearRarity && isStashGear(s.id, instanceId)))
         .filter(({ itemId }, index, spare) => spare.findIndex(item => item.itemId === itemId) === index)
         .map(({ itemId, instanceId }) => ({ payment: instanceId, label: items[itemId].label })),
     ];
@@ -367,7 +372,13 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     launch.setAttribute('aria-haspopup', 'dialog');
     sidebar.append(launch);
   }
-  const emptyInventory = !s.ownership.consumables.length && !s.ownership.equipment.length;
+  // Dungeons begun before the stash existed cannot use it.
+  const stash = s.gearRarity ? (actions.stash ?? []).filter(piece => !s.ownership.equipment.some(({ instanceId }) => instanceId === piece.instanceId)) : [];
+  const gearText = (def: ItemDef, rarity?: GearRarity) =>
+    `${rarity ? `${GEAR_RARITY_LABELS[rarity]} · ` : ''}${def.kind === 'equipment' ? `${EQUIPMENT_SLOTS[def.slot]} · ` : ''}${itemEffectText(def)}`;
+  const canReturn = s.gearRarity && s.ownership.equipment.some(item => isStashGear(s.id, item.instanceId));
+  const freeSpace = canReturn ? 'Return stashed gear or discard an item to make room.' : 'Discard an item to make room.';
+  const emptyInventory = !s.ownership.consumables.length && !s.ownership.equipment.length && !stash.length;
   // Empty inventory has no commands bound to a revision. Keep its disclosure and focus.
   const reuseInventory = emptyInventory && previousInventory?.dataset.empty === 'true';
   const inventory = reuseInventory ? previousInventory : disclosure('dungeon-inventory','Owned items');
@@ -378,13 +389,13 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
       const def = items[option.itemId];
       const command: DungeonItemCommand = { ...dungeonBoundary(s), type: 'claimReward', offerId: s.offer.id, itemId: def.id };
       const claim = button(`Claim ${def.label}`, () => review(`Claim ${def.label} and ${nextStep}?`, command), actions.inspectOnly);
-      if (def.effect.kind === 'revive') {
-        const description = el('p', itemEffectText(def));
-        description.id = 'dungeon-reward-revive-effect';
-        claim.setAttribute('aria-describedby', description.id);
-        rewards.append(description);
-      }
-      rewards.append(claim);
+      const offer = el('div');
+      offer.className = 'reward-option';
+      const description = el('p', gearText(def));
+      description.id = `reward-effect-${def.id}`;
+      claim.setAttribute('aria-describedby', description.id);
+      offer.append(claim, description);
+      rewards.append(offer);
     }
     const decline:DungeonItemCommand={...dungeonBoundary(s),type:'declineReward',offerId:s.offer.id};
     rewards.append(button('Decline reward',()=>review('Continue without claiming either reward?',decline),actions.inspectOnly));
@@ -400,12 +411,14 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
         inventory.querySelector('summary')?.focus();
       });
       manage.setAttribute('aria-controls', inventory.id);
-      rewards.append(el('p', 'Equipment inventory is full. Discard an item to make room.'), manage);
+      const capacity = el('p', 'Equipment inventory is full. ' + freeSpace);
+      capacity.className = 'notice';
+      rewards.append(capacity, manage);
     }
     header.append(rewards);
   }
   if (!reuseInventory) {
-    inventory.append(el('p',`Equipment ${s.ownership.equipment.length}/${ITEM_BOUNDS.equipmentInstances.max} · Discard an item with confirmation to free space.`));
+    inventory.append(el('p',`Equipment ${s.ownership.equipment.length}/${ITEM_BOUNDS.equipmentInstances.max} · ${freeSpace}`));
     if(!s.ownership.consumables.length&&!s.ownership.equipment.length)inventory.append(el('p','No owned items yet.'));
     for(const entry of [...s.ownership.consumables,...s.ownership.equipment]){
       const def=items[entry.itemId],row=el('div'),select=el('select');row.className='dungeon-item hollow';select.setAttribute('aria-label',`${def.label} target`);
@@ -419,9 +432,13 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
       const enabledOptions = [...select.options].filter(option => !option.disabled);
       select.value = (enabledOptions.find(option => option.value === itemTargets.get(select.id)) ?? enabledOptions[0])?.value ?? '';
       row.append(el('p',`${def.label}${'quantity'in entry?` ×${entry.quantity}`:''}`));
-      if (def.effect.kind === 'revive') row.append(el('p', itemEffectText(def)));
-      if (def.kind === 'equipment') row.append(el('p', `${EQUIPMENT_SLOTS[def.slot]} · ${itemEffectText(def)}`));
-      row.append(select);
+      const assignment = 'instanceId' in entry
+        ? s.ownership.assignments.find(a => a.instanceId === entry.instanceId) : undefined;
+      row.append(el('p', gearText(def, 'rarity' in entry ? entry.rarity : undefined)));
+      if (assignment) {
+        const owner = assignment.heroId;
+        row.append(el('strong', 'Equipped by ' + owner[0].toUpperCase() + owner.slice(1)));
+      } else row.append(select);
       if('quantity'in entry){
         row.append(button(`Use ${def.label}`,()=>{
           const hero=s.party.find(h=>h.heroId===select.value);
@@ -432,20 +449,58 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
             {...dungeonBoundary(s),type:'useItem',itemId:def.id,heroId:hero.heroId});
         },actions.inspectOnly||!select.value||!['ready','reward'].includes(s.phase),`dungeon-use-${itemKey}`));
       }
-      else if(def.kind==='equipment'){row.dataset.instanceId=entry.instanceId;const instanceId=entry.instanceId,assignment=s.ownership.assignments.find(a=>a.instanceId===instanceId);
-        const replaced=()=>{const worn=!assignment&&s.ownership.assignments.find(a=>a.heroId===select.value&&a.slot===def.slot);
-          const old=worn&&s.ownership.equipment.find(item=>item.instanceId===worn.instanceId);return old?` It replaces ${items[old.itemId].label}.`:'';};
-        row.append(button(assignment?`Unequip ${def.label}`:`Equip ${def.label}`,()=>review(`${assignment?'Unequip':'Equip'} ${def.label}?${replaced()}`,{...dungeonBoundary(s),type:assignment?'unequipItem':'equipItem',instanceId,heroId:assignment?.heroId??select.value as HeroId,slot:def.slot}),actions.inspectOnly||(!assignment&&!select.value)||!['ready','reward'].includes(s.phase),`dungeon-equip-${itemKey}`));}
+      else if (def.kind === 'equipment') {
+        const instanceId = entry.instanceId;
+        row.dataset.instanceId = instanceId;
+        const replaced = () => {
+          const worn = !assignment && s.ownership.assignments.find(a => a.heroId === select.value && a.slot === def.slot);
+          return worn && s.ownership.equipment.find(item => item.instanceId === worn.instanceId);
+        };
+        const comparison = el('p');
+        if (!assignment) {
+          const compare = () => {
+            const old = replaced();
+            comparison.textContent = old ? `Replaces ${items[old.itemId].label} · ${itemEffectText(items[old.itemId])}` : '';
+            comparison.hidden = !old;
+          };
+          select.onchange = compare;
+          compare();
+          row.append(comparison);
+        }
+        const action = assignment ? 'Unequip' : 'Equip';
+        row.append(button(`${action} ${def.label}`, () => {
+          const old = replaced();
+          review(`${action} ${def.label}?` + (old ? ` It replaces ${items[old.itemId].label}.` : ''),
+            { ...dungeonBoundary(s), type: assignment ? 'unequipItem' : 'equipItem', instanceId,
+              heroId: assignment?.heroId ?? select.value as HeroId, slot: def.slot });
+        }, actions.inspectOnly || (!assignment && !select.value) || !['ready','reward'].includes(s.phase), `dungeon-equip-${itemKey}`));
+      }
       if('instanceId'in entry){
         const command:DungeonItemCommand={...dungeonBoundary(s),type:'discardEquipment',instanceId:entry.instanceId};
-        const assignment=s.ownership.assignments.find(a=>a.instanceId===entry.instanceId);
         const focus=()=>root.querySelector<HTMLElement>('h1')?.focus();
-        row.append(button(`Discard ${def.label}`,()=>dialogs.showChoices('Discard equipment?',`Permanently discard ${def.label}${assignment?` and unequip it from ${assignment.heroId}`:''}? No item or currency is received.`,[
+        if(s.gearRarity&&isStashGear(s.id,entry.instanceId))row.append(button(`Return ${def.label} to stash`,
+          ()=>review(`Return ${def.label} to your stash${assignment?` and unequip it from ${assignment.heroId}`:''}? You can take it again.`,command),
+          actions.inspectOnly||!['ready','reward'].includes(s.phase),`dungeon-return-${itemKey}`));
+        else row.append(button(`Discard ${def.label}`,()=>dialogs.showChoices('Discard equipment?',`Permanently discard ${def.label}${assignment?` and unequip it from ${assignment.heroId}`:''}? No item or currency is received.`,[
           {id:'dungeon-discard-cancel',label:'Cancel',run:focus},
           {id:'dungeon-discard-confirm',label:'Discard',harm:true,run:async()=>{await session.dispatch(command);focus();}},
         ],focus),actions.inspectOnly||!['ready','reward'].includes(s.phase),`dungeon-discard-${itemKey}`,true));
       }
       inventory.append(row);
+    }
+    if (stash.length) {
+      const full = s.ownership.equipment.length >= ITEM_BOUNDS.equipmentInstances.max;
+      inventory.append(el('h3', 'Stash'), el('p', full ? 'You already hold six pieces of equipment. Return or discard one to take another.'
+        : 'Rare or better gear kept from earlier dungeons. It stays yours however this dungeon ends.'));
+      for (const piece of stash) {
+        const def = items[piece.itemId], row = el('div');
+        row.className = 'dungeon-item hollow';
+        row.dataset.stashId = piece.instanceId;
+        row.append(el('p', def.label), el('p', gearText(def, piece.rarity)), button(`Take ${def.label} from stash`,
+          async () => { await session.dispatch({ ...dungeonBoundary(s), type: 'takeFromStash', gear: piece }); root.querySelector<HTMLElement>('h1')?.focus(); },
+          actions.inspectOnly || full || s.phase !== 'ready', `dungeon-take-${piece.instanceId}`));
+        inventory.append(row);
+      }
     }
     inventory.dataset.empty = String(emptyInventory);
     if (previousInventory) previousInventory.replaceWith(inventory);

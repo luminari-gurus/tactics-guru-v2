@@ -13,7 +13,7 @@ import { buildBoardPresentation, landmarkOccludes, OCCUPANT_LAYER, terrainHiding
 import { CANOPY_ART, canopyAlphas, canopyBounds, stackedLayerAlpha, unitArtSize, unitBounds, unitOverlayOffsets } from '../geometry/canopy';
 import { boardBounds, fitBoard, orderTiles, projectTile, tileFaces, BASE_THICKNESS, ELEVATION_STEP, MAX_BOARD_SCALE, TILE_HEIGHT, TILE_WIDTH, type BoardRegion, type Bounds, type Point, type Tile } from '../geometry/iso';
 import { constrainView, DRAG_THRESHOLD, faceContainsPoint, MAX_ZOOM, pickTileCandidates, screenToBoard, type View } from '../geometry/picking';
-import { HEALTH_BAR, HEALTH_COLORS, healthArc, healthBarScale, healthColor, healthFraction } from './healthBar';
+import { HEALTH_BAR, healthArc, healthBarScale, healthColor, healthFraction } from './healthBar';
 import { abilityPresentation, showsSnareBadge, type CombatFeedback, type SignatureKind } from './abilityPresentation';
 import { displacedFeedbackTexts, feedbackLabelY, fitFeedbackColumns, groupCombatFeedback } from './combatFeedbackLayout';
 import { combatPresentationTiming, type CombatPresentationTiming } from './combatPace';
@@ -24,12 +24,9 @@ import { readCombatPacePreference } from '../ui/combatPacePreference';
 import { displayName } from '../ui/hud';
 import { drawDesertLandmark } from './desertLandmark';
 import { tintedTerrainSurface } from './terrainSurface';
+import { mountLandscape, shadeLedge, landscapeFor } from './skyBelow';
+import { drawSide, drawOrderMark, paint, rangerDraw } from './skySignals';
 
-const REACHABLE_COLOR = 0x46d7c7;
-const ACTIVE_COLOR = 0xffd36a;
-const SELECTED_COLOR = 0xffffff;
-const BOB_HEIGHT = 2;
-const BOB_CYCLE_MS = 1200;
 // A tile draws an opaque column top and a separate textured surface over it.
 // Split the fade across both layers so their combined opacity stays at 30%.
 const OCCLUDING_TERRAIN_LAYER_ALPHA = stackedLayerAlpha(2, 0.3);
@@ -54,6 +51,7 @@ type FeedbackLabel = {
 /** Draws snapshots and sends selection intent; combat state belongs to BattleScene. */
 export class BoardRenderer {
   private readonly root: Phaser.GameObjects.Container;
+  readonly landscape?: ReturnType<typeof mountLandscape>;
   private readonly board;
   /** Drawn, pickable tiles: `void` cells exist for the rules but are open air. */
   private readonly solidTiles;
@@ -65,7 +63,7 @@ export class BoardRenderer {
   private readonly guardBadges = new Map<number, Phaser.GameObjects.Graphics>();
   private readonly snareBadges = new Map<number, Phaser.GameObjects.Graphics>();
   private moving: { unitId: number; point: Point; depth: number } | null = null;
-  private readonly rings = new Map<number, Phaser.GameObjects.Graphics>();
+  private readonly footMarks = new Map<number, Phaser.GameObjects.Graphics>();
   private readonly canopies: { tile: Tile; image: Phaser.GameObjects.Image }[] = [];
   private readonly landmarks: { tile: Tile & { depth: number; desertLandmark?: DesertLandmark }; image: Phaser.GameObjects.Image }[] = [];
   private readonly surfaces: { tile: Tile; image: Phaser.GameObjects.Image }[] = [];
@@ -104,72 +102,19 @@ export class BoardRenderer {
   private criticalEffects: (CriticalImpact & {center: Point; progress: number; visible: boolean; reducedMotion: boolean})[] = [];
 
   private idle = false;
-  private bobId: number | null = null;
-  private bobElapsed = 0;
-  private bobOffset = 0;
-  private bobBase: Point | null = null;
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-  /** Absolute offsets from the authoritative tile anchor never accumulate across refreshes. */
-  private readonly updateBob = (_time: number, delta: number): void => {
-    if (this.bobId === null) return;
-    this.bobElapsed = (this.bobElapsed + delta) % BOB_CYCLE_MS;
-    this.bobOffset = -BOB_HEIGHT * (1 - Math.cos(2 * Math.PI * this.bobElapsed / BOB_CYCLE_MS)) / 2;
-    this.placeBob();
-    // Update only the changing sprite diagnostics, not all board geometry each frame.
-    const game = document.querySelector<HTMLElement>('#game');
-    if (!game?.dataset.battleReport) return;
-    const report = JSON.parse(game.dataset.battleReport);
-    const unit = report.units.find((u: { id: number }) => u.id === this.bobId);
-    if (unit) {
-      const image = this.images.get(this.bobId)!;
-      unit.position = { x: image.x, y: image.y };
-      unit.bobOffset = this.bobOffset;
-      const base = this.root.getWorldTransformMatrix().transformPoint(this.bobBase!.x, this.bobBase!.y);
-      const actual = image.getWorldTransformMatrix().transformPoint(0, 0);
-      unit.baseAnchorError = Math.hypot(base.x - actual.x, base.y - actual.y);
-      unit.anchorError = Math.hypot(base.x - actual.x, base.y + this.bobOffset * this.view.scale - actual.y);
-    }
-    game.dataset.battleReport = JSON.stringify(report);
+  private readonly updateIdle = (_time: number): void => {
+    this.landscape?.weather?.update(_time, this.view, this.idle && !this.animatedSnapshot,
+      this.targets.length > 0 || !!this.hoverPreview || !!this.selected);
   };
   private readonly motionChanged = (): void => {
-    this.syncBob();
+    this.landscape?.weather?.reset();
     this.publish();
   };
 
   setIdle(idle: boolean): void {
     this.idle = idle;
-    this.syncBob();
-  }
-
-  private syncBob(): void {
-    const snapshot = this.snapshot;
-    const activeId = snapshot?.initiative[snapshot.activeIndex];
-    const active = snapshot?.units.find(unit => unit.id === activeId);
-    const next = this.idle && !this.animatedSnapshot && !this.reducedMotion.matches
-      && snapshot?.outcome === 'ongoing' && active && active.hp > 0 ? active.id : null;
-    if (next !== this.bobId) {
-      if (this.bobId !== null) {
-        const unit = snapshot?.units.find(unit => unit.id === this.bobId);
-        const image = this.images.get(this.bobId);
-        if (image?.scene) {
-          const point = unit ? projectTile(this.byCell.get(cellKey(unit.cell))!) : this.bobBase;
-          if (point) image.setPosition(point.x, point.y);
-        }
-      }
-      this.bobId = next;
-      this.bobElapsed = 0;
-      this.bobOffset = 0;
-    }
-    this.placeBob();
-  }
-
-  private placeBob(): void {
-    if (this.bobId === null || !this.snapshot) return;
-    const unit = this.snapshot.units.find(unit => unit.id === this.bobId)!;
-    const point = projectTile(this.byCell.get(cellKey(unit.cell))!);
-    this.bobBase = point;
-    this.images.get(unit.id)!.setPosition(point.x, point.y + this.bobOffset);
   }
 
   constructor(private readonly scene: Phaser.Scene, private readonly catalog: ContentCatalog, private readonly mapId: MapId,
@@ -178,8 +123,11 @@ export class BoardRenderer {
     this.solidTiles = this.board.tiles.filter(tile => tile.terrain !== 'void');
     this.byCell = new Map(this.board.tiles.map(tile => [cellKey(tile), tile]));
     this.root = scene.add.container();
-    const colors = style?.columnColors ?? DEFAULT_COLUMN_COLORS;
-    const columnPrefix = style?.columnColors ? `column-${style.id}` : 'column';
+    const landscape = landscapeFor(mapId);
+    const colors = landscape === 'valley' ? {left:0x908470,right:0x5e5548,top:0x777049}
+      : landscape === 'desert' ? {left:0xab7145,right:0x845035,top:0xd8ab76}
+      : style?.columnColors ?? DEFAULT_COLUMN_COLORS;
+    const columnPrefix = landscape ?? (style?.columnColors ? `column-${style.id}` : 'column');
     for (const tile of orderTiles(this.board.tiles)) {
       const point = projectTile(tile);
       if (tile.terrain === 'void') {
@@ -197,6 +145,8 @@ export class BoardRenderer {
         graphics.translateCanvas(0, tile.elevation * ELEVATION_STEP);
         for (const [points,color] of [[local.left,colors.left],[local.right,colors.right],[local.top,colors.top]] as const)
           graphics.fillStyle(color).fillPoints(points.map(p=>new Phaser.Math.Vector2(p.x,p.y)),true);
+        shadeLedge(graphics, local.left, tile.elevation);
+        shadeLedge(graphics, local.right, tile.elevation);
       });
       const column = scene.add.image(point.x + columnBounds.left, point.y + columnBounds.top, columnKey)
         .setOrigin(0).setDisplaySize(TILE_WIDTH, columnBounds.bottom - columnBounds.top).setDepth(tile.depth);
@@ -228,7 +178,8 @@ export class BoardRenderer {
       }
       if (tile.terrain === 'forest') {
         const trunk = scene.add.graphics().setDepth(tile.depth + OCCUPANT_LAYER);
-        trunk.fillStyle(0x63452d).fillRect(point.x - 4, point.y - 40, 8, 40);
+        trunk.fillStyle(0x221e17, .45).fillEllipse(point.x + 6,point.y,31,11)
+          .fillStyle(0x4e3928).fillRect(point.x - 2, point.y - 28, 5, 28);
         // Vector foliage shares the pure occlusion bounds and needs no new art assets.
         // Flatten it into one image: fading a Graphics object fades each ellipse
         // separately, and the overlaps hide a unit that the fade should reveal.
@@ -244,6 +195,7 @@ export class BoardRenderer {
         this.canopies.push({ tile, image: foliage });
       }
     }
+    this.landscape = mountLandscape(this.root, catalog.maps[mapId], landscape, this.surfaces, this.canopies, this.reducedMotion);
     const raised = this.raisedTerrain.map(({ tile }) => tile);
     for (const tile of this.board.tiles) {
       const hiding = terrainHidingTile(tile, raised);
@@ -255,20 +207,20 @@ export class BoardRenderer {
       const image = scene.add.image(0, 0, occupant.assetId)
         .setOrigin(occupant.anchor.x / asset.runtimeWidth, occupant.anchor.y / asset.runtimeHeight)
         .setDisplaySize(art.width, art.height);
-      const ring = scene.add.graphics();
+      const footMark = scene.add.graphics();
       this.images.set(occupant.id, image);
-      this.rings.set(occupant.id, ring);
+      this.footMarks.set(occupant.id, footMark);
       const health = scene.add.graphics();
       this.healthBars.set(occupant.id, health);
       const badge = scene.add.graphics().setVisible(false);
       const shield = [[-7,-8],[7,-8],[6,2],[0,8],[-6,2]].map(([x,y])=>new Phaser.Math.Vector2(x,y));
-      badge.fillStyle(0x172033).fillPoints(shield,true);
-      badge.lineStyle(2,0xa9f3e6).strokePoints(shield,true);
+      badge.fillStyle(paint.ink).fillPoints(shield,true);
+      badge.lineStyle(2,paint.silver).strokePoints(shield,true);
       badge.lineStyle(2,0xffffff).lineBetween(0,-4,0,4).lineBetween(-3,0,3,0);
       this.guardBadges.set(occupant.id, badge);
       const snare = scene.add.graphics().setVisible(false);
-      snare.fillStyle(0x172033).fillEllipse(0,0,14,16);
-      snare.lineStyle(1,0xa9f3e6).strokeEllipse(0,0,14,16);
+      snare.fillStyle(paint.ink).fillEllipse(0,0,14,16);
+      snare.lineStyle(1,paint.silver).strokeEllipse(0,0,14,16);
       snare.lineStyle(1.5,0xffffff);
       for(let arm=0;arm<6;arm++) {
         const angle=arm*Math.PI/3-Math.PI/2,dx=Math.cos(angle),dy=Math.sin(angle);
@@ -277,7 +229,7 @@ export class BoardRenderer {
           dx*2-side*dy*1.5,dy*2+side*dx*1.5);
       }
       this.snareBadges.set(occupant.id, snare);
-      this.root.add([ring, image, health, badge, snare]);
+      this.root.add([footMark, image, health, badge, snare]);
     }
     // Reserve sprite space on every cell so moving never escapes the fitted bounds.
     // Reserve the maximum bounded bar extent on every cell (also during movement).
@@ -291,18 +243,16 @@ export class BoardRenderer {
           unitArtSize(asset));
       }))];
     this.reducedMotion.addEventListener('change', this.motionChanged);
-    scene.events.on(Phaser.Scenes.Events.UPDATE, this.updateBob);
+    scene.events.on(Phaser.Scenes.Events.UPDATE, this.updateIdle);
     scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.idle = false;
       this.presentation = null;
-      this.bobId = null;
-      this.bobOffset = 0;
-      scene.events.off(Phaser.Scenes.Events.UPDATE, this.updateBob);
+      scene.events.off(Phaser.Scenes.Events.UPDATE, this.updateIdle);
       this.reducedMotion.removeEventListener('change', this.motionChanged);
     });
     this.bounds = {
       left: Math.min(...rectangles.map(r => r.left)), right: Math.max(...rectangles.map(r => r.right)),
-      top: Math.min(...rectangles.map(r => r.top)) - BOB_HEIGHT, bottom: Math.max(...rectangles.map(r => r.bottom)),
+      top: Math.min(...rectangles.map(r => r.top)), bottom: Math.max(...rectangles.map(r => r.bottom)),
     };
   }
 
@@ -324,48 +274,15 @@ export class BoardRenderer {
   }
 
   private highlightTexture(flags:number):string {
-    return this.shapeTexture(`highlight-${flags}`,{left:-44,top:-24,right:44,bottom:24},graphics=>{
-      const vertices=tileFaces({x:0,y:0,elevation:0}).top.map(p=>new Phaser.Math.Vector2(p.x,p.y));
-      graphics.lineStyle(0.8,0x17291f,0.6).strokePoints(vertices,true);
-      if(flags&1024) {
-        graphics.lineStyle(3,0xff9c42).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.65,p.y*0.65)),true);
-        graphics.fillStyle(0xff9c42).fillTriangle(-4,12,4,12,0,5);
-      }
-      if(flags&1) {
-        graphics.fillStyle(REACHABLE_COLOR,0.26).fillPoints(vertices,true);
-        graphics.lineStyle(1.5,REACHABLE_COLOR,0.85).strokePoints(vertices,true);
-      }
-      if(flags&2) graphics.lineStyle(3,ACTIVE_COLOR).strokePoints(vertices,true);
-      if(flags&4) graphics.lineStyle(2.5,0xb9b1ff).strokePoints(vertices,true);
-      if(flags&8) graphics.lineStyle(2.5,SELECTED_COLOR).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.78,p.y*0.78)),true);
-      if(flags&128) {
-        graphics.fillStyle(0xb48aff,0.25).fillPoints(vertices,true);
-        graphics.lineStyle(1.5,0xd3b7ff).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.9,p.y*0.9)),true);
-        graphics.fillStyle(0xffffff).fillCircle(-3,13,1.3).fillCircle(3,13,1.3);
-      }
-      if(flags&256) graphics.lineStyle(2.5,0xffffff).strokeEllipse(0,0,18,9);
-      if(flags&512) {
-        graphics.fillStyle(0xff82c4,0.4).fillPoints(vertices,true);
-        graphics.lineStyle(2.5,0xffb9df).strokePoints(vertices,true);
-        graphics.lineStyle(4,0x172033).lineBetween(-5,13,5,13).lineBetween(0,9,0,17);
-        graphics.lineStyle(2,0xffffff).lineBetween(-5,13,5,13).lineBetween(0,9,0,17);
-      }
-      if(flags&48) {
-        const valid=!!(flags&16),color=valid?0x63eba0:0xff867c;
-        graphics.fillStyle(color,0.32).fillPoints(vertices,true);
-        graphics.lineStyle(flags&64?3.5:2,color).strokePoints(vertices,true);
-        // A check / X at the front edge stays clear of the unit's feet and reads without color.
-        graphics.lineStyle(4,0x172033).lineBetween(-5,10,valid?-1:5,16).lineBetween(valid?-1:-5,16,6,8);
-        graphics.lineStyle(2,0xffffff).lineBetween(-5,10,valid?-1:5,16).lineBetween(valid?-1:-5,16,6,8);
-        if(flags&64) graphics.lineStyle(2,0xffffff).strokePoints(vertices.map(p=>new Phaser.Math.Vector2(p.x*0.82,p.y*0.82)),true);
-      }
+    return this.shapeTexture(`order-${flags}`,{left:-44,top:-24,right:44,bottom:24},graphics=>{
+      drawOrderMark(graphics, flags);
       if(flags&8192) drawSolidFogMarker(graphics);
       if(flags&4096) drawIceStormMark(graphics,7);
       if(flags&2048) {
         // A thorn shape distinct from movement, target checks, and the danger triangle.
         for(const x of [-8,0,8]){
-          graphics.lineStyle(4,0x351443).lineBetween(x-3,0,x,-7).lineBetween(x,-7,x+3,0);
-          graphics.lineStyle(2,0xffb9df).lineBetween(x-3,0,x,-7).lineBetween(x,-7,x+3,0);
+          graphics.lineStyle(4,paint.ink).lineBetween(x-3,0,x,-7).lineBetween(x,-7,x+3,0);
+          graphics.lineStyle(2,paint.clay).lineBetween(x-3,0,x,-7).lineBetween(x,-7,x+3,0);
         }
       }
     });
@@ -415,13 +332,13 @@ export class BoardRenderer {
       this.guardBadges.get(unit.id)!.setVisible(guardedEffect(unit) !== null);
       this.snareBadges.get(unit.id)!.setVisible(showsSnareBadge(unit, snapshot.units));
       this.placeBadges(unit.id, position, unitDepth);
-      const ring = this.rings.get(unit.id)!.clear().setDepth(depth + 2.25).setVisible(unit.hp > 0);
-      ring.lineStyle(unit.id === activeId ? 3 : 2, unit.id === activeId ? ACTIVE_COLOR : unit.side === 'player' ? 0x6ddbf5 : 0xf17a73)
-        .strokeEllipse(point.x, point.y, 26, 12);
+      const footMark = this.footMarks.get(unit.id)!.clear().setDepth(depth + 2.25).setVisible(unit.hp > 0);
+      footMark.setPosition(0, 0).fillStyle(0x241915, .32).fillEllipse(point.x + 5, point.y, 34, 12)
+        .fillStyle(0x241915, .42).fillEllipse(point.x, point.y, 20, 8);
+      drawSide(footMark,point.x,point.y,unit.side==='player');
     }
     this.updateCanopies(snapshot);
     this.updateTerrainOcclusion(snapshot);
-    this.syncBob();
     this.root.sort('depth');
     this.publish();
   }
@@ -434,7 +351,7 @@ export class BoardRenderer {
       const image = this.images.get(unit.id)!;
       const art = unitBounds(tile, { x: image.originX, y: image.originY },
         { width: image.displayWidth, height: image.displayHeight });
-      return { tile, art: { ...art, top: art.top - BOB_HEIGHT } };
+      return { tile, art };
     });
     const alphas = canopyAlphas(this.canopies.map(({ tile }) => tile), units, this.catalog.maps[this.mapId].height);
     this.canopies.forEach(({ image }, i) => image.setAlpha(alphas[i]));
@@ -451,7 +368,7 @@ export class BoardRenderer {
       const top = anchor.y - image.originY * image.displayHeight;
       return {
         depth: moving?.depth ?? tile.depth,
-        art: { left, top: top - BOB_HEIGHT, right: left + image.displayWidth, bottom: top + image.displayHeight },
+        art: { left, top, right: left + image.displayWidth, bottom: top + image.displayHeight },
         center: {
           x: anchor.x + (0.5 - image.originX) * image.displayWidth,
           y: anchor.y + (0.5 - image.originY) * image.displayHeight,
@@ -508,13 +425,18 @@ export class BoardRenderer {
       const offsets=unitOverlayOffsets(artHeight);
       const y=p.y+(item.kind==='guard'?16:item.kind==='defeat'?offsets.defeat:offsets.damage);
       const text=this.scene.add.text(p.x,y,item.text,{fontFamily:'sans-serif',fontSize:'18px',fontStyle:'bold',
-        color:item.kind==='guard'?'#a9f3e6':'#ffffff',backgroundColor:'#172033',padding:{x:4,y:2},align:'center'})
+        color:'#'+paint.oyster.toString(16),
+        backgroundColor:'#'+paint.ink.toString(16),padding:{x:4,y:2},align:'center'})
         .setResolution(2).setOrigin(0.5).setDepth(10001).setVisible(!signature || timing.reducedMotion);
       this.root.add(text);labels.push(text);
       const unitName=displayName(before.units.find(unit=>unit.id===item.unitId)!.defId);
       this.effectLabels.push({text,anchor:p,kind:item.kind,unitId:item.unitId,unitName,message:item.text,artHeight});
     }
     const graphics=signature && !timing.reducedMotion ? this.scene.add.graphics().setDepth(10000) : null;
+    const pose = graphics && signature?.kind === 'high_shot' && this.scene.textures.exists('sky-draw')
+      ? rangerDraw(this.images.get(signature.actorId)!, anchor(signature.targetId).x > anchor(signature.actorId).x)
+      : undefined;
+    pose?.(0);
     if(graphics && signature){
       this.root.add(graphics);
       const a=anchor(signature.actorId),b=anchor(signature.targetId);
@@ -563,6 +485,7 @@ export class BoardRenderer {
     let tween:Phaser.Tweens.Tween | undefined;
     const finish=()=>{
       if(finished)return;finished=true;tween?.stop();
+      pose?.(1);
       labels.forEach(l=>{if(l.scene)l.destroy();});if(graphics?.scene)graphics.destroy();
       if(this.criticalGraphics?.scene)this.criticalGraphics.destroy();
       this.criticalGraphics=null;this.criticalEffects=[];
@@ -597,7 +520,9 @@ export class BoardRenderer {
       }
       if(graphics && signature && this.effect){
         const {from:a,to:b}=this.effect,p=marker.progress;
-        const travel=Math.min(1,p/0.45),impact=Math.max(0,(p-0.45)/0.55);
+        const release = pose ? .18 : 0;
+        pose?.(this.reducedMotion.matches ? 1 : p);
+        const travel=Math.min(1,(p-release)/(.45-release)),impact=Math.max(0,(p-0.45)/0.55);
         const angle=Math.atan2(b.y-a.y,b.x-a.x),dx=Math.cos(angle),dy=Math.sin(angle);
         const size=Math.max(1,0.65/this.view.scale);
         graphics.clear();
@@ -612,11 +537,11 @@ export class BoardRenderer {
           if(signature.guarded){
             const x=a.x-22*size,y=a.y+4;
             const shield=[[-12,-13],[12,-13],[10,3],[0,14],[-10,3]].map(([dx,dy])=>new Phaser.Math.Vector2(x+dx*size,y+dy*size));
-            graphics.fillStyle(0x163d3b,0.9).fillPoints(shield,true);
-            graphics.lineStyle(3*size,0x86ead6).strokePoints(shield,true);
+            graphics.fillStyle(paint.ink,0.9).fillPoints(shield,true);
+            graphics.lineStyle(3*size,paint.silver).strokePoints(shield,true);
             graphics.lineStyle(2*size,0xffffff).lineBetween(x,y-8*size,x,y+7*size);
           }
-        }else if(p<0.45){
+        }else if(p>=release && p<0.45){
           const x=a.x+(b.x-a.x)*travel,y=a.y+(b.y-a.y)*travel;
           if(signature.kind==='scorching_ray'){
             // A continuous white-hot beam, not a travelling arrow or orb.
@@ -624,19 +549,20 @@ export class BoardRenderer {
             graphics.lineStyle(9*size,0xff5b24,0.8).lineBetween(a.x,a.y,x,y);
             graphics.lineStyle(3*size,0xfff4cc).lineBetween(a.x,a.y,x,y);
           }else if(signature.kind==='high_shot'){
-            graphics.lineStyle(3*size,0xffe3a0).lineBetween(x-dx*28*size,y-dy*28*size,x,y);
+            graphics.lineStyle(5*size,paint.ink).lineBetween(x-dx*28*size,y-dy*28*size,x,y);
+            graphics.lineStyle(3*size,paint.oyster).lineBetween(x-dx*28*size,y-dy*28*size,x,y);
             graphics.fillStyle(0xffffff).fillTriangle(x+dx*5*size,y+dy*5*size,x-(dx*7+dy*5)*size,y-(dy*7-dx*5)*size,x-(dx*7-dy*5)*size,y-(dy*7+dx*5)*size);
             graphics.lineStyle(2*size,0xffe3a0).lineBetween(x-(dx*25+dy*5)*size,y-(dy*25-dx*5)*size,x-dx*18*size,y-dy*18*size);
           }else{
-            graphics.lineStyle(7*size,0x9c85ff,0.35).lineBetween(x-dx*32*size,y-dy*32*size,x,y);
-            graphics.fillStyle(0x9c85ff,0.3).fillCircle(x,y,12*size);
-            graphics.fillStyle(0xb9adff).fillCircle(x,y,7*size);
+            graphics.lineStyle(7*size,paint.silver,0.35).lineBetween(x-dx*32*size,y-dy*32*size,x,y);
+            graphics.fillStyle(paint.ink,0.3).fillCircle(x,y,12*size);
+            graphics.fillStyle(paint.oyster).fillCircle(x,y,7*size);
             graphics.fillStyle(0xffffff).fillCircle(x+2*size,y-2*size,3*size);
           }
         }
         if(p>=0.45 && !signature.missed && !criticalTargets.has(signature.targetId)){
           const radius=(8+impact*19)*size;
-          graphics.lineStyle(3*size,signature.kind==='magic_missile'?0xc4b9ff:0xffe3a0,1-impact).strokeCircle(b.x,b.y,radius);
+          graphics.lineStyle(3*size,paint.oyster,1-impact).strokeCircle(b.x,b.y,radius);
           for(let i=0;i<4;i++){
             const theta=i*Math.PI/2+Math.PI/4;
             graphics.lineStyle(2*size,0xffffff,1-impact).lineBetween(b.x+Math.cos(theta)*radius,b.y+Math.sin(theta)*radius,
@@ -664,6 +590,8 @@ export class BoardRenderer {
       const point = {x:p.x+(q.x-p.x)*t,y:p.y+(q.y-p.y)*t}, depth = (t<0.5?a:b).depth;
       this.moving = {unitId:move.unitId,point,depth};
       this.images.get(move.unitId)!.setPosition(point.x,point.y).setDepth(depth+OCCUPANT_LAYER);
+      const start = projectTile(this.byCell.get(cellKey(move.path[0]))!);
+      this.footMarks.get(move.unitId)!.setPosition(point.x - start.x, point.y - start.y).setDepth(depth + 2.25);
       this.placeHealth(move.unitId,point,depth);
       this.placeBadges(move.unitId,point,depth);
       const movingTile={x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,elevation:a.elevation+(b.elevation-a.elevation)*t};
@@ -698,6 +626,7 @@ export class BoardRenderer {
     // Saved intent can exceed a temporary layout's cap; center using the bounded zoom.
     const zoom = Math.max(1, Math.min(MAX_ZOOM, this.navigationView.scale / this.fitScale));
     this.viewport = { width, height };
+    this.landscape?.fit();
     this.region = region;
     this.fitScale = layout.scale;
     // A temporary HUD expansion must not become a permanent zoom or pan.
@@ -760,8 +689,9 @@ export class BoardRenderer {
       for(const p of points.slice(1))bar.lineTo(p.x,p.y);
       bar.strokePath();
     };
-    stroke(1,HEALTH_BAR.track,HEALTH_COLORS.background);
+    stroke(1,HEALTH_BAR.track,paint.ink);
     if(ratio>0)stroke(ratio,HEALTH_BAR.fill,healthColor(ratio));
+    if(ratio <= .25) bar.lineStyle(2,paint.clay).lineBetween(0,0,0,6);
   }
 
   private measureFeedback(messages: readonly string[]): FeedbackStack[] {
@@ -971,8 +901,6 @@ export class BoardRenderer {
       const image = this.images.get(unit.id)!;
       const tile = this.byCell.get(cellKey(unit.cell))!;
       const projected = projectTile(tile);
-      const bobOffset = unit.id === this.bobId ? this.bobOffset : 0;
-      const expected = matrix.transformPoint(projected.x, projected.y + bobOffset);
       const base = matrix.transformPoint(projected.x, projected.y);
       const actual = image.getWorldTransformMatrix().transformPoint(0, 0);
       return { id: unit.id, unitId: unit.defId, side: unit.side, tile: { ...unit.cell, elevation: tile.elevation },
@@ -989,7 +917,7 @@ export class BoardRenderer {
         })(),
         assetId: image.texture.key, origin: { x: image.originX, y: image.originY },
         display: { width: image.displayWidth, height: image.displayHeight }, depth: image.depth,
-        position: { x: image.x, y: image.y }, bobOffset, baseAnchorError: Math.hypot(base.x - actual.x, base.y - actual.y), anchorError: Math.hypot(expected.x - actual.x, expected.y - actual.y) };
+        position: { x: image.x, y: image.y }, anchorError: Math.hypot(base.x - actual.x, base.y - actual.y) };
     });
     const { x, y, scale } = this.view;
     document.querySelector<HTMLElement>('#game')!.dataset.battleReport = JSON.stringify({

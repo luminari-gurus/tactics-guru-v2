@@ -1,18 +1,95 @@
 # The Sky Below · Implementation handoff
 
-[Tracking issue #1047](https://github.com/luminari-gurus/tactics-guru-v2/issues/1047) · [Plan](README.md) · [Offline comparison](plates.html)
+[Tracking issue #1047](https://github.com/luminari-gurus/tactics-guru-v2/issues/1047) · [Art direction](README.md) · [Offline comparison](plates.html)
 
 ## Current checkpoint
 
-The design and three studies are ready for review. They use the real wordmark and portraits with illustrated terrain and example UI. No production changes in this increment.
+### 2.3–2.4 · Ownership, capacity and consequences
 
-- **Outcome** — prove depth, a quieter decision interface and responsive weather on playable Forest Ruins. Use Desert as a dry control.
-- **Non-goals** — keep the existing isometric projection and authoritative preview, input, save, combat and replay paths. Avoid a renderer migration or a second combat HUD. Coordinate the left queue with [#1045](https://github.com/luminari-gurus/tactics-guru-v2/pull/1045).
-- **Files** — keep the source studies here. Extend the existing Phaser board, UI theme and their tests under OpenSpec change `sky-below-battle-study`.
-- **Proof** — compare matched game captures and real input at desktop and phone sizes. Check reduced motion, cancellation, missed assets and action pacing. Record each PR and remaining work here. Leave the wider rollout for the player comparison in the plan.
+Inventory now names the equipped hero in place of a misleading target selector. The preview compares the occupied slot with the proposed replacement. Kept gear can return to the stash. Every reward describes its effect before confirmation. [Review](evidence/replacement/rewardshot.webp), [held equipment](evidence/replacement/held.webp), [740 × 360](evidence/replacement/rewards-final.webp).
 
-## Evidence
+On the first pass both engines showed the new reward area running off a short screen. The revised layout on `c4b2b906` passed 23 Chromium and 17 WebKit cases across equipment, stash, lessons, long labels, materials, lost progress, capacity, discard, revive, log, bestiary, records and return. The mock inventory, feat and run probes passed 9 cases on `2664c501` before the narrow hero-label tweak. The saved automatic pickup journey cleared a complete first floor on the initial implementation before the layout fix. No change to item rules. Crafting here means the existing materials, inventory and codex. No new recipe system. Remaining work is the renderer, regions, effects, final inventory and deployment.
+
+### 2.2 · Silverpoint exploration
+
+At `6de508cf` open Dungeon tutorial from the title and step east. [The lantern moved](evidence/replacement/silver.webp), four of sixteen known cells fell into memory, and [switching the art](evidence/replacement/legacy.webp) kept position and sight. [Former floor style](evidence/replacement/old-map.webp) on a different floor at 713d9685. A seam in the first paper export led to a softer margin and a single cover texture. The desktop, portrait and landscape selections passed 24 Chromium and 11 WebKit checks including real traversal, marker visibility, scouting, armed sites, loot capacity, materials, art failure, keyboard, touch, stairs and save restoration. The shared controls change is required. Next is the progression and result flow.
+
+### 2.1 · Shared controls and reading screens
+
+On `1350c2dc` the shared theme owns type, focus, disabled states, selection, radio controls and permanent-loss warnings. The battle dock only owns its layout and order marks. The two old webfonts, alternative menu download and unused queue class have no runtime consumers. Original masters and font licences remain. [Settings, account, standings and records](evidence/replacement/reading.webp) and [log, defeat, item and feat review](evidence/replacement/progression.webp) use fixtures with fake services.
+
+The 16 contrast and signal tests passed. The desktop inventory passed 14 cases before the unused asset removal, portrait and landscape passed 30 afterward (four profile exclusions across the inventory). The focused regression selection passed 21 Chromium and 17 WebKit checks. `npm run verify:pr` passed on 1350c2dc in 157 s. A 320 px capture revealed a split Continue at double text size. The spacing fix in `d6707216` keeps [the word intact](evidence/replacement/large-fixed.webp). [Forced colours](evidence/replacement/forced-fixed.webp) and Escape focus return were checked with Chromium. One landscape capture requested both paintings during the full interaction sequence. Six repeats requested only the correct pair. The test now measures initial requests after decode, before dialogs or full-page screenshots. Next is the real exploration map.
+
+### 1.2–1.4 · Ordinary battles
+
+[#1074](https://github.com/luminari-gurus/tactics-guru-v2/pull/1074) deployed. [Public root](evidence/replacement/live1-root.webp) on `c2157f43` loaded the doorway, New Game and Continue shared a run. Its standalone still showed the [old presentation](evidence/replacement/old-battle.webp) captured at baseline `713d9685`.
+
+On local preview `a62c2788`, follow the same root links. `?game=battle&entry=new` showed 18 reachable cells. Moving to (0,9) cost one and [advanced to command 3](evidence/replacement/test1-moved.webp) as on the public build. New Game and Continue shared a Graveyard run at `?game=dungeon`. Tutorial used `?game=dungeon&tutorial=1`. [Start encounter](evidence/replacement/runfight.webp) followed `?game=run&entry=new`. Bestiary practice returned without save or record writes. [Unadorned test map](evidence/replacement/other.webp) loaded neither landscape. No routing changes. One [ordinary battle](evidence/replacement/normalBattle.webp) on `1909745b` includes the final link contrast fix (silver, checked in Chromium).
+
+The homepage regression failed on the colour legend before the fix. Early assertions mistook the first preloaded portrait for the active one and expected rotation to keep an open menu. Both corrected. Focused Playwright runs passed Standalone restart with delayed arch (three Chromium and two WebKit profiles), Desert, raised destination under lost art, movement and shot, reduced motion and weather, controller changes and 640 × 240 Radial rotation, reopening and dismissal. Desktop-only and touch-only cases exclude other devices. Existing [combined danger/validity rendering](evidence/danger.png) still applies to the unchanged glyph body. `npm run verify:pr` passed on `a62c2788` in 159 s. The only subsequent runtime edit changed two dock colour variables. Server checks run again on the submitted head. Shared controls and exploration follow. Keep production and performance acceptance separate.
+
+### 1.1 · The doorway
+
+Tested `ec814ab1` at the local preview root against [713d9685](evidence/replacement/old-menu.webp). [Landscape](evidence/replacement/menu1280.webp), [portrait](evidence/replacement/menu390.webp), [short landscape](evidence/replacement/menu844.webp), [saved](evidence/replacement/saved.webp) and [lost artwork](evidence/replacement/lost.webp). Removed the stepped composition. Each orientation requested one painting and the wordmark. Tab reached New Game, Escape cancelled replacement and returned focus, Continue resumed at `?game=dungeon`. Focused menu checks passed on Chromium (14) and WebKit (10) including touch, recovery and image failure. The battle link still showed the old caption at this revision. Next is normal battle entry.
+
+**Implementation plan — [Replace High Ground in ordinary play](cleanup-plan.md).** Use [OpenSpec `replace-high-ground`](../../../openspec/changes/replace-high-ground/tasks.md). The old `sky-below-battle-study` records the experiment. Its task 3.4 was never performed. It does not block implementation.
+
+As of 31 December 2026 the [design](https://github.com/luminari-gurus/tactics-guru-v2/pull/1048), [valley](https://github.com/luminari-gurus/tactics-guru-v2/pull/1050), [orders](https://github.com/luminari-gurus/tactics-guru-v2/pull/1051), [weather](https://github.com/luminari-gurus/tactics-guru-v2/pull/1053), [Ranger poses](https://github.com/luminari-gurus/tactics-guru-v2/pull/1056), [measurements](https://github.com/luminari-gurus/tactics-guru-v2/pull/1061), [collector repair](https://github.com/luminari-gurus/tactics-guru-v2/pull/1059) and [desktop queue](https://github.com/luminari-gurus/tactics-guru-v2/pull/1045) are all on main. The public site still required the study flag on build `08a5eaf5`. Use the entries above to distinguish branch results from delivered changes.
+
+## Historical study evidence
+
+The following links, URL parameters and checks describe the original builds. For current acceptance use the [ordinary entry tests](cleanup-plan.md#verification-and-release).
 
 The offline sheet was exercised in Playwright Chromium and WebKit at 1440 × 1050, 1280 × 720, 390 × 844 and 844 × 390. Three views, grayscale, hidden UI, enlargement and grid toggling passed. Checked 87 local references, image hashes, six opaque contrast pairs and whitespace. The sheet is a desktop study at every width. These results do not certify gameplay.
 
-Next, compare identical baseline encounters, build the static forest and check fit and selection before adding weather.
+## 1 · The valley
+
+Use `/battle?sky=still` for Forest Ruins, or append `&sky=still` to a Dungeon URL. The study applies only to Forest Ruins and generated Desert. Omit the option for the original. Art loads after the required content and cannot hold up a turn. The first increment keeps the old HUD and overlays deliberately for a controlled comparison.
+
+| 1280 × 720 Chromium Rail, matched Dungeon checkpoints | Before | Still study |
+| --- | --- | --- |
+| Forest, `freshDungeon('forest-elite-visibility',41)`, slot 1 | [Before](evidence/base-forest-desktop.jpg) | [After](evidence/still-forest-desktop.jpg) |
+| Desert, `savedBiomeEncounter('desert','normal')`, slot 0 | [Before](evidence/base-desert-desktop.jpg) | [After](evidence/still-desert-desktop.jpg) |
+
+Each fixture used `startDungeonBattle(atEncounter(...))` and `openSavedDungeon`. Screens are production bundle captures on base `b94b9669` with and without the changes in this increment. Both retained the same 144 tiles, active actor, camera transform, reachable set, canopy bounds and corner error below 0.001 px. [Battle art and source records](battle-art.md).
+
+Commands in the Linux validation checkout with matching app and test inputs, Node 24.22.3 and locked dependencies
+
+- `npm run build:bundle` and `npm run typecheck` passed.
+- `npx playwright test -c playwright.regression.config.ts dungeon.spec.ts -g "Sky Below"` and the same command with `playwright.exploration.config.ts` passed 3 Chromium and 3 WebKit profiles. They compare the real default and study, pick a raised destination, cancel, reload with decorative requests blocked and complete a legal move. Desktop also zooms before picking. Touch evidence is emulated.
+- `openspec validate sky-below-battle-study --strict` passed. Early type errors, timeouts using the unavailable rectangle factory, a port collision and misplaced supports were corrected before these captures. The vertical drop now starts at the near face of the last cell. The dry board still has the existing sand and rock treatments.
+
+Local `npm run verify:pr` passed all stages in 156 seconds for this increment, including five core journeys.
+
+## 2 · Orders and intent
+
+The URL option now also applies a scoped skin, semantic paint and a shape legend. Its active lifetime belongs to BattleScene. Orders still use the same selection and confirmation code. The original captures preceded #1045.
+
+- [Desktop Rail](evidence/rail-forest-desktop.jpg) · [Legal shot in grayscale](evidence/rail-forest-desktop-grey.jpg) · [Touch landscape Radial](evidence/radial-forest-mobile-landscape-aim.jpg)
+- Separate compatibility run with the source diff of #1045 at `fbc1330e` applied temporarily to the test checkout only — [Desktop with vertical queue](evidence/queue-forest-desktop.jpg) · [Radial](evidence/wheel-forest-desktop-aim.jpg). The left queue belongs to that PR.
+- Screenshots exposed a low-contrast current turn, an order overlapping the caption on short screens and validity marks colliding with HP. The fixes separate the current portrait from its name, shorten the landscape wheel and move checks and crosses beside the unit. The combined view needed a separate contrast correction to make the actor number legible.
+- `npm run test:unit -- tests/unit/visualIdentity.test.ts` passed 43 checks. The same focused Chromium and WebKit commands as step 1 now exercise three journeys on each profile. The real Ranger previews an unavailable target, cancels, moves to (5,7) and shoots at (8,5). The other journey opens and cancels Radial. These fixtures enter at an active encounter.
+
+The first local `npm run verify:pr` passed in 184 seconds before the last queue and target adjustments. [#1051](https://github.com/luminari-gurus/tactics-guru-v2/pull/1051) review caught colliding danger and availability marks. [Isolated Phaser check](evidence/danger.png) renders `drawStudyMark` at 3× with danger + selected + valid and invalid target flags. Danger is now on the left, availability on the right, each on its own dark ground. Both typechecks and 43 palette tests passed after this fix. The combined flags are a rendering fixture, not a claim of playing a particular healing build.
+
+## 3 · The shower
+
+Use `/battle?sky=1` for motion, `/battle?sky=still` for the quiet version and `/battle` for the control. Append `&sky=1` to a Dungeon link for the same treatment. In Forest Ruins the weather button under Battle tools or More changes this encounter only. The system reduced-motion setting takes priority. Desert stays dry.
+
+[Rain](evidence/shower-forest-desktop.jpg) · [Updraft](evidence/shower-forest-desktop-gust.jpg) · [Afterlight](evidence/shower-forest-desktop-sun.jpg)
+
+The camera moves relative to the distant valley. Air and ripples use a single presentation clock sampled during idle. Foreground accents withdraw during planning. A 36-second cycle lets the rain die away and the pool catch light before the stone. The visual study uses fixed timing for comparison. No change to legal actions or saved data.
+
+The first live reduced-motion switch left the button enabled in Chromium. The existing preference change handler and frame update now synchronize button and effect, including a live switch back. Both typechecks, 44 focused unit checks and 12 cases per browser engine passed in the focused matrix. These images were captured with the same Ranger fixture before the independent danger-symbol correction in #1051, with no danger overlay active.
+
+This increment is [#1053](https://github.com/luminari-gurus/tactics-guru-v2/pull/1053), stacked on #1051. The 24 browser cases also passed with the final danger markers.
+
+## 4 · High Shot
+
+The shipped Ranger remains the idle pose. See [strip production and prompt](battle-art.md#ranger-high-shot). Inspect the [in-engine sequence](evidence/poses-engine.png) from left to right. Movement, picking and damage still come from the same commands. The action animation draws, releases at 18%, shows the result at the existing 45% threshold and restores the original art.
+
+The two focused browser commands with `-g "Sky Below previews"` passed on three Chromium and three WebKit profiles including restored asset, tile, size, origin and anchor checks. `npm run typecheck` and `npm run test:unit -- tests/unit/visualIdentity.test.ts tests/unit/combatPace.test.ts` passed 49 unit checks. A controlled Playwright clock on the same Dungeon fixture produced five matching final active battles by deep equality. Normal 560 ms, Fast 280 ms, reduced 180 ms, normal with the draw image blocked, and reload 76 ms into normal playback. The first interruption probe read before the resumed scene had data. Waiting for player readiness fixed the probe. There was no second action on reload.
+
+## 5 · Performance follow-up
+
+The GPU study and control each passed 18/18 measured samples. The SwiftShader study passed 1/18 and its control 9/18. The Canvas experiment passed 2/18. Preserve [the full results](review.md#measured-cost) and record the next matched comparison on #1047.

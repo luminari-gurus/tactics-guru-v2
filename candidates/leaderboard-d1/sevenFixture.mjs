@@ -23,14 +23,7 @@ export function source(t, key, runId, received, beforeResume) {
   sql.prepare(`INSERT INTO ranked_attempts (run_id, player_id, start_key, ruleset_id, seed, status, created_at, run_alias)
     VALUES (?, 'fixture', ?, ?, ?, 'open', 1000, 'Runner')`).run(runId, runId, pins.id, window.seed);
 
-  // Earn the picks, reload during combat and play to defeat on floor four.
-  const recording = JSON.parse(record([...full,
-    { type: 'walk', cells: [259, 260, 261, 293, 325, 357, 358, 359, 360, 361, 393, 425, 457, 489,
-      490, 491, 492, 493, 494, 495, 496, 497, 498, 466, 434] },
-    combat(Array.from({ length: 9 }, () => end(1))),
-  ]));
-  const replay = JSON.stringify({ ...recording, rulesetId: pins.id, versions: { ...recording.versions,
-    mechanics: pins.mechanicsVersion, progression: pins.progressionVersion } }).replaceAll(window.runId, runId);
+  const replay = sevenReplay(runId);
   assert.deepEqual(submitProductionFeatFinish(store, 'fixture', runId, replay, received), { runId, status: 'pending' });
   const first = store.finishes.claimForWorker(received + 2);
   const prefix = verifyProductionFeatFinish(first, key);
@@ -50,4 +43,15 @@ export function source(t, key, runId, received, beforeResume) {
   assert.equal(store.finishes.complete(lease, output, received + 5), true);
   const result = sql.prepare('SELECT run_id, floors_cleared, battles_won, state_hash FROM ranked_results').get();
   return { lease, row, output, result: { ...result } };
+}
+
+export function sevenReplay(runId) {
+  // Earn the picks, reload during combat and play to defeat on floor four.
+  const recording = JSON.parse(record([...full,
+    { type: 'walk', cells: [259, 260, 261, 293, 325, 357, 358, 359, 360, 361, 393, 425, 457, 489,
+      490, 491, 492, 493, 494, 495, 496, 497, 498, 466, 434] },
+    combat(Array.from({ length: 9 }, () => end(1))),
+  ]));
+  return JSON.stringify({ ...recording, rulesetId: pins.id, versions: { ...recording.versions,
+    mechanics: pins.mechanicsVersion, progression: pins.progressionVersion } }).replaceAll(window.runId, runId);
 }

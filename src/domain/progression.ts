@@ -1,4 +1,4 @@
-import { HERO_PROGRESSION as rules } from '../content/progression.ts';
+import { CLASS_STAT_GAINS, HERO_PROGRESSION as rules } from '../content/progression.ts';
 import { HERO_IDS } from '../content/constants.ts';
 import type { AbilityId, ContentCatalog, HeroId } from '../content/types.ts';
 import { hasShape, isDenseArray } from './validation.ts';
@@ -42,9 +42,27 @@ export function projectProgression(party: readonly ProgressHero[], base: Content
   }
   return { ...base, heroes, abilities };
 }
+/** Raise accuracy and Will by class level. Read from the level each time, so nothing accumulates. */
+export function projectClassStats(party: readonly Pick<ProgressHero, 'heroId' | 'level'>[], base: ContentCatalog): ContentCatalog {
+  const heroes = { ...base.heroes };
+  for (const { heroId, level } of party) {
+    const { stats } = heroes[heroId], gains = CLASS_STAT_GAINS[heroId];
+    heroes[heroId] = { ...heroes[heroId], stats: { ...stats, accuracy: stats.accuracy + gains.accuracy[level - 1], will: stats.will + gains.will[level - 1] } };
+  }
+  return { ...base, heroes };
+}
 export function progressionLabel(hero: ProgressHero, thresholds: readonly number[] = rules.thresholds): string {
   return `Level ${hero.level} · ${hero.level >= thresholds.length ? 'MAX' : `XP ${hero.xp}/${thresholds[hero.level]}`} · Learned: ${hero.learned.map(id => id.replace('ability:','').replaceAll('_',' ')).join(', ')}`;
 }
-export function levelUpFeedback(before: readonly ProgressHero[], after: readonly ProgressHero[]): string {
-  return after.filter((h,i) => h.level > before[i].level).map(h => `${h.heroId} reached level ${h.level}: healed to ${h.maxHp} HP${h.learned.filter(id => !before.find(b => b.heroId === h.heroId)!.learned.includes(id)).map(id => `; learned ${id.replace(/^ability:/, '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase())}`).join('')}`).join('. ');
+/** `classStats` also names the accuracy and Will gained, for dungeons that use that rule. */
+export function levelUpFeedback(before: readonly ProgressHero[], after: readonly ProgressHero[], classStats = false): string {
+  return after.flatMap((h, i) => {
+    const was = before[i], gains = CLASS_STAT_GAINS[h.heroId];
+    if (h.level <= was.level) return [];
+    const stats = classStats ? ([['accuracy', gains.accuracy], ['Will', gains.will]] as const)
+      .flatMap(([label, gain]) => gain[h.level - 1] > gain[was.level - 1] ? [`; ${label} +${gain[h.level - 1] - gain[was.level - 1]}`] : []) : [];
+    const learned = h.learned.filter(id => !was.learned.includes(id))
+      .map(id => `; learned ${id.replace(/^ability:/, '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase())}`);
+    return [`${h.heroId} reached level ${h.level}: healed to ${h.maxHp} HP${[...stats, ...learned].join('')}`];
+  }).join('. ');
 }

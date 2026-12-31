@@ -38,6 +38,10 @@ export const mageRayBoard = Object.freeze({
   ...productionFeatBoard, id: 'ranked-dungeon-feats-mage-ray-v1',
 } as const);
 
+export const magePairBoard = Object.freeze({
+  ...productionFeatBoard, id: 'ranked-dungeon-feats-mage-pair-v1',
+} as const);
+
 export function playableDungeonRuleset(id: unknown) {
   return id === productionFeatBoard.id ? productionFeatBoard : rankedDungeonRuleset(id);
 }
