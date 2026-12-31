@@ -480,3 +480,17 @@ test('opening Materials in a stale tab leaves guest items for the player who is 
   expect(localStorage.getItem(ACCOUNT_INVENTORY_KEYS.primary)).toBeNull();
   expect(archive(originalOwner)).toBeNull();
 });
+
+test('a ranked trade waits longer than the API may take to replay the run', async () => {
+  seedSession(sessionKey(), originalOwner, 'original.session.token');
+  fetchAccount.mockImplementation(async () => reply(200, { ok: true }));
+  const account = new PlayerAccount(config);
+  await account.ready();
+  const waits = vi.spyOn(AbortSignal, 'timeout');
+  await account.rankedShop(originalOwner, login);
+  await account.rankedShop(originalOwner, login, '{}');
+  const [load, trade] = waits.mock.calls.map(([wait]) => wait);
+  waits.mockRestore();
+  expect(load).toBeLessThan(10_000);
+  expect(trade).toBeGreaterThan(30_000);
+});

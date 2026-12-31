@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LeaderboardStore } from '../../src/server/leaderboard/store';
 import { transaction } from '../../src/server/leaderboard/migrations';
-import { installProfileShopLedger, pinShopOpening, profileShopLedger } from '../../src/server/leaderboard/profileShopLedger';
+import { createProfileShopStore, installProfileShopLedger, pinShopOpening, profileShopLedger } from '../../src/server/leaderboard/profileShopLedger';
 import { encodeAccountInventory } from '../../src/domain/accountInventory';
 import { ProfileInventories, storedInventory } from '../../src/server/leaderboard/profileInventories';
 import { rankedDungeonV4 } from '../../src/domain/rankedDungeonVersions';
@@ -127,6 +127,50 @@ it('keeps an import made during an open run and refuses later trades instead of 
     expect(shop.recover()!.commands).toEqual(history);
   } finally {
     if (db?.isOpen) db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('clears stale and retired prefixes without losing the pinned owner snapshot', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'shop-expiry-'));
+  const path = join(dir, 'board.sqlite');
+  setup(path);
+  const db = new DatabaseSync(path);
+  try {
+    const shops = createProfileShopStore(db);
+    const opening = shops.opening(runId);
+    const put = () => db.prepare("UPDATE ranked_shop_journals SET accepted_prefix = 'evidence' WHERE run_id = ?").run(runId);
+    const read = () => db.prepare('SELECT accepted_prefix FROM ranked_shop_journals WHERE run_id = ?').get(runId)?.accepted_prefix;
+    put();
+    shops.expire(29);
+    expect(read()).toBe('evidence');
+    shops.expire(30);
+    expect(read()).toBeNull();
+    put();
+    db.prepare("UPDATE ranked_attempts SET status = 'abandoned' WHERE run_id = ?").run(runId);
+    expect(read()).toBeNull();
+    expect(shops.opening(runId)).toEqual(opening);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('leaves the balance and history alone when the verifier fails, then accepts the same trade', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'shop-verifier-'));
+  const path = join(directory, 'board.sqlite');
+  let db: DatabaseSync | undefined;
+  try {
+    setup(path);
+    db = new DatabaseSync(path);
+    const failing = profileShopLedger(db, session, runId, now, async () => { throw Error('Trade verification timed out'); });
+    const before = failing.recover()!, text = rankedShopRequest(before.admission, [walk], sale)!;
+    expect(await failing.exchange(text)).toEqual({ ok: false, reason: 'unavailable' });
+    expect(failing.recover()).toEqual(before);
+    const working = profileShopLedger(db, session, runId, now);
+    expect(await working.exchange(text)).toMatchObject({ ok: true, balance: { wallet: { silver: 12, revision: 12 } } });
+  } finally {
+    db?.close();
     rmSync(directory, { recursive: true, force: true });
   }
 });

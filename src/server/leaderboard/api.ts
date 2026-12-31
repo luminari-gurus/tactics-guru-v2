@@ -223,7 +223,7 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
     if (text === undefined) return;
     if (store.isSessionRevoked(session) || session.expiresAt <= Date.now()) return unauthorized(response);
     const result = await ledger.exchange(text);
-    return result.ok ? send(response, 200, result) : send(response, result.reason === 'changed' ? 409 : 422, { error: result.reason });
+    return result.ok ? send(response, 200, result) : send(response, result.reason === 'changed' ? 409 : result.reason === 'unavailable' ? 503 : 422, { error: result.reason });
   }
   if (finish) {
     const runId = finish[1];

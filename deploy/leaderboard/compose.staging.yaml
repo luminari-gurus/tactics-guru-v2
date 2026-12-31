@@ -3,6 +3,7 @@ services:
     environment:
       LEADERBOARD_MODE: staging
       LEADERBOARD_STAGING_TOKEN_FILE: /run/secrets/leaderboard_staging_token
+      LEADERBOARD_PROFILE_SHOPS: ${LEADERBOARD_PROFILE_SHOPS:-off}
     secrets: [leaderboard_staging_token]
 
 secrets:
