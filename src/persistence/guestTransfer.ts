@@ -21,11 +21,14 @@ function readClaim(value: string | null): Claim | null {
   return claim as Claim;
 }
 
+/** The service accepts 32 transfers at once. Leave room for the guest inventory being offered with them. */
+const PARKED_MAX = 31;
+
 function parkedKey(owner: string) { return marker + ':guest:' + owner; }
 
 function parked(storage: RunStorageAccess, owner: string): Transfer[] {
   const items: unknown = JSON.parse(storage.getItem(parkedKey(owner)) ?? '[]');
-  if (!isDenseArray(items, 32) || !items.every(item => hasShape(item, ['id','snapshot']) &&
+  if (!isDenseArray(items, PARKED_MAX) || !items.every(item => hasShape(item, ['id','snapshot']) &&
       typeof item.id === 'string' && typeof item.snapshot === 'string')) throw Error('Invalid guest archive');
   return items as Transfer[];
 }
@@ -63,7 +66,7 @@ function park(storage: RunStorageAccess, claim: Claim) {
   const snapshot = source(storage, claim);
   if (!decodeAccountInventory(snapshot).ok) throw Error('Repair the device inventory before transfer');
   const same = previous.find(item => item.id === claim.id);
-  if (same && same.snapshot !== snapshot || !same && previous.length >= 32) throw Error('Guest archive conflict');
+  if (same && same.snapshot !== snapshot || !same && previous.length >= PARKED_MAX) throw Error('Guest archive conflict');
   if (!same) set(storage, parkedKey(claim.owner), JSON.stringify([...previous, { id: claim.id, snapshot }]));
   const saved = { ...claim, phase: 'parked' } as const;
   set(storage, marker, JSON.stringify(saved));
