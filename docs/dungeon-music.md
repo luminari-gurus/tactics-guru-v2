@@ -12,7 +12,8 @@ On the exploration map, odd `(run seed XOR floor depth)` selects **Lantern**;
 even selects **Hollow**. Adjacent floors alternate, and revisiting or resuming
 uses the same track. No RNG calls or persisted variant fields. Dialogs, hidden
 pages and blur pause the loop. Leaving exploration releases it, including during
-loading, battles, rewards and page teardown. The [title theme](battlefield-music.md) has its own play control. Map inspection remains silent. Failure or a 6.5-second startup timeout
+loading, battles, rewards and page teardown. The [menu and battle score](battlefield-music.md) shares the music setting.
+Map inspection remains silent. Failure or a 6.5-second startup timeout
 offers a gesture retry rather than blocking play.
 
 ## Exploration score (#1122)
