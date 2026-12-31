@@ -388,3 +388,16 @@ body:has(#dungeon-screen) #battle-dialog-message { margin-bottom:16px; white-spa
 #dungeon-shop-view select { color: inherit; background: var(--cloth); border: 1px solid var(--rule); font: inherit; min-height: 44px; width: 100%; }
 .shop-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .shop-actions button { flex: 1 1 9rem; min-height: 44px; }
+
+#dungeon-map [data-site='workshop'] { color: var(--oyster); outline: 2px dashed currentColor; outline-offset: -2px; }
+#dungeon-workshop { width: 100%; margin-bottom: 8px; }
+#battle-dialog[open]:has(#dungeon-workshop-view) {
+  box-sizing: border-box; width: min(29rem, calc(100vw - 24px)); max-width: none;
+  max-height: calc(100dvh - 24px); display: flex; flex-direction: column;
+}
+#battle-dialog-message:has(#dungeon-workshop-view) { min-height: 0; overflow-y: auto; padding-inline: 6px; }
+#dungeon-workshop-view section { border-top: 1px solid var(--rule); padding: 10px 0; }
+#dungeon-workshop-view p { margin: 6px 0 10px; line-height: 1.35; }
+#dungeon-workshop-view button { min-height: 44px; margin: 4px 8px 4px 0; }
+#dungeon-workshop-view section button { width: 100%; }
+#battle-dialog:has(#dungeon-workshop-view) > .fit-controls { flex-shrink: 0; margin-top: 8px; }

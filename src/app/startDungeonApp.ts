@@ -1,3 +1,4 @@
+import { showWorkshop } from '../ui/dungeonWorkshop';
 import { showShop } from '../ui/dungeonShop';
 import { floorMusic, mountMusic } from '../ui/music';
 import { audioEnabled } from '../ui/audioPreferences';
@@ -252,6 +253,9 @@ if (ranked) {
  window.addEventListener('online', retryIssuedGear, { signal: automaticStepEvents.signal });
  window.addEventListener('focus', retryIssuedGear, { signal: automaticStepEvents.signal });
 }
+function openWorkshop() {
+ if (!dialogs.open && !submittingStep) void showWorkshop(dialogs, session);
+}
 function openShop(launcher: HTMLButtonElement) {
  if (dialogs.open || submittingStep) return;
  void showShop(dialogs, launcher, async () => {
@@ -327,6 +331,7 @@ function render(){
  }else {
   renderDungeon(screen,state,session,dialogs,{
    start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined,
+   workshop:ordinary&&!signedIn()?openWorkshop:undefined,
    materials:ordinary?openMaterials:undefined,shop:ordinary&&(!signedIn()||session.hasRankedShop)?openShop:undefined,
    stash:state.profileStash ? session.rankedStash ?? [] : stash,
   },cache,mapView,explorationTools,session.hasRankedFeats ? featPicker : undefined);

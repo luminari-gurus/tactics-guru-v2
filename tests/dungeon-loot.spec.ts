@@ -1,3 +1,5 @@
+import { WORKSHOPS } from '../src/content/recipes';
+import { workshopLocation, DUNGEON_GEAR_RARITY } from '../src/domain/dungeon';
 import { MATERIAL_SHOP } from '../src/domain/materialTrade';
 import { encodeAccountInventory } from '../src/domain/accountInventory';
 import type { Page } from '@playwright/test';
@@ -382,4 +384,58 @@ test('shop: stale tabs and lost confirmation cannot credit a sale twice', async 
   await page.getByRole('button', { name: 'Trade at shop' }).click();
   await expect(page.locator('#dungeon-shop-view')).toContainText('2 silver');
   expect(await account()).toMatchObject({ materials: [], gear: JSON.parse(inventory).inventory.gear, wallet: { silver: 2, revision: 2 } });
+});
+
+
+test('workshop: walk, cancel, craft a Rare charm and reload without a second debit', async ({page,isMobile}, info) => {
+  const state = {...withMaterials(freshLocalDungeon('forge',279)), gearRarity:DUNGEON_GEAR_RARITY,
+    shops:MATERIAL_SHOP, workshops:WORKSHOPS} as const;
+  const cell = workshopLocation(currentFloor(state));
+  expect(cell).toBe(69);
+  const save = encodeDungeon(state);
+  if (!save.ok) throw Error(save.reason);
+  const inventory = encodeAccountInventory({materials:[
+    {materialId:'material:arcane-dust',quantity:2},{materialId:'material:leather-scrap',quantity:4}],dungeons:[]})!;
+  await page.goto('./');
+  await page.evaluate(({primary,key,text,inventory})=>{
+    localStorage.setItem(primary,text);
+    localStorage.setItem(key,inventory);
+  },{primary:DUNGEON_KEYS.primary,key:ACCOUNT_INVENTORY_KEYS.primary,text:save.text,inventory});
+  await page.goto('./?game=dungeon');
+  await expectDungeonResumed(page);
+  const launch=page.getByRole('button',{name:'Craft at workshop'});
+  await expect(launch).toHaveCount(0);
+  await expect(page.locator('[data-site=workshop]')).toHaveText('W');
+  await walkDungeon(page,cell!,isMobile?'touch':'keyboard');
+  const activate = async (name:string) => {
+    const action=page.getByRole('button',{name,exact:true});
+    if(isMobile) await action.tap();
+    else {await action.focus(); await page.keyboard.press('Enter');}
+  };
+  const balance=()=>page.evaluate(key=>localStorage.getItem(key),ACCOUNT_INVENTORY_KEYS.primary);
+  await activate('Craft at workshop');
+  const dialog=page.getByRole('dialog',{name:'Workshop'});
+  await expect(dialog).toContainText('Leather Scrap 4 / 4');
+  await expect(dialog).toContainText('70% for 2 Healing Draughts');
+  await expect(dialog).toContainText('50% for Rare Warding Charm');
+  await page.screenshot({path:info.outputPath('workshop.png')});
+  await activate('Warding Charm');
+  await activate('Cancel');
+  expect(await balance()).toBe(inventory);
+  await activate('Warding Charm');
+  await expect(dialog).toContainText('Both outcomes use all listed materials');
+  await activate('Confirm craft');
+  await expect(dialog).toContainText('Received Rare Warding Charm');
+  await activate('Close');
+  await expect(launch).toBeFocused();
+  const charged=await balance();
+  expect(JSON.parse(charged!).inventory.materials).toEqual([]);
+  await page.reload();
+  await expectDungeonResumed(page);
+  await activate('Craft at workshop');
+  await expect(dialog.getByRole('button',{name:'Warding Charm'})).toBeDisabled();
+  expect(await balance()).toBe(charged);
+  expect((await dungeonSnapshot(page)).ownership.equipment).toEqual([
+    {instanceId:'forge:craft:0',itemId:'item:warding_charm',rarity:'rare'},
+  ]);
 });
