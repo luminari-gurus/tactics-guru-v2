@@ -4,11 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `114a063d` · Development branch: `work/issue-892-kept-gear-stash`
 
-Status: both PRs are implemented. PR 2 is ready for review and waits for the first decision below.
-
-**Crafting is listed as paused** in the 29 December checkpoint on #721. PR 1 changes nothing for players. **PR 2 turns the stash on and must wait until the pause is confirmed lifted.**
-
-**Depends on all of #890**, and is stacked on its last branch, `work/issue-890-4-turn-on`.
+Status: implemented in two PRs, after all of #890. PR 1 changes nothing for players, and PR 2 turns the stash on.
 
 ## Outcome
 
@@ -108,8 +104,10 @@ npm run build && npm run test:regression -- tests/dungeon-loot.spec.ts tests/dun
 | Testing routes never touch the stash | PR 2 browser check of the account keys |
 | Ranked stash captured for replay | Moves to #899, which owns the signed-in stash. PR 2 records this on both issues before closing |
 
-## Decisions for the owner
+## Decisions
 
-1. **Is crafting still paused,** and does that cover PR 1?
-2. **When can gear be borrowed?** The plan allows it whenever the party is exploring. The stricter choice is only before the first step.
-3. **Discarding borrowed gear** returns it to the stash. The alternative is to destroy it, as with other gear.
+Settled on 31 December 2026 in [#1064](https://github.com/luminari-gurus/tactics-guru-v2/pull/1064):
+
+1. **The crafting pause** listed on #721 does not hold back local play. Ranked and feat dungeons keep no gear.
+2. **Borrowing gear** is allowed whenever the party is exploring.
+3. **Discarding borrowed gear** returns it to the stash.
