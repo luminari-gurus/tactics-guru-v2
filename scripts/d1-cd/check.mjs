@@ -1,3 +1,4 @@
+import { dryRunEvents } from './history.mjs';
 import { packageWorker } from './package.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -41,7 +42,7 @@ const freshBuild = base => base === 'bootstrap' || base === 'incomplete';
 export function decide({ repository, ref, event, sha, head, base, previous, current }) {
   assert.equal(repository, 'luminari-gurus/tactics-guru-v2');
   assert.equal(ref, 'refs/heads/main');
-  assert(['push', 'schedule'].includes(event));
+  assert(dryRunEvents.includes(event));
   assert.match(sha, /^[0-9a-f]{40}$/);
   assert.equal(head, sha, 'Wrong checkout');
   if (freshBuild(base)) return 'build';
@@ -105,7 +106,7 @@ export async function probe(code, expected) {
 
 async function main() {
   assert.equal(process.version, 'v26.12.1');
-  assert.equal(VERSION, '1.2.15');
+  assert.equal(VERSION, '1.2.19');
   const head = git('rev-parse', 'HEAD').trim();
   assert.equal(git('status', '--porcelain', '--untracked-files=all'), '', 'Use a clean checkout');
   const tree = git('ls-tree', '-rz', head).split('\0').filter(Boolean).map(entry => {
