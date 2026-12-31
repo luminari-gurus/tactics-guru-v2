@@ -1,7 +1,50 @@
 import Phaser from 'phaser';
 import { audioStatusText, canRetry, initialAudioState, reduceAudio, type AudioContextStateName, type AudioEvent, type AudioState } from '../diagnostics/audioState';
 import { setAudioDiagnostics, type AudioDiagnostics } from '../diagnostics/browser';
-import { PROOF_AUDIO, UNLOCK_TONE_KEY, UNLOCK_TONE_PROBE_KEY } from '../diagnostics/proofAssets';
+import { AUDIO_LOAD_TIMEOUT_MS, PROOF_AUDIO, UNLOCK_TONE_KEY, UNLOCK_TONE_PROBE_KEY } from '../diagnostics/proofAssets';
+import { publicAssetUrl } from '../ui/publicAssetUrl';
+
+/** Phaser's touch loader caches locked HTML5 tags before they have loaded.
+ * Only report a codec as cached once its actual media element can play. */
+export function loadNativeProofAudio(scene: Phaser.Scene, errors: Set<string>, ready: () => void) {
+  const assets = PROOF_AUDIO.filter(asset => scene.game.device.audio[asset.format]);
+  let pending = assets.length;
+  if (!pending) ready();
+  const releases = assets.map(({ key, url }) => {
+    const tag = new Audio();
+    const timer = window.setTimeout(() => settle(false), AUDIO_LOAD_TIMEOUT_MS);
+    function clear() {
+      clearTimeout(timer);
+      tag.oncanplaythrough = tag.onerror = null;
+    }
+    function release() {
+      clear();
+      scene.cache.audio.remove(key);
+      tag.pause();
+      tag.removeAttribute('src');
+      tag.load();
+    }
+    function settle(loaded: boolean) {
+      if (!tag.oncanplaythrough) return;
+      if (loaded) {
+        clear();
+        scene.cache.audio.add(key, [tag]);
+      } else {
+        release();
+        errors.add(key);
+      }
+      if (--pending === 0) ready();
+    }
+    tag.preload = 'auto';
+    tag.dataset.locked = tag.dataset.used = 'false';
+    tag.oncanplaythrough = () => settle(true);
+    tag.onerror = () => settle(false);
+    tag.src = publicAssetUrl(url);
+    tag.load();
+    return release;
+  });
+  return () => releases.forEach(release => release());
+}
 
 /** Grace beyond the sound's own duration before an attempt is reported as blocked. */
 export const PLAY_TIMEOUT_MS = 1000;
@@ -99,6 +142,8 @@ export class ProofAudio {
         if (attempt !== this.attempt || this.state.state !== 'unlocking') return;
         this.dispatch({ type: 'contextState', contextState: context.state as AudioContextStateName });
         if (context.state !== 'running') return;
+      } else {
+        this.scene.sound.unlock();
       }
       const sound = this.sound ??= this.scene.sound.add(UNLOCK_TONE_KEY);
       sound.once(Phaser.Sound.Events.COMPLETE, this.onComplete);

@@ -11,6 +11,13 @@ The current tone (#1122) uses the `unlock` glass strike from the
 one 260 ms, mono, 48 kHz master. Play the MP3 only. The OGG remains
 a separate decode probe for the device and cache diagnostics.
 
+In the HTML5 fallback, Phaser's touch loader marked locked tags as cached
+before loading them. The diagnostic now waits for each supported tag's
+`canplaythrough` event with a five-second deadline. The Play gesture
+refreshes the manager's lock. Failure of the optional OGG never disables
+a working MP3. Shutdown releases both tags and cancels pending callbacks.
+The historical loader observations below predate this change.
+
 | Export | Role | Bytes | SHA-256 |
 | --- | --- | ---: | --- |
 | `public/proof/unlock-tone.mp3` | Playback | 3,764 | `4d6eab9d349dfe15d886eee6834bc76ecf9c5191606bc582c7515565f541177f` |
