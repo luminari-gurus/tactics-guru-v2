@@ -12,7 +12,7 @@
 
 ## 3. Life and review
 
-- [ ] 3.1 Stage a bounded shower, light and updraft with still, suspension and reduced motion.
+- [x] 3.1 Stage a bounded shower, light and updraft with still, suspension and reduced motion.
 - [ ] 3.2 Animate the Ranger from the existing sprite within High Shot timing and verify pace and interruption.
 - [ ] 3.3 Record matched performance, browser journeys and handoff for the player comparison.
 - [ ] 3.4 Record independent player results before wider adoption.

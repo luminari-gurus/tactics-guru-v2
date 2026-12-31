@@ -489,6 +489,8 @@ ${selection.message}`,[
       },
       retrySound:()=>audio.unlock(),
     },this.host?.guidance);
+    const weather = board.landscape?.weather;
+    if (weather) hud.root.querySelector('#battle-overflow')!.append(weather.button);
     const audio=new BattleAudio(this,catalog,this.soundEnabled,snapshot=>hud.renderSound(snapshot));
     setBattleAudioDiagnostics(()=>audio.snapshot());
     applySkin();
