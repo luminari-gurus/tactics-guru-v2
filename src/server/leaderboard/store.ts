@@ -1,5 +1,5 @@
 import { ProfileInventories } from './profileInventories.ts';
-import type { createProfileShopStore } from './profileShopLedger';
+import type { AttemptShops } from './attemptShops';
 import { rankedDungeonV4 } from '../../domain/rankedDungeonVersions.ts';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -71,8 +71,8 @@ export class LeaderboardStore {
   readonly pilot: PilotMetrics;
 
   readonly inventories: ProfileInventories;
-  readonly shops?: ReturnType<typeof createProfileShopStore>;
-  constructor(filename: string, enableShops?: typeof createProfileShopStore) {
+  readonly shops?: AttemptShops;
+  constructor(filename: string, enableShops?: (db: DatabaseSync) => AttemptShops) {
     const db = new DatabaseSync(filename);
     try {
       db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');

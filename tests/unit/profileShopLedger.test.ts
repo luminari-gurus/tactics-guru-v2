@@ -8,6 +8,7 @@ import { LeaderboardStore } from '../../src/server/leaderboard/store';
 import { transaction } from '../../src/server/leaderboard/migrations';
 import { installProfileShopLedger, pinShopOpening, profileShopLedger } from '../../src/server/leaderboard/profileShopLedger';
 import { encodeAccountInventory } from '../../src/domain/accountInventory';
+import { ProfileInventories, storedInventory } from '../../src/server/leaderboard/profileInventories';
 import { rankedDungeonV4 } from '../../src/domain/rankedDungeonVersions';
 import { type RankedTrade } from '../../src/domain/rankedShop';
 import { freezeRankedFinish, rankedShopRequest, type CapturedInput } from '../../src/persistence/rankedFinishOutbox';
@@ -95,6 +96,35 @@ it('recovers the accepted prefix after a lost response and SQLite restart and re
     try { admin.deletePlayer(issued.playerId); } finally { admin.close(); }
     expect(db.prepare('SELECT * FROM profile_inventories').all()).toHaveLength(0);
     expect(db.prepare('SELECT * FROM ranked_shop_journals').all()).toHaveLength(0);
+  } finally {
+    if (db?.isOpen) db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('keeps an import made during an open run and refuses later trades instead of overwriting it', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'shop-import-'));
+  const path = join(directory, 'board.sqlite');
+  let db: DatabaseSync | undefined;
+  try {
+    setup(path);
+    db = new DatabaseSync(path);
+    const shop = profileShopLedger(db, session, runId, now), issued = shop.recover()!.admission, { playerId } = issued;
+    expect((await shop.exchange(rankedShopRequest(issued, [walk], sale)!)).ok).toBe(true);
+    const guest = encodeAccountInventory({ dungeons: [], wallet: { silver: 7, revision: 1 },
+      materials: [{ materialId: 'material:arcane-dust', quantity: 5 }] })!;
+    const merged = new ProfileInventories(db).merge(playerId, { ...session, sessionId: 'phone', expiresAt: Date.now() + 60_000 },
+      'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee', guest);
+    expect(merged.ok).toBe(true);
+    const after = storedInventory(db, playerId), history = shop.recover()!.commands;
+    expect(after).toMatchObject({ materials: [{ quantity: 6 }], wallet: { silver: 19, revision: 13 } });
+    // Neither the run's own balance nor the live one can be traded against now.
+    for (const quote of [{ ...sale.quote, revision: 12, owned: 1 }, { ...sale.quote, revision: 13, owned: 6 }]) {
+      const request = rankedShopRequest(issued, history, { type: 'trade', quote });
+      if (request) expect((await shop.exchange(request)).ok).toBe(false);
+    }
+    expect(storedInventory(db, playerId)).toEqual(after);
+    expect(shop.recover()!.commands).toEqual(history);
   } finally {
     if (db?.isOpen) db.close();
     rmSync(directory, { recursive: true, force: true });

@@ -7,6 +7,7 @@ import { matchesIssuedDungeon, type RankedDungeonAdmission } from '../../domain/
 import { prepareRankedDungeonReplay } from '../../domain/rankedDungeonReplay';
 import { rankedDungeonV4 } from '../../domain/rankedDungeonVersions';
 import { readShopBalance, shopBalance } from '../../domain/rankedShop';
+import type { AttemptShops } from './attemptShops';
 import { transaction } from './migrations';
 import { commitProfileTrade, type ShopOwner } from './profileShop';
 import type { VerifiedSession } from './session';
@@ -166,7 +167,7 @@ export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, ru
 }
 
 /** Private composition root. Production runtime never opts in implicitly. */
-export function createProfileShopStore(db: DatabaseSync) {
+export function createProfileShopStore(db: DatabaseSync): AttemptShops {
   installProfileShopLedger(db);
   return {
     pin: (runId: string) => pinShopOpening(db, runId),
