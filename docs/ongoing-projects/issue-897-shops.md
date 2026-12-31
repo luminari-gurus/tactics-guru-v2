@@ -1,0 +1,62 @@
+# Material shop verification and release
+
+[#1093](https://github.com/luminari-gurus/tactics-guru-v2/issues/1093) defines the merchant and silver rules for #897. The [player instructions](../dungeon.md#material-shops) cover the actions.
+
+## What changes for saved games
+
+The local shop policy is part of the existing format 24 rules identity. The
+first trade creates an account format 5 wallet. A zero balance retains its
+revision. Formats 1, 3 and 4 remain readable. New rules apply at fresh start.
+Earlier games never acquire a shop on load. Trading does not alter hero
+statistics, combat RNG, item ownership or Dungeon scoring.
+
+A visit binds the run, revision and current provider. Under the Dungeon writer
+and account locks the game rechecks the primary and backup, party position and
+quote. A rejected or ambiguous write requires another account read. Never
+repeat a command on the strength of a missing response.
+
+## Rehearsal
+
+- At #1098 a production build loaded seed 7, walked from cell 42 to 62, cancelled
+  a sale, sold twice, bought once and resumed the saved balance. Desktop and
+  both phone orientations passed on Chromium and WebKit with zero retries.
+- Two Chromium tabs competed for the same sale. One committed. A simulated loss
+  of the next acknowledgement after the primary write left the correct two
+  credits and the same stashed rare item after reload.
+- For rollback, keep the reader changes through #1096. In Chromium and WebKit a
+  production preview of the UI build sold a unit of Arcane Dust on a seeded
+  shop floor with a rare charm in the stash. A separate preview built at
+  `a8e7018d` resumed the same snapshot without a trade button. Materials showed
+  one remaining unit, the gear row appeared, and the account bytes still held
+  four silver and the same charm. Reverting to a client before those readers
+  could prevent Continue or access to the account.
+
+## Ranked integration
+
+The separate `ranked-dungeon-v4` contract is unpublished. The live admission
+resolver still excludes it. Versions 1–3 accept neither trade groups nor a shop
+opening. No deployment, schema or enrollment change accompanies this work.
+
+1. The trusted issuer must bind the player's verified session and profile
+   storage from #899. Freeze the result of `captureShopOpening` with the
+   immutable issued attempt. It contains only canonical stacks and the optional
+   wallet. The client may echo that snapshot in a replay. It cannot supply
+   the verifier's authoritative copy.
+2. `rankedShopRequest` serializes the accepted decisions and proposed trade
+   without a terminal combat group. Pass the prefix to the private verifier.
+   `commitProfileTrade` replays it in bounded groups and rechecks authorization,
+   the issued attempt, window and authoritative balance inside the provider
+   transaction. A retry with an already spent revision cannot credit again.
+   Only confirmed inputs belong in the finish journal.
+3. Before enrollment, connect the actual authenticated provider and request
+   transport, and reconcile interrupted acknowledgements against the durable
+   journal. The SQLite test fixture exercises the profile contract in isolation.
+   Deployment still requires #899 for cross-browser accounts, sign-in merging,
+   sign-out and authenticated grants. Keep #893 responsible for additional
+   crafting inputs and #895 responsible for a shared recipe ledger.
+4. Verify a funded account through the published client and worker, including
+   admission pause, retry, retirement, cross-account isolation, rule version,
+   replay size and recovery. Final verification derives balances from the
+   frozen snapshot and accepted trades. It never grants a second credit.
+   Pause new admissions first during rollback and retain compatible verification
+   for every attempt that has already been issued.
