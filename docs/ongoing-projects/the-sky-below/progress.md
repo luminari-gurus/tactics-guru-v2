@@ -4,6 +4,12 @@
 
 ## Current checkpoint
 
+### 3.1 · Regional motion, authored boards and practice
+
+[Ordinary regional boards](evidence/replacement/regions-final.webp) and [the three authored run maps at fit and 4×](evidence/replacement/authored.webp) on `ecca73db`. The latter used the encounter fixture in Vite dev. Lost paintings preserved reachability, no script errors and projection error below 0.001 px. The generated boards and motion checks passed 29 Chromium and 26 WebKit cases. Weather starts when motion is allowed. One visual clock governs rain, wind, water and shadows. Desert has sand drift and no rain. Wetlands ripples use actual water. Cloud light follows matching materials and leaves the damage marks alone.
+
+A follow-up found Bestiary practice discarded its resolved source and the authored hobgoblin formation needed woodland art. The first new practice assertions failed in both engines. At `4a4e7546`, the catalog checks cover older authored generations and every discovered roster. Both type scopes, four Bestiary tests and all five practice profiles passed including reload, focus return and preserved storage. These changes affect presentation only. Next is the ability and hazard pass.
+
 ### 3.1 · Projected edges and surfaces
 
 [Eleven edge treatments](evidence/replacement/stone.webp) and [the bridge](evidence/replacement/bridge.webp) at `a91ce37c`. After reviewing them I restored Grassland's path and kept ash visibly different from rubble in [these two maps](evidence/replacement/grassash.webp) at `6e5673c2`. Both type scopes, 29 Chromium and 26 WebKit cases passed. Both corrected maps passed again in both engines. [Offline export](art-notes.md#cut-stone) replaces the two live arch canvases. Only one optional upload runs per frame. [Opening movement measurements](evidence/ordinary/README.md#isolate-the-first-move) include a remaining local miss and the full #1079 preview results. Regional air, ability effects and final measurements follow.
