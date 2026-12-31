@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { hash } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -19,8 +19,9 @@ export async function qualify(bytes, source) {
   assert.equal(source.action, 'build');
   assert.match(source.head, /^[a-f0-9]{40}$/);
   assert.match(source.inputs, /^[a-f0-9]{64}$/);
-  const boundary = bytes.subarray(0, bytes.indexOf('\r\n')).toString().slice(2);
-  assert.match(boundary, /^----formdata-undici-\d+$/);
+  const first = bytes.subarray(0, bytes.indexOf('\r\n')).toString();
+  assert.match(first, /^------formdata-undici-\d+$/);
+  const boundary = first.slice(2);
   const form = await new Response(bytes, {
     headers: { 'Content-Type': 'multipart/form-data; boundary=' + boundary },
   }).formData();
@@ -40,25 +41,35 @@ export async function qualify(bytes, source) {
   };
 }
 
+// Supply the expected checkout identity and a receipt from a trusted channel.
+export async function verifyPackage(bytes, receipt, source) {
+  assert.equal(sha256(bytes), receipt.multipart.sha256, 'Package digest mismatch');
+  assert.deepEqual(await qualify(bytes, source), receipt);
+}
+
 export async function packageWorker(code, source) {
   const tool = join(import.meta.dirname, 'node_modules/wrangler');
   assert.equal(JSON.parse(readFileSync(join(tool, 'package.json'))).version, version);
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'd1-check-')));
+  const scratch = join(dir, 'build');
   try {
-    writeFileSync(join(dir, config.main), code);
-    writeFileSync(join(dir, 'wrangler.json'), JSON.stringify(config));
-    // No project discovery, inherited credentials, user profile or network permission.
+    mkdirSync(scratch);
+    writeFileSync(join(scratch, config.main), code);
+    writeFileSync(join(scratch, 'wrangler.json'), JSON.stringify(config));
+    // No inherited credentials or user profile. Keep Node network permission off.
     execFileSync(process.execPath, [
       '--permission', '--allow-fs-read=*', '--allow-fs-write=' + dir, '--allow-worker',
       '--allow-child-process', join(tool, 'wrangler-dist/cli.js'),
       'deploy', '--dry-run', '--no-autoconfig', '--no-bundle',
-      '--config', 'wrangler.json', '--outfile', 'package.bin',
+      '--config', 'wrangler.json', '--outfile', '../package.bin',
     ], {
-      cwd: dir, timeout: 60000,
-      env: { HOME: dir, TMPDIR: dir, CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' },
+      cwd: scratch, timeout: 60000,
+      env: { HOME: scratch, TMPDIR: scratch, CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' },
     });
+    rmSync(scratch, { recursive: true });
+    chmodSync(join(dir, 'package.bin'), 0o400);
     const receipt = await qualify(readFileSync(join(dir, 'package.bin')), source);
-    writeFileSync(join(dir, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx' });
+    writeFileSync(join(dir, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o400 });
     return { dir, receipt };
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });

@@ -1,7 +1,7 @@
 # D1 candidate dry run
 
-Milestone 1 of the [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md#3-later-ci-increments)
-covers detection and a local closed-route smoke test. **Delivery is disabled.**
+This increment of the [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md#3-later-ci-increments)
+covers detection, a closed-route smoke test and build-only packaging. **Delivery is disabled.**
 There is no credential input for Cloudflare, environment, upload, deploy,
 migration, resource lookup or route change. No flag can enable one. The
 [Node backend and Pages Git build](../../deploy/leaderboard/README.md) stay independent
@@ -11,17 +11,47 @@ From a clean checkout with Node 26.12.1, run
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
-node --test scripts/d1-cd/check.test.mjs
-node scripts/d1-cd/check.mjs
+npm ci --prefix scripts/d1-cd --ignore-scripts --no-audit --no-fund
+node --test scripts/d1-cd/*.test.mjs
+node scripts/d1-cd/check.mjs --package
 ```
 
-The local command always builds HEAD. It uses Rolldown 1.2.15 from the existing
-Vite lock, with no Vite app config, env loading or public assets. The candidate
-tests separately install Miniflare and esbuild. Neither those tools nor a
-Cloudflare CLI/config is required here. The JSON log identifies the checkout,
-input digest and exact in-memory Worker bytes exercised under Node. Expect
-closed standings (503) and missing health (404). Neither proves hosted health.
-No deployable artifact or release record is retained.
+## What the receipt proves
+
+The local command builds clean HEAD. Omit `--package` for the original
+Rolldown 1.2.15 probe using only the root install. The managed job adds
+`--ci` for the main-only detector. Only a build packages the actual candidate.
+Both paths probe the same single standings module under Node for closed reads
+(503) and absent health (404). Neither proves hosted health.
+
+The separate lock pins Wrangler 4.177.0 without changing app dependencies.
+[Wrangler normally bundles again](https://developers.cloudflare.com/workers/wrangler/bundling/).
+We give its [dry-run command](https://developers.cloudflare.com/workers/wrangler/commands/workers/)
+only the probed ESM bytes, with `--no-bundle --no-autoconfig --outfile` and a
+fixed temporary config using the candidate's compatibility date. There are
+no routes, remote bindings or user-supplied CLI arguments. The CLI gets a
+fresh home and explicit environment with metrics disabled. Node denies direct
+network access. Its permission warnings refer to worker threads and child
+processes needed by the tooling. This is not an OS network sandbox.
+
+The reported private temporary directory contains read-only `package.bin`
+and `receipt.json`. The receipt records HEAD, manifest digest, probed module
+digest, configuration, metadata and exact multipart SHA-256, size and boundary.
+Wrangler randomizes that boundary. Rebuilding the same code can change the
+package hash. The harness rejects unexpected parts, bindings, metadata or
+module bytes. Wrangler emits a default keep list for secret types even with
+empty bindings. It establishes nothing about a target's existing secrets.
+
+CI logs the receipt and uploads nothing. Files expire with the runner.
+For later rechecking use `verifyPackage(bytes, trustedReceipt, expectedSource)`
+from [package.mjs](package.mjs) with the original probe fields from a trusted
+build. A digest alone cannot authenticate a replacement receipt. Before staging,
+require protected artifact storage and provenance, an independently approved
+binding and secret policy and explicit environment authorization. Adding those
+bindings changes the envelope. Verify that new envelope separately against
+the same module digest and target allowlist. Never send the dry-run package.
+The local account candidate, consumer and scheduler remain outside this
+standings artifact. Packaging those roles needs separate entry point review.
 
 ## How the workflow decides
 
@@ -57,8 +87,9 @@ cannot infer arbitrary runtime file reads.
 
 ## Separate review checkpoints
 
-1. Observe a real push, suppressed bot merge, duplicate, failure and unrelated
-   skip after review on main. Qualify managed full verification under the
+1. Main push run [52967357752](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/52967357752)
+   exercised the earlier probe. Observe packaging on managed main, a suppressed
+   bot merge, duplicate, failure and unrelated skip after review. Qualify managed full verification under the
    [verification policy](../../docs/verification-policy.md). Complete and test
    Worker, consumer, scheduler and health entry points before packaging those
    artifacts. Require an approved initial baseline and durable, protected
