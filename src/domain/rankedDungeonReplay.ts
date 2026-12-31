@@ -10,8 +10,9 @@ import { decodeDungeon, encodeDungeon, utf8Bytes } from './dungeonSaveEnvelope';
 import { undoRecordedMove } from './movementUndo';
 import { scoreRankedDungeon, type RankedDungeonAttempt, type RankedDungeonScore } from './rankedDungeon';
 import { type RankedDungeonAdmission, rankedFloorLimit, rankedReloadLimit } from './rankedDungeonAdmission';
-import { readShopBalance, replayTrade, type RankedTrade, type ShopBalance } from './rankedShop';
-import { rankedDungeonRuleset, rankedDungeonV4 } from './rankedDungeonVersions';
+import { readIssuedOpening, shopBalance, type ProfileOpening } from './shopBalance';
+import { replayTrade, type RankedTrade, type ShopBalance } from './rankedShop';
+import { rankedDungeonRuleset, rankedShopRuleset } from './rankedDungeonVersions';
 import { acceptBattleStats, dungeonProgressStats } from './runStats';
 import { dispatch } from './turns';
 import type { BattleState, Command, ReplayCommand } from './types';
@@ -67,13 +68,13 @@ const fail = (reason: Failure['reason'], inputIndex?: number, decisionIndex?: nu
 type PreviousMove = { before: BattleState; move: Extract<Command, { type: 'move' }> };
 
 export type RankedShopReplay = Omit<RankedDungeonReplay, 'inputs'> & {
-  readonly shopOpening: ShopBalance;
+  readonly shopOpening: ShopBalance | ProfileOpening;
   readonly inputs: readonly (RankedDungeonReplayInput | RankedTrade)[];
 };
 
 type PreparedReplay = {
-  readonly shopOpening?: ShopBalance;
-  readonly ruleset: NonNullable<ReturnType<typeof rankedDungeonRuleset>> | typeof rankedDungeonV4;
+  readonly shopOpening?: ShopBalance | ProfileOpening;
+  readonly ruleset: NonNullable<ReturnType<typeof rankedDungeonRuleset>> | NonNullable<ReturnType<typeof rankedShopRuleset>>;
   readonly inputs: readonly (RankedDungeonReplayInput | RankedTrade)[];
 };
 type BattleProgress = {
@@ -108,14 +109,14 @@ export function prepareRankedDungeonReplay(text: string, attempt: RankedDungeonA
   if (text.length > limit.bytes || utf8Bytes(text) > limit.bytes) return fail('resourceLimit');
   let input: unknown;
   try { input = JSON.parse(text); } catch { return fail('invalidReplay'); }
-  const shops = attempt.rulesetId === rankedDungeonV4.id;
+  const shops = rankedShopRuleset(attempt.rulesetId);
   if (!hasShape(input, ['version', 'versions', 'rulesetId', 'encounterPolicy', 'runId', 'seed', 'inputs',
     ...(shops ? ['shopOpening'] : [])])) return fail('invalidReplay');
   const versions = input.versions;
-  const ruleset = shops && input.rulesetId === rankedDungeonV4.id ? rankedDungeonV4 : rankedDungeonRuleset(input.rulesetId);
-  const opening = shops ? readShopBalance(input.shopOpening) : null;
+  const ruleset = shops && input.rulesetId === shops.id ? shops : rankedDungeonRuleset(input.rulesetId);
+  const opening = shops ? readIssuedOpening(attempt.rulesetId, input.shopOpening) : null;
   if (shops) {
-    const issued = readShopBalance(attempt.shopOpening);
+    const issued = readIssuedOpening(attempt.rulesetId, attempt.shopOpening);
     if (!opening || !issued || hashJson(opening) !== hashJson(issued)) return fail('attemptMismatch');
   } else if (attempt.shopOpening !== undefined) return fail('attemptMismatch');
   if (!ruleset || input.version !== ruleset.replayVersion || input.encounterPolicy !== ruleset.encounterPolicy ||
@@ -252,7 +253,7 @@ export function advanceReplayCombat(
  * verifier, never on the HTTP request thread. No prebuilt player state is trusted. */
 export async function verifyRankedShopRequest(text: string, attempt: RankedDungeonAttempt, owner: string,
   continueVerification: () => Promise<boolean>) {
-  if (attempt.rulesetId !== rankedDungeonV4.id) return null;
+  if (!rankedShopRuleset(attempt.rulesetId)) return null;
   const prepared = prepareRankedDungeonReplay(text, attempt, owner);
   if (!prepared.ok) return null;
   const replay = prepared.replay, last = replay.inputs.at(-1);
@@ -294,7 +295,7 @@ function advanceGroups(replay: PreparedReplay, attempt: RankedDungeonAttempt, ma
   const { ruleset } = replay;
   const progress: RankedDungeonReplayProgress = continuation ?? {
     dungeon: freshRankedDungeon(attempt.runId, attempt.seed, ruleset),
-    ...(replay.shopOpening && { shopBalance: replay.shopOpening }),
+    ...(replay.shopOpening && { shopBalance: shopBalance(replay.shopOpening) }),
     inputIndex: 0, decisionIndex: 0, battle: null, commands: 0, battles: [], reloads: [],
   };
   let work = 0;
@@ -314,7 +315,7 @@ function advanceGroups(replay: PreparedReplay, attempt: RankedDungeonAttempt, ma
       if (step.state.floors.length > rankedDungeonReplayLimits.floors) return complete(fail('resourceLimit', inputIndex, decisionIndex), work);
       if (++progress.decisionIndex === group.cells.length) finishGroup(progress);
     } else if (group.type === 'trade') {
-      const next = ruleset.id === rankedDungeonV4.id && progress.shopBalance && replayTrade(dungeon, progress.shopBalance, group.quote);
+      const next = rankedShopRuleset(ruleset.id) && progress.shopBalance && replayTrade(dungeon, progress.shopBalance, group.quote);
       if (!next) return complete(fail('invalidTransition', inputIndex), work);
       progress.shopBalance = next;
       finishGroup(progress);

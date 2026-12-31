@@ -1,5 +1,6 @@
-import { readShopBalance, type RankedTrade } from '../domain/rankedShop';
-import { rankedDungeonV4 } from '../domain/rankedDungeonVersions';
+import { readIssuedOpening } from '../domain/shopBalance';
+import { type RankedTrade } from '../domain/rankedShop';
+import { rankedShopRuleset } from '../domain/rankedDungeonVersions';
 import { rankedInputLimits, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import type { RankedDungeonReplay } from '../domain/rankedDungeonReplay';
@@ -21,7 +22,7 @@ export function freezeRankedFinish(admission: RankedDungeonAdmission, inputs: It
 /** Send only the decisions through the proposed trade. The owner and opening
  * balance must be checked independently by the profile service. */
 export function rankedShopRequest(admission: RankedDungeonAdmission, inputs: readonly CapturedInput[], trade: RankedTrade) {
-  if (admission.rulesetId !== rankedDungeonV4.id || inputs.length >= rankedInputLimits.inputs) return null;
+  if (!rankedShopRuleset(admission.rulesetId) || inputs.length >= rankedInputLimits.inputs) return null;
   const request = encodeHistory(admission, [...inputs, trade], false);
   return request.status === 'pending' ? request.replay ?? null : null;
 }
@@ -32,7 +33,7 @@ function encodeHistory(admission: RankedDungeonAdmission, inputs: Iterable<Captu
   let walk: number[] | undefined;
   let combat: Decision[] | undefined;
   const groups: Group[] = [];
-  const shopOpening = admission.rulesetId === rankedDungeonV4.id ? readShopBalance(admission.shopOpening) : undefined;
+  const shopOpening = rankedShopRuleset(admission.rulesetId) ? readIssuedOpening(admission.rulesetId, admission.shopOpening) : undefined;
   if (shopOpening === null) return { at: Date.now(), status: 'rejected', reason: 'invalidReplay' };
   for (const input of inputs) {
     if (input.type === 'walk') {
