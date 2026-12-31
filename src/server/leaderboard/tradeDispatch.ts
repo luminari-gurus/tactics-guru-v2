@@ -2,8 +2,11 @@ import { Worker } from 'node:worker_threads';
 import type { verifyRankedShopRequest } from '../../domain/rankedDungeonReplay';
 
 /** One private verifier at a time per API process. Never enqueue unbounded
- * request bodies. A busy or failed verifier leaves the ledger unchanged. */
-export function createTradeDispatch(filename: string, timeoutMs = 5000): typeof verifyRankedShopRequest {
+ * request bodies. A busy or failed verifier leaves the ledger unchanged.
+ * A trade replays the whole run so far, and the four-floor run in
+ * docs/ranked-dungeon-verification.md took 13 s. Too short a limit would
+ * refuse every later trade in a long run. The browser waits slightly longer. */
+export function createTradeDispatch(filename: string, timeoutMs = 30_000): typeof verifyRankedShopRequest {
   let running = false;
   return async (text, attempt, playerId, authorized) => {
     if (running) throw Error('Trade verifier busy');
