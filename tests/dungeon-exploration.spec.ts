@@ -268,6 +268,9 @@ test('live markers follow current sight across movement, art changes and reload'
   if (remembered === undefined) throw Error('Missing remembered cell');
   const rememberedCell = page.locator(`#dungeon-map [data-cell="${remembered}"]`);
   await expect(rememberedCell).toHaveClass(/explore-remembered/);
+  await expect(rememberedCell).toHaveCSS('background-image', /engravings/);
+  expect(await rememberedCell.evaluate(cell => getComputedStyle(cell, '::before').backgroundImage)).toContain('repeating-linear-gradient');
+  await expect(page.locator('#dungeon-map .explore-hidden').first()).toHaveCSS('background-image', 'none');
   const treatment = await floorTreatment(page);
   const saved = await page.evaluate(key => localStorage.getItem(key), DUNGEON_KEYS.primary);
   await page.locator('#dungeon-art').selectOption('legacy-8bit');
@@ -594,9 +597,9 @@ test('Desert 8-bit dungeon markers have a dark edge over sand', async ({ page })
   for (const marker of [player, encounter]) {
     await expect(marker).toHaveAttribute('data-terrain', 'desert-open');
     await expect(marker).toHaveCSS('background-image', /\/desert-open\.png/);
-    await expect(marker).toHaveCSS('text-shadow', /rgb\(17, 26, 36\)/);
+    await expect(marker).toHaveCSS('text-shadow', /rgb\(39, 31, 34\)/);
   }
-  await expect(player).toHaveCSS('box-shadow', /rgb\(17, 26, 36\).*inset/);
+  await expect(player).toHaveCSS('box-shadow', /rgb\(39, 31, 34\).*inset/);
 });
 
 fixedSeedTest('real traversal, art independence, keyboard locks, active battle and exact reload',async({page,isMobile})=>{
@@ -672,7 +675,7 @@ test('map input stays inert while hidden and retains discovery through resize an
  const player=page.locator('#dungeon-map [data-player]');
  await expect(player).toHaveAttribute('data-light','source');
  await expect(player).toHaveCSS('background-image','none');
- expect(await player.evaluate(cell=>getComputedStyle(cell).boxShadow)).toContain('255, 194, 99');
+ expect(await player.evaluate(cell=>getComputedStyle(cell).boxShadow)).toContain('255, 229, 178');
  await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:true}));await page.locator('#dungeon-map').focus();await page.keyboard.press('ArrowRight');expect(await dungeonSnapshot(page)).toEqual(before);
  await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:false}));const size=page.viewportSize()!;await page.setViewportSize({width:size.height,height:size.width});expect(await dungeonSnapshot(page)).toEqual(before);
  await page.screenshot({path:test.info().outputPath('exploration-rotated-fallback.png'),fullPage:true});
@@ -1270,6 +1273,11 @@ test('scouting marks a cache and traps, and the player chooses how to deal with 
  await expect(page.getByRole('button', { name: 'Scout floor' })).toHaveCount(0);
  // Marked even where the party has not been.
  await expect(map.locator('[data-site]')).toHaveCount(3);
+ const scouted = map.locator('.explore-hidden[data-site]');
+ expect(await scouted.count()).toBeGreaterThan(0);
+ expect(await scouted.evaluateAll(cells => cells.every(cell =>
+   !cell.matches('[data-terrain],[data-patch],[data-light],[data-poi]') && getComputedStyle(cell).backgroundImage === 'none'
+ ))).toBe(true);
  const before = await hps();
  await page.getByRole('button', { name: /^Disarm trap/ }).first().click();
  await expect(page.getByRole('dialog', { name: 'Disarm the trap?' })).toContainText('needs 7 or more');

@@ -31,9 +31,17 @@ only repaint known terrain. Rejected commands leave both discovery and RNG uncha
 
 ## Floor appearance
 
-A static amber lantern lights the party tile, its visible neighbors and the
-outer edge of the two-step sight footprint. A raised edge identifies a wall even
-when its face catches light. Remembered tiles keep their hatch and lose the glow.
+A steady pool of light sits on the party and fades over two steps. The small
+folded leaf belongs to the player cell. In Simple mode each known square samples
+a [silverpoint cut](../src/ui/engravings.webp) over local colour. A raised face
+and a terrain-specific impression identify obstacles. Passable ground uses one
+of four lighter strokes. Memory dries to umber and carries directional hatching.
+If the sheet is missing the same open and blocked fills, edges and glyphs survive.
+
+The charcoal, ivy and seeds contain no map geometry. A hidden cell has no
+terrain, cut, lantern band or live enemy. An allowed scouted site can show
+its own mark on bare charcoal. Large sparse floors use the same background
+without allocating placeholders. [Sources and exports](ongoing-projects/the-sky-below/art-notes.md).
 
 All eleven Dungeon biomes have shaded, plain and highlighted patches in Simple
 and Legacy 8-bit art. The view derives the patch at each coordinate from the

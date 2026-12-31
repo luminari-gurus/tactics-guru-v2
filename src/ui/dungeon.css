@@ -1,4 +1,9 @@
-/* The fog reaches both screen edges; padding keeps the column readable. */
+/* The ivy and winged seeds are blank margins of the painting, outside the grid. */
+#dungeon-screen.fog-ground {
+  background: url("./ivy.webp") left top / min(22%,280px) auto no-repeat,
+    url("./seeds.webp") right top / min(22%,280px) auto no-repeat, #201e1d;
+  background-blend-mode: lighten;
+}
 #dungeon-screen { --dungeon-screen-width: 800px; position: fixed; inset: 0; z-index: 2; width: 100%; height: 100dvh; overflow-y: auto; box-sizing: border-box; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right), calc((100% - var(--dungeon-screen-width)) / 2 + 16px)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left), calc((100% - var(--dungeon-screen-width)) / 2 + 16px)); }
 #dungeon-screen h1 { font-size: clamp(1.5rem, 5vw, 2.1rem); }
 #dungeon-screen h2 { font-size: 1.25rem; }
@@ -50,8 +55,11 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
 .dungeon-party { padding: 10px 12px; }
 .dungeon-roster { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .dungeon-hero { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 3px; text-align: center; font-size: .8rem; }
-#dungeon-screen .dungeon-hero button { display: grid; justify-items: center; gap: 3px; width: 100%; margin: 0 0 5px; padding: 6px 4px 5px; font-size: 1rem; }
+#dungeon-screen .dungeon-hero button { background: none; border: 0; display: grid; justify-items: center; gap: 3px; width: 100%; margin: 0 0 5px; padding: 6px 4px 5px; font-size: 1rem; }
 .dungeon-portrait {
+  border-radius: 50%;
+  border: 1px solid var(--silver);
+  box-sizing: border-box;
   display: grid;
   place-items: center;
   position: relative;
@@ -64,15 +72,15 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
 }
 .dungeon-portrait img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .dungeon-hero > span { font-weight: 600; }
-.dungeon-hero meter { appearance: none; display: block; width: 100%; height: 10px; border: 2px solid var(--oyster); background: var(--shadow); box-sizing: border-box; }
+.dungeon-hero meter { appearance: none; display: block; width: 100%; height: 5px; border: 0; background: var(--shadow); box-sizing: border-box; }
 .dungeon-hero meter::-webkit-meter-inner-element { display: block; }
 .dungeon-hero meter::-webkit-meter-bar { height: 100%; border: 0; border-radius: 0; background: var(--shadow); }
-.dungeon-hero meter::-webkit-meter-optimum-value { background: repeating-linear-gradient(90deg, var(--lichen) 0 10px, var(--shadow) 10px 12px); }
+.dungeon-hero meter::-webkit-meter-optimum-value { background: var(--lichen); }
 .dungeon-hero meter::-moz-meter-bar { background: var(--lichen); }
 /* The facts drop below the portrait when enlarged text no longer fits beside it. */
 .dungeon-sheet { display: flex; flex-wrap: wrap; gap: 12px; align-items: start; }
 .dungeon-sheet > dl { flex: 1 1 9rem; }
-.dungeon-sheet .dungeon-portrait { width: 96px; border-bottom: 5px solid var(--silver); }
+.dungeon-sheet .dungeon-portrait { width: 96px; }
 .dungeon-sheet dl { display: grid; grid-template-columns: repeat(2, minmax(0, auto)); gap: 6px 12px; align-items: baseline; margin: 0; }
 .dungeon-sheet dt { font-weight: 600; }
 .dungeon-sheet dd { margin: 0; font-variant-numeric: tabular-nums; }
@@ -136,18 +144,13 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
   /* Keep layout independent without clipping focus or marker outlines. */
   contain: size layout;
   gap: var(--dungeon-map-gap);
-  background: #0b1119;
-  border: var(--dungeon-map-border) solid var(--rule);
+  background: #242220 url("./charcoal.webp");
+  box-shadow: inset 0 0 38px #12101066;
+  border: var(--dungeon-map-border) solid #857e6b;
   box-sizing: border-box;
   touch-action: manipulation;
 }
-#dungeon-map.sparse-floor {
-  background-color: #111a24;
-  background-image: linear-gradient(to right, transparent calc(100% - 1px), #0b1119 0),
-    linear-gradient(to bottom, transparent calc(100% - 1px), #0b1119 0);
-  background-size: calc((100% + 1px) / var(--dungeon-map-columns)) calc((100% + 1px) / var(--dungeon-map-rows));
-}
-#dungeon-map span { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; font-size: clamp(10px, 2.8vw, 18px); background-size: cover; color: #ffe9a7; line-height: 1; }
+#dungeon-map span { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; font-size: clamp(10px, 2.8vw, 18px); background-size: cover; color: var(--oyster); line-height: 1; }
 #dungeon-map .explore-open { background-color: #49624a; }
 #dungeon-map .explore-wall { background-color: #28352f; }
 #dungeon-map { --forest-open: #426348; --forest-blocked: #203c2c; --desert-open: #a28a50; --desert-blocked: #584c36; }
@@ -171,12 +174,34 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
 #dungeon-map [data-terrain="storm-coast-blocked"] { background-color: #28576a; }
 #dungeon-map [data-terrain="shattered-citadel-open"] { background-color: #7c7670; }
 #dungeon-map [data-terrain="shattered-citadel-blocked"] { background-color: #424147; }
-#dungeon-map .explore-hidden { background-color: #111a24; }
-#dungeon-map [data-patch="shade"] { --patch-tint: rgb(19 28 52 / 29%); }
-#dungeon-map [data-patch="highlight"] { --patch-tint: rgb(246 228 166 / 23%); }
-#dungeon-map [data-light="source"] { --lantern-tint: rgb(255 194 99 / 38%); }
-#dungeon-map [data-light="near"] { --lantern-tint: rgb(255 185 90 / 24%); }
-#dungeon-map [data-light="rim"] { --lantern-tint: rgb(255 176 78 / 11%); }
+
+/* No art lives on the fog, even when scouting places a glyph there.
+   The first three rows are wall cuts. The last row is passable ground. */
+#dungeon-map[data-art=simple] [data-terrain] {
+  background-image: url("./engravings.webp");
+  background-size: 400% 400%;
+  background-blend-mode: screen;
+  background-position: var(--stroke, 0%) 100%;
+}
+#dungeon-map[data-art=simple] .explore-wall { background-position: var(--wall, 0% 0%); }
+#dungeon-map[data-biome=grassland] { --wall: 33.333% 0%; --stroke: 33.333%; }
+#dungeon-map[data-biome=forest] { --stroke: 33.333%; }
+#dungeon-map[data-biome=forest] .explore-wall[data-patch=shade] { --wall: 100% 66.667%; }
+#dungeon-map[data-biome=desert] { --wall: 66.667% 0%; --stroke: 66.667%; }
+#dungeon-map[data-biome=wetlands] { --wall: 100% 0%; --stroke: 33.333%; }
+#dungeon-map[data-biome=underdeep-caverns] { --wall: 0% 33.333%; }
+#dungeon-map[data-biome=quarry] { --wall: 33.333% 33.333%; --stroke: 100%; }
+#dungeon-map[data-biome=graveyard] { --wall: 66.667% 33.333%; --stroke: 33.333%; }
+#dungeon-map[data-biome=ember-wastes] { --wall: 100% 33.333%; }
+#dungeon-map[data-biome=winter-tundra] { --wall: 0% 66.667%; --stroke: 66.667%; }
+#dungeon-map[data-biome=storm-coast] { --wall: 33.333% 66.667%; --stroke: 66.667%; }
+#dungeon-map[data-biome=shattered-citadel] { --wall: 66.667% 66.667%; --stroke: 100%; }
+#dungeon-map .explore-hidden { background: none; }
+#dungeon-map [data-patch="shade"] { --patch-tint: rgb(30 24 20 / 26%); }
+#dungeon-map [data-patch="highlight"] { --patch-tint: rgb(238 224 194 / 23%); }
+#dungeon-map [data-light="source"] { --lantern-tint: rgb(255 229 178 / 70%); }
+#dungeon-map [data-light="near"] { --lantern-tint: rgb(239 206 146 / 37%); }
+#dungeon-map [data-light="rim"] { --lantern-tint: rgb(233 210 160 / 15%); }
 /* Inset fills tint the tile beneath its glyphs without creating a layer per discovered cell. */
 #dungeon-map [data-terrain] {
   box-shadow: var(--tile-edge, inset 0 0 transparent),
@@ -186,23 +211,43 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
   --tile-edge: inset 0 2px rgb(255 255 255 / 16%), inset 0 -2px rgb(0 0 0 / 36%);
 }
 #dungeon-map .explore-remembered { position: relative; isolation: isolate; }
+#dungeon-map[data-art=simple] .explore-remembered.explore-open { background-color: #62594d; }
+#dungeon-map[data-art=simple] .explore-remembered.explore-wall { background-color: #27231e; }
 #dungeon-map .explore-remembered::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background-image: repeating-linear-gradient(135deg, transparent 0 3px, rgb(0 0 0 / 55%) 3px 4px);
+  background: repeating-linear-gradient(135deg, #211e1b40 0 3px, #211e1bbc 3px 4px);
 }
-#dungeon-map [data-player] { --tile-edge: inset 0 0 0 3px #111a24; color: #8ce6ff; outline: 2px solid #8ce6ff; outline-offset: -2px; }
+#dungeon-map [data-player] {
+  position: relative;
+  --tile-edge: inset 0 0 0 3px var(--shadow);
+  color: var(--oyster);
+  outline: 2px solid var(--oyster);
+  outline-offset: -2px;
+}
+#dungeon-map [data-player]::before {
+  content: "";
+  position: absolute;
+  width: 75%;
+  height: 52%;
+  right: -4%;
+  top: -12%;
+  background: var(--fold) center / contain no-repeat;
+  filter: drop-shadow(0 1px 1px #201815);
+  pointer-events: none;
+  transform: rotate(120deg);
+}
 #dungeon-map [data-poi] { font-weight: bold; }
-#dungeon-map [data-loot] { position:relative; color:#ffdc85; font-weight:bold; text-shadow:0 1px 2px #000; }
-#dungeon-map [data-loot][data-player] { color:#8ce6ff; }
-#dungeon-map [data-site] { font-weight:bold; color:#ffdc85; }
-#dungeon-map [data-site='armed'] { color:#ff9c8f; }
-#dungeon-map [data-site][data-player] { color:#8ce6ff; }
+#dungeon-map [data-loot] { position:relative; color:var(--oyster); font-weight:bold; text-shadow:0 1px 2px #000; }
+#dungeon-map [data-loot][data-player] { color:var(--oyster); }
+#dungeon-map [data-site] { font-weight:bold; color:var(--oyster); }
+#dungeon-map [data-site='armed'] { color:var(--clay); }
+#dungeon-map [data-site][data-player] { color:var(--oyster); }
 #dungeon-map .explore-open {
-  text-shadow: -1px 0 #111a24, 1px 0 #111a24, 0 -1px #111a24, 0 1px #111a24;
+  text-shadow: -1px 0 var(--shadow), 1px 0 var(--shadow), 0 -1px var(--shadow), 0 1px var(--shadow);
 }
 #dungeon-map [data-loot-overlay]::after {
   content:'◆';
@@ -217,7 +262,7 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
   min-height:6px;
   border-radius:2px;
   background:#202314;
-  color:#ffdc85;
+  color:var(--oyster);
   font-size:clamp(6px,1.5vw,10px);
   line-height:1;
   pointer-events:none;
@@ -239,13 +284,13 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
 .dungeon-loot-messages .dungeon-loot-status:empty { padding: 0; margin: 0; }
 .dungeon-adjacent-encounters { margin: 8px 0 4px; padding: 0; list-style: none; font-size: .85rem; }
 #dungeon-screen .dungeon-directions { position: relative; display: grid; grid-template: 44px auto 44px / 44px minmax(0, 1fr) 44px; gap: 4px; width: min(100%, 576px); }
-.dungeon-map-viewport { grid-area: 2 / 2; width: 100%; min-height: 64px; aspect-ratio: 1; max-height: var(--dungeon-map-max-height, calc(100dvh - 260px)); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) var(--shadow); background: #0b1119; }
+.dungeon-map-viewport { grid-area: 2 / 2; width: 100%; min-height: 64px; aspect-ratio: 1; max-height: var(--dungeon-map-max-height, calc(100dvh - 260px)); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) var(--shadow); background: #242220; }
 /* Keep the party buttons within reach beneath the compass on portrait phones. */
 @media (orientation: portrait) and (max-width: 520px) {
   .dungeon-map-viewport { max-height: min(var(--dungeon-map-max-height, 100dvh), 32dvh); }
 }
 .dungeon-map-viewport:has(#dungeon-map:focus-visible) { outline: 3px solid var(--oyster); outline-offset: 1px; }
-#dungeon-screen .dungeon-directions button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 44px; height: 64px; min-width: 44px; min-height: 44px; margin: 0; padding: 0; justify-self: center; align-self: center; }
+#dungeon-screen .dungeon-directions button { border-radius: 50%; border-color: var(--silver); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 44px; height: 64px; min-width: 44px; min-height: 44px; margin: 0; padding: 0; justify-self: center; align-self: center; }
 #dungeon-screen .dungeon-directions button span { font-size: min(.85rem, 14px); line-height: 1; pointer-events: none; }
 #dungeon-screen .dungeon-directions button .dungeon-direction-arrow { font: 700 min(1.4rem, 23px)/1 var(--reading); }
 #dungeon-screen .dungeon-directions #dungeon-step-north, #dungeon-screen .dungeon-directions #dungeon-step-south { width: 64px; height: 44px; }
@@ -254,7 +299,10 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
 #dungeon-step-south { grid-area: 3 / 2; }
 #dungeon-step-west { grid-area: 2 / 1; }
 #dungeon-screen .dungeon-directions button:enabled:active { box-shadow: 0 0 0 3px var(--oyster); }
-#dungeon-screen .dungeon-directions button:focus-visible { outline-offset: 3px; box-shadow: 0 0 0 3px var(--oyster); z-index: 2; }
+#dungeon-screen .dungeon-directions button:focus-visible { outline-offset: 3px; box-shadow: 0 0 0 3px var(--shadow); z-index: 2; }
+
+#dungeon-screen .dungeon-directions button:disabled { border-color: var(--rule); }
+#dungeon-screen .dungeon-hero button:enabled:hover { color: var(--oyster); background: var(--raised); }
 
 /* Keep recovery status distinct from its action grid, including outside battle mode. */
 body:has(#dungeon-screen) #battle-dialog-message { margin-bottom:16px; white-space:pre-line; overflow-wrap:anywhere; }
