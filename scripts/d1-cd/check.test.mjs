@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { relative } from 'node:path';
 import { baseline } from './history.mjs';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import test from 'node:test';
 import { auditSource, decide, entryPoints, manifest, probe, relevant } from './check.mjs';
 
@@ -77,10 +77,12 @@ test('main-only, serialized, read-only workflow has no promotion switch', () => 
 test('manifest covers the TypeScript graph before type erasure', () => {
   const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0');
   const paths = new Set(tracked.filter(relevant));
+  // tsc can retain a symlinked PWD while Node reports the physical checkout.
+  const root = realpathSync(process.cwd());
   const files = execFileSync('node_modules/.bin/tsc', [
     '--ignoreConfig', '--noEmit', '--allowJs', '--listFilesOnly', '--moduleResolution', 'bundler',
     '--module', 'esnext', '--target', 'es2022', '--types', 'node', ...entryPoints(paths),
-  ], { encoding: 'utf8' }).trim().split(/\r?\n/).map(path => relative(process.cwd(), path));
+  ], { encoding: 'utf8' }).trim().split(/\r?\n/).map(path => relative(root, realpathSync(path)));
   for (const path of ['src/terrain/materials.ts', 'src/map/state.ts']) assert(files.includes(path), path);
   assert.deepEqual(files.filter(path => !path.startsWith('node_modules/') && !paths.has(path)), []);
 });
