@@ -86,3 +86,19 @@ The [disk restart test](../../tests/unit/profileShopLedger.test.ts) forces
 a receipt write failure, loses a successful response, closes SQLite, reopens
 it, recovers the decisions, makes another purchase, verifies a legal defeat,
 and checks revocation and profile deletion. It uses fictional balances.
+
+### Isolated API exercise
+
+Only explicit construction of `LeaderboardStore(path, createProfileShopStore)`
+in a private environment installs the ledger and enables the owner endpoint.
+The normal runtime has no such registration. The CLI cannot publish v4.
+The issuer pins the opening in the attempt transaction. Its authenticated
+`GET /leaderboard/account/attempts/{runId}/shop` returns the accepted decisions
+and the current balance. POST sends the complete proposed prefix. The finish
+queue checks that history under the writer lock before insertion. Once a
+receipt exists, a trade cannot alter the accepted history.
+
+The [HTTP exercise](../../tests/unit/profileShopHttp.test.ts) uses loopback,
+fictional verified identities and a disposable profile. Before a public
+release, provision the full profile provider, isolate prefix verification
+from the request handler and qualify latency, quota and recovery under load.

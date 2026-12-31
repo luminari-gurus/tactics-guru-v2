@@ -3,7 +3,7 @@ import { productionFeatBoard } from '../../domain/rankedDungeonVersions';
 import { verifyProductionFeatFinish } from './productionFeatFinish';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { isPlayableDungeonAdmission } from '../../domain/rankedDungeonAdmission';
+import { isPlayableDungeonAdmission, isRankedDungeonAdmission } from '../../domain/rankedDungeonAdmission';
 import type { ClaimedFinish } from './finishJobs';
 import { workerToken } from './workerCredentials';
 import { createRankedDungeonVerificationWorker, rankedDungeonCheckpointLimits } from '../rankedDungeonVerification';
@@ -82,7 +82,7 @@ export async function runReplayQueueWorker(): Promise<void> {
         }
         const claim = await claimed.json() as ClaimedFinish & { receivedAt: number };
         const { runId, leaseId, revision, replay, checkpoint, attempt } = claim;
-        if (attempt.runId !== runId || !isPlayableDungeonAdmission(attempt, attempt.playerId)) {
+        if (attempt.runId !== runId || (!isPlayableDungeonAdmission(attempt, attempt.playerId) && !isRankedDungeonAdmission(attempt, attempt.playerId))) {
           throw new Error('Invalid ranked attempt claim');
         }
         const start = performance.now();
