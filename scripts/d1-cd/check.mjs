@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { rolldown, VERSION } from 'rolldown';
+import { rolldown, VERSION, RUNTIME_MODULE_ID } from 'rolldown';
 import { parseSync, Visitor } from 'rolldown/utils';
 
 const candidate = 'candidates/leaderboard-d1/';
@@ -70,6 +70,7 @@ async function bundle(input, paths) {
     plugins: [{
       name: 'check-d1-inputs',
       transform(code, id) {
+        if (id === RUNTIME_MODULE_ID) return;
         assert(paths.has(relative(process.cwd(), id)), 'Untracked D1 input ' + id);
         if (/\.[cm]?[jt]sx?$/.test(id)) auditSource(id, code);
       },
