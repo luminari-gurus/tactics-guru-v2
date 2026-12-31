@@ -11,11 +11,44 @@ origins and a boolean PUBLIC_READS flag that must be true to serve reads.
 Other methods on this path return 405. All other paths including health,
 accounts, attempts, finishes and replay operations return 404.
 
+## Local provider compatibility
+
+[Provider composition](providerWorker.mjs) reuses the [Node verifier](../../src/server/leaderboard/session.ts)
+with explicit configuration and closed enrollment. There is no default entry
+point or environment lookup. Missing provider settings leave private paths
+disabled. Partial settings or an invalid recovery cutoff fail construction.
+The [local bundle](providerWorker.test.mjs) requires `nodejs_compat` for Buffer
+and esbuild injection of [providerFetch](providerFetch.mjs). Workerd rejects
+Node’s redirect error mode. The adapter uses manual redirects so the verifier
+rejects a 3xx as unavailable without sending the bearer to another URL.
+The injection applies only to this bundle and does not change global fetch.
+
+Miniflare intercepts every outbound request in memory. The fixture checks
+the exact bearer and publishable key at the configured issuer’s user endpoint.
+It simulates provider acceptance, denial, redirects and outages. The verifier,
+HTTP handler, D1 lookup, revocation and deletion are real local code.
+No token signing, email delivery, browser refresh or provider is exercised.
+
+**VPS independence remains unverified.** [Compose](../../deploy/leaderboard/compose.yaml)
+passes provider settings to Node without identifying who hosts Auth. The
+[browser](../../src/accounts/playerAccount.ts) also uses that project directly
+for email links, PKCE, refresh and sign-out. Moving the API leaves those
+dependencies and the API’s per-request Auth lookup in place.
+As the [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md)
+requires, first establish ownership of Auth, any proxy, DNS, redirects and
+mail delivery from an operator inventory. Move any VPS-hosted component
+separately. An external managed provider still needs approval under the
+Cloudflare-only goal. Preserve the exact issuer and subject or independently
+reconcile identity mappings before allowing writes. Email is not a mapping
+key. Rehearse retained IDs, aliases, deletion markers, session revocations
+and recovery cutoff with fictional accounts before hosted staging. Resetting
+scores and pending runs does not reset these obligations.
+
 ## Opt-in local account routes
 
 [Account Worker](accountWorker.mjs) wraps the public handler only when
 constructed with a trusted [VerifySession](../../src/server/leaderboard/session.ts)
-function. Only local tests compose it with fictional tokens. Worker egress is denied.
+function. Only local tests compose it with fictional tokens. External network access is blocked.
 Neither a client-provided player ID nor decoded bearer claims identify a
 player. The verifier must independently validate the exact bearer and return
 a confirmed, unexpired provider session. There is no production verifier
@@ -436,7 +469,7 @@ Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
   export MF_ROOT="$(mktemp -d)"
   trap 'rm -rf "$MF_ROOT"' EXIT
   npm install --offline --prefix "$MF_ROOT" --no-save --no-audit --no-fund miniflare@4.20260730.0 esbuild@0.28.2 tsx@4.23.15
-  "$MF_ROOT/node_modules/.bin/tsx" --test accountWorker.test.mjs finishHttp.test.mjs
+  "$MF_ROOT/node_modules/.bin/tsx" --test accountWorker.test.mjs providerWorker.test.mjs finishHttp.test.mjs
   # One tab using repository Playwright and Chromium (or set PLAYWRIGHT_CHROMIUM_EXECUTABLE)
   "$MF_ROOT/node_modules/.bin/tsx" --test returningStart.test.mjs
   node --test finish.test.mjs
