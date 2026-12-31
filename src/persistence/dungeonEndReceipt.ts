@@ -32,6 +32,12 @@ export function pendingDungeonEndRecords(storage: Storage): RunRecord[] {
   return records;
 }
 
+/** Gear in a closed key that the account has not confirmed. Null when there is none, or when it cannot be read. */
+function waitingGear(text: string | null): ReturnType<typeof readKeptGear> {
+  if (!text || text === '1') return null;
+  try { return readKeptGear(JSON.parse(text)); } catch { return null; }
+}
+
 /**
  * Called just before the write that ends a dungeon (#892). The Rare or better gear made in it goes into the closed key,
  * where it waits until the account can store it. Borrowed gear never left the stash. False when the key cannot be
@@ -40,18 +46,21 @@ export function pendingDungeonEndRecords(storage: Storage): RunRecord[] {
 export function keepDungeonGear(storage: RunStorageAccess, dungeon: Pick<DungeonState, 'id' | 'ownership'>): boolean {
   const gear = keptEquipment(dungeon.ownership).filter(piece => !isStashGear(dungeon.id, piece.instanceId) && isKeptGear(piece));
   if (!gear.length) return true;
-  const key = dungeonAccountClosedKey(dungeon.id), text = JSON.stringify(gear);
-  try { storage.setItem(key, text); return storage.getItem(key) === text; } catch { return false; }
+  const key = dungeonAccountClosedKey(dungeon.id);
+  try {
+    // An ending that failed after this point left its gear here. Ending from an older save must not drop those pieces.
+    const waiting = waitingGear(storage.getItem(key)) ?? [], held = new Set(waiting.map(piece => piece.instanceId));
+    const text = JSON.stringify([...waiting, ...gear.filter(piece => !held.has(piece.instanceId))]);
+    storage.setItem(key, text);
+    return storage.getItem(key) === text;
+  } catch { return false; }
 }
 
 /** Move gear from ended dungeons into the account. It stays in its key until the account confirms it, and a repeat adds nothing. */
 export async function deliverDungeonGear(storage: Storage, account: AccountStorage): Promise<void> {
   for (const key of Object.keys(storage)) {
     if (!key.startsWith(closedPrefix)) continue;
-    const text = storage.getItem(key);
-    if (!text || text === '1') continue;
-    let gear: ReturnType<typeof readKeptGear> = null;
-    try { gear = readKeptGear(JSON.parse(text)); } catch { /* Leave what cannot be read where it is. */ }
+    const text = storage.getItem(key), gear = waitingGear(text); // Leave what cannot be read where it is.
     if (gear && (await account.mutate(inventory => stashGear(inventory, gear))).ok && storage.getItem(key) === text) storage.setItem(key, '1');
   }
 }
