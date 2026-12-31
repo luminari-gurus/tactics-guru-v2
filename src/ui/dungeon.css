@@ -247,26 +247,6 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
 #dungeon-map .explore-wall {
   --tile-edge: inset 0 2px rgb(255 255 255 / 16%), inset 0 -2px rgb(0 0 0 / 36%);
 }
-/* The lantern moves every step. Paint flat tints and wall bevels directly
-   on visible tiles instead of rasterizing several inset shadows per tile.
-   The player and remembered tiles keep their own marker and hatch layers. */
-#dungeon-map [data-light]:not([data-player]) {
-  position: relative;
-  isolation: isolate;
-  box-shadow: none;
-}
-#dungeon-map [data-light]:not([data-player])::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(var(--lantern-tint), var(--lantern-tint)) var(--patch-tint, transparent);
-}
-#dungeon-map .explore-wall[data-light]::before {
-  border-top: 2px solid rgb(255 255 255 / 16%);
-  border-bottom: 2px solid rgb(0 0 0 / 36%);
-}
 #dungeon-map .explore-remembered { position: relative; isolation: isolate; }
 #dungeon-map[data-art=simple] .explore-remembered.explore-open { background-color: #62594d; }
 #dungeon-map[data-art=simple] .explore-remembered.explore-wall { background-color: #27231e; }
