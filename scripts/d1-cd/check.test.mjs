@@ -84,7 +84,8 @@ test('manifest covers the TypeScript graph before type erasure', () => {
     '--module', 'esnext', '--target', 'es2022', '--types', 'node', ...entryPoints(paths),
   ], { encoding: 'utf8' }).trim().split(/\r?\n/).map(path => relative(root, realpathSync(path)));
   for (const path of ['src/terrain/materials.ts', 'src/map/state.ts']) assert(files.includes(path), path);
-  assert.deepEqual(files.filter(path => !path.startsWith('node_modules/') && !paths.has(path)), []);
+  // Worktrees can share one installation through a linked node_modules.
+  assert.deepEqual(files.filter(path => !/(^|\/)node_modules\//.test(path) && !paths.has(path)), []);
 });
 
 test('distinguish bounded history from empty history and never skip on either', () => {
