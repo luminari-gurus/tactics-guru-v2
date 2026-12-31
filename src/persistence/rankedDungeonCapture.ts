@@ -666,7 +666,9 @@ export class RankedDungeonCapture {
         };
         const text = expired ? replace(saved.text, { at, status: 'pending' }) : saved.text;
         if (text === undefined || !this.canUpload) continue;
+        let shop: 'open' | 'closed' | undefined;
         try {
+          const submit = (body?: string) => send ? send(owner, runId, body) : this.account.rankedDungeonFinish(owner, runId, body);
           let upload = replay;
           if (upload && 'journal' in saved && saved.journal.admission.rulesetId === rankedDungeonV4.id) {
             if (!this.account.rankedShop) continue;
@@ -680,17 +682,25 @@ export class RankedDungeonCapture {
               }
               if (merged.status !== 'pending' || !merged.replay) continue;
               upload = merged.replay;
+              shop = 'open';
             } catch (error) {
               // A receipt closes the shop. A previously acknowledged finish is poll-only.
               if (!(error instanceof AccountError) || error.code !== 'notFound' || !current(text)) continue;
               upload = undefined;
+              shop = 'closed';
             }
           }
-          const result = send ? await send(owner, runId, upload) : await this.account.rankedDungeonFinish(owner, runId, upload);
+          const result = await submit(upload).catch(error => {
+            // Without a receipt, only a submission reports why the attempt closed.
+            if (shop === 'closed' && error instanceof AccountError && error.code === 'notFound' && current(text)) return submit(replay);
+            throw error;
+          });
           const { runId: received, ...receipt } = result;
           if (received !== runId) continue;
           replace(text, { at, ...receipt });
         } catch (error) {
+          // A trade can commit after its history was read. Keep the replay and merge it on the next flush.
+          if (shop === 'open' && error instanceof AccountError && error.code === 'submissionConflict') continue;
           if (!(error instanceof AccountError) || ![...rankedFinishRejections, 'notFound', 'submissionConflict', 'bodyTooLarge', 'invalidBody'].includes(error.code)) return;
           const reason = expired && error.code === 'notFound' ? 'evidenceExpired' : error.code;
           replace(text, { at, status: 'rejected', reason });

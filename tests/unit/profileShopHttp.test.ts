@@ -85,6 +85,16 @@ it('requires the owner over HTTP and binds the accepted history through the fini
     expect((await finish(recovered.commands)).status).toBe(202);
     expect((await finish(recovered.commands)).status).toBe(202);
     expect((await call(shop, 'one')).status).toBe(404);
+    // A closed attempt hides its shop and has no receipt. Only the submission names the reason.
+    const closed = api + '/' + admission.runId;
+    store.retireAttempt(owner, admission.runId, 'abandoned');
+    expect((await call(closed + '/shop', 'one')).status).toBe(404);
+    expect((await call(closed + '/finish', 'one')).status).toBe(404);
+    const late = freezeRankedFinish(admission, [visit]);
+    assert(late.status === 'pending' && late.replay);
+    const refused = await call(closed + '/finish', 'one', late.replay);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: 'attemptClosed' });
     const verify = createRankedDungeonVerificationWorker(new Uint8Array(32).fill(5));
     for (let count = 0; count < 20; count++) {
       const claim = store.finishes.claimForWorker();
