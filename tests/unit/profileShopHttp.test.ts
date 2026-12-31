@@ -113,6 +113,11 @@ it('requires the owner over HTTP and binds the accepted history through the fini
       }
     }
     expect(store.finishes.receipt(owner, runId)?.status).toBe('verified');
+    const evidence = new DatabaseSync(path, { readOnly: true });
+    try {
+      expect(evidence.prepare('SELECT accepted_prefix FROM ranked_shop_journals WHERE run_id = ?').get(runId)?.accepted_prefix).toBeNull();
+      expect(store.getAttempt(owner, runId)?.shopOpening).toEqual(issued.shopOpening);
+    } finally { evidence.close(); }
     expect(store.counts()).toMatchObject({ profiles: 2 });
   } finally {
     service.closeAllConnections();

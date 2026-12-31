@@ -1,3 +1,4 @@
+import { createTradeDispatch } from '../../src/server/leaderboard/tradeDispatch.ts';
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -1212,4 +1213,44 @@ test('retirement and evidence expiry discard pending work, including claimed rev
     assert.equal(sql.prepare('SELECT count(*) AS count FROM ranked_results').get().count, 0);
     assert.equal(sql.prepare('SELECT count(*) AS count FROM ranked_finish_jobs WHERE replay IS NOT NULL OR checkpoint IS NOT NULL').get().count, 0);
   } finally { sql.close(); }
+});
+
+test('bundled trade worker verifies the private prefix outside the API with bounded concurrency', async () => {
+  const verify = createTradeDispatch(join(process.cwd(), 'dist-leaderboard', 'trade-proof.mjs'));
+  const owner = 'private-test', shopOpening = { materials: [{ materialId: 'material:arcane-dust', quantity: 2 }] };
+  const attempt = { playerId: owner, runId: 'trade-worker', seed: 7, rulesetId: 'ranked-dungeon-v4', status: 'open', shopOpening };
+  const text = JSON.stringify({ version: 4, runId: attempt.runId, seed: 7, rulesetId: attempt.rulesetId,
+    encounterPolicy: rankedDungeonV3.encounterPolicy, versions: { content: rankedDungeonV3.contentVersion, rules: rankedDungeonV3.rulesVersion,
+      rng: rankedDungeonV3.rngVersion }, shopOpening, inputs: [{ type: 'walk', cells: [62] },
+      { type: 'trade', quote: { side: 'sell', materialId: 'material:arcane-dust', owned: 2, revision: 0 } }] });
+  const started = verify(text, attempt, owner, async () => true);
+  await assert.rejects(verify(text, attempt, owner, async () => true), /busy/);
+  const result = await started;
+  assert.deepEqual(result.after.wallet, { silver: 4, revision: 1 });
+  assert.equal(await verify(text, attempt, 'other', async () => true), null);
+  assert.equal(await verify(text, attempt, owner, async () => false), null);
+  const hung = createTradeDispatch(join(process.cwd(), 'dist-leaderboard', 'trade-proof.mjs'), 1);
+  await assert.rejects(hung(text, attempt, owner, async () => true), /timed out/);
+  // The slot is free again: a second try reaches its own time limit instead of finding the verifier busy.
+  await assert.rejects(hung(text, attempt, owner, async () => true), /timed out/);
+});
+
+test('profile shops start only in staging', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'leaderboard-shops-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const key = join(directory, 'token'), path = join(directory, 'board.sqlite');
+  await writeFile(key, 'leaderboard-isolated-test-token-000', { mode: 0o600 });
+  const env = { ...process.env, LEADERBOARD_DB_PATH: path, LEADERBOARD_HOST: '127.0.0.1', LEADERBOARD_PORT: '0',
+    LEADERBOARD_STAGING_TOKEN_FILE: key, LEADERBOARD_PROFILE_SHOPS: 'on' };
+  for (const LEADERBOARD_MODE of ['production', undefined]) {
+    const refused = spawnSync(process.execPath, [entry, 'api'], { env: { ...env, LEADERBOARD_MODE }, encoding: 'utf8', timeout: 20_000 });
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /Profile shops require explicit staging mode/);
+  }
+  const api = await startApi({ ...env, LEADERBOARD_MODE: 'staging' });
+  t.after(api.stop);
+  assert.equal((await api.fetch('/leaderboard/healthz')).status, 200);
+  const db = new DatabaseSync(path, { readOnly: true });
+  try { assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'ranked_shop_journals'").get()); }
+  finally { db.close(); }
 });

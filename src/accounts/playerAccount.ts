@@ -64,10 +64,14 @@ export function createPlayerAccount(inventory = false): PlayerAccount | undefine
   if (api && provider && key?.match(/^sb_publishable_[\w-]+$/)) return new PlayerAccount({ api, provider, key }, inventory && profileInventoryEnabled(), inventory);
 }
 
-async function accountFetch(url: string | URL, init: RequestInit): Promise<Response> {
+const requestWait = 6500;
+/** The API replays the run so far before it accepts a trade. Outlast its own 30 s limit. */
+const tradeWait = 35_000;
+
+async function accountFetch(url: string | URL, init: RequestInit, wait = requestWait): Promise<Response> {
   try {
     return await fetch(url, { ...init, cache: 'no-store', credentials: 'omit', redirect: 'error',
-      referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(6500) });
+      referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(wait) });
   } catch {
     throw new AccountError('unavailable');
   }
@@ -597,14 +601,14 @@ export class PlayerAccount {
     if (!this.accessReady) throw new AccountError(this.sessionOpen ? 'unavailable' : 'sessionEnded');
   }
 
-  private fetchAccount(path: string, method: string, token: string, body?: object | string) {
+  private fetchAccount(path: string, method: string, token: string, body?: object | string, wait?: number) {
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     return accountFetch(`${this.config.api}/leaderboard/account/${path}`,
-      { method, headers, body: typeof body === 'string' || body === undefined ? body : JSON.stringify(body) });
+      { method, headers, body: typeof body === 'string' || body === undefined ? body : JSON.stringify(body) }, wait);
   }
 
-  private async request(path: string, method: string, body?: object | string, target?: { owner?: string; revision?: number }): Promise<unknown> {
+  private async request(path: string, method: string, body?: object | string, target?: { owner?: string; revision?: number; wait?: number }): Promise<unknown> {
     this.expire();
     await this.ready();
     const id = loginId(this.session);
@@ -618,7 +622,7 @@ export class PlayerAccount {
       return !this.storageFailed && this.accessReady && loginId(this.session) === id && matchesTarget();
     };
     if (!session || !sessionIsCurrent()) throw new AccountError('sessionEnded');
-    const response = await this.fetchAccount(path, method, session.token, body);
+    const response = await this.fetchAccount(path, method, session.token, body, target?.wait);
     await this.reconcile();
     if (!sessionIsCurrent()) throw new AccountError('sessionEnded');
     if (response.status === 401) {
@@ -723,7 +727,8 @@ export class PlayerAccount {
 
   async rankedShop(owner: string, runId: string, proposal?: string) {
     if (!/^[a-f0-9-]{36}$/.test(runId)) throw new AccountError('unavailable');
-    return this.request(`attempts/${runId}/shop`, proposal === undefined ? 'GET' : 'POST', proposal, { owner });
+    return this.request(`attempts/${runId}/shop`, proposal === undefined ? 'GET' : 'POST', proposal,
+      { owner, ...(proposal !== undefined && { wait: tradeWait }) });
   }
 
   async rankedDungeonFinish(owner: string, runId: string, replay?: string): Promise<RankedFinishReceipt> {

@@ -5,7 +5,7 @@ import { verifyRankedShopRequest } from '../../domain/rankedDungeonReplay';
 import { matchesIssuedDungeon, type RankedDungeonAdmission } from '../../domain/rankedDungeonAdmission.ts';
 import { rankedDungeonV4 } from '../../domain/rankedDungeonVersions.ts';
 import { readShopBalance, shopBalance, type ShopBalance } from '../../domain/rankedShop.ts';
-import type { AccountStorage } from '../../persistence/accountStorage';
+import type { AccountStorage } from '../../domain/accountStorageContract';
 
 /** Issuer-side only. The profile adapter and ownership check come from the
  * authenticated service. Neither is deserialized from a browser command. */
@@ -36,6 +36,7 @@ type ShopCommit =
  */
 export async function commitProfileTrade(
   owner: ShopOwner, issued: () => RankedDungeonAdmission | null, text: string, now: () => number = Date.now,
+  verify: typeof verifyRankedShopRequest = verifyRankedShopRequest,
 ): Promise<ShopCommit> {
   if (owner.storage.source !== 'profile' || owner.storage.owner !== owner.playerId || !owner.authorized()) return { ok: false, reason: 'unavailable' };
   const attempt = issued();
@@ -48,10 +49,13 @@ export async function commitProfileTrade(
     const latest = issued();
     return owner.authorized() && latest !== null && now() < latest.ruleset.finishBy && hashJson(latest) === identity;
   };
-  const verified = await verifyRankedShopRequest(text, attempt, owner.playerId, async () => {
-    await yieldToWorker();
-    return stillValid();
-  });
+  let verified;
+  try {
+    verified = await verify(text, attempt, owner.playerId, async () => {
+      await yieldToWorker();
+      return stillValid();
+    });
+  } catch { return { ok: false, reason: 'unavailable' }; }
   if (!verified) return { ok: false, reason: 'invalid' };
 
   let committed = false;
