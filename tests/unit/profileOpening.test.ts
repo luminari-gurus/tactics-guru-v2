@@ -1,3 +1,6 @@
+import { currentFloor, dungeonBoundary, dungeonItem, freshRankedDungeon } from '../../src/domain/dungeon';
+import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
+import { matchesRankedRuleset } from '../../src/domain/rankedDungeon';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -68,4 +71,30 @@ it('replays from captured inputs and refuses modified XP, recipes, gear, owner a
   expect(verifyRankedDungeonReplay(finish.replay, attempt, 'wrong').ok).toBe(false);
   for (const old of [rankedDungeonV3, rankedDungeonV4]) expect(readIssuedOpening(old.id, attempt.shopOpening)).toBeNull();
   expect(playableDungeonRuleset(pins.id)).toBeUndefined();
+});
+
+it('round trips a versioned ranked stash without authorizing any unissued piece', () => {
+  const world = freshRankedDungeon(attempt.runId, 7, pins);
+  const borrowed = dungeonItem(world, { ...dungeonBoundary(world), type: 'takeFromStash', gear });
+  assert(borrowed.ok);
+  const saved = encodeDungeon(borrowed.state);
+  assert(saved.ok);
+  expect(JSON.parse(saved.text).format).toBe(25);
+  expect(decodeDungeon(saved.text)).toEqual({ ok: true, state: borrowed.state });
+  expect(currentFloor(borrowed.state)).toEqual(currentFloor(world));
+  expect(matchesRankedRuleset(borrowed.state, rankedDungeonV4)).toBe(false);
+  expect(matchesRankedRuleset(borrowed.state, pins)).toBe(true);
+  const take = { type: 'item', choice: { type: 'takeFromStash', gear } } as const;
+  const play = (actions: CapturedInput[]) => {
+    const finish = freezeRankedFinish(attempt, [...actions, ...inputs]);
+    assert(finish.status === 'pending' && finish.replay);
+    return verifyRankedDungeonReplay(finish.replay, attempt, attempt.playerId);
+  };
+  expect(play([take]).ok).toBe(true);
+  expect(play([take,take]).ok).toBe(false);
+  for (const change of [{ instanceId: 'unissued:loot:1' }, { rarity: 'legendary' as const }, { itemId: 'item:aiming_charm' as const }])
+    expect(play([{ type: 'item', choice: { type: 'takeFromStash', gear: { ...gear, ...change } } }])).toMatchObject({
+      ok: false, reason: 'invalidTransition', inputIndex: 0 });
+  const returned = { type: 'item', choice: { type: 'discardEquipment', instanceId: gear.instanceId } } as const;
+  expect(play([take, returned, take]).ok).toBe(true);
 });

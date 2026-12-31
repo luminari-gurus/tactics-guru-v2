@@ -10,7 +10,7 @@ import { decodeDungeon, encodeDungeon, utf8Bytes } from './dungeonSaveEnvelope';
 import { undoRecordedMove } from './movementUndo';
 import { scoreRankedDungeon, type RankedDungeonAttempt, type RankedDungeonScore } from './rankedDungeon';
 import { type RankedDungeonAdmission, rankedFloorLimit, rankedReloadLimit } from './rankedDungeonAdmission';
-import { readIssuedOpening, shopBalance, type ProfileOpening } from './shopBalance';
+import { issuedGear, readIssuedOpening, shopBalance, type ProfileOpening } from './shopBalance';
 import { replayTrade, type RankedTrade, type ShopBalance } from './rankedShop';
 import { rankedDungeonRuleset, rankedShopRuleset } from './rankedDungeonVersions';
 import { acceptBattleStats, dungeonProgressStats } from './runStats';
@@ -322,6 +322,8 @@ function advanceGroups(replay: PreparedReplay, attempt: RankedDungeonAttempt, ma
     } else if (group.type === 'item') {
       const boundary = dungeonBoundary(dungeon);
       if (Object.keys(boundary).some(key => Object.hasOwn(group.choice, key))) return complete(fail('invalidReplay', inputIndex), work);
+      if (group.choice.type === 'takeFromStash' && !issuedGear(replay.shopOpening, group.choice.gear))
+        return complete(fail('invalidTransition', inputIndex), work);
       const item = dungeonItem(dungeon, { ...group.choice, ...boundary });
       if (!item.ok) return complete(fail('invalidTransition', inputIndex), work);
       progress.dungeon = item.state;
