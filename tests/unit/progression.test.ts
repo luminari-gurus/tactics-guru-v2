@@ -27,6 +27,11 @@ it('names newly learned abilities in level-up feedback without changing progress
   expect(feedback).toContain('learned Frost Snare');
   expect(feedback).not.toContain('ability:');
   expect(feedback).not.toContain('learned Basic Attack');
+  // Only dungeons with class stats (#185) gain them, so only they name them. Level 3 crosses two levels at once.
+  expect(feedback).not.toContain('accuracy');
+  expect(levelUpFeedback(before,after,true)).toContain('fighter reached level 3: healed to 30 HP; accuracy +2; Will +1; learned Second Wind');
+  expect(levelUpFeedback(before,after,true)).toContain('mage reached level 3: healed to 19 HP; accuracy +1; Will +1; learned Frost Snare');
+  expect(levelUpFeedback(after,after,true)).toBe('');
   expect(levelUpFeedback(after,after)).toBe('');
   expect({before,after}).toEqual(snapshot);
 });
