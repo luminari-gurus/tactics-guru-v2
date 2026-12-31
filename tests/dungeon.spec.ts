@@ -45,6 +45,53 @@ const savedFirstFloorSeed = 44;
 const savedFirstFloorTest = test.extend({ pinDungeonSeed: savedFirstFloorSeed - 1 });
 async function snapshot(page:Page):Promise<DungeonState>{return JSON.parse((await page.locator('#game').getAttribute('data-dungeon-snapshot'))!);}
 const boardReport=async(page:Page)=>JSON.parse((await page.locator('#game').getAttribute('data-battle-report'))!);
+
+test('Sky Below keeps a raised destination playable across zoom and lost artwork', async ({page, hasTouch}) => {
+  const entry = checkedDungeon(startDungeonBattle(atEncounter(freshDungeon('forest-elite-visibility',41),1)));
+  expect(entry.activeBattle?.mapId).toBe('map:forest_ruins');
+  const art = /\/(valley|arch|pine|ground)(-[\w-]+)?\.webp/;
+  const requests = new Set<string>();
+  page.on('request', r => { if (art.test(r.url())) requests.add(r.url()); });
+  const game = page.locator('#game');
+  await openSavedDungeon(page, entry);
+  await expect(game).toHaveAttribute('data-phase','player');
+  const original = await boardReport(page);
+  expect(requests.size).toBe(0);
+  await page.goto('./?game=dungeon&sky=still');
+  await expect(game).toHaveAttribute('data-phase','player');
+  await expect.poll(() => requests.size).toBe(4);
+  const study = await boardReport(page);
+  expect(study.tiles).toEqual(original.tiles);
+  expect(study.activeId).toBe(original.activeId);
+  expect(study.reachable).toEqual(original.reachable);
+  expect(study.surfaceCornerError).toBeLessThan(.01);
+  const destination = {x:3, y:8, elevation:1};
+  const clickDestination = async () => {
+    const {transform:t} = await boardReport(page);
+    const x = t.x - 200 * t.scale, y = t.y + 196 * t.scale;
+    if (hasTouch) await page.touchscreen.tap(x,y);
+    else await page.mouse.click(x,y);
+    await expect.poll(async () => (await boardReport(page)).selected).toEqual(destination);
+    await expect(page.locator('#battle-review')).toBeEnabled();
+  };
+  if (!hasTouch) {
+    await page.mouse.move(study.transform.x,study.transform.y);
+    await page.mouse.wheel(0,-90);
+    await expect.poll(async () => (await boardReport(page)).transform.scale).toBeGreaterThan(study.transform.scale);
+  }
+  await clickDestination();
+  await page.locator('#battle-cancel').click();
+  await page.route(art, route => route.abort());
+  await page.reload();
+  await expect(game).toHaveAttribute('data-phase','player');
+  await clickDestination();
+  await page.locator('#battle-review').click();
+  await expect.poll(async () => (await boardReport(page)).commandCount).toBe(original.commandCount+1);
+  await expect(game).toHaveAttribute('data-phase','player');
+  const moved = (await boardReport(page)).units.find((u:{id:number}) => u.id === study.activeId);
+  expect(moved.tile).toEqual(destination);
+  expect(moved.anchorError).toBeLessThan(.01);
+});
 /** Observe the actual winning boundary before the natural timer, without holding or replacing it. */
 async function observeDungeonReturn(page:Page) {
  await page.evaluate(()=>{
