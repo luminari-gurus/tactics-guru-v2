@@ -5,17 +5,80 @@ The [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md)
 describes the larger acceptance gates.
 The Node API remains authoritative. No app imports, release configuration or remote bindings.
 
-Only the HTTP route `GET /leaderboard/standings` with optional `?ruleset=id` is implemented.
+The default public Worker exposes only `GET /leaderboard/standings` with optional `?ruleset=id` is implemented.
 The local harness supplies a D1 binding named DB, an ORIGINS array of exact
 origins and a boolean PUBLIC_READS flag that must be true to serve reads.
 Other methods on this path return 405. All other paths including health,
 accounts, attempts, finishes and replay operations return 404.
 
+## Opt-in local account routes
+
+[Account Worker](accountWorker.mjs) wraps the public handler only when
+constructed with a trusted [VerifySession](../../src/server/leaderboard/session.ts)
+function. Only local tests compose it with fictional tokens. Worker egress is denied.
+Neither a client-provided player ID nor decoded bearer claims identify a
+player. The verifier must independently validate the exact bearer and return
+a confirmed, unexpired provider session. There is no production verifier
+binding here. An unavailable verifier reports 503 and absent configuration
+leaves private routes at 404.
+
+| Path under /leaderboard | Methods | Local coverage |
+| --- | --- | --- |
+| standings | GET | Existing public route and public-read flag |
+| account/session | POST, DELETE | Resolve or create a profile, revoke by issuer and session ID |
+| account/profile | GET, PATCH, DELETE | Read self, normalize and claim alias, scrub profile and mark deletion |
+| account/records | GET | Own best and recent finishes, independent of public-read flag |
+| account/attempts and account/attempts/recover | POST | Issue or retry by owner and key, recover without issuing |
+| account/attempts/:id | GET, PATCH | Read owned attempt, abandon or replace it |
+| account/attempts/:id/finish | POST, GET | Submission and receipt HTTP pending |
+| healthz | GET | Pending |
+
+Implemented private paths also handle OPTIONS. The [HTTP test](accountWorker.test.mjs) compares Node and
+local workerd statuses, headers and JSON using the request shapes in
+[PlayerAccount](../../src/accounts/playerAccount.ts). Independently issued
+UUIDs are matched one-to-one. A retained fictional player keeps the exact ID
+and alias. A directly seeded pending receipt exercises owner isolation and
+deletion. For new starts each response must match its own database before
+comparing across backends with independent run IDs, seeds and timestamps.
+
+The second argument to `accountWorker` controls enrollment and defaults to
+closed. The verified session supplies the owner. Issuance rechecks revocation
+in the insert, snapshots the alias and uses the published ruleset window.
+Recovery only looks up a key for that owner. Neither route creates accounts.
+
+The [returning-tab test](returningStart.test.mjs) uses the real PlayerAccount
+in Chromium with an existing fictional IndexedDB session, tab key and retained
+D1 profile. Two loopback origins exercise browser CORS. Recovery returns
+`rankedStartNotFound` without issuing. Explicit start and retries reuse that
+key for one seven-choice attempt. This stops before menu installation and
+finish. It exercises neither provider login nor hosted infrastructure.
+
+Apply [migration 0009](0009-accounts.sql) after 0008. The unique mapping uses
+the Node deletion digest of the verified issuer and subject. Existing rows
+without a mapping remain inaccessible by account HTTP. Session creation
+checks revocation and independent deletion markers in the insert. Alias and
+deletion writes recheck revocation in SQL. Deletion retains the digest and
+records the marker in the same transaction. Do not enable creation against
+unreconciled accounts. A missing mapping could otherwise issue a different ID.
+
+Owned GET and PATCH resolve the verified player before parsing a retirement
+body. Missing and other players’ attempts both return 404. The finish deadline
+does not prevent lookup or retirement. PATCH accepts `abandoned` or `replaced`
+and returns the full issued fields with the committed status. A matching retry
+succeeds. A different retirement or a finished attempt returns 409. The D1
+batch checks revocation on both writes and the retry read, rejects pending
+work and clears its replay, checkpoint and lease while retaining receipt time.
+
+Next, expose finish submission and polling for new jobs.
+Separately prove real provider verification, account mapping and recovery,
+origin configuration, revocation and deletion reconciliation, concurrency,
+moderation and hosted staging. No workflow or deployment is configured here.
+
 ## Internal reads
 
 [readProfile and readRecords](personal.mjs) take a local D1 binding and
-`{ trustedPlayerId }` from an already authorized caller. Only the test supplies
-that caller. The Worker does not import this module. Never derive this ID
+`{ trustedPlayerId }` from an already authorized caller. The opt-in handler resolves
+the owner before reading records. Never derive this ID
 from request input. Missing and deleted players return null. Provider lookup,
 revocation, deletion markers and HTTP error selection remain outside this
 interface.
@@ -30,9 +93,8 @@ It cannot process jobs or backfill history from public results alone.
 
 ## Internal profile lifecycle
 
-[Lifecycle operations](lifecycle.mjs) use the same trusted ID boundary and
-have no HTTP caller. `profileState` reads an active profile or returns
-`missing` or `deleted`. Only `ensureProfile` creates a missing row. Its batch
+[Lifecycle operations](lifecycle.mjs) use the same trusted ID boundary. `profileState` reads an active profile or returns
+`missing` or `deleted`. Internal fixtures use `ensureProfile` to create a missing row. Its batch
 preserves existing aliases and returns `deleted` for a retained tombstone.
 The caller must supply the same stable ID on every use. Node generates that
 ID in the fictional reference store. This projection cannot detect a deleted
@@ -56,10 +118,10 @@ outcomes and disqualifications remain stored. The profile and its history
 disappear from reads and old alias claims are released. Repeats return the
 original `{ deletedAt }` without changing rows, including after restart.
 
-This is partial deletion parity for fictional records only. The schema lacks
-identity markers and recovery. Migrations 0006 and 0007 clear pending replay,
-checkpoint and lease on deletion. Profile creation timestamps,
-identity mapping and session handling remain deferred.
+This is partial deletion parity for fictional records only. Migration 0009 adds
+identity markers, with recovery still untested. Migrations 0006 and 0007 clear pending replay,
+checkpoint and lease on deletion. Profile creation timestamps and
+production account reconciliation remain deferred.
 
 ## Internal attempt retirement
 
@@ -244,7 +306,7 @@ verification remains separate.
 ## Seven-feat checkpoint migration witness
 
 See the [local work and renewal measurements](seven-budget.md) for replay
-costs and the proposed bounded reducer test.
+costs and the opt-in in-memory reducer test.
 
 The local candidate selects the [Node feat verifier](../../src/server/leaderboard/productionFeatFinish.ts)
 only for `ranked-dungeon-feats-seven-v1` after playable admission checks.
@@ -344,9 +406,8 @@ checks that rerunning the copy cannot replace advanced progress.
 
 This is an offline three-job exercise. It excludes identity, full history,
 moderation, rollover links, key recovery, hosted limits and concurrent writers.
-It uses neither SQL dump reimport nor in-place Time Travel. Drain pending jobs
-before cutover until complete transfer, reconciliation and rollback have been
-proven with the actual writer stopped.
+It uses neither SQL dump reimport nor in-place Time Travel. This historical
+experiment is optional for cutover.
 
 ## Reproduce from this directory
 
@@ -359,6 +420,9 @@ Used Node 26.12.1, Miniflare 4.20260730.0, workerd 1.20260730.1 and esbuild
   export MF_ROOT="$(mktemp -d)"
   trap 'rm -rf "$MF_ROOT"' EXIT
   npm install --offline --prefix "$MF_ROOT" --no-save --no-audit --no-fund miniflare@4.20260730.0 esbuild@0.28.2 tsx@4.23.15
+  "$MF_ROOT/node_modules/.bin/tsx" --test accountWorker.test.mjs
+  # One tab using repository Playwright and Chromium (or set PLAYWRIGHT_CHROMIUM_EXECUTABLE)
+  "$MF_ROOT/node_modules/.bin/tsx" --test returningStart.test.mjs
   node --test finish.test.mjs
   "$MF_ROOT/node_modules/.bin/tsx" --test jobs.test.mjs
   "$MF_ROOT/node_modules/.bin/tsx" --test restore.test.mjs
@@ -393,13 +457,12 @@ and need parity checks whenever it changes. Ranking still scans candidates.
 Hosted cost, latency, concurrency and recovery remain unmeasured.
 
 Apply only to empty disposable storage. Roll back by discarding it.
-This is a partial schema, incompatible with a direct SQLite restore. Before
-import, extend it for all retained records, validate result ownership and board
-against each attempt, preserve IDs, aliases, pins and timestamps, and reconcile
-deletions, disqualifications, counts and ranks. Rehearse additive migrations
-and adjacent release compatibility with one writer. After new writes, restore
-and reconcile data and jobs before reopening. Code rollback alone cannot undo
-data changes or make stale SQLite safe.
+Cutover may start with empty leaderboards and no in-progress runs.
+Whole-database import, historical scores and run records, pending checkpoint
+transfer and automatic legacy token selection are outside the release gates.
+Keep the old source intact. Retain account identity, profile IDs, aliases,
+deletion markers and session revocations. Reconcile them before accepting
+writes. After cutover, recovery must protect new D1 writes and unsettled jobs.
 
 ## Remaining acceptance gates
 
@@ -408,7 +471,7 @@ data changes or make stale SQLite safe.
    hosting and recovery independent of the VPS. Then complete admission,
    ruleset publication, full retirement and finish retries/conflicts with atomic race tests.
 2. Port replay verification and durable dispatch with managed queues and
-   scheduled recovery, expiry and backlog checks. Prove checkpoint compatibility,
+   scheduled recovery, expiry and backlog checks. For new D1 runs prove checkpoint compatibility,
    lease fencing and exactly-once results and rewards under repeated delivery.
 3. Test a credential-free detector against the last healthy release. Every
    relevant canonical main change must automatically verify and deploy the

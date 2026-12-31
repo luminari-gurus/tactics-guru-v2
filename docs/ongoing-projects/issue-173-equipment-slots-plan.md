@@ -1,6 +1,6 @@
 # Issue #173 — Equipment slots and class gear
 
-[Issue #173](https://github.com/luminari-gurus/tactics-guru-v2/issues/173) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/173#issuecomment-8219630057) · [Previous handoff (#928)](plan.md)
+[Issue #173](https://github.com/luminari-gurus/tactics-guru-v2/issues/173) · [Claim](https://github.com/luminari-gurus/tactics-guru-v2/issues/173#issuecomment-8219630057) · [Previous handoff (#928)](issue-928-reuse-encounter-geometry-plan.md)
 
 Assignee: `moshehbenavraham` · Planning base: `ca3f1d26` · Development branch: `work/issue-173-equipment-slots`
 
