@@ -1,0 +1,95 @@
+import { assert, expect, it } from 'vitest';
+import { DungeonSession } from '../../src/app/DungeonSession';
+import { WORKSHOPS, starterRecipes, type StarterRecipe } from '../../src/content/recipes';
+import { craftResult } from '../../src/domain/crafting';
+import { currentFloor, DUNGEON_GEAR_RARITY, freshLocalDungeon, withMaterials, workshopLocation, type DungeonState } from '../../src/domain/dungeon';
+import { claimMaterialPickup, encodeAccountInventory, materialQuantity, type AccountInventory } from '../../src/domain/accountInventory';
+import { mergeProfileInventory } from '../../src/domain/profileInventory';
+import { ACCOUNT_INVENTORY_KEYS, createLocalAccountStorage } from '../../src/persistence/accountStorage';
+import { createDungeonStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
+import { atCell } from '../helpers/dungeonFixtures';
+
+const draught='recipe:healing-draught', charm='recipe:warding-charm';
+const stock:AccountInventory={materials:[{materialId:'material:arcane-dust',quantity:8},{materialId:'material:leather-scrap',quantity:16}],dungeons:[]};
+function workshop(recipe:StarterRecipe, success:boolean) {
+  for(let seed=0; seed<64; seed++) {
+    const state={...withMaterials(freshLocalDungeon('forge',seed)),gearRarity:DUNGEON_GEAR_RARITY,workshops:WORKSHOPS} as const;
+    const cell=workshopLocation(currentFloor(state));
+    if(cell!==null && craftResult(seed,recipe,0).success===success) return atCell(state,cell);
+  }
+  throw Error('No suitable workshop');
+}
+async function setup(state:DungeonState, inventory=stock) {
+  const data=new Map<string,string>([[ACCOUNT_INVENTORY_KEYS.primary,encodeAccountInventory(inventory)!]]);
+  const refused=new Set<string>();
+  const disk={
+    getItem:(key:string)=>data.get(key)??null,
+    setItem:(key:string,value:string)=>{if(refused.has(key)) throw Error('full');data.set(key,value);},
+    removeItem:(key:string)=>{data.delete(key);},
+  };
+  const account=createLocalAccountStorage(()=>disk,async task=>task());
+  const resume=async()=>{
+    const storage=createDungeonStorage(()=>disk);
+    const owner=new DungeonSession(state,storage,null,undefined,task=>{void task();});
+    owner.setMaterialAccount(()=>account);
+    assert(owner.continue(owner.inspect()));
+    await owner.flushPlaytime();
+    return owner;
+  };
+  assert(createDungeonStorage(()=>disk).save(state).ok);
+  return {data,refused,owner:await resume(),resume,read:async()=>{
+    const loaded=await account.load();assert(loaded.ok);return loaded.inventory;
+  }};
+}
+
+for(const recipe of [charm,draught] as const) it.each([true,false])('charges once for '+recipe+' success=%s',async success=>{
+  const state=workshop(recipe,success);
+  const {owner,read,resume,data}=await setup(state);
+  const visit=owner.workshop();assert(visit);
+  const result=await visit.craft(recipe);assert(result?.ok);
+  expect(result.result.success).toBe(success);
+  const after=await read();
+  for(const {materialId,quantity} of starterRecipes[recipe].costs)
+    expect(materialQuantity(after,materialId)).toBe(materialQuantity(stock,materialId)-quantity);
+  expect(after.dungeons).toEqual([{id:'forge',taken:{},crafts:[recipe]}]);
+  expect(JSON.parse(data.get(ACCOUNT_INVENTORY_KEYS.primary)!).format).toBe(7);
+  expect(mergeProfileInventory({materials:[],dungeons:[]},after)?.dungeons).toEqual([]);
+  const picked=claimMaterialPickup(after,'forge',{key:'floor:1:node:0',materials:[{materialId:'material:arcane-dust',quantity:1,remaining:1}]});
+  assert(picked.ok);expect(picked.inventory.dungeons[0].crafts).toEqual([recipe]);
+  const bytes=new Map(data);
+  expect(await visit.craft(recipe)).toMatchObject({ok:false});
+  expect((await resume()).snapshot).toEqual(owner.snapshot);
+  expect(data).toEqual(bytes);
+});
+
+it('settles the paid result on Continue without another charge after an interrupted write',async()=>{
+  const {owner,data,refused,read,resume}=await setup(workshop(charm,true));
+  refused.add(DUNGEON_KEYS.primary);
+  expect(await owner.workshop()!.craft(charm)).toEqual({ok:false,reason:'pending'});
+  expect(owner.snapshot.ownership.equipment).toHaveLength(0);
+  const charged=data.get(ACCOUNT_INVENTORY_KEYS.primary);
+  refused.clear();
+  const restored=await resume();
+  expect(restored.snapshot.ownership.equipment).toEqual([{itemId:'item:warding_charm',rarity:'rare',instanceId:'forge:craft:0'}]);
+  expect(await restored.recoverCraft()).toBeNull();
+  expect(data.get(ACCOUNT_INVENTORY_KEYS.primary)).toBe(charged);
+  // Deliberately restore the older account without touching the dungeon.
+  data.set(ACCOUNT_INVENTORY_KEYS.primary,data.get(ACCOUNT_INVENTORY_KEYS.backup)!);
+  expect(await restored.workshop()!.craft(charm)).toMatchObject({ok:true});
+  expect(restored.snapshot.ownership.equipment.map(row=>row.instanceId)).toEqual(['forge:craft:0','forge:craft:1']);
+  expect((await read()).dungeons[0].crafts).toEqual([charm,charm]);
+});
+
+it('preserves both stores when materials, capacity or a reviewed save are missing',async()=>{
+  const state=workshop(draught,false);
+  const full={...state,ownership:{...state.ownership,consumables:[{itemId:'item:healing_draught' as const,quantity:8}]}};
+  for(const reason of ['capacity','insufficient','changed']) {
+    const {owner,data}=await setup(reason==='capacity'?full:state,reason==='insufficient'?{materials:[],dungeons:[]}:stock);
+    const visit=owner.workshop();assert(visit);
+    if(reason==='changed') data.set(DUNGEON_KEYS.primary,'changed');
+    const before=new Map(data);
+    expect(await visit.craft(draught)).toEqual({ok:false,reason});
+    expect(data).toEqual(before);
+  }
+  expect(new DungeonSession(state,null).workshop()).toBeNull();
+});
