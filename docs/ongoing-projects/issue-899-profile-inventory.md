@@ -60,7 +60,9 @@ salvage have their own gameplay issues (#893–#896).
   operation must match its original owner and content. An identical restored
   snapshot with retained dungeon or gear identities is also recognizable
   on the same profile. Equal amounts without those identities could be new
-  earnings. An unsigned local save cannot certify how its items were earned.
+  earnings. A restored snapshot that was then played further is also new, so
+  its materials and silver count again. An unsigned local save cannot certify
+  how its items were earned.
 - Block signed-in mutations offline. A missing confirmation means the outcome
   is uncertain. Reload the profile before proposing another debit. A committed
   gameplay effect survives a retry, browser replacement and run loss. The
@@ -90,8 +92,11 @@ also accepted if they match the issued data.
 For pickups and trades the server replays the ordered actions in a bounded
 worker, derives the result, then rechecks authority, the prefix and the
 balance under the writer lock. Other requests can be refused while the worker
-is busy. A lost pickup response leaves the source in place. Only the original
-owner can reconcile the accepted quantity. The surplus remains on the floor.
+is busy. Importing guest items changes the balance an open run expects, so its
+shop and pickups stay closed until that run ends. Nothing is lost.
+
+A lost pickup response leaves the source in place. Only the original owner can
+reconcile the accepted quantity. The surplus remains on the floor.
 
 Keep the accepted prefix while the attempt can still submit. Clear it on
 verification, rejection or retirement. The API sweeps expired prefixes at
