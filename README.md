@@ -239,8 +239,8 @@ npm run setup:browsers      # Chromium + WebKit; install once/update as needed
 npm run check:browsers
 npm run build
 npm run test:browser-smoke
-npm test                   # seven core E2E journeys (requires a successful build)
-npm run verify:pr          # all units/types/build checks + seven E2E; ordinary PR command
+npm test                   # five core E2E journeys (requires a successful build)
+npm run verify:pr          # all units/types/build checks + five core E2E; ordinary PR command
 ```
 
 On Linux, `npm run setup:browsers:linux` also installs required system libraries.
