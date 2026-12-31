@@ -4,6 +4,10 @@
 
 ## Current checkpoint
 
+### 4.1 · Address the measured desktop slowdown before adding more paintings
+
+[Side-by-side budgets and original captures](evidence/ordinary/README.md) compare production `c2157f43` with [the ordinary battle preview](https://ecd1ed81.tactics-guru-v2.pages.dev/) at `82a52a2f`. Local trial `c60a32b2` disables WebGL multisampling for battles only. The texture sampler stays smooth. The projection, rain, terrain light and input code are unchanged. Compare the reviewed result against both baselines, including the movement windows. This task stays open pending the new measurements.
+
 ### 2.3–2.4 · Ownership, capacity and consequences
 
 Inventory now names the equipped hero in place of a misleading target selector. The preview compares the occupied slot with the proposed replacement. Kept gear can return to the stash. Every reward describes its effect before confirmation. [Review](evidence/replacement/rewardshot.webp), [held equipment](evidence/replacement/held.webp), [740 × 360](evidence/replacement/rewards-final.webp).
