@@ -4,7 +4,7 @@ import { getAttempt, getAttemptByStartKey, startAttempt, validStartKey } from '.
 import { profileState } from './lifecycle.mjs';
 
 export async function resolveStart(db, player, key, {
-  admissions = 'closed', recover = false, clock = Date.now, generate,
+  admissions = 'closed', recover = false, clock = Date.now, generate, session,
 } = {}) {
   const profile = await profileState(db, player);
   if (profile === 'deleted') return { error: 'accountDeleted' };
@@ -19,7 +19,7 @@ export async function resolveStart(db, player, key, {
     if (!profile.alias) return { error: 'aliasRequired' };
     const admit = admissions === 'open' || (admissions !== 'closed' && admissions.has(profile.id));
     // Even when enrollment is closed the store can return a retained start.
-    issued = await startAttempt(db, player, key, { admit, now: clock(), generate });
+    issued = await startAttempt(db, player, key, { admit, now: clock(), generate, session });
     if (!issued) return { error: admit ? 'noOpenRuleset' : 'admissionsClosed' };
   }
   if (issued.status === 'open' && clock() >= issued.ruleset.finishBy) return { error: 'attemptExpired' };
