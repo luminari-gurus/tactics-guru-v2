@@ -4,6 +4,10 @@
 
 ## Current checkpoint
 
+### 3.1 · Horizons and cliff colours
+
+[All eleven real generated maps](evidence/replacement/horizons.webp) on `00e44b25`. Current first-floor seeds are in [the browser cases](../../../tests/dungeon.spec.ts). The actual battlefield descriptor selects the painting. The two older authored boards share the forest and citadel views. [Source record](art-notes.md#regional-landscapes). Chromium and WebKit desktop each exercised the eleven generated encounters, checking the regional request, absence of misplaced arches, reachability, command count and corner projection through 4× zoom. Both type scopes and 16 focused units passed. This increment covers the distant plane. The generated edges, ground and regional motion still need work, particularly the bright blue water and flat board edges.
+
 ### 4.1 · Address the measured desktop slowdown before adding more paintings
 
 [Side-by-side budgets and original captures](evidence/ordinary/README.md) compare production `c2157f43` with [the ordinary battle preview](https://ecd1ed81.tactics-guru-v2.pages.dev/) at `82a52a2f`. Local trial `c60a32b2` disables WebGL multisampling for battles only. The texture sampler stays smooth. The projection, rain, terrain light and input code are unchanged. Compare the reviewed result against both baselines, including the movement windows. This task stays open pending the new measurements.
