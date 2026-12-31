@@ -13,6 +13,10 @@ export const rankedFeatCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' 
     effect:'Gain +4 dodge AC until your next turn.',
     kind:'Active', timing:'One action.', targeting:'Fighter only.', limits:'Uses your action instead of attacking.',
   },
+  'class-feat:mage:false-life': {
+    effect:'Gain 1d10 temporary HP plus your Mage level (up to +10).',
+    kind:'Active', timing:'One action.', targeting:'Mage only.', limits:'Once per battle. Remaining temporary HP expires after combat.',
+  },
   'class-feat:mage:scorching-ray': {
     effect:'Make a ranged attack for 4d6 fire damage on a hit.',
     kind:'Active', timing:'One action.', targeting:'One living enemy 1–4 tiles away in line of sight.', limits:'Once per battle.',
