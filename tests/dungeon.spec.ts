@@ -3110,6 +3110,9 @@ fixedSeedTest('dungeon music: refusal, missing media and stalled play never hold
      if(this.src.includes('/audio/music/')){
        attempts++;
        if(attempts===1)return Promise.reject(new DOMException('blocked','NotAllowedError'));
+       // Native WebKit media can bypass page.route. Point the retry at a
+       // genuinely missing file so it cannot replay the cached valid track.
+       if(attempts===2)this.src=new URL('missing-track.mp3',this.src).href;
        if(attempts===3||attempts===4)return new Promise<void>(resolve=>window.addEventListener('test:late',()=>resolve(),{once:true}));
      }
      return play.call(this);
