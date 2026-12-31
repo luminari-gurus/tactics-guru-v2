@@ -61,6 +61,13 @@ for (const [seed, region] of [
   await loaded;
   await expect(page.locator('#game')).toHaveAttribute('data-phase','player');
   const initial = await boardReport(page);
+  const weather = page.locator('#battle-weather');
+  await expect(weather).toHaveAttribute('aria-pressed','true');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(weather).toBeDisabled();
+  await expect(weather).toHaveAttribute('aria-pressed','false');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await expect(weather).toBeEnabled();
   expect(initial.surfaceCornerError).toBeLessThan(.01);
   expect(await page.evaluate(() => performance.getEntriesByType('resource').some(r => /\/arch(-[\w-]+)?\.webp/.test(r.name)))).toBe(false);
   // Optional decodes arrive independently. Retain one screenshot at fit
@@ -1295,7 +1302,7 @@ test('desert landmarks cover their grid outlines and sandstone stays opaque besi
  await openSavedDungeon(page, checkedDungeon(acceptDungeonBattle(entry, battle.state)));
  const game = page.locator('#game');
  await expect(game).toHaveAttribute('data-phase', 'player');
- await expect(page.locator('#battle-weather')).toHaveCount(0);
+ await expect(page.locator('#battle-weather')).toContainText('Sand drift');
  await expect(page.locator('#battle-board-caption')).toContainText('Corners');
  await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource')
    .some(r => /\/desert(-[\w-]+)?\.webp/.test(r.name)))).toBe(true);
