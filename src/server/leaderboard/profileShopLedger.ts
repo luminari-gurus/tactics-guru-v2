@@ -1,0 +1,174 @@
+import type { CapturedInput } from '../../persistence/rankedFinishOutbox';
+import type { DatabaseSync } from 'node:sqlite';
+import { decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, type AccountInventory } from '../../domain/accountInventory';
+import { canonical } from '../../domain/contentIdentity';
+import { matchesIssuedDungeon, type RankedDungeonAdmission } from '../../domain/rankedDungeonAdmission';
+import { prepareRankedDungeonReplay } from '../../domain/rankedDungeonReplay';
+import { rankedDungeonV4 } from '../../domain/rankedDungeonVersions';
+import { readShopBalance, shopBalance } from '../../domain/rankedShop';
+import { transaction } from './migrations';
+import { commitProfileTrade, type ShopOwner } from './profileShop';
+import type { VerifiedSession } from './session';
+
+/**
+ * Opt-in profile storage for the unpublished shop board. No default migration or
+ * admission change. Install only in a private database with the leaderboard schema.
+ * Both tables must be on the same connection as the account and issued attempt.
+ */
+export function installProfileShopLedger(db: DatabaseSync) {
+  transaction(db, () => db.exec(`
+    CREATE TABLE IF NOT EXISTS profile_inventories (
+      player_id TEXT PRIMARY KEY REFERENCES player_profiles(id),
+      envelope TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS ranked_shop_journals (
+      run_id TEXT PRIMARY KEY REFERENCES ranked_attempts(run_id),
+      opening TEXT NOT NULL,
+      accepted_prefix TEXT
+    ) STRICT;
+    CREATE TRIGGER IF NOT EXISTS scrub_profile_shops AFTER UPDATE OF deleted_at ON player_profiles
+      WHEN NEW.deleted_at IS NOT NULL BEGIN
+        DELETE FROM profile_inventories WHERE player_id = NEW.id;
+        DELETE FROM ranked_shop_journals WHERE run_id IN (SELECT run_id FROM ranked_attempts WHERE player_id = NEW.id);
+      END;
+  `));
+}
+
+function inventory(db: DatabaseSync, playerId: string) {
+  const row = db.prepare('SELECT envelope FROM profile_inventories WHERE player_id = ?').get(playerId);
+  if (!row) return emptyAccountInventory();
+  const read = decodeAccountInventory(row.envelope as string);
+  if (!read.ok) throw Error('Cannot read the profile inventory');
+  return read.inventory;
+}
+
+/** Called by the trusted issuer inside the same transaction as a fresh attempt.
+ * No client inventory or request key is accepted as an opening balance. */
+export function pinShopOpening(db: DatabaseSync, runId: string) {
+  if (!db.isTransaction) throw Error('Shop issuance requires an active transaction');
+  const row = db.prepare(`SELECT a.player_id AS id FROM ranked_attempts a
+    JOIN player_profiles p ON p.id = a.player_id
+    WHERE a.run_id = ? AND a.status = 'open' AND a.ruleset_id = ? AND p.deleted_at IS NULL`)
+    .get(runId, rankedDungeonV4.id);
+  if (!row) throw Error('Missing shop attempt');
+  const opening = shopBalance(inventory(db, row.id as string));
+  db.prepare('INSERT INTO ranked_shop_journals (run_id, opening) VALUES (?, ?)').run(runId, canonical(opening));
+  return opening;
+}
+
+interface History {
+  admission: RankedDungeonAdmission;
+  accepted: string | null;
+}
+
+/** Expand only an accepted prefix read from this owner's private ledger.
+ * The resulting decisions can be fed straight back to the existing finish outbox. */
+function recoverCommands(history: History): CapturedInput[] | null {
+  if (history.accepted === null) return [];
+  const parsed = prepareRankedDungeonReplay(history.accepted, history.admission, history.admission.playerId);
+  if (!parsed.ok || parsed.replay.inputs.at(-1)?.type !== 'trade') return null;
+  const commands: CapturedInput[] = [];
+  for (const group of parsed.replay.inputs) {
+    if (group.type === 'walk') {
+      for (const destination of group.cells) commands.push({ type: 'walk', destination });
+    } else if (group.type === 'combat') {
+      for (const decision of group.decisions) {
+        if (decision.type === 'reload') {
+          if (decision.atCommand === undefined) return null;
+          commands.push({ type: 'reload', atCommand: decision.atCommand });
+        } else commands.push({ type: 'combat', decision });
+      }
+    } else commands.push(group);
+  }
+  return commands;
+}
+
+/** The caller verifies the bearer. Session and ownership are rechecked on every read, including under the writer lock. */
+export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, runId: string, now: () => number = Date.now) {
+  function lookup(): History | null {
+    if (!Number.isSafeInteger(session.expiresAt) || session.expiresAt <= now()) return null;
+    const row = db.prepare(`SELECT p.id AS playerId, a.seed, a.created_at AS createdAt, j.opening, j.accepted_prefix AS accepted,
+      r.opens_at AS opensAt, r.closes_at AS closesAt, r.finish_by AS finishBy, r.id, r.encounter_policy AS encounterPolicy,
+      r.replay_version AS replayVersion, r.rules_version AS rulesVersion, r.rng_version AS rngVersion,
+      r.content_version AS contentVersion, r.scoring_version AS scoringVersion, r.material_loot AS materialLoot, r.gathering
+      FROM ranked_shop_journals j JOIN ranked_attempts a ON a.run_id = j.run_id JOIN rulesets r ON r.id = a.ruleset_id
+      JOIN player_profiles p ON p.id = a.player_id WHERE a.run_id = ? AND p.issuer = ? AND p.subject = ?
+      AND p.deleted_at IS NULL AND a.status = 'open' AND r.finish_by > ?
+      AND NOT EXISTS (SELECT 1 FROM revoked_provider_sessions WHERE issuer = ? AND session_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM ranked_finish_jobs WHERE run_id = a.run_id)`)
+      .get(runId, session.issuer, session.subject, now(), session.issuer, session.sessionId);
+    if (!row) return null;
+    const { playerId, seed, createdAt, opening, accepted, ...ruleset } = row;
+    const shopOpening = readShopBalance(JSON.parse(opening as string));
+    const admission = { playerId, runId, rulesetId: ruleset.id, seed, createdAt, status: 'open', ruleset, shopOpening };
+    if (!shopOpening || typeof playerId !== 'string' || !matchesIssuedDungeon(admission, playerId, rankedDungeonV4)) return null;
+    return { admission, accepted: accepted as string | null };
+  }
+
+  // Any operation after a trade must contain the already accepted history verbatim.
+  function extendsHistory(history: History, text: string, finish: boolean) {
+    const { admission, accepted } = history;
+    const parsed = prepareRankedDungeonReplay(text, admission, admission.playerId);
+    if (!parsed.ok) return false;
+    const prior = accepted === null ? null : prepareRankedDungeonReplay(accepted, admission, admission.playerId);
+    if (prior !== null && !prior.ok) return false;
+    const inputs = parsed.replay.inputs, previous = prior?.replay.inputs ?? [];
+    // Ranked capture always records an exact reload position. Do not accept
+    // an older, unpositioned marker that cannot be reconstructed on recovery.
+    if (inputs.some(group => group.type === 'combat' &&
+      group.decisions.some(decision => decision?.type === 'reload' && decision.atCommand === undefined))) return false;
+    if (inputs.length < previous.length) return false;
+    try {
+      if (canonical(inputs.slice(0, previous.length)) !== canonical(previous)) return false;
+    } catch { return false; }
+    // A finish cannot introduce an uncommitted trade. An exchange can add exactly one at the end.
+    const suffix = inputs.slice(previous.length);
+    return finish ? !suffix.some(input => input.type === 'trade')
+      : suffix.at(-1)?.type === 'trade' && !suffix.slice(0, -1).some(input => input.type === 'trade');
+  }
+
+  return {
+    recover() {
+      const current = lookup();
+      if (!current) return null;
+      const commands = recoverCommands(current);
+      if (!commands) return null;
+      return { admission: current.admission, commands, balance: shopBalance(inventory(db, current.admission.playerId)) };
+    },
+    /** Check inside finish admission before the existing immutable queue insert. */
+    acceptsFinish(text: string) {
+      const current = lookup();
+      return !!current && extendsHistory(current, text, true);
+    },
+    async exchange(text: string) {
+      const current = lookup();
+      if (!current || !extendsHistory(current, text, false)) return { ok: false, reason: 'changed' } as const;
+      const playerId = current.admission.playerId;
+      const authorized = () => lookup()?.admission.playerId === playerId;
+      const storage: ShopOwner['storage'] = {
+        source: 'profile', owner: playerId,
+        async load() {
+          return authorized() ? { ok: true, from: 'profile', inventory: inventory(db, playerId) }
+            : { ok: false, reason: 'unavailable' };
+        },
+        async mutate(update: (value: AccountInventory) => AccountInventory) {
+          return transaction(db, () => {
+            const latest = lookup();
+            if (!latest || latest.admission.playerId !== playerId || latest.accepted !== current.accepted)
+              return { ok: false, reason: 'changed' } as const;
+            const before = inventory(db, playerId), after = update(before);
+            if (before === after) return { ok: true } as const;
+            const envelope = encodeAccountInventory(after);
+            if (!envelope) return { ok: false, reason: 'invalid' } as const;
+            db.prepare(`INSERT INTO profile_inventories(player_id, envelope) VALUES (?, ?)
+              ON CONFLICT(player_id) DO UPDATE SET envelope = excluded.envelope`).run(playerId, envelope);
+            const saved = db.prepare('UPDATE ranked_shop_journals SET accepted_prefix = ? WHERE run_id = ?').run(text, runId);
+            if (saved.changes !== 1) throw Error('Trade receipt write failed');
+            return { ok: true } as const;
+          });
+        },
+      };
+      return commitProfileTrade({ playerId, authorized, storage }, () => lookup()?.admission ?? null, text, now);
+    },
+  };
+}

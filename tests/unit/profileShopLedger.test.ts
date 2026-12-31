@@ -1,0 +1,93 @@
+import { expect, it, assert } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { LeaderboardStore } from '../../src/server/leaderboard/store';
+import { transaction } from '../../src/server/leaderboard/migrations';
+import { installProfileShopLedger, pinShopOpening, profileShopLedger } from '../../src/server/leaderboard/profileShopLedger';
+import { encodeAccountInventory } from '../../src/domain/accountInventory';
+import { rankedDungeonV4 } from '../../src/domain/rankedDungeonVersions';
+import { type RankedTrade } from '../../src/domain/rankedShop';
+import { freezeRankedFinish, rankedShopRequest, type CapturedInput } from '../../src/persistence/rankedFinishOutbox';
+import { verifyRankedDungeonReplay } from '../../src/domain/rankedDungeonReplay';
+
+const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const session = { issuer: 'https://issuer.invalid/auth/v1', subject: 'one', sessionId: 'fictional', expiresAt: 1000 };
+const sale: RankedTrade = { type: 'trade', quote: { side: 'sell', materialId: 'material:arcane-dust', revision: 11, owned: 2 } };
+const walk = { type: 'walk', destination: 62 } as const;
+const now = () => 25;
+
+function setup(path: string) {
+  const store = new LeaderboardStore(path);
+  const owner = store.ensurePlayer(session.issuer, session.subject)!;
+  store.ensurePlayer(session.issuer, 'other');
+  store.publishRuleset({ ...rankedDungeonV4, opensAt: 1, closesAt: 20, finishBy: 30 });
+  store.close();
+  const db = new DatabaseSync(path);
+  try {
+    installProfileShopLedger(db);
+    const envelope = encodeAccountInventory({ dungeons: [], wallet: { silver: 8, revision: 11 },
+      materials: [{ materialId: 'material:arcane-dust', quantity: 2 }] });
+    db.prepare('INSERT INTO profile_inventories VALUES (?, ?)').run(owner, envelope);
+    transaction(db, () => {
+      db.prepare("INSERT INTO ranked_attempts VALUES (?, ?, 'fixture', ?, 7, 'open', 10, 'Iris')").run(runId, owner, rankedDungeonV4.id);
+      pinShopOpening(db, runId);
+    });
+  } finally { db.close(); }
+}
+
+it('recovers the accepted prefix after a lost response and SQLite restart and rejects divergent histories', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'shop-recovery-'));
+  const path = join(directory, 'board.sqlite');
+  let db: DatabaseSync | undefined;
+  try {
+    setup(path);
+    db = new DatabaseSync(path);
+    const first = profileShopLedger(db, session, runId, now);
+    const issued = first.recover()!.admission;
+    const text = rankedShopRequest(issued, [walk], sale)!;
+    expect(profileShopLedger(db, { ...session, subject: 'other' }, runId, now).recover()).toBeNull();
+    expect(profileShopLedger(db, session, runId, () => 30).recover()).toBeNull();
+    // Abort after the debit. Both profile and receipt must roll back.
+    db.exec("CREATE TRIGGER fail_receipt BEFORE UPDATE ON ranked_shop_journals BEGIN SELECT RAISE(ABORT, 'interrupt'); END");
+    expect((await first.exchange(text)).ok).toBe(false);
+    expect(first.recover()).toMatchObject({ commands: [], balance: { wallet: { silver: 8, revision: 11 } } });
+    db.exec('DROP TRIGGER fail_receipt');
+    await first.exchange(text); // response discarded
+    db.close();
+    db = new DatabaseSync(path);
+    const resumed = profileShopLedger(db, session, runId, now);
+    const receipt = resumed.recover()!;
+    expect(receipt.balance.wallet).toEqual({ silver: 12, revision: 12 });
+    expect((await resumed.exchange(text)).ok).toBe(false);
+    const accepted = receipt.commands;
+    expect(accepted).toEqual([walk, sale]);
+    const buy: RankedTrade = { type: 'trade', quote: { ...sale.quote, side: 'buy', revision: 12, owned: 1 } };
+    expect((await resumed.exchange(rankedShopRequest(issued, [walk], buy)!)).ok).toBe(false);
+    expect((await resumed.exchange(rankedShopRequest(issued, accepted, buy)!)).ok).toBe(true);
+    const tail: CapturedInput[] = [
+      ...[63,64,65,85,105,125,145,165,164,163].map(destination => ({ type: 'walk' as const, destination })),
+      ...[3,2,1,3,2,1,3,2,1,1].map(unitId => ({ type: 'combat' as const, decision: { type: 'endTurn' as const, unitId } })),
+    ];
+    const truncated = freezeRankedFinish(issued, [...accepted, ...tail]);
+    assert(truncated.status === 'pending' && truncated.replay);
+    expect(resumed.acceptsFinish(truncated.replay)).toBe(false);
+    const finish = freezeRankedFinish(issued, [...resumed.recover()!.commands, ...tail]);
+    assert(finish.status === 'pending' && finish.replay);
+    expect(resumed.acceptsFinish(finish.replay)).toBe(true);
+    const result = verifyRankedDungeonReplay(finish.replay, issued, issued.playerId);
+    assert(result.ok);
+    expect(result.shopBalance).toEqual(resumed.recover()!.balance);
+    expect(result.shopBalance?.wallet).toEqual({ silver: 4, revision: 13 });
+    db.prepare('INSERT INTO revoked_provider_sessions VALUES (?, ?)').run(session.issuer, session.sessionId);
+    expect(resumed.recover()).toBeNull();
+    const admin = new LeaderboardStore(path);
+    try { admin.deletePlayer(issued.playerId); } finally { admin.close(); }
+    expect(db.prepare('SELECT * FROM profile_inventories').all()).toHaveLength(0);
+    expect(db.prepare('SELECT * FROM ranked_shop_journals').all()).toHaveLength(0);
+  } finally {
+    if (db?.isOpen) db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
