@@ -1,8 +1,10 @@
+import { readShopBalance, type RankedTrade } from '../domain/rankedShop';
+import { rankedDungeonV4 } from '../domain/rankedDungeonVersions';
 import { rankedInputLimits, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
 import type { RankedDungeonReplay } from '../domain/rankedDungeonReplay';
 import { playerFeatPins as pins, type RankedFeatDecision, type RankedProductionFeatReplay } from '../domain/rankedDungeonProductionFeats';
-export type CapturedInput = RankedDungeonInput | RankedFeatDecision;
+export type CapturedInput = RankedDungeonInput | RankedFeatDecision | RankedTrade;
 
 export const rankedFinishEvidenceAge = 7 * 24 * 60 * 60_000;
 export type LocalRankedFinish = { readonly at: number } & (
@@ -13,17 +15,20 @@ export type LocalRankedFinish = { readonly at: number } & (
 
 /** Translate accepted choices into the verifier's ordered groups. Enemy actions are derived. */
 export function freezeRankedFinish(admission: RankedDungeonAdmission, inputs: Iterable<CapturedInput>): LocalRankedFinish {
-  type Group = RankedProductionFeatReplay['inputs'][number];
+  type Group = RankedProductionFeatReplay['inputs'][number] | RankedTrade;
   type Decision = Extract<Group, { type: 'combat' }>['decisions'][number];
   let walk: number[] | undefined;
   let combat: Decision[] | undefined;
   const groups: Group[] = [];
+  const shopOpening = admission.rulesetId === rankedDungeonV4.id ? readShopBalance(admission.shopOpening) : undefined;
+  if (shopOpening === null) return { at: Date.now(), status: 'rejected', reason: 'invalidReplay' };
   for (const input of inputs) {
     if (input.type === 'walk') {
       combat = undefined;
       if (!walk) groups.push({ type: 'walk', cells: walk = [] });
       walk.push(input.destination);
-    } else if (input.type === 'item' || input.type === 'feat') {
+    } else if (input.type === 'item' || input.type === 'feat' || input.type === 'trade') {
+      if (input.type === 'trade' && !shopOpening) return { at: Date.now(), status: 'rejected', reason: 'invalidReplay' };
       walk = combat = undefined;
       groups.push(input);
     } else {
@@ -38,7 +43,7 @@ export function freezeRankedFinish(admission: RankedDungeonAdmission, inputs: It
   const replay = JSON.stringify({ version: ruleset.replayVersion, versions: { rules: ruleset.rulesVersion,
     rng: ruleset.rngVersion, content: ruleset.contentVersion,
     ...(ruleset.id === pins.id && { mechanics: pins.mechanicsVersion, progression: pins.progressionVersion }) }, rulesetId: admission.rulesetId,
-  encounterPolicy: ruleset.encounterPolicy, runId: admission.runId, seed: admission.seed, inputs: groups } satisfies Omit<RankedDungeonReplay, 'inputs'> & { inputs: Group[] });
+  encounterPolicy: ruleset.encounterPolicy, runId: admission.runId, seed: admission.seed, ...(shopOpening && { shopOpening }), inputs: groups } satisfies Omit<RankedDungeonReplay, 'inputs'> & { inputs: Group[] });
   const at = Date.now();
   return utf8Bytes(replay) <= rankedInputLimits.bytes
     ? { at, status: 'pending', replay } : { at, status: 'rejected', reason: 'resourceLimit' };
