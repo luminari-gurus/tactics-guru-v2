@@ -1,9 +1,9 @@
 import { assert, expect, onTestFinished } from 'vitest';
 import { decodeProductionWorld } from '../../src/domain/rankedProductionSave';
-import type { rangerL4Pins, fighterL4Pins, mageRayPins, magePairPins, bashPins } from '../../src/domain/rankedDungeonProductionFeats';
+import type { rangerL4Pins, fighterL4Pins, mageRayPins, magePairPins, bashPins, cleavePins } from '../../src/domain/rankedDungeonProductionFeats';
 import { window } from './rankedEarned';
 import { isPlayableDungeonAdmission } from '../../src/domain/rankedDungeonAdmission';
-import { rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard, bashBoard } from '../../src/domain/rankedDungeonVersions';
+import { rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard, bashBoard, cleaveBoard } from '../../src/domain/rankedDungeonVersions';
 import { verifyProductionFeatFinish } from '../../src/server/leaderboard/productionFeatFinish';
 import { LeaderboardStore } from '../../src/server/leaderboard/store';
 import { rmSync } from 'node:fs';
@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 // Only explicit internal claims may see these fictional defeats.
-type LevelFourPins = typeof rangerL4Pins | typeof fighterL4Pins | typeof mageRayPins | typeof magePairPins | typeof bashPins;
+type LevelFourPins = typeof rangerL4Pins | typeof fighterL4Pins | typeof mageRayPins | typeof magePairPins | typeof bashPins | typeof cleavePins;
 
 export function settleLevelFour(pins: LevelFourPins, runId: string, replay: string) {
   return checkpointLevelFour(pins, runId, replay, onTestFinished)();
@@ -21,7 +21,7 @@ export function settleLevelFour(pins: LevelFourPins, runId: string, replay: stri
 // Long routes can run the two signed claims separately without skipping prefix verification.
 export function checkpointLevelFour(pins: LevelFourPins, runId: string, replay: string,
   registerCleanup: (close: () => void) => void) {
-  const board = [rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard, bashBoard].find(row => row.id === pins.id);
+  const board = [rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard, bashBoard, cleaveBoard].find(row => row.id === pins.id);
   assert(board);
   const dir = temporaryLeaderboardDirectory('ranked-l4-');
   const file = join(dir, 'fixture.sqlite');
@@ -51,7 +51,7 @@ export function checkpointLevelFour(pins: LevelFourPins, runId: string, replay: 
   return () => {
     const next = store.finishes.claimRuleset(pins.id, 6)!;
     const result = verifyProductionFeatFinish(next, key);
-    expect(result).toMatchObject({ status: 'verified', score: pins.id === bashBoard.id
+    expect(result).toMatchObject({ status: 'verified', score: pins.id === bashBoard.id || pins.id === cleaveBoard.id
       ? { floorsCleared: 4, battlesWon: 14 } : pins.id === mageRayBoard.id || pins.id === magePairBoard.id
       ? { floorsCleared: 2, battlesWon: 9 } : { floorsCleared: 1, battlesWon: 6 } });
     expect(store.finishes.complete(next, result, 7)).toBe(true);
