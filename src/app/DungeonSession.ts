@@ -22,7 +22,7 @@ import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
 import { isPlayableDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { playableDungeonRuleset, rankedShopRuleset } from '../domain/rankedDungeonVersions';
-import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
+import { digest as rankedDigest, type RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
 import { dungeonMaterialSourcesHere, settleDungeonMaterialPickup, type DungeonMaterialClaim } from '../domain/dungeon';
@@ -160,11 +160,15 @@ export class DungeonSession {
   }
 
   private profileVisit(state: DungeonState) {
-    const storage = this.storage;
-    if (!storage || !this.hasRankedShop) return null;
-    return this.ranked!.shopVisit(state, () => !this.disposed && this.started && !this.hasUnsavedProgress &&
+    const storage = this.storage, primary = this.expectedPrimary;
+    if (!storage || !this.hasRankedShop || typeof primary !== 'string') return null;
+    // A timer may queue its clock save behind this visit. The ranked digest
+    // ignores only activeMs, so the next gameplay write can carry that time.
+    const clockOnly = () => this.queuedSave?.snapshot === this.current && this.savedRevision === state.revision &&
+      rankedDigest(this.current) === rankedDigest(state);
+    return this.ranked!.shopVisit(state, () => !this.disposed && this.started && (!this.hasUnsavedProgress || clockOnly()) &&
       this.current.id === state.id && this.current.revision === state.revision &&
-      this.current.depth === state.depth && !this.expectedBackup && storage.matchesRankedPrimary(this.expectedPrimary));
+      this.current.depth === state.depth && !this.expectedBackup && this.expectedPrimary === primary && storage.matchesRankedPrimary(primary));
   }
 
   workshop() {
@@ -210,6 +214,7 @@ export class DungeonSession {
 
   private publishCraft(source: DungeonState, order: { state: DungeonState; recipe: StarterRecipe; recovered: boolean }): CraftResponse {
     this.current = order.state;
+    this.progressSaved = true;
     this.review = null;
     this.report(order.recovered ? 'Paid workshop item recovered.' : 'Workshop item saved.');
     return { ok: true, recipe: order.recipe, recovered: order.recovered,

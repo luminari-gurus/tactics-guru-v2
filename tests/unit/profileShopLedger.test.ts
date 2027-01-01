@@ -1,7 +1,7 @@
 import { rankedShopVisit, reconcileShopFinish } from '../../src/persistence/rankedShopClient';
 import { expect, it, assert, vi } from 'vitest';
 import { DungeonSession } from '../../src/app/DungeonSession';
-import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
+import { createDungeonStorage, DUNGEON_KEYS } from '../../src/persistence/dungeonStorage';
 import { RankedDungeonCapture, rankedOwnerPrefix } from '../../src/persistence/rankedDungeonCapture';
 import { once } from 'node:events';
 import { createLeaderboardApi } from '../../src/server/leaderboard/api';
@@ -310,18 +310,23 @@ it('reserves the sixth slot after a lost craft reply and finishes the exact paid
       setItem:(key:string,text:string)=>{entries.set(key,text);},removeItem:(key:string)=>{entries.delete(key);}};
     const saves=createDungeonStorage(()=>disk);
     const start=freshRankedDungeon(runId,279,rankedDungeonV6);
+    let elapsed = 0, queue = Promise.resolve();
+    let duringRead: (() => void) | undefined;
     const capture=()=>new RankedDungeonCapture({
       rankedOwner:admission.playerId, rankedNamespace:'fixture', canConnect:true,
       async retireRankedDungeon(){}, async rankedDungeonFinish(){throw Error('offline');},
       async rankedShop(_owner,_id,proposal){
-        if (!proposal) return shop.recover();
+        if (!proposal) {
+          duringRead?.();
+          return shop.recover();
+        }
         submitted = delayed.exchange(proposal);
         await started;
         throw Error('Disconnected during verification');
       },
     },()=>disk as Storage);
     assert(capture().begin(admission,start) && saves.save(start).ok);
-    const owner=new DungeonSession(start,saves,null,()=>0,task=>{void task();},capture());
+    const owner=new DungeonSession(start,saves,null,()=>elapsed,task=>{queue=queue.then(task);},capture());
     assert(owner.continue(owner.inspect()));
     await owner.flushPlaytime();
     const take=(index:number)=>owner.dispatch({...dungeonBoundary(owner.snapshot),type:'takeFromStash',gear:gear[index]});
@@ -353,10 +358,32 @@ it('reserves the sixth slot after a lost craft reply and finishes the exact paid
     expect(await owner.step({...owner.spatialBoundary,destination:70})).toBe(false);
     expect(owner.explorationStatus).toContain('Save recovery');
     clock.mockReturnValue(25);
+    owner.setPlaytimeActive(true);
+    const tick = () => {
+      elapsed += 5500;
+      owner.setPlaytimeActive(true); // clock save waits behind the history read
+    };
+    duringRead = tick;
     expect((await owner.recoverCraft())?.ok).toBe(true);
+    await owner.flushPlaytime();
+    expect(owner.hasUnsavedProgress).toBe(false);
+    expect(owner.snapshot.stats?.activeMs).toBe(5500);
+    duringRead = undefined;
     expect(await take(5)).toBe(false);
     expect(owner.snapshot.ownership.equipment).toHaveLength(6);
-    assert(await owner.step({...owner.spatialBoundary,destination:70}));
+    const primary = disk.getItem(DUNGEON_KEYS.primary)!;
+    duringRead = () => disk.setItem(DUNGEON_KEYS.primary, 'changed by another writer');
+    expect(await owner.step({...owner.spatialBoundary,destination:70})).toBe(false);
+    expect(disk.getItem(DUNGEON_KEYS.primary)).toBe('changed by another writer');
+    disk.setItem(DUNGEON_KEYS.primary,primary);
+    owner.setPlaytimeActive(true);
+    duringRead = tick;
+    expect(await owner.step({...owner.spatialBoundary,destination:70})).toBe(true);
+    await owner.flushPlaytime();
+    expect(owner.hasUnsavedProgress).toBe(false);
+    const durable = saves.inspect().primary;
+    assert(durable.status==='valid');
+    expect(durable.state.stats?.activeMs).toBe(11000);
     const journal=JSON.parse(entries.get(rankedOwnerPrefix('fixture',admission.playerId)+runId)!);
     const finish=freezeRankedFinish(admission,[
       ...journal.chunks.flatMap((chunk:{inputs:CapturedInput[]})=>chunk.inputs),
