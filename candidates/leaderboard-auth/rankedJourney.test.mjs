@@ -10,6 +10,7 @@ import { verifyProductionFeatFinish } from '../../src/server/leaderboard/product
 import { window } from '../../tests/helpers/rankedEarned.ts';
 import { publish } from '../leaderboard-d1/accountFixture.mjs';
 import { sevenReplay } from '../leaderboard-d1/sevenFixture.mjs';
+import { staging } from './releaseFixture.mjs';
 import { localWorker } from './localFixture.mjs';
 
 const origin = 'https://game.invalid';
@@ -50,9 +51,8 @@ test('cookie-issued seven-board result survives a signed checkpoint restart and 
   t.after(() => rm(d1Persist, { recursive: true, force: true }));
   const f = await localWorker(t, { d1Persist, entry: `
     import { cookieWorker } from './worker.mjs';
-    import jobs from '../leaderboard-d1/jobs.mjs';
-    export default { ...cookieWorker({ admissions: 'open',
-      generate: () => ({ runId: crypto.randomUUID(), seed: ${window.seed} }) }), queue: jobs.queue };
+    export default cookieWorker({ admissions: 'open',
+      generate: () => ({ runId: crypto.randomUUID(), seed: ${window.seed} }) });
   ` });
   const key = randomBytes(32);
   f.options.bindings.CHECKPOINT_KEY = key.toString('hex');
@@ -99,12 +99,10 @@ test('cookie-issued seven-board result survives a signed checkpoint restart and 
   const result = verifyProductionFeatFinish({ ...job, checkpoint: prefix.checkpoint }, key);
   assert.equal(result.status, 'verified');
 
-  f.options.queueProducers = { FINISH_QUEUE: 'local' };
-  f.options.queueConsumers = { local: { maxBatchSize: 1, maxBatchTimeout: 0 } };
-  f.options.bindings.PUBLIC_READS = true;
+  const messages = staging(f.options, origin, f.mailbox);
   await f.restart();
   assert.deepEqual(await account(f, owner, path, 'GET', 200), pending);
-  assert.deepEqual(await account(f, owner, path, 'POST', 202, replay), pending);
+  assert.equal((await (await f.mf.getWorker()).scheduled({ cron: '*/5 * * * *' })).outcome, 'ok');
   const deadline = Date.now() + 15000;
   let poll;
   do {
@@ -121,6 +119,7 @@ test('cookie-issued seven-board result survives a signed checkpoint restart and 
   assert.equal(logout.status, 200);
   await account(f, owner, path, 'GET', 401);
   const returning = await login(f, email);
+  assert.equal(messages.length, 1);
   assert.equal(returning[expected], owner[expected]);
   assert.deepEqual(await account(f, returning, path, 'GET', 200), poll);
   const restored = f.game;

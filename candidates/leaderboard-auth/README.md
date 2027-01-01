@@ -2,9 +2,9 @@
 
 The [local Worker](worker.mjs) now uses Better Auth cookies for the existing
 [D1 account routes](../leaderboard-d1/accountWorker.mjs). Both auth and game
-account paths are disabled unless `LOCAL_ACCOUNTS` is exactly true and both
+account paths in fixture mode are disabled unless `LOCAL_ACCOUNTS` is exactly true and both
 databases, the temporary secret and fictional email sink are present.
-The public standings handler keeps its own flag. Enrollment stays closed.
+The public standings handler keeps its own flag. Enrollment defaults closed.
 
 ## Reproduce
 
@@ -127,7 +127,7 @@ Worker](worker.mjs) with Better Auth, cookie account routes and public
 standings. It checks closed routes and records hashes of the auth lock,
 the compiled Better Auth schema and all ten game SQL migrations. It
 applies no schema and delivery remains disabled. The [opt-in browser
-entry](browser.ts) and queue processing remain separate from this package.
+entry](browser.ts) remains separate. The Worker now includes queue and scheduled processing.
 
 ## Hosting and client decision
 
@@ -172,8 +172,7 @@ From this directory with the auth dependencies above and the
 "$MF_ROOT/node_modules/.bin/tsx" --test rankedJourney.test.mjs
 ```
 
-Only this test constructs an issuing cookie Worker, fixes the recording seed,
-publishes the seven-choice board locally and attaches the existing jobs queue.
+The test fixes the recording seed and publishes the seven-choice board locally.
 The default export keeps enrollment closed. The test passes the requesting
 client's cookie explicitly through Miniflare. A separate disposable installation
 uses the same fictional address. Its cookie and stale owner cannot select the
@@ -182,8 +181,7 @@ fresh profile. Neither installation reads browser storage or a legacy database.
 The [recording](../leaderboard-d1/sevenFixture.mjs) earns four choices, reloads
 in combat and continues to defeat. After a missed send, a manual delivery
 commits a signed checkpoint but cannot enqueue its successor. A new Miniflare
-instance reopens both D1 databases with the same fixture keys. Retrying the
-finish drives a local queue consumer. Polling, duplicate delivery and relogin
+instance reopens both D1 databases with the same fixture keys. A scheduled sweep drives the local queue consumer. Polling, duplicate delivery and relogin
 leave one issuing player's result matching Node and one public standing.
 
 **Inventory remains a separate cutover gate.** The seven-choice Node verifier

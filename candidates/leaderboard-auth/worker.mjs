@@ -4,9 +4,8 @@ import { accountRoutes } from '../leaderboard-d1/accountWorker.mjs';
 import { revoke, validSession } from '../leaderboard-d1/identity.mjs';
 import { finishLogout, logoutJob, recoverLogouts } from './logout.mjs';
 import standings from '../leaderboard-d1/worker.mjs';
-
-const origin = 'https://game.invalid';
-const callback = origin + '/?account=verify';
+import jobs from '../leaderboard-d1/jobs.mjs';
+import { deliver, health, release } from './release.mjs';
 const base = '/api/auth';
 const issue = base + '/sign-in/magic-link';
 const verify = base + '/magic-link/verify';
@@ -16,7 +15,7 @@ const deny = status => new Response(null, { status });
 const accounts = '/leaderboard/account/';
 
 // Installation namespace for the game identity digest. No provider lookup or email linking.
-async function gameSession(auth, headers) {
+async function gameSession(auth, headers, origin) {
   const value = await auth.api.getSession({ headers });
   if (!value?.user.emailVerified || value.session.userId !== value.user.id) return;
   // A stale form may outlive a cookie change in another tab. This can only deny access.
@@ -32,17 +31,38 @@ function enabled(env) {
   return env.LOCAL_ACCOUNTS === true && env.DB && env.AUTH_DB && env.MAIL_SINK && env.FIXTURE_SECRET;
 }
 
-// Only the offline journey constructs an issuing handler. No request or binding selects it.
+// The default fixture stays closed. Only test construction supplies a recording seed.
 export const cookieWorker = ({ admissions = 'closed', generate } = {}) => ({
-  async scheduled(_event, env) {
-    if (enabled(env)) await recoverLogouts(env);
+  async queue(batch, env) {
+    if (!release(env) && !(env.RELEASE_ENV === undefined && enabled(env) && /^[0-9a-f]{64}$/.test(env.CHECKPOINT_KEY)))
+      throw Error('Finish consumer unavailable');
+    await jobs.queue(batch, env);
+  },
+  async scheduled(event, env) {
+    if (env.RELEASE_ENV === undefined) {
+      if (enabled(env)) await recoverLogouts(env);
+      return;
+    }
+    if (!release(env)) throw Error('Scheduled services unavailable');
+    const results = await Promise.allSettled([recoverLogouts(env), jobs.scheduled(event, env)]);
+    if (results.some(r => r.status === 'rejected')) throw Error('Scheduled recovery failed');
   },
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
+    const deployed = env.RELEASE_ENV !== undefined;
+    const origin = deployed ? env.APP_ORIGIN : 'https://game.invalid';
+    const callback = origin + '/?account=verify';
+    if (deployed) {
+      if (url.origin !== origin || (request.headers.has('Origin') && request.headers.get('Origin') !== origin))
+        return deny(403);
+      if (path === '/leaderboard/healthz' && !url.search) return health(request, env);
+      if (!release(env)) return deny(503);
+      env = { ...env, ORIGINS: [origin] };
+    }
     const game = path.startsWith(accounts);
     if (!game && !path.startsWith(base + '/')) return standings.fetch(request, env);
-    if (!enabled(env)) return deny(404);
+    if (!deployed && !enabled(env)) return deny(404);
     if (!game && !routes.has(path)) return deny(404);
     if (url.origin !== origin || (!game && request.method !== routes.get(path))) return deny(403);
     const from = request.headers.get('Origin');
@@ -54,17 +74,18 @@ export const cookieWorker = ({ admissions = 'closed', generate } = {}) => ({
     if (path === issue) {
       if (request.headers.get('Content-Type') !== 'application/json') return deny(415);
       const input = await request.clone().json().catch(() => null);
-      if (typeof input?.email !== 'string' || !input.email.endsWith('@example.invalid') ||
+      if (typeof input?.email !== 'string' || (!deployed && !input.email.endsWith('@example.invalid')) ||
           input.callbackURL !== callback || Object.keys(input).length !== 2) return deny(400);
     }
     const auth = betterAuth({
-      baseURL: origin, secret: env.FIXTURE_SECRET, database: env.AUTH_DB,
+      baseURL: origin, secret: deployed ? env.AUTH_SECRET : env.FIXTURE_SECRET, database: env.AUTH_DB,
       trustedOrigins: [origin], telemetry: { enabled: false },
       advanced: { database: { generateId: 'uuid' }, ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] } },
-      session: { expiresIn: env.FIXTURE_TTL ?? 3600, disableSessionRefresh: true },
+      session: { expiresIn: deployed ? 3600 : env.FIXTURE_TTL ?? 3600, disableSessionRefresh: true },
       plugins: [magicLink({
-        storeToken: 'hashed', expiresIn: env.FIXTURE_LINK_TTL ?? 300,
+        storeToken: 'hashed', expiresIn: deployed ? 300 : env.FIXTURE_LINK_TTL ?? 300,
         async sendMagicLink({ email, url }) {
+          if (deployed) return deliver(env, email, url);
           const result = await env.MAIL_SINK.fetch('https://mail.invalid/', {
             method: 'POST', body: JSON.stringify({ email, url }),
           });
@@ -75,10 +96,11 @@ export const cookieWorker = ({ admissions = 'closed', generate } = {}) => ({
     if (game || path === base + '/sign-out') {
       // Resolve once. The write and its cleanup must address the same session.
       let current;
-      const resolve = () => current ??= gameSession(auth, request.headers);
+      const resolve = () => current ??= gameSession(auth, request.headers, origin);
       const signOut = () => auth.api.signOut({ headers: request.headers, asResponse: true });
       if (game) {
-        const handler = accountRoutes(resolve, 'Cookie', { logoutJob, admissions, generate });
+        const handler = accountRoutes(resolve, 'Cookie', { logoutJob, generate,
+          admissions: deployed ? (env.RANKED_ADMISSIONS === 'open' ? 'seven' : 'closed') : admissions });
         const response = await handler.fetch(request, { ...env, ORIGINS: [origin] });
         if (request.method !== 'DELETE' || response.status !== 204) return response;
         return finishLogout(env, await resolve(), signOut, response);
@@ -105,4 +127,5 @@ export const cookieWorker = ({ admissions = 'closed', generate } = {}) => ({
   },
 });
 
+// d1-release: fetch queue scheduled health-v1
 export default cookieWorker();
