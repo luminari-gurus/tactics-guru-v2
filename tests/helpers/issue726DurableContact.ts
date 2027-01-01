@@ -1,3 +1,5 @@
+import { commitClassFeatChoice } from '../../src/domain/classFeatChoice';
+import { classFeatL10PlaytestOffers } from '../../src/domain/classFeatL10PlaytestPolicy';
 import { dungeonContent } from '../../src/content/dungeon';
 import { HERO_PROGRESSION } from '../../src/content/progression';
 import { awardClassFeatXp } from '../../src/domain/classFeatProgression';
@@ -24,8 +26,12 @@ const owners=new WeakSet<Ready>();
  * steps. Staging these bytes is not a new durable overworld move writer. */
 export function planFixtureReadyApproach(runId:string,seed:number,steps:readonly number[]):Ready|null {
   const fresh=planFreshReady(runId,seed);
-  const read=fresh && decodeClassFeatL10PlaytestSave(fresh.text);
-  if (!read || steps.length>128) return null;
+  return fresh && planFixtureApproachFrom(fresh,steps);
+}
+
+export function planFixtureApproachFrom(origin:Ready,steps:readonly number[]):Ready|null {
+  const read=decodeClassFeatL10PlaytestSave(origin.text);
+  if (!read || read.world.phase!=='ready' || origin.revision!==read.world.revision || steps.length>128) return null;
   const {party,pins}=read;
   let world=read.world;
   for(const destination of steps) {
@@ -33,7 +39,7 @@ export function planFixtureReadyApproach(runId:string,seed:number,steps:readonly
     if (!step.ok || step.kind!=='walk') return null;
     world={...world,...step.patch,revision:world.revision+1};
   }
-  const context={mode:pins.policy.mode,policy:pins.policy.progression,runId,revision:0,party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const context={mode:pins.policy.mode,policy:pins.policy.progression,runId:world.id,revision:origin.revision,party:party.map(({heroId,xp})=>({heroId,xp}))};
   const choices=decodeClassFeatSave(read.featText,context);
   if (!choices.ok) return null;
   const encoded=encodeClassFeatSave(choices.ledgers,{...context,revision:world.revision});
@@ -323,3 +329,55 @@ async function inspectDisposableTerminal(runId:string,expected:ActiveBoundary,ph
 
 export const inspectDisposableVictory=(runId:string,expected:ActiveBoundary)=>inspectDisposableTerminal(runId,expected,'ready');
 export const inspectDisposableDefeat=(runId:string,expected:ActiveBoundary)=>inspectDisposableTerminal(runId,expected,'defeat');
+
+
+/** The caller holds both writer locks through the choice and readback.
+ * The isolated witness can only replace the exact reviewed ready bytes. */
+export async function planFixtureChoice(reviewed:Ready, request:unknown) {
+  const save=decodeClassFeatL10PlaytestSave(reviewed.text);
+  if (!save || save.world.phase!=='ready' || save.world.revision!==reviewed.revision) return null;
+  const {world,party,pins,featText}=save;
+  const context={mode:pins.policy.mode,policy:pins.policy.progression,runId:world.id,revision:world.revision,
+    party:party.map(({heroId,xp})=>({heroId,xp}))};
+  const read=decodeClassFeatSave(featText,context);
+  if (!read.ok) return null;
+  const checkpoint=hashCanonical(reviewed.text);
+  let next:Ready|null=null;
+  const result=await commitClassFeatChoice({
+    read:async()=>({context,checkpoint,featText,phase:'ready',hasActiveBattle:false}),
+    admitOption:(_,hero,id)=>{
+      const ledger=read.ledgers.find(row=>row.heroId===hero);
+      const view=ledger && classFeatL10PlaytestOffers(pins.policy,ledger);
+      return view?.offer?.options.some(option=>option.id===id) ? 'admitted':'inactive';
+    },
+    compareAndSwap:async(expected,patch)=>{
+      if (expected!==checkpoint || patch.revision!==world.revision+1) return 'stale';
+      const text=encodeClassFeatL10PlaytestSave({...save,world:{...world,revision:patch.revision},featText:patch.featText});
+      if (!text) return 'failed';
+      next={text,revision:patch.revision};
+      return 'committed';
+    },
+  },request);
+  return result.ok ? next as Ready|null:null;
+}
+
+export async function confirmDisposableChoice(expected:ActiveBoundary,request:unknown) {
+  if (!onDisposablePage()) return 'closed';
+  const {revision,digest}=expected;
+  const intent=structuredClone(request);
+  return new Promise<string>(resolve=>{
+    serializeBrowserDungeonWrite(async()=>{
+      let attempted=false;
+      try {
+        const storage=window.localStorage,text=storage.getItem(DUNGEON_KEYS.primary);
+        if (!text || !onlyPrimary(storage,text) || hashCanonical(text)!==digest) return resolve('stale');
+        const next=await planFixtureChoice({text,revision},intent);
+        if (!next) return resolve('invalid');
+        if (!onlyPrimary(storage,text)) return resolve('stale');
+        attempted=true;
+        storage.setItem(DUNGEON_KEYS.primary,next.text);
+        resolve(onlyPrimary(storage,next.text)?'committed':'uncertain');
+      } catch { resolve(attempted?'uncertain':'unavailable'); }
+    },()=>resolve('unavailable'),{waitForPrimary:false});
+  });
+}

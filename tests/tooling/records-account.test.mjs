@@ -719,6 +719,7 @@ test('production Records account through an HTTPS provider fixture', { timeout: 
     async function login(page, email, touch) {
       await openRecords(page, touch);
       await openGlobal(page, touch);
+      await expect(account(page)).toContainText('undelivered workshop item');
       await send(page, email, touch);
       await expect(account(page).getByRole('status')).toContainText('Check your email.');
       const signedIn = profileRequest(page);

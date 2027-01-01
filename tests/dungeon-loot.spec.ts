@@ -439,3 +439,48 @@ test('workshop: walk, cancel, craft a Rare charm and reload without a second deb
     {instanceId:'forge:craft:0',itemId:'item:warding_charm',rarity:'rare'},
   ]);
 });
+
+test('workshop: reopening retries a failed delivery without another order', async ({page}) => {
+  const state = {...withMaterials(freshLocalDungeon('forge',279)), gearRarity:DUNGEON_GEAR_RARITY,
+    shops:MATERIAL_SHOP, workshops:WORKSHOPS} as const;
+  const save = encodeDungeon(atCell(state,69));
+  if (!save.ok) throw Error(save.reason);
+  const inventory = encodeAccountInventory({materials:[
+    {materialId:'material:arcane-dust',quantity:2},{materialId:'material:leather-scrap',quantity:4}],dungeons:[]})!;
+  await page.goto('./');
+  await page.evaluate(({primary,key,text,inventory})=>{
+    localStorage.setItem(primary,text);
+    localStorage.setItem(key,inventory);
+  },{primary:DUNGEON_KEYS.primary,key:ACCOUNT_INVENTORY_KEYS.primary,text:save.text,inventory});
+  await page.getByRole('button',{name:'New Game',exact:true}).click();
+  await expect(page.getByRole('dialog')).toContainText('undelivered workshop item');
+  await page.goto('./?game=dungeon');
+  await expectDungeonResumed(page);
+  const launch = page.getByRole('button',{name:'Craft at workshop'});
+  await launch.click();
+  await page.getByRole('button',{name:'Warding Charm',exact:true}).click();
+  await page.evaluate(primary=>{
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key,value) {
+      if (key===primary && JSON.parse(value).payload.crafts) {
+        Storage.prototype.setItem = write;
+        throw Error('Interrupted delivery');
+      }
+      write.call(this,key,value);
+    };
+  },DUNGEON_KEYS.primary);
+  const dialog = page.getByRole('dialog',{name:'Workshop'});
+  await dialog.getByRole('button',{name:'Confirm craft'}).click();
+  await expect(dialog).toContainText('Could not confirm delivery');
+  const balance=()=>page.evaluate(key=>localStorage.getItem(key),ACCOUNT_INVENTORY_KEYS.primary);
+  const paid=await balance();
+  expect(JSON.parse(paid!).inventory.materials).toEqual([]);
+  await dialog.getByRole('button',{name:'Close'}).click();
+  await launch.click();
+  await expect(dialog).toContainText('Recovered your paid order');
+  expect(await balance()).toBe(paid);
+  await page.reload();
+  await expectDungeonResumed(page);
+  expect((await dungeonSnapshot(page)).ownership.equipment.map(piece=>piece.instanceId)).toEqual(['forge:craft:0']);
+  expect(await balance()).toBe(paid);
+});

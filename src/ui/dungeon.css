@@ -247,16 +247,21 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
 #dungeon-map .explore-wall {
   --tile-edge: inset 0 2px rgb(255 255 255 / 16%), inset 0 -2px rgb(0 0 0 / 36%);
 }
-#dungeon-map .explore-remembered { position: relative; isolation: isolate; }
+/* Keep the same overlay on revealed tiles as the party and sight boundary
+   move. Creating and removing positioned children repaints the whole grid in WebKit. */
+#dungeon-map [data-terrain] { position: relative; isolation: isolate; }
 #dungeon-map[data-art=simple] .explore-remembered.explore-open { background-color: #62594d; }
 #dungeon-map[data-art=simple] .explore-remembered.explore-wall { background-color: #27231e; }
-#dungeon-map .explore-remembered::before {
+#dungeon-map [data-terrain]::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: repeating-linear-gradient(135deg, #211e1b40 0 3px, #211e1bbc 3px 4px);
+  background: var(--tile-mark, none);
+}
+#dungeon-map .explore-remembered {
+  --tile-mark: repeating-linear-gradient(135deg, #211e1b40 0 3px, #211e1bbc 3px 4px);
 }
 #dungeon-map [data-player] {
   position: relative;
@@ -267,8 +272,8 @@ body:has(#dungeon-screen:not([hidden])) #battle-heading { display: none; }
   outline-offset: -2px;
 }
 #dungeon-map [data-player]::before {
-  content: "";
-  position: absolute;
+  inset: auto;
+  z-index: auto;
   width: 75%;
   height: 52%;
   right: -4%;

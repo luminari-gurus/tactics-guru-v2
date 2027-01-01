@@ -10,7 +10,7 @@ import { createProfileShopStore, installProfileShopLedger, pinShopOpening, profi
 import { encodeAccountInventory } from '../../src/domain/accountInventory';
 import { ProfileInventories, storedInventory } from '../../src/server/leaderboard/profileInventories';
 import { rankedDungeonV4, rankedDungeonV5, rankedDungeonV6 } from '../../src/domain/rankedDungeonVersions';
-import { freshRankedDungeon, stepDungeon } from '../../src/domain/dungeon';
+import { dungeonBoundary, dungeonItem, freshRankedDungeon, stepDungeon } from '../../src/domain/dungeon';
 import { planRankedPickup, type RankedTrade } from '../../src/domain/rankedShop';
 import { freezeRankedFinish, rankedShopRequest, type CapturedInput } from '../../src/persistence/rankedFinishOutbox';
 import { verifyRankedDungeonReplay } from '../../src/domain/rankedDungeonReplay';
@@ -20,6 +20,7 @@ const session = { issuer: 'https://issuer.invalid/auth/v1', subject: 'one', sess
 const sale: RankedTrade = { type: 'trade', quote: { side: 'sell', materialId: 'material:arcane-dust', revision: 11, owned: 2 } };
 const walk = { type: 'walk', destination: 62 } as const;
 const now = () => 25;
+const borrowed = {instanceId:'z-prior:reward:1',itemId:'item:aiming_charm',rarity:'epic'} as const;
 
 function setup(path: string, ruleset: typeof rankedDungeonV4 | typeof rankedDungeonV5 | typeof rankedDungeonV6 = rankedDungeonV4, seed = 7) {
   const store = new LeaderboardStore(path);
@@ -31,6 +32,7 @@ function setup(path: string, ruleset: typeof rankedDungeonV4 | typeof rankedDung
   try {
     installProfileShopLedger(db);
     const envelope = encodeAccountInventory({ dungeons: [], wallet: { silver: 8, revision: 11 },
+      ...(ruleset === rankedDungeonV6 && {gear: [borrowed]}),
       materials: [{ materialId: 'material:arcane-dust', quantity: 2 },
         ...(ruleset===rankedDungeonV6 ? [{ materialId: 'material:leather-scrap' as const, quantity: 4 }] : [])] });
     db.prepare('INSERT INTO profile_inventories VALUES (?, ?)').run(owner, envelope);
@@ -234,16 +236,20 @@ it('commits the verified Rare charm and debit in the same transaction as its rep
     const shop=profileShopLedger(db,session,runId,now), {admission:issued}=shop.recover()!;
     const before=storedInventory(db,issued.playerId);
     const step={type:'walk',destination:69} as const, order={type:'craft',recipeId:'recipe:warding-charm'} as const;
-    const request=rankedShopRequest(issued,[step],order)!;
+    // Inventory is sorted on admission. Existing gear can sort after the new craft.
+    const take = {type:'item',choice:{type:'takeFromStash',gear:borrowed}} as const;
+    const request=rankedShopRequest(issued,[take,step],order)!;
     expect(shop.acceptsFinish(request)).toBe(false);
     db.exec("CREATE TRIGGER interrupt BEFORE UPDATE ON ranked_shop_journals BEGIN SELECT RAISE(ABORT, 'interrupted'); END");
     expect((await shop.exchange(request)).ok).toBe(false);
     expect(storedInventory(db,issued.playerId)).toEqual(before);
     db.exec('DROP TRIGGER interrupt');
-    const stepped=stepDungeon(freshRankedDungeon(runId,279,rankedDungeonV6),{id:runId,depth:1,revision:0,destination:69});
+    const start = freshRankedDungeon(runId,279,rankedDungeonV6);
+    const equipped = dungeonItem(start,{...dungeonBoundary(start),...take.choice}); assert(equipped.ok);
+    const stepped=stepDungeon(equipped.state,{id:runId,depth:1,revision:1,destination:69});
     assert(stepped.ok);
     const transport=async (_owner:string,_id:string,text?:string)=>text ? shop.exchange(text) : shop.recover();
-    const visit=rankedShopVisit(issued,[step],transport,()=>true);
+    const visit=rankedShopVisit(issued,[take,step],transport,()=>true);
     const result=await visit.craft(stepped.state,order.recipeId);
     assert(result && !result.recovered);
     expect(result.state.crafts).toEqual([order.recipeId]);
@@ -252,15 +258,15 @@ it('commits the verified Rare charm and debit in the same transaction as its rep
     db.close();
     db=new DatabaseSync(path);
     const resumed=profileShopLedger(db,session,runId,now);
-    expect(resumed.recover()).toMatchObject({commands:[step,order],balance:{materials:[]}});
+    expect(resumed.recover()).toMatchObject({commands:[take,step,order],balance:{materials:[]}});
     expect((await resumed.exchange(request)).ok).toBe(false);
     expect(storedInventory(db,issued.playerId)).toEqual({...before,materials:[],
-      gear:[{instanceId:runId+':craft:0',itemId:'item:warding_charm',rarity:'rare'}]});
+      gear:[borrowed,{instanceId:runId+':craft:0',itemId:'item:warding_charm',rarity:'rare'}]});
     const history=resumed.recover();
     expect(history?.admission.shopOpening).toEqual(issued.shopOpening);
     // The local log holds only movement and combat. The accepted craft must
     // split the two walks at exactly the right place when freezing a finish.
-    const finish=freezeRankedFinish(issued,[step,
+    const finish=freezeRankedFinish(issued,[take,step,
       ...[70,71,91,92,93,94,114,115,135].map(destination=>({type:'walk' as const,destination})),
       ...[2,1,3,2,1,3,2,1,3,2,1,1,1].map(unitId=>({type:'combat' as const,decision:{type:'endTurn' as const,unitId}}))]);
     assert(finish.status==='pending' && finish.replay);

@@ -217,10 +217,21 @@ test('battle confirmations cover keyboard and touch activation', () => {
 test('keyboard focus and shortcuts run on desktop while the touch target checks cover every profile', () => {
   for (const [stage, desktop] of [['chromium', 'desktop'], ['webkit-exploration', 'desktop-webkit']]) {
     const { tests, projects } = after.selections[stage];
-    const keyboard = tests.filter(row => row.tags.includes('@desktop-keyboard'));
-    assert.deepEqual(keyboard.map(row => [row.project, row.title]).sort(), [
-      [desktop, 'compass keeps keyboard focus when movement disables the activated direction'],
-      [desktop, 'map shortcuts work on entry and outside the map without taking over other controls'],
+    const tag = '@desktop-keyboard';
+    for (const row of tests.filter(row => row.tags.includes(tag))) assert.equal(row.project, desktop, row.title);
+    const checkFamily = (file, titles) => {
+      const rows = tests.filter(row => row.file === file && titles.includes(row.title));
+      assert.deepEqual(rows.map(row => [row.title, row.project, row.tags.includes(tag)]).sort(),
+        titles.map(title => [title, desktop, true]).sort());
+    };
+    checkFamily('dungeon-exploration.spec.ts', [
+      'compass keeps keyboard focus when movement disables the activated direction',
+      'map shortcuts work on entry and outside the map without taking over other controls',
+    ]);
+    checkFamily('dungeon.spec.ts', [
+      ...['graveyard', 'underdeep-caverns', 'quarry', 'grassland', 'storm-coast', 'wetlands',
+        'shattered-citadel', 'desert', 'winter-tundra', 'ember-wastes', 'forest'].map(region => `Regional horizon · ${region}`),
+      'the selected rail action stays marked in a light high-contrast theme',
     ]);
     const touchTargets = tests.filter(row => row.title === 'map-edge direction controls, focus, touch targets and unavailable states');
     assert.deepEqual(touchTargets.map(row => row.project).sort(), projects.map(project => project.name).sort());
