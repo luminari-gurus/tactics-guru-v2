@@ -13,7 +13,7 @@ import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { rankDungeonResults } from '../../src/domain/rankedDungeon.ts';
 import { dungeonStandingsLimit, recentRankedFinishesLimit } from '../../src/domain/rankedDungeonStandings.ts';
-import { rankedDungeonV1, rankedDungeonV2, rankedDungeonV3 } from '../../src/domain/rankedDungeonVersions.ts';
+import { rankedDungeonV1, rankedDungeonV2, rankedDungeonV3, rankedDungeonV5, rankedDungeonV6 } from '../../src/domain/rankedDungeonVersions.ts';
 import { playerFeatPins } from '../../src/domain/rankedDungeonProductionFeats.ts';
 import { leaderboardMigrations } from '../../src/server/leaderboard/migrations.ts';
 import { LeaderboardStore } from '../../src/server/leaderboard/store.ts';
@@ -1275,11 +1275,12 @@ test('retirement and evidence expiry discard pending work, including claimed rev
   } finally { files.close(sql); }
 });
 
-test('only explicit private staging can issue a profile board and it cannot displace the public season', async t => {
+for (const boardId of [rankedDungeonV5.id, rankedDungeonV6.id])
+test('only explicit private staging can issue ' + boardId + ' and it cannot displace the public season', async t => {
   const files = await temporary(t);
   const file = join(files.directory, 'private.sqlite');
   const env = { LEADERBOARD_DB_PATH: file, LEADERBOARD_MODE: 'staging', LEADERBOARD_PROFILE_SHOPS: 'on',
-    LEADERBOARD_BOARD_RULESET: 'ranked-dungeon-v5', LEADERBOARD_BOARD_OPENS_AT: '2026-06-01T00:00:00Z',
+    LEADERBOARD_BOARD_RULESET: boardId, LEADERBOARD_BOARD_OPENS_AT: '2026-06-01T00:00:00Z',
     LEADERBOARD_BOARD_CLOSES_AT: '2026-06-02T00:00:00Z', LEADERBOARD_BOARD_FINISH_BY: '2026-06-03T00:00:00Z' };
   const configure = overrides => command(process.execPath, [entry, 'migrate'], { env: { ...env, ...overrides } });
   await assert.rejects(configure({ LEADERBOARD_MODE: 'production' }), /explicit staging/);
