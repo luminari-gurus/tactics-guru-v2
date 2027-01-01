@@ -11,33 +11,7 @@ import { window } from '../../tests/helpers/rankedEarned.ts';
 import { publish } from '../leaderboard-d1/accountFixture.mjs';
 import { sevenReplay } from '../leaderboard-d1/sevenFixture.mjs';
 import { localWorker } from './localFixture.mjs';
-
-const origin = 'https://game.invalid';
-const callbackURL = origin + '/?account=verify';
-const headers = { Origin: origin, 'Content-Type': 'application/json' };
-
-async function login(f, email) {
-  const response = await f.mf.dispatchFetch(origin + '/api/auth/sign-in/magic-link', {
-    method: 'POST', headers, body: JSON.stringify({ email, callbackURL }),
-  });
-  assert.equal(response.status, 200);
-  const mail = f.mailbox.shift();
-  assert.equal(mail.email, email);
-  const link = await f.mf.dispatchFetch(mail.url, { redirect: 'manual' });
-  assert.equal(link.headers.get('Location'), callbackURL);
-  const cookie = link.headers.get('Set-Cookie').split(';')[0];
-  const session = await (await f.mf.dispatchFetch(origin + '/api/auth/get-session', { headers: { cookie } })).json();
-  assert.equal(session.user.emailVerified, true);
-  return { cookie, 'X-Expected-Auth-User': session.user.id };
-}
-
-async function account(f, auth, path, method, status, body) {
-  const response = await f.mf.dispatchFetch(origin + '/leaderboard/account/' + path, {
-    method, headers: { ...headers, ...auth }, body,
-  });
-  assert.equal(response.status, status, method + ' ' + path);
-  return response.json();
-}
+import { account, headers, login, origin } from './cookieFixture.mjs';
 
 test('cookie-issued seven-board result survives a signed checkpoint restart and duplicate delivery', async t => {
   const email = 'finch@example.invalid';
