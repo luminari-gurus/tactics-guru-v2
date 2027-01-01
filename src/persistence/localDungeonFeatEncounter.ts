@@ -167,8 +167,8 @@ export function openLocalDungeonFeatL10EarnTestEncounter(storage: LocalFeatStora
 export function mountLocalDungeonFeatTestParty(view:LocalDungeonFeatPartyView,storage:LocalFeatStorage,
   expected:LocalDungeonFeatScope,granted?:LocalFeatTestGrant) {
   const scope=Object.freeze({...expected});
-  return mountTestPartyView(view,storage,scope,granted,undefined,(checkpoint,destinations,previewGrant)=>
-    openLocalDungeonFeatTestEncounter(storage,scope,checkpoint,destinations,previewGrant));
+  return mountTestPartyView(view,storage,scope,granted,undefined,(checkpoint,destinations,previewGrant,onCommitted)=>
+    openEncounter(storage,scope,checkpoint,destinations,defaultWitness,previewGrant,onCommitted));
 }
 
 /**

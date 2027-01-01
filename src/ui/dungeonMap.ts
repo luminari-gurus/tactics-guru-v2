@@ -103,6 +103,7 @@ export class DungeonMap {
   private readonly lootHere = document.createElement('p');
   private readonly lootStatus = document.createElement('p');
   private readonly feedback = document.createElement('p');
+  private feedbackTimer?: number;
   private readonly controls: { button: HTMLButtonElement; name: string; dx: number; dy: number }[] = [];
   private readonly cells: HTMLSpanElement[] = [];
   private readonly terrainCells = new Set<HTMLElement>();
@@ -174,12 +175,12 @@ export class DungeonMap {
       if(!this.live||!this.state||!this.map||this.locked()||document.hidden||!(e.target instanceof Element))return;
       const cell=e.target.closest<HTMLElement>('[data-cell]');
       if(!cell) {
-        if (this.grid.classList.contains('sparse-floor')) this.feedback.textContent='Choose an adjacent cell or use the direction controls.';
+        if (this.grid.classList.contains('sparse-floor')) this.announce('Choose an adjacent cell or use the direction controls.');
         return;
       }
       const destination=Number(cell.dataset.cell),floor=currentFloor(this.state);
       if(neighbors(floor.position,this.map.width,this.map.height).includes(destination))this.requestStep(this.state, this.map.width, destination, this.grid);
-      else this.feedback.textContent='Choose an adjacent cell or use the direction controls.';
+      else this.announce('Choose an adjacent cell or use the direction controls.');
     },{signal});
     this.feedback.id='dungeon-map-feedback';this.feedback.setAttribute('role','status');
     const directions=this.directions;directions.className='dungeon-directions';directions.setAttribute('role','group');directions.setAttribute('aria-label','Move player');
@@ -231,7 +232,7 @@ export class DungeonMap {
       if (!e.repeat) this.step(delta);
     },{signal});
   }
-  dispose() { this.live = false; this.abort.abort(); this.resize.disconnect(); cancelAnimationFrame(this.layoutFrame); }
+  dispose() { this.live = false; clearTimeout(this.feedbackTimer); this.abort.abort(); this.resize.disconnect(); cancelAnimationFrame(this.layoutFrame); }
   private rankedShop = false;
   render(state: DungeonState, map: GeneratedMap, lootStatus: string, rankedShop = false) {
     this.rankedShop = rankedShop;
@@ -239,7 +240,7 @@ export class DungeonMap {
     const refit = !this.state || this.map !== map || this.state.phase !== state.phase || this.layoutParent !== this.root.parentElement;
     this.layoutParent = this.root.parentElement;
     if (this.lootStatus.textContent !== lootStatus) this.lootStatus.textContent = lootStatus;
-    this.state = state; this.map = map; this.draw(); this.scheduleLayout(moved, refit);
+    this.state = state; this.map = map; this.draw(moved && !refit); this.scheduleLayout(moved, refit);
   }
   /** Establish the map height after the surrounding HUD mounts, before controls can take focus. */
   fitPendingViewport() {
@@ -358,7 +359,7 @@ export class DungeonMap {
     const label = `Floor ${this.state.depth} map. Player row ${Math.floor(position / width) + 1}, column ${position % width + 1}. ${keys} move one cell.`;
     if (this.grid.getAttribute('aria-label') !== label) this.grid.setAttribute('aria-label', label);
   }
-  private draw() {
+  private draw(stepping: boolean) {
     if (!this.live || !this.state || !this.map) return;
     const active = document.activeElement;
     const focused = active instanceof HTMLElement && (this.root.contains(active) || this.controlsRoot.contains(active)) ? active : null;
@@ -549,7 +550,7 @@ export class DungeonMap {
     }
     list.hidden = !labels.length;
     // Movement only treats newly changed terrain. Style changes and image completion repaint remembered and visible terrain.
-    this.paintArt(artDirty);
+    this.paintArt(artDirty, stepping);
     if(focused&&document.activeElement!==focused&&focused.isConnected)focused.focus({preventScroll:true});
   }
   private createCell(index: number): HTMLSpanElement {
@@ -559,7 +560,7 @@ export class DungeonMap {
     return cell;
   }
   /** Image completion changes pixels only; never detach active input or scroll targets. */
-  private paintArt(cells: Iterable<HTMLElement> = this.terrainCells) {
+  private paintArt(cells: Iterable<HTMLElement> = this.terrainCells, stepping = false) {
     if (!this.live || !this.state) return;
     for (const cell of cells) {
       const art = this.treatment(cell.dataset.terrain as Terrain, this.art);
@@ -570,6 +571,16 @@ export class DungeonMap {
     if(this.grid.dataset.art!==this.art)this.grid.dataset.art=this.art;
     const f = currentFloor(this.state);
     const feedback=`Player cell ${f.position} · In sight ${this.visual?.sight.size ?? 0} · Discovered ${f.exploration.revealed.length}/${(this.map?.width??20)*(this.map?.height??20)} · Visited ${f.exploration.visited.length}. ${this.fallbackCells.size ? 'Artwork loading or unavailable; Simple fallback.' : ''}`;
-    if(this.feedback.textContent!==feedback)this.feedback.textContent=feedback;
+    this.announce(feedback, stepping);
+  }
+
+  private announce(text: string, stepping = false) {
+    clearTimeout(this.feedbackTimer);
+    if (this.feedback.textContent === text) return;
+    // The map label and marker already identify every accepted position.
+    // Announce the secondary running totals once the rapid steps settle.
+    const publish = () => { this.feedback.textContent = text; };
+    if (stepping) this.feedbackTimer = window.setTimeout(publish, 100);
+    else publish();
   }
 }

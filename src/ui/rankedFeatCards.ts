@@ -13,6 +13,10 @@ export const rankedFeatCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' 
     effect:'Gain +4 dodge AC until your next turn.',
     kind:'Active', timing:'One action.', targeting:'Fighter only.', limits:'Uses your action instead of attacking.',
   },
+  'class-feat:fighter:cleave': {
+    effect:'After defeating an enemy with a melee strike, repeat that strike against another adjacent enemy.',
+    kind:'Passive', timing:'Automatic on a killing blow.', targeting:'Lowest-ID legal adjacent enemy.', limits:'One extra strike. No chaining.',
+  },
   'class-feat:fighter:driving-bash': {
     effect:'Push an enemy one tile away without damage. Both roll d20 + Power. You must beat their total.',
     kind:'Active', timing:'One action.', targeting:'One adjacent enemy.', limits:'Requires a legal landing tile. Ties resist.',
