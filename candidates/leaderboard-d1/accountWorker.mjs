@@ -66,11 +66,11 @@ export function accountWorker(verifySession, admissions = 'closed', generate) {
   return accountRoutes(request => {
     const token = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
     return token ? verifySession(token) : undefined;
-  }, 'Bearer', admissions, generate);
+  }, 'Bearer', { admissions, generate });
 }
 
 // Trusted server composition only. Each transport verifies its own credentials.
-export function accountRoutes(resolveSession, scheme, admissions = 'closed', generate) {
+export function accountRoutes(resolveSession, scheme, { admissions = 'closed', generate, logoutJob } = {}) {
   return { async fetch(request, env) {
     const url = new URL(request.url);
     const attempt = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})(\/finish)?$/.exec(url.pathname);
@@ -117,12 +117,16 @@ export function accountRoutes(resolveSession, scheme, admissions = 'closed', gen
       const db = env.DB;
       const sessionPath = url.pathname.endsWith('/session');
       if (sessionPath && method === 'DELETE') {
-        await revoke(db, session);
+        await revoke(db, session, logoutJob?.(db, session));
         return send(204);
       }
       const profile = await resolveProfile(db, session, sessionPath);
       if (profile === 'revoked') return unauthorized();
-      if (profile === 'deleted') return method === 'DELETE' ? send(204) : fail(410, 'accountDeleted');
+      if (profile === 'deleted') {
+        if (method !== 'DELETE') return fail(410, 'accountDeleted');
+        if (logoutJob) await logoutJob(db, session).run();
+        return send(204);
+      }
       if (profile === 'missing') return fail(404, 'notFound');
       const owner = { trustedPlayerId: profile.id };
       if (url.pathname.endsWith('/records')) {
@@ -130,7 +134,7 @@ export function accountRoutes(resolveSession, scheme, admissions = 'closed', gen
         return records ? send(200, records) : fail(410, 'accountDeleted');
       }
       if (method === 'DELETE') {
-        const deletion = await deleteProfile(db, owner, Date.now(), session);
+        const deletion = await deleteProfile(db, owner, Date.now(), session, logoutJob?.(db, session, profile.id));
         return deletion ? send(204) : unauthorized();
       }
       // Resolve ownership before reading retirement or finish bodies, even after finishBy.

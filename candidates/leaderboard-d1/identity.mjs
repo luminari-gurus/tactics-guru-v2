@@ -7,9 +7,10 @@ export function validSession(session) {
     Number.isSafeInteger(session.expiresAt) && session.expiresAt > Date.now();
 }
 
-export function revoke(db, { issuer, sessionId }) {
-  return db.prepare(`INSERT INTO revoked_provider_sessions (issuer, session_id)
-    VALUES (?, ?) ON CONFLICT DO NOTHING`).bind(issuer, sessionId).run();
+export function revoke(db, { issuer, sessionId }, logout) {
+  const entry = db.prepare(`INSERT INTO revoked_provider_sessions (issuer, session_id)
+    VALUES (?, ?) ON CONFLICT DO NOTHING`).bind(issuer, sessionId);
+  return logout ? db.batch([entry, logout]) : entry.run();
 }
 
 // Match Node's deletion digest. Neither the bearer nor raw subject is stored.
