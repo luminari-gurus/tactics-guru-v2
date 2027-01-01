@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { relevant } from './check.mjs';
-import { checkInputs } from './combined.mjs';
+import { checkInputs, gameMigrations } from './combined.mjs';
 import { entry, packageWorker, qualify, verifyPackage } from './package.mjs';
 
 test('dry-run package matches the approved module and exact checkout', async t => {
@@ -58,4 +58,21 @@ test('standings alone and untracked or unlocked combined inputs fail qualificati
   assert.throws(() => checkInputs(meta, new Set(), lock), /Undeclared/);
   output.inputs = { [game + 'worker.mjs']: { bytesInOutput: 1 } };
   assert.throws(() => checkInputs(meta, paths, lock), /Missing runtime/);
+});
+
+test('logout cleanup must ship together with its exact game migration', () => {
+  const game = 'candidates/leaderboard-d1/';
+  const logout = 'candidates/leaderboard-auth/logout.mjs';
+  const migration = game + '0010-provider-logout.sql';
+  const prior = ['0001-standings', '0002-personal', '0003-alias', '0004-attempts', '0005-issuance',
+    '0006-finish', '0007-processing', '0008-sweep', '0009-accounts'].map(name => game + name + '.sql');
+  const inputs = { [logout]: { bytesInOutput: 1 } };
+  const current = new Set([...prior, logout, migration]);
+  assert.deepEqual(gameMigrations(new Set(prior), {}), prior);
+  assert.deepEqual(gameMigrations(current, inputs), [...prior, migration]);
+  assert.throws(() => gameMigrations(new Set([...prior, migration]), {}));
+  assert.throws(() => gameMigrations(new Set([...prior, logout]), inputs));
+  assert.throws(() => gameMigrations(current, { [logout]: { bytesInOutput: 0 } }));
+  assert.throws(() => gameMigrations(new Set([...prior, logout, game + '0010-other.sql']), inputs));
+  assert.throws(() => gameMigrations(new Set([...current, game + '0011-extra.sql']), inputs));
 });
