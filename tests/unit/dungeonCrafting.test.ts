@@ -19,7 +19,7 @@ function workshop(recipe:StarterRecipe, success:boolean) {
   }
   throw Error('No suitable workshop');
 }
-async function setup(state:DungeonState, inventory=stock) {
+async function setup(state:DungeonState, inventory=stock, now?: () => number) {
   const data=new Map<string,string>([[ACCOUNT_INVENTORY_KEYS.primary,encodeAccountInventory(inventory)!]]);
   const refused=new Set<string>();
   const disk={
@@ -30,14 +30,14 @@ async function setup(state:DungeonState, inventory=stock) {
   const account=createLocalAccountStorage(()=>disk,async task=>task());
   const resume=async()=>{
     const storage=createDungeonStorage(()=>disk);
-    const owner=new DungeonSession(state,storage,null,undefined,task=>{void task();});
+    const owner=new DungeonSession(state,storage,null,now,task=>{void task();});
     owner.setMaterialAccount(()=>account);
     assert(owner.continue(owner.inspect()));
     await owner.flushPlaytime();
     return owner;
   };
   assert(createDungeonStorage(()=>disk).save(state).ok);
-  return {data,refused,owner:await resume(),resume,read:async()=>{
+  return {data,disk,refused,owner:await resume(),resume,read:async()=>{
     const loaded=await account.load();assert(loaded.ok);return loaded.inventory;
   }};
 }
@@ -150,16 +150,36 @@ it('refuses a changed dungeon backup before spending materials', async () => {
   expect(data).toEqual(before);
 });
 
-it('retries a failed dungeon write when reopening the workshop without Continue or another craft', async () => {
-  const {owner, data, refused} = await setup(workshop(charm, true));
+it.each([0, 1250])('retries a failed delivery on workshop reopen after %i ms of play', async elapsed => {
+  let now = 0;
+  const {owner, data, refused, resume} = await setup(workshop(charm, true), stock, () => now);
   refused.add(DUNGEON_KEYS.primary);
   expect(await owner.workshop()!.craft(charm)).toEqual({ok:false,reason:'pending'});
   const charged = data.get(ACCOUNT_INVENTORY_KEYS.primary);
   refused.clear();
+  owner.setPlaytimeActive(true);
+  now += elapsed;
   await owner.flushPlaytime();
   expect(await owner.recoverCraft()).toMatchObject({ok:true, recovered:true, recipe:charm});
   expect(await owner.recoverCraft()).toBeNull();
   expect((await owner.workshop()!.load())?.dungeons[0].crafts).toEqual([charm]);
   expect(owner.snapshot.ownership.equipment).toEqual([{instanceId:'forge:craft:0',itemId:'item:warding_charm',rarity:'rare'}]);
+  expect((await resume()).snapshot.stats?.activeMs).toBe(elapsed);
   expect(data.get(ACCOUNT_INVENTORY_KEYS.primary)).toBe(charged);
+});
+
+it('leaves a delivered primary intact when the write acknowledgement is lost', async () => {
+  const {owner, data, disk, resume} = await setup(workshop(charm, true));
+  const write = disk.setItem;
+  disk.setItem = (key, value) => {
+    write(key, value);
+    if (key === DUNGEON_KEYS.primary) throw Error('Lost reply');
+  };
+  expect(await owner.workshop()!.craft(charm)).toEqual({ok:false, reason:'pending'});
+  disk.setItem = write;
+  const delivered = new Map(data);
+  expect(owner.explorationStatus).toContain('Continue the saved dungeon');
+  expect((await owner.recoverCraft())?.ok).toBe(false);
+  expect((await resume()).snapshot.crafts).toEqual([charm]);
+  expect(data).toEqual(delivered);
 });

@@ -226,10 +226,15 @@ export class DungeonSession {
             this.report('Paid workshop item recovered. Progress unsaved. Open Save recovery to export or repair the damaged save.');
             return resolve(refused('pending'));
           }
-          // A failed primary write leaves storage uncertain. Retry only after the same pair is verified again.
-          if (order.recovered && !storage.acknowledge(reviewed)) return resolve(refused('changed'));
           if (!this.write(order.state).ok) {
-            this.report('Paid workshop delivery pending. Continue or reopen the workshop to retry.');
+            // Clear uncertainty before playtime resumes only if the old primary survived
+            // and the backup is unchanged or was rotated to that exact primary.
+            const after = storage.inspect();
+            const retry = sameDungeonSlot(after.primary, reviewed.primary) &&
+              (sameDungeonSlot(after.backup, reviewed.backup) || sameDungeonSlot(after.backup, reviewed.primary)) &&
+              storage.acknowledge(after);
+            this.report(retry ? 'Paid workshop delivery pending. Continue or reopen the workshop to retry.'
+              : 'Workshop delivery unconfirmed. Continue the saved dungeon before placing another order.');
             return resolve(refused('pending'));
           }
           this.current = order.state;
