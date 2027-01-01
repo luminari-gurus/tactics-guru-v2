@@ -1,5 +1,8 @@
 import { rankedShopVisit, reconcileShopFinish } from '../../src/persistence/rankedShopClient';
-import { expect, it, assert } from 'vitest';
+import { expect, it, assert, vi } from 'vitest';
+import { DungeonSession } from '../../src/app/DungeonSession';
+import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
+import { RankedDungeonCapture, rankedOwnerPrefix } from '../../src/persistence/rankedDungeonCapture';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +10,7 @@ import { join } from 'node:path';
 import { LeaderboardStore } from '../../src/server/leaderboard/store';
 import { transaction } from '../../src/server/leaderboard/migrations';
 import { createProfileShopStore, installProfileShopLedger, pinShopOpening, profileShopLedger } from '../../src/server/leaderboard/profileShopLedger';
-import { encodeAccountInventory } from '../../src/domain/accountInventory';
+import { encodeAccountInventory, type AccountInventory } from '../../src/domain/accountInventory';
 import { ProfileInventories, storedInventory } from '../../src/server/leaderboard/profileInventories';
 import { rankedDungeonV4, rankedDungeonV5, rankedDungeonV6 } from '../../src/domain/rankedDungeonVersions';
 import { dungeonBoundary, dungeonItem, freshRankedDungeon, stepDungeon } from '../../src/domain/dungeon';
@@ -22,7 +25,7 @@ const walk = { type: 'walk', destination: 62 } as const;
 const now = () => 25;
 const borrowed = {instanceId:'z-prior:reward:1',itemId:'item:aiming_charm',rarity:'epic'} as const;
 
-function setup(path: string, ruleset: typeof rankedDungeonV4 | typeof rankedDungeonV5 | typeof rankedDungeonV6 = rankedDungeonV4, seed = 7) {
+function setup(path: string, ruleset: typeof rankedDungeonV4 | typeof rankedDungeonV5 | typeof rankedDungeonV6 = rankedDungeonV4, seed = 7, gear: AccountInventory['gear'] = [borrowed]) {
   const store = new LeaderboardStore(path);
   const owner = store.ensurePlayer(session.issuer, session.subject)!;
   store.ensurePlayer(session.issuer, 'other');
@@ -32,7 +35,7 @@ function setup(path: string, ruleset: typeof rankedDungeonV4 | typeof rankedDung
   try {
     installProfileShopLedger(db);
     const envelope = encodeAccountInventory({ dungeons: [], wallet: { silver: 8, revision: 11 },
-      ...(ruleset === rankedDungeonV6 && {gear: [borrowed]}),
+      ...(ruleset === rankedDungeonV6 && {gear}),
       materials: [{ materialId: 'material:arcane-dust', quantity: 2 },
         ...(ruleset===rankedDungeonV6 ? [{ materialId: 'material:leather-scrap' as const, quantity: 4 }] : [])] });
     db.prepare('INSERT INTO profile_inventories VALUES (?, ?)').run(owner, envelope);
@@ -277,6 +280,67 @@ it('commits the verified Rare charm and debit in the same transaction as its rep
     expect(verifyRankedDungeonReplay(merged.replay,issued,issued.playerId)).toMatchObject({ok:true,outcome:'defeat'});
   } finally {
     if (db?.isOpen) db.close();
+    rmSync(directory,{recursive:true,force:true});
+  }
+});
+
+it('reserves the sixth slot after a lost craft reply and finishes the exact paid history', async () => {
+  const directory=mkdtempSync(join(tmpdir(),'profile-last-slot-')), path=join(directory,'board.sqlite');
+  const gear=Array.from({length:6},(_,i)=>({...borrowed,instanceId:'earlier:reward:'+i}));
+  const clock=vi.spyOn(Date,'now').mockReturnValue(25);
+  let db:DatabaseSync | undefined;
+  try {
+    setup(path,rankedDungeonV6,279,gear);
+    db=new DatabaseSync(path);
+    const shop=profileShopLedger(db,session,runId,now), {admission}=shop.recover()!;
+    const entries = new Map<string,string>();
+    const disk = {getItem:(key:string)=>entries.get(key)??null,
+      setItem:(key:string,text:string)=>{entries.set(key,text);},removeItem:(key:string)=>{entries.delete(key);}};
+    const saves=createDungeonStorage(()=>disk);
+    const start=freshRankedDungeon(runId,279,rankedDungeonV6);
+    const capture=()=>new RankedDungeonCapture({
+      rankedOwner:admission.playerId, rankedNamespace:'fixture', canConnect:true,
+      async retireRankedDungeon(){}, async rankedDungeonFinish(){throw Error('offline');},
+      async rankedShop(_owner,_id,proposal){
+        if (!proposal) return shop.recover();
+        await shop.exchange(proposal);
+        throw Error('Lost reply');
+      },
+    },()=>disk as Storage);
+    assert(capture().begin(admission,start) && saves.save(start).ok);
+    const owner=new DungeonSession(start,saves,null,()=>0,task=>{void task();},capture());
+    assert(owner.continue(owner.inspect()));
+    await owner.flushPlaytime();
+    const take=(index:number)=>owner.dispatch({...dungeonBoundary(owner.snapshot),type:'takeFromStash',gear:gear[index]});
+    for(let i=0;i<5;i++) assert(await take(i));
+    assert(await owner.step({...owner.spatialBoundary,destination:69}));
+    const other=new DungeonSession(start,createDungeonStorage(()=>disk),null,()=>0,task=>{void task();},capture());
+    assert(other.continue(other.inspect()));
+    await other.flushPlaytime();
+    expect(await owner.workshop()!.craft('recipe:warding-charm')).toEqual({ok:false,reason:'uncertain'});
+    const history=shop.recover()!;
+    expect(history.balance.materials).toEqual([]);
+    expect(await take(5)).toBe(false);
+    expect(await owner.step({...owner.spatialBoundary,destination:70})).toBe(false);
+    expect(owner.explorationStatus).toContain('Reopen the workshop');
+    expect(await other.dispatch({...dungeonBoundary(other.snapshot),type:'takeFromStash',gear:gear[5]})).toBe(false);
+    expect((await owner.recoverCraft())?.ok).toBe(true);
+    expect(await take(5)).toBe(false);
+    expect(owner.snapshot.ownership.equipment).toHaveLength(6);
+    assert(await owner.step({...owner.spatialBoundary,destination:70}));
+    const journal=JSON.parse(entries.get(rankedOwnerPrefix('fixture',admission.playerId)+runId)!);
+    const finish=freezeRankedFinish(admission,[
+      ...journal.chunks.flatMap((chunk:{inputs:CapturedInput[]})=>chunk.inputs),
+      ...[71,91,92,93,94,114,115,135].map(destination=>({type:'walk' as const,destination})),
+      ...[2,1,3,2,1,3,2,1,3,2,1,1,1].map(unitId=>({type:'combat' as const,decision:{type:'endTurn' as const,unitId}}))]);
+    assert(finish.status==='pending' && finish.replay);
+    const merged=reconcileShopFinish(admission,finish.replay,history);
+    assert(merged?.status==='pending' && merged.replay);
+    expect(shop.acceptsFinish(merged.replay)).toBe(true);
+    expect(verifyRankedDungeonReplay(merged.replay,admission,admission.playerId)).toMatchObject({ok:true,outcome:'defeat'});
+  } finally {
+    clock.mockRestore();
+    if(db?.isOpen) db.close();
     rmSync(directory,{recursive:true,force:true});
   }
 });

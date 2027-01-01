@@ -32,7 +32,8 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
   const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const session = { issuer, subject, sessionId: 'one', expiresAt: now + 120_000 };
   const service = createLeaderboardApi(store, { origins: new Set([origin]),
-    verifySession: async value => value === 'fixture.session.token' ? session : undefined });
+    verifySession: async value => value === 'fixture.session.token' ? session :
+      craft && value === 'other.session.token' ? {...session,subject:'other',sessionId:'two'} : undefined });
   const namespace = 'tactics-guru:account:https://auth.example.com:/:https://api.example.com:session';
   const stashKey = ACCOUNT_INVENTORY_KEYS.primary;
   try {
@@ -97,6 +98,19 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       if (touch) await button.tap();
       else await button.click();
     };
+    const changeOwner = (signedIn: boolean, next = owner) => page.evaluate(({ namespace, next, signedIn, stashKey, token }) =>
+      new Promise<void>((resolve, reject) => {
+        if (!signedIn) localStorage.removeItem(stashKey);
+        const open = indexedDB.open('tactics-guru:accounts', 1);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result, tx = db.transaction('sessions', 'readwrite');
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onabort = () => { db.close(); reject(tx.error); };
+          tx.objectStore('sessions').put(JSON.stringify(signedIn ?
+            { token, owner: next, expiresAt: Date.now() + 120_000 } : null), namespace);
+        };
+      }), { namespace, next, signedIn, stashKey, token: next === owner ? 'fixture.session.token' : 'other.session.token' });
     if (craft) {
       await walkDungeon(page,69,touch?'touch':'keyboard');
       await press('Craft at workshop');
@@ -116,14 +130,21 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       const confirm=page.getByRole('dialog',{name:'End Run?'}).getByRole('button',{name:'End Run',exact:true});
       if (touch) await confirm.tap(); else await confirm.click();
       await expect(page.locator('#main-menu')).toBeVisible();
-      // End Run returns to a menu that refreshes the profile. Let any
-      // in-flight loopback responses finish before tearing down the server.
+      const other = store.ensurePlayer(issuer,'other')!;
+      store.setAlias(other,'Rowan','rowan');
+      await changeOwner(true,other);
+      await page.reload();
+      await press('Hall of Records');
+      await page.getByRole('tab',{name:'Global'}).click();
+      await expect(page.getByRole('region',{name:'Leaderboard account'})).toContainText('Rowan');
+      // Drain the last profile refresh before tearing down the loopback server.
       await page.unrouteAll({behavior:'wait'});
       expect(await page.evaluate(key=>localStorage.getItem(key),stashKey)).toBe('untouched-signed-out-inventory');
       expect(await page.evaluate(key=>localStorage.getItem(key)??'',dungeonAccountClosedKey(runId))).not.toContain('craft:0');
       const check=new DatabaseSync(path);
       try {
         expect(storedInventory(check,owner)).toEqual({materials:[],gear:[expected],dungeons:[]});
+        expect(storedInventory(check,other)).toEqual({materials:[],dungeons:[]});
       } finally { check.close(); }
       return;
     }
@@ -133,19 +154,6 @@ export async function rankedShopJourney(page: Page, origin: string, touch: boole
       await expect(page.locator('.dungeon-loot-status')).toContainText('Could not confirm profile materials');
       // Model another tab signing out before the lost confirmation can be recovered.
       // An empty guest inventory could accept the entire pile a second time.
-      const changeOwner = (signedIn: boolean) => page.evaluate(({ namespace, owner, signedIn, stashKey }) =>
-        new Promise<void>((resolve, reject) => {
-          if (!signedIn) localStorage.removeItem(stashKey);
-          const open = indexedDB.open('tactics-guru:accounts', 1);
-          open.onerror = () => reject(open.error);
-          open.onsuccess = () => {
-            const db = open.result, tx = db.transaction('sessions', 'readwrite');
-            tx.oncomplete = () => { db.close(); resolve(); };
-            tx.onabort = () => { db.close(); reject(tx.error); };
-            tx.objectStore('sessions').put(JSON.stringify(signedIn ?
-              { token: 'fixture.session.token', owner, expiresAt: Date.now() + 120_000 } : null), namespace);
-          };
-        }), { namespace, owner, signedIn, stashKey });
       await changeOwner(false);
       await page.reload();
       await expectDungeonResumed(page);

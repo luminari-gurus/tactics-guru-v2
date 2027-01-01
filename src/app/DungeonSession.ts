@@ -833,7 +833,23 @@ export class DungeonSession {
     this.pendingWrite = held;
     return held;
   }
-  step(command: ExplorationCommand) { return this.mutate(() => this.stepNow(command), false, !this.unsaved); }
+  private spatialChange(change: () => boolean) {
+    return this.mutate(async () => {
+      const source = this.current;
+      // Either tab can lose the reply. Check the owner's accepted prefix under
+      // the writer lock before leaving the workshop or consuming the last slot.
+      if (source.profileStash && atWorkshop(source) && this.ranked?.isActive) {
+        const visit = this.profileVisit(source);
+        const clear = visit && await visit.craft(source).then(order => !order, () => false);
+        if (!clear || !this.profileVisit(source)) {
+          this.report('Reopen the workshop to check your paid order before moving or changing inventory.');
+          return false;
+        }
+      }
+      return change();
+    }, false, !this.unsaved);
+  }
+  step(command: ExplorationCommand) { return this.spatialChange(() => this.stepNow(command)); }
   private stepNow(command: ExplorationCommand) {
     if (this.disposed || this.tutorialComplete || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
     const source = this.storage && !this.current.stats ? { ...this.current, stats: freshRunStats('since-upgrade') } : this.current;
@@ -844,7 +860,7 @@ export class DungeonSession {
     return this.publishSpatial(candidate, input);
   }
   autoCollect(intent: DungeonAutoCollectIntent, isCurrent: () => boolean) {
-    return this.mutate(() => {
+    return this.spatialChange(() => {
       // This runs inside the same exclusive write boundary as manual movement.
       // A user interaction while waiting for the lock must win the race.
       if (this.disposed || !isCurrent() || this.battle && !['ended', 'disposed'].includes(this.battle.phase)) return false;
@@ -865,7 +881,7 @@ export class DungeonSession {
       if (this.capturePlaytime()) return this.publishSpatial({ ...candidate,
         state: { ...candidate.state, stats: { ...candidate.state.stats!, activeMs: this.current.stats!.activeMs } } }, input, false, 'auto');
       return this.publishSpatial(candidate, input, false, 'auto');
-    }, false, !this.unsaved);
+    });
   }
   async startEncounter() {
     // This battle already passed encounter admission. Opening it leaves pending saves on the writer queue.
@@ -934,7 +950,7 @@ export class DungeonSession {
     return session;
   }
   dispatch(command: DungeonItemCommand) {
-    return this.mutate(() => this.dispatchNow(command), false, !this.unsaved);
+    return this.spatialChange(() => this.dispatchNow(command));
   }
   private dispatchNow(command: DungeonItemCommand) {
     if (this.disposed || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
