@@ -112,6 +112,29 @@ it('projects one real contact victory as tagged XP, one ground loot record and o
   const floor=settled.world.floors[0];
   expect(floor.exploration.cleared).toEqual([3]);
   expect(floor.loot).toEqual([expect.objectContaining({slot:3,cell:66,quantity:1,remaining:1})]);
+  const {planFixtureChoice,planFixtureApproachFrom}=await import('../helpers/issue726DurableContact');
+  const {approachLocalFeatEncounter}=await import('../helpers/localDungeonFeatJourney');
+  const {decodeClassFeatL10PlaytestActive}=await import('../../src/domain/classFeatL10PlaytestActive');
+  const request={mode:'local-dungeon',runId:id,revision:victory.revision,heroId:'fighter',earnedTier:2,candidateId:'class-feat:fighter:taunt'};
+  for (const change of [{heroId:'mage'},{earnedTier:4},{revision:0},{runId:'wrong'},{candidateId:'class-feat:fighter:cleave'}])
+    expect(await planFixtureChoice(victory,{...request,...change})).toBeNull();
+  expect(await planFixtureChoice(active,request)).toBeNull();
+  for(const option of ['taunt','second-wind']){
+    const chosen=await planFixtureChoice(victory,{...request,candidateId:'class-feat:fighter:'+option});assert(chosen);
+    const snapshot=decodeClassFeatL10PlaytestSave(chosen.text);assert(snapshot);
+    expect(snapshot.world).toEqual({...settled.world,revision:victory.revision+1});
+    expect(snapshot.party).toEqual(settled.party);
+    expect(await planFixtureChoice(chosen,{...request,revision:chosen.revision})).toBeNull();
+    assert(snapshot.world.phase==='ready');
+    const {path}=approachLocalFeatEncounter({...snapshot,world:{...snapshot.world,phase:snapshot.world.phase}});
+    const approach=planFixtureApproachFrom(chosen,path.slice(0,-1));assert(approach);
+    const contact=await planFixtureContact(approach,{id,revision:approach.revision,depth:1,destination:path.at(-1)!});assert(contact);
+    const resumed=await decodeClassFeatL10PlaytestActive(contact.value.active,contact.descriptor);assert(resumed);
+    expect(path).toEqual([66,86,85]);
+    expect(Object.hasOwn(resumed.catalog.abilities,'ability:taunt')).toBe(option==='taunt');
+    expect(Object.hasOwn(resumed.catalog.abilities,'ability:second_wind')).toBe(option==='second-wind');
+    expect(resumed.state).toEqual(contact.initial);
+  }
   expect(await planFixtureVictory(frame,active.text,recorded.command)).toEqual(victory);
   expect(await planFixtureVictory(frame,victory.text,recorded.command)).toBeNull();
   expect(await planFixtureVictory(frame,frame.text,recorded.commands[0])).toBeNull();
