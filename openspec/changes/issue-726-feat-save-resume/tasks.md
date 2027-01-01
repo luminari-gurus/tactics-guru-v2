@@ -12,3 +12,4 @@
 - [x] 2.2 Implement deterministic Dungeon movement, choice, active replay and settlement.
 - [x] 2.3 Implement short-run rewards, preparation, choice, active replay and settlement.
 - [ ] 2.4 Exercise opt-in startup, Continue, rollback and recovery with the shared picker in the application.
+- [x] 2.5 Reconstruct accepted combat statistics on active reload and preserve them on victory and defeat.
