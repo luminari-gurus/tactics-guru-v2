@@ -33,7 +33,7 @@ export function featPlaytestBattle(session: ReturnType<typeof featPlaytestSessio
   }
   stop();
   const review = () => {
-    if (!live || !host || dialogs.open || restart.disabled) return;
+    if (!live || !host || dialogs.open || restart.disabled || host.session.state.outcome !== 'ongoing') return;
     restart.disabled = true;
     const owner = host;
     const drain = async () => {
@@ -42,7 +42,9 @@ export function featPlaytestBattle(session: ReturnType<typeof featPlaytestSessio
         tail = writes;
         await tail;
       } while (tail !== writes);
-      if (live && host === owner) { stop(); recover(); }
+      // A terminal command accepted during the flush belongs to ended().
+      // Let its presentation return to Party with the earned notice.
+      if (live && host === owner && owner.session.state.outcome === 'ongoing') { stop(); recover(); }
     };
     void drain();
   };
@@ -64,6 +66,7 @@ export function featPlaytestBattle(session: ReturnType<typeof featPlaytestSessio
     const battle = new BattleSession(catalog, state, state.seed, () => {
       const command = (battle.replay ?? battle.continuation)?.commands.at(-1);
       if (!command) return fail();
+      if (battle.state.outcome !== 'ongoing') restart.disabled = true;
       save.textContent = 'Saving…';
       // An earlier publication is only a prefix while the player or AI
       // has accepted another command. Only the tail can acknowledge a save.
@@ -105,7 +108,7 @@ export function featPlaytestBattle(session: ReturnType<typeof featPlaytestSessio
         current.scene.remove('battle');
         current.scene.add('battle', new BattleScene(value => {
           if (!live || host?.session !== battle) return;
-          restart.disabled = value !== 'ready';
+          restart.disabled = value !== 'ready' || battle.state.outcome !== 'ongoing';
           game.dataset.ready = String(value === 'ready');
           status.textContent = value === 'ready' ? 'Battle ready' : 'Loading encounter';
         }, fail, host), true);

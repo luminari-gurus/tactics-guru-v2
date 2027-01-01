@@ -1,3 +1,5 @@
+import { planFixtureContact, planFixtureReadyApproach } from './helpers/issue726DurableContact';
+import { recordFixtureVictory } from './helpers/issue726VictoryRoute';
 import { playCommand, readSession } from './helpers/battlePolicy';
 import { expect, test } from './helpers/forceRailControls';
 import { DUNGEON_KEYS } from '../src/persistence/dungeonStorage';
@@ -76,4 +78,49 @@ test('Saved covers both accepted commands behind a delayed write', async ({ page
   await page.locator('#feat-continue').click();
   await expect(game).toHaveAttribute('data-phase', 'player', { timeout: 15_000 });
   expect((await readSession(page)).state).toEqual(accepted);
+});
+
+test('review during a delayed victory returns to the earned pick exactly once', async ({ page }) => {
+  const id = 'durable-ready-fixture';
+  const ready = planFixtureReadyApproach(id, 73, [25,26,46])!;
+  const contact = { id, depth: 1, revision: 3, destination: 66 };
+  const frame = (await planFixtureContact(ready, contact))!;
+  const won = (await recordFixtureVictory(frame))!;
+  let text = (await dungeonFeatJourney.next((await dungeonFeatJourney.read(ready.text))!, { type: 'step', command: contact }))!;
+  for (const command of won.commands) {
+    const state = (await dungeonFeatJourney.read(text))!;
+    text = (await dungeonFeatJourney.next(state, { type: 'turn', command }))!;
+  }
+  await page.goto('./?game=dungeon&feats=local');
+  await expect(page.locator('#feat-review-screen h1')).toBeVisible();
+  await page.evaluate(({ key, text }) => localStorage.setItem(key, text), { key: DUNGEON_KEYS.primary, text });
+  await page.reload();
+  await page.locator('#feat-continue').click();
+  await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player', { timeout: 15_000 });
+  await expect(page.locator('#fit-restart')).toBeEnabled();
+  await page.evaluate(key => {
+    const request = navigator.locks.request.bind(navigator.locks);
+    const held = new Promise<void>(release => Object.assign(window, { releaseVictory: release }));
+    Object.defineProperty(Object.getPrototypeOf(navigator.locks), 'request', { configurable: true, value:
+      async (name: string, options: LockOptions, callback: LockGrantedCallback<unknown>) => {
+        if (name === key + ':writer') {
+          // The command is accepted and the scene is presenting. Request review
+          // in this precise interval without relying on an animation delay.
+          document.querySelector<HTMLButtonElement>('#fit-restart')!.click();
+          document.documentElement.dataset.heldVictory = 'true';
+          await held;
+        }
+        return request(name, options, callback);
+      } });
+  }, DUNGEON_KEYS.primary);
+  await playCommand(page, won.command);
+  await expect(page.locator('html')).toHaveAttribute('data-held-victory', 'true');
+  await expect(page.locator('#battle-persistence')).toHaveText('Saving…');
+  await page.evaluate(() => (window as unknown as { releaseVictory(): void }).releaseVictory());
+  await expect(page.locator('.dungeon-status')).toHaveText('Feat picks available');
+  await expect(page.locator('#dungeon-feat-party')).toBeVisible();
+  await page.locator('#dungeon-recovery').click();
+  await page.locator('#feat-continue').click();
+  await expect(page.locator('#dungeon-feat-party')).toBeVisible();
+  await expect(page.locator('.dungeon-status')).not.toContainText('Feat picks available');
 });
