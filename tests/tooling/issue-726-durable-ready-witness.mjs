@@ -191,7 +191,9 @@ try {
   // exact contact above. Only the last command and terminal state are
   // durably written in each branch of the witness.
   let defeatedBackup;
-  for(const phase of ['ready','defeat']) {
+  // Race the victory, then replay it with the other tab writing first.
+  let otherWinner;
+  for(const phase of ['ready','ready','defeat']) {
     const terminalProof=await first.evaluate(async ({request,primary,contactText,phase})=>{
       const module=await import('/tests/helpers/issue726DurableContact.ts');
       const {recordFixtureVictory,recordFixtureDefeat}=await import('/tests/helpers/issue726VictoryRoute.ts');
@@ -225,9 +227,17 @@ try {
     await second.evaluate(()=>globalThis.releaseFixtureLock());
     await second.evaluate(name=>navigator.locks.request(name,()=>{}),primary);
     assert.deepEqual(await keys(first),preTerminal);
-    const writes=await Promise.all([commitTerminal(first),commitTerminal(second)]);
-    assert.equal(writes.filter(status=>status==='committed').length,1);
-    const terminalLoser=writes[0]==='committed'?second:first, terminalDisplay=terminalLoser===first?second:first;
+    let terminalDisplay;
+    if (phase==='ready' && otherWinner) {
+      assert.equal(await commitTerminal(otherWinner),'committed');
+      terminalDisplay=otherWinner;
+    } else {
+      const writes=await Promise.all([commitTerminal(first),commitTerminal(second)]);
+      assert.equal(writes.filter(status=>status==='committed').length,1);
+      terminalDisplay=writes[0]==='committed'?first:second;
+    }
+    const terminalLoser=terminalDisplay===first?second:first;
+    if (phase==='ready') otherWinner=terminalLoser;
     assert.equal(await commitTerminal(terminalLoser),'stale');
     assert.equal(await commitTerminal(terminalDisplay),'closed');
     const afterTerminal=await keys(terminalDisplay);
@@ -281,12 +291,13 @@ try {
       assert.equal(results.filter(result=>result==='committed').length,1);
       assert(results.every(result=>['committed','stale','unavailable'].includes(result)));
       const picked=results[0]==='committed'?'second-wind':'taunt';
-      await first.reload();
-      const once=await keys(first);
-      assert.equal(await choose(first,picked),'stale');
-      assert.deepEqual(await keys(first),once);
+      // Keep the losing document and its active owner alive for the legacy writes below.
+      await terminalDisplay.reload();
+      const once=await keys(terminalDisplay);
+      assert.equal(await choose(terminalDisplay,picked),'stale');
+      assert.deepEqual(await keys(terminalDisplay),once);
       // Derive expected bytes independently from the prior reviewed victory.
-      const continuation=await first.evaluate(async({id,primary,text,expected,picked})=>{
+      const continuation=await terminalDisplay.evaluate(async({id,primary,text,expected,picked})=>{
         const module=await import('/tests/helpers/issue726DurableContact.ts');
         const {decodeClassFeatL10PlaytestActive}=await import('/src/domain/classFeatL10PlaytestActive.ts');
         const {runEnemyTurn}=await import('/src/domain/ai.ts');
@@ -306,8 +317,8 @@ try {
         return {descriptor:frame.descriptor,state:turn.state,commands:turn.commands,revision:selected.revision};
       },{id,primary,text:afterTerminal[primary],expected,picked});
       assert.equal(continuation.revision,expected.revision+1);
-      await first.reload();
-      const resumed=await first.evaluate(async({primary,descriptor})=>{
+      await terminalDisplay.reload();
+      const resumed=await terminalDisplay.evaluate(async({primary,descriptor})=>{
         const {decodeClassFeatL10PlaytestActive}=await import('/src/domain/classFeatL10PlaytestActive.ts');
         const {active}=JSON.parse(localStorage.getItem(primary));
         const {state,catalog,commands}=await decodeClassFeatL10PlaytestActive(active,descriptor);
@@ -317,7 +328,7 @@ try {
       assert.deepEqual(resumed.commands,continuation.commands);
       assert.deepEqual(resumed.skills,[picked==='taunt'?'ability:taunt':'ability:second_wind']);
       // Simulate a lost acknowledgement on the same independently replayed victory.
-      await first.evaluate(({primary,text})=>{
+      await terminalDisplay.evaluate(({primary,text})=>{
         localStorage.setItem(primary,text);
         const write=Storage.prototype.setItem;
         Storage.prototype.setItem=function(key,value) {
@@ -325,11 +336,11 @@ try {
           if (key===primary) throw Error('Lost acknowledgement');
         };
       },{primary,text:afterTerminal[primary]});
-      assert.equal(await choose(first,picked),'uncertain');
-      await first.reload();
-      assert.deepEqual(await keys(first),once);
-      assert.equal(await choose(first,picked),'stale');
-      assert.deepEqual(await keys(first),once);
+      assert.equal(await choose(terminalDisplay,picked),'uncertain');
+      await terminalDisplay.reload();
+      assert.deepEqual(await keys(terminalDisplay),once);
+      assert.equal(await choose(terminalDisplay,picked),'stale');
+      assert.deepEqual(await keys(terminalDisplay),once);
       process.stdout.write('Competing picks committed once. The selected skill and first enemy turn survived reload.\n');
     }
     for(const old of [fixtureBytes('legacy-capped-active-dungeon.json'),fixtureBytes('class-feats-local-dungeon-v1.json')]) {
