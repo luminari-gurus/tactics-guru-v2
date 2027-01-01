@@ -77,7 +77,7 @@ salvage have their own gameplay issues (#893–#896).
 The existing v3 already pins material drops and gathering, and v4 adds trade.
 The private successor `ranked-dungeon-v5` keeps those mechanics and freezes
 materials, wallet, XP, known recipes and gear in the issue transaction.
-v1–v4 retain their replay contracts. Only v5 dungeon saves use format 25.
+v1–v4 retain their replay contracts. v5 and v6 use separate identities within format 25.
 Never start a pilot on an intermediate build that wrote experimental v5
 worlds using format 22. Drain or retire such private attempts before switching.
 
@@ -89,7 +89,15 @@ checks the run, owner and digest. Reconnecting or focusing the window retries
 a failed request. Earlier full-array v5 replays and committed prefixes are
 also accepted if they match the issued data.
 
-For pickups and trades the server replays the ordered actions in a bounded
+The private `ranked-dungeon-v6` board adds workshops to the v5 opening.
+Its journal records one recipe ID for each accepted craft. The verifier derives
+the location, price and result from that opening and the exact prior actions.
+A single transaction debits the profile, records the accepted prefix and
+deposits a Rare Warding Charm. This preserves the piece even if the player
+abandons the run. A lost reply is recovered by continuing as the owner.
+The run-end code skips the guest stash for all profile worlds.
+
+For pickups, trades and crafts the server replays the ordered actions in a bounded
 worker, derives the result, then rechecks authority, the prefix and the
 balance under the writer lock. Other requests can be refused while the worker
 is busy. Importing guest items changes the balance an open run expects, so its

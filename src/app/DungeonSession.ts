@@ -22,7 +22,7 @@ import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
 import { isPlayableDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { playableDungeonRuleset, rankedShopRuleset } from '../domain/rankedDungeonVersions';
-import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
+import { digest as rankedDigest, type RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
 import { dungeonMaterialSourcesHere, settleDungeonMaterialPickup, type DungeonMaterialClaim } from '../domain/dungeon';
@@ -92,6 +92,9 @@ export function inspectionIssue(review: DungeonInspection): SaveIssue | null {
   if (invalid) return invalid.reason === 'incompatible' ? 'incompatible' : 'recovery_required';
   return slots.some(slot => slot.status === 'unavailable') ? 'unavailable' : null;
 }
+type CraftResponse = { ok: true; recipe: StarterRecipe; recovered: boolean; result: ReturnType<typeof craftResult> }
+  | { ok: false; reason: string };
+
 export class DungeonSession {
   /** Keep a practice session's movement, storage and absence of record writers together. */
   static tutorial(id: string, serializeWrite?: typeof serializeBrowserDungeonWrite, access?: Parameters<typeof tutorialStorage>[0]) {
@@ -156,7 +159,24 @@ export class DungeonSession {
     return present() ? { storage, serialize, account, visit, present } : null;
   }
 
+  private profileVisit(state: DungeonState) {
+    const storage = this.storage, primary = this.expectedPrimary;
+    if (!storage || !this.hasRankedShop || typeof primary !== 'string') return null;
+    // A timer may queue its clock save behind this visit. The ranked digest
+    // ignores only activeMs, so the next gameplay write can carry that time.
+    const clockOnly = () => this.queuedSave?.snapshot === this.current && this.savedRevision === state.revision &&
+      rankedDigest(this.current) === rankedDigest(state);
+    return this.ranked!.shopVisit(state, () => !this.disposed && this.started && (!this.hasUnsavedProgress || clockOnly()) &&
+      this.current.id === state.id && this.current.revision === state.revision &&
+      this.current.depth === state.depth && !this.expectedBackup && this.expectedPrimary === primary && storage.matchesRankedPrimary(primary));
+  }
+
   workshop() {
+    if (this.current.profileStash) {
+      const state = this.current;
+      const visit = atWorkshop(state) && this.profileVisit(state);
+      return visit ? { load: visit.load, craft: (id: StarterRecipe) => this.profileCraft(state, id) } : null;
+    }
     const local = this.localVisit(atWorkshop);
     if (!local) return null;
     return {
@@ -168,7 +188,41 @@ export class DungeonSession {
     };
   }
 
+  private profileCraft(source: DungeonState, requested?: StarterRecipe) {
+    const serialize = this.serializeWrite;
+    if (!serialize || !this.hasRankedShop || !source.workshops || source.phase !== 'ready') return Promise.resolve(null);
+    const pending = new Promise<CraftResponse | null>(resolve => {
+      const uncertain = () => resolve({ ok: false, reason: 'uncertain' });
+      serialize(async () => {
+        try {
+          const visit = this.profileVisit(source);
+          if (!visit) return uncertain();
+          const order = await visit.craft(source, requested);
+          if (!order) return resolve(requested ? { ok: false, reason: 'changed' } : null);
+          if (!this.profileVisit(source)) return uncertain();
+          // Playtime can advance while waiting for the profile. Keep the local
+          // clock and the server's action order, just as for a ranked pickup.
+          const next = { ...order.state, stats: this.current.stats };
+          if (!this.write(next).ok) return uncertain();
+          resolve(this.publishCraft(source, { ...order, state: next }));
+        } catch { uncertain(); }
+      }, uncertain);
+    });
+    this.pendingWrite = pending;
+    return pending;
+  }
+
+  private publishCraft(source: DungeonState, order: { state: DungeonState; recipe: StarterRecipe; recovered: boolean }): CraftResponse {
+    this.current = order.state;
+    this.progressSaved = true;
+    this.review = null;
+    this.report(order.recovered ? 'Paid workshop item recovered.' : 'Workshop item saved.');
+    return { ok: true, recipe: order.recipe, recovered: order.recovered,
+      result: craftResult(source.seed, order.recipe, source.crafts?.length ?? 0) };
+  }
+
   recoverCraft() {
+    if (this.current.profileStash) return this.profileCraft(this.current);
     const local = this.localVisit(state => state.workshops === WORKSHOPS && state.phase === 'ready');
     return local ? this.settleCraft(local) : Promise.resolve(null);
   }
@@ -177,10 +231,8 @@ export class DungeonSession {
    * order always takes priority, including after a lost write acknowledgement. */
   private settleCraft(local: NonNullable<ReturnType<DungeonSession['localVisit']>>, requested?: StarterRecipe) {
     const { storage, serialize, account, visit, present } = local;
-    type Result = { ok: true; recipe: StarterRecipe; recovered: boolean; result: ReturnType<typeof craftResult> }
-      | { ok: false; reason: string };
-    const refused = (reason: string): Result => ({ ok: false, reason });
-    const pending = new Promise<Result | null>(resolve => {
+    const refused = (reason: string): CraftResponse => ({ ok: false, reason });
+    const pending = new Promise<CraftResponse | null>(resolve => {
       serialize(async () => {
         try {
           const source = this.current, primary = this.expectedPrimary, reviewed = storage.inspect();
@@ -237,11 +289,7 @@ export class DungeonSession {
               : 'Workshop delivery unconfirmed. Continue the saved dungeon before placing another order.');
             return resolve(refused('pending'));
           }
-          this.current = order.state;
-          this.review = null;
-          this.report(order.recovered ? 'Paid workshop item recovered.' : 'Workshop item saved.');
-          resolve({ ok: true, recipe: order.recipe, recovered: order.recovered,
-            result: craftResult(source.seed, order.recipe, source.crafts?.length ?? 0) });
+          resolve(this.publishCraft(source, order));
         } catch { resolve(refused('uncertain')); }
       }, () => resolve(refused('busy')));
     });
@@ -250,13 +298,7 @@ export class DungeonSession {
   }
 
   materialShop() {
-    const storage = this.storage;
-    if (storage && this.hasRankedShop && atShop(this.current)) {
-      const state = this.current;
-      return this.ranked!.shopVisit(state, () => !this.disposed && this.started && !this.hasUnsavedProgress &&
-        this.current.id === state.id && this.current.revision === state.revision &&
-        this.current.depth === state.depth && !this.expectedBackup && storage.matchesRankedPrimary(this.expectedPrimary));
-    }
+    if (this.hasRankedShop && atShop(this.current)) return this.profileVisit(this.current);
     const local = this.localVisit(state => state.shops === MATERIAL_SHOP && atShop(state));
     if (!local) return null;
     const { serialize, account, visit, present, storage: disk } = local;
@@ -800,7 +842,25 @@ export class DungeonSession {
     this.pendingWrite = held;
     return held;
   }
-  step(command: ExplorationCommand) { return this.mutate(() => this.stepNow(command), false, !this.unsaved); }
+  private spatialChange(change: () => boolean) {
+    return this.mutate(async () => {
+      const source = this.current;
+      // Either tab can lose the reply. Check the owner's accepted prefix under
+      // the writer lock before leaving the workshop or consuming the last slot.
+      if (source.profileStash && atWorkshop(source) && this.ranked?.isActive) {
+        const visit = this.profileVisit(source);
+        const clear = visit && await visit.craft(source).then(order => !order, () => false);
+        if (!clear || !this.profileVisit(source)) {
+          this.report(this.hasRankedShop
+            ? 'Reopen the workshop to check your paid order before moving or changing inventory.'
+            : 'Ranked workshop unavailable. Reconnect as the owner or open Save recovery to continue locally.');
+          return false;
+        }
+      }
+      return change();
+    }, false, !this.unsaved);
+  }
+  step(command: ExplorationCommand) { return this.spatialChange(() => this.stepNow(command)); }
   private stepNow(command: ExplorationCommand) {
     if (this.disposed || this.tutorialComplete || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
     const source = this.storage && !this.current.stats ? { ...this.current, stats: freshRunStats('since-upgrade') } : this.current;
@@ -811,7 +871,7 @@ export class DungeonSession {
     return this.publishSpatial(candidate, input);
   }
   autoCollect(intent: DungeonAutoCollectIntent, isCurrent: () => boolean) {
-    return this.mutate(() => {
+    return this.spatialChange(() => {
       // This runs inside the same exclusive write boundary as manual movement.
       // A user interaction while waiting for the lock must win the race.
       if (this.disposed || !isCurrent() || this.battle && !['ended', 'disposed'].includes(this.battle.phase)) return false;
@@ -832,7 +892,7 @@ export class DungeonSession {
       if (this.capturePlaytime()) return this.publishSpatial({ ...candidate,
         state: { ...candidate.state, stats: { ...candidate.state.stats!, activeMs: this.current.stats!.activeMs } } }, input, false, 'auto');
       return this.publishSpatial(candidate, input, false, 'auto');
-    }, false, !this.unsaved);
+    });
   }
   async startEncounter() {
     // This battle already passed encounter admission. Opening it leaves pending saves on the writer queue.
@@ -901,7 +961,7 @@ export class DungeonSession {
     return session;
   }
   dispatch(command: DungeonItemCommand) {
-    return this.mutate(() => this.dispatchNow(command), false, !this.unsaved);
+    return this.spatialChange(() => this.dispatchNow(command));
   }
   private dispatchNow(command: DungeonItemCommand) {
     if (this.disposed || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;

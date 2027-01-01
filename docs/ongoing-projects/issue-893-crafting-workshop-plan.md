@@ -4,7 +4,7 @@
 
 Assignee: `moshehbenavraham` · Planning base: `b7234915` · Development branch: `work/issue-893-crafting-workshop`
 
-Status: planned. No code written.
+The five changes cover local play and a private ranked rehearsal. Public activation remains separate.
 
 ## Outcome
 
@@ -75,6 +75,8 @@ Materials are in the account and the item is in the dungeon save, so a crash can
 
 If the ledger lists a craft the dungeon lacks, the player has paid but has not received it. Continue, or opening the workshop, delivers it without charging or rolling again. If there is no room it waits, and no new craft starts until it is delivered.
 
+End Run checks the local ledger under the dungeon writer lock. A missing provider, a profile provider or an outstanding order prevents closing the local run. Return signed out on the same device and continue the dungeon to recover an order. New Game and sign-in warn that an interrupted delivery may be lost.
+
 The account uses format 7 only while a ledger lists crafts. Older builds leave an unknown format alone.
 
 Two rare cases are accepted:
@@ -98,7 +100,7 @@ The issue asks for a new ruleset, so this adds `ranked-dungeon-v6`: v5 plus `wor
 - **Server.** One transaction replays the run so far, then stores the craft, spends the materials and adds a Rare charm to the profile stash.
 - **Rare gear is stored when it is crafted, not when the run ends.** An abandoned ranked run never reports an ending, so waiting would lose the piece. The party still uses it as normal gear during the run.
 - **The device stash is skipped.** `keepDungeonGear` ignores dungeons with `profileStash`, or the piece would land in the guest stash as well.
-- **Lost reply.** The server's accepted history shows a craft the device lacks. The client applies it, as in section 5.
+- **Lost reply.** The server's accepted history shows a craft the device lacks. The client applies it, as in section 5. At a ranked workshop the client checks the accepted history under the writer lock before moving or changing inventory. If a paid order is missing, reopen the workshop to receive it first. If the service is unavailable, reconnect or use Save recovery to abandon ranking and continue locally.
 
 ## Ablation decisions
 
@@ -130,7 +132,7 @@ Nothing changes for players.
 - `src/domain/dungeonSpawn.ts`, `src/domain/dungeon.ts`: placement, the rule, `crafts`, and the reader's checks.
 
 ```bash
-npx vitest run tests/unit/crafting.test.ts tests/unit/workshopLocation.test.ts tests/unit/shopLocation.test.ts tests/unit/dungeonGearRarity.test.ts && npm run typecheck
+npx vitest run tests/unit/crafting.test.ts tests/unit/shopLocation.test.ts tests/unit/dungeonGearRarity.test.ts && npm run typecheck
 ```
 
 ### PR 2 — Charge, deliver and recover
@@ -148,7 +150,10 @@ npx vitest run tests/unit/dungeonCrafting.test.ts tests/unit/accountInventory.te
 - New local dungeons get the rule wherever they already get the shop.
 
 ```bash
-npm run build && npm run test:regression -- tests/dungeon-loot.spec.ts
+npm run build
+npm run test:regression -- tests/dungeon-loot.spec.ts tests/dungeon-end-run.spec.ts
+npx --no-install playwright test -c playwright.exploration.config.ts tests/dungeon-loot.spec.ts tests/dungeon-end-run.spec.ts
+npm run test:records-account
 ```
 
 ### PR 4 — Ranked v6 replay and server
@@ -166,7 +171,7 @@ npx vitest run tests/unit/rankedCrafting.test.ts tests/unit/rankedMaterials.test
 - `docs/ongoing-projects/issue-899-profile-inventory.md` and `deploy/leaderboard/README.md`: v6 in the staging steps.
 
 ```bash
-npm run build && npm run test:regression -- tests/ranked-finish-witness.spec.ts
+npm run build && npx --no-install playwright test -c playwright.ranked-finish-witness.config.ts tests/ranked-finish-witness.spec.ts
 ```
 
 Each PR also runs `npm run verify:pr`.

@@ -8,6 +8,7 @@ export interface AttemptShops {
   pin(runId: string): ShopBalance;
   opening(runId: string): ShopBalance | null;
   forSession(session: VerifiedSession, runId: string): {
+    readonly busy: boolean;
     recover(): {
       readonly admission: { readonly playerId: string };
       readonly commands: readonly { readonly type: string }[];

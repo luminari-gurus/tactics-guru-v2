@@ -84,9 +84,15 @@ function recoverCommands(history: History): (RankedDungeonInput | RankedAccountA
   return commands;
 }
 
+// One API owns the database and all verification jobs. Share this guard across
+// request handles. If the API stops, no outstanding worker can publish a write.
+const verifying = new WeakMap<DatabaseSync, Set<string>>();
+
 /** The caller verifies the bearer. Session and ownership are rechecked on every read, including under the writer lock. */
 export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, runId: string, now: () => number = Date.now,
   verify?: typeof verifyRankedShopRequest) {
+  const pending = verifying.get(db) ?? new Set<string>();
+  verifying.set(db, pending);
   function lookup(): History | null {
     if (!Number.isSafeInteger(session.expiresAt) || session.expiresAt <= now()) return null;
     const row = db.prepare(`SELECT p.id AS playerId, a.seed, a.created_at AS createdAt, j.opening, j.accepted_prefix AS accepted,
@@ -134,7 +140,9 @@ export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, ru
   }
 
   return {
+    get busy() { return pending.has(runId) && !!lookup(); },
     recover() {
+      if (pending.has(runId)) return null;
       const current = lookup();
       if (!current) return null;
       const commands = recoverCommands(current);
@@ -144,10 +152,11 @@ export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, ru
     /** Check inside finish admission before the existing immutable queue insert. */
     acceptsFinish(text: string) {
       const current = lookup();
-      return !!current && extendsHistory(current, text, true);
+      return !pending.has(runId) && !!current && extendsHistory(current, text, true);
     },
     async exchange(text: string) {
       const current = lookup();
+      if (pending.has(runId)) return { ok: false, reason: 'unavailable' } as const;
       if (!current || !extendsHistory(current, text, false)) return { ok: false, reason: 'changed' } as const;
       const playerId = current.admission.playerId;
       const authorized = () => lookup()?.admission.playerId === playerId;
@@ -174,7 +183,12 @@ export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, ru
           });
         },
       };
-      return commitProfileTrade({ playerId, authorized, storage }, () => lookup()?.admission ?? null, text, now, verify);
+      // Until verification commits or fails, the old prefix cannot prove that
+      // a v6 workshop order did not consume the last inventory slot.
+      if (current.admission.rulesetId === rankedDungeonV6.id) pending.add(runId);
+      try {
+        return await commitProfileTrade({ playerId, authorized, storage }, () => lookup()?.admission ?? null, text, now, verify);
+      } finally { pending.delete(runId); }
     },
   };
 }

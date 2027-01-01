@@ -216,11 +216,12 @@ async function accountRequest(request: IncomingMessage, response: ServerResponse
   }
   if (shop && store.shops) {
     const ledger = store.shops.forSession(session, shop[1]);
+    if (ledger.busy) return send(response, 503, { error: 'unavailable' });
     const history = ledger.recover();
     if (!history || history.admission.playerId !== profile.id) return send(response, 404, { error: 'notFound' });
     if (request.method === 'GET') return send(response, 200, history);
     const text = await jsonText(request, response, rankedDungeonReplayLimits.bytes);
-    if (text === undefined) return;
+    if (text === undefined || response.destroyed) return;
     if (store.isSessionRevoked(session) || session.expiresAt <= Date.now()) return unauthorized(response);
     const result = await ledger.exchange(text);
     return result.ok ? send(response, 200, result) : send(response, result.reason === 'changed' ? 409 : result.reason === 'unavailable' ? 503 : 422, { error: result.reason });
