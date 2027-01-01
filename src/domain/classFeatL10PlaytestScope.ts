@@ -34,3 +34,19 @@ export async function issueL10PlaytestCatalogProof(request:unknown) {
   if (catalog) issued.delete(catalog);
   return null;
 }
+
+/** A separate issuer revalidates the exact authored preparation. Never accept a
+ * caller-provided roster, catalog or arbitrary encounter descriptor here. */
+export async function issueShortFeatEncounter(text: string) {
+  const { prepareShortFeatEncounter } = await import('./shortFeatJourney');
+  const prepared = prepareShortFeatEncounter(text);
+  if (!prepared) return null;
+  const { catalog, mapId, seed } = prepared;
+  issued.set(catalog, Object.freeze({ slot: prepared.index, mapId, seed }));
+  try {
+    const initial = prepared.finish();
+    if (initial) return { initial, catalog };
+  } catch { /* Discard the failed grant. */ }
+  issued.delete(catalog);
+  return null;
+}

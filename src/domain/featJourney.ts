@@ -35,6 +35,7 @@ interface Adapter<T extends Rest, A> {
   pick(rest: T, ledgers: readonly ClassFeatLedger[]): string | null;
   prepare(rest: T, action: A): string | { destination: number | null } | null;
   enter(rest: T, destination: number | null): Promise<Entry | null>;
+  terminal?(rest: T, final: BattleState): boolean;
   settle(rest: T, destination: number | null, final: BattleState, revision: number): string | null;
 }
 
@@ -70,10 +71,12 @@ export function featJourney<T extends Rest, A extends { type: 'step' | 'begin' |
       const entry = await adapter.enter(rest, destination);
       if (!entry) return null;
       const result = replay(entry, raw.commands);
-      if (!result || result.state.outcome !== 'ongoing' || encode(origin, destination, entry.initial, result.commands) !== text) return null;
+      if (!result || encode(origin, destination, entry.initial, result.commands) !== text) return null;
       const revision = rest.revision + 1 + result.commands.length;
       if (!Number.isSafeInteger(revision)) return null;
-      return { ...rest, revision, battle: { ...entry, destination, ...result } };
+      const ended = result.state.outcome !== 'ongoing';
+      if (ended && !adapter.terminal?.(rest, result.state)) return null;
+      return { ...rest, revision, ended, battle: { ...entry, destination, ...result } };
     } catch { return null; }
   }
   async function next(current: Journey<T>, action: JourneyAction<A>): Promise<string | null> {
@@ -83,7 +86,7 @@ export function featJourney<T extends Rest, A extends { type: 'step' | 'begin' |
       if (action.type !== 'turn') return null;
       const result = replay(battle, [...battle.commands, action.command]);
       if (!result) return null;
-      if (result.state.outcome === 'ongoing') return encode(text, battle.destination, battle.initial, result.commands);
+      if (result.state.outcome === 'ongoing' || adapter.terminal?.(current, result.state)) return encode(text, battle.destination, battle.initial, result.commands);
       const rest = adapter.readRest(text);
       return rest && adapter.settle(rest, battle.destination, result.state, current.revision + 1);
     }
