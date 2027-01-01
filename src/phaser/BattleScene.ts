@@ -37,6 +37,7 @@ import { BoardRenderer, type BoardStyle } from './BoardRenderer';
 import { battleLegend } from './skySignals';
 import { bindBoardInput } from './BoardInput';
 import { contentLoadPlan, loadContentAssets } from './contentLoading';
+import { battleMusic } from './battleMusic';
 import { audioEnabled, setAudioEnabled } from '../ui/audioPreferences';
 import { BattleAudio } from './BattleAudio';
 import type { ClassGuidanceRun } from '../ui/classGuidance';
@@ -190,6 +191,8 @@ export class BattleScene extends Phaser.Scene {
       if(session.phase!=='player' || (dialogs.open && !keepRadialDuringDialog))radial.hide();
       if(radial.mode!=='hold')restoreCaptionHeight();
       const outcome = session.state.outcome;
+      // Retire the track as soon as the outcome commits, before any result media.
+      hud.music.select(ready && outcome === 'ongoing' && theme ? `themes/${theme}` : null, dialogs.open);
       const cutscene = outcome !== 'ongoing' && enteredOngoing && this.host?.showOutcomeCutscenes === true;
       // Download from the resolving command, usually during the final animation, and hold the
       // result until the clip is ready or has failed so the dialog never opens empty.
@@ -261,7 +264,9 @@ export class BattleScene extends Phaser.Scene {
     };
     const terrainKey = catalog.maps[session.state.mapId].cells.some(cell => catalog.terrains[cell.terrainId].hazard)
       ? ' · Jagged edge · damaging terrain' : '';
-    const board=new BoardRenderer(this,catalog,session.state.mapId,select,this.host?undefined:this.variant?.style, session.battlefield ?? this.variant?.battlefield);
+    const source = session.battlefield ?? this.variant?.battlefield;
+    const theme = battleMusic(session.state.mapId, source);
+    const board=new BoardRenderer(this,catalog,session.state.mapId,select,this.host?undefined:this.variant?.style,source);
     const radial=new BattleRadial(selection,{
       preview:refresh,
       commit:(cell,slice,abilityId)=>commitSlice(cell,slice,abilityId),

@@ -165,23 +165,35 @@ function vaultDefeat() {
   return { frost, history };
 }
 
-it('settles the forced enemy defeat after a final reload at command 43 without another player decision', () => {
+describe('final reload at command 43', () => {
   const decisions = vault.inputs.at(-1)!.decisions!;
   const inputs = [...vaultDefeat().history.slice(0, -1),
     { type: 'combat', decisions: [...decisions, { type: 'reload', atCommand: 43 }] }];
-  const direct = play(inputs);
-  assert(direct);
-  expect(direct.phase).toBe('defeat');
-  expect(direct.dungeon.stats?.boundary).toEqual({ battle: 4, command: 44 });
-  const bytes = advanceProductionCheckpoint(null, record(inputs), window, 3);
-  assert(bytes);
-  const reopened = openProductionCheckpoint(bytes, window, 3);
-  assert(reopened);
-  expect(reopened.progress.dungeon.phase).toBe('defeat');
-  expect(reopened.replay.inputs).toEqual(inputs);
-  expect(reopened.progress).toMatchObject({ inputIndex: inputs.length, decisionIndex: 0,
-    battles: direct.battles, reloads: direct.reloads, dungeon: direct.dungeon });
-  expect(reopened.party).toEqual(direct.party);
+  let bytes: string;
+  beforeAll(() => {
+    const checkpoint = advanceProductionCheckpoint(null, record(inputs), window, 3);
+    assert(checkpoint);
+    bytes = checkpoint;
+  }, 5_000);
+
+  let direct: NonNullable<ReturnType<typeof play>>;
+  beforeAll(() => {
+    const result = play(inputs);
+    assert(result);
+    direct = result;
+  }, 5_000);
+
+  it('settles the forced enemy defeat without another player decision', () => {
+    expect(direct.phase).toBe('defeat');
+    expect(direct.dungeon.stats?.boundary).toEqual({ battle: 4, command: 44 });
+    const reopened = openProductionCheckpoint(bytes, window, 3);
+    assert(reopened);
+    expect(reopened.progress.dungeon.phase).toBe('defeat');
+    expect(reopened.replay.inputs).toEqual(inputs);
+    expect(reopened.progress).toMatchObject({ inputIndex: inputs.length, decisionIndex: 0,
+      battles: direct.battles, reloads: direct.reloads, dungeon: direct.dungeon });
+    expect(reopened.party).toEqual(direct.party);
+  }, 5_000);
 });
 
 it('earns choices at the victory boundary, preserving survivor XP and the order of later items and combat', () => {

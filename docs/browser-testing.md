@@ -81,8 +81,15 @@ Trace collection still adds overhead while the test runs; traced runs are not
 performance baselines. Open a retained trace with `npx --no-install playwright
 show-trace <trace.zip>`. Do not publish raw traces without inspecting their contents.
 The wrapper owns output/reporter/trace/retry CLI flags; use the direct Playwright
-CLI for other custom reporting workflows. `npm test` selects seven Dungeon and
-menu journeys. Use `npm run test:regression -- <filters>` for other Dungeon
+CLI for other custom reporting workflows. Both `npm test` and `npm run test:pr` select the
+[same five journeys](verification-policy.md#ordinary-pr-feedback-under-ten-minutes).
+
+- Desktop Chromium covers import recovery, New Game through the map and
+  character sheet, and active-battle resume.
+- Pixel portrait Chromium starts and replaces a dungeon without history storage.
+- iPhone WebKit creates a dungeon, takes an action and resumes an active battle.
+
+Use `npm run test:regression -- <filters>` for other Dungeon
 browser cases.
 
 ## Investigate a WebKit stair reload (#268)

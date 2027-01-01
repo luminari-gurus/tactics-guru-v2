@@ -11,6 +11,7 @@ From a clean Linux checkout with Node 26.12.1, Bash and jq, run
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
+npm ci --prefix candidates/leaderboard-auth --ignore-scripts --no-audit --no-fund
 npm ci --prefix scripts/d1-cd --ignore-scripts --no-audit --no-fund
 node --test scripts/d1-cd/*.test.mjs
 node scripts/d1-cd/check.mjs --package
@@ -24,11 +25,32 @@ build run separately.
 
 ## What the receipt proves
 
-The local command builds clean HEAD. Omit `--package` for the original
-Rolldown 1.2.15 probe using only the root install. The managed job adds
-`--ci` for the main-only detector. Only a build packages the actual candidate.
-Both paths probe the same single standings module under Node for closed reads
-(503) and absent health (404). Neither proves hosted health.
+The build entry is the [combined Worker](../../candidates/leaderboard-auth/worker.mjs)
+from #1131. It includes Better Auth, cookie account routes and standings.
+Both commands build clean HEAD. Omit `--package` to skip only Wrangler.
+The managed job adds `--ci` and requires the canonical main workflow ref,
+workflow SHA equal to checked-out HEAD, run ID and attempt. Local receipts
+have null provenance. These checks catch mismatches, but the receipt is
+unsigned and has no deployment authority.
+
+Rolldown 1.2.19 from the Vite 8.3.7 lock audits first-party inputs including
+the combined entry. On a build,
+esbuild 0.28.2 from the tooling lock resolves the actual workerd graph using
+the isolated auth install. The adapter computes a Node SQLite import from a
+constant. Syntax folding makes that specifier literal before the emitted
+module audit. Unresolved computed imports fail. The graph must include code
+from Better Auth, magic links, identity, account and standings modules.
+Dependency paths must belong to the auth lock.
+
+Miniflare from the same tooling lock loads the exact ESM with nodejs_compat,
+outbound requests denied and two disposable local D1 bindings. Without
+credentials, account and session routes stay closed (404), public standings
+stay closed (503) and health remains absent (404). This checks startup and
+closed behavior only. See the [separate auth fixture](../../candidates/leaderboard-auth/auth.test.mjs)
+for sessions, revocation and deletion. The receipt hashes the Better Auth
+lock, its compiled empty-DB schema with UUID IDs and the nine game SQL inputs.
+No schema is applied. Binding and secret names describe local expectations
+only. The package contains no bindings, target IDs or secret values.
 
 The separate lock pins Wrangler 4.177.0 without changing app dependencies.
 [Wrangler normally bundles again](https://developers.cloudflare.com/workers/wrangler/bundling/).
@@ -56,8 +78,7 @@ require protected artifact storage and provenance, an independently approved
 binding and secret policy and explicit environment authorization. Adding those
 bindings changes the envelope. Verify that new envelope separately against
 the same module digest and target allowlist. Never send the dry-run package.
-The local account candidate, consumer and scheduler remain outside this
-standings artifact. Packaging those roles needs separate entry point review.
+Queue consumers and the scheduler still need separate entry point review.
 
 ## How the workflow decides
 
@@ -76,8 +97,8 @@ Many merge evaluations do nothing. Under the shared lock, completion runs
 check live main and the newest successful D1 check on main. An exact SHA
 match from an eligible event skips checkout, installs and builds. The final
 live check still runs. Any other result follows the normal comparison.
-The isolated auth proof in #1121 is outside the packaged graph. A missing
-push and an unchanged package are separate decisions.
+Changes to either candidate directory, including the auth package and lock,
+now qualify for a build.
 
 [Schedules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 can also be delayed or dropped. Check Actions for failures and missing runs.
@@ -161,8 +182,8 @@ This dry run grants only read access. A future reviewed workflow should:
 ## First cutover only
 
 For the future authorized cutover, the [earlier import checklist](../../experiments/cloudflare-leaderboard/MIGRATION.md#4-cutover-recovery-and-retirement)
-is narrowed. D1 may start with fresh leaderboards. Previous standings and
-in-progress legacy runs may be left behind. CD must never import historical
+is narrowed. Accounts, inventory and standings may start fresh and in-flight
+legacy runs may be left behind. Leave local guest and browser saves untouched. CD must never import historical
 results, resume legacy attempts or automatically restore a database.
 
 Freeze legacy writers and retain a verified read-only backup. Before opening

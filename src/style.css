@@ -116,6 +116,7 @@ canvas { display: block; }
 .battle-mode #battle-shell #battle-review:enabled { color:var(--shadow); background:var(--oyster); }
 .battle-mode .battle-tools { display:flex; gap:11px 8px; flex-wrap:wrap; border-top:1px solid #c3cbc24d; padding-top:12px; margin-top:16px; }
 .battle-mode #battle-overflow { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.battle-mode .music-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:.8rem; }
 .battle-mode .battle-tools button { font-size:.95rem; padding-inline:12px; }
 .battle-mode #battle-persistence, .battle-mode #battle-scroll > .fit-controls { font-size:.8rem; }
 .battle-mode #battle-shortcuts { flex-basis:100%; min-width:0; font-size:.8rem; }
