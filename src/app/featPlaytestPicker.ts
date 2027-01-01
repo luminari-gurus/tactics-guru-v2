@@ -1,3 +1,4 @@
+import { SPRING_ATTACK_CANDIDATE } from '../domain/springAttackScope';
 import { classFeatCandidates } from '../content/classFeatCandidates';
 import type { HeroId } from '../content/types';
 import { qualifiedL10Offers } from '../domain/classFeatL10Qualification';
@@ -48,6 +49,12 @@ export function featPlaytestPicker(dialogs: BattleDialogs, current: () => LocalG
   }
   return {
     read,
+    learnedLabel(hero) {
+      // Spring Attack is a compound command, so it has no ordinary ability ID.
+      const learned = current()?.ledgers.find(row => row.heroId === hero)?.picks;
+      return learned?.some(pick => pick.candidateId === SPRING_ATTACK_CANDIDATE)
+        ? 'Spring Attack · ' + cards[SPRING_ATTACK_CANDIDATE].effect : null;
+    },
     readBoundary() {
       const state = current();
       if (!state || !('snapshot' in state) || state.battle || state.ended) return null;

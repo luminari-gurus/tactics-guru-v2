@@ -1,3 +1,4 @@
+import { battleAbilityProgressionHints } from '../../src/ui/hud';
 import { MAGE_SHIELD, scopedMageShieldProfile } from '../../src/domain/mageShield';
 import { assert, expect, it } from 'vitest';
 import { shortFeatJourney as journey, shortItemBoundary } from '../../src/domain/shortFeatJourney';
@@ -61,6 +62,10 @@ it('earns a real second reward, retains the pick through claim and reconstructs 
   expect(await journey.next(active, pick)).toBeNull();
   assert(active.battle);
   expect(scopedMageShieldProfile(active.battle.catalog)).toBe(MAGE_SHIELD);
+  const mage = active.battle.state.units.find(unit => unit.defId === 'mage')!;
+  expect(battleAbilityProgressionHints(active.battle.catalog, mage, [MAGE_SHIELD], MAGE_SHIELD)).toEqual({
+    level: '', progression: ' · Choose earned feats at rewards or before the final encounter',
+  });
   expect(scopedMageShieldProfile({ ...active.battle.catalog })).toBeNull();
   expect(active.battle.catalog.abilities).toHaveProperty('ability:shield');
   expect(active.battle?.catalog.abilities).toHaveProperty('ability:taunt');
