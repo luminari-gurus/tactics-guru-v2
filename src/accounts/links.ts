@@ -11,6 +11,7 @@ export function accountReturnUrl(): URL {
 
 export interface AccountCallback {
   readonly code: string | null;
+  readonly cookie?: true;
 }
 
 export function consumeAccountCallback(): AccountCallback | null {
@@ -24,5 +25,7 @@ export function consumeAccountCallback(): AccountCallback | null {
   const failed = ['error', 'error_code', 'error_description'].some(key => url.searchParams.has(key));
   // Strip the whole callback before mounting UI, including any unexpected provider fields.
   history.replaceState(history.state, '', url.pathname);
+  if (import.meta.env.VITE_D1_ACCOUNT_ORIGIN === url.origin && url.search === '?account=verify' && !url.hash)
+    return { code: null, cookie: true };
   return { code: marked && !failed && !url.hash ? code : null };
 }

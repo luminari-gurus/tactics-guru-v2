@@ -17,7 +17,8 @@ const playtest = (localBuild === 'start' || localBuild === 'resume') && !import.
 // collection taxonomy. Start before game code loads so load failures are captured.
 if (!playtest && telemetryEligible(appEntry)) startTelemetry(appEntry);
 // Direct links to the other gameplay modes bypass the menu and Dungeon account clients.
-if (!appEntry.practice && (route === 'battle' || route === 'run') && import.meta.env.VITE_LEADERBOARD_API_ORIGIN) {
+if (!appEntry.practice && (route === 'battle' || route === 'run') &&
+    (import.meta.env.VITE_D1_ACCOUNT_ORIGIN || import.meta.env.VITE_LEADERBOARD_API_ORIGIN)) {
   void import('./accounts/playerAccount').then(({ createPlayerAccount }) => createPlayerAccount()).catch(() => {});
 }
 try {
