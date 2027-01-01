@@ -10,4 +10,4 @@
 
 - [x] 2.1 Provide the shared picker, learned labels and verified passive details from both tagged mode adapters.
 - [x] 2.2 Gate startup separately from continuation and mount the existing map, rewards and real battle HUD.
-- [ ] 2.3 Exercise keyboard and touch choices, active Continue, recovery and default-off builds.
+- [x] 2.3 Exercise keyboard and touch choices, active Continue, recovery and default-off builds.
