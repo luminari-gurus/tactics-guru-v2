@@ -42,7 +42,10 @@ export async function preflight(expected, evidence) {
   assert.deepEqual(runtime.flags, ['LOCAL_ACCOUNTS', 'PUBLIC_READS', 'ORIGINS', 'FIXTURE_TTL', 'FIXTURE_LINK_TTL']);
   assert.match(runtime.authSchema, /^[a-f0-9]{64}$/);
   assert.deepEqual(runtime.gameSchema.map(([path]) => path), expectedGameMigrations(true));
-  for (const [, digest] of runtime.gameSchema) assert.match(digest, /^[a-f0-9]{64}$/);
+  for (const pair of runtime.gameSchema) {
+    assert(Array.isArray(pair) && pair.length === 2, 'Expected a migration path and digest pair');
+    assert.match(pair[1], /^[a-f0-9]{64}$/);
+  }
 
   // Require the already-applied state. Never infer a migration plan from a difference.
   assert(isDeepStrictEqual(evidence.inventory, {

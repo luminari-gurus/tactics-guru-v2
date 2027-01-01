@@ -52,6 +52,19 @@ test('offline handoff binds both files, main, environment and applied schemas', 
     await assert.rejects(preflight(expected, { ...evidence, inventory: { ...inventory, ...change } }));
   }
 
+  await t.test('reject a three-field migration even when all three records agree', async () => {
+    const malformed = structuredClone(gameSchema);
+    malformed.at(-1).push('extra');
+    const receipt = JSON.parse(receiptBytes);
+    receipt.runtime.gameSchema = malformed;
+    const bytes = Buffer.from(JSON.stringify(receipt));
+    await assert.rejects(preflight({
+      ...expected, receiptSha256: hash('sha256', bytes),
+      source: { ...source, runtime: { ...source.runtime, gameSchema: malformed } },
+    }, { ...evidence, receiptBytes: bytes, inventory: { ...inventory, gameSchema: malformed } }),
+    /Expected a migration path and digest pair/);
+  });
+
   const production = { ...expected, environment: 'production' };
   const prodEvidence = { ...evidence, inventory: { ...inventory, ...target('production') } };
   await assert.rejects(preflight(production, prodEvidence));
