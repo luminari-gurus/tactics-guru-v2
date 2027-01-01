@@ -1,0 +1,53 @@
+#feat-review-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  align-items: safe center;
+  overflow: auto;
+  background: linear-gradient(rgb(39 31 34 / 20%), rgb(39 31 34 / 70%)), var(--feat-wide) center / cover var(--shadow);
+  padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
+}
+#feat-review-screen[hidden] { display: none; }
+#feat-review-screen section {
+  display: grid;
+  gap: .75rem;
+  width: min(100%, 28rem);
+  background: var(--cloth);
+  box-shadow: 0 1rem 4rem rgb(0 0 0 / 40%);
+  padding: clamp(1rem, 4vw, 2rem);
+  box-sizing: border-box;
+}
+#feat-review-screen :is(h1,p) { margin: 0; }
+#feat-review-screen p:first-child { color: var(--lichen); font: 600 .85rem var(--reading); letter-spacing: .08em; text-transform: uppercase; }
+#feat-review-screen button { min-height: 44px; }
+#feat-review-screen h1 { font: normal clamp(1.7rem, 5vw, 2.25rem)/1.1 var(--title); }
+#feat-review-screen :is(#feat-start, #feat-continue, #feat-restore) {
+  font: 1.25rem var(--title);
+  background: var(--fold) 10px center / 22px no-repeat var(--raised);
+  padding-inline: 40px;
+}
+@media (orientation: portrait) {
+  #feat-review-screen { background-image: linear-gradient(transparent, rgb(39 31 34 / 70%)), var(--feat-tall); }
+}
+
+#run-item-status:empty { display: none; }
+.dungeon-passives { flex-basis: 100%; }
+.dungeon-passives h3 { font: 1.25rem var(--title); margin: 0 0 .5rem; }
+.dungeon-passives p + p { margin-top: .7rem; }
+.dungeon-passives strong { color: var(--lichen); }
+#battle-dialog[open]:has(.dungeon-passives) {
+  display: flex;
+  flex-direction: column;
+  width: min(42rem, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+}
+#battle-dialog-message:has(.dungeon-passives) { min-height: 0; overflow: auto; padding-inline: 4px; }
+#battle-dialog:has(.dungeon-passives) > .fit-controls { flex-shrink: 0; }
+@media (max-height: 440px) {
+  #battle-dialog:has(.dungeon-passives) { padding-block: 10px; }
+  #battle-dialog:has(.dungeon-passives) > h2 { margin-block: 0 8px; }
+  #battle-dialog:has(.dungeon-passives) > .fit-controls { margin-top: 8px; }
+}

@@ -55,7 +55,7 @@ export type DungeonPresentationSession = Pick<DungeonSession, 'explorationStatus
 export type DungeonPresentationMap = Pick<DungeonMap, 'root' | 'controlsRoot' | 'render' | 'fitPendingViewport'>;
 type DungeonPresentationActions =
   | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never; materials?: never; shop?: never; workshop?: never; stash?: never }
-  | { inspectOnly?: false; tutorial?: boolean; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void; materials?: (button: HTMLButtonElement) => void; shop?: (button: HTMLButtonElement) => void; workshop?: () => void;
+  | { inspectOnly?: false; tutorial?: boolean; start?: () => void; recover?: () => void; restart?: () => void; end?: (button: HTMLButtonElement) => void; materials?: (button: HTMLButtonElement) => void; shop?: (button: HTMLButtonElement) => void; workshop?: () => void;
       /** Everything in the account stash, including gear this dungeon already holds. */
       stash?: readonly KeptGear[] };
 // Derive the next lesson from the saved world, including automatic pickup and reload.
@@ -242,7 +242,19 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     }
     for (const id of s.blessings ?? []) if (blessingCatalog[id].stat) sheet.append(el('p', `${blessingCatalog[id].label}: ${blessingCatalog[id].effect}`));
     const passives = session.passiveFeats?.(heroId);
-    if (passives?.length) sheet.append(el('p', `Passive feats: ${passives.join(', ')}`));
+    if (passives?.length) {
+      const list = el('section');
+      list.className = 'dungeon-passives';
+      list.append(el('h3', 'Passive feats: '));
+      for (const detail of passives) {
+        const row = el('p');
+        const end = detail.indexOf(': ');
+        if (end < 0) row.textContent = detail;
+        else row.append(el('strong', detail.slice(0, end + 1)), el('span', detail.slice(end + 1)));
+        list.append(row);
+      }
+      sheet.append(list);
+    }
     const equipment = el('section');
     equipment.className = 'dungeon-sheet-equipment';
     equipment.setAttribute('aria-label', 'Equipment');

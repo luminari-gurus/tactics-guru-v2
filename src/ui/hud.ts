@@ -1,3 +1,4 @@
+import { ownsL10PlaytestCatalog } from '../domain/classFeatL10PlaytestScope';
 import { DIMENSION_DOOR } from '../domain/dimensionDoor';
 import { CONE_OF_COLD, coneFacing } from '../domain/coneOfCold';
 import { CURE_LIGHT_WOUNDS } from '../domain/cureLightWounds';
@@ -42,9 +43,12 @@ export const displayName = (id: string) => id.replace(/^ability:/,'').replaceAll
 export function battleAbilityProgressionHints(catalog:ContentCatalog, actor:UnitState, abilities:readonly Ability[], chosen?:Ability) {
   // Early encounters may pass a cloned catalog, even before the first pick.
   const { classFeatBattle:scope } = catalog as ContentCatalog & { readonly classFeatBattle?:unknown };
-  if (Object.hasOwn(catalog,'classFeatBattle') && hasShape(scope,['version','mode','runId','revision']) &&
-      scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW && scope.mode==='local-dungeon') {
-    return {level:'', progression:actor.side==='player'?' · When you earn a class feat choice, make it in Party between battles':''};
+  if (Object.hasOwn(catalog,'classFeatBattle') && hasShape(scope,['version','mode','runId','revision'])) {
+    const playtest = ownsL10PlaytestCatalog(catalog);
+    if (playtest && scope.mode === 'short-run')
+      return {level:'', progression:actor.side==='player'?' · Choose earned feats at rewards or before the final encounter':''};
+    if ((playtest || scope.version===LOCAL_CLASS_FEAT_BATTLE_PREVIEW) && scope.mode==='local-dungeon')
+      return {level:'', progression:actor.side==='player'?' · When you earn a class feat choice, make it in Party between battles':''};
   }
   const level=chosen?.requiredLevel?` · unlock level ${chosen.requiredLevel}`:'';
   const progression=actor.defId==='fighter'?' · Second Wind unlocks at level 2; Taunt at level 3':

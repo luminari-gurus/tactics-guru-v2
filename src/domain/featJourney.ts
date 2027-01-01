@@ -1,3 +1,4 @@
+import type { BattlefieldDescriptor } from './battlefield';
 import type { RunStats } from './runStats';
 import type { ContentCatalog, HeroId } from '../content/types';
 import { readReplay } from './battle';
@@ -22,6 +23,7 @@ export interface Rest {
 export type Choice = { type: 'pick'; heroId: HeroId; earnedTier: number; candidateId: string };
 interface Entry {
   initial: BattleState;
+  battlefield: BattlefieldDescriptor;
   catalog: ContentCatalog;
   tracking?: { origin: RunStats; battle: number };
 }
