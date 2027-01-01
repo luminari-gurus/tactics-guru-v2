@@ -96,6 +96,7 @@ export async function combined(paths, auditSource) {
     gameSchema: migrations.map(path => [path, sha(readFileSync(path))]),
     authSchema: sha(authSql),
     databases: ['AUTH_DB', 'DB'], queues: ['FINISH_QUEUE'],
+    inventory: output.inputs[game + 'inventory.mjs']?.bytesInOutput > 0,
     ...(release ? {
       handlers: 'fetch queue scheduled health-v1', versionMetadata: 'VERSION_METADATA', services: [],
       secrets: ['AUTH_SECRET', 'CHECKPOINT_KEY', 'BREVO_API_KEY'],

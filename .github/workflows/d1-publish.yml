@@ -51,6 +51,9 @@ jobs:
           D1_SCHEMA: ${{ vars.D1_SCHEMA }}
           D1_INITIALIZE: ${{ vars.D1_INITIALIZE }}
           D1_ROLLBACK_TO: ${{ vars.D1_ROLLBACK_TO }}
+          D1_MAINTENANCE_VERSION: ${{ vars.D1_MAINTENANCE_VERSION }}
+          ACCESS_CLIENT_ID: ${{ inputs.target == 'staging' && secrets.ACCESS_CLIENT_ID || '' }}
+          ACCESS_CLIENT_SECRET: ${{ inputs.target == 'staging' && secrets.ACCESS_CLIENT_SECRET || '' }}
           CF_PUBLISH_TOKEN: ${{ secrets.CF_PUBLISH_TOKEN }}
           CF_D1_TOKEN: ${{ secrets.CF_D1_TOKEN }}
           AUTH_SECRET: ${{ secrets.AUTH_SECRET }}

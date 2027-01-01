@@ -13,28 +13,39 @@ or retire the VPS. Test locally after the [three installs](README.md) with
    independent required reviewers and bypass disabled. Never put release
    secrets in repository or organization scope. Restrict configuration edits
    and ensure the publisher is the sole writer during a release.
-2. For each environment use a separate Cloudflare account, two D1 databases,
+2. Environments can share an account. Use distinct D1 databases,
    a private maintenance Worker with one active version at 100%, no public
    routes or preview URLs, a finish queue with that Worker as sole consumer,
    and one `*/5 * * * *` Cron Trigger. Check retry and dead-letter policy.
    Configure the matching Pages service binding and origin for the same-origin
    auth and leaderboard paths. Forward GET and POST /api/auth/confirm with
    cookies, Origin, request body and every Set-Cookie response header intact.
-   Allow uncached GET /leaderboard/healthz from
-   the runner. Keep other staging access restricted and legacy writes isolated.
+   Keep Access on the staging apex and wildcard. Create a path-specific
+   [Service Auth policy](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)
+   for a dedicated short-lived token only on the approved staging host at
+   /leaderboard/healthz. Store ACCESS_CLIENT_ID and ACCESS_CLIENT_SECRET
+   only in d1-staging. Check that anonymous requests still hit Access.
+   The probe sends both headers only on that exact GET and refuses redirects.
+   Production receives neither header. Never create a public bypass.
 3. Set repository variable `D1_TARGETS` to JSON. Start with just `staging`.
    Add a distinct `production` object before production authorization.
    Replace all placeholders outside git. Use the appropriate suffix for each
-   Worker and queue. The origin must be canonical HTTPS without a trailing slash.
+   Worker and queue. Use tactics-guru-{d1,game,auth,finish}-staging for
+   the Worker, game DB, auth DB and queue respectively, and the production
+   suffix for their counterparts. The Worker script name is its API identifier.
+   Pin unique queue IDs, DB UUIDs, sender addresses and canonical HTTPS origins
+   without trailing slashes. Use separate Pages projects.
 
 ```json
-{"staging":{"account":"<account>","worker":"api-staging","queue":"finish-staging","queueId":"<queue>","DB":"<game UUID>","AUTH_DB":"<auth UUID>","origin":"https://stage.invalid","from":"sender@example.invalid","sender":"Tactics Guru","mode":"sandbox","admissions":"closed"}}
+{"staging":{"account":"<account>","worker":"tactics-guru-d1-staging","queue":"tactics-guru-finish-staging","queueId":"<queue>","DB":"<game UUID>","AUTH_DB":"<auth UUID>","origin":"https://stage.invalid","from":"sender@example.invalid","sender":"Tactics Guru","mode":"sandbox","admissions":"closed"}}
 ```
 
 4. Set each environment's secrets independently. Use account-scoped
    `CF_PUBLISH_TOKEN` (Workers Scripts Edit, Queues Read), `CF_D1_TOKEN`
    (D1 Write for query), random stable `AUTH_SECRET` (32+ characters),
    `CHECKPOINT_KEY` (64 lowercase hex digits) and `BREVO_API_KEY`.
+   Account-level token scopes may span both targets. Use independent tokens,
+   reviewers and secrets, and verify account permissions before approval.
    Use separate sender identities and restricted keys. Explicit `sandbox`
    drops messages. Approve `live` separately before a delivery drill.
    The publisher binds these last three secrets, the two databases, FINISH_QUEUE,
@@ -53,8 +64,16 @@ node -e 'const n=process.env.RELEASE_TARGET; console.log(n+":"+require("node:cry
 ## First staging run
 
 After separate authorization set the staging environment's `D1_INITIALIZE`
-to the exact current main SHA only for empty databases. Pin `D1_ROLLBACK_TO`
-only to a rehearsed, schema-compatible current Worker version UUID. Set repository
+to the exact current main SHA for first initialization. Independently verify
+the inert baseline code, disabled routes and previews, closed admissions,
+no-op schedule and sole queue consumer (batch 4, wait 5000 ms, concurrency 1).
+Pin its active 100% version UUID in `D1_MAINTENANCE_VERSION`. This bootstrap
+requires closed admissions and a 404 through the protected proxy. A 404
+alone cannot authorize a version. After success clear the maintenance pin.
+For subsequent releases pin `D1_ROLLBACK_TO` to the independently rehearsed,
+schema-compatible active version UUID and refresh it after each success.
+The publisher verifies its exact health before writes and again before activation.
+Set repository
 variables `D1_LAUNCH_SHA` to that SHA and `D1_DELIVERY` to `staging`.
 Rerun the **whole** canonical main D1 candidate run at that SHA.
 
@@ -85,8 +104,19 @@ and [activates it](https://developers.cloudflare.com/api/resources/workers/subre
 after checking main and the previous version. It requires the live version UUID,
 revision, environment and health, then rechecks active version and main.
 On ambiguous activation or failed health it attempts code rollback only when
-the candidate is current and the prior UUID was authorized. A rollback marks
-the revision blocked. Every failure stops promotion. Disable delivery, cancel
+the authorized prior version or candidate is still current. It verifies the
+restored version and health or maintenance 404. Every failure stops promotion.
+
+The sole deployment writer records pending activation in workers/message.
+Only after health succeeds does it deploy the same version at 100% again
+with a verified message containing revision, last healthy input digest and
+quarantined input digests. Rollback preserves the previous good record and
+appends the failed digest. A different main SHA cannot clear quarantine.
+Pending or unknown state stops automation. At the local 512-byte budget,
+stop for manual reconciliation instead of dropping failed digests. Protect
+deployment writes and preserve the record during manual recovery. A lost
+runner or unavailable control plane can prevent automatic recovery.
+Disable delivery, cancel
 pending jobs, inspect actual versions and verify previous health manually,
 especially after timeout, runner loss or an unconfirmed rollback. Preserve D1
 and queued work. Never restore or clear state as a deployment step.
@@ -95,7 +125,8 @@ Before opening admissions verify sign-in and revocation, read-only standings,
 a new ranked run, queue retries and sweep progress, backlog and rollback.
 Follow the [cutover checklist](README.md#first-cutover-only).
 
-When serializing #1170 with #1178 retain the inventory contribution check,
+Land #1178 and #1179 before #1170 and #1181. Publication requires emitted
+inventory and 0011. When serializing #1170 with #1178 retain the inventory contribution check,
 require logout before inventory and extend expectedGameMigrations with
 0011-inventory after 0010-provider-logout only for inventory builds. Update
 preflight fixtures for both and retain negative graph tests. The offline

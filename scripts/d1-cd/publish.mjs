@@ -40,9 +40,8 @@ export function target(env) {
   for (const key of (env.D1_DELIVERY === 'production' || targets.production ? ['staging', 'production'] : ['staging'])) {
     const t = targets[key];
     assert.match(t.account, /^[0-9a-f]{32}$/);
-    assert.match(t.worker, /^[a-z0-9-]+$/);
-    assert.match(t.queue, /^[a-z0-9-]+$/);
-    assert(t.worker.endsWith('-' + key) && t.queue.endsWith('-' + key));
+    assert.equal(t.worker, 'tactics-guru-d1-' + key);
+    assert.equal(t.queue, 'tactics-guru-finish-' + key);
     assert.match(t.queueId, /^[0-9a-f]{32}$/);
     assert.match(t.DB, uuid);
     assert.match(t.AUTH_DB, uuid);
@@ -50,7 +49,7 @@ export function target(env) {
     assert(['sandbox', 'live'].includes(t.mode), 'Explicit Brevo mode required');
     assert(typeof t.sender === 'string' && t.sender.trim() && !/[\r\n]/.test(t.sender));
     assert.match(t.from, /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/, 'Invalid Brevo sender');
-    ids.push(t.account, t.queueId, t.DB, t.AUTH_DB, t.origin);
+    ids.push(t.worker, t.queue, t.queueId, t.DB, t.AUTH_DB, t.origin, t.from.toLowerCase());
   }
   assert.equal(new Set(ids).size, ids.length, 'Shared target');
   assert.equal(env.D1_APPROVAL, name + ':' + sha(JSON.stringify(targets[name])), 'Unapproved environment');
@@ -73,6 +72,9 @@ export async function artifact(env, read = readFileSync) {
     run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT });
   assert.equal(runtime.entry, entry);
   assert.equal(runtime.handlers, 'fetch queue scheduled health-v1', 'No release handlers');
+  assert.equal(runtime.inventory, true, 'Missing emitted inventory implementation');
+  assert(runtime.gameSchema.length === 11 &&
+    runtime.gameSchema.at(-1)[0] === 'candidates/leaderboard-d1/0011-inventory.sql', 'Missing inventory migration');
   const bytes = file('package.bin');
   await verifyPackage(bytes, receipt, source);
   const form = await new Response(bytes, { headers: {
@@ -94,7 +96,7 @@ export async function artifact(env, read = readFileSync) {
   const digest = sha(JSON.stringify([runtime.authSchema, runtime.gameSchema]));
   assert.equal(digest, env.D1_SCHEMA, 'Unapproved schema');
   assert.match(read(entry, 'utf8'), /^\/\/ d1-release: fetch queue scheduled health-v1$/m, 'Local-only runtime');
-  return { head, module: form.get(config.main), auth, game };
+  return { head, inputs: source.inputs, module: form.get(config.main), auth, game };
 }
 
 function upload(t, env, module) {
@@ -118,12 +120,18 @@ function upload(t, env, module) {
 
 export async function publish(env, request = fetch, pause = wait, read = readFileSync) {
   const t = target(env);
-  const { head, module, game, auth } = await artifact(env, read);
+  const { head, inputs, module, game, auth } = await artifact(env, read);
   for (const name of ['GH_TOKEN', 'CF_PUBLISH_TOKEN', 'CF_D1_TOKEN', 'AUTH_SECRET', 'BREVO_API_KEY']) {
     assert(env[name]?.trim(), 'Missing ' + name);
   }
   assert(/^[!-~]+$/.test(env.BREVO_API_KEY), 'Invalid Brevo key format');
   assert(env.AUTH_SECRET.length >= 32 && /^[a-f0-9]{64}$/.test(env.CHECKPOINT_KEY));
+  const probeHeaders = {};
+  if (env.RELEASE_TARGET === 'staging') {
+    assert(env.ACCESS_CLIENT_ID?.trim() && env.ACCESS_CLIENT_SECRET?.trim(), 'Missing staging Access token');
+    probeHeaders['CF-Access-Client-Id'] = env.ACCESS_CLIENT_ID;
+    probeHeaders['CF-Access-Client-Secret'] = env.ACCESS_CLIENT_SECRET;
+  }
   const script = '/workers/scripts/' + t.worker;
   async function json(url, token, body) {
     const headers = token ? { Authorization: 'Bearer ' + token } : {};
@@ -158,11 +166,16 @@ export async function publish(env, request = fetch, pause = wait, read = readFil
     await api(script + '/deployments', { strategy: 'percentage',
       versions: [{ version_id: id, percentage: 100 }], annotations: { 'workers/message': message } });
   }
-  async function healthy(id) {
+  async function healthy(id, revision) {
     for (let n = 0; n < 6; n++) {
       try {
-        const h = await json(t.origin + '/leaderboard/healthz');
-        if (h.ok === true && h.version === id && h.revision === head && h.environment === env.RELEASE_TARGET) return;
+        const response = await request(t.origin + '/leaderboard/healthz', {
+          headers: probeHeaders, redirect: 'error', signal: AbortSignal.timeout(8000),
+        });
+        if (!revision && response.status === 404) return;
+        assert(revision && response.ok);
+        const h = await response.json();
+        if (h.ok === true && h.version === id && h.revision === revision && h.environment === env.RELEASE_TARGET) return;
       } catch { /* allow bounded propagation */ }
       if (n < 5) await pause(5000);
     }
@@ -171,12 +184,31 @@ export async function publish(env, request = fetch, pause = wait, read = readFil
 
   await fresh();
   const prior = await active();
-  assert.notEqual(prior.message, 'blocked ' + head, 'Failed revision quarantined');
-  // A deployment message cannot establish module or binding identity.
-  if (prior.message === 'release ' + head) {
-    assert(env.D1_LAUNCH_SHA === head && Number(env.GITHUB_RUN_ATTEMPT) > 1, 'Duplicate revision');
+  // Carry the ledger on the active deployment, outside both application databases.
+  const maintenance = prior.id === env.D1_MAINTENANCE_VERSION;
+  const initial = maintenance && !prior.message?.startsWith('d1:') && env.D1_INITIALIZE === head;
+  const [prefix, revision, lastGood, ...blocked] = initial
+    ? ['d1', '-', '-'] : (prior.message ?? '').split(':');
+  assert.equal(prefix, 'd1', 'Unknown recovery state');
+  assert(blocked.every(value => /^[a-f0-9]{64}$/.test(value)));
+  assert(!blocked.includes(inputs), 'Failed inputs quarantined');
+  if (lastGood === inputs) {
+    assert(env.D1_LAUNCH_SHA === head && Number(env.GITHUB_RUN_ATTEMPT) > 1, 'Duplicate inputs');
   }
+  if (maintenance) {
+    assert(revision === '-' && lastGood === '-' && t.admissions !== 'open', 'Expected closed maintenance');
+  } else {
+    assert.equal(prior.id, env.D1_ROLLBACK_TO, 'Unapproved recovery version');
+    assert.match(revision, /^[a-f0-9]{40}$/);
+    assert.match(lastGood, /^[a-f0-9]{64}$/);
+  }
+  const rollback = ['d1', revision, lastGood, ...blocked, inputs].join(':');
+  const verified = ['d1', head, inputs, ...blocked].join(':');
+  assert(rollback.length <= 512 && verified.length <= 512, 'Review quarantine capacity');
+  const checkRecovery = () => healthy(prior.id, maintenance ? null : revision);
+  await checkRecovery();
   const queue = await api('/queues/' + t.queueId);
+  assert.equal(queue.queue_id, t.queueId);
   assert.equal(queue.queue_name, t.queue);
   const consumers = await api('/queues/' + t.queueId + '/consumers');
   assert.equal(consumers.length, 1);
@@ -185,6 +217,9 @@ export async function publish(env, request = fetch, pause = wait, read = readFil
 
   const plans = [];
   for (const [id, ddl] of [[t.AUTH_DB, auth], [t.DB, game]]) {
+    const db = await api('/d1/database/' + id);
+    assert.equal(db.uuid, id);
+    assert.equal(db.name, 'tactics-guru-' + (id === t.DB ? 'game-' : 'auth-') + env.RELEASE_TARGET);
     const query = async sql => {
       const results = await api('/d1/database/' + id + '/query', { sql });
       assert(results.length && results.every(r => r.success));
@@ -206,20 +241,26 @@ export async function publish(env, request = fetch, pause = wait, read = readFil
   await fresh();
   const version = await api(script + '/versions', upload(t, env, module));
   assert.match(version.id, uuid);
-  assert.equal((await active()).id, prior.id, 'Concurrent publication');
+  await checkRecovery();
+  assert.deepEqual(await active(), prior, 'Concurrent publication');
   await fresh();
   console.log('Activating', version.id, 'previous', prior.id);
   try {
-    await switchTo(version.id, 'release ' + head);
-    await healthy(version.id);
-    assert.equal((await active()).id, version.id);
+    const pending = 'd1:pending:' + inputs;
+    await switchTo(version.id, pending);
+    await healthy(version.id, head);
+    assert.deepEqual(await active(), { id: version.id, message: pending });
+    await fresh();
+    await switchTo(version.id, verified);
+    assert.deepEqual(await active(), { id: version.id, message: verified });
     await fresh();
   } catch (error) {
-    const observed = await active();
+    const observed = await active().catch(async () => { await pause(2000); return active(); });
     console.error('Activation failed, observed version', observed.id);
-    if (env.D1_ROLLBACK_TO === prior.id && observed.id === version.id) {
-      await switchTo(prior.id, 'blocked ' + head);
-      assert.equal((await active()).id, prior.id, 'Rollback not confirmed');
+    if (observed.id === version.id || (observed.id === prior.id && observed.message === prior.message)) {
+      await switchTo(prior.id, rollback);
+      assert.deepEqual(await active(), { id: prior.id, message: rollback }, 'Rollback not confirmed');
+      await checkRecovery();
     }
     throw error;
   }

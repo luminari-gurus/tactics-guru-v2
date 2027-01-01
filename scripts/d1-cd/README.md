@@ -161,7 +161,7 @@ any evidence between runs, require an additional reviewed signing workflow.
    last-healthy ledger keyed by environment, revision and input digest.
    Recheck main under the promotion lock, reject stale or mismatched evidence,
    quarantine failures and retry only after explicit clearance or a fix.
-2. Authorize hosted staging separately. Use isolated accounts, Workers, D1,
+2. Authorize hosted staging separately. Use distinct Workers, D1 databases,
    queues, secrets, origins and protected GitHub environments with distinct
    [scoped credentials](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/).
    Verify binding identities against an allowlist before writes. Reject missing,
