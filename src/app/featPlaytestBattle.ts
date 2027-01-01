@@ -31,7 +31,18 @@ export function featPlaytestBattle(session: ReturnType<typeof featPlaytestSessio
     game.dataset.ready = 'false';
   }
   stop();
-  const review = () => void writes.then(() => { if (live) { stop(); recover(); } });
+  const review = () => {
+    const owner = host;
+    const drain = async () => {
+      let tail;
+      do {
+        tail = writes;
+        await tail;
+      } while (tail !== writes);
+      if (live && owner && host === owner) { stop(); recover(); }
+    };
+    void drain();
+  };
   restart.textContent = 'Review save';
   restart.addEventListener('click', review);
 
@@ -51,15 +62,18 @@ export function featPlaytestBattle(session: ReturnType<typeof featPlaytestSessio
       const command = (battle.replay ?? battle.continuation)?.commands.at(-1);
       if (!command) return fail();
       save.textContent = 'Saving…';
-      writes = writes.then(async () => {
+      // An earlier publication is only a prefix while the player or AI
+      // has accepted another command. Only the tail can acknowledge a save.
+      const published = writes.then(async () => {
         if (failed || !live) return;
         const before = session.game();
         if (!before?.battle || await session.apply({ type: 'turn', command }) !== 'committed') return fail();
         const after = session.game();
         if (!after) return fail();
         earned = !!gainedPick(before, after);
-        save.textContent = 'Saved on this device';
+        if (writes === published && host?.session === battle) save.textContent = 'Saved on this device';
       }).catch(fail);
+      writes = published;
     }, active.commands.length === 0);
     battle.progression = 'view' in source ? source.view.party : source.roster;
     host = { session: battle, catalog, dialogs, sound: { enabled: audioEnabled('sfx') },
