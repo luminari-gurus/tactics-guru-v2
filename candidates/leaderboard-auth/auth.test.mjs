@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { localWorker } from './localFixture.mjs';
+import { callbackURL, localWorker } from './localFixture.mjs';
 
 const origin = 'https://game.invalid';
-const callbackURL = origin + '/?account=verify';
 const base = origin + '/api/auth/';
 
 test('native D1 magic links and revocable same-origin sessions', async t => {
