@@ -53,6 +53,19 @@ async function smoke(code) {
   }
 }
 
+// Accept the old Worker only with the original schema. The logout handler and
+// its game-side retry table must enter the packaged runtime together.
+export function gameMigrations(paths, inputs) {
+  const migrations = [...paths].filter(path => path.startsWith(game) && path.endsWith('.sql')).sort();
+  const expected = ['0001-standings', '0002-personal', '0003-alias', '0004-attempts', '0005-issuance',
+    '0006-finish', '0007-processing', '0008-sweep', '0009-accounts'];
+  const logout = auth + 'logout.mjs';
+  assert.equal(inputs[logout]?.bytesInOutput > 0, paths.has(logout), 'Logout module missing from runtime or manifest');
+  if (paths.has(logout)) expected.push('0010-provider-logout');
+  assert.deepEqual(migrations, expected.map(name => game + name + '.sql'));
+  return migrations;
+}
+
 export async function combined(paths, auditSource) {
   assert.equal(version, '0.28.2');
   const lock = readFileSync(auth + 'package-lock.json');
@@ -69,9 +82,8 @@ export async function combined(paths, auditSource) {
   checkInputs(metafile, paths, packages);
   const code = outputFiles[0].text;
   auditSource(entry, code);
-  const migrations = [...paths].filter(path => path.startsWith(game) && path.endsWith('.sql'));
-  assert.deepEqual(migrations.map(path => path.slice(game.length, game.length + 4)),
-    ['0001', '0002', '0003', '0004', '0005', '0006', '0007', '0008', '0009']);
+  const [output] = Object.values(metafile.outputs);
+  const migrations = gameMigrations(paths, output.inputs);
   const runtime = {
     entry, betterAuth, lock: sha(lock), esbuild: version, conditions: ['workerd'],
     gameSchema: migrations.map(path => [path, sha(readFileSync(path))]),
