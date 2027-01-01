@@ -27,7 +27,7 @@ it('packages illustrated ember-wastes-family sprites and portraits like the othe
       expect([source.readUInt32BE(16), source.readUInt32BE(20)]).toEqual([asset.sourceWidth, asset.sourceHeight]);
       expect([runtime.readUInt32BE(16), runtime.readUInt32BE(20)]).toEqual([asset.runtimeWidth, asset.runtimeHeight]);
       if (asset.kind === 'unit-sprite') {
-        expect(runtime).toEqual(source);
+        expect(runtime.equals(source), asset.sourcePath).toBe(true);
         if ((EMBER_WASTES_BOSS_IDS as readonly string[]).includes(id)) {
           expect([asset.runtimeWidth, asset.runtimeHeight]).toEqual([BOSS_SPRITE_CANVAS.width, BOSS_SPRITE_CANVAS.height]);
           expect(asset.anchor).toEqual(BOSS_SPRITE_CANVAS.anchor);

@@ -23,6 +23,33 @@ import { wetlandsFamilyAssets } from './src/content/wetlandsFamily.ts';
 import { resolveAppEntry } from './src/app/routes.ts';
 import { APPLICATION_LOAD_FILES_MANIFEST, APPLICATION_LOAD_FILES_META } from './src/diagnostics/applicationLoadFailure.ts';
 
+// Inlined in the existing nonce-bearing head script. A failed root module
+// cannot run main.ts or its dynamic-import error handler.
+function watchDungeonEntry() {
+  function settled(event: Event) {
+    const script = event.target;
+    if (!(script instanceof HTMLScriptElement) || script !== document.querySelector('script[type="module"][src]')) return;
+    document.removeEventListener('error', settled, true);
+    document.removeEventListener('load', settled, true);
+    if (event.type !== 'error') return;
+    const recover = () => {
+      const status = document.getElementById('fit-status');
+      if (!status || document.getElementById('dungeon-screen')) return;
+      status.setAttribute('role', 'alert');
+      status.textContent = 'Dungeon could not load. Check your connection and try again.';
+      const reload = document.createElement('button');
+      reload.type = 'button';
+      reload.textContent = 'Reload dungeon';
+      reload.addEventListener('click', () => location.reload());
+      status.after(reload);
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', recover, { once: true });
+    else recover();
+  }
+  document.addEventListener('error', settled, true);
+  document.addEventListener('load', settled, true);
+}
+
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim().length > 0;
 
@@ -127,7 +154,7 @@ function gamePreloads(): Plugin {
       };
       // JSON is embedded as script text, never as executable content from a path.
       const data = JSON.stringify(plan).replaceAll('<', '\\u003c');
-      const script = `(()=>{const p=${data},entry=(${resolveAppEntry.toString()})(location.pathname,location.search,p.base);if(entry.route!=="battle"&&entry.route!=="run")return;const run=entry.route==="run",route=run?p.run:p.battle,nonce=document.currentScript?.nonce;const add=(file,rel,as)=>{const link=document.createElement("link");link.rel=rel;link.href=p.base+file;if(as!=="image")link.crossOrigin="";if(as)link.as=as;if(nonce)link.nonce=nonce;document.head.appendChild(link)};route.js.forEach(file=>add(file,"modulepreload"));route.css.forEach(file=>add(file,"preload","style"));const scene=new URLSearchParams(location.search).get("scene");if(run||(scene!=="proof"&&scene!=="content-smoke"))(run?p.runImages:p.images).forEach(file=>add(file,"preload","image"))})();`;
+      const script = `(()=>{const p=${data},entry=(${resolveAppEntry.toString()})(location.pathname,location.search,p.base);if(entry.route==="dungeon"){(${watchDungeonEntry.toString()})();return}if(entry.route!=="battle"&&entry.route!=="run")return;const run=entry.route==="run",route=run?p.run:p.battle,nonce=document.currentScript?.nonce;const add=(file,rel,as)=>{const link=document.createElement("link");link.rel=rel;link.href=p.base+file;if(as!=="image")link.crossOrigin="";if(as)link.as=as;if(nonce)link.nonce=nonce;document.head.appendChild(link)};route.js.forEach(file=>add(file,"modulepreload"));route.css.forEach(file=>add(file,"preload","style"));const scene=new URLSearchParams(location.search).get("scene");if(run||(scene!=="proof"&&scene!=="content-smoke"))(run?p.runImages:p.images).forEach(file=>add(file,"preload","image"))})();`;
       return [
         { tag: 'meta', attrs: { name: APPLICATION_LOAD_FILES_META, content: chunks.map(chunk => chunk.fileName).sort().join(' ') } },
         { tag: 'script', attrs: {'data-game-preloads': true, ...(nonce === undefined ? {} : {nonce})}, children: script, injectTo: 'head-prepend' },

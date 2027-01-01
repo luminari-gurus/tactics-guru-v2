@@ -62,6 +62,12 @@ export function gameMigrations(paths, inputs) {
   const logout = auth + 'logout.mjs';
   assert.equal(inputs[logout]?.bytesInOutput > 0, paths.has(logout), 'Logout module missing from runtime or manifest');
   if (paths.has(logout)) expected.push('0010-provider-logout');
+  const inventory = game + 'inventory.mjs';
+  assert.equal(inputs[inventory]?.bytesInOutput > 0, paths.has(inventory), 'Inventory module missing from runtime or manifest');
+  if (paths.has(inventory)) {
+    assert(paths.has(logout));
+    expected.push('0011-inventory');
+  }
   assert.deepEqual(migrations, expected.map(name => game + name + '.sql'));
   return migrations;
 }

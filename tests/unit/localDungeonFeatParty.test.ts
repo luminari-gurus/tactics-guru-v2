@@ -14,7 +14,7 @@ import { SPIKE_GROWTH, SPIKE_GROWTH_CANDIDATE, scopedSpikeGrowthProfile } from '
 import { combatStats } from '../../src/domain/effects';
 import { BattleSession } from '../../src/app/BattleSession';
 import { BattleSelection } from '../../src/ui/battleSelection';
-import { afterEach, assert, expect, it, vi } from 'vitest';
+import { afterEach, assert, expect, it, onTestFinished, vi } from 'vitest';
 import { dungeonContent } from '../../src/content/dungeon';
 import { createMageL8CarryTestWitness, mountLocalDungeonFeatTestParty, openLocalDungeonFeatL10EarnTestEncounter } from '../../src/persistence/localDungeonFeatEncounter';
 import { CLASS_FEAT_PROGRESSION_VERSION, CLASS_FEAT_XP_THRESHOLDS, nextClassFeatOffer } from '../../src/domain/classFeatProgression';
@@ -60,6 +60,14 @@ const seed=34;
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
 
 function setup() {
+  // A Vitest timeout rejects the test but its pending poll can still resolve.
+  // Never resume that journey against another test's document and lock stubs.
+  let finished = false;
+  onTestFinished(() => { finished = true; });
+  async function waitFor(check: () => void) {
+    await vi.waitFor(() => { if (!finished) check(); }, { interval: 10 });
+    if (finished) throw new Error('Party journey ended during a pending check');
+  }
   const dom = syntheticPartyDom(), make = (tag:string) => dom.document.createElement(tag);
   vi.stubGlobal('document',dom.document);
   vi.stubGlobal('Element',dom.ElementNode);
@@ -83,7 +91,7 @@ function setup() {
     controlsRoot:make('div') as unknown as HTMLDivElement,
     render:vi.fn(),fitPendingViewport:vi.fn(),
   };
-  return { ...dom, root, dialogs, lockRequests, button:(id:string)=>dom.document.querySelector('#'+id), primaryWaiting:()=>waiting,
+  return { ...dom, root, dialogs, waitFor, lockRequests, button:(id:string)=>dom.document.querySelector('#'+id), primaryWaiting:()=>waiting,
     hold:()=>{let resolve!:()=>void;pause=new Promise<void>(done=>{resolve=done;});
       return ()=>{pause=undefined;resolve();};},
     view:{root:root as unknown as HTMLElement, dialogs, map, tools:make('div') as unknown as HTMLElement},
@@ -173,7 +181,7 @@ it('mounts the real Party and chooser at the earned checkpoint, defers, reopens,
   expect(button('dungeon-feat-party')).toBeNull();
   expect(read().text).toBe(earned.text);
   release();
-  await vi.waitFor(()=>expect(dialog.textContent).toContain('Learned Second Wind.'),{interval:10});
+  await ui.waitFor(()=>expect(dialog.textContent).toContain('Learned Second Wind.'));
   const chosen=read();
   expect(chosen.snapshot.world.revision).toBe(3);
   expect(chosen.snapshot.party).toEqual(earned.snapshot.party);
@@ -196,7 +204,7 @@ it('mounts the real Party and chooser at the earned checkpoint, defers, reopens,
   options()[1].checked=true;options()[1].dispatchEvent(new Event('change'));
   expect(read().text).toBe(chosen.text);
   button('feat-picker-confirm')!.click();
-  await vi.waitFor(()=>expect(dialog.textContent).toContain('Learned Shield.'),{interval:10});
+  await ui.waitFor(()=>expect(dialog.textContent).toContain('Learned Shield.'));
   const mageChosen=read();
   expect(mageChosen.snapshot.world.revision).toBe(4);
   expect(mageChosen.ledgers[2].picks).toEqual([{earnedTier:2,candidateId:'class-feat:mage:shield'}]);
@@ -216,10 +224,10 @@ it('mounts the real Party and chooser at the earned checkpoint, defers, reopens,
   button('feat-picker-confirm')!.click();
   expect(dialog.textContent).toContain('Saving your choice');
   // Let the authority queue on the held primary, then withdraw the host grant.
-  await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+  await ui.waitFor(()=>expect(ui.primaryWaiting()).toBe(true));
   granted=false;
   revokeUnderLock();
-  await vi.waitFor(()=>expect(dialog.textContent).toContain('No feat pick is currently available.'),{interval:10});
+  await ui.waitFor(()=>expect(dialog.textContent).toContain('No feat pick is currently available.'));
   expect(read().text).toBe(mageChosen.text);
   expect(host.refresh()).toBe(false);
   expect(button('dungeon-feat-party')).toBeNull();
@@ -254,7 +262,7 @@ it('revokes queued settlement and leaves a replacement Party mounted when the ol
   expect(victory.state.outcome).toBe('playerWin');
   const release=ui.hold(), settling=witness.finish(victory.commands);
   try {
-    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    await ui.waitFor(()=>expect(ui.primaryWaiting()).toBe(true));
     old.dispose();
     const replacement=mount(); assert(replacement);
     try {
@@ -309,7 +317,7 @@ it.each([[CLEAVE_CANDIDATE,'Cleave'],[DRIVING_BASH_CANDIDATE,'Driving Bash']] as
   select.checked=true;select.dispatchEvent(new Event('change'));
   expect(read().text).toBe(text);
   button('feat-picker-confirm')!.click();
-  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  await ui.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`));
   expect(read().snapshot.world.revision).toBe(2);
   expect(read().ledgers[0].picks.at(-1)).toEqual({earnedTier:6,candidateId});
   expect(target.inspectBytes().get(DUNGEON_KEYS.backup)).toBe(text);
@@ -372,10 +380,10 @@ it.each([[WEAPON_SPECIALIZATION.id,'Weapon Specialization'],[TRIPPING_STRIKE_CAN
   const release=ui.hold();
   button('feat-picker-confirm')!.click();
   try {
-    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    await ui.waitFor(()=>expect(ui.primaryWaiting()).toBe(true));
     expect(read().text).toBe(staged);
   } finally { release(); }
-  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  await ui.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`));
   const chosen=read();
   expect(chosen.snapshot.world.revision).toBe(2);
   expect(chosen.snapshot.party).toEqual(party);
@@ -493,7 +501,7 @@ it('earns L3 in an actual vault-inclusive first floor, remounts and uses only sa
       const shield=options.find(input=>input.value==='class-feat:mage:shield'); assert(shield);
       shield.checked=true; shield.dispatchEvent(new Event('change'));
       button('feat-picker-confirm')!.click();
-      await vi.waitFor(()=>expect(dialog.textContent).toContain('Learned Shield.'),{interval:10});
+      await ui.waitFor(()=>expect(dialog.textContent).toContain('Learned Shield.'));
       button('feat-picker-defer')!.click();
     }
   }
@@ -581,7 +589,7 @@ it('atomically earns L4 then L5 on real floors and retains only the saved Fighte
     assert(option);
     option.checked=true; option.dispatchEvent(new Event('change'));
     button('feat-picker-confirm')!.click();
-    await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+    await ui.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`));
     button('feat-picker-defer')!.click();
   };
   const previewNext=(kind:string)=>{
@@ -650,7 +658,7 @@ it('atomically earns L4 then L5 on real floors and retains only the saved Fighte
   const proposedWorld={...settledWorld,revision:before.snapshot.world.revision+1};
   const release=ui.hold(), settling=staged.finish(victory.commands);
   try {
-    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    await ui.waitFor(()=>expect(ui.primaryWaiting()).toBe(true));
     allow=false;
   } finally { release(); }
   expect(await settling).toBe('failed');
@@ -920,10 +928,10 @@ it.each([
   const release=ui.hold();
   button('feat-picker-confirm')!.click();
   try {
-    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    await ui.waitFor(()=>expect(ui.primaryWaiting()).toBe(true));
     expect(read().text).toBe(staged);
   } finally { release(); }
-  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  await ui.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`));
   const saved=read();
   expect(saved.snapshot.world.revision).toBe(2);
   expect(saved.snapshot.party).toEqual(party);
@@ -1046,11 +1054,11 @@ it.each([[MANYSHOT_CANDIDATE,'Manyshot',MANYSHOT.id],[ENTANGLE_CANDIDATE,'Entang
   const release=ui.hold();
   button('feat-picker-confirm')!.click();
   try {
-    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    await ui.waitFor(()=>expect(ui.primaryWaiting()).toBe(true));
     expect(read().text).toBe(text);
     expect(dialog.textContent).toContain('Saving your choice');
   } finally { release(); }
-  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  await ui.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`));
   const selected=read();
   expect(selected.snapshot.world.revision).toBe(2);
   expect(selected.snapshot.party).toEqual(party);
@@ -1255,7 +1263,7 @@ it.each([4,5,6])('checks staged floor %s crossings against the L8 witness bounds
     const pick=options[0];
     pick.checked=true; pick.dispatchEvent(new Event('change'));
     ui.button('feat-picker-confirm')!.click();
-    await vi.waitFor(()=>expect(dialog.textContent).toContain('Learned Weapon Specialization.'),{interval:10});
+    await ui.waitFor(()=>expect(dialog.textContent).toContain('Learned Weapon Specialization.'));
     ui.button('feat-picker-defer')!.click();
     const chosen=read();
     expect(chosen.ledgers[0].picks.at(-1)).toEqual({earnedTier:8,candidateId:WEAPON_SPECIALIZATION.id});
@@ -1280,7 +1288,7 @@ it.each([4,5,6])('checks staged floor %s crossings against the L8 witness bounds
     const spike=rangerOptions[1];
     spike.checked=true;spike.dispatchEvent(new Event('change'));
     ui.button('feat-picker-confirm')!.click();
-    await vi.waitFor(()=>expect(dialog.textContent).toContain('Learned Spike Growth.'),{interval:10});
+    await ui.waitFor(()=>expect(dialog.textContent).toContain('Learned Spike Growth.'));
     ui.button('feat-picker-defer')!.click();
     expect(read().ledgers[1].picks.at(-1)).toEqual({earnedTier:8,candidateId:SPIKE_GROWTH_CANDIDATE});
     expect(read().snapshot.world.revision).toBe(4);
@@ -1340,10 +1348,10 @@ it.each([[BARKSKIN_CANDIDATE,'Barkskin'],[SPIKE_GROWTH_CANDIDATE,'Spike Growth']
   const requests=ui.lockRequests.length, release=ui.hold();
   button('feat-picker-confirm')!.click();
   try {
-    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    await ui.waitFor(()=>expect(ui.primaryWaiting()).toBe(true));
     expect(read().text).toBe(staged);
   } finally {release();}
-  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  await ui.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`));
   expect(ui.lockRequests.slice(requests)).toEqual([DUNGEON_KEYS.primary+':writer',DUNGEON_KEYS.primary]);
   const chosen=read();
   expect(chosen.snapshot.world.revision).toBe(2);
@@ -1464,10 +1472,10 @@ it.each([[FIREBALL_CANDIDATE,'Fireball',FIREBALL.id],[HASTE_CANDIDATE,'Haste',HA
   const requests=ui.lockRequests.length,release=ui.hold();
   button('feat-picker-confirm')!.click();
   try {
-    await vi.waitFor(()=>expect(ui.primaryWaiting()).toBe(true),{interval:10});
+    await ui.waitFor(()=>expect(ui.primaryWaiting()).toBe(true));
     expect(target.inspectBytes()).toEqual(untouched);
   } finally {release();}
-  await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`),{interval:10});
+  await ui.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${label}.`));
   expect(ui.lockRequests.slice(requests)).toEqual([DUNGEON_KEYS.primary+':writer',DUNGEON_KEYS.primary]);
   const chosen=read();
   expect(chosen.snapshot.world.revision).toBe(2);
@@ -1562,7 +1570,7 @@ it.each([
     const option=open(hero).find(node=>node.value===id);assert(option);
     option.checked=true;option.dispatchEvent(new Event('change'));
     button('feat-picker-confirm')!.click();
-    await vi.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${name}.`),{interval:10});
+    await ui.waitFor(()=>expect(dialog.textContent).toContain(`Learned ${name}.`));
     button('feat-picker-defer')!.click();
   }
   const names:Record<string,string>={shield:'Shield','false-life':'False Life','mark-target':'Mark Target',

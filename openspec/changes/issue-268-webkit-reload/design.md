@@ -15,3 +15,7 @@ Use the two existing stair cases and failure-only observer. Distinguish entry, s
 ## Risks and checks
 
 Qualify the repair on the affected runner and the relevant exploration suites.
+
+## Controlled missing-entry experiment
+
+The original revision created its Dungeon screen synchronously during module evaluation, before waiting for Phaser textures. Account startup was added later. Compare an unmodified reload with a single failed root module request after the same legal save, keep the existing trace and observer, and test whether the load event completes without a mount. Treat this as a separate demonstrated mechanism. It cannot identify the expired historical failure.
