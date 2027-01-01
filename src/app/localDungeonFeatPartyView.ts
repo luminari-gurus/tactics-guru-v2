@@ -184,6 +184,10 @@ const previewCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' | 'label' 
     limits:'Temporary HP cannot be healed. It lasts until depleted or the battle ends.',
   },
 });
+function passiveDetail(name: string, card: Pick<FeatPickerCard, 'effect' | 'targeting' | 'limits'>) {
+  return [name + ':', card.effect, card.targeting, card.limits].filter(Boolean).join(' ');
+}
+
 const { catalog } = dungeonContent;
 export type LocalDungeonFeatPartyView = { root: HTMLElement; dialogs: BattleDialogs; tools: HTMLElement; map?: DungeonPresentationMap };
 type Activity = 'resting' | 'preview' | 'settling' | 'confirming' | 'uncertain' | 'closed';
@@ -205,7 +209,7 @@ type TestEncounterPreview={
 /** Actual test Party view; the isolated encounter owner controls the host lifecycle. */
 export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalFeatStorage,expected:LocalDungeonFeatScope,
   granted?:LocalFeatTestGrant,fighterL10?:FighterL10ChoiceWitness,
-  openPreview?:(checkpoint:string,destinations:unknown,grant:LocalFeatTestGrant)=>TestEncounterPreview|null, rangerL10Checkpoint?:string, mageL8Carry=false, mageL10Permit?:object) {
+  openPreview?:(checkpoint:string,destinations:unknown,grant:LocalFeatTestGrant,onCommitted:(checkpoint:string)=>void)=>TestEncounterPreview|null, rangerL10Checkpoint?:string, mageL8Carry=false, mageL10Permit?:object) {
   if (import.meta.env.DEV !== true || !granted || mountedStores.has(storage)) return null;
   const scope = Object.freeze({ ...expected });
   const mageL10Checkpoint=mageL10Permit && consumeMageL10PartyMount(mageL10Permit,storage,scope);
@@ -217,6 +221,7 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
   const cache = new FloorCache();
   let activity: Activity = 'resting';
   let rendered: DungeonState;
+  let earnedNotice = '';
   let learnedCleave = false, learnedPointBlank = false, learnedWeaponSpecialization = false;
   let learnedFighterL10:string|undefined, learnedRangerL10:string|undefined, selectedRangerCheckpoint:string|undefined;
   let learnedMageL10:string|undefined, selectedMageL10Checkpoint:string|undefined;
@@ -391,7 +396,7 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
     get explorationStatus() {
       return activity==='preview' ? 'Feat picks are unavailable during the encounter preview.'
         : activity==='settling' || activity==='confirming' ? 'Saving the local Dungeon checkpoint…'
-        : activity==='uncertain' ? 'Check the saved Dungeon before retrying.' : '';
+        : activity==='uncertain' ? 'Check the saved Dungeon before retrying.' : earnedNotice;
     },
     lootStatus:'',
     describeProgression:hero=>progressionLabel(hero,CLASS_FEAT_XP_THRESHOLDS)+
@@ -399,14 +404,18 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
       (hero.heroId==='ranger' && learnedRangerL10 ? ' · Level 10 feat: '+rangerL10Name(learnedRangerL10) : '')+
       (hero.heroId==='mage' && learnedMageL10 ? ' · Level 10 feat: '+mageL10Name(learnedMageL10) : ''),
     passiveFeats:heroId=>heroId==='fighter'
-      ? [...(learnedCleave?['Cleave']:[]),...(learnedWeaponSpecialization?[
-        `Weapon Specialization: ${weaponSpecializationDetails.effect} ${weaponSpecializationDetails.targeting} ${weaponSpecializationDetails.limits}`,
-      ]:[])]
-      : heroId==='ranger' && learnedPointBlank ? ['Point Blank Shot'] : [],
+      ? [
+        ...(learnedCleave ? [passiveDetail('Cleave', previewCards[CLEAVE_CANDIDATE])] : []),
+        ...(learnedWeaponSpecialization ? [passiveDetail('Weapon Specialization', weaponSpecializationDetails)] : []),
+        ...(learnedFighterL10===IMPROVED_CRITICAL.id ? [passiveDetail('Improved Critical', fighterL10Cards[IMPROVED_CRITICAL.id])] : []),
+      ] : heroId==='ranger' ? [
+        ...(learnedPointBlank ? [passiveDetail('Point Blank Shot', previewCards['class-feat:ranger:point-blank-shot'])] : []),
+        ...(learnedRangerL10===FAR_SHOT_CANDIDATE ? [passiveDetail('Far Shot', rangerL10Cards[FAR_SHOT_CANDIDATE])] : []),
+      ] : [],
     ownsRanked:()=>false, // Only a canonically issued isolated local store can mount.
     dispatch:async()=>false,
   };
-  function render() {
+  function render(earnedAt?: string) {
     // A queued continuation from this mount must not touch a replacement view.
     if (activity === 'closed') return false;
     const read = current();
@@ -420,6 +429,7 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
       root.replaceChildren();
       return false;
     }
+    earnedNotice = read.checkpoint === earnedAt ? 'Feat picks available' : '';
     learnedFighterL10=l10Projection?.fighterL10Pick;
     learnedRangerL10=rangerProjection?.rangerL10Pick;
     learnedMageL10=mageProjection?.mageL10Pick;
@@ -445,9 +455,12 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
     rangerSelection:()=>selectedRangerCheckpoint,
     beginEncounter(destinations: unknown) {
       if (!openPreview || fighterL10 || rangerL10Checkpoint || mageL10Checkpoint || activity!=='resting' || dialogs.open) return null;
-      const read = current();
-      const encounter = read && openPreview(read.checkpoint,destinations,
-        (requested, requestedSeed) => activity !== 'closed' && granted(requested, requestedSeed));
+      const before = offers();
+      if (!before) return null;
+      let committed: string | undefined;
+      const encounter = openPreview(before.checkpoint,destinations,
+        (requested, requestedSeed) => activity !== 'closed' && granted(requested, requestedSeed),
+        checkpoint => { committed = checkpoint; });
       if (!encounter) return null;
       setActivity('preview');
       render();
@@ -466,7 +479,13 @@ export function mountTestPartyView(view:LocalDungeonFeatPartyView,storage:LocalF
           render();
           const outcome = await encounter.finish(commands);
           setActivity(outcome==='uncertain' ? 'uncertain' : 'resting');
-          render();
+          // A different tab can replace the victory before we reread it.
+          const after = outcome === 'committed' && offers();
+          const earned = after && after.checkpoint === committed && after.projection.offers.some(offer => {
+            const prior = before.projection.offers.find(row => row.heroId === offer.heroId);
+            return offer.remaining > (prior?.remaining ?? 0);
+          });
+          render(earned ? committed : undefined);
           return outcome;
         },
       };

@@ -38,7 +38,11 @@ function button(label: string, type: 'button' | 'submit' = 'button') {
   return node;
 }
 
-export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccount, callback?: AccountCallback, onProfile?: (profile?: PlayerProfile) => void, manage = false) {
+type AccountControls = Pick<PlayerAccount, 'canConnect' | 'sessionUnavailable' | 'recheckSession' |
+  'onSessionChanged' | 'expiresAt' | 'sessionRevision' | 'inventoryNeedsRetry' | 'profile' |
+  'saveAlias' | 'deleteProfile' | 'signOut' | 'sendLink' | 'finishLink'>;
+
+export function mountPlayerAccount(container: HTMLElement, account?: AccountControls, callback?: AccountCallback, onProfile?: (profile?: PlayerProfile) => void, manage = false) {
   const section = element('section');
   section.className = 'player-account';
   section.setAttribute('aria-label', 'Leaderboard account');
