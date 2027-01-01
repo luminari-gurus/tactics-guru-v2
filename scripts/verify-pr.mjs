@@ -1,3 +1,4 @@
+import { availableParallelism, freemem, loadavg } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -72,6 +73,12 @@ export async function main(args = process.argv.slice(2)) {
   const receipt = { source: git(['rev-parse', 'HEAD']), dirty: git(['status', '--porcelain']),
     node: process.version, startedAt: new Date().toISOString(), budgetMs: 8 * 60_000, results: [] };
   const started = Date.now();
+  // Correlate runner pressure with Vitest's file timestamps without recording processes.
+  receipt.runner = { cpus: availableParallelism(), samples: [] };
+  const sample = () => receipt.runner.samples.push({ at: Date.now(), load: loadavg(), freeBytes: freemem() });
+  sample();
+  const sampler = setInterval(sample, 5_000);
+  sampler.unref();
   const controller = new AbortController();
   const interrupt = () => controller.abort();
   process.once('SIGTERM', interrupt);
@@ -111,6 +118,7 @@ export async function main(args = process.argv.slice(2)) {
     console.log(`PR verification passed in ${(receipt.durationMs / 1000).toFixed(1)}s`);
     return 0;
   } finally {
+    clearInterval(sampler);
     process.removeListener('SIGTERM', interrupt);
     process.removeListener('SIGINT', interrupt);
   }
