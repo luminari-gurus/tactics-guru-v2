@@ -99,7 +99,7 @@ test('cookie-issued seven-board result survives a signed checkpoint restart and 
   const result = verifyProductionFeatFinish({ ...job, checkpoint: prefix.checkpoint }, key);
   assert.equal(result.status, 'verified');
 
-  const messages = staging(f.options, origin, f.mailbox);
+  const messages = staging(f.options, origin);
   await f.restart();
   assert.deepEqual(await account(f, owner, path, 'GET', 200), pending);
   assert.equal((await (await f.mf.getWorker()).scheduled({ cron: '*/5 * * * *' })).outcome, 'ok');
@@ -118,8 +118,20 @@ test('cookie-issued seven-board result survives a signed checkpoint restart and 
   });
   assert.equal(logout.status, 200);
   await account(f, owner, path, 'GET', 401);
-  const returning = await login(f, email);
+  const sent = await f.mf.dispatchFetch(origin + '/api/auth/sign-in/magic-link', {
+    method: 'POST', headers, body: JSON.stringify({ email, callbackURL }),
+  });
+  assert.equal(sent.status, 200);
   assert.equal(messages.length, 1);
+  const verified = await f.mf.dispatchFetch(origin + '/api/auth/confirm', {
+    method: 'POST', redirect: 'manual', body: 'code=' + messages[0].message.textContent.split('\n')[3],
+    headers: { Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded',
+      cookie: sent.headers.get('set-cookie').split(';')[0] },
+  });
+  assert.equal(verified.status, 303);
+  const cookie = verified.headers.get('set-cookie').split(';')[0];
+  const session = await (await f.mf.dispatchFetch(origin + '/api/auth/get-session', { headers: { cookie } })).json();
+  const returning = { cookie, [expected]: session.user.id };
   assert.equal(returning[expected], owner[expected]);
   assert.deepEqual(await account(f, returning, path, 'GET', 200), poll);
   const restored = f.game;

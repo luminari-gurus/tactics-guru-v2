@@ -5,7 +5,8 @@ import { revoke, validSession } from '../leaderboard-d1/identity.mjs';
 import { finishLogout, logoutJob, recoverLogouts } from './logout.mjs';
 import standings from '../leaderboard-d1/worker.mjs';
 import jobs from '../leaderboard-d1/jobs.mjs';
-import { deliver, health, release } from './release.mjs';
+import { confirm, confirmPath, deliver, issued } from './brevo.mjs';
+import { health, release } from './release.mjs';
 const base = '/api/auth';
 const issue = base + '/sign-in/magic-link';
 const verify = base + '/magic-link/verify';
@@ -63,8 +64,10 @@ export const cookieWorker = ({ admissions = 'closed', generate } = {}) => ({
     const game = path.startsWith(accounts);
     if (!game && !path.startsWith(base + '/')) return standings.fetch(request, env);
     if (!deployed && !enabled(env)) return deny(404);
-    if (!game && !routes.has(path)) return deny(404);
-    if (url.origin !== origin || (!game && request.method !== routes.get(path))) return deny(403);
+    const confirmation = deployed && path === confirmPath;
+    if (deployed && path === verify) return deny(404);
+    if (!game && !confirmation && !routes.has(path)) return deny(404);
+    if (url.origin !== origin || (!game && !confirmation && request.method !== routes.get(path))) return deny(403);
     const from = request.headers.get('Origin');
     if (from !== origin && (from !== null || request.method !== 'GET')) return deny(403);
     if (path === verify) {
@@ -77,15 +80,21 @@ export const cookieWorker = ({ admissions = 'closed', generate } = {}) => ({
       if (typeof input?.email !== 'string' || (!deployed && !input.email.endsWith('@example.invalid')) ||
           input.callbackURL !== callback || Object.keys(input).length !== 2) return deny(400);
     }
+    let sent;
     const auth = betterAuth({
+      logger: { disabled: true }, onAPIError: { throw: deployed },
       baseURL: origin, secret: deployed ? env.AUTH_SECRET : env.FIXTURE_SECRET, database: env.AUTH_DB,
       trustedOrigins: [origin], telemetry: { enabled: false },
       advanced: { database: { generateId: 'uuid' }, ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] } },
       session: { expiresIn: deployed ? 3600 : env.FIXTURE_TTL ?? 3600, disableSessionRefresh: true },
       plugins: [magicLink({
         storeToken: 'hashed', expiresIn: deployed ? 300 : env.FIXTURE_LINK_TTL ?? 300,
-        async sendMagicLink({ email, url }) {
-          if (deployed) return deliver(env, email, url);
+        async sendMagicLink({ email, url, token }) {
+          if (deployed) {
+            await deliver(env, email, token);
+            sent = token;
+            return;
+          }
           const result = await env.MAIL_SINK.fetch('https://mail.invalid/', {
             method: 'POST', body: JSON.stringify({ email, url }),
           });
@@ -122,6 +131,12 @@ export const cookieWorker = ({ admissions = 'closed', generate } = {}) => ({
         user: { id: value.user.id, emailVerified: value.user.emailVerified },
         expiresAt: value.session.expiresAt,
       }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+    if (confirmation) return confirm(request, env, auth).catch(() => deny(400));
+    if (deployed && path === issue) {
+      const response = await auth.handler(request).catch(() => null);
+      if (!response?.ok || !sent) return deny(response?.status === 429 ? 429 : 503);
+      return issued(env, sent);
     }
     return auth.handler(request);
   },

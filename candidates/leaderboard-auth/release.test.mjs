@@ -6,7 +6,7 @@ import { localWorker } from './localFixture.mjs';
 import { onRequest } from './pages.mjs';
 import { staging } from './releaseFixture.mjs';
 
-test('only exact staging origin reaches the combined Worker and offline HTTPS relay', async t => {
+test('only exact staging origin reaches the combined Worker and offline Brevo adapter', async t => {
   const { mf, options } = await localWorker(t);
   const origin = 'https://stage.invalid';
   const messages = staging(options, origin);
@@ -23,6 +23,8 @@ test('only exact staging origin reaches the combined Worker and offline HTTPS re
   assert.equal((await route(health, {}, { ...env, STAGING_API: undefined })).status, 404);
   await mf.setOptions({ ...options, bindings: { ...options.bindings, CHECKPOINT_KEY: '' } });
   assert.equal((await route(health)).status, 503);
+  await mf.setOptions({ ...options, bindings: { ...options.bindings, BREVO_API_KEY: '' } });
+  assert.equal((await route(health)).status, 503);
   await mf.setOptions(options);
   assert.deepEqual(await (await route(health)).json(), { ok: true, revision: 'a'.repeat(40),
     environment: 'staging', version: 'fictional' });
@@ -32,18 +34,49 @@ test('only exact staging origin reaches the combined Worker and offline HTTPS re
     'Content-Type': 'application/json', ...cookie && { cookie } }, body: JSON.stringify(body) });
   const issue = '/api/auth/sign-in/magic-link';
   assert.equal((await post(issue, { email, callbackURL: 'https://other.invalid/' })).status, 400);
-  assert.equal((await post(issue, { email, callbackURL })).status, 200);
+  let attempts = 0;
+  await mf.setOptions({ ...options, outboundService: async () => {
+    attempts++;
+    return new Response('sensitive provider response', { status: 429 });
+  } });
+  const failed = await post(issue, { email, callbackURL });
+  assert.equal(failed.status, 503);
+  assert.equal(failed.headers.has('set-cookie'), false);
+  assert.equal(await failed.text(), '');
+  assert.equal(attempts, 1);
+  await mf.setOptions(options);
+  const sent = await post(issue, { email, callbackURL });
+  assert.equal(sent.status, 200);
+  const binding = sent.headers.get('set-cookie');
+  assert.match(binding, /Secure; HttpOnly; SameSite=Strict; Max-Age=300/);
   assert.equal(messages.length, 1);
-  const [{ url, method, token, message }] = messages;
-  assert.equal(url, 'https://relay.invalid/send');
+  const [{ url, method, key, message }] = messages;
+  assert.equal(url, 'https://api.brevo.com/v3/smtp/email');
   assert.equal(method, 'POST');
-  assert.equal(token, 'Bearer fictional');
-  assert.equal(message.to, email);
-  assert.equal(message.from, 'game@example.invalid');
-  const link = new URL(message.text.split('\n')[1]);
-  assert.equal(link.origin, origin);
-  const verified = await route(link);
+  assert.equal(key, 'fictional');
+  assert.deepEqual(message.to, [{ email }]);
+  assert.deepEqual(message.sender, { email: 'game@example.invalid', name: 'Game' });
+  assert.deepEqual(message.headers, { 'X-Sib-Sandbox': 'drop' });
+  const [, link, , code] = message.textContent.split('\n');
+  assert.equal(link, origin + '/api/auth/confirm');
+  assert.equal(binding.includes(code), false);
+  const scanner = await route(link);
+  assert.equal(scanner.status, 200);
+  assert.equal(scanner.headers.has('set-cookie'), false);
+  assert.equal((await scanner.text()).includes(code), false);
+  assert.equal((await route('/api/auth/magic-link/verify?token=fixture')).status, 404);
+  const redeem = (cookie, value = code, from = origin) => route(link, { method: 'POST', body: 'code=' + value,
+    headers: { cookie, Origin: from, 'Content-Type': 'application/x-www-form-urlencoded' } });
+  const proof = binding.split(';')[0];
+  assert.equal((await redeem('')).status, 400);
+  assert.equal((await redeem(proof, code, 'https://other.invalid')).status, 403);
+  assert.equal((await redeem(proof, 'x'.repeat(32))).status, 400);
+  assert.equal((await redeem(proof, code + 'extra')).status, 400);
+  const verified = await redeem(proof);
+  assert.equal(verified.status, 303);
   assert.equal(verified.headers.get('Location'), callbackURL);
+  assert.equal(await verified.text(), '');
+  assert.equal((await redeem(proof)).status, 400);
   const cookie = verified.headers.get('set-cookie').split(';')[0];
   const account = '/leaderboard/account/';
   assert.equal((await post(account + 'session', {}, cookie)).status, 200);
