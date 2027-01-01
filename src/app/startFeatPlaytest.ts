@@ -88,7 +88,13 @@ export async function startFeatPlaytest(mode: FeatMode, permission: 'start' | 'r
     root.id = 'dungeon-screen';
 
     renderDungeon(root, state.view, {
-      snapshot: state.view, explorationStatus: notice, lootStatus: '', ownsRanked: () => false,
+      // The renderer keeps unchanged Party cards mounted during movement.
+      // Their handlers must read the current revision when opening the picker.
+      get snapshot() {
+        const latest = session.game();
+        return latest && 'view' in latest ? latest.view : state.view;
+      },
+      explorationStatus: notice, lootStatus: '', ownsRanked: () => false,
       dispatch: command => apply({ type: 'dungeon', action: { type: 'item', command } }),
       passiveFeats: hero => learnedPassives(state, hero),
       describeProgression: hero => progressionLabel(hero, CLASS_FEAT_XP_THRESHOLDS),

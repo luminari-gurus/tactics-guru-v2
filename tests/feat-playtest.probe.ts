@@ -256,3 +256,42 @@ test('a stale tab cannot spend the same earned pick twice or recover over the wi
   expect((await download).suggestedFilename()).toBe('tactics-guru-primary.json');
   expect(await primary(other)).toBe('unreadable');
 });
+
+test('a deferred pick stays available from the sheet after an ordinary step', async ({ page, isMobile }) => {
+  await page.goto(path);
+  await expect(page.locator('#feat-review-screen h1')).toBeVisible();
+  await page.evaluate(({ key, bytes }) => localStorage.setItem(key, bytes), { key: DUNGEON_KEYS.primary, bytes: await victory() });
+  await page.reload();
+  await page.locator('#feat-continue').click();
+  await step(page, 'north', isMobile);
+  await page.locator('#dungeon-hero-fighter').click();
+  await page.getByRole('button', { name: 'Choose Fighter feat' }).click({ timeout: 4000 });
+  await expect(page.getByRole('radio')).toHaveCount(2);
+  await page.locator('#feat-picker-defer').click();
+  await expect(page.locator('#dungeon-hero-fighter')).toBeFocused();
+
+  // A lost acknowledgement may still leave the selected option durable.
+  await page.locator('#dungeon-feat-party').click();
+  await page.locator('#feat-entry-fighter').click();
+  await page.getByRole('radio').first().click();
+  await page.evaluate(key => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      write.call(this, name, value);
+      if (name === key) {
+        Storage.prototype.setItem = write;
+        throw Error('lost write acknowledgement');
+      }
+    };
+  }, DUNGEON_KEYS.primary);
+  await page.locator('#feat-picker-confirm').click();
+  await expect(page.getByRole('dialog')).toContainText('Could not verify the save');
+  await expect(page.locator('#feat-picker-confirm')).toBeDisabled();
+  const accepted = await primary(page);
+  await page.locator('#feat-picker-check').click();
+  await expect(page.getByRole('dialog')).toContainText('No feat pick is currently available.');
+  await page.locator('#feat-picker-defer').click();
+  expect(await primary(page)).toBe(accepted);
+  await page.locator('#dungeon-hero-fighter').click();
+  await expect(page.locator('.dungeon-sheet')).toContainText('second wind');
+});
