@@ -35,3 +35,30 @@ test('reload unavailable stairs with compass', async ({ page, isMobile }) => {
   // Retain diagnostics for page errors even when the dungeon subsequently reaches ready.
   expect((await page.pageErrors({ filter: 'all' })).length).toBe(0);
 });
+
+// A controlled root module failure is distinct from a stalled dynamic import.
+test('reload unavailable stairs with compass after a failed entry request', async ({ page, isMobile }) => {
+  const before = atStairApproach(freshLocalDungeon('entry-recovery', 1), 'descend');
+  const saved = encodeDungeon(before);
+  if (!saved.ok) throw Error(saved.reason);
+  await openDungeonWithStorage(page, { [DUNGEON_KEYS.primary]: saved.text });
+  await expectDungeonResumed(page);
+  const entry = await page.locator('script[type="module"][src]').first().evaluate(script => (script as HTMLScriptElement).src);
+  const bytes = () => page.evaluate(keys => [localStorage.getItem(keys.primary), localStorage.getItem(keys.backup)], DUNGEON_KEYS);
+  const stored = await bytes();
+  await page.route(entry, route => route.abort('failed'), { times: 1 });
+  const failed = page.waitForEvent('requestfailed', req => req.url() === entry);
+  await page.reload();
+  await failed;
+  expect(await page.evaluate(() => document.readyState)).toBe('complete');
+  await expect(page.locator('#dungeon-screen')).toHaveCount(0);
+  expect(await bytes()).toEqual(stored);
+  await expect(page.getByRole('alert')).toContainText('Dungeon could not load');
+  const reload = page.getByRole('button', { name: 'Reload dungeon' });
+  if (isMobile) await reload.tap();
+  else { await reload.focus(); await page.keyboard.press('Enter'); }
+  await expectDungeonResumed(page);
+  expectSameProgress(await dungeonSnapshot(page), before);
+  await expect(reload).toHaveCount(0);
+  await expect(page.locator('#dungeon-map')).toBeVisible();
+});
