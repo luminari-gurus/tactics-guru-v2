@@ -149,3 +149,17 @@ it('refuses a changed dungeon backup before spending materials', async () => {
   expect(await visit.craft(charm)).toEqual({ok:false,reason:'changed'});
   expect(data).toEqual(before);
 });
+
+it('retries a failed dungeon write when reopening the workshop without Continue or another craft', async () => {
+  const {owner, data, refused} = await setup(workshop(charm, true));
+  refused.add(DUNGEON_KEYS.primary);
+  expect(await owner.workshop()!.craft(charm)).toEqual({ok:false,reason:'pending'});
+  const charged = data.get(ACCOUNT_INVENTORY_KEYS.primary);
+  refused.clear();
+  await owner.flushPlaytime();
+  expect(await owner.recoverCraft()).toMatchObject({ok:true, recovered:true, recipe:charm});
+  expect(await owner.recoverCraft()).toBeNull();
+  expect((await owner.workshop()!.load())?.dungeons[0].crafts).toEqual([charm]);
+  expect(owner.snapshot.ownership.equipment).toEqual([{instanceId:'forge:craft:0',itemId:'item:warding_charm',rarity:'rare'}]);
+  expect(data.get(ACCOUNT_INVENTORY_KEYS.primary)).toBe(charged);
+});

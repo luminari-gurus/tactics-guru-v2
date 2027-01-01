@@ -226,6 +226,8 @@ export class DungeonSession {
             this.report('Paid workshop item recovered. Progress unsaved. Open Save recovery to export or repair the damaged save.');
             return resolve(refused('pending'));
           }
+          // A failed primary write leaves storage uncertain. Retry only after the same pair is verified again.
+          if (order.recovered && !storage.acknowledge(reviewed)) return resolve(refused('changed'));
           if (!this.write(order.state).ok) {
             this.report('Paid workshop delivery pending. Continue or reopen the workshop to retry.');
             return resolve(refused('pending'));
