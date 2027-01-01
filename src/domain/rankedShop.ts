@@ -1,3 +1,4 @@
+import { craftInstanceId } from './crafting';
 import { starterRecipes, type StarterRecipe } from '../content/recipes';
 import { isKeptGear } from './keptGear';
 import { spendMaterials, grantMaterials, type MaterialAmount } from './accountInventory';
@@ -31,7 +32,8 @@ export function replayCraft(world: DungeonState, balance: ShopBalance, input: Ra
   const costs = starterRecipes[input.recipeId].costs;
   const spent = spendMaterials({ ...balance, dungeons: [] }, costs);
   if (!spent.ok) return null;
-  const piece = next.state.ownership.equipment[world.ownership.equipment.length];
+  const id = craftInstanceId(world.id, world.crafts?.length ?? 0);
+  const piece = next.state.ownership.equipment.find(item => item.instanceId === id);
   return { world: next.state, balance: shopBalance(spent.inventory), costs, deposit: isKeptGear(piece) ? [piece] : [] };
 }
 
