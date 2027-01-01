@@ -80,7 +80,7 @@ export function featPlaytestBattle(session: ReturnType<typeof featPlaytestSessio
         if (writes === published && host?.session === battle) save.textContent = 'Saved on this device';
       }).catch(fail);
       writes = published;
-    }, active.commands.length === 0);
+    }, active.commands.length === 0, active.battlefield);
     battle.progression = 'view' in source ? source.view.party : source.roster;
     host = { session: battle, catalog, dialogs, sound: { enabled: audioEnabled('sfx') },
       restart: review, modalTransition: () => {}, ended() {

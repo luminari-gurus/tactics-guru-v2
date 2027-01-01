@@ -1,3 +1,7 @@
+import { resolveRunBattlefield } from '../../src/domain/runSaveEnvelope';
+import { runSaveContext } from '../../src/app/runContext';
+import { battleMusic } from '../../src/phaser/battleMusic';
+import { landscapeFor } from '../../src/phaser/skyBelow';
 import { battleAbilityProgressionHints } from '../../src/ui/hud';
 import { MAGE_SHIELD, scopedMageShieldProfile } from '../../src/domain/mageShield';
 import { assert, expect, it } from 'vitest';
@@ -17,7 +21,14 @@ type State = Awaited<ReturnType<typeof read>>;
 async function fight(rest: State, wait = false) {
   let state = await read(await journey.next(rest, { type: 'begin' }));
   assert(state.battle);
-  const battle = new BattleSession(state.battle.catalog, state.battle.initial, state.battle.initial.seed, undefined, true);
+  const expected = resolveRunBattlefield(rest.snapshot.items, runSaveContext); assert(expected?.ok);
+  expect(state.battle.battlefield).toEqual(expected.descriptor);
+  if (rest.save.encounterIndex < 2) {
+    expect(landscapeFor(state.battle.initial.mapId, state.battle.battlefield)).toBe('desert');
+    expect(battleMusic(state.battle.initial.mapId, state.battle.battlefield)).toBe('desert');
+  } else expect(state.battle.battlefield.kind).toBe('authored');
+  const battle = new BattleSession(state.battle.catalog, state.battle.initial, state.battle.initial.seed,
+    undefined, true, state.battle.battlefield);
   for (let i = 0; i < 150 && battle.phase !== 'ended'; i++) {
     if (battle.phase === 'player') assert(battle.prepare(wait
       ? { type: 'endTurn', unitId: battle.active.id } : playerDecision(battle.state, battle.catalog)).ok);

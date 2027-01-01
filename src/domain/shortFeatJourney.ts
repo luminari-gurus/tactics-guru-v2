@@ -94,7 +94,7 @@ export function prepareShortFeatEncounter(text: string) {
     hashCanonical(text), base, { ownership, items }, pins);
   if (!prepared) return null;
   return {
-    catalog: prepared.catalog, mapId: map.id, seed, index,
+    catalog: prepared.catalog, mapId: map.id, seed, index, battlefield: field.descriptor,
     finish() {
       prepared.bind();
       return initializeDungeonBattle(map.id, seed, prepared.catalog, roster, ownership, false);

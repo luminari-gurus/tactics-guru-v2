@@ -323,6 +323,10 @@ for (const mode of ['dungeon', 'run'] as const) {
     await expect(review).toBeEnabled();
     const state = (await readSession(page)).state;
     const active = (await (dungeon ? dungeonFeatJourney : shortFeatJourney).read(text))!.battle!;
+    const session = await readSession(page);
+    expect(session.replay ?? session.continuation).toMatchObject({ battlefield: active.battlefield });
+    if (!dungeon) expect(active.battlefield).toMatchObject({ kind: 'generated', biome: 'desert' });
+    await page.screenshot({ path: test.info().outputPath(mode + '-entry.png'), scale: 'css' });
     await page.evaluate(lockKey => {
       const request = navigator.locks.request.bind(navigator.locks);
       const held = new Promise<void>(release => Object.assign(window, { releaseReview: release }));
@@ -349,7 +353,9 @@ for (const mode of ['dungeon', 'run'] as const) {
     await page.evaluate(() => (window as unknown as { releaseReview(): void }).releaseReview());
     await use(page.locator('#feat-continue'));
     await ready(page);
-    expect((await readSession(page)).state).toEqual(accepted);
+    const resumed = await readSession(page);
+    expect(resumed.continuation).toMatchObject({ battlefield: active.battlefield });
+    expect(resumed.state).toEqual(accepted);
     expect(await page.pageErrors()).toEqual([]);
   });
 }

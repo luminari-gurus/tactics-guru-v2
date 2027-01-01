@@ -34,3 +34,11 @@ The application SHALL finish the terminal presentation and its pending write bef
 #### Scenario: Review during a winning turn
 - **WHEN** review is requested while the confirmed victory is being saved
 - **THEN** the earned choice is announced on return to the party and a later Continue restores the pending choice silently
+
+### Requirement: Retain encounter presentation
+
+The game SHALL pass the battlefield resolved for the private encounter to the ordinary battle session, including when continuing an active turn.
+
+#### Scenario: A generated desert encounter resumes
+- **WHEN** the player enters or continues either generated short-run encounter
+- **THEN** scenery, weather and music use its resolved desert descriptor and the final authored map keeps its own identity

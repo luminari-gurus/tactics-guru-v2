@@ -45,7 +45,7 @@ export async function issueShortFeatEncounter(text: string) {
   issued.set(catalog, Object.freeze({ slot: prepared.index, mapId, seed }));
   try {
     const initial = prepared.finish();
-    if (initial) return { initial, catalog };
+    if (initial) return { initial, catalog, battlefield: prepared.battlefield };
   } catch { /* Discard the failed grant. */ }
   issued.delete(catalog);
   return null;
