@@ -17,3 +17,10 @@ export function newDungeonEntryAction(current: DungeonInspection, approved: Menu
   if (Object.values(current).some(slot => slot.status === 'invalid' || slot.status === 'unavailable')) return 'unsaved';
   return 'replace';
 }
+
+export function workshopReminder(review: DungeonInspection) {
+  const slot = resumableDungeonSlot(review);
+  const save = slot && review[slot];
+  return save?.status === 'valid' && save.state.workshops && !save.state.profileStash
+    ? 'Continue first to collect any undelivered workshop item. Starting a new game or signing in can lose it.' : '';
+}

@@ -1,3 +1,4 @@
+import { showWorkshop } from '../ui/dungeonWorkshop';
 import { showShop } from '../ui/dungeonShop';
 import { floorMusic, mountMusic } from '../ui/music';
 import { audioEnabled } from '../ui/audioPreferences';
@@ -28,7 +29,7 @@ import { dungeonRunRecord } from '../domain/runRecords';
 import { rememberOpponent } from './bestiary';
 import { activeDungeonSlot, currentFloor, freshDungeon, freshLocalDungeon, FloorCache, newDungeonSeed, type DungeonState, type ExplorationCommand } from '../domain/dungeon';
 import type { DungeonAutoCollectIntent } from '../domain/dungeonAutoCollect';
-import { newDungeonEntryAction, type MenuDungeonReview } from './newDungeonEntry';
+import { newDungeonEntryAction, workshopReminder, type MenuDungeonReview } from './newDungeonEntry';
 import { createDungeonStorage, removingDungeonSaveWouldReopenRun, resumableDungeonSave, resumableDungeonSlot, serializeBrowserDungeonWrite } from '../persistence/dungeonStorage';
 import { dungeonElement as el, renderDungeon } from '../ui/dungeon';
 import { BattleDialogs, type DialogChoice } from '../ui/dialogs';
@@ -252,6 +253,9 @@ if (ranked) {
  window.addEventListener('online', retryIssuedGear, { signal: automaticStepEvents.signal });
  window.addEventListener('focus', retryIssuedGear, { signal: automaticStepEvents.signal });
 }
+function openWorkshop() {
+ if (!dialogs.open && !submittingStep) void showWorkshop(dialogs, session);
+}
 function openShop(launcher: HTMLButtonElement) {
  if (dialogs.open || submittingStep) return;
  void showShop(dialogs, launcher, async () => {
@@ -327,6 +331,7 @@ function render(){
  }else {
   renderDungeon(screen,state,session,dialogs,{
    start,tutorial,recover:storage?recovery:undefined,restart:requestNew,end:storage?requestEndRun:undefined,
+   workshop:ordinary&&!signedIn()?openWorkshop:undefined,
    materials:ordinary?openMaterials:undefined,shop:ordinary&&(!signedIn()||session.hasRankedShop)?openShop:undefined,
    stash:state.profileStash ? session.rankedStash ?? [] : stash,
   },cache,mapView,explorationTools,session.hasRankedFeats ? featPicker : undefined);
@@ -382,8 +387,8 @@ function confirmNew(review: DungeonReview, request: StartRequest = 'new') {
   ? 'Replace the unreadable dungeon save on this device? Export saved progress first if needed.'
   : 'End this unfinished journey and replace this device’s dungeon save with a full party and empty inventory? Replacing an unfinished ranked attempt on your account closes it without a score.';
  dialogs.showChoices(recovering ? 'Recover ranked start?' : 'Start new dungeon?',
-  recovering ? 'Recover the ranked attempt already issued to this browser. This replaces this device’s dungeon save.'
-   : message + (local ? ' The new dungeon will count only in Local records.' : ''), [
+  [recovering ? 'Recover the ranked attempt already issued to this browser. This replaces this device’s dungeon save.'
+   : message + (local ? ' The new dungeon will count only in Local records.' : ''), workshopReminder(review)].filter(Boolean).join(' '), [
    { id: recovering ? 'dungeon-confirm-ranked' : 'dungeon-confirm-new',
     label: recovering ? 'Recover issued attempt' : local ? 'Start local dungeon' : 'Start new dungeon',
     harm: true, run: () => void replace(review, request), keepOpen: true },

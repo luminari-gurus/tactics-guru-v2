@@ -28,16 +28,16 @@ async function setup(state:DungeonState, inventory=stock, now?: () => number) {
     removeItem:(key:string)=>{data.delete(key);},
   };
   const account=createLocalAccountStorage(()=>disk,async task=>task());
-  const resume=async()=>{
+  const resume=async(withAccount = true)=>{
     const storage=createDungeonStorage(()=>disk);
     const owner=new DungeonSession(state,storage,null,now,task=>{void task();});
-    owner.setMaterialAccount(()=>account);
+    owner.setMaterialAccount(()=>withAccount ? account : null);
     assert(owner.continue(owner.inspect()));
     await owner.flushPlaytime();
     return owner;
   };
   assert(createDungeonStorage(()=>disk).save(state).ok);
-  return {data,disk,refused,owner:await resume(),resume,read:async()=>{
+  return {data,disk,account,refused,owner:await resume(),resume,read:async()=>{
     const loaded=await account.load();assert(loaded.ok);return loaded.inventory;
   }};
 }
@@ -182,4 +182,26 @@ it('leaves a delivered primary intact when the write acknowledgement is lost', a
   expect((await owner.recoverCraft())?.ok).toBe(false);
   expect((await resume()).snapshot.crafts).toEqual([charm]);
   expect(data).toEqual(delivered);
+});
+
+it('keeps an interrupted order recoverable until the paid item is delivered before End Run', async () => {
+  const {owner,data,refused,read,account,resume} = await setup(workshop(charm,true));
+  refused.add(DUNGEON_KEYS.primary);
+  expect(await owner.workshop()!.craft(charm)).toEqual({ok:false,reason:'pending'});
+  refused.clear();
+  const charged = new Map(data);
+  owner.setMaterialAccount(() => null);
+  expect(await owner.endRun()).toBe('refused');
+  owner.setMaterialAccount(() => ({...account,source:'profile'}));
+  expect(await owner.endRun()).toBe('refused');
+  const restored = await resume(false);
+  expect(await restored.endRun()).toBe('refused');
+  restored.setMaterialAccount(() => account);
+  expect(await restored.endRun()).toBe('refused');
+  expect(data).toEqual(charged);
+  expect((await restored.recoverCraft())?.ok).toBe(true);
+  expect(restored.snapshot.ownership.equipment.map(piece=>piece.instanceId)).toEqual(['forge:craft:0']);
+  expect(data.get(ACCOUNT_INVENTORY_KEYS.primary)).toBe(charged.get(ACCOUNT_INVENTORY_KEYS.primary));
+  expect(await restored.endRun()).toBe('ended');
+  expect((await read()).dungeons[0].crafts).toEqual([charm]);
 });

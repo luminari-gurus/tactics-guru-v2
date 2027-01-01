@@ -7,7 +7,7 @@ import { classGearCatalog, HEALING_DRAUGHT_ID } from '../content/items';
 import { dungeonContent } from '../content/dungeon';
 import { lessonCatalog } from '../content/lessons';
 import { blessingCatalog, type BlessingDef } from '../content/blessings';
-import { atShop, canDisarmTraps, discoveredSites, trapsInReach, availableBlessings, availableLessons, dungeonBoundary, projectDungeonHeroes, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
+import { atWorkshop, atShop, canDisarmTraps, discoveredSites, trapsInReach, availableBlessings, availableLessons, dungeonBoundary, projectDungeonHeroes, floorMap, currentFloor, clearedDungeonSlots, FloorCache, type DungeonItemCommand, type DungeonState } from '../domain/dungeon';
 import type { DungeonSession } from '../app/DungeonSession';
 import { otherModeHref } from '../app/routes';
 import { EQUIPMENT_SLOTS, ITEM_BOUNDS, type ItemDef } from '../content/itemTypes';
@@ -54,8 +54,8 @@ export type DungeonPresentationSession = Pick<DungeonSession, 'explorationStatus
 };
 export type DungeonPresentationMap = Pick<DungeonMap, 'root' | 'controlsRoot' | 'render' | 'fitPendingViewport'>;
 type DungeonPresentationActions =
-  | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never; materials?: never; shop?: never; stash?: never }
-  | { inspectOnly?: false; tutorial?: boolean; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void; materials?: (button: HTMLButtonElement) => void; shop?: (button: HTMLButtonElement) => void;
+  | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never; materials?: never; shop?: never; workshop?: never; stash?: never }
+  | { inspectOnly?: false; tutorial?: boolean; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void; materials?: (button: HTMLButtonElement) => void; shop?: (button: HTMLButtonElement) => void; workshop?: () => void;
       /** Everything in the account stash, including gear this dungeon already holds. */
       stash?: readonly KeptGear[] };
 // Derive the next lesson from the saved world, including automatic pickup and reload.
@@ -297,6 +297,11 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
   }
   sidebar.append(party);
   partyPresentations.set(sidebar,{key:partyKey,node:party,featEntry});
+  }
+  if (actions.workshop && atWorkshop(s)) {
+    const craft = button('Craft at workshop', actions.workshop, false, 'dungeon-workshop');
+    craft.setAttribute('aria-haspopup', 'dialog');
+    sidebar.prepend(craft);
   }
   if ((s.shops || session.hasRankedShop) && actions.shop && atShop(s)) {
     const merchant = button('Trade at shop', actions.shop, false, 'dungeon-shop');
