@@ -242,7 +242,19 @@ export function renderDungeon(root: HTMLElement, s: DungeonState, session: Dunge
     }
     for (const id of s.blessings ?? []) if (blessingCatalog[id].stat) sheet.append(el('p', `${blessingCatalog[id].label}: ${blessingCatalog[id].effect}`));
     const passives = session.passiveFeats?.(heroId);
-    if (passives?.length) sheet.append(el('p', `Passive feats: ${passives.join(', ')}`));
+    if (passives?.length) {
+      const list = el('section');
+      list.className = 'dungeon-passives';
+      list.append(el('h3', 'Passive feats: '));
+      for (const detail of passives) {
+        const row = el('p');
+        const end = detail.indexOf(': ');
+        if (end < 0) row.textContent = detail;
+        else row.append(el('strong', detail.slice(0, end + 1)), el('span', detail.slice(end + 1)));
+        list.append(row);
+      }
+      sheet.append(list);
+    }
     const equipment = el('section');
     equipment.className = 'dungeon-sheet-equipment';
     equipment.setAttribute('aria-label', 'Equipment');
