@@ -1,8 +1,11 @@
 import { dungeonMaterialSourcesHere, type DungeonState } from '../domain/dungeon';
-import { planRankedPickup } from '../domain/rankedShop';
+import { isStarterRecipe, type StarterRecipe } from '../content/recipes';
+import { encodeDungeon } from '../domain/dungeonSaveEnvelope';
+import { craftDungeon } from '../domain/dungeon';
+import { isAccountAction, planRankedPickup, replayCraft, type RankedCraft } from '../domain/rankedShop';
 import { canonical } from '../domain/contentIdentity';
 import { capturedAdmission, isRankedDungeonAdmission, rankedInputLimits, type RankedDungeonAdmission } from '../domain/rankedDungeonAdmission';
-import { rankedShopRuleset } from '../domain/rankedDungeonVersions';
+import { rankedDungeonV6, rankedShopRuleset } from '../domain/rankedDungeonVersions';
 import { readShopBalance } from '../domain/shopBalance';
 import { tradeMaterial, type MaterialTrade, type TradeResult } from '../domain/materialTrade';
 import { isDenseArray, isPlainRecord } from '../domain/validation';
@@ -19,7 +22,7 @@ function restore(admission: RankedDungeonAdmission, local: readonly CapturedInpu
   const balance = readShopBalance(data.balance);
   if (!balance) return null;
   const prefix = data.commands as unknown as CapturedInput[];
-  const actions = prefix.filter(command => command.type !== 'trade' && command.type !== 'gather');
+  const actions = prefix.filter(command => !isAccountAction(command));
   if (canonical(actions) !== canonical(local.slice(0, actions.length))) return null;
   const inputs = [...prefix, ...local.slice(actions.length)];
   return { balance, inputs };
@@ -37,6 +40,32 @@ export function rankedShopVisit(admission: RankedDungeonAdmission, local: readon
     async load() {
       const ledger = await fetch();
       return ledger ? { ...ledger.balance, dungeons: [] } : null;
+    },
+    async craft(world: DungeonState, requested?: StarterRecipe) {
+      if (world.profileStash !== rankedDungeonV6.id || admission.rulesetId !== world.profileStash || world.id !== runId)
+        return null;
+      const ledger = await fetch();
+      if (!ledger) throw Error('Workshop history unavailable');
+      const paid = ledger.inputs.filter((input): input is RankedCraft => input.type === 'craft');
+      const received = world.crafts ?? [];
+      if (received.some((id, i) => paid[i]?.recipeId !== id) || paid.some(order => !isStarterRecipe(order.recipeId)))
+        throw Error('Inconsistent workshop history');
+      const owed = paid[received.length];
+      if (owed) {
+        const next = craftDungeon(world, owed.recipeId, true);
+        if (!next.ok) throw Error('Delivery pending');
+        return { state: next.state, recipe: owed.recipeId, recovered: true };
+      }
+      if (!requested) return null;
+      const action = { type: 'craft', recipeId: requested } as const;
+      const plan = replayCraft(world, ledger.balance, action);
+      if (!plan || !encodeDungeon(plan.world).ok) return null;
+      const text = rankedShopRequest(admission, ledger.inputs, action);
+      if (!text || !owns()) return null;
+      const reply = await request(playerId, runId, text);
+      if (!owns() || !isPlainRecord(reply) || reply.ok !== true ||
+          canonical(readShopBalance(reply.balance)) !== canonical(plan.balance)) throw Error('Unconfirmed craft');
+      return { state: plan.world, recipe: requested, recovered: false };
     },
     async collect(world: DungeonState) {
       const ledger = await fetch();

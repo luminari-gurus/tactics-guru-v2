@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { atShop, currentFloor, floorMap, freshLocalDungeon, readDungeon, shopLocation, withMaterials } from '../../src/domain/dungeon';
+import { atShop, currentFloor, floorMap, freshLocalDungeon, readDungeon, shopLocation, workshopLocation, withMaterials } from '../../src/domain/dungeon';
 import { planShop, safeEncounterPois } from '../../src/domain/dungeonSpawn';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { neighbors, poiCell } from '../../src/domain/exploration';
@@ -7,6 +7,7 @@ import { MATERIAL_SHOP } from '../../src/domain/materialTrade';
 
 it.each(['rooms-v1', 'arena-v1', 'sector-graph-v1'] as const)(
   'reserves stairs, encounters, caches, traps and gathering nodes without changing a %s floor', layout => {
+    const presence = new Set<boolean>();
     for (let seed = 0; seed < 12; seed++) {
       const state = withMaterials(freshLocalDungeon('shop', seed, layout));
       const floor = currentFloor(state);
@@ -26,9 +27,17 @@ it.each(['rooms-v1', 'arena-v1', 'sector-graph-v1'] as const)(
       expect(reachable.has(cell!)).toBe(true);
       expect(planShop(map, upstairs, reachable)).toBeNull();
       const repeat = withMaterials(freshLocalDungeon('another', seed, layout));
+      const workshop = workshopLocation(floor);
+      presence.add(workshop !== null);
+      if (workshop !== null) {
+        expect([...reserved, cell]).not.toContain(workshop);
+        expect(reachable.has(workshop)).toBe(true);
+      }
+      expect(workshopLocation(currentFloor(repeat))).toBe(workshop);
       expect(shopLocation(currentFloor(repeat))).toBe(cell);
       expect(currentFloor(withMaterials(freshLocalDungeon('shop', seed, layout)))).toEqual(floor);
     }
+    expect(presence.size).toBe(2);
   }, 5_000);
 
 it('binds the shop to a new local rule while preserving earlier saves', () => {

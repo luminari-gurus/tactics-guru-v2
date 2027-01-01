@@ -1,4 +1,6 @@
 import { assert, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WORKSHOPS } from '../../src/content/recipes';
+import { craftDungeon, workshopLocation } from '../../src/domain/dungeon';
 import { dungeonContent } from '../../src/content/dungeon';
 import { classGearCatalog } from '../../src/content/items';
 import { ACCOUNT_INVENTORY_MAX_CODE_UNITS, decodeAccountInventory, emptyAccountInventory, encodeAccountInventory, grantMaterials,
@@ -104,7 +106,29 @@ describe('gear at the end of a dungeon', () => {
     return { data, refused, storage, dungeons, account: createIsolatedAccountStorage().storage, key: dungeonAccountClosedKey(found.id) };
   };
   beforeEach(() => { vi.restoreAllMocks(); });
-  // Nothing in the game makes Rare gear before #893, so treat the piece that was really found as Rare.
+  it.each(['End Run','New Game','defeat'])('keeps only the crafted rare piece after %s', async ending => {
+    let crafted: DungeonState | undefined;
+    for (let seed=0; seed<64; seed++) {
+      const state={...rated('forge',seed),workshops:WORKSHOPS} as const;
+      const cell=workshopLocation(currentFloor(state));
+      if(cell===null) continue;
+      const result=good(craftDungeon(atCell(state,cell),'recipe:warding-charm'));
+      if(result.ownership.equipment[0].rarity!=='rare') continue;
+      crafted=good(craftDungeon(result,'recipe:healing-draught'));
+      if(enter(crafted,0)) break;
+    }
+    assert(crafted);
+    const {storage}=memory(), dungeons=createDungeonStorage(()=>storage);
+    assert(dungeons.save(crafted).ok);
+    if (ending==='End Run') expect(dungeons.end(crafted,dungeons.inspect().primary.text,undefined,null).status).toBe('committed');
+    else if (ending==='New Game') expect(dungeons.replace(dungeons.inspect(),next).ok).toBe(true);
+    else expect(dungeons.save(settle(enter(crafted,0)!,'playerLoss')).ok).toBe(true);
+    const account=createIsolatedAccountStorage().storage;
+    await deliverDungeonGear(storage,account);
+    await deliverDungeonGear(storage,account);
+    expect(await gearIn(account)).toEqual([{instanceId:'forge:craft:0',itemId:'item:warding_charm',rarity:'rare'}]);
+  });
+  // Keep the independent found-item boundary test even though found loot is Common.
   const makeRare = () => vi.spyOn(items, 'keptEquipment').mockImplementation(({ equipment }) => equipment.map(owned => ({ ...owned, rarity: 'rare' })));
 
   it.each(Object.entries(endings))('%s leaves Common gear and consumables behind', async (_name, finish) => {

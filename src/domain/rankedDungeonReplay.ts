@@ -11,8 +11,9 @@ import { undoRecordedMove } from './movementUndo';
 import { scoreRankedDungeon, type RankedDungeonAttempt, type RankedDungeonScore } from './rankedDungeon';
 import { type RankedDungeonAdmission, rankedFloorLimit, rankedReloadLimit } from './rankedDungeonAdmission';
 import { capturedOpening, issuedGear, readCapturedOpening, readIssuedOpening, shopBalance, type ProfileOpening } from './shopBalance';
-import { replayPickup, replayTrade, type RankedAccountAction, type ShopBalance } from './rankedShop';
-import { rankedDungeonRuleset, rankedShopRuleset, rankedDungeonV5 } from './rankedDungeonVersions';
+import { isStarterRecipe } from '../content/recipes';
+import { isAccountAction, replayCraft, replayPickup, replayTrade, type RankedAccountAction, type ShopBalance } from './rankedShop';
+import { rankedDungeonRuleset, rankedShopRuleset, profileRuleset, rankedDungeonV6 } from './rankedDungeonVersions';
 import { acceptBattleStats, dungeonProgressStats } from './runStats';
 import { dispatch } from './turns';
 import type { BattleState, Command, ReplayCommand } from './types';
@@ -137,7 +138,9 @@ export function prepareRankedDungeonReplay(text: string, attempt: RankedDungeonA
       count += group.cells.length;
     } else if (hasShape(group, ['type', 'decisions']) && group.type === 'combat' && isDenseArray(group.decisions)) {
       count += group.decisions.length;
-    } else if (shops?.id === rankedDungeonV5.id && hasShape(group, ['type','claims']) && group.type === 'gather' &&
+    } else if (shops === rankedDungeonV6 && hasShape(group, ['type','recipeId']) && group.type === 'craft' && isStarterRecipe(group.recipeId)) {
+      count++;
+    } else if (profileRuleset(shops?.id) && hasShape(group, ['type','claims']) && group.type === 'gather' &&
         isDenseArray(group.claims, 16) && group.claims.length > 0 && group.claims.every(claim =>
           hasShape(claim, ['lootId','before','refused']) && typeof claim.lootId === 'string' &&
           isDenseArray(claim.before, 8) && isDenseArray(claim.refused, 8) &&
@@ -266,7 +269,7 @@ export async function verifyRankedShopRequest(text: string, attempt: RankedDunge
   const prepared = prepareRankedDungeonReplay(text, attempt, owner);
   if (!prepared.ok) return null;
   const replay = prepared.replay, last = replay.inputs.at(-1);
-  if (last?.type !== 'trade' && last?.type !== 'gather') return null;
+  if (!isAccountAction(last)) return null;
   const prefix = { ...replay, inputs: replay.inputs.slice(0, -1) };
   let checked = advanceGroups(prefix, attempt, 24);
   while (checked.status === 'pending') {
@@ -276,6 +279,10 @@ export async function verifyRankedShopRequest(text: string, attempt: RankedDunge
   if (checked.status !== 'exhausted') return null;
   const { dungeon, shopBalance } = checked.progress;
   if (!shopBalance) return null;
+  if (last.type === 'craft') {
+    const next = replayCraft(dungeon, shopBalance, last);
+    return next ? { before: shopBalance, after: next.balance, craft: { spend: next.costs, deposit: next.deposit } } : null;
+  }
   if (last.type === 'gather') {
     const next = replayPickup(dungeon, shopBalance, last);
     return next ? { before: shopBalance, after: next.balance, pickup: last } : null;
@@ -327,6 +334,12 @@ function advanceGroups(replay: PreparedReplay, attempt: RankedDungeonAttempt, ma
       progress.dungeon = step.state;
       if (step.state.floors.length > rankedDungeonReplayLimits.floors) return complete(fail('resourceLimit', inputIndex, decisionIndex), work);
       if (++progress.decisionIndex === group.cells.length) finishGroup(progress);
+    } else if (group.type === 'craft') {
+      const next = progress.shopBalance && replayCraft(dungeon, progress.shopBalance, group);
+      if (!next) return complete(fail('invalidTransition', inputIndex), work);
+      progress.dungeon = next.world;
+      progress.shopBalance = next.balance;
+      finishGroup(progress);
     } else if (group.type === 'gather') {
       const picked = progress.shopBalance && replayPickup(dungeon, progress.shopBalance, group);
       if (!picked) return complete(fail('invalidTransition', inputIndex), work);

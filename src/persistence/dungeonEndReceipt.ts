@@ -43,7 +43,9 @@ function waitingGear(text: string | null): ReturnType<typeof readKeptGear> {
  * where it waits until the account can store it. Borrowed gear never left the stash. False when the key cannot be
  * confirmed: the dungeon must then not end, or the gear would be lost.
  */
-export function keepDungeonGear(storage: RunStorageAccess, dungeon: Pick<DungeonState, 'id' | 'ownership'>): boolean {
+export function keepDungeonGear(storage: RunStorageAccess, dungeon: Pick<DungeonState, 'id' | 'ownership' | 'profileStash'>): boolean {
+  // Verified crafts already reached their issuing profile, even after sign-out.
+  if (dungeon.profileStash) return true;
   const gear = keptEquipment(dungeon.ownership).filter(piece => !isStashGear(dungeon.id, piece.instanceId) && isKeptGear(piece));
   if (!gear.length) return true;
   const key = dungeonAccountClosedKey(dungeon.id);

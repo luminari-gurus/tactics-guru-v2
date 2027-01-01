@@ -1,3 +1,5 @@
+import { workshopReminder } from '../app/newDungeonEntry';
+import { createDungeonStorage } from '../persistence/dungeonStorage';
 import type { AccountCallback } from '../accounts/links';
 import { AccountError, type PlayerAccount, type PlayerProfile } from '../accounts/playerAccount';
 import { setNotice } from './notice';
@@ -324,6 +326,8 @@ export function mountPlayerAccount(container: HTMLElement, account?: AccountCont
     if (emailSent) sendLabel = 'Resend sign-in link';
     else if (needsNewLink) sendLabel = 'Send a new link';
     const send = button(sendLabel, 'submit');
+    const reminder = workshopReminder(createDungeonStorage().inspect());
+    if (reminder) form.append(element('p', reminder));
     form.append(field('Email address', email), send);
     form.onsubmit = event => {
       event.preventDefault();

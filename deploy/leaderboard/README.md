@@ -261,7 +261,11 @@ API and authentication. This does not open a new ranked season.
 Use an isolated database for a private profile rehearsal. Include the Compose
 switch from #1111 and the recovery changes in #1116 and #1118. Select staging mode,
 `LEADERBOARD_PROFILE_SHOPS=on`, `LEADERBOARD_PUBLIC_READS=off` and closed or
-pilot admissions. Set `LEADERBOARD_BOARD_RULESET=ranked-dungeon-v5` with the
+pilot admissions. For a fresh workshop rehearsal, use a separate staging
+database with `LEADERBOARD_BOARD_RULESET=ranked-dungeon-v6`. Verify the
+opening, craft receipt, debit and profile gear together after a lost reply.
+Keep the v6 reader available until all issued attempts finish or retire.
+For the preceding profile-only rehearsal use `ranked-dungeon-v5` with the
 UTC windows below. Configure the pilot player IDs when selecting pilot mode.
 Keep the API and replay worker on the same release, including the
 `trade-proof.mjs` bundle. Public reads and open admission are rejected when

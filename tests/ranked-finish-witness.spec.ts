@@ -406,3 +406,7 @@ test('ranked materials recover a verified gathering grant after a lost response'
 test('ranked materials recover one unit at 98 of 99 and preserve the surplus after sign-out', async ({ page, baseURL, isMobile }) => {
   await rankedShopJourney(page, new URL(baseURL!).origin, isMobile, true, 'partial');
 });
+
+test('ranked workshop restores a lost craft reply and keeps Rare gear only on the issuing profile', async ({page,baseURL,isMobile}) => {
+  await rankedShopJourney(page,new URL(baseURL!).origin,isMobile,false,'workshop');
+});

@@ -1,12 +1,12 @@
 import type { RankedDungeonInput } from '../../domain/rankedDungeonAdmission';
-import type { RankedAccountAction } from '../../domain/rankedShop';
+import { isAccountAction, type RankedAccountAction } from '../../domain/rankedShop';
 import type { DatabaseSync } from 'node:sqlite';
 import { encodeAccountInventory, type AccountInventory } from '../../domain/accountInventory';
 import { storedInventory as inventory } from './profileInventories';
 import { canonical } from '../../domain/contentIdentity';
 import { matchesIssuedDungeon, type RankedDungeonAdmission } from '../../domain/rankedDungeonAdmission';
 import { prepareRankedDungeonReplay, type verifyRankedShopRequest } from '../../domain/rankedDungeonReplay';
-import { rankedDungeonV4, rankedDungeonV5, rankedShopRuleset } from '../../domain/rankedDungeonVersions';
+import { rankedDungeonV4, rankedDungeonV5, rankedDungeonV6, profileRuleset, rankedShopRuleset } from '../../domain/rankedDungeonVersions';
 import { readIssuedOpening, profileOpening, shopBalance } from '../../domain/shopBalance';
 import type { AttemptShops } from './attemptShops';
 import { transaction } from './migrations';
@@ -46,11 +46,11 @@ export function pinShopOpening(db: DatabaseSync, runId: string) {
   if (!db.isTransaction) throw Error('Shop issuance requires an active transaction');
   const row = db.prepare(`SELECT a.player_id AS id, a.ruleset_id AS board FROM ranked_attempts a
     JOIN player_profiles p ON p.id = a.player_id
-    WHERE a.run_id = ? AND a.status = 'open' AND a.ruleset_id IN (?, ?) AND p.deleted_at IS NULL`)
-    .get(runId, rankedDungeonV4.id, rankedDungeonV5.id);
+    WHERE a.run_id = ? AND a.status = 'open' AND a.ruleset_id IN (?, ?, ?) AND p.deleted_at IS NULL`)
+    .get(runId, rankedDungeonV4.id, rankedDungeonV5.id, rankedDungeonV6.id);
   if (!row) throw Error('Missing shop attempt');
   const source = inventory(db, row.id as string);
-  const opening = row.board === rankedDungeonV5.id ? profileOpening(source) : shopBalance(source);
+  const opening = profileRuleset(row.board) ? profileOpening(source) : shopBalance(source);
   db.prepare('INSERT INTO ranked_shop_journals (run_id, opening) VALUES (?, ?)').run(runId, canonical(opening));
   return opening;
 }
@@ -67,7 +67,7 @@ function recoverCommands(history: History): (RankedDungeonInput | RankedAccountA
   const parsed = prepareRankedDungeonReplay(history.accepted, history.admission, history.admission.playerId);
   if (!parsed.ok) return null;
   const last = parsed.replay.inputs.at(-1);
-  if (last?.type !== 'trade' && last?.type !== 'gather') return null;
+  if (!isAccountAction(last)) return null;
   const commands: (RankedDungeonInput | RankedAccountAction)[] = [];
   for (const group of parsed.replay.inputs) {
     if (group.type === 'walk') {
@@ -84,9 +84,15 @@ function recoverCommands(history: History): (RankedDungeonInput | RankedAccountA
   return commands;
 }
 
+// One API owns the database and all verification jobs. Share this guard across
+// request handles. If the API stops, no outstanding worker can publish a write.
+const verifying = new WeakMap<DatabaseSync, Set<string>>();
+
 /** The caller verifies the bearer. Session and ownership are rechecked on every read, including under the writer lock. */
 export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, runId: string, now: () => number = Date.now,
   verify?: typeof verifyRankedShopRequest) {
+  const pending = verifying.get(db) ?? new Set<string>();
+  verifying.set(db, pending);
   function lookup(): History | null {
     if (!Number.isSafeInteger(session.expiresAt) || session.expiresAt <= now()) return null;
     const row = db.prepare(`SELECT p.id AS playerId, a.seed, a.created_at AS createdAt, j.opening, j.accepted_prefix AS accepted,
@@ -129,13 +135,14 @@ export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, ru
     } catch { return false; }
     // A finish cannot introduce an uncommitted trade. An exchange can add exactly one at the end.
     const suffix = inputs.slice(previous.length);
-    const changesAccount = (input?: { type: string }) => input?.type === 'trade' || input?.type === 'gather';
-    return finish ? !suffix.some(changesAccount)
-      : changesAccount(suffix.at(-1)) && !suffix.slice(0, -1).some(changesAccount);
+    return finish ? !suffix.some(isAccountAction)
+      : isAccountAction(suffix.at(-1)) && !suffix.slice(0, -1).some(isAccountAction);
   }
 
   return {
+    get busy() { return pending.has(runId) && !!lookup(); },
     recover() {
+      if (pending.has(runId)) return null;
       const current = lookup();
       if (!current) return null;
       const commands = recoverCommands(current);
@@ -145,10 +152,11 @@ export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, ru
     /** Check inside finish admission before the existing immutable queue insert. */
     acceptsFinish(text: string) {
       const current = lookup();
-      return !!current && extendsHistory(current, text, true);
+      return !pending.has(runId) && !!current && extendsHistory(current, text, true);
     },
     async exchange(text: string) {
       const current = lookup();
+      if (pending.has(runId)) return { ok: false, reason: 'unavailable' } as const;
       if (!current || !extendsHistory(current, text, false)) return { ok: false, reason: 'changed' } as const;
       const playerId = current.admission.playerId;
       const authorized = () => lookup()?.admission.playerId === playerId;
@@ -175,7 +183,12 @@ export function profileShopLedger(db: DatabaseSync, session: VerifiedSession, ru
           });
         },
       };
-      return commitProfileTrade({ playerId, authorized, storage }, () => lookup()?.admission ?? null, text, now, verify);
+      // Until verification commits or fails, the old prefix cannot prove that
+      // a v6 workshop order did not consume the last inventory slot.
+      if (current.admission.rulesetId === rankedDungeonV6.id) pending.add(runId);
+      try {
+        return await commitProfileTrade({ playerId, authorized, storage }, () => lookup()?.admission ?? null, text, now, verify);
+      } finally { pending.delete(runId); }
     },
   };
 }
