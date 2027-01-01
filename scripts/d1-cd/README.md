@@ -1,9 +1,7 @@
-# D1 candidate dry run
+# D1 candidate and protected release
 
-This increment of the [migration plan](../../experiments/cloudflare-leaderboard/MIGRATION.md#3-later-ci-increments)
-covers detection, a closed-route smoke test and build-only packaging. **Delivery is disabled.**
-There is no credential input for Cloudflare, environment, upload, deploy,
-migration, resource lookup or route change. No flag can enable one. The
+The default is a credential-free dry run. See the [launch runbook](launch.md) for
+separate staging and production approval, initialization and failure handling. The
 [Node backend and Pages Git build](../../deploy/leaderboard/README.md) stay independent
 and unchanged. The [candidate](../../candidates/leaderboard-d1/README.md) is incomplete.
 
@@ -72,7 +70,7 @@ package hash. The harness rejects unexpected parts, bindings, metadata or
 module bytes. Wrangler emits a default keep list for secret types even with
 empty bindings. It establishes nothing about a target's existing secrets.
 
-CI logs the receipt and uploads nothing. Files expire with the runner.
+With delivery disabled CI logs the receipt and uploads nothing.
 For later rechecking use `verifyPackage(bytes, trustedReceipt, expectedSource)`
 from [package.mjs](package.mjs) with the original probe fields from a trusted
 build. A digest alone cannot authenticate a replacement receipt. Before staging,
@@ -129,9 +127,10 @@ under the candidate, and add any new generators, non-imported inputs and
 entry points to the manifest and fixtures in the same change. A graph check
 cannot infer arbitrary runtime file reads.
 
-## Proposed protected build evidence
+## Future cross-run evidence
 
-This dry run grants only read access. A future reviewed workflow should:
+The protected jobs consume only the same run and attempt. Before accepting
+any evidence between runs, require an additional reviewed signing workflow.
 
 1. Require protected canonical main, trusted workflow changes and a successful
    build at the still-current SHA. Record repository ID, workflow path and SHA,
