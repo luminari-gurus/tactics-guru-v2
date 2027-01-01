@@ -18,7 +18,9 @@ or retire the VPS. Test locally after the [three installs](README.md) with
    routes or preview URLs, a finish queue with that Worker as sole consumer,
    and one `*/5 * * * *` Cron Trigger. Check retry and dead-letter policy.
    Configure the matching Pages service binding and origin for the same-origin
-   auth and leaderboard paths. Allow uncached GET /leaderboard/healthz from
+   auth and leaderboard paths. Forward GET and POST /api/auth/confirm with
+   cookies, Origin, request body and every Set-Cookie response header intact.
+   Allow uncached GET /leaderboard/healthz from
    the runner. Keep other staging access restricted and legacy writes isolated.
 3. Set repository variable `D1_TARGETS` to JSON. Start with just `staging`.
    Add a distinct `production` object before production authorization.

@@ -49,7 +49,7 @@ export function target(env) {
     assert(new URL(t.origin).protocol === 'https:' && new URL(t.origin).origin === t.origin);
     assert(['sandbox', 'live'].includes(t.mode), 'Explicit Brevo mode required');
     assert(typeof t.sender === 'string' && t.sender.trim() && !/[\r\n]/.test(t.sender));
-    assert.match(t.from, /^[^\s@]+@[^\s@]+$/);
+    assert.match(t.from, /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/, 'Invalid Brevo sender');
     ids.push(t.account, t.queueId, t.DB, t.AUTH_DB, t.origin);
   }
   assert.equal(new Set(ids).size, ids.length, 'Shared target');
@@ -122,6 +122,7 @@ export async function publish(env, request = fetch, pause = wait, read = readFil
   for (const name of ['GH_TOKEN', 'CF_PUBLISH_TOKEN', 'CF_D1_TOKEN', 'AUTH_SECRET', 'BREVO_API_KEY']) {
     assert(env[name]?.trim(), 'Missing ' + name);
   }
+  assert(/^[!-~]+$/.test(env.BREVO_API_KEY), 'Invalid Brevo key format');
   assert(env.AUTH_SECRET.length >= 32 && /^[a-f0-9]{64}$/.test(env.CHECKPOINT_KEY));
   const script = '/workers/scripts/' + t.worker;
   async function json(url, token, body) {

@@ -35,6 +35,7 @@ test('release rejects unknown, unapproved and shared targets and destructive sch
     { D1_TARGETS: JSON.stringify({ staging, production: { ...staging, worker: 'api-production',
       queue: 'finish-production' } }) }]) assert.throws(() => target({ ...env, ...change }));
   assert.throws(() => target({ ...env, D1_TARGETS: JSON.stringify({ staging: { ...staging, mode: '' } }) }), /Brevo/);
+  assert.throws(() => target({ ...env, D1_TARGETS: JSON.stringify({ staging: { ...staging, from: 'test@invalid' } }) }), /Invalid Brevo sender/);
   assert.throws(() => schema(game + 'DROP TABLE player;'));
   assert.throws(() => schema(game + 'DELETE FROM player;'));
 });
@@ -113,7 +114,7 @@ test('protected launch against a fake API only', async t => {
     await assert.rejects(fixture.run());
     assert.deepEqual(fixture.writes, []);
   }
-  for (const change of [{ D1_INITIALIZE: '' }, { D1_SCHEMA: '' }, { RECEIPT_SHA: 'wrong' },
+  for (const change of [{ BREVO_API_KEY: 'bad key' }, { D1_INITIALIZE: '' }, { D1_SCHEMA: '' }, { RECEIPT_SHA: 'wrong' },
     { GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_REF: 'refs/heads/topic' }, { CF_PUBLISH_TOKEN: '' }]) {
     const fixture = fake();
     await assert.rejects(fixture.run(change));
