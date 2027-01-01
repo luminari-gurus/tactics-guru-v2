@@ -50,6 +50,10 @@ export const cleaveBoard = Object.freeze({
   ...productionFeatBoard, id: 'ranked-dungeon-feats-cleave-v1',
 } as const);
 
+export const manyshotBoard = Object.freeze({
+  ...productionFeatBoard, id: 'ranked-dungeon-feats-manyshot-v1',
+} as const);
+
 export function playableDungeonRuleset(id: unknown) {
   return id === productionFeatBoard.id ? productionFeatBoard : rankedDungeonRuleset(id);
 }

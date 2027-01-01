@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { hashJson } from '../../domain/contentIdentity';
 import { scoreRankedDungeon } from '../../domain/rankedDungeon';
 import { matchesIssuedDungeon, rankedInputLimits } from '../../domain/rankedDungeonAdmission';
-import { productionFeatBoard, dormantFeatBoard, rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard, bashBoard, cleaveBoard } from '../../domain/rankedDungeonVersions';
+import { productionFeatBoard, dormantFeatBoard, rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard, bashBoard, cleaveBoard, manyshotBoard } from '../../domain/rankedDungeonVersions';
 import { rankedDungeonProductionFeats as dormant, featPins, type RankedProductionFeatReplay } from '../../domain/rankedDungeonProductionFeats';
 import { advanceProductionCheckpoint, decodeProductionFeatReplay } from '../../domain/rankedProductionFeatReplay';
 import { decodeProductionWorld } from '../../domain/rankedProductionSave';
@@ -52,7 +52,7 @@ export function verifyProductionFeatFinish(job: Job, key: Uint8Array): FinishOut
   const { attempt, replay, receivedAt, checkpoint } = job;
   const { playerId, runId, seed, createdAt, ruleset } = attempt;
   const pins = featPins(attempt.rulesetId);
-  const board = [productionFeatBoard, dormantFeatBoard, rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard, bashBoard, cleaveBoard]
+  const board = [productionFeatBoard, dormantFeatBoard, rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard, bashBoard, cleaveBoard, manyshotBoard]
     .find(candidate => candidate.id === attempt.rulesetId);
   if (!board || !matchesIssuedDungeon(attempt, playerId, board)) return { status: 'rejected', reason: 'unsupportedVersion' };
   const window = { ...ruleset, rulesetId: board.id, runId, seed, createdAt };
