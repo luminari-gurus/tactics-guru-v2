@@ -8,12 +8,16 @@ import { productionFeatBoard } from '../../src/domain/rankedDungeonVersions.ts';
 import { submit } from './processing.mjs';
 import { getAttempt, receipt, validStartKey } from './issuance.mjs';
 import { deleteProfile, retireAttempt, revoked, setAlias } from './lifecycle.mjs';
+import { inventory, isSpend } from './inventory.mjs';
+import { ACCOUNT_INVENTORY_MAX_CODE_UNITS } from '../../src/domain/accountInventory.ts';
 import { readRecords } from './personal.mjs';
 import publicWorker from './worker.mjs';
 
 const start = '/leaderboard/account/attempts';
 const recover = start + '/recover';
+const inventoryPath = '/leaderboard/account/inventory';
 const routes = new Map([
+  [inventoryPath, ['GET', 'POST']],
   [start, ['POST']],
   [recover, ['POST']],
   ['/leaderboard/account/session', ['POST', 'DELETE']],
@@ -94,7 +98,7 @@ export function accountRoutes(resolveSession, scheme, { admissions = 'closed', g
     const starting = url.pathname === start || url.pathname === recover;
     if (method === 'OPTIONS') {
       const wanted = request.headers.get('Access-Control-Request-Method');
-      const json = starting || (finish && wanted === 'POST') || wanted === 'PATCH';
+      const json = starting || (url.pathname === inventoryPath && wanted === 'POST') || (finish && wanted === 'POST') || wanted === 'PATCH';
       const allowed = scheme === 'Bearer' ? ['Authorization'] : [];
       if (json) allowed.push('Content-Type');
       const names = request.headers.get('Access-Control-Request-Headers')?.toLowerCase().split(',').map(s => s.trim());
@@ -129,6 +133,24 @@ export function accountRoutes(resolveSession, scheme, { admissions = 'closed', g
       }
       if (profile === 'missing') return fail(404, 'notFound');
       const owner = { trustedPlayerId: profile.id };
+      if (url.pathname === inventoryPath) {
+        let command;
+        if (method === 'POST') {
+          if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+            return fail(415, 'jsonRequired');
+          const text = await textBody(request, ACCOUNT_INVENTORY_MAX_CODE_UNITS * 3 + 1024);
+          if (text === null) return fail(413, 'bodyTooLarge');
+          try { command = JSON.parse(text); } catch { return fail(400, 'invalidBody'); }
+          if (!validSession(session) || await db.prepare(revoked).bind(session.issuer, session.sessionId).first())
+            return unauthorized();
+          if (!isSpend(command, profile.id)) return fail(400, 'invalidInventoryCommand');
+        }
+        const result = await inventory(db, owner, session, command);
+        if (result.ok) return send(200, { owner: profile.id, ...result });
+        if (result.reason === 'denied') return unauthorized();
+        return fail(result.reason === 'conflict' ? 409 : result.reason === 'invalid' ? 422 : 503,
+          'inventory-' + result.reason);
+      }
       if (url.pathname.endsWith('/records')) {
         const records = await readRecords(db, owner);
         return records ? send(200, records) : fail(410, 'accountDeleted');

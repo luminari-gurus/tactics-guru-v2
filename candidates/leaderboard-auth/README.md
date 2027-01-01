@@ -2,9 +2,9 @@
 
 The [local Worker](worker.mjs) now uses Better Auth cookies for the existing
 [D1 account routes](../leaderboard-d1/accountWorker.mjs). Both auth and game
-account paths are disabled unless `LOCAL_ACCOUNTS` is exactly true and both
+account paths in fixture mode are disabled unless `LOCAL_ACCOUNTS` is exactly true and both
 databases, the temporary secret and fictional email sink are present.
-The public standings handler keeps its own flag. Enrollment stays closed.
+The public standings handler keeps its own flag. Enrollment defaults closed.
 
 ## Reproduce
 
@@ -26,7 +26,7 @@ with Node compatibility. The [test](auth.test.mjs) supplies an explicit ESM
 module because Miniflare's automatic scanner rejects a dynamic import in the
 bundle. It runs the library's migrations on disposable AUTH_DB and passes that
 binding directly to Better Auth. The existing public standings handler uses a
-separate DB with reads closed. Apply game migrations 0001 through 0010
+separate DB with reads closed. Apply game migrations 0001 through 0011
 to that disposable DB. Better Auth generates native UUIDs for its own IDs.
 
 [Magic links](https://better-auth.com/docs/plugins/magic-link) go only to an
@@ -141,9 +141,9 @@ The browser harness exercises the controls, not a full ranked Dungeon run.
 The [D1 dry run](../../scripts/d1-cd/README.md) packages the [combined
 Worker](worker.mjs) with Better Auth, cookie account routes and public
 standings. It checks closed routes and records hashes of the auth lock,
-the compiled Better Auth schema and all ten game SQL migrations. It
+the compiled Better Auth schema and all eleven game SQL migrations. It
 applies no schema and delivery remains disabled. The [opt-in browser
-entry](browser.ts) and queue processing remain separate from this package.
+entry](browser.ts) remains separate. The Worker now includes queue and scheduled processing.
 
 ## Hosting and client decision
 
@@ -174,8 +174,8 @@ Start with empty auth and game stores, fresh identities, aliases, profiles
 and inventory. Do not import or match prior accounts, inventory, scores or
 in-flight runs. Keep the old backend as a read-only rollback backup. Keep
 the production Pages origin and leave unrelated browser saves and guest
-inventory intact. This change performs no cutover. Account inventory and
-new-run rewards still require separate D1 implementation and verification.
+inventory intact. This change performs no cutover. The inventory API below
+does not synchronize guest saves or grant gameplay rewards.
 
 ## Offline ranked journey
 
@@ -186,8 +186,7 @@ From this directory with the auth dependencies above and the
 "$MF_ROOT/node_modules/.bin/tsx" --test rankedJourney.test.mjs
 ```
 
-Only this test constructs an issuing cookie Worker, fixes the recording seed,
-publishes the seven-choice board locally and attaches the existing jobs queue.
+The test fixes the recording seed and publishes the seven-choice board locally.
 The default export keeps enrollment closed. The test passes the requesting
 client's cookie explicitly through Miniflare. A separate disposable installation
 uses the same fictional address. Its cookie and stale owner cannot select the
@@ -196,16 +195,28 @@ fresh profile. Neither installation reads browser storage or a legacy database.
 The [recording](../leaderboard-d1/sevenFixture.mjs) earns four choices, reloads
 in combat and continues to defeat. After a missed send, a manual delivery
 commits a signed checkpoint but cannot enqueue its successor. A new Miniflare
-instance reopens both D1 databases with the same fixture keys. Retrying the
-finish drives a local queue consumer. Polling, duplicate delivery and relogin
+instance reopens both D1 databases with the same fixture keys. A scheduled sweep drives the local queue consumer. Polling, duplicate delivery and relogin
 leave one issuing player's result matching Node and one public standing.
 
 **Inventory remains a separate cutover gate.** The seven-choice Node verifier
 returns a score and state hash. Finish completion does not grant an item.
 Private v6 instead commits a workshop debit and gear with an accepted command
 prefix in the [SQLite ledger](../../src/server/leaderboard/profileShopLedger.ts).
-D1 lacks the profile inventory, operation receipts and shop journal. Next prove
-owner-scoped inventory and idempotent receipts on disposable D1 before porting
-private exchanges and their atomic prefix updates. No v6 publication or new
-finish reward is implied. This test cannot verify inventory isolation, browser
-save recovery, hosted queue capacity, actual mail delivery or deployment.
+D1 still needs private exchange verification, atomic journal updates and
+finish reconciliation. No v6 publication or new finish reward is implied.
+
+## Owned inventory on disposable D1
+
+With the same tools, run `"$MF_ROOT/node_modules/.bin/tsx" --test inventory.test.mjs`.
+The authenticated account handler supports GET and the versioned POST
+`spend` command at `/leaderboard/account/inventory`. The cookie selects the
+profile. The owner in the command is a precondition. Only a matching balance,
+live identity and unused operation can debit materials. A single D1 batch
+compares the original envelope, stamps a fresh write ID and inserts the
+receipt only for that write. A matching retry returns the current envelope
+without another debit. Deletion clears both rows and receipts.
+
+The test seeds the same fictional balance directly in SQLite and D1.
+New accounts start empty. Guest merge and resume commands remain unsupported,
+as do trusted credits and the private shop journal. No browser storage changes,
+hosted capacity tests, real email or deployment are part of this check.
