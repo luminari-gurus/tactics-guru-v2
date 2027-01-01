@@ -20,3 +20,22 @@
 .feat-picker-card:has(input:checked) { background: var(--oyster); color: var(--shadow); border-color: var(--oyster); }
 .feat-picker-card:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .feat-picker-card input:focus-visible { outline: none; }
+
+/* Keep confirmation within reach while long card descriptions scroll. */
+#battle-dialog[open]:has(.feat-picker) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+}
+#battle-dialog-message:has(.feat-picker) {
+  min-height: 0;
+  overflow-y: auto;
+  padding-inline: 6px;
+}
+#battle-dialog:has(.feat-picker) > .fit-controls { flex-shrink: 0; }
+@media (max-height: 440px) {
+  #battle-dialog:has(.feat-picker) { padding-block: 10px; }
+  #battle-dialog:has(.feat-picker) > h2 { margin-block: 0 8px; }
+  #battle-dialog:has(.feat-picker) > .fit-controls { margin-top: 8px; }
+}

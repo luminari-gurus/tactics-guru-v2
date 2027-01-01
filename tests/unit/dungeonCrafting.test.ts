@@ -19,7 +19,7 @@ function workshop(recipe:StarterRecipe, success:boolean) {
   }
   throw Error('No suitable workshop');
 }
-async function setup(state:DungeonState, inventory=stock) {
+async function setup(state:DungeonState, inventory=stock, now?: () => number) {
   const data=new Map<string,string>([[ACCOUNT_INVENTORY_KEYS.primary,encodeAccountInventory(inventory)!]]);
   const refused=new Set<string>();
   const disk={
@@ -30,14 +30,14 @@ async function setup(state:DungeonState, inventory=stock) {
   const account=createLocalAccountStorage(()=>disk,async task=>task());
   const resume=async()=>{
     const storage=createDungeonStorage(()=>disk);
-    const owner=new DungeonSession(state,storage,null,undefined,task=>{void task();});
+    const owner=new DungeonSession(state,storage,null,now,task=>{void task();});
     owner.setMaterialAccount(()=>account);
     assert(owner.continue(owner.inspect()));
     await owner.flushPlaytime();
     return owner;
   };
   assert(createDungeonStorage(()=>disk).save(state).ok);
-  return {data,refused,owner:await resume(),resume,read:async()=>{
+  return {data,disk,refused,owner:await resume(),resume,read:async()=>{
     const loaded=await account.load();assert(loaded.ok);return loaded.inventory;
   }};
 }
@@ -92,4 +92,94 @@ it('preserves both stores when materials, capacity or a reviewed save are missin
     expect(data).toEqual(before);
   }
   expect(new DungeonSession(state,null).workshop()).toBeNull();
+});
+
+it.each(['missing', 'damaged'])('recovers a paid charm from the reviewed dungeon backup with a %s primary', async condition => {
+  const {owner, data, resume} = await setup(workshop(charm, true));
+  assert((await owner.workshop()!.craft(charm))?.ok);
+  const paid = data.get(ACCOUNT_INVENTORY_KEYS.primary);
+  const delivered = owner.snapshot;
+  const backup = data.get(DUNGEON_KEYS.backup);
+  if (condition === 'missing') data.delete(DUNGEON_KEYS.primary);
+  else data.set(DUNGEON_KEYS.primary, 'damaged');
+  const restored = await resume();
+  expect(restored.snapshot).toEqual(delivered);
+  expect(data.get(DUNGEON_KEYS.backup)).toBe(backup);
+  if (condition === 'damaged') {
+    expect(restored.hasUnsavedProgress).toBe(true);
+    expect(restored.explorationStatus).toContain('Save recovery');
+    expect(data.get(DUNGEON_KEYS.primary)).toBe('damaged');
+    expect(await restored.remove('primary', restored.inspect())).toBe(true);
+    expect(await restored.retry(restored.inspect())).toBe(true);
+  }
+  expect(await restored.recoverCraft()).toBeNull();
+  expect((await restored.workshop()!.load())?.dungeons[0].crafts).toEqual([charm]);
+  expect((await resume()).snapshot).toEqual(delivered);
+  expect(data.get(ACCOUNT_INVENTORY_KEYS.primary)).toBe(paid);
+});
+
+it('does not auto-promote a backup over a newer valid primary or debit a stale visit', async () => {
+  const {owner, data} = await setup(workshop(charm, true));
+  assert((await owner.workshop()!.craft(charm))?.ok);
+  const saved = new Map(data);
+  assert(owner.continue(owner.inspect(), 'backup'));
+  await owner.flushPlaytime();
+  expect((await owner.workshop()!.craft(draught))?.ok).toBe(false);
+  expect(data).toEqual(saved);
+});
+
+it('keeps a mixed order history and the original item indices across reloads', async () => {
+  const {owner, resume, data} = await setup(workshop(charm, true));
+  for (const recipe of [charm, draught, charm] as const) assert((await owner.workshop()!.craft(recipe))?.ok);
+  const before = new Map(data);
+  const restored = await resume();
+  expect(restored.snapshot.crafts).toEqual([charm, draught, charm]);
+  expect(restored.snapshot.ownership.equipment.map(piece => piece.instanceId)).toEqual(['forge:craft:0','forge:craft:2']);
+  expect(restored.snapshot).toEqual(owner.snapshot);
+  expect(data).toEqual(before);
+});
+
+it('refuses a changed dungeon backup before spending materials', async () => {
+  const {data, resume} = await setup(workshop(charm, true));
+  data.delete(DUNGEON_KEYS.primary);
+  const restored = await resume();
+  const visit = restored.workshop(); assert(visit);
+  data.delete(DUNGEON_KEYS.backup);
+  const before = new Map(data);
+  expect(await visit.craft(charm)).toEqual({ok:false,reason:'changed'});
+  expect(data).toEqual(before);
+});
+
+it.each([0, 1250])('retries a failed delivery on workshop reopen after %i ms of play', async elapsed => {
+  let now = 0;
+  const {owner, data, refused, resume} = await setup(workshop(charm, true), stock, () => now);
+  refused.add(DUNGEON_KEYS.primary);
+  expect(await owner.workshop()!.craft(charm)).toEqual({ok:false,reason:'pending'});
+  const charged = data.get(ACCOUNT_INVENTORY_KEYS.primary);
+  refused.clear();
+  owner.setPlaytimeActive(true);
+  now += elapsed;
+  await owner.flushPlaytime();
+  expect(await owner.recoverCraft()).toMatchObject({ok:true, recovered:true, recipe:charm});
+  expect(await owner.recoverCraft()).toBeNull();
+  expect((await owner.workshop()!.load())?.dungeons[0].crafts).toEqual([charm]);
+  expect(owner.snapshot.ownership.equipment).toEqual([{instanceId:'forge:craft:0',itemId:'item:warding_charm',rarity:'rare'}]);
+  expect((await resume()).snapshot.stats?.activeMs).toBe(elapsed);
+  expect(data.get(ACCOUNT_INVENTORY_KEYS.primary)).toBe(charged);
+});
+
+it('leaves a delivered primary intact when the write acknowledgement is lost', async () => {
+  const {owner, data, disk, resume} = await setup(workshop(charm, true));
+  const write = disk.setItem;
+  disk.setItem = (key, value) => {
+    write(key, value);
+    if (key === DUNGEON_KEYS.primary) throw Error('Lost reply');
+  };
+  expect(await owner.workshop()!.craft(charm)).toEqual({ok:false, reason:'pending'});
+  disk.setItem = write;
+  const delivered = new Map(data);
+  expect(owner.explorationStatus).toContain('Continue the saved dungeon');
+  expect((await owner.recoverCraft())?.ok).toBe(false);
+  expect((await resume()).snapshot.crafts).toEqual([charm]);
+  expect(data).toEqual(delivered);
 });

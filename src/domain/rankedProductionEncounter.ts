@@ -1,3 +1,4 @@
+import { bindCleaveCatalog, CLEAVE, CLEAVE_CANDIDATE } from './cleave';
 import { bindDrivingBashCatalog, DRIVING_BASH, DRIVING_BASH_CANDIDATE } from './drivingBash';
 import { bindFalseLifeCatalog, FALSE_LIFE, FALSE_LIFE_CANDIDATE } from './falseLife';
 import { withRankedMagePair } from './mageL4Scope';
@@ -17,7 +18,7 @@ import { POINT_BLANK_SHOT } from './pointBlankShot';
 import { RAPID_SHOT_CANDIDATE } from './rapidShot';
 import { bindRangerL4Catalog } from './rangerL4Scope';
 import { bindScorchingRayCatalog, SCORCHING_RAY, SCORCHING_RAY_CANDIDATE } from './scorchingRay';
-import { allowsPick, bashPins, fighterL4Pins, magePairPins, mageRayPins, playerFeatPins, rangerL4Pins, rankedDungeonProductionFeats, readRankedDungeonProductionFeats, type Pins } from './rankedDungeonProductionFeats';
+import { allowsPick, bashPins, cleavePins, fighterL4Pins, magePairPins, mageRayPins, playerFeatPins, rangerL4Pins, rankedDungeonProductionFeats, readRankedDungeonProductionFeats, type Pins } from './rankedDungeonProductionFeats';
 import { reduceProductionFeats } from './rankedProductionLedger';
 import type { BattleState } from './types';
 
@@ -27,16 +28,18 @@ export function productionRoster(entry: DungeonState, earned: readonly ClassFeat
   const rows = entry.party.map(({ heroId, hp, xp }) => ({ heroId, hp, xp }));
   const roster = projectQualifiedL10Roster(earned, rows, dungeonContent.catalog);
   if (!roster) return null;
+  const hasBash = pins === bashPins || pins === cleavePins;
   for (const hero of roster) for (const pick of hero.selected) {
     if (!allowsPick(pins, pick.candidateId, pick.earnedTier)) return null;
     if (pick.candidateId === POINT_BLANK_SHOT.id) continue;
-    if (pins === bashPins && pick.candidateId === DRIVING_BASH_CANDIDATE) continue;
-    if ((pins === magePairPins || pins === bashPins) && pick.candidateId === FALSE_LIFE_CANDIDATE) continue;
-    if ((pins === mageRayPins || pins === magePairPins || pins === bashPins) && pick.candidateId === SCORCHING_RAY_CANDIDATE) continue;
-    if ((pins === playerFeatPins || pins === rangerL4Pins || pins === fighterL4Pins || pins === mageRayPins || pins === magePairPins || pins === bashPins) &&
+    if (pins === cleavePins && pick.candidateId === CLEAVE_CANDIDATE) continue;
+    if (hasBash && pick.candidateId === DRIVING_BASH_CANDIDATE) continue;
+    if ((pins === magePairPins || hasBash) && pick.candidateId === FALSE_LIFE_CANDIDATE) continue;
+    if ((pins === mageRayPins || pins === magePairPins || hasBash) && pick.candidateId === SCORCHING_RAY_CANDIDATE) continue;
+    if ((pins === playerFeatPins || pins === rangerL4Pins || pins === fighterL4Pins || pins === mageRayPins || pins === magePairPins || hasBash) &&
         pick.candidateId === MAGE_SHIELD_CANDIDATE) continue;
-    if ((pins === rangerL4Pins || pins === fighterL4Pins || pins === mageRayPins || pins === magePairPins || pins === bashPins) && pick.candidateId === RAPID_SHOT_CANDIDATE) continue;
-    if ((pins === fighterL4Pins || pins === mageRayPins || pins === magePairPins || pins === bashPins) && pick.kind === 'action' &&
+    if ((pins === rangerL4Pins || pins === fighterL4Pins || pins === mageRayPins || pins === magePairPins || hasBash) && pick.candidateId === RAPID_SHOT_CANDIDATE) continue;
+    if ((pins === fighterL4Pins || pins === mageRayPins || pins === magePairPins || hasBash) && pick.kind === 'action' &&
         (pick.profile.kind === 'powerAttack' || pick.profile.kind === 'totalDefense')) continue;
     if (pick.kind !== 'action' ||
         !['secondWind','taunt','pinningShot','markTarget','frostSnare'].includes(pick.profile.kind)) return null;
@@ -50,7 +53,7 @@ export function projectProductionEncounter(ruleset: unknown, entry: DungeonState
   const pins = readRankedDungeonProductionFeats(ruleset) ?? readRankedDungeonProductionFeats(ruleset, playerFeatPins)
     ?? readRankedDungeonProductionFeats(ruleset, rangerL4Pins) ?? readRankedDungeonProductionFeats(ruleset, fighterL4Pins)
     ?? readRankedDungeonProductionFeats(ruleset, mageRayPins) ?? readRankedDungeonProductionFeats(ruleset, magePairPins)
-    ?? readRankedDungeonProductionFeats(ruleset, bashPins);
+    ?? readRankedDungeonProductionFeats(ruleset, bashPins) ?? readRankedDungeonProductionFeats(ruleset, cleavePins);
   if (!pins || entry.phase !== 'battle' || entry.encounterPolicy !== pins.encounterPolicy ||
       entry.materialLoot || entry.gathering || entry.victoryRecovery || entry.gearRarity) return null;
   const rows = entry.party.map(({ heroId, hp, xp }) => ({ heroId, hp, xp }));
@@ -66,9 +69,10 @@ export function projectProductionEncounter(ruleset: unknown, entry: DungeonState
   const { map, baseline, seed, selection } = geometry;
   const projected = projectOwnedCatalog(entry.ownership, roster, baseline, dungeonContent.items);
   const abilities = { ...projected.abilities };
-  let fighterL4 = false, pointBlank = false, rapidShot = false, shield = false, ray = false, life = false, bash = false;
+  let fighterL4 = false, pointBlank = false, rapidShot = false, shield = false, ray = false, life = false, bash = false, cleave = false;
   for (const hero of roster) for (const pick of hero.selected) {
     if (pick.candidateId === POINT_BLANK_SHOT.id) pointBlank = true;
+    else if (pick.candidateId === CLEAVE_CANDIDATE) cleave = true;
     else if (pick.candidateId === MAGE_SHIELD_CANDIDATE) {
       // The binder and self-target UI require the canonical frozen profile.
       shield = true;
@@ -94,14 +98,16 @@ export function projectProductionEncounter(ruleset: unknown, entry: DungeonState
     maps: { ...projected.maps, [map.id]: map }, productionEncounter: identity };
   // Reuse only the selected combat capabilities. The run identity above is distinct
   // from every local preview, including one with identical selected actions.
-  const selected = fighterL4 || pointBlank || rapidShot || shield || ray || life || bash ? Object.freeze({ ...base,
+  const selected = fighterL4 || pointBlank || rapidShot || shield || ray || life || bash || cleave ? Object.freeze({ ...base,
     ...(ray !== life && { classFeatMageL4: Object.freeze({
       abilityId: ray ? SCORCHING_RAY.id : FALSE_LIFE.id, checkpointDigest: identity,
     }) }),
+    ...(cleave && { classFeatCleave: CLEAVE }),
     ...(pointBlank && { classFeatPassive: POINT_BLANK_SHOT }),
     classFeatBattle: Object.freeze({ version: LOCAL_CLASS_FEAT_BATTLE_PREVIEW, mode: 'local-dungeon',
       runId: entry.id, revision: entry.revision }) }) : null;
   const scoped = selected && ray && life ? withRankedMagePair(selected) : selected;
+  if (scoped && cleave) bindCleaveCatalog(scoped);
   if (scoped && bash) bindDrivingBashCatalog(scoped);
   if (scoped && fighterL4) bindFighterL4Catalog(scoped);
   if (scoped && (pointBlank || rapidShot)) bindRangerL4Catalog(scoped);

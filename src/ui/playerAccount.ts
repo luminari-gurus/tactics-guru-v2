@@ -1,3 +1,5 @@
+import { workshopReminder } from '../app/newDungeonEntry';
+import { createDungeonStorage } from '../persistence/dungeonStorage';
 import type { AccountCallback } from '../accounts/links';
 import { AccountError, type PlayerAccount, type PlayerProfile } from '../accounts/playerAccount';
 import { setNotice } from './notice';
@@ -38,7 +40,11 @@ function button(label: string, type: 'button' | 'submit' = 'button') {
   return node;
 }
 
-export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccount, callback?: AccountCallback, onProfile?: (profile?: PlayerProfile) => void, manage = false) {
+type AccountControls = Pick<PlayerAccount, 'canConnect' | 'sessionUnavailable' | 'recheckSession' |
+  'onSessionChanged' | 'expiresAt' | 'sessionRevision' | 'inventoryNeedsRetry' | 'profile' |
+  'saveAlias' | 'deleteProfile' | 'signOut' | 'sendLink' | 'finishLink'>;
+
+export function mountPlayerAccount(container: HTMLElement, account?: AccountControls, callback?: AccountCallback, onProfile?: (profile?: PlayerProfile) => void, manage = false) {
   const section = element('section');
   section.className = 'player-account';
   section.setAttribute('aria-label', 'Leaderboard account');
@@ -320,6 +326,8 @@ export function mountPlayerAccount(container: HTMLElement, account?: PlayerAccou
     if (emailSent) sendLabel = 'Resend sign-in link';
     else if (needsNewLink) sendLabel = 'Send a new link';
     const send = button(sendLabel, 'submit');
+    const reminder = workshopReminder(createDungeonStorage().inspect());
+    if (reminder) form.append(element('p', reminder));
     form.append(field('Email address', email), send);
     form.onsubmit = event => {
       event.preventDefault();

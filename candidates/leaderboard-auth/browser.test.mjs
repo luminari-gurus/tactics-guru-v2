@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { migrate } from '../../src/server/leaderboard/migrations.ts';
+import { ProfileInventories, storedInventory } from '../../src/server/leaderboard/profileInventories.ts';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import test from 'node:test';
+import { localWorker } from './localFixture.mjs';
+
+const { chromium } = createRequire(import.meta.url)('@playwright/test');
+const { buildSync } = createRequire(join(process.env.MF_ROOT, 'package.json'))('esbuild');
+const origin = 'https://game.invalid';
+const entry = buildSync({ entryPoints: ['browser.ts'], bundle: true, write: false,
+  define: { 'import.meta.env': '{}' } }).outputFiles[0].text;
+const bundle = buildSync({ stdin: { resolveDir: import.meta.dirname, contents: `
+  import { GuestTransfer } from '../../src/persistence/guestTransfer.ts';
+  import { ACCOUNT_INVENTORY_KEYS as keys, GUEST_TRANSFER_KEY as marker } from '../../src/persistence/accountStorage.ts';
+  import { encodeAccountInventory } from '../../src/domain/accountInventory.ts';
+  Object.assign(window, { GuestTransfer, keys, marker, encodeAccountInventory });
+` }, define: { 'import.meta.env': '{}' }, bundle: true, write: false }).outputFiles[0].text;
+
+test('same-origin account controls with a parked lost guest acknowledgement', async t => {
+  const { mf, game, mailbox, outbound } = await localWorker(t);
+  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  const paths = [];
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main></main>' });
+    paths.push(url.pathname);
+    const headers = await req.allHeaders();
+    assert.equal(headers.authorization, undefined);
+    const res = await mf.dispatchFetch(req.url(), { method: req.method(), headers,
+      body: req.postDataBuffer() ?? undefined, redirect: 'manual' });
+    const result = Object.fromEntries(res.headers);
+    delete result['content-encoding'];
+    delete result['content-length'];
+    if (res.headers.has('set-cookie')) result['set-cookie'] = res.headers.getSetCookie().join('\n');
+    // Playwright does not intercept the second hop of an intercepted redirect.
+    // Preserve Set-Cookie and follow the exact Worker Location as a new navigation.
+    if (res.status === 302) {
+      assert.equal(result.location, origin + '/?account=verify');
+      delete result.location;
+      return route.fulfill({ status: 200, headers: result, contentType: 'text/html', body: '<!doctype html>' });
+    }
+    await route.fulfill({ status: res.status, headers: result, body: Buffer.from(await res.arrayBuffer()) });
+  });
+  const load = async () => {
+    await page.addScriptTag({ content: bundle });
+    await page.locator('main').evaluate(node => node.setAttribute('data-local-d1-accounts', ''));
+    await page.addScriptTag({ content: entry });
+  };
+  await page.goto(origin);
+  await page.addScriptTag({ content: bundle });
+  await page.addScriptTag({ content: entry });
+  const legacy = new DatabaseSync(':memory:');
+  t.after(() => legacy.close());
+  migrate(legacy);
+  const prior = { owner: randomUUID(), email: 'alice@example.invalid', subject: randomUUID() };
+  const { owner, email } = prior;
+  const session = { issuer: 'https://old.invalid/auth/v1', subject: prior.subject,
+    sessionId: randomUUID(), expiresAt: Date.now() + 60000 };
+  legacy.prepare('INSERT INTO player_profiles(id,issuer,subject,created_at) VALUES (?,?,?,1)')
+    .run(owner, session.issuer, session.subject);
+  const inventory = new ProfileInventories(legacy);
+  await page.exposeFunction('commitBeforeDisconnect', command => {
+    assert.ok(inventory.merge(owner, session, command.id, command.snapshot).ok);
+  });
+  const fixture = await page.evaluate(async owner => {
+    const namespace = 'tactics-guru:account:https://old.invalid:/:https://api.invalid:session';
+    const snapshot = window.encodeAccountInventory({ materials: [{ materialId: 'material:leather-scrap', quantity: 3 }], dungeons: [] });
+    localStorage.setItem(window.keys.primary, snapshot);
+    localStorage.setItem(window.keys.backup, snapshot);
+    localStorage.setItem('unrelated-save', 'unchanged');
+    let accepted;
+    await new window.GuestTransfer(namespace).merge(owner, () => true, async (_, command) => {
+      await window.commitBeforeDisconnect(command);
+      accepted = command;
+      throw Error('lost acknowledgement');
+    });
+    return { accepted, archive: window.marker + ':guest:' + namespace + ':' + owner };
+  }, owner);
+  assert.equal(storedInventory(legacy, owner).materials[0].quantity, 3);
+  assert.equal(paths.length, 0);
+  assert.equal(fixture.accepted.type, 'merge');
+  await page.reload();
+  await load();
+  const button = name => page.getByRole('button', { name, exact: true }).click();
+  async function login(email) {
+    await page.getByLabel('Email address').fill(email);
+    await button('Send sign-in link');
+    await page.getByText(/Check your email/).waitFor();
+    const link = mailbox.shift();
+    assert.equal(link.email, email);
+    await page.goto(link.url);
+    await page.goto(origin + '/?account=verify');
+    await load();
+    return (await page.getByText(/^Leaderboard player ID:/).innerText()).split(': ')[1];
+  }
+  async function save(alias) {
+    await page.getByLabel('Public alias').fill(alias);
+    await button('Save alias');
+    await page.getByText(alias, { exact: true }).waitFor();
+  }
+  const alice = await login(email);
+  assert.notEqual(alice, owner);
+  await save('Finch');
+  const read = () => page.evaluate(archive => ({
+    parked: JSON.parse(localStorage.getItem(archive)), marker: localStorage.getItem(window.marker),
+    primary: localStorage.getItem(window.keys.primary), backup: localStorage.getItem(window.keys.backup),
+    save: localStorage.getItem('unrelated-save'),
+  }), fixture.archive);
+  const expected = { parked: [{ id: fixture.accepted.id, snapshot: fixture.accepted.snapshot }],
+    marker: null, primary: null, backup: null, save: 'unchanged' };
+  assert.deepEqual(await read(), expected);
+  // A later, unreserved guest generation must remain ordinary device data.
+  expected.primary = await page.evaluate(() => {
+    const fresh = window.encodeAccountInventory({ materials: [{ materialId: 'material:leather-scrap', quantity: 1 }], dungeons: [] });
+    localStorage.setItem(window.keys.primary, fresh);
+    return fresh;
+  });
+  await button('Sign out');
+  assert.equal(await login(email), alice);
+  await page.getByText('Finch', { exact: true }).waitFor();
+  await button('Sign out');
+  const bob = await login('bob@example.invalid');
+  assert.notEqual(bob, alice);
+  await save('Robin');
+  assert.deepEqual(await read(), expected);
+  assert.deepEqual((await game.prepare('SELECT id, alias FROM player_profiles ORDER BY alias').all()).results,
+    [{ id: alice, alias: 'Finch' }, { id: bob, alias: 'Robin' }]);
+  await button('Delete leaderboard profile');
+  await button('Confirm profile deletion');
+  await page.getByText('Leaderboard profile deleted.').waitFor();
+  assert.deepEqual(await read(), expected);
+  assert.ok(!paths.includes('/leaderboard/account/inventory'));
+  assert.deepEqual(outbound, []);
+});

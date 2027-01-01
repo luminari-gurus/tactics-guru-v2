@@ -18,6 +18,9 @@ const accounts = '/leaderboard/account/';
 async function gameSession(auth, headers) {
   const value = await auth.api.getSession({ headers });
   if (!value?.user.emailVerified || value.session.userId !== value.user.id) return;
+  // A stale form may outlive a cookie change in another tab. This can only deny access.
+  const expected = headers.get('X-Expected-Auth-User');
+  if (expected !== null && expected !== value.user.id) return;
   const session = { issuer: origin + '/auth/v1', subject: value.user.id,
     sessionId: value.session.id, expiresAt: value.session.expiresAt.getTime() };
   return validSession(session) ? session : undefined;

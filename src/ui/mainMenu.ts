@@ -4,7 +4,7 @@ import { RunHistory } from '../app/RunHistory';
 import { readRunRecord, type RunRecord } from '../domain/runRecords';
 import { bestiaryHref, practiceHref, dungeonTutorialHref, menuGameHref, otherModeHref } from '../app/routes';
 import { createDungeonStorage, resumableDungeonSlot } from '../persistence/dungeonStorage';
-import { captureMenuDungeonReview } from '../app/newDungeonEntry';
+import { captureMenuDungeonReview, workshopReminder } from '../app/newDungeonEntry';
 import { mountTelemetryPreferences } from '../telemetry/preferences';
 import { mountCombatControlsPreference } from './combatControls';
 import { mountMusic } from './music';
@@ -297,6 +297,8 @@ export async function startMainMenu(accountCallback: AccountCallback | null = nu
       }
       show('Start new dungeon?', () => {
         body.append(element('p', 'End this unfinished journey and replace this device’s dungeon save? Replacing an unfinished ranked attempt on your account closes it without a score. Export saved progress first if needed.'));
+        const reminder = workshopReminder(review);
+        if (reminder) body.append(element('p', reminder));
         const confirm = element('button', 'Start new dungeon'); confirm.type = 'button'; confirm.className = 'tile-harm';
         confirm.onclick = () => {
           try {

@@ -72,7 +72,10 @@ export async function startStartupDiagnostics(page: Page, info: TestInfo, buildF
   type StartupEvent = { kind: string; [key: string]: unknown };
   const events: StartupEvent[] = [];
   const boundaries = new Set(['navigation', 'requestfailed', 'http-error', 'pageerror', 'crash']);
-  const pending = new Map<Request, { path: string; type: string; startedMs: number }>();
+  // Failure callbacks can outlive the navigation that started a request.
+  // Retain its start boundary even if the bounded event log drops the request.
+  let navigations = 0;
+  const pending = new Map<Request, { startedAfterNavigation: number; path: string; type: string; startedMs: number }>();
   const dropped = { events: 0, pending: 0, runner: 0 };
   const record = (value: StartupEvent) => {
     if (events.length === 128) {
@@ -96,20 +99,23 @@ export async function startStartupDiagnostics(page: Page, info: TestInfo, buildF
 
   const onRequest = (request: Request) => {
     if (!requestTypes.has(request.resourceType())) return;
-    const entry = { path: assetPath(request.url()), type: request.resourceType(), startedMs: elapsed() };
+    const entry = { startedAfterNavigation: navigations, path: assetPath(request.url()), type: request.resourceType(), startedMs: elapsed() };
     if (pending.size < 64) pending.set(request, entry); else dropped.pending++;
-    record({ kind: 'request', type: entry.type, path: entry.path });
+    record({ kind: 'request', startedAfterNavigation: entry.startedAfterNavigation, type: entry.type, path: entry.path });
   };
   const onFinished = (request: Request) => {
     const entry = pending.get(request);
-    if (entry) { pending.delete(request); record({ kind: 'finished', path: entry.path, durationMs: elapsed() - entry.startedMs }); }
+    if (entry) { pending.delete(request); record({ kind: 'finished', startedAfterNavigation: entry.startedAfterNavigation, path: entry.path, durationMs: elapsed() - entry.startedMs }); }
   };
   const onFailed = (request: Request) => {
+    const entry = pending.get(request);
     pending.delete(request);
-    record({ kind: 'requestfailed', type: request.resourceType(), path: assetPath(request.url()), error: failure(request.failure()?.errorText ?? '') });
+    record({ kind: 'requestfailed', startedAfterNavigation: entry?.startedAfterNavigation ?? null,
+      type: request.resourceType(), path: assetPath(request.url()), error: failure(request.failure()?.errorText ?? '') });
   };
   const responseListener = (response: Response) => {
-    if (response.status() >= 400) record({ kind: 'http-error', path: assetPath(response.url()), status: response.status() });
+    if (response.status() >= 400) record({ kind: 'http-error',
+      startedAfterNavigation: pending.get(response.request())?.startedAfterNavigation ?? null, path: assetPath(response.url()), status: response.status() });
   };
   const errorListener = (error: Error) => record({ kind: 'pageerror',
     name: choice(error.name, ['Error', 'TypeError', 'SyntaxError', 'RangeError', 'ReferenceError', 'URIError', 'EvalError', 'AggregateError']),
@@ -122,7 +128,7 @@ export async function startStartupDiagnostics(page: Page, info: TestInfo, buildF
   const navigationListener = (frame: Frame) => {
     if (frame !== page.mainFrame()) return;
     const url = URL.parse(frame.url());
-    record({ kind: 'navigation', route: base && url?.origin === base.origin
+    record({ kind: 'navigation', sequence: ++navigations, route: base && url?.origin === base.origin
       ? classifyRoute(url.pathname, url.search, base.pathname) : 'other' });
   };
   page.on('request', onRequest);

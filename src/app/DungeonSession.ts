@@ -184,21 +184,24 @@ export class DungeonSession {
       serialize(async () => {
         try {
           const source = this.current, primary = this.expectedPrimary, reviewed = storage.inspect();
+          const backup = this.expectedBackup;
+          const selected = backup ? reviewed.backup : reviewed.primary;
           const current = () => {
-            if (!present() || this.current !== source || this.expectedPrimary !== primary || this.hasUnsavedProgress ||
+            if (!present() || this.current !== source || this.expectedPrimary !== primary || this.expectedBackup !== backup || this.hasUnsavedProgress ||
                 storage.accountStatus(visit.id) !== 'open') return false;
             const now = storage.inspect();
             return sameDungeonSlot(now.primary, reviewed.primary) && sameDungeonSlot(now.backup, reviewed.backup);
           };
-          if (!present() || this.hasUnsavedProgress || this.expectedBackup !== undefined ||
-              inspectionIssue(reviewed) || reviewed.primary.status !== 'valid' || reviewed.primary.text !== primary ||
-              hashJson(reviewed.primary.state) !== hashJson(source)) return resolve(refused('changed'));
+          // Only the selected checkpoint can receive a paid item. Never auto-replace a valid primary.
+          if (!present() || this.hasUnsavedProgress || reviewed.primary.text !== primary ||
+              (backup ? !sameDungeonSlot(selected, backup) || reviewed.primary.status === 'valid' : inspectionIssue(reviewed)) ||
+              selected.status !== 'valid' || hashJson(selected.state) !== hashJson(source)) return resolve(refused('changed'));
           let reason = 'changed';
           let order: { state: DungeonState; recipe: StarterRecipe; recovered: boolean } | undefined;
           const write = await account.mutate(inventory => {
             if (!current()) return inventory;
             const paid = pendingOrder(source, inventory);
-            if (paid === 'conflict') return inventory;
+            if (paid === 'conflict' || (!paid && reviewed.primary.status === 'invalid')) return inventory;
             const recipe = paid ?? requested;
             if (!recipe) { reason = 'none'; return inventory; }
             const next = craftDungeon(source, recipe, !!paid);
@@ -210,8 +213,30 @@ export class DungeonSession {
             return charged;
           });
           if (!write.ok) return resolve(refused(write.reason));
-          if (!order) return resolve(reason === 'none' ? null : refused(reason));
-          if (!current() || !this.write(order.state).ok) return resolve(refused('pending'));
+          if (!order) {
+            if (!requested && reason === 'capacity' && current()) this.report('Paid workshop delivery pending. Free space in your pack and reopen the workshop.');
+            return resolve(reason === 'none' ? null : refused(reason));
+          }
+          if (!current()) return resolve(refused('pending'));
+          if (reviewed.primary.status === 'invalid') {
+            // Restore the paid item in memory. Only explicit recovery may remove damaged bytes.
+            this.current = order.state;
+            this.progressSaved = false;
+            this.review = null;
+            this.report('Paid workshop item recovered. Progress unsaved. Open Save recovery to export or repair the damaged save.');
+            return resolve(refused('pending'));
+          }
+          if (!this.write(order.state).ok) {
+            // Clear uncertainty before playtime resumes only if the old primary survived
+            // and the backup is unchanged or was rotated to that exact primary.
+            const after = storage.inspect();
+            const retry = sameDungeonSlot(after.primary, reviewed.primary) &&
+              (sameDungeonSlot(after.backup, reviewed.backup) || sameDungeonSlot(after.backup, reviewed.primary)) &&
+              storage.acknowledge(after);
+            this.report(retry ? 'Paid workshop delivery pending. Continue or reopen the workshop to retry.'
+              : 'Workshop delivery unconfirmed. Continue the saved dungeon before placing another order.');
+            return resolve(refused('pending'));
+          }
           this.current = order.state;
           this.review = null;
           this.report(order.recovered ? 'Paid workshop item recovered.' : 'Workshop item saved.');
