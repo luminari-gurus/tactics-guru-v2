@@ -4,7 +4,7 @@ import { canonical, hashJson } from '../../src/domain/contentIdentity';
 import { encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
 import { freshLocalDungeon } from '../../src/domain/dungeon';
 import { planFixtureContact, planFixtureReadyApproach } from '../helpers/issue726DurableContact';
-import { recordFixtureVictory } from '../helpers/issue726VictoryRoute';
+import { recordFixtureVictory, recordFixtureDefeat } from '../helpers/issue726VictoryRoute';
 
 const id = 'durable-ready-fixture';
 async function read(text: string | null) {
@@ -33,14 +33,19 @@ it('replays the legal vault, settles once and carries only the confirmed skill i
     const previous = state.revision;
     state = await read(await journey.next(state, { type: 'turn', command }));
     expect(state.revision).toBe(previous + 1);
+    if (state.battle) expect(state.battle.stats?.boundary).toEqual({ battle: 0, command: state.battle.state.commandCount });
   }
   expect(state.battle).toBeNull();
   expect(state.save.party.map(h => [h.xp, h.hp])).toEqual([[70,24],[0,0],[0,0]]);
   expect(state.view.floors[0].loot).toHaveLength(1);
+  const playerMoves = recorded.commands.filter(command => command.type === 'move' && command.unitId <= 3);
+  expect(state.view.stats).toMatchObject({ coverage: 'whole-run', enemiesKilled: 2, movesTaken: 3 + playerMoves.length,
+    boundary: { battle: 0, command: recorded.state.commandCount } });
   expect(await journey.next(state, { type: 'turn', command: recorded.command })).toBeNull();
   expect(await journey.next(state, { ...pick, earnedTier: 4 })).toBeNull();
   const chosen = await read(await journey.next(state, pick));
   expect(await journey.next(chosen, pick)).toBeNull();
+  expect(chosen.view.stats).toEqual(state.view.stats);
   const next = await walk(chosen, 66, 86, 85);
   expect(next.battle?.catalog.abilities['ability:taunt']).toBeDefined();
   expect(next.battle?.catalog.abilities['ability:second_wind']).toBeUndefined();
@@ -57,4 +62,17 @@ it('refuses legacy records, non-contact, malformed commands, wrong version and n
     expect(await journey.read(canonical({ ...bad, digest: hashJson(bad) }))).toBeNull();
   }
   expect(await journey.read(text + ' ')).toBeNull();
+});
+
+it('retains a replayed defeat boundary without counting enemy movement or allowing a new action', async () => {
+  const origin = planFixtureReadyApproach(id, 73, [25,26,46]); assert(origin);
+  const frame = await planFixtureContact(origin, { id, depth: 1, revision: 3, destination: 66 }); assert(frame);
+  const recorded = await recordFixtureDefeat(frame); assert(recorded);
+  let state = await walk(await read(journey.fresh(id, 73)), 25, 26, 46, 66);
+  for (const command of [...recorded.commands, recorded.command])
+    state = await read(await journey.next(state, { type: 'turn', command }));
+  expect(state.ended).toBe(true);
+  expect(state.view.stats).toMatchObject({ enemiesKilled: 0, movesTaken: 3,
+    boundary: { battle: 0, command: recorded.state.commandCount } });
+  expect(await journey.next(state, { type: 'turn', command: recorded.command })).toBeNull();
 });

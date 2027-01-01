@@ -30,3 +30,11 @@ A private opt-in build SHALL bind local Dungeon and short-run progress to the re
 #### Scenario: Active Continue
 - **WHEN** the player continues a valid encounter after earning a choice
 - **THEN** replay reconstructs the exact accepted state with only learned actions, and settlement awards XP once
+
+### Requirement: Retain accepted combat statistics
+
+Tagged Dungeon progression SHALL reduce accepted combat events against the resting statistics exactly once during replay and settlement.
+
+#### Scenario: Continue and finish an active encounter
+- **WHEN** a saved encounter with movement and kills is resumed and settled
+- **THEN** the final counts include accepted actions, exclude opponent movement and retain the exact encounter and command boundary on victory or defeat
