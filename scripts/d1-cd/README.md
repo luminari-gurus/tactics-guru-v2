@@ -52,8 +52,7 @@ lock, its compiled empty-DB schema with UUID IDs and the exact game SQL inputs.
 The original nine migrations are required. A Worker that includes the
 provider logout handler must also include 0010-provider-logout.sql.
 The dry run rejects either half on its own and unexpected migrations.
-No schema is applied. Binding and secret names describe local expectations
-only. The package contains no bindings, target IDs or secret values.
+No schema is applied. Binding and secret names describe the detected runtime contract. The package contains no bindings, target IDs or secret values.
 
 The separate lock pins Wrangler 4.177.0 without changing app dependencies.
 [Wrangler normally bundles again](https://developers.cloudflare.com/workers/wrangler/bundling/).
@@ -152,6 +151,50 @@ This dry run grants only read access. A future reviewed workflow should:
    Reject missing, expired, mismatched or superseded evidence. Never select
    by artifact name alone or trust a digest supplied by a triggering workflow.
 
+## Offline staging and production preflight
+
+Run `node --test scripts/d1-cd/preflight.test.mjs` after the installs above.
+The existing dry-run test glob includes it. [preflight](preflight.mjs) compares
+two records against the exact local HEAD and returns `delivery: disabled` on success.
+It cannot fetch main, authenticate evidence, create resources or publish.
+The [fixture](preflight.test.mjs) uses a dummy module and fictional inventory.
+
+- The protected caller would supply the intended environment, independently
+  read live main SHA, authenticated build source, and SHA-256 of the original
+  receipt file and multipart body. Preserve the receipt bytes including the
+  trailing newline. For production, require independent staging health and
+  rollback evidence for that same pair. Never derive this record from a
+  candidate submission or unsigned job output.
+- Supply the two files and a separately observed inventory. The symbolic
+  `staging/` and `production/` slots require distinct Workers, publisher
+  credentials, auth and game databases and queues. The account slots can map
+  to one Cloudflare account. Require the release handlers, emitted inventory,
+  VERSION_METADATA and the Brevo release contract without a fixture service.
+  A later protected adapter must verify actual identities against independent
+  allowlists before assigning slots. Prefixes alone prove no isolation.
+  [Bindings are environment-specific](https://developers.cloudflare.com/workers/wrangler/environments/).
+  Reject absent IDs before any [automatic provisioning](https://developers.cloudflare.com/workers/wrangler/configuration/#automatic-provisioning)
+  is possible. The fixture secret and mail sink have no approved live mapping.
+- Compare the compiled auth plan digest and ordered game SQL paths and hashes
+  through 0011-inventory against the exact Git blobs and a verified applied-schema ledger. [D1 migration history](https://developers.cloudflare.com/d1/reference/migrations/)
+  alone does not establish the exact file bytes or current schema. Require a
+  separate drift check. Pending work, missing evidence or mismatch stops the
+  handoff. Never apply SQL to make the check pass.
+
+### Future hosted rehearsal
+
+Keep admission closed. Capture the previous known-good version and binding
+set for each role. Verify that the active API, consumer and scheduler version
+IDs match the approved release, then check health for the expected revision
+and schema and read a known standings fixture. In isolated staging only,
+follow one fictional job through completion, confirm no duplicate result
+after redelivery and observe a new sweep and a draining queue. Inject a health
+failure. Stop promotion, fence writers and confirm the prior code supports
+the current bindings, schema and queued messages before switching back.
+Repeat the version, schema, read, heartbeat and sweep checks after rollback.
+If incompatible, keep traffic closed for reviewed recovery. A [Worker rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)
+cannot undo D1 writes. The unconfigured 404 probe cannot pass these gates.
+
 ## Separate review checkpoints
 
 1. Main push run [52967357752](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/52967357752)
@@ -163,7 +206,7 @@ This dry run grants only read access. A future reviewed workflow should:
    last-healthy ledger keyed by environment, revision and input digest.
    Recheck main under the promotion lock, reject stale or mismatched evidence,
    quarantine failures and retry only after explicit clearance or a fix.
-2. Authorize hosted staging separately. Use isolated accounts, Workers, D1,
+2. Authorize hosted staging separately. Use distinct Workers, D1 databases,
    queues, secrets, origins and protected GitHub environments with distinct
    [scoped credentials](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/).
    Verify binding identities against an allowlist before writes. Reject missing,
