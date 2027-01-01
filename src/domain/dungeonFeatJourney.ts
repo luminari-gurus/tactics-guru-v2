@@ -1,3 +1,4 @@
+import { dungeonProgressStats } from './runStats';
 import { dungeonContent } from '../content/dungeon';
 import { HERO_PROGRESSION } from '../content/progression';
 import { projectClassFeatHero } from './classFeatHeroProjection';
@@ -82,15 +83,19 @@ export const dungeonFeatJourney = featJourney<DungeonFeatRest, Action>({
     const { text, revision, id: runId } = rest;
     const { cohort, rules, catalog } = pins;
     const descriptor = { runId, revision, cohort, rules, catalog, checkpoint: hashCanonical(text), slot: entry.slot };
-    return issueL10PlaytestCatalogProof({ kind: 'isolated-l10-battle-proof', text, descriptor, slot: entry.slot });
+    const issued = await issueL10PlaytestCatalogProof({ kind: 'isolated-l10-battle-proof', text, descriptor, slot: entry.slot });
+    const origin = rest.view.stats;
+    if (!issued || !origin) return null;
+    return { initial: issued.initial, catalog: issued.catalog,
+      tracking: { origin, battle: dungeonProgressStats(rest.view).battlesWon } };
   },
-  settle(rest, destination, final, revision) {
+  settle(rest, destination, final, revision, stats) {
     const entry = contact(rest, destination);
     const { world, party } = rest.save;
     const ownership = settleDraughts(world.ownership, final.draughts);
-    if (!entry || !ownership) return null;
+    if (!entry || !ownership || !stats) return null;
     if (final.outcome === 'playerLoss')
-      return encode({ ...world, ownership, revision, phase: 'defeat' }, party.map(hero => ({ ...hero, hp: 0 })), rest.ledgers);
+      return encode({ ...world, ownership, revision, stats, phase: 'defeat' }, party.map(hero => ({ ...hero, hp: 0 })), rest.ledgers);
     if (final.outcome !== 'playerWin') return null;
     const kind = world.floors[world.depth - 1].descriptor.encounters[entry.slot].selection.kind;
     const ledgers = [], recovered = [];
@@ -104,6 +109,6 @@ export const dungeonFeatJourney = featJourney<DungeonFeatRest, Action>({
       const healed = next.level > rest.view.party[index].level ? next.maxHp : hp + Math.ceil((next.maxHp - hp) / 4);
       recovered.push({ heroId: hero.heroId, xp: next.xp, hp: hp > 0 ? healed : 0 });
     }
-    return encode({ ...world, ...planDungeonContactVictory(world, entry), ownership, revision }, recovered, ledgers);
+    return encode({ ...world, ...planDungeonContactVictory(world, entry), ownership, revision, stats }, recovered, ledgers);
   },
 });

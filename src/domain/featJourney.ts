@@ -1,3 +1,4 @@
+import type { RunStats } from './runStats';
 import type { ContentCatalog, HeroId } from '../content/types';
 import { readReplay } from './battle';
 import { chooseQualifiedL10Candidate, qualifiedL10Offers } from './classFeatL10Qualification';
@@ -22,10 +23,11 @@ export type Choice = { type: 'pick'; heroId: HeroId; earnedTier: number; candida
 interface Entry {
   initial: BattleState;
   catalog: ContentCatalog;
+  tracking?: { origin: RunStats; battle: number };
 }
 export type JourneyAction<A> = A | Choice | { type: 'turn'; command: ReplayCommand };
 export type Journey<T extends Rest> = T & {
-  battle: (Entry & { destination: number | null; commands: readonly ReplayCommand[]; state: BattleState }) | null;
+  battle: (Entry & { destination: number | null; commands: readonly ReplayCommand[]; state: BattleState; stats?: RunStats }) | null;
 };
 interface Adapter<T extends Rest, A> {
   mode: ClassFeatSaveContext['mode'];
@@ -36,7 +38,7 @@ interface Adapter<T extends Rest, A> {
   prepare(rest: T, action: A): string | { destination: number | null } | null;
   enter(rest: T, destination: number | null): Promise<Entry | null>;
   terminal?(rest: T, final: BattleState): boolean;
-  settle(rest: T, destination: number | null, final: BattleState, revision: number): string | null;
+  settle(rest: T, destination: number | null, final: BattleState, revision: number, stats?: RunStats): string | null;
 }
 
 /** An active record contains the complete resting origin and accepted inputs.
@@ -49,12 +51,12 @@ export function featJourney<T extends Rest, A extends { type: 'step' | 'begin' |
     const text = canonical({ ...body, digest: hashJson(body) });
     return utf8Bytes(text) <= adapter.limit ? text : null;
   }
-  function replay({ initial, catalog }: Entry, commands: unknown) {
+  function replay({ initial, catalog, tracking }: Entry, commands: unknown) {
     const format = initial.draughts ? DRAUGHT_REPLAY_FORMAT_VERSION : REPLAY_FORMAT_VERSION;
     const record = readReplay({ format, versions: initial.versions, initial, commands }, catalog);
     if (!record.ok) return null;
-    const result = replayCommandSequence(initial, record.replay.commands, catalog);
-    return result.ok ? { state: result.state, commands: record.replay.commands } : null;
+    const result = replayCommandSequence(initial, record.replay.commands, catalog, tracking);
+    return result.ok ? { state: result.state, stats: result.stats, commands: record.replay.commands } : null;
   }
   async function read(text: string): Promise<Journey<T> | null> {
     if (text.length > adapter.limit || utf8Bytes(text) > adapter.limit) return null;
@@ -88,7 +90,7 @@ export function featJourney<T extends Rest, A extends { type: 'step' | 'begin' |
       if (!result) return null;
       if (result.state.outcome === 'ongoing' || adapter.terminal?.(current, result.state)) return encode(text, battle.destination, battle.initial, result.commands);
       const rest = adapter.readRest(text);
-      return rest && adapter.settle(rest, battle.destination, result.state, current.revision + 1);
+      return rest && adapter.settle(rest, battle.destination, result.state, current.revision + 1, result.stats);
     }
     if (action.type === 'turn') return null;
     if (action.type === 'pick') {

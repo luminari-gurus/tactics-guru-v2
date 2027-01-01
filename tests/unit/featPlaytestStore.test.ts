@@ -89,3 +89,18 @@ it('protects pending sidecars and an ended Dungeon even if they appear during a 
     expect([...h.data]).toEqual([[key, 'preserve']]);
   }
 });
+
+it('keeps an ended Dungeon exportable and never resumes or restores over its primary', async () => {
+  for (const backup of [null, text]) {
+    const h = harness('local-dungeon');
+    h.data.set(h.keys.primary, JSON.stringify({ ...initial, revision: 1, ended: true }));
+    if (backup) h.data.set(h.keys.backup, backup);
+    const before = [...h.data];
+    const reviewed = (await h.review())!;
+    expect(reviewed).toMatchObject({ status: 'current', state: { ended: true } });
+    expect(await h.advance(reviewed, 2)).toBe('stale');
+    expect(await h.recover(reviewed)).toBe('stale');
+    expect(await h.start(reviewed, 'game', 13)).toBe('stale');
+    expect([...h.data]).toEqual(before);
+  }
+});
