@@ -1,3 +1,7 @@
+import { DungeonSession } from '../../src/app/DungeonSession';
+import { createIsolatedAccountStorage } from '../../src/persistence/accountStorage';
+import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
+import { dungeonAccountClosedKey } from '../../src/persistence/dungeonEndReceipt';
 import { assert, expect, it } from 'vitest';
 import { atWorkshop, freshRankedDungeon, readDungeon, stepDungeon } from '../../src/domain/dungeon';
 import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
@@ -69,4 +73,25 @@ it('refuses off-tile, unfunded, forged, foreign and previous-board craft proposa
   const earlier={...admission,rulesetId:rankedDungeonV5.id};
   expect(prepareRankedDungeonReplay(JSON.stringify({...JSON.parse(text),version:5,rulesetId:earlier.rulesetId}),earlier,playerId).ok).toBe(false);
   expect(prepareRankedDungeonReplay(text,{...admission,shopOpening:{...shopOpening,materials:[]}},playerId).ok).toBe(false);
+});
+
+it('never treats a profile workshop or its earned charm as guest property after sign-out', async () => {
+  const start = freshRankedDungeon(runId,279,board);
+  const step = stepDungeon(start,{id:runId,depth:1,revision:0,destination:69}); assert(step.ok);
+  const craft = replayCraft(step.state,shopOpening,charm); assert(craft);
+  const data = new Map<string,string>();
+  const disk = { getItem:(key:string)=>data.get(key)??null,
+    setItem:(key:string,value:string)=>{data.set(key,value);}, removeItem:(key:string)=>{data.delete(key);} };
+  const saves = createDungeonStorage(()=>disk);
+  assert(saves.save(craft.world).ok);
+  const guest = createIsolatedAccountStorage({materials:shopOpening.materials,dungeons:[]});
+  const before = guest.inspectBytes();
+  const owner = new DungeonSession(start,saves,null,()=>0,task=>{void task();});
+  owner.setMaterialAccount(()=>guest.storage);
+  assert(owner.continue(owner.inspect()));
+  await owner.flushPlaytime();
+  expect.soft(owner.workshop()).toBeNull();
+  expect(await owner.endRun()).toBe('ended');
+  expect(data.get(dungeonAccountClosedKey(runId)) ?? '').not.toContain(':craft:');
+  expect(guest.inspectBytes()).toEqual(before);
 });
