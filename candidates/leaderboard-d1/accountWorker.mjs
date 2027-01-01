@@ -8,12 +8,16 @@ import { productionFeatBoard } from '../../src/domain/rankedDungeonVersions.ts';
 import { submit } from './processing.mjs';
 import { getAttempt, receipt, validStartKey } from './issuance.mjs';
 import { deleteProfile, retireAttempt, revoked, setAlias } from './lifecycle.mjs';
+import { inventory, isSpend } from './inventory.mjs';
+import { ACCOUNT_INVENTORY_MAX_CODE_UNITS } from '../../src/domain/accountInventory.ts';
 import { readRecords } from './personal.mjs';
 import publicWorker from './worker.mjs';
 
 const start = '/leaderboard/account/attempts';
 const recover = start + '/recover';
+const inventoryPath = '/leaderboard/account/inventory';
 const routes = new Map([
+  [inventoryPath, ['GET', 'POST']],
   [start, ['POST']],
   [recover, ['POST']],
   ['/leaderboard/account/session', ['POST', 'DELETE']],
@@ -66,11 +70,11 @@ export function accountWorker(verifySession, admissions = 'closed', generate) {
   return accountRoutes(request => {
     const token = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
     return token ? verifySession(token) : undefined;
-  }, 'Bearer', admissions, generate);
+  }, 'Bearer', { admissions, generate });
 }
 
 // Trusted server composition only. Each transport verifies its own credentials.
-export function accountRoutes(resolveSession, scheme, admissions = 'closed', generate) {
+export function accountRoutes(resolveSession, scheme, { admissions = 'closed', generate, logoutJob } = {}) {
   return { async fetch(request, env) {
     const url = new URL(request.url);
     const attempt = /^\/leaderboard\/account\/attempts\/([a-f0-9-]{36})(\/finish)?$/.exec(url.pathname);
@@ -94,7 +98,7 @@ export function accountRoutes(resolveSession, scheme, admissions = 'closed', gen
     const starting = url.pathname === start || url.pathname === recover;
     if (method === 'OPTIONS') {
       const wanted = request.headers.get('Access-Control-Request-Method');
-      const json = starting || (finish && wanted === 'POST') || wanted === 'PATCH';
+      const json = starting || (url.pathname === inventoryPath && wanted === 'POST') || (finish && wanted === 'POST') || wanted === 'PATCH';
       const allowed = scheme === 'Bearer' ? ['Authorization'] : [];
       if (json) allowed.push('Content-Type');
       const names = request.headers.get('Access-Control-Request-Headers')?.toLowerCase().split(',').map(s => s.trim());
@@ -117,20 +121,42 @@ export function accountRoutes(resolveSession, scheme, admissions = 'closed', gen
       const db = env.DB;
       const sessionPath = url.pathname.endsWith('/session');
       if (sessionPath && method === 'DELETE') {
-        await revoke(db, session);
+        await revoke(db, session, logoutJob?.(db, session));
         return send(204);
       }
       const profile = await resolveProfile(db, session, sessionPath);
       if (profile === 'revoked') return unauthorized();
-      if (profile === 'deleted') return method === 'DELETE' ? send(204) : fail(410, 'accountDeleted');
+      if (profile === 'deleted') {
+        if (method !== 'DELETE') return fail(410, 'accountDeleted');
+        if (logoutJob) await logoutJob(db, session).run();
+        return send(204);
+      }
       if (profile === 'missing') return fail(404, 'notFound');
       const owner = { trustedPlayerId: profile.id };
+      if (url.pathname === inventoryPath) {
+        let command;
+        if (method === 'POST') {
+          if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+            return fail(415, 'jsonRequired');
+          const text = await textBody(request, ACCOUNT_INVENTORY_MAX_CODE_UNITS * 3 + 1024);
+          if (text === null) return fail(413, 'bodyTooLarge');
+          try { command = JSON.parse(text); } catch { return fail(400, 'invalidBody'); }
+          if (!validSession(session) || await db.prepare(revoked).bind(session.issuer, session.sessionId).first())
+            return unauthorized();
+          if (!isSpend(command, profile.id)) return fail(400, 'invalidInventoryCommand');
+        }
+        const result = await inventory(db, owner, session, command);
+        if (result.ok) return send(200, { owner: profile.id, ...result });
+        if (result.reason === 'denied') return unauthorized();
+        return fail(result.reason === 'conflict' ? 409 : result.reason === 'invalid' ? 422 : 503,
+          'inventory-' + result.reason);
+      }
       if (url.pathname.endsWith('/records')) {
         const records = await readRecords(db, owner);
         return records ? send(200, records) : fail(410, 'accountDeleted');
       }
       if (method === 'DELETE') {
-        const deletion = await deleteProfile(db, owner, Date.now(), session);
+        const deletion = await deleteProfile(db, owner, Date.now(), session, logoutJob?.(db, session, profile.id));
         return deletion ? send(204) : unauthorized();
       }
       // Resolve ownership before reading retirement or finish bodies, even after finishBy.
