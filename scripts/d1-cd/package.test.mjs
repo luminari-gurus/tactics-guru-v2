@@ -75,4 +75,11 @@ test('logout cleanup must ship together with its exact game migration', () => {
   assert.throws(() => gameMigrations(current, { [logout]: { bytesInOutput: 0 } }));
   assert.throws(() => gameMigrations(new Set([...prior, logout, game + '0010-other.sql']), inputs));
   assert.throws(() => gameMigrations(new Set([...current, game + '0011-extra.sql']), inputs));
+  const inventory = game + 'inventory.mjs', schema = game + '0011-inventory.sql';
+  const bundled = { ...inputs, [inventory]: { bytesInOutput: 1 } };
+  const next = new Set([...current, inventory, schema]);
+  assert.deepEqual(gameMigrations(next, bundled), [...prior, migration, schema]);
+  assert.throws(() => gameMigrations(next, inputs));
+  assert.throws(() => gameMigrations(new Set([...current, inventory]), bundled));
+  assert.throws(() => gameMigrations(new Set([...current, schema]), inputs));
 });

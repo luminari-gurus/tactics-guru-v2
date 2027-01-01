@@ -1,5 +1,6 @@
 // Offline consistency check only. No target lookup, credential inputs or deploy path.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { expectedGameMigrations } from './combined.mjs';
@@ -14,7 +15,7 @@ function identity(environment) {
     credentialSlot: environment + '/publisher',
     databases: { AUTH_DB: environment + '/auth', DB: environment + '/game' },
     queues: { FINISH_QUEUE: environment + '/finish' },
-    services: { MAIL_SINK: environment + '/fictional-mail' },
+    services: {}, versionMetadata: 'VERSION_METADATA',
   };
 }
 
@@ -25,6 +26,7 @@ export async function preflight(expected, evidence) {
   const target = identity(environment);
   assert.match(main, /^[a-f0-9]{40}$/);
   assert.equal(source.head, main, 'Superseded revision');
+  assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), main, 'Wrong checkout');
   const { workflow, revision, run, attempt } = source.provenance ?? {};
   workflowIdentity({ GITHUB_WORKFLOW_REF: workflow, GITHUB_WORKFLOW_SHA: revision,
     GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt }, main);
@@ -38,13 +40,17 @@ export async function preflight(expected, evidence) {
   for (const kind of ['databases', 'queues', 'services']) {
     assert.deepEqual(runtime[kind], Object.keys(target[kind]));
   }
-  assert.deepEqual(runtime.secrets, ['FIXTURE_SECRET']);
-  assert.deepEqual(runtime.flags, ['LOCAL_ACCOUNTS', 'PUBLIC_READS', 'ORIGINS', 'FIXTURE_TTL', 'FIXTURE_LINK_TTL']);
+  assert.equal(runtime.handlers, 'fetch queue scheduled health-v1');
+  assert.equal(runtime.versionMetadata, target.versionMetadata);
+  assert.equal(runtime.inventory, true);
+  assert.deepEqual(runtime.secrets, ['AUTH_SECRET', 'CHECKPOINT_KEY', 'BREVO_API_KEY']);
+  assert.deepEqual(runtime.flags, ['RELEASE_ENV', 'RELEASE_SHA', 'APP_ORIGIN', 'BREVO_SENDER_EMAIL', 'BREVO_SENDER_NAME', 'BREVO_MODE',
+    'PUBLIC_READS', 'RANKED_ADMISSIONS']);
   assert.match(runtime.authSchema, /^[a-f0-9]{64}$/);
-  assert.deepEqual(runtime.gameSchema.map(([path]) => path), expectedGameMigrations(true));
+  assert.deepEqual(runtime.gameSchema.map(([path]) => path), expectedGameMigrations(true, true));
   for (const pair of runtime.gameSchema) {
     assert(Array.isArray(pair) && pair.length === 2, 'Expected a migration path and digest pair');
-    assert.match(pair[1], /^[a-f0-9]{64}$/);
+    assert.equal(pair[1], hash('sha256', execFileSync('git', ['show', main + ':' + pair[0]])), 'Migration digest mismatch');
   }
 
   // Require the already-applied state. Never infer a migration plan from a difference.

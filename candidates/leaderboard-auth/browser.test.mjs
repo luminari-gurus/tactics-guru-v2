@@ -12,12 +12,14 @@ const { chromium } = createRequire(import.meta.url)('@playwright/test');
 const { buildSync } = createRequire(join(process.env.MF_ROOT, 'package.json'))('esbuild');
 const origin = 'https://game.invalid';
 const entry = buildSync({ entryPoints: ['browser.ts'], bundle: true, write: false,
-  define: { 'import.meta.env': '{}' } }).outputFiles[0].text;
+  define: { 'import.meta.env': JSON.stringify({ BASE_URL: '/', VITE_D1_ACCOUNT_ORIGIN: origin }) } }).outputFiles[0].text;
 const bundle = buildSync({ stdin: { resolveDir: import.meta.dirname, contents: `
   import { GuestTransfer } from '../../src/persistence/guestTransfer.ts';
   import { ACCOUNT_INVENTORY_KEYS as keys, GUEST_TRANSFER_KEY as marker } from '../../src/persistence/accountStorage.ts';
   import { encodeAccountInventory } from '../../src/domain/accountInventory.ts';
-  Object.assign(window, { GuestTransfer, keys, marker, encodeAccountInventory });
+  import { payForCraft } from '../../src/domain/crafting.ts';
+  import { freshLocalDungeon } from '../../src/domain/dungeon.ts';
+  Object.assign(window, { GuestTransfer, keys, marker, encodeAccountInventory, payForCraft, freshLocalDungeon });
 ` }, define: { 'import.meta.env': '{}' }, bundle: true, write: false }).outputFiles[0].text;
 
 test('same-origin account controls with a parked lost guest acknowledgement', async t => {
@@ -122,10 +124,15 @@ test('same-origin account controls with a parked lost guest acknowledgement', as
   assert.deepEqual(await read(), expected);
   // A later, unreserved guest generation must remain ordinary device data.
   expected.primary = await page.evaluate(() => {
-    const fresh = window.encodeAccountInventory({ materials: [{ materialId: 'material:leather-scrap', quantity: 1 }], dungeons: [] });
+    const paid = window.payForCraft(window.freshLocalDungeon('forge', 279), { materials: [
+      { materialId: 'material:arcane-dust', quantity: 8 }, { materialId: 'material:leather-scrap', quantity: 16 },
+    ], dungeons: [] }, 'recipe:warding-charm');
+    const fresh = window.encodeAccountInventory(paid);
     localStorage.setItem(window.keys.primary, fresh);
     return fresh;
   });
+  assert.equal(JSON.parse(expected.primary).format, 7);
+  assert.deepEqual(JSON.parse(expected.primary).inventory.dungeons[0].crafts, ['recipe:warding-charm']);
   await button('Sign out');
   await page.getByText('Signed out. Enter an email address to sign in again.', { exact: true }).waitFor();
   // The status and cookie headers can arrive even when the JSON body is cut short.

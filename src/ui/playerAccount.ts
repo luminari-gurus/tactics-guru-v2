@@ -342,7 +342,7 @@ export function mountPlayerAccount(container: HTMLElement, account?: AccountCont
   }
 
   render();
-  if (callback && (callback.code || !account.canConnect)) {
+  if (callback && (callback.cookie || callback.code || !account.canConnect)) {
     void update(async () => {
       profile = await account.finishLink(callback);
       return manage || profile.alias ? '' : 'Choose a public alias for your leaderboard profile.';

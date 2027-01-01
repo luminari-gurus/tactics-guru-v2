@@ -47,16 +47,20 @@ async function smoke(code) {
       advanced: { database: { generateId: 'uuid' } } });
     const sql = await plan.compileMigrations();
     assert(sql.includes('create table "session"'));
-    return sha(sql);
+    return sql;
   } finally {
     await mf.dispose();
   }
 }
 
-export function expectedGameMigrations(withLogout) {
+export function expectedGameMigrations(withLogout, withInventory) {
   const expected = ['0001-standings', '0002-personal', '0003-alias', '0004-attempts', '0005-issuance',
     '0006-finish', '0007-processing', '0008-sweep', '0009-accounts'];
   if (withLogout) expected.push('0010-provider-logout');
+  if (withInventory) {
+    assert(withLogout);
+    expected.push('0011-inventory');
+  }
   return expected.map(name => game + name + '.sql');
 }
 
@@ -66,7 +70,9 @@ export function gameMigrations(paths, inputs) {
   const migrations = [...paths].filter(path => path.startsWith(game) && path.endsWith('.sql')).sort();
   const logout = auth + 'logout.mjs';
   assert.equal(inputs[logout]?.bytesInOutput > 0, paths.has(logout), 'Logout module missing from runtime or manifest');
-  assert.deepEqual(migrations, expectedGameMigrations(paths.has(logout)));
+  const inventory = game + 'inventory.mjs';
+  assert.equal(inputs[inventory]?.bytesInOutput > 0, paths.has(inventory), 'Inventory module missing from runtime or manifest');
+  assert.deepEqual(migrations, expectedGameMigrations(paths.has(logout), paths.has(inventory)));
   return migrations;
 }
 
@@ -88,12 +94,27 @@ export async function combined(paths, auditSource) {
   auditSource(entry, code);
   const [output] = Object.values(metafile.outputs);
   const migrations = gameMigrations(paths, output.inputs);
+  const authSql = await smoke(code);
+  const release = /^\/\/ d1-release: fetch queue scheduled health-v1$/m.test(readFileSync(entry, 'utf8'));
+  if (release) {
+    for (const path of [auth + 'release.mjs', game + 'jobs.mjs']) {
+      assert(output.inputs[path]?.bytesInOutput > 0, 'Missing release module ' + path);
+    }
+  }
   const runtime = {
     entry, betterAuth, lock: sha(lock), esbuild: version, conditions: ['workerd'],
     gameSchema: migrations.map(path => [path, sha(readFileSync(path))]),
-    authSchema: await smoke(code),
-    databases: ['AUTH_DB', 'DB'], services: ['MAIL_SINK'], queues: ['FINISH_QUEUE'],
-    secrets: ['FIXTURE_SECRET'], flags: ['LOCAL_ACCOUNTS', 'PUBLIC_READS', 'ORIGINS', 'FIXTURE_TTL', 'FIXTURE_LINK_TTL'],
+    authSchema: sha(authSql),
+    databases: ['AUTH_DB', 'DB'], queues: ['FINISH_QUEUE'],
+    inventory: output.inputs[game + 'inventory.mjs']?.bytesInOutput > 0,
+    ...(release ? {
+      handlers: 'fetch queue scheduled health-v1', versionMetadata: 'VERSION_METADATA', services: [],
+      secrets: ['AUTH_SECRET', 'CHECKPOINT_KEY', 'BREVO_API_KEY'],
+      flags: ['RELEASE_ENV', 'RELEASE_SHA', 'APP_ORIGIN', 'BREVO_SENDER_EMAIL', 'BREVO_SENDER_NAME', 'BREVO_MODE', 'PUBLIC_READS', 'RANKED_ADMISSIONS'],
+    } : {
+      services: ['MAIL_SINK'], secrets: ['FIXTURE_SECRET'],
+      flags: ['LOCAL_ACCOUNTS', 'PUBLIC_READS', 'ORIGINS', 'FIXTURE_TTL', 'FIXTURE_LINK_TTL'],
+    }),
   };
-  return { code, runtime };
+  return { code, runtime, authSql };
 }

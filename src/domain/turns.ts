@@ -1,3 +1,4 @@
+import { acceptBattleStats, type RunStats } from './runStats';
 import { advanceBattleTurn } from './turnTransition';
 import { permitsL10PlaytestBattle } from './classFeatL10PlaytestScope';
 import type { ContentCatalog, MapId } from '../content/types';
@@ -88,7 +89,7 @@ export function previewDraught(state: BattleState, command: Extract<Command, { t
   const intent = previewCommand(state, command, catalog);
   return intent.ok ? draughtEffect(state, command.unitId, catalog) : intent;
 }
-export type ReplayRun = { readonly ok: true; readonly state: BattleState; readonly events: readonly BattleEvent[] } | Extract<ReplayRead, { ok: false }> |
+export type ReplayRun = { readonly ok: true; readonly state: BattleState; readonly events: readonly BattleEvent[]; readonly stats?: RunStats } | Extract<ReplayRead, { ok: false }> |
   { readonly ok: false; readonly reason: 'invalidReplay'; readonly index: number; readonly rejection: RejectionReason };
 /**
  * Re-executes recorded commands from the initial boundary; creation's initiative events are not repeated. `initial` must be
@@ -101,7 +102,10 @@ export function replayBattle(input: unknown, catalog: ContentCatalog): ReplayRun
   return replayCommandSequence(created.state,read.replay.commands,catalog);
 }
 /** Reconstruct a validated history from its known entry boundary. */
-export function replayCommandSequence(initial: BattleState, commands: readonly ReplayCommand[], catalog: ContentCatalog): ReplayRun {
+export function replayCommandSequence(initial: BattleState, commands: readonly ReplayCommand[], catalog: ContentCatalog,
+  tracking?: { readonly origin: RunStats; readonly battle: number }): ReplayRun {
+  // Accumulate locally so a rejected suffix never publishes a partial counter.
+  let stats = tracking?.origin;
   let state = initial; const events: BattleEvent[] = [];
   let previous: {before:BattleState;move:Extract<Command,{type:'move'}>} | null = null;
   for (const [index, command] of commands.entries()) {
@@ -110,8 +114,9 @@ export function replayCommandSequence(initial: BattleState, commands: readonly R
       ? previous && previous.move.unitId === command.unitId ? undoRecordedMove(previous.before,state,previous.move,catalog) : {ok:false,reason:'invalidState'} as const
       : dispatch(state, command, catalog);
     if (!result.ok) return { ok: false, reason: 'invalidReplay', index, rejection: result.reason };
+    if (tracking && stats) stats = acceptBattleStats(stats, tracking.battle, { before, after: result.state, events: result.events });
     previous = command.type === 'move' ? {before,move:command} : null;
     state = result.state; events.push(...result.events);
   }
-  return { ok: true, state, events };
+  return { ok: true, state, events, ...(stats && { stats }) };
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,21 +11,23 @@ import { preflight } from './preflight.mjs';
 const target = name => ({
   environment: name, account: name + '/account', worker: name + '/api', credentialSlot: name + '/publisher',
   databases: { AUTH_DB: name + '/auth', DB: name + '/game' },
-  queues: { FINISH_QUEUE: name + '/finish' }, services: { MAIL_SINK: name + '/fictional-mail' },
+  queues: { FINISH_QUEUE: name + '/finish' }, services: {}, versionMetadata: 'VERSION_METADATA',
 });
 
 test('offline handoff binds both files, main, environment and applied schemas', async t => {
-  const main = 'a'.repeat(40);
+  const main = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const code = 'export default {fetch() {return new Response(null, {status:404})}}';
-  const gameSchema = expectedGameMigrations(true).map(path => [path, hash('sha256', path)]);
+  const gameSchema = expectedGameMigrations(true, true).map(path => [path, hash('sha256', readFileSync(path))]);
   const authSchema = 'b'.repeat(64);
   const source = {
     action: 'build', delivery: 'disabled', head: main, inputs: 'c'.repeat(64), worker: hash('sha256', code),
     provenance: { workflow: 'luminari-gurus/tactics-guru-v2/.github/workflows/d1-candidate.yml@refs/heads/main',
       revision: main, run: '11', attempt: '2' },
-    runtime: { entry, authSchema, gameSchema, databases: ['AUTH_DB', 'DB'], services: ['MAIL_SINK'],
-      queues: ['FINISH_QUEUE'], secrets: ['FIXTURE_SECRET'],
-      flags: ['LOCAL_ACCOUNTS', 'PUBLIC_READS', 'ORIGINS', 'FIXTURE_TTL', 'FIXTURE_LINK_TTL'] },
+    runtime: { entry, authSchema, gameSchema, databases: ['AUTH_DB', 'DB'], services: [],
+      inventory: true, handlers: 'fetch queue scheduled health-v1', versionMetadata: 'VERSION_METADATA',
+      queues: ['FINISH_QUEUE'], secrets: ['AUTH_SECRET', 'CHECKPOINT_KEY', 'BREVO_API_KEY'],
+      flags: ['RELEASE_ENV', 'RELEASE_SHA', 'APP_ORIGIN', 'BREVO_SENDER_EMAIL', 'BREVO_SENDER_NAME', 'BREVO_MODE',
+        'PUBLIC_READS', 'RANKED_ADMISSIONS'] },
   };
   const { dir } = await packageWorker(code, source);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -41,28 +44,34 @@ test('offline handoff binds both files, main, environment and applied schemas', 
     { source: { ...source, provenance: { ...source.provenance, attempt: '1' } } }]) {
     await assert.rejects(preflight({ ...expected, ...change }, evidence));
   }
+  const stale = 'd'.repeat(40);
+  await assert.rejects(preflight({ ...expected, main: stale, source: { ...source, head: stale } }, evidence), /Wrong checkout/);
   for (const field of ['packageBytes', 'receiptBytes']) {
     await assert.rejects(preflight(expected, { ...evidence, [field]: Buffer.concat([evidence[field], Buffer.of(0)]) }));
   }
   for (const change of [{ environment: 'production' }, { account: 'production/account' },
     { worker: 'production/api' }, { credentialSlot: 'production/publisher' },
-    { databases: { ...inventory.databases, DB: 'staging/auth' } }, { services: {} },
-    { queues: { FINISH_QUEUE: 'production/finish' } }, { extra: true }, { pending: ['0010'] },
+    { databases: { ...inventory.databases, DB: 'staging/auth' } }, { services: { MAIL_SINK: 'fixture' } },
+    { queues: { FINISH_QUEUE: 'production/finish' } }, { extra: true }, { pending: ['0011'] },
     { authSchema: 'd'.repeat(64) }, { gameSchema: gameSchema.slice(0, -1) }, { gameSchema: [...gameSchema].reverse() }]) {
     await assert.rejects(preflight(expected, { ...evidence, inventory: { ...inventory, ...change } }));
   }
 
-  await t.test('reject a three-field migration even when all three records agree', async () => {
-    const malformed = structuredClone(gameSchema);
-    malformed.at(-1).push('extra');
-    const receipt = JSON.parse(receiptBytes);
-    receipt.runtime.gameSchema = malformed;
-    const bytes = Buffer.from(JSON.stringify(receipt));
-    await assert.rejects(preflight({
-      ...expected, receiptSha256: hash('sha256', bytes),
-      source: { ...source, runtime: { ...source.runtime, gameSchema: malformed } },
-    }, { ...evidence, receiptBytes: bytes, inventory: { ...inventory, gameSchema: malformed } }),
-    /Expected a migration path and digest pair/);
+  await t.test('reject invalid release records even when all supplied copies agree', async () => {
+    assert.equal(gameSchema.length, 11);
+    const extra = structuredClone(gameSchema);
+    extra.at(-1).push('extra');
+    const wrong = structuredClone(gameSchema);
+    wrong.at(-1)[1] = '0'.repeat(64);
+    for (const change of [{ gameSchema: extra }, { gameSchema: wrong }, { gameSchema: gameSchema.slice(0, -1) },
+      { gameSchema: [...gameSchema].reverse() }, { inventory: false }, { versionMetadata: 'other' },
+      { secrets: ['FIXTURE_SECRET'] }, { services: ['MAIL_SINK'] }, { handlers: 'fetch' }, { flags: ['LOCAL_ACCOUNTS'] }]) {
+      const runtime = { ...source.runtime, ...change };
+      const bytes = Buffer.from(JSON.stringify({ ...JSON.parse(receiptBytes), runtime }));
+      await assert.rejects(preflight({
+        ...expected, receiptSha256: hash('sha256', bytes), source: { ...source, runtime },
+      }, { ...evidence, receiptBytes: bytes, inventory: { ...inventory, gameSchema: runtime.gameSchema } }));
+    }
   });
 
   const production = { ...expected, environment: 'production' };
