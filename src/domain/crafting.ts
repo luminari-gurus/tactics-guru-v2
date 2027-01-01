@@ -2,6 +2,7 @@ import { classGearCatalog } from '../content/items';
 import { starterRecipes, type StarterRecipe } from '../content/recipes';
 import { hashJson } from './contentIdentity';
 import type { DungeonState } from './dungeon';
+import { spendMaterials, type AccountInventory } from './accountInventory';
 import { grantOwnedItem } from './items';
 import { nextUint32, seedRng } from './rng';
 
@@ -26,4 +27,25 @@ export function grantCraft(state: DungeonState, recipeId: StarterRecipe, paid: b
     if (i <= result.quantity) ownership = next;
   }
   return ownership;
+}
+
+
+/** A manual account restore can put the paid list behind the dungeon. A
+ * restored dungeon can be behind the account. A divergent prefix is unsafe. */
+export function pendingOrder(state: DungeonState, inventory: AccountInventory) {
+  const paid = inventory.dungeons.find(entry => entry.id === state.id)?.crafts ?? [];
+  const received = state.crafts ?? [];
+  if (received.some((id, i) => i < paid.length && paid[i] !== id)) return 'conflict';
+  return paid[received.length] ?? null;
+}
+
+export function payForCraft(state: DungeonState, inventory: AccountInventory, recipe: StarterRecipe): AccountInventory | null {
+  if (pendingOrder(state, inventory)) return null;
+  const spent = spendMaterials(inventory, starterRecipes[recipe].costs);
+  if (!spent.ok) return null;
+  const prior = inventory.dungeons.find(entry => entry.id === state.id);
+  const order = { id: state.id, taken: prior?.taken ?? {}, crafts: [...state.crafts ?? [], recipe] };
+  return { ...spent.inventory, dungeons: prior
+    ? inventory.dungeons.map(entry => entry === prior ? order : entry)
+    : [...inventory.dungeons, order] };
 }
