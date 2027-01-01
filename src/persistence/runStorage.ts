@@ -255,7 +255,9 @@ export function serializeBrowserRunWrite(task: () => void, unavailable: () => vo
     if (options) {
       // Do not queue a cross-document opt-in CAS behind a writer while its
       // localStorage view may still reflect the old checkpoint.
-      void locks.request(RUN_STORAGE_KEYS.primary, options, lock => lock ? task() : unavailable()).catch(unavailable);
+      // The promise settles after release, so an immediate review can acquire
+      // this same non-queuing lock without racing its own preceding request.
+      return locks.request(RUN_STORAGE_KEYS.primary, options, lock => lock ? task() : unavailable()).catch(unavailable);
     } else void locks.request(RUN_STORAGE_KEYS.primary, task).catch(unavailable);
   } catch { unavailable(); }
 }

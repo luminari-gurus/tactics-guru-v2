@@ -10,34 +10,9 @@ import { verifyProductionFeatFinish } from '../../src/server/leaderboard/product
 import { window } from '../../tests/helpers/rankedEarned.ts';
 import { publish } from '../leaderboard-d1/accountFixture.mjs';
 import { sevenReplay } from '../leaderboard-d1/sevenFixture.mjs';
+import { releaseCallback, staging } from './releaseFixture.mjs';
 import { localWorker } from './localFixture.mjs';
-
-const origin = 'https://game.invalid';
-const callbackURL = origin + '/?account=verify';
-const headers = { Origin: origin, 'Content-Type': 'application/json' };
-
-async function login(f, email) {
-  const response = await f.mf.dispatchFetch(origin + '/api/auth/sign-in/magic-link', {
-    method: 'POST', headers, body: JSON.stringify({ email, callbackURL }),
-  });
-  assert.equal(response.status, 200);
-  const mail = f.mailbox.shift();
-  assert.equal(mail.email, email);
-  const link = await f.mf.dispatchFetch(mail.url, { redirect: 'manual' });
-  assert.equal(link.headers.get('Location'), callbackURL);
-  const cookie = link.headers.get('Set-Cookie').split(';')[0];
-  const session = await (await f.mf.dispatchFetch(origin + '/api/auth/get-session', { headers: { cookie } })).json();
-  assert.equal(session.user.emailVerified, true);
-  return { cookie, 'X-Expected-Auth-User': session.user.id };
-}
-
-async function account(f, auth, path, method, status, body) {
-  const response = await f.mf.dispatchFetch(origin + '/leaderboard/account/' + path, {
-    method, headers: { ...headers, ...auth }, body,
-  });
-  assert.equal(response.status, status, method + ' ' + path);
-  return response.json();
-}
+import { account, headers, login, origin } from './cookieFixture.mjs';
 
 test('cookie-issued seven-board result survives a signed checkpoint restart and duplicate delivery', async t => {
   const email = 'finch@example.invalid';
@@ -50,9 +25,8 @@ test('cookie-issued seven-board result survives a signed checkpoint restart and 
   t.after(() => rm(d1Persist, { recursive: true, force: true }));
   const f = await localWorker(t, { d1Persist, entry: `
     import { cookieWorker } from './worker.mjs';
-    import jobs from '../leaderboard-d1/jobs.mjs';
-    export default { ...cookieWorker({ admissions: 'open',
-      generate: () => ({ runId: crypto.randomUUID(), seed: ${window.seed} }) }), queue: jobs.queue };
+    export default cookieWorker({ admissions: 'open',
+      generate: () => ({ runId: crypto.randomUUID(), seed: ${window.seed} }) });
   ` });
   const key = randomBytes(32);
   f.options.bindings.CHECKPOINT_KEY = key.toString('hex');
@@ -99,12 +73,10 @@ test('cookie-issued seven-board result survives a signed checkpoint restart and 
   const result = verifyProductionFeatFinish({ ...job, checkpoint: prefix.checkpoint }, key);
   assert.equal(result.status, 'verified');
 
-  f.options.queueProducers = { FINISH_QUEUE: 'local' };
-  f.options.queueConsumers = { local: { maxBatchSize: 1, maxBatchTimeout: 0 } };
-  f.options.bindings.PUBLIC_READS = true;
+  const messages = staging(f.options, origin);
   await f.restart();
   assert.deepEqual(await account(f, owner, path, 'GET', 200), pending);
-  assert.deepEqual(await account(f, owner, path, 'POST', 202, replay), pending);
+  assert.equal((await (await f.mf.getWorker()).scheduled({ cron: '*/5 * * * *' })).outcome, 'ok');
   const deadline = Date.now() + 15000;
   let poll;
   do {
@@ -120,7 +92,20 @@ test('cookie-issued seven-board result survives a signed checkpoint restart and 
   });
   assert.equal(logout.status, 200);
   await account(f, owner, path, 'GET', 401);
-  const returning = await login(f, email);
+  const sent = await f.mf.dispatchFetch(origin + '/api/auth/sign-in/magic-link', {
+    method: 'POST', headers, body: JSON.stringify({ email, callbackURL: releaseCallback }),
+  });
+  assert.equal(sent.status, 200);
+  assert.equal(messages.length, 1);
+  const verified = await f.mf.dispatchFetch(origin + '/api/auth/confirm', {
+    method: 'POST', redirect: 'manual', body: 'code=' + messages[0].message.textContent.split('\n')[3],
+    headers: { Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded',
+      cookie: sent.headers.get('set-cookie').split(';')[0] },
+  });
+  assert.equal(verified.status, 303);
+  const cookie = verified.headers.get('set-cookie').split(';')[0];
+  const session = await (await f.mf.dispatchFetch(origin + '/api/auth/get-session', { headers: { cookie } })).json();
+  const returning = { cookie, [expected]: session.user.id };
   assert.equal(returning[expected], owner[expected]);
   assert.deepEqual(await account(f, returning, path, 'GET', 200), poll);
   const restored = f.game;

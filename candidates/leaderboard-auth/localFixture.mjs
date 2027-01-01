@@ -14,6 +14,7 @@ function bundle(input) {
 }
 const defaultScript = bundle({ entryPoints: ['worker.mjs'] });
 const origin = 'https://game.invalid';
+export const callbackURL = origin + '/?account=verify';
 const base = origin + '/api/auth/';
 
 export async function localWorker(t, { entry, d1Persist } = {}) {
@@ -37,7 +38,7 @@ export async function localWorker(t, { entry, d1Persist } = {}) {
   await mf.setOptions(options);
   let game = await mf.getD1Database('DB');
   for (const migration of ['0001-standings', '0002-personal', '0003-alias', '0004-attempts',
-    '0005-issuance', '0006-finish', '0007-processing', '0008-sweep', '0009-accounts', '0010-provider-logout']) {
+    '0005-issuance', '0006-finish', '0007-processing', '0008-sweep', '0009-accounts', '0010-provider-logout', '0011-inventory']) {
     const sql = await readFile(new URL('../leaderboard-d1/' + migration + '.sql', import.meta.url), 'utf8');
     await game.batch(sql.split(/;(?=\s*$)/m).filter(s => s.trim()).map(s => game.prepare(s)));
   }

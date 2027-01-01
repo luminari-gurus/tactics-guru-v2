@@ -47,7 +47,7 @@ export function prepareL10PlaytestCatalogProof(request:unknown) {
     finish() {
       prepared.bind();
       const initial=initializeDungeonBattle(map.id,seed,prepared.catalog,roster,world.ownership,true);
-      return initial && readBattleState(initial,prepared.catalog).ok ? {initial,catalog:prepared.catalog,roster}:null;
+      return initial && readBattleState(initial,prepared.catalog).ok ? {initial,catalog:prepared.catalog,roster,battlefield:geometry.battlefield}:null;
     },
   };
 }

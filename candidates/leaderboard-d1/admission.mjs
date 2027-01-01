@@ -17,9 +17,10 @@ export async function resolveStart(db, player, key, {
     if (!issued) return { error: 'rankedStartNotFound' };
   } else {
     if (!profile.alias) return { error: 'aliasRequired' };
-    const admit = admissions === 'open' || (admissions !== 'closed' && admissions.has(profile.id));
+    const sevenOnly = admissions === 'seven';
+    const admit = sevenOnly || admissions === 'open' || (admissions !== 'closed' && admissions.has(profile.id));
     // Even when enrollment is closed the store can return a retained start.
-    issued = await startAttempt(db, player, key, { admit, now: clock(), generate, session });
+    issued = await startAttempt(db, player, key, { admit, sevenOnly, now: clock(), generate, session });
     if (!issued) return { error: admit ? 'noOpenRuleset' : 'admissionsClosed' };
   }
   if (issued.status === 'open' && clock() >= issued.ruleset.finishBy) return { error: 'attemptExpired' };

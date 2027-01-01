@@ -14,9 +14,14 @@ export function revoke(db, { issuer, sessionId }, logout) {
 }
 
 // Match Node's deletion digest. Neither the bearer nor raw subject is stored.
-export async function resolveProfile(db, { issuer, subject, sessionId }, create) {
+export async function identityDigest({ issuer, subject }) {
   const bytes = new TextEncoder().encode(JSON.stringify([issuer, subject]));
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).toHex();
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).toHex();
+}
+
+export async function resolveProfile(db, session, create) {
+  const { issuer, sessionId } = session;
+  const digest = await identityDigest(session);
   const deleted = 'SELECT 1 FROM deleted_player_identities WHERE digest = ?';
   const statements = [];
   if (create) {
