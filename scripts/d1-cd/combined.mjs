@@ -98,8 +98,8 @@ export async function combined(paths, auditSource) {
     databases: ['AUTH_DB', 'DB'], queues: ['FINISH_QUEUE'],
     ...(release ? {
       handlers: 'fetch queue scheduled health-v1', versionMetadata: 'VERSION_METADATA', services: [],
-      secrets: ['AUTH_SECRET', 'CHECKPOINT_KEY', 'MAIL_TOKEN'],
-      flags: ['RELEASE_ENV', 'RELEASE_SHA', 'APP_ORIGIN', 'MAIL_ENDPOINT', 'MAIL_FROM', 'PUBLIC_READS', 'RANKED_ADMISSIONS'],
+      secrets: ['AUTH_SECRET', 'CHECKPOINT_KEY', 'BREVO_API_KEY'],
+      flags: ['RELEASE_ENV', 'RELEASE_SHA', 'APP_ORIGIN', 'BREVO_SENDER_EMAIL', 'BREVO_SENDER_NAME', 'BREVO_MODE', 'PUBLIC_READS', 'RANKED_ADMISSIONS'],
     } : {
       services: ['MAIL_SINK'], secrets: ['FIXTURE_SECRET'],
       flags: ['LOCAL_ACCOUNTS', 'PUBLIC_READS', 'ORIGINS', 'FIXTURE_TTL', 'FIXTURE_LINK_TTL'],

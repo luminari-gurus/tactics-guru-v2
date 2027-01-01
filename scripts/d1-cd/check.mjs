@@ -132,6 +132,7 @@ async function main() {
     const { code, runtime, authSql } = await combined(paths, auditSource);
     receipt.worker = digest(code);
     receipt.runtime = runtime;
+    console.error('Schema approval digest:', digest(JSON.stringify([runtime.authSchema, runtime.gameSchema])));
     if (process.argv.includes('--package')) {
       const result = await packageWorker(code, receipt);
       console.error('Local package directory:', result.dir);

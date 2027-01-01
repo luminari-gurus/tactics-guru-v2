@@ -16,10 +16,10 @@ const game = 'CREATE TABLE player (id TEXT PRIMARY KEY);';
 const sqlFile = 'candidates/leaderboard-d1/0001-standings.sql';
 const runtime = { entry, handlers: 'fetch queue scheduled health-v1',
   authSchema: sha(auth), gameSchema: [[sqlFile, sha(game)]] };
-const code = 'export default {fetch(){},queue(){},scheduled(){}}';
+const code = 'export default {fetch(_, {BREVO_API_KEY,BREVO_SENDER_EMAIL,BREVO_SENDER_NAME,BREVO_MODE}){},queue(){},scheduled(){}}';
 const staging = { account: '1'.repeat(32), worker: 'api-staging', queue: 'finish-staging',
   queueId: '2'.repeat(32), AUTH_DB: id(1), DB: id(2), origin: 'https://stage.invalid',
-  mail: 'https://mail.invalid/send', from: 'test@example.invalid' };
+  mode: 'sandbox', sender: 'Fixture', from: 'test@example.invalid' };
 const env = {
   RELEASE_TARGET: 'staging', D1_DELIVERY: 'staging', D1_TARGETS: JSON.stringify({ staging }),
   D1_APPROVAL: 'staging:' + sha(JSON.stringify(staging)), D1_INITIALIZE: head, D1_ROLLBACK_TO: id(3),
@@ -27,13 +27,14 @@ const env = {
   GITHUB_SHA: head, GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: repo,
   GITHUB_WORKFLOW_REF: workflow, GITHUB_WORKFLOW_SHA: head, GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1',
   GH_TOKEN: 'fixture', CF_PUBLISH_TOKEN: 'worker-fixture', CF_D1_TOKEN: 'db-fixture',
-  AUTH_SECRET: 'fixture-'.repeat(5), CHECKPOINT_KEY: '0'.repeat(64), MAIL_TOKEN: 'fixture',
+  AUTH_SECRET: 'fixture-'.repeat(5), CHECKPOINT_KEY: '0'.repeat(64), BREVO_API_KEY: 'fixture',
 };
 
 test('release rejects unknown, unapproved and shared targets and destructive schema', () => {
   for (const change of [{ D1_DELIVERY: '' }, { RELEASE_TARGET: 'production' }, { D1_APPROVAL: '' },
     { D1_TARGETS: JSON.stringify({ staging, production: { ...staging, worker: 'api-production',
       queue: 'finish-production' } }) }]) assert.throws(() => target({ ...env, ...change }));
+  assert.throws(() => target({ ...env, D1_TARGETS: JSON.stringify({ staging: { ...staging, mode: '' } }) }), /Brevo/);
   assert.throws(() => schema(game + 'DROP TABLE player;'));
   assert.throws(() => schema(game + 'DELETE FROM player;'));
 });
@@ -82,6 +83,7 @@ test('protected launch against a fake API only', async t => {
           active = change.versions[0].version_id;
           message = change.annotations['workers/message'];
           writes.push(active);
+          if (options.timeout && active === id(4)) throw Error('Activation timeout');
         }
         return ok({ deployments: [{ versions: [{ version_id: active, percentage: 100 }],
           annotations: { 'workers/message': message } }] });
@@ -94,6 +96,8 @@ test('protected launch against a fake API only', async t => {
       const { bindings } = JSON.parse(body.get('metadata'));
       assert.equal(bindings.find(b => b.name === 'FINISH_QUEUE').queue_name, staging.queue);
       assert.equal(bindings.find(b => b.name === 'PUBLIC_READS').json, true);
+      assert.equal(bindings.find(b => b.name === 'BREVO_MODE').text, 'sandbox');
+      assert.equal(bindings.find(b => b.name === 'BREVO_API_KEY').type, 'secret_text');
       assert(!bindings.some(b => b.name === 'LOCAL_ACCOUNTS'));
       writes.push('upload');
       return ok({ id: id(4) });
@@ -102,7 +106,7 @@ test('protected launch against a fake API only', async t => {
   }
   const happy = fake();
   await happy.run();
-  await happy.run();
+  await assert.rejects(happy.run(), /Duplicate revision/);
   assert.deepEqual(happy.writes, ['initialize', 'initialize', 'upload', id(4)]);
   for (const options of [{ stale: 1 }, { noCron: true }, { drift: true }]) {
     const fixture = fake(options);
@@ -118,6 +122,9 @@ test('protected launch against a fake API only', async t => {
   const stale = fake({ stale: 5 });
   await assert.rejects(stale.run(), /Superseded/);
   assert.equal(stale.writes.at(-1), 'upload');
+  const ambiguous = fake({ timeout: true });
+  await assert.rejects(ambiguous.run(), /Activation timeout/);
+  assert.deepEqual(ambiguous.writes.slice(-2), [id(4), id(3)]);
   const rollback = fake({ badHealth: true });
   await assert.rejects(rollback.run(), /health/);
   await assert.rejects(rollback.run(), /quarantined/);

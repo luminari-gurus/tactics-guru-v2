@@ -45,6 +45,7 @@ jobs:
           RELEASE_TARGET: ${{ inputs.target }}
           RECEIPT_SHA: ${{ inputs.receipt }}
           D1_DELIVERY: ${{ vars.D1_DELIVERY }}
+          D1_LAUNCH_SHA: ${{ vars.D1_LAUNCH_SHA }}
           D1_TARGETS: ${{ vars.D1_TARGETS }}
           D1_APPROVAL: ${{ vars.D1_APPROVAL }}
           D1_SCHEMA: ${{ vars.D1_SCHEMA }}
@@ -54,4 +55,4 @@ jobs:
           CF_D1_TOKEN: ${{ secrets.CF_D1_TOKEN }}
           AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
           CHECKPOINT_KEY: ${{ secrets.CHECKPOINT_KEY }}
-          MAIL_TOKEN: ${{ secrets.MAIL_TOKEN }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
