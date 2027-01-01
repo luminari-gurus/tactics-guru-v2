@@ -3,6 +3,8 @@ import { expect, it, assert, vi } from 'vitest';
 import { DungeonSession } from '../../src/app/DungeonSession';
 import { createDungeonStorage } from '../../src/persistence/dungeonStorage';
 import { RankedDungeonCapture, rankedOwnerPrefix } from '../../src/persistence/rankedDungeonCapture';
+import { once } from 'node:events';
+import { createLeaderboardApi } from '../../src/server/leaderboard/api';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +18,7 @@ import { rankedDungeonV4, rankedDungeonV5, rankedDungeonV6 } from '../../src/dom
 import { dungeonBoundary, dungeonItem, freshRankedDungeon, stepDungeon } from '../../src/domain/dungeon';
 import { planRankedPickup, type RankedTrade } from '../../src/domain/rankedShop';
 import { freezeRankedFinish, rankedShopRequest, type CapturedInput } from '../../src/persistence/rankedFinishOutbox';
-import { verifyRankedDungeonReplay } from '../../src/domain/rankedDungeonReplay';
+import { verifyRankedDungeonReplay, verifyRankedShopRequest } from '../../src/domain/rankedDungeonReplay';
 
 const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const session = { issuer: 'https://issuer.invalid/auth/v1', subject: 'one', sessionId: 'fictional', expiresAt: 1000 };
@@ -292,7 +294,17 @@ it('reserves the sixth slot after a lost craft reply and finishes the exact paid
   try {
     setup(path,rankedDungeonV6,279,gear);
     db=new DatabaseSync(path);
+    let markStarted!: () => void, resume!: () => void;
+    const started = new Promise<void>(resolve => { markStarted = resolve; });
+    const release = new Promise<void>(resolve => { resume = resolve; });
+    const delayed = profileShopLedger(db,session,runId,now,async (...args) => {
+      markStarted();
+      await release;
+      return verifyRankedShopRequest(...args);
+    });
+    // The API constructs a separate ledger handle for each request.
     const shop=profileShopLedger(db,session,runId,now), {admission}=shop.recover()!;
+    let submitted: ReturnType<typeof delayed.exchange> | undefined;
     const entries = new Map<string,string>();
     const disk = {getItem:(key:string)=>entries.get(key)??null,
       setItem:(key:string,text:string)=>{entries.set(key,text);},removeItem:(key:string)=>{entries.delete(key);}};
@@ -303,8 +315,9 @@ it('reserves the sixth slot after a lost craft reply and finishes the exact paid
       async retireRankedDungeon(){}, async rankedDungeonFinish(){throw Error('offline');},
       async rankedShop(_owner,_id,proposal){
         if (!proposal) return shop.recover();
-        await shop.exchange(proposal);
-        throw Error('Lost reply');
+        submitted = delayed.exchange(proposal);
+        await started;
+        throw Error('Disconnected during verification');
       },
     },()=>disk as Storage);
     assert(capture().begin(admission,start) && saves.save(start).ok);
@@ -318,8 +331,20 @@ it('reserves the sixth slot after a lost craft reply and finishes the exact paid
     assert(other.continue(other.inspect()));
     await other.flushPlaytime();
     expect(await owner.workshop()!.craft('recipe:warding-charm')).toEqual({ok:false,reason:'uncertain'});
+    const during = await take(5);
+    const otherDuring = await other.dispatch({...dungeonBoundary(other.snapshot),type:'takeFromStash',gear:gear[5]});
+    const pending = shop.recover();
+    const busy = shop.busy;
+    const foreignBusy = profileShopLedger(db,{...session,subject:'other'},runId,now).busy;
+    resume();
+    expect((await submitted)?.ok).toBe(true);
+    expect([during,otherDuring]).toEqual([false,false]);
+    expect(pending).toBeNull();
+    expect([busy,foreignBusy,shop.busy]).toEqual([true,false,false]);
     const history=shop.recover()!;
     expect(history.balance.materials).toEqual([]);
+    expect(storedInventory(db,admission.playerId).gear?.filter(piece=>piece.instanceId.startsWith(runId)))
+      .toEqual([{instanceId:runId+':craft:0',itemId:'item:warding_charm',rarity:'rare'}]);
     expect(await take(5)).toBe(false);
     expect(await owner.step({...owner.spatialBoundary,destination:70})).toBe(false);
     expect(owner.explorationStatus).toContain('Reopen the workshop');
@@ -345,6 +370,41 @@ it('reserves the sixth slot after a lost craft reply and finishes the exact paid
   } finally {
     clock.mockRestore();
     if(db?.isOpen) db.close();
+    rmSync(directory,{recursive:true,force:true});
+  }
+});
+
+it('returns a retryable HTTP response only to the owner while a v6 verifier is running', async () => {
+  const directory=mkdtempSync(join(tmpdir(),'shop-pending-')), path=join(directory,'board.sqlite');
+  const clock=vi.spyOn(Date,'now').mockReturnValue(25);
+  let store:LeaderboardStore | undefined, service:ReturnType<typeof createLeaderboardApi> | undefined;
+  try {
+    setup(path,rankedDungeonV6,279);
+    const origin='http://127.0.0.1';
+    let url='';
+    const call = (token:string, body?:string) => fetch(url,{method:body?'POST':'GET',body,
+      headers:{origin,authorization:'Bearer '+token,'content-type':'application/json'}});
+    const statuses:number[]=[];
+    store=new LeaderboardStore(path,db=>createProfileShopStore(db,async()=>{
+      statuses.push((await call('one')).status, (await call('other')).status);
+      return null;
+    }));
+    service=createLeaderboardApi(store,{origins:new Set([origin]),verifySession:async subject=>({...session,subject})});
+    service.listen(0,'127.0.0.1');
+    await once(service,'listening');
+    const address=service.address(); assert(address && typeof address!=='string');
+    url=origin+':'+address.port+'/leaderboard/account/attempts/'+runId+'/shop';
+    const before=await (await call('one')).json();
+    const text=rankedShopRequest(before.admission,[{type:'walk',destination:69}],{type:'craft',recipeId:'recipe:warding-charm'});
+    assert(text);
+    expect((await call('one',text)).status).toBe(422);
+    expect(statuses).toEqual([503,404]);
+    expect(await (await call('one')).json()).toEqual(before);
+  } finally {
+    clock.mockRestore();
+    service?.closeAllConnections();
+    if (service?.listening) await new Promise(resolve=>service!.close(resolve));
+    store?.close();
     rmSync(directory,{recursive:true,force:true});
   }
 });
