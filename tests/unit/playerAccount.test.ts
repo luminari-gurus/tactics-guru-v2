@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createPlayerAccount, PlayerAccount } from '../../src/accounts/playerAccount';
+import { productionFeatBoard } from '../../src/domain/rankedDungeonVersions';
+import { createDungeonStandingsReader, createPlayerAccount, PlayerAccount } from '../../src/accounts/playerAccount';
 import { encodeAccountInventory } from '../../src/domain/accountInventory';
 import { ACCOUNT_INVENTORY_KEYS, GUEST_TRANSFER_KEY } from '../../src/persistence/accountStorage';
 import { accountReturnUrl } from '../../src/accounts/links';
@@ -525,4 +526,56 @@ test('a ranked trade waits longer than the API may take to replay the run', asyn
   waits.mockRestore();
   expect(load).toBeLessThan(10_000);
   expect(trade).toBeGreaterThan(30_000);
+});
+
+test('a mismatched D1 build cannot fall back to a configured production bearer or standings origin', () => {
+  vi.stubEnv('VITE_D1_ACCOUNT_ORIGIN', 'https://stage.example.com');
+  vi.stubEnv('VITE_LEADERBOARD_API_ORIGIN', config.api);
+  vi.stubEnv('VITE_LEADERBOARD_SUPABASE_URL', config.provider);
+  vi.stubEnv('VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY', config.key);
+  expect(createPlayerAccount(true)).toBeUndefined();
+  expect(createDungeonStandingsReader()).toBeUndefined();
+  expect(fetchAccount).not.toHaveBeenCalled();
+});
+
+test('the cookie account shares ranked validation and sends raw replay bytes only for the verified owner', async () => {
+  vi.stubEnv('VITE_D1_ACCOUNT_ORIGIN', location.origin);
+  vi.stubEnv('BASE_URL', '/');
+  vi.stubEnv('VITE_LEADERBOARD_INVENTORY', 'true');
+  const runId = 'dddddddd-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const board = { ...productionFeatBoard, opensAt: 1, closesAt: 3, finishBy: 4 };
+  const attempt = { playerId: originalOwner, runId, seed: 10, status: 'open', createdAt: 2, rulesetId: board.id, ruleset: board };
+  const session = (id: string) => reply(200, { user: { id, emailVerified: true }, expiresAt: new Date(Date.now() + day) });
+  const profile = (id: string) => reply(200, { id, alias: 'Finch' });
+  fetchAccount.mockResolvedValueOnce(session(login)).mockResolvedValueOnce(profile(originalOwner))
+    .mockResolvedValueOnce(reply(200, attempt)).mockResolvedValueOnce(reply(200, attempt))
+    .mockResolvedValueOnce(reply(202, { runId, status: 'pending' }))
+    .mockResolvedValueOnce(reply(200, { runId, status: 'verified' }));
+  const account = createPlayerAccount(true)!;
+  await account.ready();
+  expect(account.rankedOwner).toBe(originalOwner);
+  expect(account.profileInventory()).toBeNull();
+  expect(account.rankedNamespace).not.toBe(sessionKey());
+  expect(await account.startRankedDungeon(originalOwner, 'fresh')).toEqual(attempt);
+  expect(await account.startRankedDungeon(originalOwner, 'fresh', 'recover')).toEqual(attempt);
+  const replay = ' {"inputs":[]} ';
+  expect(await account.rankedDungeonFinish(originalOwner, runId, replay)).toEqual({ runId, status: 'pending' });
+  expect(await account.rankedDungeonFinish(originalOwner, runId)).toEqual({ runId, status: 'verified' });
+  const calls = fetchAccount.mock.calls;
+  expect(calls[4][1]?.body).toBe(replay);
+  expect(calls.slice(2).map(([path]) => path)).toEqual(['attempts', 'attempts/recover',
+    'attempts/' + runId + '/finish', 'attempts/' + runId + '/finish'].map(path => '/leaderboard/account/' + path));
+  for (const [, init] of calls.slice(1)) {
+    expect(init?.credentials).toBe('same-origin');
+    const headers = new Headers(init?.headers);
+    expect(headers.get('X-Expected-Auth-User')).toBe(login);
+    expect(headers.has('Authorization')).toBe(false);
+  }
+  const revision = account.sessionRevision;
+  fetchAccount.mockResolvedValueOnce(session(runId)).mockResolvedValueOnce(profile(nextOwner));
+  await account.recheckSession();
+  expect(account.rankedOwner).toBe(nextOwner);
+  await expect(account.saveAlias('Stale', revision)).rejects.toMatchObject({ code: 'sessionEnded' });
+  await expect(account.rankedDungeonFinish(originalOwner, runId, replay)).rejects.toMatchObject({ code: 'sessionEnded' });
+  expect(fetchAccount).toHaveBeenCalledTimes(8);
 });

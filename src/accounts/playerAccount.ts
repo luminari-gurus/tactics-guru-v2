@@ -1,12 +1,15 @@
 import { GuestTransfer } from '../persistence/guestTransfer';
 import { createProfileAccountStorage, type InventoryRequest } from '../persistence/profileAccountStorage';
 import type { AccountStorage } from '../persistence/accountStorage';
-import { isPlayableDungeonAdmission, rankedIdPattern } from '../domain/rankedDungeonAdmission';
-import { rankedFinishRejections, type RankedFinishReceipt } from '../domain/rankedDungeonFinish';
-import { isDungeonStandings, isPersonalDungeonRecords } from '../domain/rankedDungeonStandings';
+import { rankedIdPattern } from '../domain/rankedDungeonAdmission';
+import { AccountError, RankedAccount, type RequestTarget } from './rankedAccount';
+import { CookieAccount } from './cookieAccount';
+import { isDungeonStandings } from '../domain/rankedDungeonStandings';
 import { isPlainRecord } from '../domain/validation';
 import { accountReturnUrl, type AccountCallback } from './links';
 import { changeStoredSession, sessionStorageTimeout } from './sessionStore';
+
+export { AccountError } from './rankedAccount';
 
 export interface PlayerProfile {
   readonly id: string;
@@ -35,10 +38,6 @@ interface PendingLink {
   readonly expiresAt: number;
 }
 
-export class AccountError extends Error {
-  constructor(readonly code: string) { super(code); }
-}
-
 function exactOrigin(value: string | undefined, loopback = false): string | undefined {
   if (!value) return;
   try {
@@ -50,6 +49,9 @@ function exactOrigin(value: string | undefined, loopback = false): string | unde
 }
 
 function leaderboardOrigin(): string | undefined {
+  const cookieOrigin = import.meta.env.VITE_D1_ACCOUNT_ORIGIN;
+  if (cookieOrigin) return exactOrigin(cookieOrigin) === location.origin && import.meta.env.BASE_URL === '/'
+    ? location.origin : undefined;
   return exactOrigin(import.meta.env.VITE_LEADERBOARD_API_ORIGIN, true);
 }
 
@@ -59,15 +61,13 @@ const profileInventoryEnabled = () => import.meta.env.VITE_LEADERBOARD_INVENTORY
 
 export function createPlayerAccount(inventory = false): PlayerAccount | undefined {
   const api = leaderboardOrigin();
+  if (import.meta.env.VITE_D1_ACCOUNT_ORIGIN) return api ? new CookieAccount(api) : undefined;
   const provider = exactOrigin(import.meta.env.VITE_LEADERBOARD_SUPABASE_URL);
   const key: string | undefined = import.meta.env.VITE_LEADERBOARD_SUPABASE_PUBLISHABLE_KEY;
   if (api && provider && key?.match(/^sb_publishable_[\w-]+$/)) return new PlayerAccount({ api, provider, key }, inventory && profileInventoryEnabled(), inventory);
 }
 
 const requestWait = 6500;
-/** The API replays the run so far before it accepts a trade. Outlast its own 30 s limit. */
-const tradeWait = 35_000;
-
 async function accountFetch(url: string | URL, init: RequestInit, wait = requestWait): Promise<Response> {
   try {
     return await fetch(url, { ...init, cache: 'no-store', credentials: 'omit', redirect: 'error',
@@ -189,7 +189,7 @@ function sessionLock<T>(name: string, work: () => Promise<T>, onAcquisitionFailu
   });
 }
 
-export class PlayerAccount {
+class BearerAccount extends RankedAccount {
   private session?: BrowserSession;
   private accessReady = false;
   private sessionOpen = false;
@@ -214,6 +214,7 @@ export class PlayerAccount {
   private failedTransfer?: string;
 
   constructor(private readonly config: AccountConfig, inventory = false, recoverInventory = inventory) {
+    super();
     const namespace = `tactics-guru:account:${config.provider}:${accountReturnUrl().pathname}:${config.api}`;
     this.sessionKey = `${namespace}:session`;
     // A rollback can disable API calls with an import still in flight. Only
@@ -608,7 +609,7 @@ export class PlayerAccount {
       { method, headers, body: typeof body === 'string' || body === undefined ? body : JSON.stringify(body) }, wait);
   }
 
-  private async request(path: string, method: string, body?: object | string, target?: { owner?: string; revision?: number; wait?: number }): Promise<unknown> {
+  protected async request(path: string, method: string, body?: object | string, target?: RequestTarget): Promise<unknown> {
     this.expire();
     await this.ready();
     const id = loginId(this.session);
@@ -696,57 +697,6 @@ export class PlayerAccount {
     return storage;
   }
 
-  rankedStartStorageKey(owner: string) {
-    return `${this.rankedNamespace}:ranked-start:${owner}`;
-  }
-
-  pendingRankedStart(owner: string): string | undefined {
-    if (this.rankedOwner !== owner) return;
-    try {
-      const key = sessionStorage.getItem(this.rankedStartStorageKey(owner));
-      if (key && /^[A-Za-z0-9_-]{1,128}$/.test(key)) return key;
-    } catch { /* This browser cannot recover a pending start without tab storage. */ }
-  }
-
-  async startRankedDungeon(owner: string, startKey: string, mode: 'start' | 'recover' = 'start') {
-    // Recover or start with the server's committed profile even when a
-    // separate guest source needs repair. Never borrow the unconfirmed copy.
-    if (mode === 'start') await this.syncInventory(owner);
-    const data = await this.request(mode === 'recover' ? 'attempts/recover' : 'attempts', 'POST', { startKey }, { owner });
-    if (!isPlayableDungeonAdmission(data, owner)) {
-      if (isPlainRecord(data) && data.playerId === owner && ['abandoned', 'replaced', 'finished'].includes(String(data.status)))
-        throw new AccountError('rankedAttemptClosed');
-      throw new AccountError('rankedAdmissionUnavailable');
-    }
-    return data;
-  }
-
-  async retireRankedDungeon(owner: string, runId: string, status: 'abandoned' | 'replaced') {
-    await this.request(`attempts/${runId}`, 'PATCH', { status }, { owner });
-  }
-
-  async rankedShop(owner: string, runId: string, proposal?: string) {
-    if (!/^[a-f0-9-]{36}$/.test(runId)) throw new AccountError('unavailable');
-    return this.request(`attempts/${runId}/shop`, proposal === undefined ? 'GET' : 'POST', proposal,
-      { owner, ...(proposal !== undefined && { wait: tradeWait }) });
-  }
-
-  async rankedDungeonFinish(owner: string, runId: string, replay?: string): Promise<RankedFinishReceipt> {
-    const data = await this.request(`attempts/${runId}/finish`, replay === undefined ? 'GET' : 'POST', replay, { owner });
-    if (isPlainRecord(data) && data.runId === runId) {
-      if (data.status === 'pending' || data.status === 'verified') return { runId, status: data.status };
-      const reason = rankedFinishRejections.find(reason => reason === data.reason);
-      if (data.status === 'rejected' && reason) return { runId, status: 'rejected', reason };
-    }
-    throw new AccountError('unavailable');
-  }
-
-  async personalDungeonRecords(owner: string) {
-    const data = await this.request('records', 'GET', undefined, { owner });
-    if (!isPersonalDungeonRecords(data)) throw new AccountError('unavailable');
-    return data;
-  }
-
   async deleteProfile(revision: number): Promise<void> {
     await this.request('profile', 'DELETE', undefined, { revision });
   }
@@ -777,3 +727,7 @@ export class PlayerAccount {
       && (logout?.ok || logout?.status === 401 || logout?.status === 404));
   }
 }
+
+// Preserve the bearer constructor for existing callers. Both transports implement the public contract.
+export const PlayerAccount = BearerAccount;
+export type PlayerAccount = Pick<BearerAccount, keyof BearerAccount>;

@@ -95,9 +95,15 @@ batches, and confirm alarms fire on persistent failure. Record the Worker
 revision, schema versions and anonymized counts before any staging decision.
 Local workerd evidence leaves this gate open.
 
-## Private browser entry
+## Default-off same-origin account client
 
-[Browser entry](browser.ts) is separate from the normal game build. It mounts
+The [normal factory](../../src/accounts/playerAccount.ts) keeps its existing
+bearer path when VITE_D1_ACCOUNT_ORIGIN is absent. A cookie build requires
+the exact canonical HTTPS location origin and a root base path. A mismatch
+disables account and standings access without falling back to another API.
+Do not supply production bindings or a production origin to previews.
+
+The [private browser harness](browser.ts) calls that same factory and mounts
 the existing sign-in and management controls only on the fictional HTTPS
 root with a `data-local-d1-accounts` container. The Worker opt-in is also
 required. Same-origin fetch lets the browser handle the secure cookie.
@@ -118,7 +124,17 @@ losing the reply. The existing GuestTransfer release path archives a pending
 reservation with its original provider, API, player and transfer ID under the
 device lock. It runs independently of sign-in and makes no import request.
 An already parked transfer, unrelated save and later unreserved inventory
-remain on the device. No game inventory sync or ranked play is enabled here.
+remain on the device. The fixture pays for a format-7 workshop order and
+checks its exact bytes after logout, another login and profile deletion.
+Cookie accounts keep inventory sync disabled. Signed-in play never borrows
+guest materials. Verify any separately enabled profile inventory requirement
+before rollout. No shop board or reward grant is enabled here.
+
+The two transports share ranked admission, recovery, retirement, finish and
+record validation. Cookie requests use a distinct owner namespace, send the
+original replay string and check the expected auth user. Cookie changes are
+rechecked on focus, reconnect, persisted navigation and cross-tab notices.
+The browser harness exercises the controls, not a full ranked Dungeon run.
 
 ## Packaging handoff
 
@@ -139,10 +155,8 @@ host and base path per environment, without preview wildcards. Use an
 [HttpOnly host cookie](https://better-auth.com/docs/concepts/cookies) with
 Secure and SameSite=Lax. Validate the session server-side on every private
 request, enforce origin and CSRF checks on writes, and never cache session
-responses. The current [client](../../src/accounts/playerAccount.ts) omits
-credentials, sends a bearer and expects a PKCE code. It needs a deliberate
-cookie, callback, sign-out and multi-tab transition. The fixture callback is
-a destination check only.
+responses. The cookie build consumes the exact verification redirect and
+checks the server session. The default bearer build still uses PKCE.
 
 A separate API origin requires credentialed fetch, exact credentialed CORS,
 preflight and CSRF handling. A pages.dev site and an unrelated API site also
