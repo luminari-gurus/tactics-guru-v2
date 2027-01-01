@@ -162,3 +162,36 @@ in-flight runs. Keep the old backend as a read-only rollback backup. Keep
 the production Pages origin and leave unrelated browser saves and guest
 inventory intact. This change performs no cutover. Account inventory and
 new-run rewards still require separate D1 implementation and verification.
+
+## Offline ranked journey
+
+From this directory with the auth dependencies above and the
+[D1 test tools](../leaderboard-d1/README.md) in MF_ROOT (including tsx 4.23.15), run
+
+```sh
+"$MF_ROOT/node_modules/.bin/tsx" --test rankedJourney.test.mjs
+```
+
+Only this test constructs an issuing cookie Worker, fixes the recording seed,
+publishes the seven-choice board locally and attaches the existing jobs queue.
+The default export keeps enrollment closed. The test passes the requesting
+client's cookie explicitly through Miniflare. A separate disposable installation
+uses the same fictional address. Its cookie and stale owner cannot select the
+fresh profile. Neither installation reads browser storage or a legacy database.
+
+The [recording](../leaderboard-d1/sevenFixture.mjs) earns four choices, reloads
+in combat and continues to defeat. After a missed send, a manual delivery
+commits a signed checkpoint but cannot enqueue its successor. A new Miniflare
+instance reopens both D1 databases with the same fixture keys. Retrying the
+finish drives a local queue consumer. Polling, duplicate delivery and relogin
+leave one issuing player's result matching Node and one public standing.
+
+**Inventory remains a separate cutover gate.** The seven-choice Node verifier
+returns a score and state hash. Finish completion does not grant an item.
+Private v6 instead commits a workshop debit and gear with an accepted command
+prefix in the [SQLite ledger](../../src/server/leaderboard/profileShopLedger.ts).
+D1 lacks the profile inventory, operation receipts and shop journal. Next prove
+owner-scoped inventory and idempotent receipts on disposable D1 before porting
+private exchanges and their atomic prefix updates. No v6 publication or new
+finish reward is implied. This test cannot verify inventory isolation, browser
+save recovery, hosted queue capacity, actual mail delivery or deployment.

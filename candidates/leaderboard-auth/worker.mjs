@@ -32,7 +32,8 @@ function enabled(env) {
   return env.LOCAL_ACCOUNTS === true && env.DB && env.AUTH_DB && env.MAIL_SINK && env.FIXTURE_SECRET;
 }
 
-export default {
+// Only the offline journey constructs an issuing handler. No request or binding selects it.
+export const cookieWorker = ({ admissions = 'closed', generate } = {}) => ({
   async scheduled(_event, env) {
     if (enabled(env)) await recoverLogouts(env);
   },
@@ -77,7 +78,7 @@ export default {
       const resolve = () => current ??= gameSession(auth, request.headers);
       const signOut = () => auth.api.signOut({ headers: request.headers, asResponse: true });
       if (game) {
-        const handler = accountRoutes(resolve, 'Cookie', { logoutJob });
+        const handler = accountRoutes(resolve, 'Cookie', { logoutJob, admissions, generate });
         const response = await handler.fetch(request, { ...env, ORIGINS: [origin] });
         if (request.method !== 'DELETE' || response.status !== 204) return response;
         return finishLogout(env, await resolve(), signOut, response);
@@ -102,4 +103,6 @@ export default {
     }
     return auth.handler(request);
   },
-};
+});
+
+export default cookieWorker();
