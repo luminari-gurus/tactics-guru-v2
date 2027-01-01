@@ -26,20 +26,25 @@ export function createFeatPlaytestStore<T extends FeatBoundary, A>(rules: FeatRu
   access: () => 'start' | 'resume' | 'closed', provider: () => RunStorageAccess = () => localStorage) {
   const dungeon = rules.mode === 'local-dungeon';
   const keys = dungeon ? DUNGEON_KEYS : RUN_STORAGE_KEYS;
+  let written: Slots | undefined;
   const reviews = new WeakSet<FeatReview<T>>();
   const slots = (s: RunStorageAccess): Slots => ({ primary: s.getItem(keys.primary), backup: s.getItem(keys.backup) });
   const protectedSlot = (s: RunStorageAccess, id?: string) => dungeon && (
     [DUNGEON_BACKUP_CHECKPOINT_KEY, DUNGEON_RECENT_BACKUP_KEY, keys.primary + ':pending-playtime',
       keys.backup + ':pending-playtime', 'tactics-guru:pending-dungeon-defeat'].some(key => s.getItem(key) !== null)
     || (id !== undefined && isDungeonAccountClosed(s, id)));
-  function locked<R>(run: (s: RunStorageAccess) => R, unavailable: R): Promise<R> {
+  async function locked<R>(run: (s: RunStorageAccess) => R, unavailable: R): Promise<R> {
+    if (!dungeon) {
+      let value = unavailable;
+      await serializeBrowserRunWrite(() => { value = run(provider()); }, () => { value = unavailable; }, { ifAvailable: true });
+      return value;
+    }
     return new Promise(resolve => {
       const task = () => {
         try { resolve(run(provider())); } catch { resolve(unavailable); }
       };
       const fail = () => resolve(unavailable);
-      if (dungeon) serializeBrowserDungeonWrite(task, fail, { waitForPrimary: false });
-      else serializeBrowserRunWrite(task, fail, { ifAvailable: true });
+      serializeBrowserDungeonWrite(task, fail, { waitForPrimary: false });
     });
   }
 
@@ -76,13 +81,17 @@ export function createFeatPlaytestStore<T extends FeatBoundary, A>(rules: FeatRu
         if (pair.primary !== null) s.setItem(keys.backup, pair.primary);
         if (!same(slots(s), { primary: pair.primary, backup }) || protectedSlot(s, id)) return 'uncertain';
         s.setItem(keys.primary, text);
-        return same(slots(s), { primary: text, backup }) && !protectedSlot(s, id) ? 'committed' : 'uncertain';
+        const expected = { primary: text, backup };
+        if (!same(slots(s), expected) || protectedSlot(s, id)) return 'uncertain';
+        written = expected;
+        return 'committed';
       } catch { return 'uncertain'; }
     }, 'failed');
   }
 
   return {
     review,
+    wasPublished(pair: Slots) { return written !== undefined && same(written, pair); },
     async start(pair: FeatReview<T>, id: string, seed: number): Promise<WriteResult> {
       if (!reviews.has(pair) || pair.status !== 'empty' || access() !== 'start') return 'stale';
       const text = rules.fresh(id, seed);

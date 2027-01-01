@@ -1,0 +1,102 @@
+import type { BattleDialogs } from '../ui/dialogs';
+import { mountBattleLayout } from '../ui/battleLayout';
+import { audioEnabled } from '../ui/audioPreferences';
+import type { RunBattleHost } from '../phaser/BattleScene';
+import type { LocalGame } from './featPlaytestPicker';
+import type { featPlaytestSession } from './featPlaytestSession';
+import { gainedPick } from './featPlaytestSession';
+import { BattleSession } from './BattleSession';
+
+/** The scene acknowledges presentation independently of persistence. Publish
+ * the next resting view only after every accepted command has been checked. */
+export function featPlaytestBattle(session: ReturnType<typeof featPlaytestSession>, dialogs: BattleDialogs,
+  finish: (earned: boolean) => void, recover: () => void) {
+  const shell = document.querySelector<HTMLElement>('#battle-shell')!;
+  const game = document.querySelector<HTMLElement>('#game')!;
+  const status = document.querySelector<HTMLElement>('#fit-status')!;
+  const restart = document.querySelector<HTMLButtonElement>('#fit-restart')!;
+  const save = document.querySelector<HTMLElement>('#battle-persistence')!;
+  let engine: ReturnType<typeof import('../phaser/start').createGame> | undefined;
+  let host: RunBattleHost | undefined;
+  let writes = Promise.resolve();
+  let live = true;
+  mountBattleLayout();
+  function stop() {
+    host?.session.dispose();
+    host = undefined;
+    engine?.scene.stop('battle');
+    engine?.pause();
+    shell.hidden = true;
+    game.style.visibility = 'hidden';
+    game.dataset.ready = 'false';
+  }
+  stop();
+  const review = () => void writes.then(() => { if (live) { stop(); recover(); } });
+  restart.textContent = 'Review save';
+  restart.addEventListener('click', review);
+
+  async function play(source: LocalGame) {
+    const active = source.battle;
+    if (!active || source.ended) return;
+    let earned = false;
+    let failed = false;
+    const fail = () => {
+      if (!live || failed) return;
+      failed = true;
+      stop();
+      recover();
+    };
+    const { state, catalog } = active;
+    const battle = new BattleSession(catalog, state, state.seed, () => {
+      const command = (battle.replay ?? battle.continuation)?.commands.at(-1);
+      if (!command) return fail();
+      save.textContent = 'Saving…';
+      writes = writes.then(async () => {
+        if (failed || !live) return;
+        const before = session.game();
+        if (!before?.battle || await session.apply({ type: 'turn', command }) !== 'committed') return fail();
+        const after = session.game();
+        if (!after) return fail();
+        earned = !!gainedPick(before, after);
+        save.textContent = 'Saved on this device';
+      }).catch(fail);
+    }, active.commands.length === 0);
+    battle.progression = 'view' in source ? source.view.party : source.roster;
+    host = { session: battle, catalog, dialogs, sound: { enabled: audioEnabled('sfx') },
+      restart: review, modalTransition: () => {}, ended() {
+        void writes.then(() => {
+          if (!live || failed || host?.session !== battle) return;
+          stop();
+          finish(earned);
+        });
+      } };
+    shell.hidden = false;
+    game.style.visibility = 'visible';
+    status.textContent = 'Loading encounter';
+    save.hidden = false;
+    save.textContent = 'Saved on this device';
+    document.querySelector<HTMLElement>('#battle-controls')!.hidden = false;
+    document.querySelector<HTMLElement>('#battle-heading h1')!.textContent = 'view' in source
+      ? 'Dungeon · Floor ' + source.view.depth : 'Encounter ' + (source.save.encounterIndex + 1) + ' of 3';
+    try {
+      const [runtime, { BattleScene }] = await Promise.all([import('../phaser/start'), import('../phaser/BattleScene')]);
+      if (!live || host?.session !== battle) return;
+      const current = engine ??= runtime.createGame([], true);
+      runtime.whenGameReady(current, () => {
+        if (!live || host?.session !== battle) return;
+        current.resume();
+        current.scene.remove('battle');
+        current.scene.add('battle', new BattleScene(value => {
+          game.dataset.ready = String(value === 'ready');
+          status.textContent = value === 'ready' ? 'Battle ready' : 'Loading encounter';
+        }, fail, host), true);
+      });
+    } catch { fail(); }
+  }
+  return { play, transition: () => host?.modalTransition(), dispose() {
+    live = false;
+    restart.removeEventListener('click', review);
+    stop();
+    engine?.destroy(true);
+  } };
+}

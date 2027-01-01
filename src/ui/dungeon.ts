@@ -55,7 +55,7 @@ export type DungeonPresentationSession = Pick<DungeonSession, 'explorationStatus
 export type DungeonPresentationMap = Pick<DungeonMap, 'root' | 'controlsRoot' | 'render' | 'fitPendingViewport'>;
 type DungeonPresentationActions =
   | { inspectOnly: true; start?: never; recover?: never; restart?: never; end?: never; materials?: never; shop?: never; workshop?: never; stash?: never }
-  | { inspectOnly?: false; tutorial?: boolean; start: () => void; recover?: () => void; restart: () => void; end?: (button: HTMLButtonElement) => void; materials?: (button: HTMLButtonElement) => void; shop?: (button: HTMLButtonElement) => void; workshop?: () => void;
+  | { inspectOnly?: false; tutorial?: boolean; start?: () => void; recover?: () => void; restart?: () => void; end?: (button: HTMLButtonElement) => void; materials?: (button: HTMLButtonElement) => void; shop?: (button: HTMLButtonElement) => void; workshop?: () => void;
       /** Everything in the account stash, including gear this dungeon already holds. */
       stash?: readonly KeptGear[] };
 // Derive the next lesson from the saved world, including automatic pickup and reload.

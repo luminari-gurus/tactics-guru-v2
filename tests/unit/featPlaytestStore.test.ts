@@ -11,11 +11,14 @@ function harness(mode: FeatMode) {
   const data = new Map<string, string>(), locks: string[] = [];
   const config = { grant: 'start' as 'start' | 'resume' | 'closed', denied: '', lose: '', inside: () => {} };
   const keys = mode === 'local-dungeon' ? DUNGEON_KEYS : RUN_STORAGE_KEYS;
+  const held = new Set<string>();
   vi.stubGlobal('navigator', { locks: { async request(name: string, options: unknown, run: (lock: object | null) => unknown) {
     expect(options).toEqual({ ifAvailable: true });
     locks.push(name);
     if (name === keys.primary) config.inside();
-    return run(config.denied === name ? null : {});
+    if (config.denied === name || held.has(name)) return run(null);
+    held.add(name);
+    try { return await run({}); } finally { held.delete(name); }
   } } });
   const storage = {
     getItem: (name: string) => data.get(name) ?? null,
