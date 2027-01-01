@@ -15,6 +15,8 @@ async function request(path: string, method: string, body?: object, expected?: s
       ...(expected && { 'X-Expected-Auth-User': expected }) },
     body: JSON.stringify(body),
   });
+  // A 202 may clear the cookie before its pending response body arrives.
+  if (method === 'DELETE' && response.ok) return response.status;
   const data = response.status === 204 ? undefined : await response.json().catch(() => undefined);
   if (!response.ok) throw new AccountError(response.status === 401 ? 'sessionEnded' : data?.error ?? 'unavailable');
   return data;
@@ -99,9 +101,9 @@ class CookieAccount {
     this.replace();
   }
   async signOut(revision: number) {
-    await this.game('session', 'DELETE', revision);
+    const status = await this.game('session', 'DELETE', revision);
     this.replace();
-    return true;
+    return status === 204;
   }
 }
 

@@ -23,3 +23,11 @@ The failure attachment SHALL retain the count of observed main-frame navigations
 
 - **WHEN** the same stylesheet fails on entry and reload and later console noise evicts the request starts
 - **THEN** both failures retain distinct start boundaries without recording query strings or response content.
+
+### Requirement: Recover when the main module cannot run
+
+A built Dungeon document SHALL offer a manual reload when its root module fails to load, without reading, rewriting or clearing the save. It SHALL leave unrelated resource errors and ordinary app recovery to their owners.
+
+#### Scenario: Entry script fails during a saved reload
+- **WHEN** the document finishes loading and its root module emits an error
+- **THEN** the shell replaces Loading with an alert and keyboard or touch reload control, and a successful user-requested reload resumes the original checkpoint
