@@ -24,7 +24,10 @@ export function runEncounterLabel(run: RunState): string {
 }
 
 /** Mount once per flow, dispose before replacement. Caller owns the sole modal instance. */
-export function mountRunItems(root: HTMLElement, session: RunItemSession, dialogs: BattleDialogs, featEntry?: ShortRunFeatEntryPort) {
+export function mountRunItems(root: HTMLElement, session: Pick<RunItemSession, 'context' | 'snapshot' | 'boundary' | 'onChange' | 'status'> & {
+  dispatch(command: ItemCommand): unknown;
+  describeProgression?(hero: HeroId): string;
+}, dialogs: BattleDialogs, featEntry?: ShortRunFeatEntryPort) {
   const abort = new AbortController();
   let renderAbort = new AbortController();
   dialogs.element.classList.add('run-item-dialog');
@@ -89,7 +92,7 @@ export function mountRunItems(root: HTMLElement, session: RunItemSession, dialog
       }).join('');
       const displayedHp = activeBattle ? activeBattle.units.find(u => u.side === 'player' && u.defId === hero.heroId)?.hp ?? 0 : hero.hp;
       const pending = feats?.offers.find(offer => offer.heroId === hero.heroId)?.remaining;
-      party.append(element('p', `${heroLabel(hero.heroId)}: ${displayedHp}/${stats.maxHp} HP · ${progressionLabel(hero)}${displayedHp === 0 ? ' · Defeated' : ''} · Accuracy ${stats.accuracy} · Armor class ${stats.armorClass}${equipment}${pending ? ` · ${pendingFeatLabel(pending)}` : ''}`));
+      party.append(element('p', `${heroLabel(hero.heroId)}: ${displayedHp}/${stats.maxHp} HP · ${session.describeProgression?.(hero.heroId) ?? progressionLabel(hero)}${displayedHp === 0 ? ' · Defeated' : ''} · Accuracy ${stats.accuracy} · Armor class ${stats.armorClass}${equipment}${pending ? ` · ${pendingFeatLabel(pending)}` : ''}`));
     }
     const sections = [party];
     if (items.offer) {
