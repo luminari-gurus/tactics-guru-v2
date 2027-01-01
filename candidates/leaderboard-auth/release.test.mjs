@@ -45,12 +45,17 @@ test('only exact staging origin reaches the combined Worker and offline Brevo ad
   assert.equal(await failed.text(), '');
   assert.equal(attempts, 1);
   await mf.setOptions(options);
+  // Failed delivery also used a slot. Rejection must leave the last valid proof usable.
+  for (let i = 0; i < 3; i++) assert.equal((await post(issue, { email, callbackURL })).status, 200);
   const sent = await post(issue, { email, callbackURL });
   assert.equal(sent.status, 200);
   const binding = sent.headers.get('set-cookie');
   assert.match(binding, /Secure; HttpOnly; SameSite=Strict; Max-Age=300/);
-  assert.equal(messages.length, 1);
-  const [{ url, method, key, message }] = messages;
+  const limited = await post(issue, { email, callbackURL });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.has('set-cookie'), false);
+  assert.equal(messages.length, 4);
+  const { url, method, key, message } = messages.at(-1);
   assert.equal(url, 'https://api.brevo.com/v3/smtp/email');
   assert.equal(method, 'POST');
   assert.equal(key, 'fictional');

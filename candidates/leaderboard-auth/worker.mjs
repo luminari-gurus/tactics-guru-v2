@@ -6,6 +6,7 @@ import { finishLogout, logoutJob, recoverLogouts } from './logout.mjs';
 import standings from '../leaderboard-d1/worker.mjs';
 import jobs from '../leaderboard-d1/jobs.mjs';
 import { confirm, confirmPath, deliver, issued } from './brevo.mjs';
+import { reserveIssue } from './issuanceLimit.mjs';
 import { health, release } from './release.mjs';
 const base = '/api/auth';
 const issue = base + '/sign-in/magic-link';
@@ -79,6 +80,13 @@ export const cookieWorker = ({ admissions = 'closed', generate } = {}) => ({
       const input = await request.clone().json().catch(() => null);
       if (typeof input?.email !== 'string' || (!deployed && !input.email.endsWith('@example.invalid')) ||
           input.callbackURL !== callback || Object.keys(input).length !== 2) return deny(400);
+      if (deployed) {
+        if (input.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) return deny(400);
+        try {
+          if (!await reserveIssue(env, input.email, request.headers.get('CF-Connecting-IP')))
+            return new Response(null, { status: 429, headers: { 'Retry-After': '60', 'Cache-Control': 'no-store' } });
+        } catch { return deny(503); }
+      }
     }
     let sent;
     const auth = betterAuth({

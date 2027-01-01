@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+export { callbackURL as releaseCallback } from './localFixture.mjs';
 
 export function staging(options, origin) {
   const messages = [];

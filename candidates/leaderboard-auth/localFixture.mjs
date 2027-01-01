@@ -14,6 +14,7 @@ function bundle(input) {
 }
 const defaultScript = bundle({ entryPoints: ['worker.mjs'] });
 const origin = 'https://game.invalid';
+export const callbackURL = origin + '/?account=verify';
 const base = origin + '/api/auth/';
 
 export async function localWorker(t, { entry, d1Persist } = {}) {

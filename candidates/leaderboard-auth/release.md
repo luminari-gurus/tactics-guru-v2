@@ -32,6 +32,17 @@ inside the JSON headers object. It cannot deliver mail. Accept only a 201
 with messageId. No automatic replay on timeout, redirect, provider throttling
 or ambiguous acknowledgement. A user can explicitly request a new code.
 
+Before creating a token, release requests reserve one attempt in AUTH_DB.
+The rolling 60-second limits are five per lowercased address, ten per
+CF-Connecting-IP when available, and sixty per installation. Confirm trusted
+IP forwarding in staging. The address and installation limits still apply
+without an IP. These are initial operational limits, not capacity estimates.
+An atomic conditional insert uses the pinned Better Auth verification table,
+its identifier index and ISO expiry format. The separate tg-mail-attempt-v1
+namespace stores keyed tags only. Expired reservations are removed on the
+next request. Failed delivery consumes a slot. A full budget returns 429
+without changing the browser proof. Storage errors fail closed with 503.
+
 Brevo documents [individualized links](https://help.brevo.com/hc/en-us/articles/37114679474706-About-email-tracking-pixels-and-the-CNIL-recommendation-in-Brevo).
 The send API documents no per-message click opt-out. Do not rely on link
 integrity or change account-wide settings. The only URL in textContent is
@@ -49,7 +60,7 @@ Before live delivery verify the sender, [Brevo preview retention](https://help.b
 real mailbox rendering and scanner behavior. No provider settings were changed.
 
 From this directory with the README tools run
-`"$MF_ROOT/node_modules/.bin/tsx" --test --test-concurrency=1 brevo.test.mjs release.test.mjs rankedJourney.test.mjs`.
+`"$MF_ROOT/node_modules/.bin/tsx" --test --test-concurrency=1 brevo.test.mjs issuanceLimit.test.mjs release.test.mjs rankedJourney.test.mjs`.
 Run `node --test confirmBrowser.test.mjs` with the README Chrome setup.
 The service and Brevo are intercepted locally. The browser harness checks
 the redirect location and navigates explicitly after receiving real cookies.

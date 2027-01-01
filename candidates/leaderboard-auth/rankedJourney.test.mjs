@@ -10,7 +10,7 @@ import { verifyProductionFeatFinish } from '../../src/server/leaderboard/product
 import { window } from '../../tests/helpers/rankedEarned.ts';
 import { publish } from '../leaderboard-d1/accountFixture.mjs';
 import { sevenReplay } from '../leaderboard-d1/sevenFixture.mjs';
-import { staging } from './releaseFixture.mjs';
+import { releaseCallback, staging } from './releaseFixture.mjs';
 import { localWorker } from './localFixture.mjs';
 
 const origin = 'https://game.invalid';
@@ -119,7 +119,7 @@ test('cookie-issued seven-board result survives a signed checkpoint restart and 
   assert.equal(logout.status, 200);
   await account(f, owner, path, 'GET', 401);
   const sent = await f.mf.dispatchFetch(origin + '/api/auth/sign-in/magic-link', {
-    method: 'POST', headers, body: JSON.stringify({ email, callbackURL }),
+    method: 'POST', headers, body: JSON.stringify({ email, callbackURL: releaseCallback }),
   });
   assert.equal(sent.status, 200);
   assert.equal(messages.length, 1);
