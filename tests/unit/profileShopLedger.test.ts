@@ -324,6 +324,10 @@ it('reserves the sixth slot after a lost craft reply and finishes the exact paid
     expect(await owner.step({...owner.spatialBoundary,destination:70})).toBe(false);
     expect(owner.explorationStatus).toContain('Reopen the workshop');
     expect(await other.dispatch({...dungeonBoundary(other.snapshot),type:'takeFromStash',gear:gear[5]})).toBe(false);
+    clock.mockReturnValue(30);
+    expect(await owner.step({...owner.spatialBoundary,destination:70})).toBe(false);
+    expect(owner.explorationStatus).toContain('Save recovery');
+    clock.mockReturnValue(25);
     expect((await owner.recoverCraft())?.ok).toBe(true);
     expect(await take(5)).toBe(false);
     expect(owner.snapshot.ownership.equipment).toHaveLength(6);

@@ -846,7 +846,9 @@ export class DungeonSession {
         const visit = this.profileVisit(source);
         const clear = visit && await visit.craft(source).then(order => !order, () => false);
         if (!clear || !this.profileVisit(source)) {
-          this.report('Reopen the workshop to check your paid order before moving or changing inventory.');
+          this.report(this.hasRankedShop
+            ? 'Reopen the workshop to check your paid order before moving or changing inventory.'
+            : 'Ranked workshop unavailable. Reconnect as the owner or open Save recovery to continue locally.');
           return false;
         }
       }
