@@ -14,12 +14,13 @@ async function read(text: string | null) {
   return state;
 }
 type State = Awaited<ReturnType<typeof read>>;
-async function fight(rest: State) {
+async function fight(rest: State, wait = false) {
   let state = await read(await journey.next(rest, { type: 'begin' }));
   assert(state.battle);
   const battle = new BattleSession(state.battle.catalog, state.battle.initial, state.battle.initial.seed, undefined, true);
   for (let i = 0; i < 150 && battle.phase !== 'ended'; i++) {
-    if (battle.phase === 'player') assert(battle.prepare(playerDecision(battle.state, battle.catalog)).ok);
+    if (battle.phase === 'player') assert(battle.prepare(wait
+      ? { type: 'endTurn', unitId: battle.active.id } : playerDecision(battle.state, battle.catalog)).ok);
     const step = battle.phase === 'enemy' ? battle.nextEnemy() : battle.confirm();
     assert(step);
     const command = battle.replay?.commands.at(-1); assert(command);
@@ -73,5 +74,17 @@ it('earns a real second reward, retains the pick through claim and reconstructs 
   expect(active.battle?.catalog.abilities).not.toHaveProperty('ability:second_wind');
   const finish = await fight(fighter);
   expect(finish.ended).toBe(true);
+  expect(finish.battle?.state.outcome).toBe('playerWin');
+  expect(finish.battle?.state.units.filter(u => u.side === 'player').map(u => u.hp)).toEqual([24,17,7]);
+  expect(finish.battle?.state.draughts).toEqual({ stock: 2, used: { fighter: 0, ranger: 0, mage: 0 } });
   expect(await journey.next(finish, { type: 'begin' })).toBeNull();
 }, 15000);
+
+it('restores an early defeat with no earned choices or second attempt', async () => {
+  const finish = await fight(await read(journey.fresh('defeat-short', 90)), true);
+  expect(finish.ended).toBe(true);
+  expect(finish.battle?.state.outcome).toBe('playerLoss');
+  expect(finish.battle?.state.units.filter(u => u.side === 'player').map(u => u.hp)).toEqual([0,0,0]);
+  expect(finish.ledgers.every(row => row.xp === 0 && row.picks.length === 0)).toBe(true);
+  expect(await journey.next(finish, { type: 'begin' })).toBeNull();
+});

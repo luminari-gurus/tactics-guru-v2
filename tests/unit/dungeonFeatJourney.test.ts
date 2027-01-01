@@ -1,4 +1,5 @@
 import { assert, expect, it } from 'vitest';
+import { BattleSession } from '../../src/app/BattleSession';
 import { dungeonFeatJourney as journey } from '../../src/domain/dungeonFeatJourney';
 import { canonical, hashJson } from '../../src/domain/contentIdentity';
 import { encodeDungeon } from '../../src/domain/dungeonSaveEnvelope';
@@ -49,6 +50,17 @@ it('replays the legal vault, settles once and carries only the confirmed skill i
   const next = await walk(chosen, 66, 86, 85);
   expect(next.battle?.catalog.abilities['ability:taunt']).toBeDefined();
   expect(next.battle?.catalog.abilities['ability:second_wind']).toBeUndefined();
+  assert(next.battle);
+  const live = new BattleSession(next.battle.catalog, next.battle.initial, next.battle.initial.seed, undefined, true);
+  if (live.phase === 'player') assert(live.prepare({ type: 'endTurn', unitId: live.active.id }).ok);
+  assert(live.phase === 'enemy' ? live.nextEnemy() : live.confirm());
+  const command = live.replay!.commands[0];
+  const nextBytes = await journey.next(next, { type: 'turn', command });
+  const continued = await read(nextBytes);
+  expect(continued.battle?.state).toEqual(live.state);
+  expect(continued.battle?.stats).toEqual({ ...chosen.view.stats,
+    movesTaken: chosen.view.stats!.movesTaken + 2, boundary: { battle: 1, command: 1 } });
+  expect((await read(nextBytes)).battle?.stats).toEqual(continued.battle?.stats);
 });
 it('refuses legacy records, non-contact, malformed commands, wrong version and noncanonical active bytes', async () => {
   const old = encodeDungeon(freshLocalDungeon(id, 73)); assert(old.ok);
