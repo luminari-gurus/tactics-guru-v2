@@ -183,3 +183,16 @@ it('leaves a delivered primary intact when the write acknowledgement is lost', a
   expect((await resume()).snapshot.crafts).toEqual([charm]);
   expect(data).toEqual(delivered);
 });
+
+it('keeps an interrupted order recoverable until the paid item is delivered before End Run', async () => {
+  const {owner,data,refused,read} = await setup(workshop(charm,true));
+  refused.add(DUNGEON_KEYS.primary);
+  expect(await owner.workshop()!.craft(charm)).toEqual({ok:false,reason:'pending'});
+  refused.clear();
+  const charged = new Map(data);
+  expect(await owner.endRun()).toBe('refused');
+  expect(data).toEqual(charged);
+  expect((await owner.recoverCraft())?.ok).toBe(true);
+  expect(await owner.endRun()).toBe('ended');
+  expect((await read()).dungeons[0].crafts).toEqual([charm]);
+});

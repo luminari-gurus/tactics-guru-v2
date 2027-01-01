@@ -502,7 +502,7 @@ export class DungeonSession {
     do { pending = this.pendingWrite; await pending; } while (this.pendingWrite !== pending);
   }
   private pendingWrite: Promise<unknown> = Promise.resolve();
-  private mutate<T>(task: () => T, failure: T, writes = true, {
+  private mutate<T>(task: () => T | Promise<T>, failure: T, writes = true, {
     finishAfterDispose = false, reportUnavailable = (message: string) => this.report(message),
     failureCode = 'save_write' as Failure, waitForPrimary = true,
   } = {}): Promise<T> {
@@ -514,11 +514,14 @@ export class DungeonSession {
           : 'Progress unsaved: exclusive save access unavailable. Open Save recovery to retry or export.');
         resolve(failure);
       };
-      const run = () => {
+      const run = async () => {
         if (this.disposed && !finishAfterDispose) { resolve(failure); return; }
         // A throwing task is a defect, not lock unavailability: settle here so the
         // serializer never misreports it, and let the caller see an encounter failure.
-        try { resolve(task()); } catch (error) {
+        try {
+          const result = task();
+          resolve(result instanceof Promise ? await result : result);
+        } catch (error) {
           if (error instanceof EncounterStartError) { reject(error); return; }
           this.report('Progress may be unsaved: an unexpected error occurred. Open Save recovery to review or export.');
           resolve(failure);
@@ -572,7 +575,7 @@ export class DungeonSession {
     // Startup can opt into play with no storage or writer lock. A save recovery
     // attempt sets an expected boundary, so it must still use the durable path.
     const localOnly = this.unsaved && this.expectedPrimary === undefined;
-    return this.mutate<'ended' | 'refused' | 'uncertain'>(() => {
+    return this.mutate<'ended' | 'refused' | 'uncertain'>(async () => {
       if (signal?.aborted || this.ended || this.disposed || !this.started || this.current.id !== id || this.current.phase === 'defeat') return 'refused';
       const storage = localOnly ? null : this.storage;
       const ranked = localOnly ? undefined : this.ranked;
@@ -589,6 +592,18 @@ export class DungeonSession {
         if (checkOnly) {
           this.report('No End Run receipt was found. Review saved progress or retry.');
           return 'refused';
+        }
+        // Check the account under the dungeon writer lock, in the same order as payment.
+        // The end receipt closes the run and only delivered gear can reach the stash.
+        const source = this.current;
+        const store = !localOnly && source.workshops && !source.profileStash && this.materialAccount?.();
+        if (store && store.source !== 'profile') {
+          const loaded = await store.load().catch(() => null);
+          if (this.disposed || signal?.aborted || this.current !== source) return 'refused';
+          if (!loaded?.ok || this.materialAccount?.() !== store || pendingOrder(source, loaded.inventory)) {
+            this.report('Check for a paid workshop item before ending this run. Continue the dungeon or reopen the workshop.');
+            return 'refused';
+          }
         }
         if (ranked && !ranked.canEnd(this.current)) {
           this.report('End Run refused: the ranked attempt already finished or could not be checked. Review saved progress.');

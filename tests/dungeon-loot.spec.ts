@@ -476,6 +476,13 @@ test('workshop: reopening retries a failed delivery without another order', asyn
   const paid=await balance();
   expect(JSON.parse(paid!).inventory.materials).toEqual([]);
   await dialog.getByRole('button',{name:'Close'}).click();
+  // Ending now would discard the paid charm before the stash can see it.
+  await page.getByRole('button',{name:'End Run',exact:true}).click();
+  await page.getByRole('dialog',{name:'End Run?'}).getByRole('button',{name:'End Run',exact:true}).click();
+  const refused = page.getByRole('dialog',{name:'Could not end dungeon'});
+  await expect(refused).toContainText('paid workshop item');
+  await refused.getByRole('button',{name:'Close'}).click();
+  expect(await balance()).toBe(paid);
   await launch.click();
   await expect(dialog).toContainText('Recovered your paid order');
   expect(await balance()).toBe(paid);
