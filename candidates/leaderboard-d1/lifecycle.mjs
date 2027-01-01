@@ -74,10 +74,10 @@ export async function retireAttempt(db, { trustedPlayerId }, runId, status, sess
 
 // Project only the deletion effects represented in the local read tables.
 // Guard dependent writes before marking the profile so repeats are read-only.
-export async function deleteProfile(db, { trustedPlayerId }, now = Date.now(), session) {
+export async function deleteProfile(db, { trustedPlayerId }, now = Date.now(), session, logout) {
   const check = sessionGuard(session);
   const active = 'SELECT id FROM player_profiles WHERE id = ? AND deleted_at IS NULL' + check.sql;
-  const [, , , profile] = await db.batch([
+  const results = await db.batch([
     db.prepare(`UPDATE ranked_attempts SET run_alias = NULL,
         status = CASE WHEN status = 'open' THEN 'abandoned' ELSE status END
       WHERE player_id IN (${active})`).bind(trustedPlayerId, ...check.args),
@@ -87,8 +87,9 @@ export async function deleteProfile(db, { trustedPlayerId }, now = Date.now(), s
       )`).bind(trustedPlayerId, ...check.args),
     db.prepare(`UPDATE player_profiles SET alias = NULL, deleted_at = ?
       WHERE id = ? AND deleted_at IS NULL${check.sql}`).bind(now, trustedPlayerId, ...check.args),
+    ...(logout ? [logout] : []),
     lookup(db, trustedPlayerId),
   ]);
-  const row = profile.results[0];
+  const row = results.at(-1).results[0];
   return row && row.deleted_at !== null ? { deletedAt: row.deleted_at } : undefined;
 }

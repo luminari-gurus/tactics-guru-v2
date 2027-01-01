@@ -2,6 +2,7 @@ import { betterAuth } from 'better-auth';
 import { magicLink } from 'better-auth/plugins/magic-link';
 import { accountRoutes } from '../leaderboard-d1/accountWorker.mjs';
 import { revoke, validSession } from '../leaderboard-d1/identity.mjs';
+import { finishLogout, logoutJob, recoverLogouts } from './logout.mjs';
 import standings from '../leaderboard-d1/worker.mjs';
 
 const origin = 'https://game.invalid';
@@ -27,13 +28,21 @@ async function gameSession(auth, headers) {
 }
 
 // Local candidate only. Enrollment stays closed.
-export default {
+function enabled(env) {
+  return env.LOCAL_ACCOUNTS === true && env.DB && env.AUTH_DB && env.MAIL_SINK && env.FIXTURE_SECRET;
+}
+
+// Only the offline journey constructs an issuing handler. No request or binding selects it.
+export const cookieWorker = ({ admissions = 'closed', generate } = {}) => ({
+  async scheduled(_event, env) {
+    if (enabled(env)) await recoverLogouts(env);
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
     const game = path.startsWith(accounts);
     if (!game && !path.startsWith(base + '/')) return standings.fetch(request, env);
-    if (env.LOCAL_ACCOUNTS !== true || !env.DB || !env.AUTH_DB || !env.MAIL_SINK || !env.FIXTURE_SECRET) return deny(404);
+    if (!enabled(env)) return deny(404);
     if (!game && !routes.has(path)) return deny(404);
     if (url.origin !== origin || (!game && request.method !== routes.get(path))) return deny(403);
     const from = request.headers.get('Origin');
@@ -63,27 +72,37 @@ export default {
         },
       })],
     });
-    if (game) {
-      const handler = accountRoutes(req => gameSession(auth, req.headers), 'Cookie');
-      const response = await handler.fetch(request, { ...env, ORIGINS: [origin] });
-      if (request.method !== 'DELETE' || response.status !== 204) return response;
-      // Commit game revocation or deletion first. A lost auth response cannot restore access.
-      const logout = await auth.api.signOut({ headers: request.headers, asResponse: true });
-      const headers = new Headers(response.headers);
-      for (const cookie of logout.headers.getSetCookie()) headers.append('Set-Cookie', cookie);
-      return new Response(null, { status: 204, headers });
-    }
-    if (path === base + '/sign-out') {
-      const session = await gameSession(auth, request.headers);
-      if (session) await revoke(env.DB, session);
+    if (game || path === base + '/sign-out') {
+      // Resolve once. The write and its cleanup must address the same session.
+      let current;
+      const resolve = () => current ??= gameSession(auth, request.headers);
+      const signOut = () => auth.api.signOut({ headers: request.headers, asResponse: true });
+      if (game) {
+        const handler = accountRoutes(resolve, 'Cookie', { logoutJob, admissions, generate });
+        const response = await handler.fetch(request, { ...env, ORIGINS: [origin] });
+        if (request.method !== 'DELETE' || response.status !== 204) return response;
+        return finishLogout(env, await resolve(), signOut, response);
+      }
+      const session = await resolve();
+      if (!session) return deny(401);
+      try {
+        await revoke(env.DB, session, logoutJob(env.DB, session));
+      } catch {
+        return deny(500);
+      }
+      return finishLogout(env, session, signOut);
     }
     if (path === base + '/get-session') {
       const value = await auth.api.getSession({ headers: request.headers });
-      return Response.json(value && {
+      const pending = value && await env.DB.prepare('SELECT 1 FROM provider_logout_jobs WHERE session_id = ?')
+        .bind(value.session.id).first();
+      return Response.json(pending ? null : value && {
         user: { id: value.user.id, emailVerified: value.user.emailVerified },
         expiresAt: value.session.expiresAt,
       }, { headers: { 'Cache-Control': 'no-store' } });
     }
     return auth.handler(request);
   },
-};
+});
+
+export default cookieWorker();
