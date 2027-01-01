@@ -136,8 +136,6 @@ export class DungeonSession {
     return [this.boundaryError, message, this.ranked?.status, this.history?.status].filter(Boolean).join('. ');
   }
   onChange: (() => void) | null = null;
-  // A provider switch can hide the paid ledger while this session still owes an item.
-  private localDelivery?: { id: string; index: number };
   private materialAccount: (() => AccountStorage | null) | null = null;
   /** Where collected crafting materials go. `resolve` must return the same storage while the player stays signed out,
    * and null otherwise. Without it, new dungeons hold no materials. */
@@ -214,8 +212,6 @@ export class DungeonSession {
             order = { state: next.state, recipe, recovered: !!paid };
             return charged;
           });
-          if (order && (write.ok || write.reason === 'uncertain'))
-            this.localDelivery = { id: source.id, index: source.crafts?.length ?? 0 };
           if (!write.ok) return resolve(refused(write.reason));
           if (!order) {
             if (!requested && reason === 'capacity' && current()) this.report('Paid workshop delivery pending. Free space in your pack and reopen the workshop.');
@@ -563,13 +559,12 @@ export class DungeonSession {
         // Check the account under the dungeon writer lock, in the same order as payment.
         // The end receipt closes the run and only delivered gear can reach the stash.
         const source = this.current;
-        const store = !localOnly && source.workshops && !source.profileStash && this.materialAccount?.();
-        if (this.localDelivery?.id === id && (source.crafts?.length ?? 0) <= this.localDelivery.index &&
-            (!store || store.source === 'profile')) {
-          this.report('Return to the original account and collect the paid workshop item before ending this run.');
-          return 'refused';
-        }
-        if (store && store.source !== 'profile') {
+        if (!localOnly && source.workshops && !source.profileStash) {
+          const store = this.materialAccount?.();
+          if (!store || store.source === 'profile') {
+            this.report('End Run needs the local workshop ledger. Return signed out on this device and continue the dungeon to check for paid items.');
+            return 'refused';
+          }
           const loaded = await store.load().catch(() => null);
           if (this.disposed || signal?.aborted || this.current !== source) return 'refused';
           if (!loaded?.ok || this.materialAccount?.() !== store || pendingOrder(source, loaded.inventory)) {
