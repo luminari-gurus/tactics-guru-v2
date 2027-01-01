@@ -82,16 +82,12 @@ remain on the device. No game inventory sync or ranked play is enabled here.
 
 ## Packaging handoff
 
-The existing CD entry is the public D1 Worker. It does not package this
-composition. For a separate dry run, include this directory and its isolated
-package and lock in change detection, install here, and bundle worker.mjs
-using the [test options](localFixture.mjs) with ESM, workerd conditions,
-nodejs_compat and external node builtins. Include the account and public
-Worker graphs under ../leaderboard-d1 and their transitive src/domain,
-content, server, geometry and map inputs. Track both migration sets. Audit
-the actual dependency graph, including Better Auth's dynamic imports, before
-selecting a deployment entry. The local esbuild measurement is not a
-Wrangler or hosted qualification. Queue processing remains separate.
+The [D1 dry run](../../scripts/d1-cd/README.md) packages the [combined
+Worker](worker.mjs) with Better Auth, cookie account routes and public
+standings. It checks closed routes and records hashes of the auth lock,
+the compiled Better Auth schema and all nine game SQL migrations. It
+applies no schema and delivery remains disabled. The [opt-in browser
+entry](browser.ts) and queue processing remain separate from this package.
 
 ## Hosting and client decision
 
