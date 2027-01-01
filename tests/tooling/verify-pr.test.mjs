@@ -37,7 +37,7 @@ test('PR validation bundles before the units and runs every check before the bro
   assert.deepEqual(stages.find(([id]) => id === 'journeys')[1], ['test', '--', '--reporter=line,json']);
 });
 
-test('PR units select each normal file once and serialize only the long replays', async () => {
+test('PR units select each normal file once and bound Dungeon and ranked replay concurrency', async () => {
   async function inventory(config) {
     const context = await createVitest('test', { config, watch: false });
     try {
@@ -56,11 +56,14 @@ test('PR units select each normal file once and serialize only the long replays'
   assert.deepEqual(files(pr), files(normal));
   assert.equal(new Set(files(pr)).size, pr.length);
   assert.deepEqual(files(pr.filter(row => row.group === 1)).map(file => basename(file)), [
+    'dungeon.test.ts', 'localDungeonFeatParty.test.ts',
+  ]);
+  assert.deepEqual(files(pr.filter(row => row.group === 2)).map(file => basename(file)), [
     'rankedDrivingBash.test.ts', 'rankedDungeonFeatPicker.test.ts',
     'rankedProductionEarned.test.ts', 'rankedProductionFinish.test.ts',
   ]);
   for (const row of pr) {
-    assert.equal(row.workers, [4, 1][row.group], row.file);
+    assert.equal(row.workers, [4, 2, 1][row.group], row.file);
     assert.equal(row.timeout, 5_000, row.file);
   }
 });

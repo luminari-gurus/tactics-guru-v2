@@ -83,8 +83,10 @@ for (const base of ['/', '/tactics/']) {
     if (!script) throw new Error('Missing route preloader');
     const preloads = (pathname: string, search = '') => {
       const links: { href: string; rel: string; as?: string }[] = [];
+      const listeners: string[] = [];
       runInNewContext(script, { location: { pathname, search }, URLSearchParams,
-        document: { createElement: () => ({}), head: { appendChild: (link: typeof links[number]) => links.push(link) } } });
+        document: { addEventListener: (type: string) => listeners.push(type), createElement: () => ({}), head: { appendChild: (link: typeof links[number]) => links.push(link) } } });
+      expect(listeners).toEqual(pathname === base + 'dungeon' || search === '?game=dungeon' ? ['error','load'] : []);
       return links;
     };
     expect(preloads(base)).toEqual([]);

@@ -26,7 +26,7 @@ with Node compatibility. The [test](auth.test.mjs) supplies an explicit ESM
 module because Miniflare's automatic scanner rejects a dynamic import in the
 bundle. It runs the library's migrations on disposable AUTH_DB and passes that
 binding directly to Better Auth. The existing public standings handler uses a
-separate DB with reads closed. Apply game migrations 0001 through 0009
+separate DB with reads closed. Apply game migrations 0001 through 0011
 to that disposable DB. Better Auth generates native UUIDs for its own IDs.
 
 [Magic links](https://better-auth.com/docs/plugins/magic-link) go only to an
@@ -38,7 +38,7 @@ user, sign-out with replay of the old cookie, and independent session and link
 expiry using shortened test lifetimes. Removing the sink disables auth routes.
 The test passes cookies explicitly. It does not prove browser behavior,
 hosted D1 concurrency, delivery, link-scanner behavior, production throttling,
-Wrangler packaging or recovery. The local session read returns a limited
+Wrangler packaging or hosted recovery. The local session read returns a limited
 projection. Private game requests independently read the cookie session on
 the server, require verified email and matching session owner, and check
 expiry. The local issuer label `https://game.invalid/auth/v1` namespaces the
@@ -48,12 +48,52 @@ Account 401 responses use `Cookie` as a local challenge to identify the
 session transport. The fixture does not accept an Authorization header as
 proof of identity. The separate provider Worker retains its Bearer challenge.
 
-Both sign-out paths record game revocation before clearing the Better Auth
-session. Profile deletion commits the game tombstone and signs out the
-current session. Other sessions and subsequent logins cannot recreate the
-profile. The auth user remains, as provider identity and game profile have
-separate lifecycles. The two DB writes are not atomic. Test recovery from
-partial failures before staging.
+## Logout and recovery
+
+DELETE account/session and POST /api/auth/sign-out revoke the current game
+session. DELETE account/profile commits the game tombstone. New sessions
+cannot recreate that profile. The provider user and other sessions remain
+separate. Each game write includes one [cleanup job](../leaderboard-d1/0010-provider-logout.sql)
+in the same game D1 batch. An enqueue failure rolls back the write. Retain the
+existing revocation and deletion records after cleanup.
+
+The local binding serves one issuer. The key is the verified Better Auth
+session row UUID. Never copy the cookie, session token or email to the queue.
+A browser may discard a cookie before the provider row disappears. It may
+also lose the response entirely.
+
+| Response | Meaning |
+| --- | --- |
+| 204 on either game DELETE or 200 on direct sign-out | The provider returned success, the session row was absent and the cleanup acknowledgement succeeded. |
+| 202 with `{"providerLogout":"pending"}` | Game access has ended. Provider completion is unconfirmed. The client can clear local state immediately. |
+| No response | Outcome unknown to the client. Recheck the session. A committed job needs no client retry. |
+
+Pending logout hides the session from get-session. Replaying an old cookie
+still encounters the game revocation or deleted profile. A scheduled event
+drains up to 16 jobs, deletes each specific provider session and checks absence
+before acknowledging. A missing row is safe after a lost acknowledgement.
+Failures remain queued with an increased attempt count and fail the invocation.
+Monitor pending count, attempts and failed invocations. No HTTP cleanup endpoint
+or live schedule is enabled.
+
+The [fault tests](logout.test.mjs) use disposable triggers on both databases.
+The [browser check](browser.test.mjs) verifies cookie removal while a provider
+row remains and then runs recovery without the cookie. The retry SQL relies
+on the pinned schema, no session cache and no external logout hooks. Requalify
+these assumptions with every provider or storage change.
+
+### Separate hosted qualification before staging
+
+Use an approved isolated Worker with fictional users, separate disposable
+bindings, a sink and outbound restrictions. Verify the packaged Worker, both
+migration sets and the actual scheduled trigger. Exercise all three routes
+with denied provider writes, interrupted responses and lost acknowledgements.
+Check rollback on game failure, stale-tab refusal, surviving independent
+sessions, repeated delivery and tombstones after a new login. Prove recovery
+after a Worker restart with no browser, measure backlog drain across multiple
+batches, and confirm alarms fire on persistent failure. Record the Worker
+revision, schema versions and anonymized counts before any staging decision.
+Local workerd evidence leaves this gate open.
 
 ## Private browser entry
 
@@ -85,7 +125,7 @@ remain on the device. No game inventory sync or ranked play is enabled here.
 The [D1 dry run](../../scripts/d1-cd/README.md) packages the [combined
 Worker](worker.mjs) with Better Auth, cookie account routes and public
 standings. It checks closed routes and records hashes of the auth lock,
-the compiled Better Auth schema and all nine game SQL migrations. It
+the compiled Better Auth schema and all eleven game SQL migrations. It
 applies no schema and delivery remains disabled. The [opt-in browser
 entry](browser.ts) and queue processing remain separate from this package.
 
@@ -120,5 +160,51 @@ Start with empty auth and game stores, fresh identities, aliases, profiles
 and inventory. Do not import or match prior accounts, inventory, scores or
 in-flight runs. Keep the old backend as a read-only rollback backup. Keep
 the production Pages origin and leave unrelated browser saves and guest
-inventory intact. This change performs no cutover. Account inventory and
-new-run rewards still require separate D1 implementation and verification.
+inventory intact. This change performs no cutover. The inventory API below
+does not synchronize guest saves or grant gameplay rewards.
+
+## Offline ranked journey
+
+From this directory with the auth dependencies above and the
+[D1 test tools](../leaderboard-d1/README.md) in MF_ROOT (including tsx 4.23.15), run
+
+```sh
+"$MF_ROOT/node_modules/.bin/tsx" --test rankedJourney.test.mjs
+```
+
+Only this test constructs an issuing cookie Worker, fixes the recording seed,
+publishes the seven-choice board locally and attaches the existing jobs queue.
+The default export keeps enrollment closed. The test passes the requesting
+client's cookie explicitly through Miniflare. A separate disposable installation
+uses the same fictional address. Its cookie and stale owner cannot select the
+fresh profile. Neither installation reads browser storage or a legacy database.
+
+The [recording](../leaderboard-d1/sevenFixture.mjs) earns four choices, reloads
+in combat and continues to defeat. After a missed send, a manual delivery
+commits a signed checkpoint but cannot enqueue its successor. A new Miniflare
+instance reopens both D1 databases with the same fixture keys. Retrying the
+finish drives a local queue consumer. Polling, duplicate delivery and relogin
+leave one issuing player's result matching Node and one public standing.
+
+**Inventory remains a separate cutover gate.** The seven-choice Node verifier
+returns a score and state hash. Finish completion does not grant an item.
+Private v6 instead commits a workshop debit and gear with an accepted command
+prefix in the [SQLite ledger](../../src/server/leaderboard/profileShopLedger.ts).
+D1 still needs private exchange verification, atomic journal updates and
+finish reconciliation. No v6 publication or new finish reward is implied.
+
+## Owned inventory on disposable D1
+
+With the same tools, run `"$MF_ROOT/node_modules/.bin/tsx" --test inventory.test.mjs`.
+The authenticated account handler supports GET and the versioned POST
+`spend` command at `/leaderboard/account/inventory`. The cookie selects the
+profile. The owner in the command is a precondition. Only a matching balance,
+live identity and unused operation can debit materials. A single D1 batch
+compares the original envelope, stamps a fresh write ID and inserts the
+receipt only for that write. A matching retry returns the current envelope
+without another debit. Deletion clears both rows and receipts.
+
+The test seeds the same fictional balance directly in SQLite and D1.
+New accounts start empty. Guest merge and resume commands remain unsupported,
+as do trusted credits and the private shop journal. No browser storage changes,
+hosted capacity tests, real email or deployment are part of this check.
