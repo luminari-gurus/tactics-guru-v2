@@ -1,4 +1,4 @@
-import { assert, expect, it } from 'vitest';
+import { assert, beforeAll, describe, expect, it } from 'vitest';
 import { classFeatCandidates } from '../../src/content/classFeatCandidates';
 import { playerFeatPins as pins, rankedOfferIds } from '../../src/domain/rankedDungeonProductionFeats';
 import { combatStats } from '../../src/domain/effects';
@@ -74,46 +74,53 @@ it('keeps dormant recordings and saves outside player admission', () => {
   expect(replayProductionFeats(recording([...route.slice(0, -4), unavailable]), issued, 3)).toBeNull();
 });
 
-it.each(rankedOfferIds)('offers, saves, reopens and verifies the next encounter with %s', candidateId => {
+describe.each(rankedOfferIds)('%s', candidateId => {
   const { heroId, tier } = classFeatCandidates.find(row => row.id === candidateId)!;
   // Walk from the first loot pickup to the elite, or from the ninth victory
   // to the third boss for Ranger's earned tier 4. No injected XP or grants.
   const prefix = tier === 2 ? [...route.slice(0, 2), route[5]] : route.slice(0, -4);
   const next = tier === 2 ? route[6] : route.at(-4)!;
-  assert('cells' in next && next.cells);
-  const earned = replayProductionFeats(recording(prefix), issued, 3);
-  assert(earned);
-  const { dungeon, party } = earned;
-  const offer = rankedOffers(party, dungeon.id, dungeon.revision).find(row => row.heroId === heroId);
-  expect(offer?.cards.map(card => card.id)).toContain(candidateId);
-  assert(offer && (offer.tier === 2 || offer.tier === 4));
-  const choice = { type: 'feat', heroId, candidateId, earnedTier: offer.tier } as const;
-  const chosen = reduceProductionFeats(party, choice);
-  const roster = chosen && productionRoster(dungeon, chosen, pins);
-  assert(roster);
-  const save = encodeDungeonWithState({ ...dungeon, party: roster });
-  assert(save.ok);
-  expect(decodeProductionWorld(save.text)).toBeNull();
-  const opened = decodeDungeon(save.text);
-  assert(opened.ok);
-  let state = opened.state;
-  const ledger = productionLedgers(state)!;
-  for (const cell of next.cells) {
-    const step = stepProductionWorld(state, ledger, cell, pins);
-    assert(step.ok);
-    state = step.state;
-  }
-  const source = productionBattle(state, ledger, pins);
-  assert(source);
-  if (candidateId === POINT_BLANK_SHOT.id) expect(ownsScopedPointBlankShot(source.catalog)).toBe(true);
-  else {
-    const pick = source.roster.find(row => row.heroId === heroId)?.selected.at(-1);
-    assert(pick?.kind === 'action');
-    expect(source.catalog.abilities[pick.profile.id]).toEqual(pick.profile);
-    expect(source.roster.find(row => row.heroId === heroId)?.learned).toContain(pick.profile.id);
-  }
-  const verified = replayProductionFeats(recording([...prefix, choice, next]), issued, 3);
-  expect(verified?.dungeon).toEqual(state);
+  let earned: NonNullable<ReturnType<typeof replayProductionFeats>>;
+  beforeAll(() => {
+    const result = replayProductionFeats(recording(prefix), issued, 3);
+    assert(result);
+    earned = result;
+  }, 5_000);
+
+  it('offers, saves, reopens and verifies the next encounter', () => {
+    assert('cells' in next && next.cells);
+    const { dungeon, party } = earned;
+    const offer = rankedOffers(party, dungeon.id, dungeon.revision).find(row => row.heroId === heroId);
+    expect(offer?.cards.map(card => card.id)).toContain(candidateId);
+    assert(offer && (offer.tier === 2 || offer.tier === 4));
+    const choice = { type: 'feat', heroId, candidateId, earnedTier: offer.tier } as const;
+    const chosen = reduceProductionFeats(party, choice);
+    const roster = chosen && productionRoster(dungeon, chosen, pins);
+    assert(roster);
+    const save = encodeDungeonWithState({ ...dungeon, party: roster });
+    assert(save.ok);
+    expect(decodeProductionWorld(save.text)).toBeNull();
+    const opened = decodeDungeon(save.text);
+    assert(opened.ok);
+    let state = opened.state;
+    const ledger = productionLedgers(state)!;
+    for (const cell of next.cells) {
+      const step = stepProductionWorld(state, ledger, cell, pins);
+      assert(step.ok);
+      state = step.state;
+    }
+    const source = productionBattle(state, ledger, pins);
+    assert(source);
+    if (candidateId === POINT_BLANK_SHOT.id) expect(ownsScopedPointBlankShot(source.catalog)).toBe(true);
+    else {
+      const pick = source.roster.find(row => row.heroId === heroId)?.selected.at(-1);
+      assert(pick?.kind === 'action');
+      expect(source.catalog.abilities[pick.profile.id]).toEqual(pick.profile);
+      expect(source.roster.find(row => row.heroId === heroId)?.learned).toContain(pick.profile.id);
+    }
+    const verified = replayProductionFeats(recording([...prefix, choice, next]), issued, 3);
+    expect(verified?.dungeon).toEqual(state);
+  }, 5_000);
 });
 
 it('counts deferred Ranger picks across tiers without exposing future cards or reusing a choice', () => {
