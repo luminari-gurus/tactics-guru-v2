@@ -1,5 +1,5 @@
 import { capturedOpening, readCapturedOpening } from '../domain/shopBalance';
-import { type RankedAccountAction } from '../domain/rankedShop';
+import { isAccountAction, type RankedAccountAction } from '../domain/rankedShop';
 import { rankedShopRuleset } from '../domain/rankedDungeonVersions';
 import { rankedInputLimits, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { utf8Bytes } from '../domain/dungeonSaveEnvelope';
@@ -50,8 +50,8 @@ function encodeHistory(admission: RankedDungeonAdmission, inputs: Iterable<Captu
       combat = undefined;
       if (!walk) groups.push({ type: 'walk', cells: walk = [] });
       walk.push(input.destination);
-    } else if (input.type === 'item' || input.type === 'feat' || input.type === 'trade' || input.type === 'gather') {
-      if ((input.type === 'trade' || input.type === 'gather') && !shopOpening) return { at: Date.now(), status: 'rejected', reason: 'invalidReplay' };
+    } else if (input.type === 'item' || input.type === 'feat' || isAccountAction(input)) {
+      if (isAccountAction(input) && !shopOpening) return { at: Date.now(), status: 'rejected', reason: 'invalidReplay' };
       walk = combat = undefined;
       groups.push(input);
     } else {

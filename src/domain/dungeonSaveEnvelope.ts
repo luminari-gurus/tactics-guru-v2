@@ -1,4 +1,5 @@
-import { rankedDungeonV5 } from './rankedDungeonVersions';
+import { WORKSHOPS } from '../content/recipes';
+import { rankedDungeonV5, rankedDungeonV6 } from './rankedDungeonVersions';
 import { HERO_PROGRESSION } from '../content/progression';
 import { dungeonIdentity, previousDungeonIdentity } from '../content/dungeon';
 import { previousItemCatalog } from '../content/items';
@@ -55,6 +56,8 @@ export const PROFILE_STASH_FORMAT = 25;
 const profileIdentity = hashJson({ base: dungeonGatheringSaveIdentity(undefined), ruleset: rankedDungeonV5,
   gearRarity: DUNGEON_GEAR_RARITY });
 
+const workshopIdentity = hashJson({ base: dungeonGatheringSaveIdentity(undefined), ruleset: rankedDungeonV6,
+  gearRarity: DUNGEON_GEAR_RARITY, workshops: WORKSHOPS });
 export function requiresFinalRewardSupport(state: DungeonState): boolean {
   return (state.phase === 'reward' && state.floors[state.depth - 1].completed >= 3) ||
     state.ownership.equipment.some(({ instanceId }) => /:reward:[23]:option:[01]$/.test(instanceId));
@@ -85,7 +88,7 @@ export function encodeDungeonWithState(input: unknown): { ok: true; text: string
     : state.stats ? (hasWallSight(state) ? WALL_SIGHT_STATS_SAVE_FORMAT : STATS_DUNGEON_SAVE_FORMAT)
     : hasWallSight(state) ? (draughts ? WALL_SIGHT_DRAUGHT_SAVE_FORMAT : WALL_SIGHT_DUNGEON_SAVE_FORMAT)
     : draughts ? DRAUGHT_DUNGEON_SAVE_FORMAT : DUNGEON_SAVE_FORMAT;
-  const identity = state.profileStash ? profileIdentity : rules ? localRulesIdentity(rules, state)
+  const identity = state.profileStash === rankedDungeonV6.id ? workshopIdentity : state.profileStash ? profileIdentity : rules ? localRulesIdentity(rules, state)
     : state.gathering ? dungeonGatheringSaveIdentity(state.victoryRecovery)
     : state.materialLoot ? materialLootIdentities[state.victoryRecovery ?? NO_RECOVERY]
     : state.victoryRecovery ? recoveryIdentities[state.victoryRecovery]
@@ -148,10 +151,11 @@ export function decodeDungeon(text: string): DungeonResult {
     if (!hasShape(input, ['kind','format','identity','payload','digest'])) return { ok: false, reason: 'invalidEnvelope' };
     if (input.format === PROFILE_STASH_FORMAT) {
       const { digest, ...body } = input;
-      if (input.kind !== 'tactics-guru:dungeon' || input.identity !== profileIdentity) return { ok: false, reason: 'incompatible' };
+      const board = input.identity === workshopIdentity ? rankedDungeonV6 : rankedDungeonV5;
+      if (input.kind !== 'tactics-guru:dungeon' || input.identity !== (board === rankedDungeonV6 ? workshopIdentity : profileIdentity)) return { ok: false, reason: 'incompatible' };
       if (digest !== hashJson(body)) return { ok: false, reason: 'digest' };
       const result = readDungeon(input.payload);
-      return result.ok && result.state.profileStash === rankedDungeonV5.id &&
+      return result.ok && result.state.profileStash === board.id &&
         (input.payload as DungeonState).stats?.version === 2 ? result : { ok: false, reason: 'invalidState' };
     }
     if (input.format === 23) return { ok: false, reason: 'incompatible' };

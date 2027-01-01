@@ -1,4 +1,5 @@
-import { rankedDungeonV5 } from './rankedDungeonVersions.ts';
+import { WORKSHOPS } from '../content/recipes.ts';
+import { profileRuleset, rankedDungeonV6 } from './rankedDungeonVersions.ts';
 import { GEAR_RARITY_VERSION } from '../content/gearRarity.ts';
 import type { ShopBalance, ProfileOpening } from './shopBalance';
 import type { DungeonState } from './dungeon';
@@ -28,11 +29,11 @@ export interface RankedDungeonRuleset {
 }
 
 /** The dungeon's rule flags are exactly those its ranked ruleset pins. */
-export function matchesRankedRuleset(state: Pick<DungeonState, 'encounterPolicy' | 'materialLoot' | 'gathering' | 'victoryRecovery' | 'gearRarity' | 'profileStash'>,
+export function matchesRankedRuleset(state: Pick<DungeonState, 'encounterPolicy' | 'materialLoot' | 'gathering' | 'victoryRecovery' | 'gearRarity' | 'profileStash' | 'workshops'>,
   ruleset: Omit<RankedDungeonRuleset, 'id'> & { id?: string }): boolean {
-  const profile = ruleset.id === rankedDungeonV5.id;
+  const profile = profileRuleset(ruleset.id);
   return state.victoryRecovery === undefined && state.gearRarity === (profile ? GEAR_RARITY_VERSION : undefined) &&
-    state.profileStash === (profile ? rankedDungeonV5.id : undefined) &&
+    state.profileStash === profile?.id && state.workshops === (profile === rankedDungeonV6 ? WORKSHOPS : undefined) &&
     state.encounterPolicy === ruleset.encounterPolicy && state.materialLoot === (ruleset.materialLoot ?? undefined) &&
     state.gathering === (ruleset.gathering ?? undefined);
 }

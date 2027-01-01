@@ -147,7 +147,7 @@ export class DungeonSession {
   get hasRankedShop() { return this.ranked?.hasShop === true && this.savesProgress && this.mode !== 'tutorial'; }
   private localVisit(eligible: (state: DungeonState) => boolean) {
     const storage = this.storage, serialize = this.serializeWrite, provider = this.materialAccount;
-    if (!storage || !serialize || this.ranked?.isActive || this.mode === 'tutorial' || !eligible(this.current)) return null;
+    if (!storage || !serialize || this.current.profileStash || this.ranked?.isActive || this.mode === 'tutorial' || !eligible(this.current)) return null;
     const account = provider?.(), visit = this.spatialBoundary;
     if (!account || account.source === 'profile') return null;
     const present = () => !this.disposed && this.started && this.savesProgress && !this.ranked?.isActive &&
