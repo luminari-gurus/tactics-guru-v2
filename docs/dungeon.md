@@ -86,7 +86,7 @@ On some floors of a new signed-out Dungeon, **W** marks a workshop. Stand on it 
 | Healing Draught | 2 | 1 | 70% for two draughts | One draught |
 | Warding Charm | 4 | 2 | 50% for a Rare charm | Common charm |
 
-Draughts and Common charms last for this run. A Rare charm you keep goes to the stash when the run ends. If delivery is interrupted, continue the same run before starting a new game or signing in. Continue or reopening the workshop checks your paid orders without charging again. Clear space first if your pack is full.
+Draughts and Common charms last for this run. A Rare charm you keep goes to the stash when the run ends. If delivery is interrupted, continue the same run before starting a new game or signing in. Continue or reopening the workshop checks your paid orders without charging again. Clear space first if your pack is full. End Run checks the local account for paid orders. If the account is unavailable or you have signed in, return signed out on this device to complete that check.
 
 ### Material shops
 
