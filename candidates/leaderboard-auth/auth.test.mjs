@@ -1,49 +1,14 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { getMigrations } from 'better-auth/db/migration';
+import { localWorker } from './localFixture.mjs';
 
-const tooling = createRequire(join(process.env.MF_ROOT, 'package.json'));
-const { Miniflare } = tooling('miniflare');
-const { buildSync } = tooling('esbuild');
-const script = buildSync({ entryPoints: ['worker.mjs'], format: 'esm', bundle: true, write: false,
-  platform: 'node', external: ['node:*'], conditions: ['workerd'] }).outputFiles[0].text;
 const origin = 'https://game.invalid';
 const callbackURL = origin + '/?account=verify';
 const base = origin + '/api/auth/';
 
 test('native D1 magic links and revocable same-origin sessions', async t => {
-  const mailbox = [], outbound = [];
-  const options = {
-    modules: [{ type: 'ESModule', path: 'local.mjs', contents: script }], cf: false, compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'],
-    d1Databases: { AUTH_DB: 'auth', DB: 'game' },
-    bindings: { FIXTURE_SECRET: randomBytes(48).toString('base64url') },
-    serviceBindings: { MAIL_SINK: async request => {
-      mailbox.push(await request.json());
-      return new Response(null, { status: 204 });
-    } },
-    outboundService: () => { outbound.push(true); return new Response(null, { status: 403 }); },
-  };
-  const mf = new Miniflare(options);
-  t.after(() => mf.dispose());
-  assert.equal((await mf.dispatchFetch(base + 'get-session')).status, 404);
-  assert.equal((await mf.dispatchFetch(origin + '/leaderboard/account/session')).status, 404);
-  options.bindings.LOCAL_ACCOUNTS = true;
-  await mf.setOptions(options);
-  const game = await mf.getD1Database('DB');
-  for (const migration of ['0001-standings', '0002-personal', '0003-alias', '0004-attempts',
-    '0005-issuance', '0006-finish', '0007-processing', '0008-sweep', '0009-accounts']) {
-    const sql = await readFile(new URL('../leaderboard-d1/' + migration + '.sql', import.meta.url), 'utf8');
-    await game.batch(sql.split(/;(?=\s*$)/m).filter(s => s.trim()).map(s => game.prepare(s)));
-  }
-  assert.equal((await mf.dispatchFetch(origin + '/leaderboard/standings')).status, 503);
-  const database = await mf.getD1Database('AUTH_DB');
-  const { runMigrations } = await getMigrations({ database, advanced: { database: { generateId: 'uuid' } } });
-  await runMigrations();
+  const { mf, game, database, mailbox, outbound, options } = await localWorker(t);
   async function account(cookie, path, method, expected, body, headers = {}) {
     const response = await mf.dispatchFetch(origin + '/leaderboard/account/' + path, {
       method, headers: { Origin: origin, 'Content-Type': 'application/json', ...cookie && { cookie }, ...headers },
@@ -126,6 +91,7 @@ test('native D1 magic links and revocable same-origin sessions', async t => {
   assert.equal((await session(second)).user.id, current.user.id);
   const other = await login(await issue(bob));
   assert.notEqual((await session(other)).user.id, current.user.id);
+  await account(other, 'profile', 'PATCH', 401, { alias: 'Wrong' }, { 'X-Expected-Auth-User': current.user.id });
   const bobPlayer = await account(other, 'session', 'POST', 200, undefined, { 'X-Player-Id': player.id });
   assert.notEqual(bobPlayer.id, player.id);
   assert.equal(bobPlayer.alias, null);

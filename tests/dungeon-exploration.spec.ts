@@ -261,7 +261,14 @@ test('live markers follow current sight across movement, art changes and reload'
    await walkDungeon(page, after.floors[0].position, isMobile ? 'touch' : 'keyboard');
   }
   await check(after, entering);
+  const position = after.floors[0].position;
+  await expect(accessibleMap).toHaveAccessibleName(new RegExp(
+   'Player row ' + (Math.floor(position / map.width) + 1) + ', column ' + (position % map.width + 1) + '\\.'));
+  const player = accessibleMap.locator('[data-player]');
+  await expect(player).toHaveAttribute('data-cell', String(position));
+  expect(await player.evaluate(cell => getComputedStyle(cell, '::before').backgroundImage)).toContain('data:image/svg');
   if (entering) await expectIdle();
+  await expect(page.locator('#dungeon-map-feedback')).toContainText('Player cell ' + position + ' ·');
   const previousSight = currentSight(before.floors[0].position, map);
   const nextSight = currentSight(after.floors[0].position, map);
   const remembered = previousSight.find(cell => !nextSight.includes(cell));

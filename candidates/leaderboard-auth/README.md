@@ -55,18 +55,39 @@ profile. The auth user remains, as provider identity and game profile have
 separate lifecycles. The two DB writes are not atomic. Test recovery from
 partial failures before staging.
 
+## Private browser entry
+
+[Browser entry](browser.ts) is separate from the normal game build. It mounts
+the existing sign-in and management controls only on the fictional HTTPS
+root with a `data-local-d1-accounts` container. The Worker opt-in is also
+required. Same-origin fetch lets the browser handle the secure cookie.
+No bearer, PKCE callback or persistent browser login is synthesized. A
+server-side comparison with the expected Better Auth user prevents a form
+left open during a cookie switch from writing to another account.
+
+With the repository Playwright installation and Chromium available, run
+`node --test browser.test.mjs` from this directory with MF_ROOT set as above.
+Optionally set PLAYWRIGHT_CHROMIUM_EXECUTABLE. The focused [browser fixture](browser.test.mjs)
+passes requests to local workerd, preserves Set-Cookie and follows the checked
+redirect destination explicitly because Playwright interception does not
+cover the next redirect hop. This exercises the controls and browser cookie
+jar, without testing hosted routing or a production menu build.
+
+The test commits a fictional guest merge to disposable Node SQLite before
+losing the reply. The existing GuestTransfer release path archives a pending
+reservation with its original provider, API, player and transfer ID under the
+device lock. It runs independently of sign-in and makes no import request.
+An already parked transfer, unrelated save and later unreserved inventory
+remain on the device. No game inventory sync or ranked play is enabled here.
+
 ## Packaging handoff
 
-The existing CD entry is the public D1 Worker. It does not package this
-composition. For a separate dry run, include this directory and its isolated
-package and lock in change detection, install here, and bundle worker.mjs
-using the [test options](auth.test.mjs) with ESM, workerd conditions,
-nodejs_compat and external node builtins. Include the account and public
-Worker graphs under ../leaderboard-d1 and their transitive src/domain,
-content, server, geometry and map inputs. Track both migration sets. Audit
-the actual dependency graph, including Better Auth's dynamic imports, before
-selecting a deployment entry. The local esbuild measurement is not a
-Wrangler or hosted qualification. Queue processing remains separate.
+The [D1 dry run](../../scripts/d1-cd/README.md) packages the [combined
+Worker](worker.mjs) with Better Auth, cookie account routes and public
+standings. It checks closed routes and records hashes of the auth lock,
+the compiled Better Auth schema and all nine game SQL migrations. It
+applies no schema and delivery remains disabled. The [opt-in browser
+entry](browser.ts) and queue processing remain separate from this package.
 
 ## Hosting and client decision
 
