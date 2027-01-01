@@ -5,8 +5,8 @@ import { decodeDungeon, encodeDungeon } from '../../src/domain/dungeonSaveEnvelo
 import { neighbors, poiCell } from '../../src/domain/exploration';
 import { MATERIAL_SHOP } from '../../src/domain/materialTrade';
 
-it('reserves stairs, encounters, caches, traps and gathering nodes without changing a floor', () => {
-  for (const layout of ['rooms-v1', 'arena-v1', 'sector-graph-v1'] as const) {
+it.each(['rooms-v1', 'arena-v1', 'sector-graph-v1'] as const)(
+  'reserves stairs, encounters, caches, traps and gathering nodes without changing a %s floor', layout => {
     for (let seed = 0; seed < 12; seed++) {
       const state = withMaterials(freshLocalDungeon('shop', seed, layout));
       const floor = currentFloor(state);
@@ -29,8 +29,7 @@ it('reserves stairs, encounters, caches, traps and gathering nodes without chang
       expect(shopLocation(currentFloor(repeat))).toBe(cell);
       expect(currentFloor(withMaterials(freshLocalDungeon('shop', seed, layout)))).toEqual(floor);
     }
-  }
-});
+  }, 5_000);
 
 it('binds the shop to a new local rule while preserving earlier saves', () => {
   const old = withMaterials(freshLocalDungeon('local', 44));

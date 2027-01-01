@@ -108,8 +108,9 @@ Radial actions that damage an ally show a friendly-fire dialog before committing
 **Settings → Sound controls** remembers music and battle sound effects
 separately. Both default to on. Choose **Play music** on the title screen to
 hear *A Map of Stars*. While exploring, interact with the map or use the music
-controls below it. Use **Retry sound** or **Retry music** if the browser blocks
-playback. See the [score](docs/battlefield-music.md) and
+controls below it. In combat, the score follows the battlefield. Use **Battle tools**
+or **More** to mute or play music. Use **Retry sound** or **Retry music** if the
+browser blocks playback. See the [score](docs/battlefield-music.md) and
 [exploration music](docs/dungeon-music.md).
 
 ### Pick up where you left off

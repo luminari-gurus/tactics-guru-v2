@@ -53,7 +53,7 @@ export function mountAudioPreferences(parent: HTMLElement, onMusicChange: () => 
     field.append(label, status);
   }
   const help = document.createElement('p');
-  help.textContent = 'Choose Play music on the title screen or interact with the dungeon map to start music.';
+  help.textContent = 'Choose Play music on the title screen. In the dungeon or a battle, interact with the board to start music.';
   field.append(help);
   parent.append(field);
 }
