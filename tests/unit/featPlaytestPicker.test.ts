@@ -1,3 +1,7 @@
+import { BattleSession } from '../../src/app/BattleSession';
+import { ownedAbilities } from '../../src/ui/battleActions';
+import { battleAbilityProgressionHints } from '../../src/ui/hud';
+import { ownsSpringAttackCatalog } from '../../src/domain/springAttackScope';
 import { assert, expect, it } from 'vitest';
 import { localPicks, learnedPassives } from '../../src/app/featPlaytestPicker';
 import { dungeonFeatJourney } from '../../src/domain/dungeonFeatJourney';
@@ -50,7 +54,15 @@ it('uses all 15 complete pairs, shows learned passives only and keeps higher ent
     const { catalog } = state.battle;
     expect(Boolean(scopedMageShieldProfile(catalog))).toBe(side === 1);
     expect(Boolean(scopedFarShotHighShot(catalog))).toBe(side === 0);
+    const session = new BattleSession(catalog, state.battle.state, state.battle.state.seed);
+    expect(ownsSpringAttackCatalog(catalog)).toBe(side === 1);
     for (const hero of state.view.party) {
+      const actor = session.state.units.find(unit => unit.defId === hero.heroId)!;
+      const actions = ownedAbilities(session, hero.heroId);
+      expect(actions.map(row => row.id)).toEqual(hero.learned.filter(id => id !== 'ability:basic_attack'));
+      expect(battleAbilityProgressionHints(catalog, actor, actions, actions.at(-1))).toEqual({
+        level: '', progression: ' · When you earn a class feat choice, make it in Party between battles',
+      });
       for (const ability of hero.learned) expect(catalog.abilities[ability]).toBeDefined();
     }
   }

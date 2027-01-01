@@ -38,3 +38,11 @@ Tagged Dungeon progression SHALL reduce accepted combat events against the resti
 #### Scenario: Continue and finish an active encounter
 - **WHEN** a saved encounter with movement and kills is resumed and settled
 - **THEN** the final counts include accepted actions, exclude opponent movement and retain the exact encounter and command boundary on victory or defeat
+
+### Requirement: Acknowledge the entire accepted queue
+
+The local battle HUD SHALL indicate that saving is in progress while any accepted command still awaits verification.
+
+#### Scenario: Two accepted commands precede a delayed write
+- **WHEN** the first write completes with a second command pending
+- **THEN** the HUD continues to indicate saving and an immediate reload after the eventual saved notice recovers both commands

@@ -86,7 +86,7 @@ export const dungeonFeatJourney = featJourney<DungeonFeatRest, Action>({
     const issued = await issueL10PlaytestCatalogProof({ kind: 'isolated-l10-battle-proof', text, descriptor, slot: entry.slot });
     const origin = rest.view.stats;
     if (!issued || !origin) return null;
-    return { initial: issued.initial, catalog: issued.catalog,
+    return { initial: issued.initial, catalog: issued.catalog, battlefield: issued.battlefield,
       tracking: { origin, battle: dungeonProgressStats(rest.view).battlesWon } };
   },
   settle(rest, destination, final, revision, stats) {
