@@ -16,15 +16,15 @@ The PR build runs before units to let disk writes settle before browser journeys
 `npm run test:pr -- <filters>` runs focused browser feedback after a successful build.
 The command records per-stage logs, unit/browser JSON and a source-bound summary
 under `verification-receipts/pr/`. Units and leaderboard integration run concurrently
-after tooling and build checks. PR units use four workers, then one worker
+after tooling and build checks. PR units use four workers, then two workers for Dungeon and local Party journeys, then one worker
 for the four long replay files in [the PR unit config](../vitest.pr-unit.config.ts).
 Those files replay earned progress from the opening move. The final group
 keeps them from competing with other unit files. Use
 `npm run test:unit -- --config vitest.pr-unit.config.ts` for the same grouping.
-A command-line worker count overrides both groups. The standalone unit
+A command-line worker count overrides all three groups. The standalone unit
 configuration is unchanged. Both units and leaderboard integration must
 pass before typechecking and browser journeys.
-A failure cancels the sibling process and waits for cleanup.
+The PR summary samples available CPUs at startup and records host load and free memory every five seconds. A failure cancels the sibling process and waits for cleanup.
 Owned-process cleanup uses the existing timing runner, including on interruption.
 
 The self-hosted `PR verification` workflow has a ten-minute **active job** budget,

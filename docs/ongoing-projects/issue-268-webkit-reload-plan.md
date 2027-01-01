@@ -38,3 +38,13 @@ npm run test:browser -- -c playwright.stairs.config.ts --diagnostics --repeat-ea
 The noisy startup test exercises two failures of the same stylesheet and a failed reload script. Its 300 console messages can evict the original request events. In the bounded failure attachment, compare each request's `startedAfterNavigation` with the main-frame `sequence` values. A late failure of a request started before reload can otherwise look like a failure of the reloaded script. This count records event order only. A navigation request itself normally starts before the frame commits. A null value means that the observer did not retain the start.
 
 Neither run reproduced the historical stall. A recurrence with the matching trace and attachment is still needed to identify the cause and verify a product repair.
+
+## A failed root module on reload
+
+At 17c7e736, [VM 01](https://github.com/luminari-gurus/tactics-guru-v2/actions/runs/53130310093) passed all 18 diagnostics. The built-file manifest has SHA-256 `49f44215d3c916c1e13f76d270a0dbf6c653a82c4f874d9da37e58c59da5f1f3`. A local desktop Chromium exploration file (42 passes) followed by the two desktop WebKit stair cases 16 times (32 passes) also passed. At the original f44a94d1, Playwright 1.63.0 with its matching WebKit passed 20 repetitions of the exact compass case and all 34 desktop WebKit exploration cases in WSL. None reproduced the original intermittent failure.
+
+A separate controlled regression runs on the real build. On 5813d925 the initial saved load succeeded. Aborting only the root module request during reload produced a document load end at 38 ms, module error, no module load, no screen, no snapshot and the original Loading status. No page error or texture failure was recorded. The base trace has SHA-256 `2394ae507885fac1041c69534b4b18495864609eb204cc44f4a5a483bbd70a04`. The built-file manifest has SHA-256 `1eee1f438930d38788784e408b592a72defbe54a0127f5b34f25af0d46a530ac`.
+
+The module cannot report failure from inside itself. The built Dungeon head script now handles only the root module element's error and unregisters on load or error. It offers a manual reload, never reads or mutates storage, and leaves the usual dynamic-import, account and engine paths alone. The regression checks unchanged slots before recovery, then ready state and the original progress after keyboard or touch activation. Discovery adds one controlled case per WebKit profile to the existing six. Three repetitions now run 27 cases.
+
+This repairs one demonstrated dead end. It cannot identify the cause of the historical report. Preserve a natural failure's trace and startup attachment, including request start boundaries, before attributing #268 or closing it.
