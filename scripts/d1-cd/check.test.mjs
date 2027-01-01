@@ -81,7 +81,7 @@ test('literal lazy imports only', () => {
   assert.throws(() => auditSource('test.ts', 'require(name)'));
 });
 
-test('main-only, serialized, read-only workflow has no promotion switch', () => {
+test('main-only build isolates explicitly enabled protected publishers', () => {
   const workflow = parse(readFileSync('.github/workflows/d1-candidate.yml', 'utf8'));
   const upstream = parse(readFileSync('.github/workflows/auto-merge-low-risk.yml', 'utf8'));
   assert.deepEqual(workflow.on.workflow_run, { workflows: [upstream.name], branches: ['main'], types: ['completed'] });
@@ -90,7 +90,20 @@ test('main-only, serialized, read-only workflow has no promotion switch', () => 
   assert.deepEqual(Object.keys(workflow.on).sort(), ['push', 'schedule', 'workflow_run']);
   assert.deepEqual(workflow.permissions, { contents: 'read', actions: 'read' });
   assert.deepEqual(workflow.concurrency, { group: 'd1-candidate-main', 'cancel-in-progress': false });
-  assert.deepEqual(Object.keys(workflow.jobs), ['check']);
+  assert.deepEqual(Object.keys(workflow.jobs), ['check', 'staging', 'production']);
+  const { staging, production } = workflow.jobs;
+  assert.equal(staging.needs, 'check');
+  assert.deepEqual(production.needs, ['check', 'staging']);
+  assert.match(production.if, /vars.D1_DELIVERY == 'production' && needs.staging.result == 'success'/);
+  for (const publish of [staging, production]) {
+    assert.equal(publish.uses, './.github/workflows/d1-publish.yml');
+    assert.equal(publish.with.artifact, '${{ needs.check.outputs.artifact }}');
+    assert.equal(publish.with.receipt, '${{ needs.check.outputs.receipt }}');
+  }
+  const publisher = parse(readFileSync('.github/workflows/d1-publish.yml', 'utf8'));
+  assert.deepEqual(Object.keys(publisher.on), ['workflow_call']);
+  assert.deepEqual(publisher.permissions, workflow.permissions);
+  assert.equal(publisher.jobs.publish.environment, 'd1-${{ inputs.target }}');
   const job = workflow.jobs.check;
   assert.equal(job['runs-on'], 'ubuntu-24.04');
   assert(!job.environment && !job.permissions);
@@ -99,6 +112,10 @@ test('main-only, serialized, read-only workflow has no promotion switch', () => 
   assert.equal(prior.if, "github.event_name == 'workflow_run'");
   const final = remaining.pop();
   assert.equal(final.if, undefined, 'freshness must still be checked on duplicates');
+  const archive = remaining.pop();
+  assert.equal(archive.id, 'archive');
+  assert.match(archive.if, /steps.build.outputs.receipt != '' && .*vars.D1_DELIVERY == 'staging'/);
+  assert.match(archive.uses, /^actions\/upload-artifact@[0-9a-f]{40}$/);
   for (const step of remaining) assert.equal(step.if, "steps.prior.outputs.duplicate != 'true'", step.name ?? step.uses);
   const actions = remaining.filter(step => step.uses);
   assert.deepEqual(actions.map(step => step.uses.split('@')[0]), ['actions/checkout', 'actions/setup-node']);

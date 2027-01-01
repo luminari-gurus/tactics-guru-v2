@@ -3,7 +3,7 @@ import { entry, packageWorker } from './package.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { rolldown, VERSION, RUNTIME_MODULE_ID } from 'rolldown';
 import { parseSync, Visitor } from 'rolldown/utils';
@@ -18,7 +18,7 @@ const digest = data => createHash('sha256').update(data).digest('hex');
 export function relevant(path) {
   return !path.endsWith('.md') && (
     path.startsWith(candidate) || path.startsWith('candidates/leaderboard-auth/') || path.startsWith('scripts/d1-cd/') ||
-    path === '.github/workflows/d1-candidate.yml' ||
+    path === '.github/workflows/d1-candidate.yml' || path === '.github/workflows/d1-publish.yml' ||
     /^src\/(content|domain|server|geometry)\//.test(path) ||
     /^src\/map\/(biomes|generate|movement|state)\.ts$/.test(path) ||
     path === 'src/terrain/materials.ts' ||
@@ -129,12 +129,17 @@ async function main() {
   await bundle(entryPoints(paths), paths);
   if (action === 'build') {
     const { combined } = await import('./combined.mjs');
-    const { code, runtime } = await combined(paths, auditSource);
+    const { code, runtime, authSql } = await combined(paths, auditSource);
     receipt.worker = digest(code);
     receipt.runtime = runtime;
     if (process.argv.includes('--package')) {
       const result = await packageWorker(code, receipt);
       console.error('Local package directory:', result.dir);
+      if (provenance && process.env.GITHUB_OUTPUT) {
+        writeFileSync(join(result.dir, 'auth.sql'), authSql, { flag: 'wx' });
+        const receipt = digest(readFileSync(join(result.dir, 'receipt.json')));
+        appendFileSync(process.env.GITHUB_OUTPUT, `directory=${result.dir}\nreceipt=${receipt}\n`);
+      }
       console.log(JSON.stringify(result.receipt));
       return;
     }

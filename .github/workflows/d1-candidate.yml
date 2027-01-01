@@ -1,4 +1,4 @@
-name: D1 candidate dry run
+name: D1 candidate and protected release
 on:
   push:
     branches: [main]
@@ -21,11 +21,16 @@ concurrency:
 
 jobs:
   check:
+    outputs:
+      artifact: ${{ steps.archive.outputs.artifact-id }}
+      receipt: ${{ steps.build.outputs.receipt }}
     if: >-
       github.repository == 'luminari-gurus/tactics-guru-v2' &&
       github.ref == 'refs/heads/main' && !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      LAUNCH: ${{ github.run_attempt > 1 && vars.D1_LAUNCH_SHA == github.sha && (vars.D1_DELIVERY == 'staging' || vars.D1_DELIVERY == 'production') }}
     steps:
       # Most merge evaluations do not change main. Avoid fetching the repo again.
       - name: Check for an already processed main revision
@@ -42,7 +47,7 @@ jobs:
           previous=$(gh api "$runs" --jq '.workflow_runs[0] |
             select(.event == "push" or .event == "schedule" or .event == "workflow_run") |
             select(.head_repository.full_name == "luminari-gurus/tactics-guru-v2") | .head_sha')
-          if [[ "$previous" == "$GITHUB_SHA" ]]; then
+          if [[ "$previous" == "$GITHUB_SHA" && "${LAUNCH:-false}" != true ]]; then
             echo "Already checked main $GITHUB_SHA"
             echo "duplicate=true" >> "$GITHUB_OUTPUT"
           fi
@@ -72,6 +77,7 @@ jobs:
           fields='{total_count, workflow_runs: [.workflow_runs[] |
             {event, head_sha, head_repository: {full_name: .head_repository.full_name}}]}'
           base=$(gh api "$runs" --jq "$fields" | env -u GH_TOKEN node scripts/d1-cd/history.mjs)
+          if [[ "${LAUNCH:-false}" == true ]]; then base=bootstrap; fi
           case "$base" in
             incomplete) echo "Incomplete history, no eligible run on first page. Forcing fresh dry build." ;;
             bootstrap) echo "No eligible retained dry run. Forcing fresh dry build." ;;
@@ -83,6 +89,7 @@ jobs:
           esac
           echo "D1_BASE=$base" >> "$GITHUB_ENV"
       - name: Verify candidate inputs and dry-run package
+        id: build
         if: steps.prior.outputs.duplicate != 'true'
         shell: bash
         run: |
@@ -91,7 +98,34 @@ jobs:
           npm ci --prefix scripts/d1-cd --ignore-scripts --no-audit --no-fund
           node --test scripts/d1-cd/*.test.mjs
           node scripts/d1-cd/check.mjs --ci --package
+      - name: Archive this run's verified bytes only for enabled delivery
+        id: archive
+        if: steps.build.outputs.receipt != '' && (vars.D1_DELIVERY == 'staging' || vars.D1_DELIVERY == 'production')
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: d1-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.build.outputs.directory }}
+          if-no-files-found: error
+          retention-days: 3
       - name: Reject superseded evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+
+  staging:
+    needs: check
+    if: needs.check.outputs.artifact != '' && (vars.D1_DELIVERY == 'staging' || vars.D1_DELIVERY == 'production')
+    uses: ./.github/workflows/d1-publish.yml
+    with:
+      target: staging
+      artifact: ${{ needs.check.outputs.artifact }}
+      receipt: ${{ needs.check.outputs.receipt }}
+
+  production:
+    needs: [check, staging]
+    if: vars.D1_DELIVERY == 'production' && needs.staging.result == 'success' && needs.check.outputs.artifact != ''
+    uses: ./.github/workflows/d1-publish.yml
+    with:
+      target: production
+      artifact: ${{ needs.check.outputs.artifact }}
+      receipt: ${{ needs.check.outputs.receipt }}

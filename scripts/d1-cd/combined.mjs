@@ -47,7 +47,7 @@ async function smoke(code) {
       advanced: { database: { generateId: 'uuid' } } });
     const sql = await plan.compileMigrations();
     assert(sql.includes('create table "session"'));
-    return sha(sql);
+    return sql;
   } finally {
     await mf.dispose();
   }
@@ -84,12 +84,26 @@ export async function combined(paths, auditSource) {
   auditSource(entry, code);
   const [output] = Object.values(metafile.outputs);
   const migrations = gameMigrations(paths, output.inputs);
+  const authSql = await smoke(code);
+  const release = /^\/\/ d1-release: fetch queue scheduled health-v1$/m.test(readFileSync(entry, 'utf8'));
+  if (release) {
+    for (const path of [auth + 'release.mjs', game + 'jobs.mjs']) {
+      assert(output.inputs[path]?.bytesInOutput > 0, 'Missing release module ' + path);
+    }
+  }
   const runtime = {
     entry, betterAuth, lock: sha(lock), esbuild: version, conditions: ['workerd'],
     gameSchema: migrations.map(path => [path, sha(readFileSync(path))]),
-    authSchema: await smoke(code),
-    databases: ['AUTH_DB', 'DB'], services: ['MAIL_SINK'], queues: ['FINISH_QUEUE'],
-    secrets: ['FIXTURE_SECRET'], flags: ['LOCAL_ACCOUNTS', 'PUBLIC_READS', 'ORIGINS', 'FIXTURE_TTL', 'FIXTURE_LINK_TTL'],
+    authSchema: sha(authSql),
+    databases: ['AUTH_DB', 'DB'], queues: ['FINISH_QUEUE'],
+    ...(release ? {
+      handlers: 'fetch queue scheduled health-v1', versionMetadata: 'VERSION_METADATA', services: [],
+      secrets: ['AUTH_SECRET', 'CHECKPOINT_KEY', 'MAIL_TOKEN'],
+      flags: ['RELEASE_ENV', 'RELEASE_SHA', 'APP_ORIGIN', 'MAIL_ENDPOINT', 'MAIL_FROM', 'PUBLIC_READS', 'RANKED_ADMISSIONS'],
+    } : {
+      services: ['MAIL_SINK'], secrets: ['FIXTURE_SECRET'],
+      flags: ['LOCAL_ACCOUNTS', 'PUBLIC_READS', 'ORIGINS', 'FIXTURE_TTL', 'FIXTURE_LINK_TTL'],
+    }),
   };
-  return { code, runtime };
+  return { code, runtime, authSql };
 }
