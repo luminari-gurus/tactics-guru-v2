@@ -1,10 +1,12 @@
-import { rankedDungeonV5 } from './rankedDungeonVersions';
+import { profileRuleset, rankedDungeonV6 } from './rankedDungeonVersions';
 import { generatedBattlefieldMapId } from '../content/battlefieldTypes';
 import { awardHero, progressHero, projectClassStats, readProgressHero } from './progression';
 import { HERO_PROGRESSION } from '../content/progression';
 import { freshArrivalExploration, freshExploration, readExploration, movableExploration, visit, poiCell, neighbors, type Exploration } from './exploration';
 import { MATERIAL_SHOP } from './materialTrade';
-import { planShop, freshSafeExploration, safeEncounterPois, vaultFloorGeometry } from './dungeonSpawn';
+import { WORKSHOPS, isStarterRecipe, type StarterRecipe } from '../content/recipes';
+import { craftResult, grantCraft } from './crafting';
+import { planShop, planWorkshop, freshSafeExploration, safeEncounterPois, vaultFloorGeometry } from './dungeonSpawn';
 import { HERO_IDS } from '../content/constants';
 import { dungeonContent, DUNGEON_TEMPLATE } from '../content/dungeon';
 import type { ContentCatalog, HeroId, MapId, MapRecord } from '../content/types';
@@ -92,8 +94,8 @@ export interface DungeonState {
   readonly gathering?: typeof DUNGEON_GATHERING;
   /** Requires `gathering`. Every owned equipment instance then carries a rarity, and the party can use gear from the account stash. */
   readonly gearRarity?: typeof DUNGEON_GEAR_RARITY;
-  /** A v5 world can borrow only from the profile frozen by its issuer. */
-  readonly profileStash?: typeof rankedDungeonV5.id;
+  /** A profile world can borrow only from the profile frozen by its issuer. */
+  readonly profileStash?: NonNullable<ReturnType<typeof profileRuleset>>['id'];
   /** Tactics learned from cleared encounters (#641). Absent when the dungeon has no lessons. */
   readonly lessons?: readonly DungeonLesson[];
   /** Drops depend on the kind of encounter beaten (#174). Absent when every kind shares the same odds. */
@@ -108,6 +110,8 @@ export interface DungeonState {
   readonly classStats?: typeof DUNGEON_CLASS_STATS;
   /** Local shop policy. Ranked shops are authorized separately by the issued ruleset. */
   readonly shops?: typeof MATERIAL_SHOP;
+  readonly workshops?: typeof WORKSHOPS;
+  readonly crafts?: readonly StarterRecipe[];
   readonly encounterPolicy: DungeonEncounterPolicy;
   readonly id: string; readonly seed: number; readonly revision: number; readonly depth: number;
   readonly floors: readonly DungeonFloor[]; readonly party: readonly RunHero[]; readonly ownership: ItemOwnership;
@@ -123,9 +127,10 @@ const fail = (reason: string): DungeonResult => ({ ok: false, reason });
 /** Versions of the rules only ordinary local dungeons use, or null. They need the current victory
  * recovery, so ranked and feat dungeons never read them. */
 const LOCAL_RULES = { lessons: DUNGEON_LESSONS, lootTiers: DUNGEON_LOOT_TIERS, blessings: DUNGEON_BLESSINGS, classGear: DUNGEON_CLASS_GEAR,
-  explorationSites: EXPLORATION_SITES, classStats: DUNGEON_CLASS_STATS, shops: MATERIAL_SHOP } as const;
+  explorationSites: EXPLORATION_SITES, classStats: DUNGEON_CLASS_STATS, shops: MATERIAL_SHOP, workshops: WORKSHOPS } as const;
 export function localDungeonRules(s: Pick<DungeonState, keyof typeof LOCAL_RULES>): Partial<typeof LOCAL_RULES> | null {
-  const rules = Object.entries(LOCAL_RULES).filter(([field]) => s[field as keyof typeof LOCAL_RULES]);
+  const rules = Object.entries(LOCAL_RULES).filter(([field]) =>
+    !(field === 'workshops' && 'profileStash' in s) && s[field as keyof typeof LOCAL_RULES]);
   return rules.length ? Object.fromEntries(rules) : null;
 }
 export const safeCount = (v: unknown, min = 0): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
@@ -286,8 +291,9 @@ export function freshRankedDungeon(id: string, seed: number, ruleset: { readonly
   if (!ruleset.gathering) return crafting;
   if (!supportsOptionalVault(ruleset.encounterPolicy)) throw new RangeError('Gathering requires a vault-capable policy');
   const gathering = withMaterials(ranked);
-  return ruleset.id === rankedDungeonV5.id
-    ? { ...gathering, gearRarity: DUNGEON_GEAR_RARITY, profileStash: rankedDungeonV5.id } : gathering;
+  const profile = profileRuleset(ruleset.id);
+  return profile ? { ...gathering, gearRarity: DUNGEON_GEAR_RARITY, profileStash: profile.id,
+    ...(profile === rankedDungeonV6 && { workshops: WORKSHOPS }) } : gathering;
 }
 /** Crafting materials and gathering nodes for a new dungeon. Add any exploration sites first. */
 export const withMaterials = (s: DungeonState): DungeonState => ({ ...s, materialLoot: DUNGEON_MATERIAL_LOOT, gathering: DUNGEON_GATHERING,
@@ -328,21 +334,42 @@ function placementGround(descriptor: FloorDescriptor) {
   const encounters = safeEncounterPois(descriptor.seed, descriptor.upstairs, map, descriptor.encounters.length);
   return { cells: map.cells, reserved: new Set([descriptor.upstairs, descriptor.downstairs, ...encounters.map(poi => poiCell(poi, map.width))]) };
 }
-const shopLocations = new WeakMap<FloorDescriptor, { reservations: string; cell: number | null }>();
+const serviceLocations = new WeakMap<FloorDescriptor, { reservations: string; shop: number | null; workshop?: number | null }>();
 /** Shared placement for local games and versioned replay. No mutable positions or quantities enter the draw. */
-export function shopLocation(floor: DungeonFloor): number | null {
+export const shopLocation = (floor: DungeonFloor) => serviceLocation(floor, 'shop');
+export const workshopLocation = (floor: DungeonFloor) => serviceLocation(floor, 'workshop');
+function serviceLocation(floor: DungeonFloor, kind: 'shop' | 'workshop'): number | null {
   const fixed = [...floor.sites ?? [], ...floor.nodes ?? []].map(site => site.cell);
   const reservations = fixed.join(',');
-  const cached = shopLocations.get(floor.descriptor);
-  if (cached?.reservations === reservations) return cached.cell;
+  const cached = serviceLocations.get(floor.descriptor);
+  if (cached?.reservations === reservations && cached[kind] !== undefined) return cached[kind];
   const { reserved } = placementGround(floor.descriptor);
   for (const cell of fixed) reserved.add(cell);
-  const cell = planShop(floorMap(floor.descriptor), floor.descriptor.upstairs, reserved);
-  shopLocations.set(floor.descriptor, { reservations, cell });
-  return cell;
+  const map = floorMap(floor.descriptor), { upstairs } = floor.descriptor;
+  const shop = planShop(map, upstairs, reserved);
+  if (kind === 'shop') {
+    serviceLocations.set(floor.descriptor, { reservations, shop });
+    return shop;
+  }
+  if (shop !== null) reserved.add(shop);
+  const workshop = planWorkshop(map, upstairs, reserved);
+  serviceLocations.set(floor.descriptor, { reservations, shop, workshop });
+  return workshop;
 }
 export function atShop(state: DungeonState): boolean {
   return state.phase === 'ready' && currentFloor(state).position === shopLocation(currentFloor(state));
+}
+export function atWorkshop(state: DungeonState): boolean {
+  return state.workshops === WORKSHOPS && state.phase === 'ready' &&
+    currentFloor(state).position === workshopLocation(currentFloor(state));
+}
+
+/** Recovering a paid order can deliver it away from the workshop, but never start one there. */
+export function craftDungeon(state: DungeonState, recipeId: StarterRecipe, paid = false): DungeonResult {
+  if (!isStarterRecipe(recipeId) || state.workshops !== WORKSHOPS || state.phase !== 'ready' ||
+      state.activeBattle || (!paid && !atWorkshop(state))) return fail('wrongContext');
+  const ownership = grantCraft(state, recipeId, paid);
+  return ownership ? advance(state, { ownership, crafts: [...state.crafts ?? [], recipeId] }) : fail('capacity');
 }
 const freshSites = (id: string, seed: number, descriptor: FloorDescriptor) => ({ scouted: false,
   sites: planExplorationSites({ id, seed, depth: descriptor.depth, ...placementGround(descriptor) }) });
@@ -536,19 +563,22 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
   const recovery = typeof input === 'object' && input !== null && Object.hasOwn(input, 'victoryRecovery');
   const materialLoot = typeof input === 'object' && input !== null && Object.hasOwn(input, 'materialLoot');
   const gathering = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gathering');
+  const crafted = typeof input === 'object' && input !== null && Object.hasOwn(input, 'crafts');
   const profile = typeof input === 'object' && input !== null && Object.hasOwn(input, 'profileStash');
+  const workshopBoard = profile && (input as DungeonState).profileStash === rankedDungeonV6.id;
   const gearRarity = typeof input === 'object' && input !== null && Object.hasOwn(input, 'gearRarity');
   // Presence only. Each rule's own value is checked below.
   const rules = typeof input === 'object' && input !== null ? localDungeonRules(input as DungeonState) : null;
   if (!hasShape(input, ['id','seed','revision','depth','floors','party','ownership','phase','offer','activeBattle','battlefield', 'encounterPolicy',
     ...(tracked ? ['stats'] : []), ...(entered ? ['encounterEntry'] : []), ...(recovery ? ['victoryRecovery'] : []), ...(materialLoot ? ['materialLoot'] : []),
-    ...(gathering ? ['gathering'] : []), ...(gearRarity ? ['gearRarity'] : []), ...(profile ? ['profileStash'] : []), ...Object.keys(rules ?? {})]) ||
+    ...(gathering ? ['gathering'] : []), ...(gearRarity ? ['gearRarity'] : []), ...(profile ? ['profileStash'] : []), ...(workshopBoard ? ['workshops'] : []), ...(crafted ? ['crafts'] : []), ...Object.keys(rules ?? {})]) ||
     rules?.lootTiers && input.lootTiers !== DUNGEON_LOOT_TIERS || rules?.classGear && input.classGear !== DUNGEON_CLASS_GEAR ||
     rules?.classStats && input.classStats !== DUNGEON_CLASS_STATS ||
+    (rules?.workshops || workshopBoard) && (input.workshops !== WORKSHOPS || !gearRarity) ||
     rules?.shops && (input.shops !== MATERIAL_SHOP || !gathering) ||
     rules?.explorationSites && (input.explorationSites !== EXPLORATION_SITES || !supportsOptionalVault(input.encounterPolicy as DungeonEncounterPolicy)) ||
     rules && (input.victoryRecovery !== DUNGEON_VICTORY_RECOVERY || !isSeededEncounterPolicy(input.encounterPolicy)) ||
-    profile && (input.profileStash !== rankedDungeonV5.id || input.encounterPolicy !== rankedDungeonV5.encounterPolicy ||
+    profile && (!profileRuleset(input.profileStash) || input.encounterPolicy !== rankedDungeonV6.encounterPolicy ||
       !tracked || !gearRarity || recovery || !!rules) ||
     gearRarity && (input.gearRarity !== DUNGEON_GEAR_RARITY || !gathering || (!recovery && !profile)) ||
     gathering && (input.gathering !== DUNGEON_GATHERING || !materialLoot || !isSeededEncounterPolicy(input.encounterPolicy) ||
@@ -558,6 +588,9 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
     materialLoot && (input.materialLoot !== DUNGEON_MATERIAL_LOOT || !isSeededEncounterPolicy(input.encounterPolicy)) ||
     typeof input.id !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(input.id) || !seedOk(input.seed) || !safeCount(input.revision) || !safeCount(input.depth, 1) ||
     !isDenseArray(input.floors, MAX_DUNGEON_FLOORS) || !input.floors.length || input.depth > input.floors.length || !isDenseArray(input.party, 3) || input.party.length !== 3) return fail('invalidState');
+  const crafts = crafted ? input.crafts : [];
+  if (!isDenseArray(crafts, input.revision) || !crafts.every(isStarterRecipe) ||
+      crafted && (!rules?.workshops && !workshopBoard || !crafts.length)) return fail('invalidState');
   const stats = tracked ? readRunStats(input.stats) : null;
   if (tracked && !stats) return fail('invalidState');
   const policy = input.encounterPolicy;
@@ -727,8 +760,13 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
   const blessings = rules?.blessings ? readBlessings(input.blessings, guardiansBeaten(floors)) : undefined;
   if (blessings === null) return fail('invalidBlessings');
   const siteItems = new Map(floors.flatMap(floor => (floor.sites ?? []).flatMap(site => site.status === 'taken' ? [[site.id, site.itemId] as const] : [])));
+  const craftIndex = (id: string) => {
+    const prefix = input.id + ':craft:';
+    const index = Number(id.slice(prefix.length));
+    return id === prefix + index && Number.isSafeInteger(index) && index >= 0 && index < crafts.length ? index : null;
+  };
   const owned = readItemOwnership(input.ownership, input.id, ownable, id => {
-    if (siteItems.has(id) || gearRarity && isStashGear(input.id as string, id)) return true;
+    if (craftIndex(id) !== null || siteItems.has(id) || gearRarity && isStashGear(input.id as string, id)) return true;
     const ground = new RegExp(`^${input.id}:floor:([1-9][0-9]*):reward:[0-3]:loot$`).exec(id);
     if (ground) {
       const record = floors[Number(ground[1]) - 1]?.loot?.find(loot => loot.id === id);
@@ -749,8 +787,13 @@ export function readDungeonValue(input: unknown, items: ItemCatalog, projection?
       if (choices.has(reward)) return fail('invalidOwnership');
       choices.add(reward);
     }
-    // Every instance accepted above was found in this dungeon, and found gear is Common.
-    // The exception is gear from the account stash, which is Rare or better.
+    const index = craftIndex(equipment.instanceId);
+    if (index !== null) {
+      const result = craftResult(input.seed, crafts[index], index);
+      if (result.itemId !== equipment.itemId || result.rarity !== equipment.rarity) return fail('invalidOwnership');
+      continue;
+    }
+    // Found gear is Common. Stash gear is Rare or better.
     if (gearRarity && (isStashGear(input.id, equipment.instanceId) ? !isKeptGear(equipment) : equipment.rarity !== FOUND_GEAR_RARITY))
       return fail('invalidOwnership');
     // Legacy reward choices always use the original catalog, even in a class-gear run.

@@ -1,7 +1,7 @@
 import { hashJson } from './contentIdentity.ts';
 import { isKeptGear } from './keptGear.ts';
 import { type AccountInventory, readAccountInventory } from './accountInventory.ts';
-import { rankedDungeonV4, rankedDungeonV5 } from './rankedDungeonVersions.ts';
+import { rankedDungeonV4, profileRuleset } from './rankedDungeonVersions.ts';
 import { hasShape, isDenseArray, isPlainRecord } from './validation.ts';
 
 /** Freeze only the inputs relevant to trade. Never copy a player's gear, pickup history or identity into replay. */
@@ -31,7 +31,7 @@ export function profileOpening(inventory: AccountInventory): ProfileOpening {
 
 export function readIssuedOpening(id: unknown, input: unknown): ShopBalance | ProfileOpening | null {
   if (id === rankedDungeonV4.id) return readShopBalance(input);
-  if (id !== rankedDungeonV5.id || !isPlainRecord(input) || !hasShape(input, ['materials','progress','gear',
+  if (!profileRuleset(id) || !isPlainRecord(input) || !hasShape(input, ['materials','progress','gear',
       ...(Object.hasOwn(input, 'wallet') ? ['wallet'] : [])]) || !isDenseArray(input.gear)) return null;
   const { gear, ...rest } = input;
   const account = readAccountInventory({ ...rest, dungeons: [], ...(gear.length && { gear }) });

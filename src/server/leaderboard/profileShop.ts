@@ -1,5 +1,6 @@
 import { setImmediate as yieldToWorker } from 'node:timers/promises';
 import { hashJson } from '../../domain/contentIdentity.ts';
+import { applyInventoryEffect } from '../../domain/profileInventory.ts';
 import { tradeMaterial } from '../../domain/materialTrade.ts';
 import { verifyRankedShopRequest } from '../../domain/rankedDungeonReplay';
 import { matchesIssuedDungeon, type RankedDungeonAdmission } from '../../domain/rankedDungeonAdmission.ts';
@@ -63,6 +64,12 @@ export async function commitProfileTrade(
     const result = await owner.storage.mutate(inventory => {
       committed = false;
       if (!stillValid() || hashJson(shopBalance(inventory)) !== hashJson(verified.before)) return inventory;
+      if (verified.craft) {
+        const next = applyInventoryEffect(inventory, { ...verified.craft, xp: 0, grant: [], learn: [], remove: [] });
+        if (!next || hashJson(shopBalance(next)) !== hashJson(verified.after)) return inventory;
+        committed = true;
+        return next;
+      }
       if (verified.pickup) {
         // Only quantities reconstructed from the server-generated floor are credited.
         committed = true;

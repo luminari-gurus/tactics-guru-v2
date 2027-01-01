@@ -79,8 +79,17 @@ export const rankedDungeonV5 = Object.freeze({
   ...rankedDungeonV4, id: 'ranked-dungeon-v5', replayVersion: 5,
 } as const);
 
+/** Private profile board only. The board id pins workshop-v1 and craft-v1. */
+export const rankedDungeonV6 = Object.freeze({
+  ...rankedDungeonV5, id: 'ranked-dungeon-v6', replayVersion: 6,
+} as const);
+
+export function profileRuleset(id: unknown) {
+  return id === rankedDungeonV6.id ? rankedDungeonV6 : id === rankedDungeonV5.id ? rankedDungeonV5 : undefined;
+}
+
 export function rankedShopRuleset(id: unknown) {
-  return id === rankedDungeonV5.id ? rankedDungeonV5 : id === rankedDungeonV4.id ? rankedDungeonV4 : undefined;
+  return id === rankedDungeonV4.id ? rankedDungeonV4 : profileRuleset(id);
 }
 
 export type RankedDungeonRulesetPins = typeof rankedDungeonV1 | typeof rankedDungeonV2 | typeof rankedDungeonV3;

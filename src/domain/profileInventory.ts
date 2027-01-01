@@ -16,7 +16,8 @@ function mergeLedgers(left: readonly DungeonLedger[], right: readonly DungeonLed
       if (prior && amounts.length !== prior.length) return null;
       sources[key] = amounts.map((count, i) => Math.max(prior?.[i] ?? 0, count));
     }
-    records.set(id, sources);
+    // A local workshop order belongs to its device run. Retain only pickup receipts.
+    if (Object.keys(sources).length) records.set(id, sources);
   }
   return Array.from(records, ([id, taken]) => ({ id, taken }));
 }

@@ -1,3 +1,4 @@
+import { isStarterRecipe, type StarterRecipe } from '../content/recipes.ts';
 import { isRecipeId, recipeIds, type RecipeId } from '../content/recipeIds.ts';
 import { MATERIAL_BOUNDS, MATERIAL_CATALOG, isMaterialId, type MaterialCatalog, type MaterialId } from '../content/craftingMaterials.ts';
 import { canonical, hashJson } from './contentIdentity.ts';
@@ -8,7 +9,7 @@ import { hasShape, isDenseArray, isPlainRecord } from './validation.ts';
 export interface MaterialStack { readonly materialId: MaterialId; readonly quantity: number }
 export interface MaterialAmount { readonly materialId: MaterialId; readonly quantity: number }
 /** What one dungeon has already given the account: units per source, in that source's own material order (#890). */
-export interface DungeonLedger { readonly id: string; readonly taken: Readonly<Record<string, readonly number[]>> }
+export interface DungeonLedger { readonly id: string; readonly crafts?: readonly StarterRecipe[]; readonly taken: Readonly<Record<string, readonly number[]>> }
 export interface AccountInventory { readonly materials: readonly MaterialStack[]; readonly dungeons: readonly DungeonLedger[];
   /** The stash of Rare or better gear (#892). Absent while it is empty. */
   readonly gear?: readonly KeptGear[];
@@ -50,7 +51,8 @@ function readLedgers(input: unknown): DungeonLedger[] | null {
   const ledgers: DungeonLedger[] = [];
   const seen = new Set<string>();
   for (const entry of input) {
-    if (!hasShape(entry, ['id', 'taken']) || typeof entry.id !== 'string' || !DUNGEON_ID.test(entry.id) ||
+    const paid = isPlainRecord(entry) && Object.hasOwn(entry, 'crafts');
+    if (!hasShape(entry, ['id', 'taken', ...(paid ? ['crafts'] : [])]) || typeof entry.id !== 'string' || !DUNGEON_ID.test(entry.id) ||
       !isPlainRecord(entry.taken) || seen.has(entry.id)) return null;
     const taken: Record<string, readonly number[]> = {};
     for (const [key, units] of Object.entries(entry.taken)) {
@@ -58,9 +60,11 @@ function readLedgers(input: unknown): DungeonLedger[] | null {
         !units.every(count => count === 0 || positive(count, MATERIAL_BOUNDS.stack.max))) return null;
       taken[key] = units as number[];
     }
-    if (!Object.keys(taken).length) return null;
+    const crafts = paid ? entry.crafts : [];
+    if (!isDenseArray(crafts) || !crafts.every(isStarterRecipe) ||
+        (paid ? !crafts.length : !Object.keys(taken).length)) return null;
     seen.add(entry.id);
-    ledgers.push({ id: entry.id, taken });
+    ledgers.push({ id: entry.id, taken, ...(paid && { crafts: [...crafts] }) });
   }
   return ledgers;
 }
@@ -176,7 +180,7 @@ export function claimMaterialPickup(inventory: AccountInventory, dungeonId: stri
   if (!granted.accepted.length) return { ok: true, inventory, accepted: [], left: granted.refused };
   const taken = { ...ledger?.taken, [key]: materials.map(({ materialId }, i) =>
     given[i] + (granted.accepted.find(amount => amount.materialId === materialId)?.quantity ?? 0)) };
-  const next = { id: dungeonId, taken };
+  const next = { ...ledger, id: dungeonId, taken };
   return { ok: true, accepted: granted.accepted, left: granted.refused, inventory: { ...granted.inventory,
     dungeons: ledger ? inventory.dungeons.map(entry => entry === ledger ? next : entry) : [...inventory.dungeons, next] } };
 }
@@ -204,9 +208,9 @@ export function spendMaterials(inventory: AccountInventory, costs: readonly Mate
 // ---- Versioned save envelope (pattern of runRecords/runRecordsStorage) ----
 
 export const ACCOUNT_INVENTORY_SAVE_KIND = 'tactics-guru/account-inventory';
-/** 6 adds account crafting progress. 5 adds the silver wallet only after a trade. 4 adds the gear stash (#892), and is written only once there is gear. 3 adds dungeon ledgers (#890).
+/** 7 records paid workshop orders. 6 adds account crafting progress. 5 adds the silver wallet only after a trade. 4 adds the gear stash (#892), and is written only once there is gear. 3 adds dungeon ledgers (#890).
  * Only development builds ever wrote format 2, so it is not read. */
-export const ACCOUNT_INVENTORY_FORMAT = 6;
+export const ACCOUNT_INVENTORY_FORMAT = 7;
 /** Fits a ledger for every floor a dungeon save can hold, and more than 2,000 pieces of gear. */
 export const ACCOUNT_INVENTORY_MAX_CODE_UNITS = 400_000;
 export type AccountInventoryDecode = { readonly ok: true; readonly inventory: AccountInventory }
@@ -215,6 +219,7 @@ export type AccountInventoryDecode = { readonly ok: true; readonly inventory: Ac
 /** One explicit reader per format. A future format bump must add its own entry (and migrate older bodies) here. */
 const READERS: Readonly<Record<number, (body: unknown, catalog: MaterialCatalog) => AccountInventory | null>> = {
   1: readAccountInventoryV1,
+  7: readAccountInventory,
   3: (body, catalog) => hasShape(body, ['materials', 'dungeons']) ? readAccountInventory(body, catalog) : null,
   5: (body, catalog) => isPlainRecord(body) && Object.hasOwn(body, 'wallet') && !Object.hasOwn(body, 'progress') ? readAccountInventory(body, catalog) : null,
   6: (body, catalog) => isPlainRecord(body) && Object.hasOwn(body, 'progress') ? readAccountInventory(body, catalog) : null,
@@ -224,7 +229,7 @@ const READERS: Readonly<Record<number, (body: unknown, catalog: MaterialCatalog)
 export function encodeAccountInventory(inventory: AccountInventory, catalog: MaterialCatalog = MATERIAL_CATALOG): string | null {
   const checked = readAccountInventory(inventory, catalog);
   if (!checked) return null;
-  const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: checked.progress ? ACCOUNT_INVENTORY_FORMAT : checked.wallet ? 5 : checked.gear ? 4 : 3, inventory: checked };
+  const body = { kind: ACCOUNT_INVENTORY_SAVE_KIND, format: checked.dungeons.some(entry => entry.crafts) ? ACCOUNT_INVENTORY_FORMAT : checked.progress ? 6 : checked.wallet ? 5 : checked.gear ? 4 : 3, inventory: checked };
   const text = canonical({ ...body, digest: hashJson(body) });
   return text.length <= ACCOUNT_INVENTORY_MAX_CODE_UNITS ? text : null;
 }
@@ -254,5 +259,6 @@ export function decodeAccountInventory(text: string, catalog: MaterialCatalog = 
   const reader = typeof body.format === 'number' && Object.hasOwn(READERS, body.format) ? READERS[body.format] : undefined;
   if (!reader) return { ok: false, reason: 'unknownFormat' };
   const inventory = reader(body.inventory, catalog);
+  if (inventory && inventory.dungeons.some(entry => entry.crafts) !== (body.format === 7)) return { ok: false, reason: 'invalid' };
   return inventory ? { ok: true, inventory } : { ok: false, reason: 'invalid' };
 }

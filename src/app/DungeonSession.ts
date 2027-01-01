@@ -4,7 +4,9 @@ import { freshDungeonTutorial, tutorialStorage } from './dungeonTutorial';
 import { levelUpFeedback, progressionLabel, type ProgressHero } from '../domain/progression';
 import { BattleSession } from './BattleSession';
 import { MATERIAL_SHOP, tradeMaterial, type MaterialTrade, type TradeResult } from '../domain/materialTrade';
-import { atShop, currentFloor, DUNGEON_GEAR_RARITY, discoveredSites, stepDungeon, type DungeonFloor, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItemWith, dungeonItem, freshDungeon, freshLocalDungeon, withMaterials, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
+import { WORKSHOPS, type StarterRecipe } from '../content/recipes';
+import { craftResult, payForCraft, pendingOrder } from '../domain/crafting';
+import { atWorkshop, craftDungeon, atShop, currentFloor, DUNGEON_GEAR_RARITY, discoveredSites, stepDungeon, type DungeonFloor, type ExplorationCommand, type ExplorationMode, acceptDungeonBattle, dungeonBattle, dungeonBoundary, dungeonItemWith, dungeonItem, freshDungeon, freshLocalDungeon, withMaterials, freshRankedDungeon, readDungeon, startDungeonBattle, type DungeonState, type DungeonItemCommand, type FloorDescriptor } from '../domain/dungeon';
 import { decodeDungeon, encodeDungeonWithState as encodeDungeon } from '../persistence/playableDungeonSave';
 import { freshClassFeatLedger, CLASS_FEAT_XP_THRESHOLDS } from '../domain/classFeatProgression';
 import { productionRoster } from '../domain/rankedProductionEncounter';
@@ -20,7 +22,7 @@ import type { BattleState, ReplayCommand } from '../domain/types';
 import { ActivePlaytime } from './ActivePlaytime';
 import { isPlayableDungeonAdmission, type RankedDungeonAdmission, type RankedDungeonInput } from '../domain/rankedDungeonAdmission';
 import { playableDungeonRuleset, rankedShopRuleset } from '../domain/rankedDungeonVersions';
-import type { RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
+import { digest as rankedDigest, type RankedDungeonCapture } from '../persistence/rankedDungeonCapture';
 import { classifySaveIssue, reportDungeonFailure, syncDungeonTelemetryPhase } from '../telemetry/dungeon';
 import type { Failure, SaveIssue } from '../telemetry/telemetry';
 import { dungeonMaterialSourcesHere, settleDungeonMaterialPickup, type DungeonMaterialClaim } from '../domain/dungeon';
@@ -90,6 +92,9 @@ export function inspectionIssue(review: DungeonInspection): SaveIssue | null {
   if (invalid) return invalid.reason === 'incompatible' ? 'incompatible' : 'recovery_required';
   return slots.some(slot => slot.status === 'unavailable') ? 'unavailable' : null;
 }
+type CraftResponse = { ok: true; recipe: StarterRecipe; recovered: boolean; result: ReturnType<typeof craftResult> }
+  | { ok: false; reason: string };
+
 export class DungeonSession {
   /** Keep a practice session's movement, storage and absence of record writers together. */
   static tutorial(id: string, serializeWrite?: typeof serializeBrowserDungeonWrite, access?: Parameters<typeof tutorialStorage>[0]) {
@@ -143,21 +148,160 @@ export class DungeonSession {
   refreshRankedStash() { return this.ranked?.loadIssuedGear(this.current); }
   get rankedStash() { return this.ranked?.profileStash(this.current)?.gear; }
   get hasRankedShop() { return this.ranked?.hasShop === true && this.savesProgress && this.mode !== 'tutorial'; }
-  materialShop() {
+  private localVisit(eligible: (state: DungeonState) => boolean) {
     const storage = this.storage, serialize = this.serializeWrite, provider = this.materialAccount;
-    if (storage && this.hasRankedShop && atShop(this.current)) {
-      const state = this.current;
-      return this.ranked!.shopVisit(state, () => !this.disposed && this.started && !this.hasUnsavedProgress &&
-        this.current.id === state.id && this.current.revision === state.revision &&
-        this.current.depth === state.depth && !this.expectedBackup && storage.matchesRankedPrimary(this.expectedPrimary));
-    }
+    if (!storage || !serialize || this.current.profileStash || this.ranked?.isActive || this.mode === 'tutorial' || !eligible(this.current)) return null;
     const account = provider?.(), visit = this.spatialBoundary;
-    if (!storage || !serialize || !account || account.source === 'profile' || this.ranked?.isActive ||
-        this.mode === 'tutorial' || this.current.shops !== MATERIAL_SHOP || !atShop(this.current)) return null;
+    if (!account || account.source === 'profile') return null;
     const present = () => !this.disposed && this.started && this.savesProgress && !this.ranked?.isActive &&
       this.current.id === visit.id && this.current.depth === visit.depth && this.current.revision === visit.revision &&
-      this.current.shops === MATERIAL_SHOP && atShop(this.current) && this.materialAccount === provider && provider?.() === account;
-    if (!present()) return null;
+      eligible(this.current) && this.materialAccount === provider && provider?.() === account;
+    return present() ? { storage, serialize, account, visit, present } : null;
+  }
+
+  private profileVisit(state: DungeonState) {
+    const storage = this.storage, primary = this.expectedPrimary;
+    if (!storage || !this.hasRankedShop || typeof primary !== 'string') return null;
+    // A timer may queue its clock save behind this visit. The ranked digest
+    // ignores only activeMs, so the next gameplay write can carry that time.
+    const clockOnly = () => this.queuedSave?.snapshot === this.current && this.savedRevision === state.revision &&
+      rankedDigest(this.current) === rankedDigest(state);
+    return this.ranked!.shopVisit(state, () => !this.disposed && this.started && (!this.hasUnsavedProgress || clockOnly()) &&
+      this.current.id === state.id && this.current.revision === state.revision &&
+      this.current.depth === state.depth && !this.expectedBackup && this.expectedPrimary === primary && storage.matchesRankedPrimary(primary));
+  }
+
+  workshop() {
+    if (this.current.profileStash) {
+      const state = this.current;
+      const visit = atWorkshop(state) && this.profileVisit(state);
+      return visit ? { load: visit.load, craft: (id: StarterRecipe) => this.profileCraft(state, id) } : null;
+    }
+    const local = this.localVisit(atWorkshop);
+    if (!local) return null;
+    return {
+      load: async () => {
+        const loaded = await local.account.load();
+        return loaded.ok && local.present() ? loaded.inventory : null;
+      },
+      craft: (id: StarterRecipe) => this.settleCraft(local, id),
+    };
+  }
+
+  private profileCraft(source: DungeonState, requested?: StarterRecipe) {
+    const serialize = this.serializeWrite;
+    if (!serialize || !this.hasRankedShop || !source.workshops || source.phase !== 'ready') return Promise.resolve(null);
+    const pending = new Promise<CraftResponse | null>(resolve => {
+      const uncertain = () => resolve({ ok: false, reason: 'uncertain' });
+      serialize(async () => {
+        try {
+          const visit = this.profileVisit(source);
+          if (!visit) return uncertain();
+          const order = await visit.craft(source, requested);
+          if (!order) return resolve(requested ? { ok: false, reason: 'changed' } : null);
+          if (!this.profileVisit(source)) return uncertain();
+          // Playtime can advance while waiting for the profile. Keep the local
+          // clock and the server's action order, just as for a ranked pickup.
+          const next = { ...order.state, stats: this.current.stats };
+          if (!this.write(next).ok) return uncertain();
+          resolve(this.publishCraft(source, { ...order, state: next }));
+        } catch { uncertain(); }
+      }, uncertain);
+    });
+    this.pendingWrite = pending;
+    return pending;
+  }
+
+  private publishCraft(source: DungeonState, order: { state: DungeonState; recipe: StarterRecipe; recovered: boolean }): CraftResponse {
+    this.current = order.state;
+    this.progressSaved = true;
+    this.review = null;
+    this.report(order.recovered ? 'Paid workshop item recovered.' : 'Workshop item saved.');
+    return { ok: true, recipe: order.recipe, recovered: order.recovered,
+      result: craftResult(source.seed, order.recipe, source.crafts?.length ?? 0) };
+  }
+
+  recoverCraft() {
+    if (this.current.profileStash) return this.profileCraft(this.current);
+    const local = this.localVisit(state => state.workshops === WORKSHOPS && state.phase === 'ready');
+    return local ? this.settleCraft(local) : Promise.resolve(null);
+  }
+
+  /** Serialize the dungeon first, then debit under the account lock. A paid
+   * order always takes priority, including after a lost write acknowledgement. */
+  private settleCraft(local: NonNullable<ReturnType<DungeonSession['localVisit']>>, requested?: StarterRecipe) {
+    const { storage, serialize, account, visit, present } = local;
+    const refused = (reason: string): CraftResponse => ({ ok: false, reason });
+    const pending = new Promise<CraftResponse | null>(resolve => {
+      serialize(async () => {
+        try {
+          const source = this.current, primary = this.expectedPrimary, reviewed = storage.inspect();
+          const backup = this.expectedBackup;
+          const selected = backup ? reviewed.backup : reviewed.primary;
+          const current = () => {
+            if (!present() || this.current !== source || this.expectedPrimary !== primary || this.expectedBackup !== backup || this.hasUnsavedProgress ||
+                storage.accountStatus(visit.id) !== 'open') return false;
+            const now = storage.inspect();
+            return sameDungeonSlot(now.primary, reviewed.primary) && sameDungeonSlot(now.backup, reviewed.backup);
+          };
+          // Only the selected checkpoint can receive a paid item. Never auto-replace a valid primary.
+          if (!present() || this.hasUnsavedProgress || reviewed.primary.text !== primary ||
+              (backup ? !sameDungeonSlot(selected, backup) || reviewed.primary.status === 'valid' : inspectionIssue(reviewed)) ||
+              selected.status !== 'valid' || hashJson(selected.state) !== hashJson(source)) return resolve(refused('changed'));
+          let reason = 'changed';
+          let order: { state: DungeonState; recipe: StarterRecipe; recovered: boolean } | undefined;
+          const write = await account.mutate(inventory => {
+            if (!current()) return inventory;
+            const paid = pendingOrder(source, inventory);
+            if (paid === 'conflict' || (!paid && reviewed.primary.status === 'invalid')) return inventory;
+            const recipe = paid ?? requested;
+            if (!recipe) { reason = 'none'; return inventory; }
+            const next = craftDungeon(source, recipe, !!paid);
+            if (!next.ok) { reason = next.reason; return inventory; }
+            if (!encodeDungeon(next.state).ok) { reason = 'save'; return inventory; }
+            const charged = paid ? inventory : payForCraft(source, inventory, recipe);
+            if (!charged) { reason = 'insufficient'; return inventory; }
+            order = { state: next.state, recipe, recovered: !!paid };
+            return charged;
+          });
+          if (!write.ok) return resolve(refused(write.reason));
+          if (!order) {
+            if (!requested && reason === 'capacity' && current()) this.report('Paid workshop delivery pending. Free space in your pack and reopen the workshop.');
+            return resolve(reason === 'none' ? null : refused(reason));
+          }
+          if (!current()) return resolve(refused('pending'));
+          if (reviewed.primary.status === 'invalid') {
+            // Restore the paid item in memory. Only explicit recovery may remove damaged bytes.
+            this.current = order.state;
+            this.progressSaved = false;
+            this.review = null;
+            this.report('Paid workshop item recovered. Progress unsaved. Open Save recovery to export or repair the damaged save.');
+            return resolve(refused('pending'));
+          }
+          if (!this.write(order.state).ok) {
+            // Clear uncertainty before playtime resumes only if the old primary survived
+            // and the backup is unchanged or was rotated to that exact primary.
+            const after = storage.inspect();
+            const retry = sameDungeonSlot(after.primary, reviewed.primary) &&
+              (sameDungeonSlot(after.backup, reviewed.backup) || sameDungeonSlot(after.backup, reviewed.primary)) &&
+              storage.acknowledge(after);
+            this.report(retry ? 'Paid workshop delivery pending. Continue or reopen the workshop to retry.'
+              : 'Workshop delivery unconfirmed. Continue the saved dungeon before placing another order.');
+            return resolve(refused('pending'));
+          }
+          resolve(this.publishCraft(source, order));
+        } catch { resolve(refused('uncertain')); }
+      }, () => resolve(refused('busy')));
+    });
+    this.pendingWrite = pending;
+    return pending;
+  }
+
+  materialShop() {
+    if (this.hasRankedShop && atShop(this.current)) return this.profileVisit(this.current);
+    const local = this.localVisit(state => state.shops === MATERIAL_SHOP && atShop(state));
+    if (!local) return null;
+    const { serialize, account, visit, present, storage: disk } = local;
     const changed = { ok: false, reason: 'changed' } as const;
     const uncertain = { ok: false, reason: 'uncertain' } as const;
     const exchange = (quote: MaterialTrade) => {
@@ -165,14 +309,14 @@ export class DungeonSession {
       const pending = new Promise<TradeResult | typeof uncertain>(resolve => {
         serialize(async () => {
           try {
-            const primary = this.expectedPrimary, reviewed = storage.inspect();
+            const primary = this.expectedPrimary, reviewed = disk.inspect();
             if (!present() || this.hasUnsavedProgress || this.expectedBackup !== undefined ||
                 inspectionIssue(reviewed) || reviewed.primary.status !== 'valid' || reviewed.primary.text !== primary ||
                 hashJson(reviewed.primary.state) !== hashJson(this.current)) return resolve(changed);
             let result: TradeResult = changed;
             const write = await account.mutate(inventory => {
-              const now = storage.inspect();
-              if (!present() || storage.accountStatus(visit.id) !== 'open' || this.expectedPrimary !== primary ||
+              const now = disk.inspect();
+              if (!present() || disk.accountStatus(visit.id) !== 'open' || this.expectedPrimary !== primary ||
                   !sameDungeonSlot(now.primary, reviewed.primary) || !sameDungeonSlot(now.backup, reviewed.backup)) return inventory;
               result = tradeMaterial(inventory, quote);
               return result.ok ? result.inventory : inventory;
@@ -363,7 +507,7 @@ export class DungeonSession {
     do { pending = this.pendingWrite; await pending; } while (this.pendingWrite !== pending);
   }
   private pendingWrite: Promise<unknown> = Promise.resolve();
-  private mutate<T>(task: () => T, failure: T, writes = true, {
+  private mutate<T>(task: () => T | Promise<T>, failure: T, writes = true, {
     finishAfterDispose = false, reportUnavailable = (message: string) => this.report(message),
     failureCode = 'save_write' as Failure, waitForPrimary = true,
   } = {}): Promise<T> {
@@ -375,11 +519,14 @@ export class DungeonSession {
           : 'Progress unsaved: exclusive save access unavailable. Open Save recovery to retry or export.');
         resolve(failure);
       };
-      const run = () => {
+      const run = async () => {
         if (this.disposed && !finishAfterDispose) { resolve(failure); return; }
         // A throwing task is a defect, not lock unavailability: settle here so the
         // serializer never misreports it, and let the caller see an encounter failure.
-        try { resolve(task()); } catch (error) {
+        try {
+          const result = task();
+          resolve(result instanceof Promise ? await result : result);
+        } catch (error) {
           if (error instanceof EncounterStartError) { reject(error); return; }
           this.report('Progress may be unsaved: an unexpected error occurred. Open Save recovery to review or export.');
           resolve(failure);
@@ -433,7 +580,7 @@ export class DungeonSession {
     // Startup can opt into play with no storage or writer lock. A save recovery
     // attempt sets an expected boundary, so it must still use the durable path.
     const localOnly = this.unsaved && this.expectedPrimary === undefined;
-    return this.mutate<'ended' | 'refused' | 'uncertain'>(() => {
+    return this.mutate<'ended' | 'refused' | 'uncertain'>(async () => {
       if (signal?.aborted || this.ended || this.disposed || !this.started || this.current.id !== id || this.current.phase === 'defeat') return 'refused';
       const storage = localOnly ? null : this.storage;
       const ranked = localOnly ? undefined : this.ranked;
@@ -450,6 +597,22 @@ export class DungeonSession {
         if (checkOnly) {
           this.report('No End Run receipt was found. Review saved progress or retry.');
           return 'refused';
+        }
+        // Check the account under the dungeon writer lock, in the same order as payment.
+        // The end receipt closes the run and only delivered gear can reach the stash.
+        const source = this.current;
+        if (!localOnly && source.workshops && !source.profileStash) {
+          const store = this.materialAccount?.();
+          if (!store || store.source === 'profile') {
+            this.report('End Run needs the local workshop ledger. Return signed out on this device and continue the dungeon to check for paid items.');
+            return 'refused';
+          }
+          const loaded = await store.load().catch(() => null);
+          if (this.disposed || signal?.aborted || this.current !== source) return 'refused';
+          if (!loaded?.ok || this.materialAccount?.() !== store || pendingOrder(source, loaded.inventory)) {
+            this.report('Check for a paid workshop item before ending this run. Continue the dungeon or reopen the workshop.');
+            return 'refused';
+          }
         }
         if (ranked && !ranked.canEnd(this.current)) {
           this.report('End Run refused: the ranked attempt already finished or could not be checked. Review saved progress.');
@@ -679,7 +842,25 @@ export class DungeonSession {
     this.pendingWrite = held;
     return held;
   }
-  step(command: ExplorationCommand) { return this.mutate(() => this.stepNow(command), false, !this.unsaved); }
+  private spatialChange(change: () => boolean) {
+    return this.mutate(async () => {
+      const source = this.current;
+      // Either tab can lose the reply. Check the owner's accepted prefix under
+      // the writer lock before leaving the workshop or consuming the last slot.
+      if (source.profileStash && atWorkshop(source) && this.ranked?.isActive) {
+        const visit = this.profileVisit(source);
+        const clear = visit && await visit.craft(source).then(order => !order, () => false);
+        if (!clear || !this.profileVisit(source)) {
+          this.report(this.hasRankedShop
+            ? 'Reopen the workshop to check your paid order before moving or changing inventory.'
+            : 'Ranked workshop unavailable. Reconnect as the owner or open Save recovery to continue locally.');
+          return false;
+        }
+      }
+      return change();
+    }, false, !this.unsaved);
+  }
+  step(command: ExplorationCommand) { return this.spatialChange(() => this.stepNow(command)); }
   private stepNow(command: ExplorationCommand) {
     if (this.disposed || this.tutorialComplete || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
     const source = this.storage && !this.current.stats ? { ...this.current, stats: freshRunStats('since-upgrade') } : this.current;
@@ -690,7 +871,7 @@ export class DungeonSession {
     return this.publishSpatial(candidate, input);
   }
   autoCollect(intent: DungeonAutoCollectIntent, isCurrent: () => boolean) {
-    return this.mutate(() => {
+    return this.spatialChange(() => {
       // This runs inside the same exclusive write boundary as manual movement.
       // A user interaction while waiting for the lock must win the race.
       if (this.disposed || !isCurrent() || this.battle && !['ended', 'disposed'].includes(this.battle.phase)) return false;
@@ -711,7 +892,7 @@ export class DungeonSession {
       if (this.capturePlaytime()) return this.publishSpatial({ ...candidate,
         state: { ...candidate.state, stats: { ...candidate.state.stats!, activeMs: this.current.stats!.activeMs } } }, input, false, 'auto');
       return this.publishSpatial(candidate, input, false, 'auto');
-    }, false, !this.unsaved);
+    });
   }
   async startEncounter() {
     // This battle already passed encounter admission. Opening it leaves pending saves on the writer queue.
@@ -780,7 +961,7 @@ export class DungeonSession {
     return session;
   }
   dispatch(command: DungeonItemCommand) {
-    return this.mutate(() => this.dispatchNow(command), false, !this.unsaved);
+    return this.spatialChange(() => this.dispatchNow(command));
   }
   private dispatchNow(command: DungeonItemCommand) {
     if (this.disposed || this.battle && !['ended','disposed'].includes(this.battle.phase)) return false;
@@ -827,6 +1008,7 @@ export class DungeonSession {
     }
     if (this.ranked?.isActive && this.current.phase === 'battle') void this.save(true);
     if (this.history) void this.history.resume(this.current.id, dungeonRunRecord(this.current, this.history.now()));
+    if (this.current.workshops) void this.recoverCraft();
     // Settle a material source whose account claim landed before an interrupted dungeon save.
     if (dungeonMaterialSourcesHere(this.current).length) void this.collectMaterials();
     return true;
@@ -1014,7 +1196,7 @@ export class DungeonSession {
       : admission ? freshRankedDungeon(id, seed, rankedShopRuleset(admission.rulesetId) ?? playableDungeonRuleset(admission.rulesetId)!) : freshLocalDungeon(id, seed, startingLayout);
     // Only a player with an account to keep them in finds materials and can use the gear stash.
     const materialStore = this.mode !== 'tutorial' && !admission && this.materialAccount?.();
-    if (materialStore && materialStore.source !== 'profile') next = { ...withMaterials(next), gearRarity: DUNGEON_GEAR_RARITY, shops: MATERIAL_SHOP };
+    if (materialStore && materialStore.source !== 'profile') next = { ...withMaterials(next), gearRarity: DUNGEON_GEAR_RARITY, shops: MATERIAL_SHOP, workshops: WORKSHOPS };
     if (admission?.rulesetId === pins.id) {
       const party = productionRoster(next, next.party.map(hero => freshClassFeatLedger(hero.heroId)), pins);
       if (!party) return false;

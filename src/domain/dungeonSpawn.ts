@@ -2,6 +2,7 @@ import { encounterCandidates, sizedFallbackCells, type GeneratedMap } from '../m
 import { hashJson } from './contentIdentity';
 import { VAULT_DUNGEON_SLOT } from './dungeonEncounters';
 import { movableExploration, neighbors, visit, EXPLORATION_VERSION, type EncounterPoi, type Exploration } from './exploration';
+import { WORKSHOPS } from '../content/recipes';
 import { MATERIAL_SHOP } from './materialTrade';
 import { nextUint32, seedRng } from './rng';
 
@@ -131,11 +132,21 @@ export function freshSafeExploration(seed: number, spawn: number, map: Generated
 
 /** Stable after combat or harvesting. Only initial positions and fixed sites reserve cells. */
 export function planShop(map: GeneratedMap, upstairs: number, reserved: ReadonlySet<number>): number | null {
+  const seed = Number.parseInt(hashJson({ policy: MATERIAL_SHOP, seed: map.seed }).slice(-8), 16);
+  return placeService(map, upstairs, reserved, nextUint32(seedRng(seed)).value);
+}
+
+export function planWorkshop(map: GeneratedMap, upstairs: number, reserved: ReadonlySet<number>): number | null {
+  const seed = Number.parseInt(hashJson({ policy: WORKSHOPS, seed: map.seed }).slice(-8), 16);
+  const presence = nextUint32(seedRng(seed));
+  return presence.value < 2 ** 31 ? placeService(map, upstairs, reserved, nextUint32(presence.rng).value) : null;
+}
+
+function placeService(map: GeneratedMap, upstairs: number, reserved: ReadonlySet<number>, draw: number) {
   const distances = pathDistances(map, upstairs);
   const candidates: number[] = [];
   for (let cell = 0; cell < distances.length; cell++)
     if (distances[cell] > 0 && !reserved.has(cell)) candidates.push(cell);
   if (!candidates.length) return null;
-  const seed = Number.parseInt(hashJson({ policy: MATERIAL_SHOP, seed: map.seed }).slice(-8), 16);
-  return candidates[Math.floor(nextUint32(seedRng(seed)).value * candidates.length / 2 ** 32)];
+  return candidates[Math.floor(draw * candidates.length / 2 ** 32)];
 }

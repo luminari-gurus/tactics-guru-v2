@@ -77,6 +77,17 @@ New ordinary local dungeons use `dungeon-encounters-v11`. The Mage starts with *
 
 The unpublished ranked v3 ruleset adds seeded material drops and gathering nodes to v2, without victory recovery. Materials stay on the ground. Workshops and recipes are tracked separately.
 
+### Workshops
+
+On some floors of a new signed-out Dungeon, **W** marks a workshop. Stand on it and choose **Craft at workshop**. Confirming spends all the listed materials, even on a weaker result. Make space for either outcome first.
+
+| Recipe | Leather Scrap | Arcane Dust | Success | Fallback |
+| --- | ---: | ---: | --- | --- |
+| Healing Draught | 2 | 1 | 70% for two draughts | One draught |
+| Warding Charm | 4 | 2 | 50% for a Rare charm | Common charm |
+
+Draughts and Common charms last for this run. A Rare charm you keep goes to the stash when the run ends. If delivery is interrupted, continue the same run before starting a new game or signing in. Continue or reopening the workshop checks your paid orders without charging again. Clear space first if your pack is full. End Run checks the local account for paid orders. If the account is unavailable or you have signed in, return signed out on this device to complete that check.
+
 ### Material shops
 
 A new saved, signed-out journey can have one merchant per floor. Look for
