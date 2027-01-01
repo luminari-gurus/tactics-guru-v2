@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const version = '4.177.0';
-const config = Object.freeze({
+export const entry = 'candidates/leaderboard-auth/worker.mjs';
+export const config = Object.freeze({
+  compatibility_flags: Object.freeze(['nodejs_compat']),
   name: 'd1-package-check', main: 'worker.mjs', compatibility_date: '2026-07-01',
   workers_dev: false, preview_urls: false, find_additional_modules: false,
 });
@@ -29,7 +31,7 @@ export async function qualify(bytes, source) {
   const metadata = JSON.parse(form.get('metadata'));
   assert.deepEqual(metadata, {
     main_module: config.main, bindings: [], compatibility_date: config.compatibility_date,
-    compatibility_flags: [], keep_bindings: ['secret_text', 'secret_key'],
+    compatibility_flags: config.compatibility_flags, keep_bindings: ['secret_text', 'secret_key'],
   });
   const module = form.get(config.main);
   assert.equal(module.name, config.main);
