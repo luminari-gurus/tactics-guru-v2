@@ -46,7 +46,7 @@ export async function startFeatPlaytest(mode: FeatMode, permission: 'start' | 'r
     notice = earned ? 'Feat picks available' : '';
     render();
     focus();
-  }, () => void review('Check your last saved turn before continuing.'));
+  }, warning => void review(warning));
   const picker = featPlaytestPicker(dialogs, session.game, choice => session.apply(choice), async () => {
     const before = session.game();
     await session.refresh();

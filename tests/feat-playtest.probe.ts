@@ -295,3 +295,61 @@ test('a deferred pick stays available from the sheet after an ordinary step', as
   await page.locator('#dungeon-hero-fighter').click();
   await expect(page.locator('.dungeon-sheet')).toContainText('second wind');
 });
+
+for (const mode of ['dungeon', 'run'] as const) {
+  test('review a pending battle save in ' + mode, async ({ page, isMobile }) => {
+    const dungeon = mode === 'dungeon';
+    const key = (dungeon ? DUNGEON_KEYS : RUN_STORAGE_KEYS).primary;
+    let text = dungeon ? dungeonFeatJourney.fresh('checkpoint', 73)! : shortFeatJourney.fresh('checkpoint', 90)!;
+    if (dungeon) {
+      for (const destination of [25,26,46,66]) {
+        const state = (await dungeonFeatJourney.read(text))!;
+        text = (await dungeonFeatJourney.next(state, { type: 'step', command: {
+          id: state.id, depth: 1, revision: state.revision, destination,
+        } }))!;
+      }
+    } else text = (await shortFeatJourney.next((await shortFeatJourney.read(text))!, { type: 'begin' }))!;
+    const use = async (node: Locator) => {
+      if (isMobile) await node.tap();
+      else { await node.focus(); await page.keyboard.press('Enter'); }
+    };
+    await page.goto(dungeon ? path : './?game=run&entry=new&feats=local');
+    await expect(page.locator('#feat-review-screen h1')).toBeVisible();
+    await page.evaluate(({ key, text }) => localStorage.setItem(key, text), { key, text });
+    await page.reload();
+    await use(page.locator('#feat-continue'));
+    await ready(page);
+    const review = page.getByRole('button', { name: 'Review save' });
+    await expect(review).toBeEnabled();
+    const state = (await readSession(page)).state;
+    const active = (await (dungeon ? dungeonFeatJourney : shortFeatJourney).read(text))!.battle!;
+    await page.evaluate(lockKey => {
+      const request = navigator.locks.request.bind(navigator.locks);
+      const held = new Promise<void>(release => Object.assign(window, { releaseReview: release }));
+      // Keep the delay on this document's LockManager prototype. WebKit
+      // may replace an unreferenced WebIDL wrapper between evaluations.
+      Object.defineProperty(Object.getPrototypeOf(navigator.locks), 'request', { configurable: true, value:
+        async (name: string, options: LockOptions, callback: LockGrantedCallback<unknown>) => {
+          if (name === lockKey) {
+            document.documentElement.dataset.waitingForWrite = 'true';
+            await held;
+          }
+          return request(name, options, callback);
+        } });
+    }, dungeon ? key + ':writer' : key);
+    await playCommand(page, playerDecision(state, active.catalog), state, node => isMobile ? node.tap() : node.click());
+    await expect(page.locator('html')).toHaveAttribute('data-waiting-for-write', 'true');
+    await expect(page.locator('#battle-persistence')).toHaveText('Saving…');
+    await expect.poll(async () => (await readSession(page)).state.commandCount).toBeGreaterThan(state.commandCount);
+    await expect(page.locator('#game')).toHaveAttribute('data-phase', 'player');
+    const accepted = (await readSession(page)).state;
+    await use(review);
+    await expect(review).toBeDisabled();
+    await expect(page.locator('#feat-continue')).toHaveCount(0);
+    await page.evaluate(() => (window as unknown as { releaseReview(): void }).releaseReview());
+    await use(page.locator('#feat-continue'));
+    await ready(page);
+    expect((await readSession(page)).state).toEqual(accepted);
+    expect(await page.pageErrors()).toEqual([]);
+  });
+}

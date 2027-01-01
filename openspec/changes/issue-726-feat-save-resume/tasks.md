@@ -14,3 +14,4 @@
 - [x] 2.4 Exercise opt-in startup, Continue, rollback and recovery with the shared picker in the application.
 - [x] 2.5 Reconstruct accepted combat statistics on active reload and preserve them on victory and defeat.
 - [x] 2.6 Keep the battle saving indicator active until the newest accepted turn is verified, including during delayed lock acquisition.
+- [x] 2.7 Offer keyboard and touch access to Review save in a ready battle and wait for accepted writes before returning to Continue.

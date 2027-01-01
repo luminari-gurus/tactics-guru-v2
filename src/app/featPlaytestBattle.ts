@@ -10,7 +10,7 @@ import { BattleSession } from './BattleSession';
 /** The scene acknowledges presentation independently of persistence. Publish
  * the next resting view only after every accepted command has been checked. */
 export function featPlaytestBattle(session: ReturnType<typeof featPlaytestSession>, dialogs: BattleDialogs,
-  finish: (earned: boolean) => void, recover: () => void) {
+  finish: (earned: boolean) => void, recover: (warning?: string) => void) {
   const shell = document.querySelector<HTMLElement>('#battle-shell')!;
   const game = document.querySelector<HTMLElement>('#game')!;
   const status = document.querySelector<HTMLElement>('#fit-status')!;
@@ -29,9 +29,12 @@ export function featPlaytestBattle(session: ReturnType<typeof featPlaytestSessio
     shell.hidden = true;
     game.style.visibility = 'hidden';
     game.dataset.ready = 'false';
+    restart.disabled = true;
   }
   stop();
   const review = () => {
+    if (!live || !host || dialogs.open || restart.disabled) return;
+    restart.disabled = true;
     const owner = host;
     const drain = async () => {
       let tail;
@@ -39,7 +42,7 @@ export function featPlaytestBattle(session: ReturnType<typeof featPlaytestSessio
         tail = writes;
         await tail;
       } while (tail !== writes);
-      if (live && owner && host === owner) { stop(); recover(); }
+      if (live && host === owner) { stop(); recover(); }
     };
     void drain();
   };
@@ -52,10 +55,10 @@ export function featPlaytestBattle(session: ReturnType<typeof featPlaytestSessio
     let earned = false;
     let failed = false;
     const fail = () => {
-      if (!live || failed) return;
+      if (!live || failed || host?.session !== battle) return;
       failed = true;
       stop();
-      recover();
+      recover('Check your last saved turn before continuing.');
     };
     const { state, catalog } = active;
     const battle = new BattleSession(catalog, state, state.seed, () => {
@@ -101,6 +104,8 @@ export function featPlaytestBattle(session: ReturnType<typeof featPlaytestSessio
         current.resume();
         current.scene.remove('battle');
         current.scene.add('battle', new BattleScene(value => {
+          if (!live || host?.session !== battle) return;
+          restart.disabled = value !== 'ready';
           game.dataset.ready = String(value === 'ready');
           status.textContent = value === 'ready' ? 'Battle ready' : 'Loading encounter';
         }, fail, host), true);
