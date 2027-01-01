@@ -37,7 +37,7 @@ async function setup(state:DungeonState, inventory=stock, now?: () => number) {
     return owner;
   };
   assert(createDungeonStorage(()=>disk).save(state).ok);
-  return {data,disk,refused,owner:await resume(),resume,read:async()=>{
+  return {data,disk,account,refused,owner:await resume(),resume,read:async()=>{
     const loaded=await account.load();assert(loaded.ok);return loaded.inventory;
   }};
 }
@@ -185,11 +185,16 @@ it('leaves a delivered primary intact when the write acknowledgement is lost', a
 });
 
 it('keeps an interrupted order recoverable until the paid item is delivered before End Run', async () => {
-  const {owner,data,refused,read} = await setup(workshop(charm,true));
+  const {owner,data,refused,read,account} = await setup(workshop(charm,true));
   refused.add(DUNGEON_KEYS.primary);
   expect(await owner.workshop()!.craft(charm)).toEqual({ok:false,reason:'pending'});
   refused.clear();
   const charged = new Map(data);
+  owner.setMaterialAccount(() => null);
+  expect(await owner.endRun()).toBe('refused');
+  owner.setMaterialAccount(() => ({...account,source:'profile'}));
+  expect(await owner.endRun()).toBe('refused');
+  owner.setMaterialAccount(() => account);
   expect(await owner.endRun()).toBe('refused');
   expect(data).toEqual(charged);
   expect((await owner.recoverCraft())?.ok).toBe(true);
