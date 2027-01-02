@@ -95,15 +95,30 @@ test('main-only build isolates explicitly enabled protected publishers', () => {
   assert.equal(staging.needs, 'check');
   assert.deepEqual(production.needs, ['check', 'staging']);
   assert.match(production.if, /vars.D1_DELIVERY == 'production' && needs.staging.result == 'success'/);
-  for (const publish of [staging, production]) {
-    assert.equal(publish.uses, './.github/workflows/d1-publish.yml');
-    assert.equal(publish.with.artifact, '${{ needs.check.outputs.artifact }}');
-    assert.equal(publish.with.receipt, '${{ needs.check.outputs.receipt }}');
+  assert.match(staging.if, /vars.D1_DELIVERY == 'staging' \|\| vars.D1_DELIVERY == 'production'/);
+  for (const [target, job] of Object.entries({ staging, production })) {
+    assert.equal(job.environment, 'd1-' + target);
+    assert.equal(job['runs-on'], 'ubuntu-24.04');
+    assert(!job.uses && !job.permissions && !job.secrets && !job.env);
+    assert(job.if.includes("github.repository == 'luminari-gurus/tactics-guru-v2'"));
+    assert(job.if.includes("github.ref == 'refs/heads/main'"));
+    assert(job.if.includes("github.workflow_ref == 'luminari-gurus/tactics-guru-v2/.github/workflows/d1-candidate.yml@refs/heads/main'"));
+    assert(job.if.includes("needs.check.outputs.artifact != ''"));
+    const [checkout, setup, download, publish] = job.steps;
+    assert.equal(job.steps.length, 4);
+    assert.deepEqual(checkout.with, { ref: '${{ github.sha }}', 'persist-credentials': false });
+    assert.equal(setup.with['node-version'], '26.12.1');
+    assert.match(download.uses, /^actions\/download-artifact@[0-9a-f]{40}$/);
+    assert.equal(download.with['artifact-ids'], '${{ needs.check.outputs.artifact }}');
+    assert.equal(publish.run, 'node scripts/d1-cd/publish.mjs');
+    assert.equal(publish.env.RELEASE_TARGET, target);
+    assert.equal(publish.env.RECEIPT_SHA, '${{ needs.check.outputs.receipt }}');
+    const names = ['CF_PUBLISH_TOKEN', 'CF_D1_TOKEN', 'AUTH_SECRET', 'CHECKPOINT_KEY', 'BREVO_API_KEY'];
+    if (target === 'staging') names.push('ACCESS_CLIENT_ID', 'ACCESS_CLIENT_SECRET');
+    else assert.doesNotMatch(JSON.stringify(job), /ACCESS_CLIENT/);
+    for (const name of names) assert.equal(publish.env[name], '${{ secrets.' + name + ' }}');
+    assert.equal(JSON.stringify(job).match(/secrets/g)?.length, names.length);
   }
-  const publisher = parse(readFileSync('.github/workflows/d1-publish.yml', 'utf8'));
-  assert.deepEqual(Object.keys(publisher.on), ['workflow_call']);
-  assert.deepEqual(publisher.permissions, workflow.permissions);
-  assert.equal(publisher.jobs.publish.environment, 'd1-${{ inputs.target }}');
   const job = workflow.jobs.check;
   assert.equal(job['runs-on'], 'ubuntu-24.04');
   assert(!job.environment && !job.permissions);
@@ -120,7 +135,9 @@ test('main-only build isolates explicitly enabled protected publishers', () => {
   const actions = remaining.filter(step => step.uses);
   assert.deepEqual(actions.map(step => step.uses.split('@')[0]), ['actions/checkout', 'actions/setup-node']);
   assert.deepEqual(actions[0].with, { ref: '${{ github.sha }}', 'persist-credentials': false });
-  assert.doesNotMatch(JSON.stringify(workflow), /github\.event\.workflow_run|secrets\b|wrangler|deploy/i);
+  assert.doesNotMatch(JSON.stringify(workflow), /github\.event\.workflow_run|wrangler|deploy/i);
+  assert.doesNotMatch(JSON.stringify(job), /secrets/i);
+  assert(!workflow.env);
 });
 
 test('manifest covers the TypeScript graph before type erasure', () => {

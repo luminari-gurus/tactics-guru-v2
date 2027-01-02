@@ -144,14 +144,14 @@ function checkConsumer(consumers, queue, expectedWorker) {
 export async function publish(env, request = fetch, pause = wait, read = readFileSync) {
   const t = target(env);
   const { head, inputs, module, game, auth } = await artifact(env, read);
-  for (const name of ['GH_TOKEN', 'CF_PUBLISH_TOKEN', 'CF_D1_TOKEN', 'AUTH_SECRET', 'BREVO_API_KEY']) {
-    assert(env[name]?.trim(), 'Missing ' + name);
-  }
+  const required = ['GH_TOKEN', 'CF_PUBLISH_TOKEN', 'CF_D1_TOKEN', 'AUTH_SECRET', 'CHECKPOINT_KEY', 'BREVO_API_KEY'];
+  if (env.RELEASE_TARGET === 'staging') required.push('ACCESS_CLIENT_ID', 'ACCESS_CLIENT_SECRET');
+  const missing = required.filter(name => !env[name]?.trim());
+  if (missing.length) throw Error('Missing ' + missing.join(', '));
   assert(/^[!-~]+$/.test(env.BREVO_API_KEY), 'Invalid Brevo key format');
   assert(env.AUTH_SECRET.length >= 32 && /^[a-f0-9]{64}$/.test(env.CHECKPOINT_KEY));
   const probeHeaders = {};
   if (env.RELEASE_TARGET === 'staging') {
-    assert(env.ACCESS_CLIENT_ID?.trim() && env.ACCESS_CLIENT_SECRET?.trim(), 'Missing staging Access token');
     probeHeaders['CF-Access-Client-Id'] = env.ACCESS_CLIENT_ID;
     probeHeaders['CF-Access-Client-Secret'] = env.ACCESS_CLIENT_SECRET;
   }

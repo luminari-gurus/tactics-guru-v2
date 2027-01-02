@@ -10,7 +10,7 @@ or retire the VPS. Test locally after the [three installs](README.md) with
 
 1. Protect canonical main and workflow changes. Create GitHub environments
    `d1-staging` and `d1-production` with main-only branch restrictions,
-   independent required reviewers and bypass disabled. Never put release
+   independent required reviewers, self-review prevented and admin bypass disabled. Never put release
    secrets in repository or organization scope. Restrict configuration edits
    and ensure the publisher is the sole writer during a release.
 2. Environments can share an account. Use distinct D1 databases,
@@ -60,6 +60,20 @@ or retire the VPS. Test locally after the [three installs](README.md) with
 ```sh
 node -e 'const n=process.env.RELEASE_TARGET; console.log(n+":"+require("node:crypto").hash("sha256",JSON.stringify(JSON.parse(process.env.D1_TARGETS)[n])))'
 ```
+
+## Protected job boundary
+
+The canonical main workflow runs separate jobs directly in `d1-staging` and
+`d1-production`. Only the final publisher step in each job references its
+environment secrets. Staging alone receives both Access inputs. The build
+receives no release secrets. No credentials pass between jobs.
+
+After verifying the artifact, the publisher stops before any network request
+if a required input is absent or blank. It lists only missing names. Keep
+delivery off and clear temporary pins on failure. Check the approved job,
+environment and secret names without printing values or adding fallback
+secrets. Empty values alone do not establish a cause. After review use a new
+whole-workflow attempt so all jobs share the same build and attempt.
 
 ## First staging run
 
