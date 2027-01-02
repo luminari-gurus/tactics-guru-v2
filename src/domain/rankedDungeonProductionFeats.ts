@@ -1,4 +1,4 @@
-import { dormantFeatBoard, productionFeatBoard, rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard, bashBoard, cleaveBoard } from './rankedDungeonVersions.ts';
+import { dormantFeatBoard, productionFeatBoard, rangerL4Board, fighterL4Board, mageRayBoard, magePairBoard, bashBoard, cleaveBoard, manyshotBoard } from './rankedDungeonVersions.ts';
 import type { HeroId } from '../content/types';
 import type { qualifiedL10Ids } from './classFeatL10Qualification';
 import type { RankedDungeonReplayInput } from './rankedDungeonReplay';
@@ -76,9 +76,18 @@ export const cleavePins = Object.freeze({
   offerThrough: 6,
 } as const);
 
-export type OfferPins = typeof playerFeatPins | typeof rangerL4Pins | typeof fighterL4Pins | typeof mageRayPins | typeof magePairPins | typeof bashPins | typeof cleavePins;
+export const manyshotOfferIds = Object.freeze([...cleaveOfferIds, 'class-feat:ranger:manyshot'] as const);
+export const manyshotPins = Object.freeze({
+  ...manyshotBoard,
+  mechanicsVersion: 'sha256:96f642413714dc3e3c7009e68de427e72edffb4759d38a08b49bf96ca293ed5d',
+  progressionVersion: 'sha256:6d4e30a573cbb3d9f2750bcbc15692a4f1bb16663ea233af03d1e98b37511fbe',
+  offerThrough: 6,
+} as const);
+
+export type OfferPins = typeof playerFeatPins | typeof rangerL4Pins | typeof fighterL4Pins | typeof mageRayPins | typeof magePairPins | typeof bashPins | typeof cleavePins | typeof manyshotPins;
 export type Pins = typeof rankedDungeonProductionFeats | OfferPins;
 export function featPins(id: string | undefined) {
+  if (id === manyshotPins.id) return manyshotPins;
   if (id === cleavePins.id) return cleavePins;
   if (id === bashPins.id) return bashPins;
   if (id === magePairPins.id) return magePairPins;
@@ -88,6 +97,7 @@ export function featPins(id: string | undefined) {
   return id === playerFeatPins.id ? playerFeatPins : rankedDungeonProductionFeats;
 }
 export function allowsPick(pins: Pins, id: string, tier: number) {
+  if (pins === manyshotPins) return tier <= pins.offerThrough && manyshotOfferIds.some(option => option === id);
   if (pins === cleavePins) return tier <= pins.offerThrough && cleaveOfferIds.some(option => option === id);
   if (pins === bashPins) return tier <= pins.offerThrough && bashOfferIds.some(option => option === id);
   if (pins === magePairPins) return tier <= pins.offerThrough && magePairOfferIds.some(option => option === id);
@@ -98,7 +108,7 @@ export function allowsPick(pins: Pins, id: string, tier: number) {
 
 /** Exact descriptor comparison only. No session, admission or replay authority. */
 export function readRankedDungeonProductionFeats(value: unknown, pins: Pins = rankedDungeonProductionFeats): Pins | null {
-  if (pins !== cleavePins && pins !== bashPins && pins !== magePairPins && pins !== mageRayPins && pins !== fighterL4Pins && pins !== rangerL4Pins &&
+  if (pins !== manyshotPins && pins !== cleavePins && pins !== bashPins && pins !== magePairPins && pins !== mageRayPins && pins !== fighterL4Pins && pins !== rangerL4Pins &&
       pins !== playerFeatPins && pins !== rankedDungeonProductionFeats) return null;
   return hasShape(value, Object.keys(pins)) && Object.entries(pins).every(([key, pin]) => value[key] === pin)
     ? pins : null;

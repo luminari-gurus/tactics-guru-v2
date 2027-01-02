@@ -41,6 +41,11 @@ export const rankedFeatCards: Readonly<Record<string, Omit<FeatPickerCard, 'id' 
     effect:'Stop the enemy’s ordinary movement until its next turn ends.',
     kind:'Active', timing:'One action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'No damage; the enemy can still attack.',
   },
+  'class-feat:ranger:manyshot': {
+    effect:'Fire two arrows at one enemy using a single attack roll at −4 accuracy.',
+    kind:'Active', timing:'One action. Keeps movement.', targeting:'One enemy 2–3 tiles away in line of sight.',
+    limits:'Only the first arrow can deal critical damage.',
+  },
   'class-feat:ranger:rapid-shot': {
     effect:'Fire two arrows at one enemy with −2 accuracy per roll. The second arrow stops if the first defeats the target.',
     kind:'Active', timing:'Uses movement and action.', targeting:'One living enemy 2–5 tiles away in line of sight.', limits:'Use before moving.',
