@@ -528,6 +528,32 @@ test('a ranked trade waits longer than the API may take to replay the run', asyn
   expect(trade).toBeGreaterThan(30_000);
 });
 
+test('D1 standings retain same-origin access cookies for the current and selected boards', async () => {
+  vi.stubEnv('VITE_D1_ACCOUNT_ORIGIN', location.origin);
+  vi.stubEnv('BASE_URL', '/');
+  const { id, scoringVersion } = productionFeatBoard;
+  const board = { rulesets: [id], ruleset: { id, scoringVersion },
+    rows: [{ alias: 'Finch', rank: 1, floorsCleared: 0, battlesWon: 2 }] };
+  const read = createDungeonStandingsReader()!;
+  for (const selected of [undefined, id]) {
+    fetchAccount.mockResolvedValueOnce(reply(200, board));
+    expect(await read(selected)).toEqual(board);
+    const [url, init] = fetchAccount.mock.calls.at(-1)!;
+    expect(String(url)).toBe(location.origin + '/leaderboard/standings' + (selected ? '?ruleset=' + id : ''));
+    expect(init).toMatchObject({ method: 'GET', credentials: 'same-origin', redirect: 'error',
+      cache: 'no-store', referrerPolicy: 'no-referrer' });
+    expect(new Headers(init?.headers).has('Authorization')).toBe(false);
+  }
+});
+
+test('legacy public standings still omit credentials even on the same origin', async () => {
+  vi.stubEnv('VITE_D1_ACCOUNT_ORIGIN', '');
+  vi.stubEnv('VITE_LEADERBOARD_API_ORIGIN', location.origin);
+  fetchAccount.mockResolvedValueOnce(reply(200, { ruleset: null, rows: [] }));
+  await createDungeonStandingsReader()!();
+  expect(fetchAccount.mock.calls[0][1]).toMatchObject({ credentials: 'omit', redirect: 'error' });
+});
+
 test('a mismatched D1 build cannot fall back to a configured production bearer or standings origin', () => {
   vi.stubEnv('VITE_D1_ACCOUNT_ORIGIN', 'https://stage.example.com');
   vi.stubEnv('VITE_LEADERBOARD_API_ORIGIN', config.api);

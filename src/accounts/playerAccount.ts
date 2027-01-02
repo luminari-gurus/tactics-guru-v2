@@ -70,7 +70,7 @@ export function createPlayerAccount(inventory = false): PlayerAccount | undefine
 const requestWait = 6500;
 async function accountFetch(url: string | URL, init: RequestInit, wait = requestWait): Promise<Response> {
   try {
-    return await fetch(url, { ...init, cache: 'no-store', credentials: 'omit', redirect: 'error',
+    return await fetch(url, { ...init, cache: 'no-store', credentials: init.credentials ?? 'omit', redirect: 'error',
       referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(wait) });
   } catch {
     throw new AccountError('unavailable');
@@ -83,7 +83,9 @@ export function createDungeonStandingsReader() {
   return async (ruleset?: string) => {
     const url = new URL('/leaderboard/standings', api);
     if (ruleset) url.searchParams.set('ruleset', ruleset);
-    const response = await accountFetch(url, { method: 'GET' });
+    // A protected D1 site also requires its access cookie on public reads.
+    const credentials = import.meta.env.VITE_D1_ACCOUNT_ORIGIN ? 'same-origin' : 'omit';
+    const response = await accountFetch(url, { method: 'GET', credentials });
     const data: unknown = await response.json().catch(() => undefined);
     if (response.ok && isDungeonStandings(data)) return data;
     if (response.status === 503 && isPlainRecord(data) && data.error === 'publicLeaderboardClosed') {
