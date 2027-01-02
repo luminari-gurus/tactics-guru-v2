@@ -118,6 +118,29 @@ function upload(t, env, module) {
   return form;
 }
 
+function checkConsumer(consumers, queue, expectedWorker) {
+  // A standalone object needs independent confirmation that it is the only consumer.
+  const list = Array.isArray(consumers);
+  if (!list || 'consumers_total_count' in queue) {
+    assert.equal(queue.consumers_total_count, 1, 'Expected one queue consumer');
+  }
+  if (list) assert.equal(consumers.length, 1, 'Expected one queue consumer');
+  const consumer = list ? consumers[0] : consumers;
+  assert(consumer?.type === 'worker', 'Unexpected queue consumer type');
+  // The API also emits script instead of the documented script_name.
+  const aliases = ['script_name', 'script'].filter(key => Object.hasOwn(consumer, key));
+  assert(aliases.length && aliases.every(key => consumer[key] === expectedWorker), 'Wrong queue consumer worker');
+  if ('queue_id' in consumer) assert.equal(consumer.queue_id, queue.queue_id, 'Mismatched queue consumer ID binding');
+  if ('queue_name' in consumer) assert.equal(consumer.queue_name, queue.queue_name, 'Mismatched queue consumer name binding');
+  if ('settings' in consumer) {
+    const s = consumer.settings;
+    assert(s?.batch_size === 4 && s.max_wait_time_ms === 5000 && s.max_concurrency === 1,
+      'Unexpected queue consumer batch settings');
+    if ('max_retries' in s) assert.equal(s.max_retries, 3, 'Unexpected queue consumer retries');
+    if ('retry_delay' in s) assert.equal(s.retry_delay, 0, 'Unexpected queue consumer delay');
+  }
+}
+
 export async function publish(env, request = fetch, pause = wait, read = readFileSync) {
   const t = target(env);
   const { head, inputs, module, game, auth } = await artifact(env, read);
@@ -210,9 +233,7 @@ export async function publish(env, request = fetch, pause = wait, read = readFil
   const queue = await api('/queues/' + t.queueId);
   assert.equal(queue.queue_id, t.queueId);
   assert.equal(queue.queue_name, t.queue);
-  const consumers = await api('/queues/' + t.queueId + '/consumers');
-  assert.equal(consumers.length, 1);
-  assert(consumers[0].type === 'worker' && consumers[0].script_name === t.worker);
+  checkConsumer(await api('/queues/' + t.queueId + '/consumers'), queue, t.worker);
   assert.deepEqual((await api(script + '/schedules')).schedules.map(s => s.cron), ['*/5 * * * *']);
 
   const plans = [];

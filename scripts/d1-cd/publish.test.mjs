@@ -112,8 +112,9 @@ test('protected launch against a fake API only', async t => {
         return ok({ deployments: [{ versions: [{ version_id: active, percentage: 100 }],
           annotations: { 'workers/message': message } }] });
       }
-      if (url.endsWith('/consumers')) return ok([{ type: 'worker', script_name: destination.worker }]);
-      if (url.endsWith(destination.queueId)) return ok({ queue_id: destination.queueId, queue_name: destination.queue });
+      if (url.endsWith('/consumers')) return ok(options.consumers ?? [{ type: 'worker', script_name: destination.worker }]);
+      if (url.endsWith(destination.queueId)) return ok({ queue_id: destination.queueId,
+        queue_name: destination.queue, consumers_total_count: options.count });
       if (url.endsWith('/schedules')) return ok({ schedules: options.noCron ? [] : [{ cron: '*/5 * * * *' }] });
       assert(url.endsWith('/versions'));
       assert.equal(await body.get('worker.mjs').text(), code);
@@ -130,6 +131,31 @@ test('protected launch against a fake API only', async t => {
   }
   await fake({ prod: true }).run({ RELEASE_TARGET: 'production', D1_DELIVERY: 'production',
     D1_TARGETS: JSON.stringify({ staging, production }), D1_APPROVAL: 'production:' + sha(JSON.stringify(production)) });
+  await t.test('queue worker aliases and supplied settings must agree before any writes', async () => {
+    const settings = { batch_size: 4, max_retries: 3, max_wait_time_ms: 5000, max_concurrency: 1, retry_delay: 0 };
+    const consumer = { type: 'worker', script: staging.worker, queue_name: staging.queue,
+      queue_id: staging.queueId, consumer_id: '4'.repeat(32), settings };
+    await fake({ consumers: [consumer] }).run();
+    await fake({ consumers: consumer, count: 1 }).run();
+    const extra = fake({ consumers: [consumer], count: 2 });
+    await assert.rejects(extra.run(), /one queue consumer/);
+    assert.deepEqual(extra.writes, []);
+    await fake({ consumers: [{ ...consumer, script_name: staging.worker }] }).run();
+    const wrong = production.worker;
+    const invalid = [
+      consumer, [], [consumer, consumer], [{ type: 'worker' }], [{ type: 'worker', script_name: wrong }],
+      ...[{ type: 'http_pull' }, { script: '' }, { script: wrong }, { script_name: wrong },
+        { script_name: staging.worker, script: wrong }, { script_name: '' }, { script_name: null },
+        { queue_id: production.queueId }, { queue_name: production.queue }, { settings: null },
+        ...Object.keys(settings).map(key => ({ settings: { ...settings, [key]: settings[key] + 1 } })),
+      ].map(change => [{ ...consumer, ...change }]),
+    ];
+    for (const consumers of invalid) {
+      const fixture = fake({ consumers });
+      await assert.rejects(fixture.run(), /queue consumer/);
+      assert.deepEqual(fixture.writes, []);
+    }
+  });
   const happy = fake();
   await happy.run();
   await assert.rejects(happy.run(), /Duplicate inputs/);
