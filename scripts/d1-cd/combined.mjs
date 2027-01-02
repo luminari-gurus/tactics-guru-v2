@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { buildSync, version } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { config, entry } from './package.mjs';
+import { productionFeatBoard } from '../../src/domain/rankedDungeonVersions.ts';
 
 const auth = 'candidates/leaderboard-auth/';
 const game = 'candidates/leaderboard-d1/';
@@ -108,6 +109,7 @@ export async function combined(paths, auditSource) {
     databases: ['AUTH_DB', 'DB'], queues: ['FINISH_QUEUE'],
     inventory: output.inputs[game + 'inventory.mjs']?.bytesInOutput > 0,
     ...(release ? {
+      board: productionFeatBoard,
       handlers: 'fetch queue scheduled health-v1', versionMetadata: 'VERSION_METADATA', services: [],
       secrets: ['AUTH_SECRET', 'CHECKPOINT_KEY', 'BREVO_API_KEY'],
       flags: ['RELEASE_ENV', 'RELEASE_SHA', 'APP_ORIGIN', 'BREVO_SENDER_EMAIL', 'BREVO_SENDER_NAME', 'BREVO_MODE', 'PUBLIC_READS', 'RANKED_ADMISSIONS'],

@@ -112,6 +112,7 @@ test('main-only build isolates explicitly enabled protected publishers', () => {
     assert.equal(download.with['artifact-ids'], '${{ needs.check.outputs.artifact }}');
     assert.equal(publish.run, 'node scripts/d1-cd/publish.mjs');
     assert.equal(publish.env.RELEASE_TARGET, target);
+    assert.equal(publish.env.D1_REGISTER_SEVEN, '${{ vars.D1_REGISTER_SEVEN }}');
     assert.equal(publish.env.RECEIPT_SHA, '${{ needs.check.outputs.receipt }}');
     const names = ['CF_PUBLISH_TOKEN', 'CF_D1_TOKEN', 'AUTH_SECRET', 'CHECKPOINT_KEY', 'BREVO_API_KEY'];
     if (target === 'staging') names.push('ACCESS_CLIENT_ID', 'ACCESS_CLIENT_SECRET');

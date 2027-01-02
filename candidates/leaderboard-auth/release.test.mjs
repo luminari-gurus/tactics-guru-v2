@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { productionFeatBoard, rankedDungeonV6 } from '../../src/domain/rankedDungeonVersions.ts';
+import { checkEmptyAuth, checkGameState, ensureBoard } from '../../scripts/d1-cd/board.mjs';
 import { publish } from '../leaderboard-d1/accountFixture.mjs';
 import { localWorker } from './localFixture.mjs';
 import { onRequest } from './pages.mjs';
@@ -93,12 +94,63 @@ test('only exact staging origin reaches the combined Worker and offline Brevo ad
   await mf.setOptions(options);
   const db = await mf.getD1Database('DB');
   const dates = { opensAt: 0, closesAt: Date.now() + 60000, finishBy: Date.now() + 120000 };
-  await publish(db, { ...rankedDungeonV6, ...dates });
+  const board = { ...productionFeatBoard, ...dates };
+  const query = boardQuery(db);
+  await assert.rejects(ensureBoard(query, board), /approved seven-feat board/);
+  assert.equal((await (await route('/leaderboard/standings')).json()).ruleset, null);
   assert.deepEqual(await (await start()).json(), { error: 'noOpenRuleset' });
-  await publish(db, { ...productionFeatBoard, ...dates });
+  options.bindings.RANKED_ADMISSIONS = 'closed';
+  await mf.setOptions(options);
+  const game = await mf.getD1Database('DB');
+  await assert.rejects(checkEmptyAuth(boardQuery(await mf.getD1Database('AUTH_DB'))), /empty production auth/);
+  await checkGameState(boardQuery(game), 'staging');
+  await assert.rejects(checkGameState(boardQuery(game), 'production'), /Unexpected game state/);
+  await assert.rejects(ensureBoard(boardQuery(game), board, bootstrap('production')), /approved seven-feat board/);
+  await ensureBoard(boardQuery(game), board, bootstrap('staging'));
+  await ensureBoard(boardQuery(game), board, { beforeInsert: assert.fail });
+  assert.deepEqual(await (await route('/leaderboard/standings')).json(), {
+    rulesets: [board.id], ruleset: { id: board.id, scoringVersion: board.scoringVersion }, rows: [],
+  });
+  assert.deepEqual(await (await start()).json(), { error: 'admissionsClosed' });
+  options.bindings.RANKED_ADMISSIONS = 'open';
+  await mf.setOptions(options);
   const attempt = await (await start()).json();
   assert.deepEqual(attempt.ruleset, { ...productionFeatBoard, ...dates });
   assert.deepEqual(await (await start()).json(), attempt);
-  await db.prepare('DELETE FROM finish_sweep').run();
+  const final = await mf.getD1Database('DB');
+  assert.equal(await final.prepare('SELECT count(*) FROM ranked_attempts').first('count(*)'), 1);
+  await assert.rejects(checkGameState(boardQuery(final), 'staging'), /Unexpected game state/);
+  await ensureBoard(boardQuery(final), board, { beforeInsert: assert.fail });
+  await final.prepare('DELETE FROM finish_sweep').run();
   assert.equal((await route(health)).status, 503);
+});
+
+const bootstrap = environment => ({ environment, beforeInsert: async () => {} });
+
+function boardQuery(db) {
+  return async (sql, params = []) => (await db.prepare(sql).bind(...params).all()).results;
+}
+
+test('fresh game registration preserves exact rows and rejects competing or mismatched state', async t => {
+  const { game, database } = await localWorker(t);
+  await checkEmptyAuth(boardQuery(database));
+  const query = boardQuery(game);
+  const dates = { opensAt: 0, closesAt: Date.now() + 60000, finishBy: Date.now() + 120000 };
+  const board = { ...productionFeatBoard, ...dates };
+  await ensureBoard(query, board, bootstrap('production'));
+  await checkGameState(query, 'production');
+  await ensureBoard(query, board, { beforeInsert: assert.fail });
+  await assert.rejects(ensureBoard(query, { ...board, closesAt: 1 }, { beforeInsert: assert.fail }), /approved seven-feat board/);
+  await publish(game, { ...rankedDungeonV6, ...dates });
+  await assert.rejects(ensureBoard(query, board, { beforeInsert: assert.fail }), /approved seven-feat board/);
+  assert.equal(await game.prepare('SELECT count(*) AS n FROM rulesets').first('n'), 2);
+});
+
+test('a lone predecessor cannot be replaced or silently rolled forward', async t => {
+  const { game } = await localWorker(t);
+  const dates = { opensAt: 0, closesAt: Date.now() + 60000, finishBy: Date.now() + 120000 };
+  await publish(game, { ...rankedDungeonV6, ...dates });
+  await assert.rejects(ensureBoard(boardQuery(game), { ...productionFeatBoard, ...dates },
+    { beforeInsert: assert.fail }), /approved seven-feat board/);
+  assert.deepEqual((await game.prepare('SELECT id FROM rulesets').all()).results, [{ id: rankedDungeonV6.id }]);
 });
