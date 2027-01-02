@@ -75,6 +75,33 @@ environment and secret names without printing values or adding fallback
 secrets. Empty values alone do not establish a cause. After review use a new
 whole-workflow attempt so all jobs share the same build and attempt.
 
+## First seven-feat board
+
+Before calculating `D1_APPROVAL`, add a required `board` property to each
+target above. Copy the exact reviewed receipt's `runtime.board` object and
+add only `opensAt`, `closesAt` and `finishBy` as fixed integer UTC epoch
+milliseconds from the approved live window. Require
+`opensAt <= now < closesAt <= finishBy`. Stop if the window is unknown.
+The target digest binds all pins and dates. Never derive dates from a rerun.
+
+Schema initialization and HTTP health alone cannot establish a current
+board. The publisher checks the sole matching row before upload and after
+health. Ordinary runs never register it. For an empty board only, verify
+the active version is already fenced or closed, explicitly set target
+`admissions` to `closed`, and separately approve environment variable
+`D1_REGISTER_SEVEN` at the exact reviewed main SHA. Use the first-run
+procedure below for empty catalogs. For initialized isolated staging keep
+`D1_INITIALIZE` unset and use the existing healthy `D1_ROLLBACK_TO`.
+Staging may retain test profiles. First production registration requires
+the inert maintenance baseline, no auth users and no profiles.
+
+The insert requires no rulesets, rollovers, attempts, results or finish
+jobs. An exact retry preserves the row. Stop for separate review on any
+mismatch, expiry or rollover. Code rollback leaves the board intact.
+Clear the registration pin after the run. Verify current standings with
+admissions closed before separately approving any opening with a new
+target digest and a fresh whole-workflow attempt.
+
 ## First staging run
 
 After separate authorization set the staging environment's `D1_INITIALIZE`

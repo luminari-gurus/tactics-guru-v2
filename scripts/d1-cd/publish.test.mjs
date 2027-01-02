@@ -4,6 +4,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import test from 'node:test';
 import { entry, packageWorker } from './package.mjs';
+import { productionFeatBoard } from '../../src/domain/rankedDungeonVersions.ts';
 import { publish, schema, target } from './publish.mjs';
 
 const sha = data => hash('sha256', data);
@@ -18,10 +19,11 @@ const migrations = Array.from({ length: 11 }, (_, i) => [
   i === 10 ? 'candidates/leaderboard-d1/0011-inventory.sql' : sqlFile.replace('0001', String(i + 1).padStart(4, '0')),
   sha(i ? '' : game),
 ]);
-const runtime = { entry, inventory: true, handlers: 'fetch queue scheduled health-v1',
+const board = { ...productionFeatBoard, opensAt: 0, closesAt: Date.now() + 60000, finishBy: Date.now() + 120000 };
+const runtime = { entry, board: productionFeatBoard, inventory: true, handlers: 'fetch queue scheduled health-v1',
   authSchema: sha(auth), gameSchema: migrations };
 const code = 'export default {fetch(_, {BREVO_API_KEY,BREVO_SENDER_EMAIL,BREVO_SENDER_NAME,BREVO_MODE}){},queue(){},scheduled(){}}';
-const staging = { account: '1'.repeat(32), worker: 'tactics-guru-d1-staging', queue: 'tactics-guru-finish-staging',
+const staging = { board, admissions: 'closed', account: '1'.repeat(32), worker: 'tactics-guru-d1-staging', queue: 'tactics-guru-finish-staging',
   queueId: '2'.repeat(32), AUTH_DB: id(1), DB: id(2), origin: 'https://stage.invalid',
   mode: 'sandbox', sender: 'Fixture', from: 'test@example.invalid' };
 const production = { ...staging, worker: 'tactics-guru-d1-production', queue: 'tactics-guru-finish-production',
@@ -83,6 +85,8 @@ test('protected launch against a fake API only', async t => {
     const label = options.prod ? 'production' : 'staging';
     const writes = [];
     const tables = new Map();
+    let registered = !options.empty;
+    const row = { ...board, materialLoot: null, gathering: null, rollover: 0 };
     let active = id(3), message = options.message, refs = 0;
     const ok = result => Response.json({ success: true, result });
     async function request(url, { headers, body, redirect }) {
@@ -103,7 +107,20 @@ test('protected launch against a fake API only', async t => {
       assert(url.startsWith('https://api.cloudflare.com/client/v4/accounts/' + destination.account + '/'));
       if (url.endsWith('/query')) {
         assert.equal(headers.Authorization, 'Bearer db-fixture');
-        const { sql } = JSON.parse(body);
+        const { sql, params } = JSON.parse(body);
+        if (sql === 'SELECT 1 FROM user LIMIT 1') {
+          assert(url.includes(destination.AUTH_DB));
+          return ok([{ success: true, results: options.users ? [{ 1: 1 }] : [] }]);
+        }
+        if (sql.includes('FROM rulesets LIMIT 2')) return ok([{ success: true, results: registered ? [row] : [] }]);
+        if (sql.startsWith('INSERT INTO rulesets')) {
+          assert(url.includes(destination.DB));
+          assert.deepEqual(params, [board.id, board.encounterPolicy, board.replayVersion, board.rulesVersion,
+            board.rngVersion, board.contentVersion, board.scoringVersion, board.opensAt, board.closesAt, board.finishBy, label]);
+          writes.push('register');
+          registered = true;
+          return ok([{ success: true }]);
+        }
         if (sql.startsWith('SELECT')) return ok([{ success: true,
           results: options.drift ? [{ name: 'wrong' }] : tables.get(url) ?? [] }]);
         assert.equal(sql, url.includes(destination.DB) ? game + '\n'.repeat(10) : auth);
@@ -144,9 +161,21 @@ test('protected launch against a fake API only', async t => {
     }
     return { writes, ledger: () => message, run: overrides => publish({ ...inputs, ...overrides }, request, async () => {}, read) };
   }
-  await fake({ prod: true }).run({ ACCESS_CLIENT_ID: undefined, ACCESS_CLIENT_SECRET: undefined,
+  const prod = { ACCESS_CLIENT_ID: undefined, ACCESS_CLIENT_SECRET: undefined,
     RELEASE_TARGET: 'production', D1_DELIVERY: 'production',
-    D1_TARGETS: JSON.stringify({ staging, production }), D1_APPROVAL: 'production:' + sha(JSON.stringify(production)) });
+    D1_TARGETS: JSON.stringify({ staging, production }), D1_APPROVAL: 'production:' + sha(JSON.stringify(production)) };
+  await fake({ prod: true }).run(prod);
+  await t.test('first production board requires clean auth and maintenance', async () => {
+    const register = { ...prod, D1_REGISTER_SEVEN: head };
+    const populated = fake({ prod: true, empty: true, users: true });
+    await assert.rejects(populated.run(register), /empty production auth/);
+    assert(!populated.writes.includes('register'));
+    const app = fake({ prod: true, empty: true, app: true, message: 'd1:' + head + ':' + 'b'.repeat(64) });
+    await assert.rejects(app.run({ ...register, D1_MAINTENANCE_VERSION: '', D1_ROLLBACK_TO: id(3) }), /requires maintenance/);
+    const fresh = fake({ prod: true, empty: true });
+    await fresh.run(register);
+    assert.deepEqual(fresh.writes, ['initialize', 'initialize', 'register', 'upload', id(4), id(4)]);
+  });
   await t.test('queue worker aliases and supplied settings must agree before any writes', async () => {
     const settings = { batch_size: 4, max_retries: 3, max_wait_time_ms: 5000, max_concurrency: 1, retry_delay: 0 };
     const consumer = { type: 'worker', script: staging.worker, queue_name: staging.queue,
@@ -171,6 +200,26 @@ test('protected launch against a fake API only', async t => {
       await assert.rejects(fixture.run(), /queue consumer/);
       assert.deepEqual(fixture.writes, []);
     }
+  });
+  await t.test('registration needs separate current approval and closed admissions', async () => {
+    const empty = fake({ empty: true, app: true, message: 'd1:' + head + ':' + 'b'.repeat(64) });
+    const prior = { D1_MAINTENANCE_VERSION: '', D1_ROLLBACK_TO: id(3) };
+    await assert.rejects(empty.run(prior), /approved seven-feat board/);
+    assert.deepEqual(empty.writes, ['initialize', 'initialize']);
+    await empty.run({ ...prior, D1_REGISTER_SEVEN: head, D1_INITIALIZE: '' });
+    assert.deepEqual(empty.writes.slice(2), ['register', 'upload', id(4), id(4)]);
+    const denied = fake({ empty: true });
+    await assert.rejects(denied.run({ D1_REGISTER_SEVEN: 'f'.repeat(40) }), /registration revision/);
+    await assert.rejects(denied.run({ D1_TARGETS: JSON.stringify({ staging: {
+      ...staging, board: { ...board, finishBy: board.finishBy + 1 },
+    } }) }), /Unapproved environment/);
+    for (const change of [{ admissions: 'open' }, { board: { ...board, replayVersion: 1 } },
+      { board: { ...board, closesAt: 1 } }, { board: { ...board, finishBy: 'never' } }]) {
+      const t = { ...staging, ...change };
+      await assert.rejects(denied.run({ D1_REGISTER_SEVEN: head, D1_TARGETS: JSON.stringify({ staging: t }),
+        D1_APPROVAL: 'staging:' + sha(JSON.stringify(t)) }));
+    }
+    assert.deepEqual(denied.writes, []);
   });
   const happy = fake();
   await happy.run();

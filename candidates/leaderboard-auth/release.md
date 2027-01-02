@@ -16,7 +16,9 @@ secret), BREVO_SENDER_EMAIL (verified), BREVO_SENDER_NAME and BREVO_MODE
 (explicit sandbox or live). Keep secrets separate per environment. Do not include local
 fixture bindings. Only boolean PUBLIC_READS true opens standings. Only
 RANKED_ADMISSIONS set to open allows issuance, restricted to the exact seven
-pins and a separately published window. No board is published by this code.
+pins and a separately published window. The Worker never registers a board.
+See [protected first registration](../../scripts/d1-cd/launch.md#first-seven-feat-board)
+for the separate release gate.
 Schedule every five minutes for bounded finish sweeps and logout retries.
 
 GET /leaderboard/healthz checks required settings, selected game and auth

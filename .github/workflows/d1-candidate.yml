@@ -147,6 +147,7 @@ jobs:
           D1_TARGETS: ${{ vars.D1_TARGETS }}
           D1_APPROVAL: ${{ vars.D1_APPROVAL }}
           D1_SCHEMA: ${{ vars.D1_SCHEMA }}
+          D1_REGISTER_SEVEN: ${{ vars.D1_REGISTER_SEVEN }}
           D1_INITIALIZE: ${{ vars.D1_INITIALIZE }}
           D1_ROLLBACK_TO: ${{ vars.D1_ROLLBACK_TO }}
           D1_MAINTENANCE_VERSION: ${{ vars.D1_MAINTENANCE_VERSION }}
@@ -193,6 +194,7 @@ jobs:
           D1_TARGETS: ${{ vars.D1_TARGETS }}
           D1_APPROVAL: ${{ vars.D1_APPROVAL }}
           D1_SCHEMA: ${{ vars.D1_SCHEMA }}
+          D1_REGISTER_SEVEN: ${{ vars.D1_REGISTER_SEVEN }}
           D1_INITIALIZE: ${{ vars.D1_INITIALIZE }}
           D1_ROLLBACK_TO: ${{ vars.D1_ROLLBACK_TO }}
           D1_MAINTENANCE_VERSION: ${{ vars.D1_MAINTENANCE_VERSION }}
