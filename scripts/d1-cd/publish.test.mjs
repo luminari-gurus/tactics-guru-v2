@@ -63,6 +63,21 @@ test('protected launch against a fake API only', async t => {
     'package.bin': readFileSync(join(dir, 'package.bin')) };
   const read = path => files[path] ?? files[basename(path)];
   const inputs = { ...env, RUNNER_TEMP: dir, RECEIPT_SHA: sha(files['receipt.json']) };
+  await t.test('missing or blank protected inputs report names only before any request', async () => {
+    const names = ['CF_PUBLISH_TOKEN', 'CF_D1_TOKEN', 'AUTH_SECRET', 'CHECKPOINT_KEY', 'BREVO_API_KEY',
+      'ACCESS_CLIENT_ID', 'ACCESS_CLIENT_SECRET'];
+    const request = t.mock.fn(assert.fail);
+    for (const name of ['GH_TOKEN', ...names]) {
+      for (const value of [undefined, '', '  ']) {
+        await assert.rejects(publish({ ...inputs, [name]: value }, request, assert.fail, read),
+          { message: 'Missing ' + name });
+      }
+    }
+    const empty = Object.fromEntries(names.map(name => [name, '']));
+    await assert.rejects(publish({ ...inputs, ...empty }, request, assert.fail, read),
+      { message: 'Missing ' + names.join(', ') });
+    assert.equal(request.mock.callCount(), 0);
+  });
   function fake(options = {}) {
     const destination = options.prod ? production : staging;
     const label = options.prod ? 'production' : 'staging';
@@ -129,7 +144,8 @@ test('protected launch against a fake API only', async t => {
     }
     return { writes, ledger: () => message, run: overrides => publish({ ...inputs, ...overrides }, request, async () => {}, read) };
   }
-  await fake({ prod: true }).run({ RELEASE_TARGET: 'production', D1_DELIVERY: 'production',
+  await fake({ prod: true }).run({ ACCESS_CLIENT_ID: undefined, ACCESS_CLIENT_SECRET: undefined,
+    RELEASE_TARGET: 'production', D1_DELIVERY: 'production',
     D1_TARGETS: JSON.stringify({ staging, production }), D1_APPROVAL: 'production:' + sha(JSON.stringify(production)) });
   await t.test('queue worker aliases and supplied settings must agree before any writes', async () => {
     const settings = { batch_size: 4, max_retries: 3, max_wait_time_ms: 5000, max_concurrency: 1, retry_delay: 0 };
