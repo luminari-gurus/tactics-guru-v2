@@ -92,8 +92,11 @@ the active version is already fenced or closed, explicitly set target
 `D1_REGISTER_SEVEN` at the exact reviewed main SHA. Use the first-run
 procedure below for empty catalogs. For initialized isolated staging keep
 `D1_INITIALIZE` unset and use the existing healthy `D1_ROLLBACK_TO`.
-Staging may retain test profiles. First production registration requires
-the inert maintenance baseline, no auth users and no profiles.
+Staging may retain test profiles. Every first production activation from maintenance,
+including a retry with an exact board, requires empty auth and game data
+apart from the board and schema seed. The publisher checks existing catalogs
+and eligibility before initializing either database, then rechecks first
+production state before activation. Normal releases retain player data.
 
 The insert requires no rulesets, rollovers, attempts, results or finish
 jobs. An exact retry preserves the row. Stop for separate review on any

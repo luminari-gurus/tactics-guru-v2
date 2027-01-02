@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { productionFeatBoard, rankedDungeonV6 } from '../../src/domain/rankedDungeonVersions.ts';
-import { ensureBoard } from '../../scripts/d1-cd/board.mjs';
+import { checkEmptyAuth, checkGameState, ensureBoard } from '../../scripts/d1-cd/board.mjs';
 import { publish } from '../leaderboard-d1/accountFixture.mjs';
 import { localWorker } from './localFixture.mjs';
 import { onRequest } from './pages.mjs';
@@ -102,6 +102,9 @@ test('only exact staging origin reaches the combined Worker and offline Brevo ad
   options.bindings.RANKED_ADMISSIONS = 'closed';
   await mf.setOptions(options);
   const game = await mf.getD1Database('DB');
+  await assert.rejects(checkEmptyAuth(boardQuery(await mf.getD1Database('AUTH_DB'))), /empty production auth/);
+  await checkGameState(boardQuery(game), 'staging');
+  await assert.rejects(checkGameState(boardQuery(game), 'production'), /Unexpected game state/);
   await assert.rejects(ensureBoard(boardQuery(game), board, bootstrap('production')), /approved seven-feat board/);
   await ensureBoard(boardQuery(game), board, bootstrap('staging'));
   await ensureBoard(boardQuery(game), board, { beforeInsert: assert.fail });
@@ -116,6 +119,7 @@ test('only exact staging origin reaches the combined Worker and offline Brevo ad
   assert.deepEqual(await (await start()).json(), attempt);
   const final = await mf.getD1Database('DB');
   assert.equal(await final.prepare('SELECT count(*) FROM ranked_attempts').first('count(*)'), 1);
+  await assert.rejects(checkGameState(boardQuery(final), 'staging'), /Unexpected game state/);
   await ensureBoard(boardQuery(final), board, { beforeInsert: assert.fail });
   await final.prepare('DELETE FROM finish_sweep').run();
   assert.equal((await route(health)).status, 503);
@@ -128,11 +132,13 @@ function boardQuery(db) {
 }
 
 test('fresh game registration preserves exact rows and rejects competing or mismatched state', async t => {
-  const { game } = await localWorker(t);
+  const { game, database } = await localWorker(t);
+  await checkEmptyAuth(boardQuery(database));
   const query = boardQuery(game);
   const dates = { opensAt: 0, closesAt: Date.now() + 60000, finishBy: Date.now() + 120000 };
   const board = { ...productionFeatBoard, ...dates };
   await ensureBoard(query, board, bootstrap('production'));
+  await checkGameState(query, 'production');
   await ensureBoard(query, board, { beforeInsert: assert.fail });
   await assert.rejects(ensureBoard(query, { ...board, closesAt: 1 }, { beforeInsert: assert.fail }), /approved seven-feat board/);
   await publish(game, { ...rankedDungeonV6, ...dates });

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync, constants as sql } from 'node:sqlite';
 import { setTimeout as wait } from 'node:timers/promises';
-import { checkBoard, ensureBoard } from './board.mjs';
+import { boardPresent, checkBoard, checkEmptyAuth, checkGameState, ensureBoard } from './board.mjs';
 import { config, entry, verifyPackage } from './package.mjs';
 
 const sha = data => hash('sha256', data);
@@ -242,7 +242,7 @@ export async function publish(env, request = fetch, pause = wait, read = readFil
   checkConsumer(await api('/queues/' + t.queueId + '/consumers'), queue, t.worker);
   assert.deepEqual((await api(script + '/schedules')).schedules.map(s => s.cron), ['*/5 * * * *']);
 
-  const plans = [];
+  const plans = new Map();
   let gameQuery, authQuery;
   for (const [id, ddl] of [[t.AUTH_DB, auth], [t.DB, game]]) {
     const db = await api('/d1/database/' + id);
@@ -257,24 +257,37 @@ export async function publish(env, request = fetch, pause = wait, read = readFil
     else authQuery = query;
     const expected = schema(ddl);
     const rows = await query(catalog);
+    assert(Array.isArray(rows));
     if (rows.length) assert.deepEqual(rows, expected, 'Schema drift');
     else {
       assert.equal(env.D1_INITIALIZE, head, 'Empty DB needs exact initialization approval');
-      plans.push(async () => {
+      plans.set(id, async () => {
         await fresh();
         await query(ddl);
         assert.deepEqual(await query(catalog), expected, 'Incomplete initialization');
       });
     }
   }
-  for (const initialize of plans) await initialize();
-  await ensureBoard(gameQuery, t.board, env.D1_REGISTER_SEVEN ? {
+  // A previous attempt may have registered the board before activation failed.
+  // Maintenance still requires a clean first production launch on every retry.
+  const production = env.RELEASE_TARGET === 'production';
+  const firstProduction = production && maintenance;
+  const missingBoard = plans.has(t.DB) || !await boardPresent(gameQuery, t.board);
+  if (missingBoard) {
+    assert(env.D1_REGISTER_SEVEN, 'Missing approved seven-feat board');
+    if (production) assert(maintenance, 'First production board requires maintenance');
+  }
+  async function checkInitialState() {
+    if (firstProduction && !plans.has(t.AUTH_DB)) await checkEmptyAuth(authQuery);
+    if ((firstProduction || missingBoard) && !plans.has(t.DB)) await checkGameState(gameQuery, env.RELEASE_TARGET);
+  }
+  await checkInitialState();
+  for (const initialize of plans.values()) await initialize();
+  plans.clear();
+  await ensureBoard(gameQuery, t.board, missingBoard ? {
     environment: env.RELEASE_TARGET,
     async beforeInsert() {
-      if (env.RELEASE_TARGET === 'production') {
-        assert(maintenance, 'First production board requires maintenance');
-        assert.deepEqual(await authQuery('SELECT 1 FROM user LIMIT 1'), [], 'Expected empty production auth');
-      }
+      await checkInitialState();
       assert.deepEqual(await active(), prior, 'Concurrent publication');
       await fresh();
       checkBoard(t.board, pins);
@@ -284,6 +297,10 @@ export async function publish(env, request = fetch, pause = wait, read = readFil
   const version = await api(script + '/versions', upload(t, env, module));
   assert.match(version.id, uuid);
   await checkRecovery();
+  if (firstProduction) {
+    await checkInitialState();
+    await ensureBoard(gameQuery, t.board);
+  }
   assert.deepEqual(await active(), prior, 'Concurrent publication');
   await fresh();
   checkBoard(t.board, pins);
